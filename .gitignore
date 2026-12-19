@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.*
+dist/
+coverage/
+.wrangler/
+/worlds/*/goldens/*.actual.json
+/.clockgrove/
+/.assetgrove-src/
+/.assetgrove/
+.vite/
