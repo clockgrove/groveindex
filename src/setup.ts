@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { SearchError } from "./errors.ts";
+import { GroveIndexError } from "./errors.ts";
 import {
   MODEL_MANIFEST,
   isPinned,
@@ -72,7 +72,7 @@ export async function setupModel(options: SetupOptions): Promise<{ dir: string }
   const manifest = options.manifest ?? MODEL_MANIFEST;
   const say = options.onProgress ?? (() => {});
   if (!isPinned(manifest)) {
-    throw new SearchError(
+    throw new GroveIndexError(
       "model_unpinned",
       "The model manifest has no pinned commit or sha256 values; refusing to download unverified weights.",
       {

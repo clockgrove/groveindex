@@ -151,7 +151,7 @@ export class LanceStore implements Store {
 
   /**
    * Opens the store at `dir` without writing. On darwin-x64 it refuses with
-   * `extension_unavailable` (reason `platform`) before LanceDB is imported.
+   * `platform_unsupported` before LanceDB is imported.
    */
   static async open(dir: string, options: LanceStoreOptions): Promise<LanceStore> {
     assertSupportedPlatform(options.platform);

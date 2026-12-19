@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { RRF_K } from "../src/find.ts";
-import { SearchError } from "../src/errors.ts";
+import { GroveIndexError } from "../src/errors.ts";
 import type { Hit } from "../src/store.ts";
 import { compareVersions, FILTER_FIELDS } from "../src/where.ts";
 import { cleanup, fixtureRepo, LIBRARY, openIndex, tempDir } from "./helpers/fixture.ts";
@@ -151,7 +151,7 @@ describe("find over the LanceDB store", () => {
     for (const where of ["colour=red", "tree=x", "1=1", "kind; DROP TABLE rows=x"]) {
       await assert.rejects(
         opened.index.find({ where, limit: 5 }),
-        (e) => e instanceof SearchError && e.code === "invalid_input",
+        (e) => e instanceof GroveIndexError && e.code === "invalid_input",
         where,
       );
     }

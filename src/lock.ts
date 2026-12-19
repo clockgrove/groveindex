@@ -1,7 +1,7 @@
 import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { SearchError } from "./errors.ts";
+import { GroveIndexError } from "./errors.ts";
 
 const STALE_EMPTY_MS = 10_000;
 
@@ -158,7 +158,7 @@ export async function acquireWriteLock(
     const lock = await tryAcquireWriteLock(storeDir);
     if (lock) return lock;
     if (Date.now() >= deadline) {
-      throw new SearchError(
+      throw new GroveIndexError(
         "store_locked",
         `Another process holds the search store write lock at ${lockPath(storeDir)}.`,
         { details: { path: lockPath(storeDir), timeoutMs } },

@@ -1,4 +1,4 @@
-import { SearchError } from "./errors.ts";
+import { GroveIndexError } from "./errors.ts";
 import type { FilterTerm, Scalar } from "./store.ts";
 
 export const FILTER_FIELDS = [
@@ -30,8 +30,8 @@ const ALL_FILTER_FIELDS: readonly string[] = [...FILTER_FIELDS, ...NUMERIC_FILTE
 const ALLOWED = `${ALL_FILTER_FIELDS.join(", ")}, tag`;
 const OPS = ["!=", "<=", ">=", "=", "<", ">"] as const;
 
-function bad(filter: string, why: string): SearchError {
-  return new SearchError("invalid_input", `${why}. Allowed fields: ${ALLOWED}.`, {
+function bad(filter: string, why: string): GroveIndexError {
+  return new GroveIndexError("invalid_input", `${why}. Allowed fields: ${ALLOWED}.`, {
     details: { filter },
   });
 }
@@ -74,7 +74,7 @@ export function parseWhere(filters: string | string[]): FilterTerm[] {
 function literal(value: unknown, filter: FilterTerm): string {
   if (typeof value === "string") {
     if (value.includes("\u0000")) {
-      throw new SearchError("invalid_input", "Filter value contains a NUL character.", {
+      throw new GroveIndexError("invalid_input", "Filter value contains a NUL character.", {
         details: { filter },
       });
     }
@@ -82,7 +82,7 @@ function literal(value: unknown, filter: FilterTerm): string {
   }
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value === "boolean") return value ? "true" : "false";
-  throw new SearchError("invalid_input", `Unsupported filter value for "${filter.field}".`, {
+  throw new GroveIndexError("invalid_input", `Unsupported filter value for "${filter.field}".`, {
     details: { filter },
   });
 }
@@ -95,7 +95,7 @@ export function compileFilter(terms: FilterTerm[]): string | undefined {
       const known =
         isTags || t.field === "tree" || t.field === "sha256" || ALL_FILTER_FIELDS.includes(t.field);
       if (!known) {
-        throw new SearchError(
+        throw new GroveIndexError(
           "invalid_input",
           `Unknown filter field. Allowed fields: ${ALLOWED}.`,
           {
@@ -105,7 +105,7 @@ export function compileFilter(terms: FilterTerm[]): string | undefined {
       }
       if (t.op === "in") {
         if (isTags) {
-          throw new SearchError("invalid_input", "tags only supports the has operator.", {
+          throw new GroveIndexError("invalid_input", "tags only supports the has operator.", {
             details: { filter: t },
           });
         }
@@ -116,14 +116,14 @@ export function compileFilter(terms: FilterTerm[]): string | undefined {
       const lit = literal(t.value, t);
       if (t.op === "has") {
         if (!isTags) {
-          throw new SearchError("invalid_input", "Operator has only applies to tags.", {
+          throw new GroveIndexError("invalid_input", "Operator has only applies to tags.", {
             details: { filter: t },
           });
         }
         return `array_has(tags, ${lit})`;
       }
       if (isTags) {
-        throw new SearchError("invalid_input", "tags only supports the has operator.", {
+        throw new GroveIndexError("invalid_input", "tags only supports the has operator.", {
           details: { filter: t },
         });
       }

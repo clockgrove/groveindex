@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SearchError } from "../src/errors.ts";
+import { GroveIndexError } from "../src/errors.ts";
 import { assertSupportedPlatform } from "../src/platform.ts";
 import { compileFilter, parseWhere, resolveOrdered } from "../src/where.ts";
 import { MemoryStore } from "../src/memory-store.ts";
@@ -25,7 +25,8 @@ test("parseWhere refuses unknown, empty and operatorless terms", () => {
   for (const bad of ["nope=1", "=1", "kind", "tags=x"]) {
     assert.throws(
       () => parseWhere(bad),
-      (e) => e instanceof SearchError && e.code === "invalid_input" && e.details["filter"] === bad,
+      (e) =>
+        e instanceof GroveIndexError && e.code === "invalid_input" && e.details["filter"] === bad,
     );
   }
   assert.throws(() => parseWhere("nope=1"), /kind, subject/);
@@ -70,10 +71,7 @@ test("compileFilter refuses unlisted fields, NUL and odd values", () => {
 test("assertSupportedPlatform refuses only Intel Mac", () => {
   assert.throws(
     () => assertSupportedPlatform({ platform: "darwin", arch: "x64" }),
-    (e) =>
-      e instanceof SearchError &&
-      e.code === "extension_unavailable" &&
-      e.details["reason"] === "platform",
+    (e) => e instanceof GroveIndexError && e.code === "platform_unsupported",
   );
   assert.doesNotThrow(() => assertSupportedPlatform({ platform: "linux", arch: "x64" }));
   assert.doesNotThrow(() => assertSupportedPlatform({ platform: "darwin", arch: "arm64" }));

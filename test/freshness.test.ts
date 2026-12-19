@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { describe, it } from "node:test";
 import { SearchIndex } from "../src/find.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
-import { SearchError } from "../src/errors.ts";
+import { GroveIndexError } from "../src/errors.ts";
 import { treeKey } from "../src/library.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import {
@@ -276,7 +276,7 @@ describe("the write lock", () => {
       });
       await assert.rejects(
         waiting.index(),
-        (e) => e instanceof SearchError && e.code === "store_locked",
+        (e) => e instanceof GroveIndexError && e.code === "store_locked",
       );
       waiting.close();
 
@@ -435,7 +435,7 @@ describe("rebuild and platform", () => {
     }
   });
 
-  it("refuses on darwin-x64 with extension_unavailable, reason platform, before importing LanceDB", async () => {
+  it("refuses on darwin-x64 with platform_unsupported, before importing LanceDB", async () => {
     let imported = false;
     await assert.rejects(
       SearchIndex.open({
@@ -449,10 +449,7 @@ describe("rebuild and platform", () => {
           throw new Error("imported");
         },
       }),
-      (e) =>
-        e instanceof SearchError &&
-        e.code === "extension_unavailable" &&
-        e.details.reason === "platform",
+      (e) => e instanceof GroveIndexError && e.code === "platform_unsupported",
     );
     assert.equal(imported, false);
   });

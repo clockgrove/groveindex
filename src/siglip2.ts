@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
-import { SearchError } from "./errors.ts";
+import { GroveIndexError } from "./errors.ts";
 import { flattenRgba, type RgbImage } from "./flatten.ts";
 import { MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { exists, modelFolder } from "./setup.ts";
@@ -19,7 +19,7 @@ export async function assertModelFiles(
   const missing: string[] = [];
   for (const f of manifest.files) if (!(await exists(join(dir, f.path)))) missing.push(f.path);
   if (missing.length > 0) {
-    throw new SearchError(
+    throw new GroveIndexError(
       "model_missing",
       `The ${manifest.id} model is not installed (missing ${missing.join(", ")}). ${NEEDS_SETUP}`,
       { hint: NEEDS_SETUP, details: { missing, dir } },
