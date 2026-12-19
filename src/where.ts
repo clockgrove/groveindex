@@ -1,74 +1,81 @@
 import { GroveIndexError } from "./errors.ts";
-import type { FilterTerm, Scalar } from "./store.ts";
+import type { FieldType, Fields, FilterTerm, Scalar } from "./store.ts";
 
-export const FILTER_FIELDS = [
-  "kind",
-  "subject",
-  "state",
-  "bible",
-  "license",
-  "origin",
-  "declaredOrigin",
-  "originSource",
-  "originLicense",
-  "digitalSourceType",
-  "source",
-  "game",
-  "id",
-  "address",
-  "path",
-  "view",
-  "form",
-  "title",
-  "mediaType",
-  "mediaStatus",
-] as const;
-
-export const NUMERIC_FILTER_FIELDS = ["width", "height", "durationS", "tempo"] as const;
-const NUMERIC: ReadonlySet<string> = new Set(NUMERIC_FILTER_FIELDS);
-const ALL_FILTER_FIELDS: readonly string[] = [...FILTER_FIELDS, ...NUMERIC_FILTER_FIELDS];
-const ALLOWED = `${ALL_FILTER_FIELDS.join(", ")}, tag`;
+/** Fixed columns a filter may name besides the declared fields. */
+const FIXED_FILTER_FIELDS = ["id", "uri", "path", "view"] as const;
+/** Columns only the package filters by. */
+const INTERNAL_COLUMNS = ["tree", "sha256"] as const;
 const OPS = ["!=", "<=", ">=", "=", "<", ">"] as const;
+const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 
-function bad(filter: string, why: string): GroveIndexError {
-  return new GroveIndexError("invalid_input", `${why}. Allowed fields: ${ALLOWED}.`, {
-    details: { filter },
-  });
+const allowedFields = (fields: Fields): string[] => [
+  ...Object.keys(fields),
+  ...FIXED_FILTER_FIELDS,
+];
+
+function typeOf(field: string, fields: Fields): FieldType | undefined {
+  if (Object.hasOwn(fields, field)) return fields[field];
+  return (FIXED_FILTER_FIELDS as readonly string[]).includes(field) ? "string" : undefined;
 }
 
-function parseOne(raw: string): FilterTerm {
+function bad(filter: unknown, why: string, fields: Fields): GroveIndexError {
+  return new GroveIndexError(
+    "invalid_input",
+    `${why}. Allowed fields: ${allowedFields(fields).join(", ")}.`,
+    { details: { filter } },
+  );
+}
+
+function parseOne(raw: string, fields: Fields): FilterTerm {
   const m = /[=<>!]/.exec(raw);
-  if (!m) throw bad(raw, `Filter "${raw}" has no operator (=, !=, <, >)`);
+  if (!m) throw bad(raw, `Filter "${raw}" has no operator (=, !=, <, >)`, fields);
   const rest = raw.slice(m.index);
   const op = OPS.find((o) => rest.startsWith(o));
-  if (!op) throw bad(raw, `Filter "${raw}" has no valid operator (=, !=, <, >)`);
+  if (!op) throw bad(raw, `Filter "${raw}" has no valid operator (=, !=, <, >)`, fields);
   const field = raw.slice(0, m.index).trim();
   const value = rest.slice(op.length).trim();
-  if (field === "") throw bad(raw, `Filter "${raw}" has an empty field`);
-  if (field === "tag") {
-    if (op !== "=") throw bad(raw, `Filter "${raw}": tag only supports =`);
-    return { field: "tags", op: "has", value };
+  if (field === "") throw bad(raw, `Filter "${raw}" has an empty field`, fields);
+  const type = typeOf(field, fields);
+  if (type === undefined) throw bad(raw, `Unknown filter field "${field}"`, fields);
+  if (type === "strings") {
+    if (op !== "=") throw bad(raw, `Filter "${raw}": ${field} only supports =`, fields);
+    return { field, op: "has", value };
   }
-  if (!ALL_FILTER_FIELDS.includes(field)) {
-    throw bad(raw, `Unknown filter field "${field}": measured evidence unavailable`);
-  }
-  if (NUMERIC.has(field)) {
-    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || !Number.isFinite(Number(value))) {
-      throw bad(raw, `Filter "${raw}" requires a finite numeric boundary`);
+  if (type === "number") {
+    if (!NUMBER.test(value) || !Number.isFinite(Number(value))) {
+      throw bad(raw, `Filter "${raw}" requires a finite numeric boundary`, fields);
     }
     return { field, op, value: Number(value) };
   }
   if (op === "<=" || op === ">=") {
-    throw bad(
-      raw,
-      `Filter "${raw}": inclusive boundaries require ${NUMERIC_FILTER_FIELDS.join(", ")}`,
-    );
+    throw bad(raw, `Filter "${raw}": inclusive boundaries require a number field`, fields);
   }
   return { field, op, value };
 }
 
-export function parseWhere(filters: string | string[]): FilterTerm[] {
-  return (Array.isArray(filters) ? filters : [filters]).map(parseOne);
+export function parseWhere(filters: string | string[], fields: Fields): FilterTerm[] {
+  return (Array.isArray(filters) ? filters : [filters]).map((f) => parseOne(f, fields));
+}
+
+/** Validates structured terms against the declaration; returns them unchanged. */
+export function checkTerms(terms: FilterTerm[], fields: Fields): FilterTerm[] {
+  for (const t of terms) {
+    const type = typeOf(t.field, fields);
+    if (type === undefined) throw bad(t, `Unknown filter field "${t.field}"`, fields);
+    const wrong = (why: string) => bad(t, `Filter on "${t.field}": ${why}`, fields);
+    if (type === "strings") {
+      if (t.op !== "has") throw wrong("a strings field only supports has");
+    } else if (t.op === "has") throw wrong("has only applies to strings fields");
+    else if ((t.op === "<=" || t.op === ">=") && type !== "number") {
+      throw wrong("inclusive boundaries require a number field");
+    }
+    const values: unknown[] = t.op === "in" ? t.value : [t.value];
+    const ok = (v: unknown) =>
+      type === "number" ? typeof v === "number" && Number.isFinite(v) : typeof v === "string";
+    if (!values.every(ok))
+      throw wrong(`a ${type} field needs ${type === "number" ? "number" : "string"} values`);
+  }
+  return terms;
 }
 
 function literal(value: unknown, filter: FilterTerm): string {
@@ -87,77 +94,61 @@ function literal(value: unknown, filter: FilterTerm): string {
   });
 }
 
-export function compileFilter(terms: FilterTerm[]): string | undefined {
+/** SQL for LanceDB; every column is quoted, so a camelCase declared name keeps its case. */
+export function compileFilter(terms: FilterTerm[], fields: Fields): string | undefined {
   if (terms.length === 0) return undefined;
   return terms
     .map((t) => {
-      const isTags = t.field === "tags" && t.op === "has";
-      const known =
-        isTags || t.field === "tree" || t.field === "sha256" || ALL_FILTER_FIELDS.includes(t.field);
-      if (!known) {
-        throw new GroveIndexError(
-          "invalid_input",
-          `Unknown filter field. Allowed fields: ${ALLOWED}.`,
-          {
-            details: { filter: t },
-          },
-        );
-      }
-      if (t.op === "in") {
-        if (isTags) {
-          throw new GroveIndexError("invalid_input", "tags only supports the has operator.", {
+      const internal = (INTERNAL_COLUMNS as readonly string[]).includes(t.field);
+      const type = internal ? "string" : typeOf(t.field, fields);
+      if (type === undefined) throw bad(t, "Unknown filter field", fields);
+      const col = `\`${t.field}\``;
+      if (type === "strings") {
+        if (t.op !== "has") {
+          throw new GroveIndexError("invalid_input", `${t.field} only supports the has operator.`, {
             details: { filter: t },
           });
         }
-        // An empty list keeps no row; SQL has no empty IN list.
-        if (t.value.length === 0) return `(${t.field} IS NULL AND ${t.field} IS NOT NULL)`;
-        return `${t.field} IN (${t.value.map((v) => literal(v, t)).join(", ")})`;
+        return `array_has(${col}, ${literal(t.value, t)})`;
       }
-      const lit = literal(t.value, t);
       if (t.op === "has") {
-        if (!isTags) {
-          throw new GroveIndexError("invalid_input", "Operator has only applies to tags.", {
-            details: { filter: t },
-          });
-        }
-        return `array_has(tags, ${lit})`;
-      }
-      if (isTags) {
-        throw new GroveIndexError("invalid_input", "tags only supports the has operator.", {
+        throw new GroveIndexError("invalid_input", "Operator has only applies to strings fields.", {
           details: { filter: t },
         });
       }
-      if (t.op === "!=" && !NUMERIC.has(t.field))
-        return `(${t.field} IS NULL OR ${t.field} != ${lit})`;
-      return `${t.field} ${t.op} ${lit}`;
+      if (t.op === "in") {
+        // An empty list keeps no row; SQL has no empty IN list.
+        if (t.value.length === 0) return `(${col} IS NULL AND ${col} IS NOT NULL)`;
+        return `${col} IN (${t.value.map((v) => literal(v, t)).join(", ")})`;
+      }
+      const lit = literal(t.value, t);
+      if (t.op === "!=" && type !== "number") return `(${col} IS NULL OR ${col} != ${lit})`;
+      return `${col} ${t.op} ${lit}`;
     })
     .join(" AND ");
 }
 
 /**
- * The order `<` and `>` filters compare values in: numeric collation, so "2" comes before "10" and
- * "v3" before "v10". It is core's `newer()` (src/library/write.ts), which orders the root log's
- * `bible` lines; the stale view has no version order (#366: versions are compared for equality).
+ * The order `<` and `>` filters compare version fields in: numeric collation, so "2" comes
+ * before "10" and "v3" before "v10".
  */
 export function compareVersions(a: string, b: string): number {
   return a.localeCompare(b, "en", { numeric: true });
 }
 
-/** The fields whose `<` and `>` compare as versions: only `bible` (other fields compare as strings). */
-export const VERSION_FIELDS: ReadonlySet<string> = new Set(["bible"]);
-
 /**
- * Replaces each `bible<` and `bible>` term with `bible IN (...)`: of the values `valuesOf` finds
- * for it, those before (`<`) or after (`>`) the term's value by `compareVersions`. SQL and
- * JavaScript compare strings character by character, which puts "10" before "9". Terms on other
- * fields are returned unchanged.
+ * Replaces each `<` and `>` term on a `version` field with `in (...)`: of the values `valuesOf`
+ * finds for it, those before (`<`) or after (`>`) the term's value by `compareVersions`. SQL and
+ * JavaScript compare strings character by character, which puts "10" before "9". Other terms are
+ * returned unchanged.
  */
 export async function resolveOrdered(
   terms: FilterTerm[],
+  fields: Fields,
   valuesOf: (field: string, others: FilterTerm[]) => Promise<Scalar[]>,
 ): Promise<FilterTerm[]> {
   const ordered = (t: FilterTerm): boolean =>
-    (t.op === "<" || t.op === ">") && VERSION_FIELDS.has(t.field);
+    (t.op === "<" || t.op === ">") && fields[t.field] === "version";
   if (!terms.some(ordered)) return terms;
   const others = terms.filter((t) => !ordered(t));
   const out: FilterTerm[] = [];

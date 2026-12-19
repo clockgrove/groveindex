@@ -1,18 +1,25 @@
 /**
- * Freshness (design section 7.4): stat the tree's indexable files, compare them with `sources`,
- * hash only changed files, take vectors from the cache, embed only unseen content, and drop
- * rows for files that are gone. The caller holds the write lock.
+ * Freshness: stat the tree's indexable documents, compare them with `sources`, hash only
+ * changed media, take vectors from the cache, embed only unseen content, and drop rows for
+ * documents that are gone. The caller holds the write lock.
  */
 import type { Embedder } from "./embedder.ts";
-import { itemMeta, itemText, sha256Hex, type Library, type LibraryItem } from "./library.ts";
-import type { CachedVector, EmbedderRecord, Row, SourceRow, Store } from "./store.ts";
+import {
+  checkDocument,
+  documentMeta,
+  documentText,
+  sha256Hex,
+  type Source,
+  type SourceDocument,
+} from "./source.ts";
+import type { CachedVector, EmbedderRecord, Fields, Row, SourceRow, Store } from "./store.ts";
 
 /** The `view` under which a text's vector is cached. */
 export const TEXT_VIEW = "#text";
 const BATCH = 64;
 
 export interface RefreshStats {
-  /** Files whose rows were written: added, changed, or with changed card fields. */
+  /** Documents whose rows were written: added, changed, or with changed fields. */
   written: number;
   removed: number;
   /** Content the embedder was asked for. */
@@ -23,7 +30,8 @@ export interface RefreshStats {
 export interface RefreshOptions {
   store: Store;
   embedder: Embedder;
-  library: Library;
+  source: Source;
+  fields: Fields;
   tree: string;
   onProgress?: (done: number, total: number) => void;
 }
@@ -44,16 +52,16 @@ export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
  * next `pendingWork` and deleted as `refreshTree` consumes them.
  */
 const hashed = new Map<string, string>();
-const hashKey = (tree: string, item: LibraryItem) =>
+const hashKey = (tree: string, item: SourceDocument) =>
   `${tree}\0${item.path}\0${item.size}\0${item.mtimeMs}`;
 
 const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
 
 /** Brings one tree's rows up to date. Returns what it did; writes nothing when nothing changed. */
 export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
-  const { store, library, tree } = o;
+  const { store, source, fields, tree } = o;
   const stats: RefreshStats = { written: 0, removed: 0, embeddedImages: 0, embeddedTexts: 0 };
-  const items = await library.list();
+  const items = await source.list();
   const known = new Map((await store.sources(tree)).map((s) => [s.path, s]));
   const listed = new Set(items.map((i) => i.path));
 
@@ -66,7 +74,12 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
 
   const stale = items.filter((item) => {
     const s = known.get(item.path);
-    return !s || s.size !== item.size || s.mtimeMs !== item.mtimeMs || s.meta !== itemMeta(item);
+    return (
+      !s ||
+      s.size !== item.size ||
+      s.mtimeMs !== item.mtimeMs ||
+      s.meta !== documentMeta(item, fields)
+    );
   });
   for (let i = 0; i < stale.length; i += BATCH) {
     await refreshBatch(o, stale.slice(i, i + BATCH), known, stats);
@@ -74,7 +87,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   }
 
   if (stats.written + stats.removed > 0 || !(await store.builtFrom(tree))) {
-    const head = (await library.head?.()) ?? "";
+    const head = (await source.head?.()) ?? "";
     await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
   }
   if (!(await store.embedder())) await store.recordEmbedder(embedderRecord(o.embedder));
@@ -84,7 +97,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
 export interface PendingWork {
   images: number;
   texts: number;
-  /** sha256 hex over the stale items, the removed paths and the embedder key. */
+  /** sha256 hex over the stale documents, the removed paths and the embedder key. */
   fingerprint: string;
 }
 
@@ -92,41 +105,47 @@ export interface PendingWork {
  * What `refreshTree` would embed, decided the same way and without embedding or writing: stale
  * items are loaded and hashed, touched-but-identical ones skipped, and content already in the
  * vector cache or shared within the pending work counted once or not at all. With `rebuild`
- * the tree's rows are taken as gone, so every item is stale; the vector cache still answers.
+ * the tree's rows are taken as gone, so every document is stale; the vector cache still answers.
  */
 export async function pendingWork(o: {
   store: Store;
   embedder: Embedder;
-  library: Library;
+  source: Source;
+  fields: Fields;
   tree: string;
   rebuild?: boolean;
 }): Promise<PendingWork> {
-  const { store, library, tree } = o;
+  const { store, source, fields, tree } = o;
   const ek = embedderKey(o.embedder);
-  const items = await library.list();
+  const items = await source.list();
   const known = new Map((o.rebuild ? [] : await store.sources(tree)).map((s) => [s.path, s]));
   const listed = new Set(items.map((i) => i.path));
   const gone = [...known.keys()].filter((p) => !listed.has(p)).sort();
   const stale = items.filter((item) => {
     const s = known.get(item.path);
-    return !s || s.size !== item.size || s.mtimeMs !== item.mtimeMs || s.meta !== itemMeta(item);
+    return (
+      !s ||
+      s.size !== item.size ||
+      s.mtimeMs !== item.mtimeMs ||
+      s.meta !== documentMeta(item, fields)
+    );
   });
 
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
   const wanted = new Map<string, { sha256: string; view: string; image: boolean }>();
   const changed: string[][] = [];
   for (const item of stale) {
-    const loaded = await library.load(item);
+    const loaded = await source.load(item);
     const sha256 = sha256Hex(loaded.bytes);
     hashed.set(hashKey(tree, item), sha256);
-    const meta = itemMeta(item);
+    const meta = documentMeta(item, fields);
     const was = known.get(item.path);
     changed.push([item.path, String(item.size), String(item.mtimeMs), meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
     for (const v of loaded.views) {
       wanted.set(vecKey(sha256, v.view), { sha256, view: v.view, image: true });
     }
-    const text = itemText(item);
+    const text = documentText(item, fields);
     wanted.set(vecKey(sha256Hex(text), TEXT_VIEW), {
       sha256: sha256Hex(text),
       view: TEXT_VIEW,
@@ -149,15 +168,15 @@ export async function pendingWork(o: {
 
 async function refreshBatch(
   o: RefreshOptions,
-  batch: LibraryItem[],
+  batch: SourceDocument[],
   known: Map<string, SourceRow>,
   stats: RefreshStats,
 ): Promise<void> {
-  const { store, embedder, library, tree } = o;
+  const { store, embedder, source, fields, tree } = o;
   const ek = embedderKey(embedder);
   const sources: SourceRow[] = [];
   const toWrite: {
-    item: LibraryItem;
+    item: SourceDocument;
     sha256: string;
     text: string;
     textSha: string;
@@ -165,10 +184,11 @@ async function refreshBatch(
   }[] = [];
 
   for (const item of batch) {
+    checkDocument(item, fields);
     const key = hashKey(tree, item);
     const memo = hashed.get(key);
     hashed.delete(key);
-    const meta = itemMeta(item);
+    const meta = documentMeta(item, fields);
     const was = known.get(item.path);
     const identical = (sha: string) => was !== undefined && was.sha256 === sha && was.meta === meta;
     // Touched but identical: only the stat changes, and the file need not be read again.
@@ -183,11 +203,11 @@ async function refreshBatch(
       });
       continue;
     }
-    const loaded = await library.load(item);
+    const loaded = await source.load(item);
     const sha256 = memo ?? sha256Hex(loaded.bytes);
     sources.push({ tree, path: item.path, size: item.size, mtimeMs: item.mtimeMs, sha256, meta });
     if (identical(sha256)) continue;
-    const text = itemText(item);
+    const text = documentText(item, fields);
     toWrite.push({ item, sha256, text, textSha: sha256Hex(text), views: loaded.views });
   }
 
@@ -239,48 +259,21 @@ async function refreshBatch(
 
   const rows: Row[] = toWrite.flatMap(({ item, sha256, text, textSha, views }) =>
     (views.length ? views : [{ view: "" }]).map((v) => {
-      const row: Row = {
+      return {
         key: `${tree}:${item.path}#${v.view}`,
         tree,
         id: item.id,
-        address: item.address,
-        source: item.source,
+        uri: item.uri,
         path: item.path,
         sha256,
         view: v.view,
         text,
+        fields: Object.fromEntries(
+          Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),
+        ) as Row["fields"],
         imageVec: vectors.get(vecKey(sha256, v.view)),
         textVec: vectors.get(vecKey(textSha, TEXT_VIEW)),
       };
-      for (const f of [
-        "game",
-        "kind",
-        "subject",
-        "tags",
-        "state",
-        "bible",
-        "license",
-        "origin",
-        "declaredOrigin",
-        "originEvidence",
-        "originSource",
-        "originLicense",
-        "digitalSourceType",
-        "title",
-        "description",
-        "width",
-        "height",
-        "durationS",
-        "form",
-        "tempo",
-        "mediaType",
-        "mediaSha256",
-        "mediaStatus",
-        "mediaReason",
-      ] as const) {
-        if (item[f] !== undefined) (row as unknown as Record<string, unknown>)[f] = item[f];
-      }
-      return row;
     }),
   );
   // Views can change with the content, so a rewritten file's old rows go first.

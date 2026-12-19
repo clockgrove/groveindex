@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { SearchIndex } from "../../src/find.ts";
-import { CountingEmbedder, folderLibrary } from "./library.ts";
+import { treeKey } from "../../src/source.ts";
+import { CountingEmbedder, FIELDS, folderSource } from "./source.ts";
 
 export interface FixtureFile {
   /** The scripted embedder reads a file's bytes as its caption. */
@@ -11,8 +12,8 @@ export interface FixtureFile {
   card?: Record<string, unknown>;
 }
 
-/** A small library: varied card fields, a two-view turntable, and awkward literal values. */
-export const LIBRARY: Record<string, FixtureFile> = {
+/** A small collection: varied card fields, a two-view turntable, and awkward literal values. */
+export const COLLECTION: Record<string, FixtureFile> = {
   "sprites/lantern-porch.png": {
     caption: "red lantern glowing on a wooden porch",
     card: {
@@ -20,7 +21,7 @@ export const LIBRARY: Record<string, FixtureFile> = {
       subject: "lantern",
       tags: ["light", "prop"],
       state: "approved",
-      bible: "village",
+      release: "village",
       license: "CC0-1.0",
       title: "Porch lantern",
       text: "Porch lantern. A red lantern hanging by the door of a wooden porch.",
@@ -33,7 +34,7 @@ export const LIBRARY: Record<string, FixtureFile> = {
       subject: "crystal",
       tags: ["gem"],
       state: "pending",
-      bible: "caves",
+      release: "caves",
       license: "CC-BY-4.0",
       title: "Cave crystal",
       text: "Cave crystal. A cluster of blue crystals.",
@@ -46,7 +47,7 @@ export const LIBRARY: Record<string, FixtureFile> = {
       subject: "bridge",
       tags: [],
       state: "approved",
-      bible: "village",
+      release: "village",
       license: "CC0-1.0",
       title: "Stone bridge",
       text: "Stone bridge. An old stone bridge crossing a river.",
@@ -59,7 +60,7 @@ export const LIBRARY: Record<string, FixtureFile> = {
       subject: "lantern",
       tags: ["light"],
       state: "changes-requested",
-      bible: "village",
+      release: "village",
       license: "CC0-1.0",
       title: "Brass lantern",
       text: "Brass lantern model, three views.",
@@ -77,7 +78,7 @@ export const LIBRARY: Record<string, FixtureFile> = {
       subject: `it's "x"; DROP TABLE rows; --`,
       tags: ["o'brien", "sign"],
       state: "pending",
-      bible: "village",
+      release: "village",
       license: "CC0-1.0",
       title: "x' OR '1'='1",
       text: "A wooden signpost.",
@@ -87,7 +88,7 @@ export const LIBRARY: Record<string, FixtureFile> = {
     caption: "concept painting of a misty forest",
     card: {
       source: "folder",
-      game: "other",
+      collection: "other",
       title: "Forest concept",
       text: "A misty forest at night.",
     },
@@ -122,8 +123,8 @@ export function git(cwd: string, ...args: string[]): string {
   });
 }
 
-/** A Git repository holding the fixture library on `main`. */
-export async function fixtureRepo(files = LIBRARY): Promise<string> {
+/** A Git repository holding the fixture collection on `main`. */
+export async function fixtureRepo(files = COLLECTION): Promise<string> {
   const root = await tempDir("repo");
   git(root, "init", "-q", "-b", "main");
   git(root, "config", "commit.gpgsign", "false");
@@ -141,8 +142,9 @@ export async function openIndex(
   const index = await SearchIndex.open({
     dir: storeDir,
     embedder,
-    library: folderLibrary(worktree),
-    worktree,
+    source: folderSource(worktree),
+    fields: FIELDS,
+    tree: treeKey(worktree),
   });
   return { index, embedder };
 }

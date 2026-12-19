@@ -2,14 +2,20 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { RRF_K } from "../src/find.ts";
 import { GroveIndexError } from "../src/errors.ts";
-import type { Hit } from "../src/store.ts";
-import { compareVersions, FILTER_FIELDS } from "../src/where.ts";
-import { cleanup, fixtureRepo, LIBRARY, openIndex, tempDir } from "./helpers/fixture.ts";
+import type { Hit, Row } from "../src/store.ts";
+import { compareVersions } from "../src/where.ts";
+import { cleanup, COLLECTION, fixtureRepo, openIndex, tempDir } from "./helpers/fixture.ts";
+import { FIELDS, folderSource } from "./helpers/source.ts";
 
-/** `<` and `>` order `bible` as versions ("2" before "10") and every other field as strings. */
+/** `<` and `>` order version fields ("2" before "10") and every other field as strings. */
 const precedes = (field: string, a: string, b: string): boolean =>
-  field === "bible" ? compareVersions(a, b) < 0 : a < b;
-import { folderLibrary } from "./helpers/library.ts";
+  (FIELDS as Record<string, string>)[field] === "version" ? compareVersions(a, b) < 0 : a < b;
+const valueOf = (row: Row, field: string): string | undefined =>
+  (field in row ? (row as unknown as Record<string, unknown>)[field] : row.fields[field]) as
+    | string
+    | undefined;
+const isVersion = (field: string): boolean =>
+  (FIELDS as Record<string, string>)[field] === "version";
 
 describe("find over the LanceDB store", () => {
   let repo: string;
@@ -44,19 +50,19 @@ describe("find over the LanceDB store", () => {
       lists.every((l) => l.length > 0),
       "each list ranks something",
     );
-    // Each list cut to one row per asset, then Σ 1 / (60 + rank); the view is the best-ranked one.
-    const asset = (h: Hit) => h.row.id;
+    // Each list cut to one row per document, then Σ 1 / (60 + rank); the view is the best-ranked one.
+    const document = (h: Hit) => h.row.id;
     const expected = new Map<string, { score: number; best: number; view: string }>();
     for (const list of lists) {
       const seen = new Set<string>();
       let rank = 0;
       for (const h of list) {
-        if (seen.has(asset(h))) continue;
-        seen.add(asset(h));
+        if (seen.has(document(h))) continue;
+        seen.add(document(h));
         rank++;
-        const had = expected.get(h.row.address);
+        const had = expected.get(h.row.uri);
         const add = 1 / (RRF_K + rank);
-        if (!had) expected.set(h.row.address, { score: add, best: rank, view: h.row.view ?? "" });
+        if (!had) expected.set(h.row.uri, { score: add, best: rank, view: h.row.view ?? "" });
         else {
           had.score += add;
           if (rank < had.best) Object.assign(had, { best: rank, view: h.row.view ?? "" });
@@ -65,34 +71,43 @@ describe("find over the LanceDB store", () => {
     }
     const want = [...expected].sort(([a, x], [b, y]) => y.score - x.score || (a < b ? -1 : 1));
     assert.deepEqual(
-      result.hits.map((h) => [h.address, h.view, h.score]),
-      want.map(([address, w]) => [address, w.view, w.score]),
+      result.hits.map((h) => [h.uri, h.view, h.score]),
+      want.map(([uri, w]) => [uri, w.view, w.score]),
     );
     assert.deepEqual(
       result.hits.map((h) => h.rank),
       result.hits.map((_, i) => i + 1),
     );
 
-    // One row per asset, at its best view: the turntable's red, glowing side view.
-    const addresses = result.hits.map((h) => h.address);
-    assert.equal(new Set(addresses).size, addresses.length);
-    const turntable = result.hits.find((h) => h.address === "asset://g/models/lantern-turntable");
+    // One row per document, at its best view: the multi-view document's red, glowing side view.
+    const uris = result.hits.map((h) => h.uri);
+    assert.equal(new Set(uris).size, uris.length);
+    const turntable = result.hits.find((h) => h.uri === "doc://models/lantern-turntable");
     assert.equal(turntable?.view, "side");
-    assert.equal(result.hits[0]?.address, "asset://g/sprites/lantern-porch");
-    assert.equal(result.hits[0]?.sharedText.title, "Porch lantern");
+    assert.equal(result.hits[0]?.uri, "doc://sprites/lantern-porch");
+    assert.equal(result.hits[0]?.fields.title, "Porch lantern");
     assert.deepEqual(result.hits[0]?.fields.tags, ["light", "prop"]);
   });
 
   it("filters return only matching rows for every allowed field", async () => {
     const { index } = opened;
-    const items = await folderLibrary(repo).list();
+    const items = await folderSource(repo).list();
     const all = await index.find({ limit: 100 });
     assert.equal(all.hits.length, items.length);
-    for (const field of FILTER_FIELDS) {
+    const filterable = [
+      ...Object.entries(FIELDS)
+        .filter(([, t]) => t === "string" || t === "version")
+        .map(([f]) => f),
+      "id",
+      "uri",
+      "path",
+      "view",
+    ];
+    for (const field of filterable) {
       // Each value a fixture row holds, plus one no row holds.
       const values = new Set<string>(["nothing-has-this"]);
       for (const h of all.hits) {
-        const row = { ...h.fields, ...h.sharedText, source: h.source, path: h.path, view: h.view };
+        const row = { ...h.fields, id: h.id, uri: h.uri, path: h.path, view: h.view };
         const v = (row as Record<string, unknown>)[field];
         if (typeof v === "string") values.add(v);
       }
@@ -103,14 +118,14 @@ describe("find over the LanceDB store", () => {
           const raw = await index.store.query({
             filter: [
               { field: "tree", op: "=", value: index.tree },
-              ...(ordered && field === "bible" ? [] : [{ field, op, value }]),
+              ...(ordered && isVersion(field) ? [] : [{ field, op, value }]),
             ],
             limit: 1000,
           });
-          if (ordered && field === "bible") {
+          if (ordered && isVersion(field)) {
             // The store compares strings; the expected rows are those on the asked side by version.
             const keep = raw.filter((r) => {
-              const got = r.row.bible;
+              const got = valueOf(r.row, field);
               return (
                 got !== undefined &&
                 (op === "<" ? precedes(field, got, value) : precedes(field, value, got))
@@ -119,7 +134,7 @@ describe("find over the LanceDB store", () => {
             raw.splice(0, raw.length, ...keep);
           }
           for (const r of raw) {
-            const got = (r.row as unknown as Record<string, unknown>)[field] as string | undefined;
+            const got = valueOf(r.row, field);
             const ok =
               op === "="
                 ? got === value
@@ -129,21 +144,21 @@ describe("find over the LanceDB store", () => {
                     (op === "<" ? precedes(field, got, value) : precedes(field, value, got));
             assert.ok(ok, `${field}${op}${value} returned ${String(got)}`);
           }
-          // And every matching asset is found.
-          const want = new Set(raw.map((r) => r.row.address));
-          assert.deepEqual(new Set(hits.map((h) => h.address)), want, `${field}${op}${value}`);
+          // And every matching document is found.
+          const want = new Set(raw.map((r) => r.row.uri));
+          assert.deepEqual(new Set(hits.map((h) => h.uri)), want, `${field}${op}${value}`);
         }
       }
     }
-    const tagged = await index.find({ where: "tag=light", limit: 100 });
-    assert.deepEqual(tagged.hits.map((h) => h.address).sort(), [
-      "asset://g/models/lantern-turntable",
-      "asset://g/sprites/lantern-porch",
+    const tagged = await index.find({ where: "tags=light", limit: 100 });
+    assert.deepEqual(tagged.hits.map((h) => h.uri).sort(), [
+      "doc://models/lantern-turntable",
+      "doc://sprites/lantern-porch",
     ]);
-    const both = await index.find({ where: ["tag=light", "kind=sprite"], limit: 100 });
+    const both = await index.find({ where: ["tags=light", "kind=sprite"], limit: 100 });
     assert.deepEqual(
-      both.hits.map((h) => h.address),
-      ["asset://g/sprites/lantern-porch"],
+      both.hits.map((h) => h.uri),
+      ["doc://sprites/lantern-porch"],
     );
   });
 
@@ -159,11 +174,11 @@ describe("find over the LanceDB store", () => {
 
   it("matches a value holding quotes or SQL keywords literally", async () => {
     const { index } = opened;
-    const subject = LIBRARY["sprites/quoted.png"]!.card!.subject as string;
+    const subject = COLLECTION["sprites/quoted.png"]!.card!.subject as string;
     const exact = await index.find({ where: `subject=${subject}`, limit: 100 });
     assert.deepEqual(
-      exact.hits.map((h) => h.address),
-      ["asset://g/sprites/quoted"],
+      exact.hits.map((h) => h.uri),
+      ["doc://sprites/quoted"],
     );
     for (const where of [
       "title=x' OR '1'='1",
@@ -175,30 +190,30 @@ describe("find over the LanceDB store", () => {
       const { hits } = await index.find({ where, limit: 100 });
       if (where.startsWith("title=")) {
         assert.deepEqual(
-          hits.map((h) => h.address),
-          ["asset://g/sprites/quoted"],
+          hits.map((h) => h.uri),
+          ["doc://sprites/quoted"],
           where,
         );
       } else assert.deepEqual(hits, [], where);
     }
-    const tag = await index.find({ where: "tag=o'brien", limit: 100 });
+    const tag = await index.find({ where: "tags=o'brien", limit: 100 });
     assert.deepEqual(
-      tag.hits.map((h) => h.address),
-      ["asset://g/sprites/quoted"],
+      tag.hits.map((h) => h.uri),
+      ["doc://sprites/quoted"],
     );
     // The table is untouched.
-    assert.equal((await index.find({ limit: 100 })).hits.length, Object.keys(LIBRARY).length);
+    assert.equal((await index.find({ limit: 100 })).hits.length, Object.keys(COLLECTION).length);
   });
 });
 
-describe("SearchIndex.find orders bible as versions", () => {
+describe("SearchIndex.find orders version fields as versions", () => {
   let repo: string;
   let store: string;
   let opened: Awaited<ReturnType<typeof openIndex>>;
   const numbered = Array.from({ length: 10 }, (_, i) => String(i + 1));
   before(async () => {
     const files: Record<string, { caption: string; card: Record<string, unknown> }> = {};
-    for (const b of numbered) files[`n-${b}.png`] = { caption: `crate ${b}`, card: { bible: b } };
+    for (const b of numbered) files[`n-${b}.png`] = { caption: `crate ${b}`, card: { release: b } };
     repo = await fixtureRepo(files);
     store = await tempDir("store");
     opened = await openIndex(store, repo);
@@ -208,17 +223,17 @@ describe("SearchIndex.find orders bible as versions", () => {
     await cleanup(repo, store);
   });
 
-  const bibles = async (where: string) =>
+  const releases = async (where: string) =>
     (await opened.index.find({ where, limit: 50 })).hits
-      .map((h) => h.fields.bible as string)
+      .map((h) => h.fields.release as string)
       .sort(compareVersions);
 
-  it("bible<10 keeps every bible from 1 to 9, with and without words", async () => {
-    assert.deepEqual(await bibles("bible<10"), numbered.slice(0, 9));
-    assert.deepEqual(await bibles("bible>9"), ["10"]);
-    const worded = await opened.index.find({ words: "crate", where: "bible<10", limit: 50 });
+  it("release<10 keeps every release from 1 to 9, with and without words", async () => {
+    assert.deepEqual(await releases("release<10"), numbered.slice(0, 9));
+    assert.deepEqual(await releases("release>9"), ["10"]);
+    const worded = await opened.index.find({ words: "crate", where: "release<10", limit: 50 });
     assert.deepEqual(
-      worded.hits.map((h) => h.fields.bible as string).sort(compareVersions),
+      worded.hits.map((h) => h.fields.release as string).sort(compareVersions),
       numbered.slice(0, 9),
     );
   });
