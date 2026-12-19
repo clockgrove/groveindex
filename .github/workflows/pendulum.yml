@@ -35,26 +35,26 @@ env:
   PENDULUM_HARNESS: claude # claude | codex | copilot
   PENDULUM_MODEL: claude-opus-5-5
   PENDULUM_SUBAGENT_MODEL: claude-sonnet-5-5
-  PENDULUM_REVIEWER_MODEL: claude-fable-5-1 # empty: the reviewer harness's default; set, it is PENDULUM_REVIEWER_HARNESS's (empty: PENDULUM_HARNESS's)
+  PENDULUM_REVIEWER_MODEL: "" # empty: the reviewer harness's default; set, it is PENDULUM_REVIEWER_HARNESS's (empty: PENDULUM_HARNESS's)
   PENDULUM_REVIEWER_HARNESS: "" # the reviewer's harness; empty: PENDULUM_HARNESS with a reviewer model or effort set, else codex on a ChatGPT login (local mode; never an API key), else PENDULUM_HARNESS
   PENDULUM_CREDENTIAL: plan # api; plan only for your own repository
-  PENDULUM_MAX_CONCURRENT: 2
-  PENDULUM_DAILY_USD: 25
-  PENDULUM_MAX_USD: 25
+  PENDULUM_MAX_CONCURRENT: 12
+  PENDULUM_DAILY_USD: 500
+  PENDULUM_MAX_USD: 40
   PENDULUM_MAX_OBJECTIVE_USD: "" # one Objective's dollars across all its stages and parts; empty: no cap
   PENDULUM_TIMEOUT_MINUTES: 240 # under 360 on hosted runners; mirrored in timeout-minutes below
   PENDULUM_AUTO_MERGE: "true"
   PENDULUM_PUBLISH_TRANSCRIPTS: "false" # true: on a public repository the usage artifacts carry the agent's event stream and sessions readable by anyone signed in to GitHub; false seals them (docs/PRIVACY.md)
   PENDULUM_NOTIFY: kirkmarple-clockgrove#318831919 # login#id: the id pins the account (setup writes it)
-  PENDULUM_SETUP: ""
+  PENDULUM_SETUP: corepack enable
   PENDULUM_INSTALL: auto # auto (from the lockfile), none, or your own command
-  PENDULUM_VALIDATION: ""
+  PENDULUM_VALIDATION: pnpm check, pnpm test
   PENDULUM_BUDGET_COMMAND: ""
   PENDULUM_REGENERATE: "" # writes the paths .gitattributes marks pendulum-generated, in place (docs/INSTALL.md, Generated files); empty: none
   PENDULUM_PROTECTED_PATHS: ""
   PENDULUM_CI_CHECKS: ci
   PENDULUM_NODE_VERSION: 26.15.0 # the Node.js your CI uses
-  PENDULUM_TIME_ZONE: "" # the IANA zone visible times are written in (America/Los_Angeles); empty: the machine's own in local mode, UTC on Actions and in the cloud sandbox
+  PENDULUM_TIME_ZONE: America/Los_Angeles # the IANA zone visible times are written in (America/Los_Angeles); empty: the machine's own in local mode, UTC on Actions and in the cloud sandbox
 permissions: # the job token reads code and Actions; every write goes through the App's token
   contents: read
   actions: read # the dispatcher sums today's usage artifacts; doctor lists the CI workflow's triggers
