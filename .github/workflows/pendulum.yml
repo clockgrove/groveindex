@@ -33,6 +33,7 @@ on:
 #   PENDULUM_AUTO_ACCOUNT: "1"  a stage with no account label starts on one no usage limit holds
 env:
   PENDULUM_HARNESS: claude # claude | codex | copilot
+  PENDULUM_PROJECT: PVT_kwDOEvXlbc4Bwejk # the "Pendulum: groveindex" board (#377)
   PENDULUM_MODEL: claude-opus-5-5
   PENDULUM_SUBAGENT_MODEL: claude-sonnet-5-5
   PENDULUM_REVIEWER_MODEL: "" # empty: the reviewer harness's default; set, it is PENDULUM_REVIEWER_HARNESS's (empty: PENDULUM_HARNESS's)
