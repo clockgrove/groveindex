@@ -2,9 +2,17 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { Embedder } from "../../src/embedder.ts";
 import { SearchIndex } from "../../src/find.ts";
 import { treeKey } from "../../src/source.ts";
-import { CountingEmbedder, FIELDS, folderSource } from "./source.ts";
+import type { Store } from "../../src/store.ts";
+import {
+  CountingEmbedder,
+  FIELDS,
+  folderSource,
+  projectSource,
+  type SourceState,
+} from "./source.ts";
 
 export interface FixtureFile {
   /** The scripted embedder reads a file's bytes as its caption. */
@@ -166,3 +174,56 @@ export const cleanup = (...dirs: string[]) =>
   Promise.all(
     dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })),
   );
+
+/** One file per source folder; the scripted embedder reads each file's bytes as its caption. */
+export const PROJECT: Record<string, FixtureFile> = {
+  "pick/lantern.png": {
+    caption: "red lantern glowing on a wooden porch",
+    card: { kind: "sprite", title: "Porch lantern", text: "A red lantern by the door." },
+  },
+  "pick/bridge.png": {
+    caption: "stone bridge over a river at dawn",
+    card: { kind: "tile", title: "Stone bridge", text: "An old stone bridge." },
+  },
+  "reference/crystal.png": {
+    caption: "blue crystal cluster inside a dark cave",
+    card: { kind: "tile", title: "Cave crystal", text: "Blue crystals in a cave." },
+  },
+  "candidate/lamp.png": {
+    caption: "yellow street lamp at night",
+    card: { kind: "sprite", title: "Street lamp", text: "A yellow street lamp." },
+  },
+  "folder/forest.png": {
+    caption: "concept painting of a misty forest",
+    card: { kind: "concept", title: "Forest concept", text: "A misty forest." },
+  },
+};
+
+/** A temporary folder holding `files` (the project collection by default). */
+export async function projectRoot(files = PROJECT): Promise<string> {
+  const root = await tempDir("project");
+  await writeFixture(root, files);
+  return root;
+}
+
+/** An index over a project folder, its documents' `source` field the first path segment. */
+export function openProject(o: {
+  root: string;
+  dir: string;
+  tree?: string;
+  state?: SourceState;
+  include?: (source: string) => boolean;
+  embedder?: Embedder;
+  store?: Store;
+  readOnly?: boolean;
+}): Promise<SearchIndex> {
+  return SearchIndex.open({
+    dir: o.dir,
+    embedder: o.embedder ?? new CountingEmbedder(),
+    source: projectSource(o.root, o.state ?? { head: "head-1", clean: true }, o.include),
+    fields: FIELDS,
+    tree: o.tree ?? "tree-1",
+    ...(o.store && { store: o.store }),
+    ...(o.readOnly && { readOnly: true }),
+  });
+}

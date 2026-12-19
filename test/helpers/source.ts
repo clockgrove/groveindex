@@ -92,3 +92,38 @@ export class CountingEmbedder implements Embedder {
     this.texts = 0;
   }
 }
+
+/** What a project source answers about its commit; `changed` set adds `changedSince`. */
+export interface SourceState {
+  head: string;
+  clean: boolean;
+  /** What `changedSince` answers for a commit other than `head`; without it the method is absent. */
+  changed?: boolean;
+}
+
+const sourceOf = (path: string): string => path.split("/")[0] as string;
+
+/**
+ * A folder source whose first path segment is each document's declared `source` field. Only the
+ * sources `include` accepts are listed.
+ */
+export function projectSource(
+  root: string,
+  state: SourceState,
+  include: (source: string) => boolean = () => true,
+): Source {
+  const inner = folderSource(root);
+  return {
+    async list() {
+      return (await inner.list())
+        .filter((d) => include(sourceOf(d.path)))
+        .map((d) => ({ ...d, fields: { ...d.fields, source: sourceOf(d.path) } }));
+    },
+    load: (doc) => inner.load(doc),
+    head: async () => state.head,
+    clean: async () => state.clean,
+    ...(state.changed !== undefined && {
+      changedSince: async (commit: string) => commit !== state.head && state.changed === true,
+    }),
+  };
+}

@@ -4,19 +4,42 @@
  * current table with `fresh: false` and writes nothing.
  */
 import type { Embedder } from "./embedder.ts";
-import { refreshTree, type RefreshStats } from "./indexer.ts";
+import { GroveIndexError } from "./errors.ts";
+import {
+  embedderKey,
+  embedderRecord,
+  pendingWork,
+  refreshTree,
+  type PendingWork,
+  type RefreshStats,
+} from "./indexer.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
-import type { Source } from "./source.ts";
+import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
+import { sha256Hex, type Source } from "./source.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
-import type { BuiltFrom, Fields, FilterTerm, Hit, Row, Store, StoreQuery } from "./store.ts";
+import type {
+  BuiltFrom,
+  EmbedderRecord,
+  Fields,
+  FilterTerm,
+  Hit,
+  Row,
+  Store,
+  StoreQuery,
+} from "./store.ts";
 import { checkTerms, parseWhere, resolveOrdered } from "./where.ts";
 
 /** Reciprocal Rank Fusion's constant. */
 export const RRF_K = 60;
 
 export interface FindOptions {
-  /** A words query: fused image-vector, text-vector and full-text rankings. */
+  /**
+   * A words query: fused image-vector, text-vector and full-text rankings; under a paid embedder
+   * the full text alone, since a query embeds nothing.
+   */
   words?: string;
+  /** Documents like this one: a stored document by `id` or `uri`, or an image's bytes. */
+  like?: { id: string } | { uri: string } | { image: Uint8Array };
   /** `field=value`, `!=`, `<`, `>`, `<=`, `>=` terms, all of which must match. */
   where?: string | string[];
   /** Structured terms, checked against the declaration; all must match with `where`. */
@@ -39,8 +62,12 @@ export interface FindHit {
 
 export interface FindResult {
   hits: FindHit[];
+  /** Every index searched was fresh. */
   fresh: boolean;
+  /** The last index searched's: the shared store's when one is given. */
   builtFrom: BuiltFrom | undefined;
+  /** Each index searched, in order. */
+  stores: { tree: string; fresh: boolean; builtFrom: BuiltFrom | null }[];
 }
 
 export const documentOf = (h: Hit): string => `${h.row.tree}\0${h.row.id}`;
@@ -99,7 +126,8 @@ export const poolFor = (limit: number): number => Math.max(4 * limit, 100);
 
 /**
  * The store queries a query ranks by, in fusion order: for words the image vector, the text
- * vector and the full text; for an image, its image vector. No filter set.
+ * vector and the full text (the full text alone without a words vector); for an image, its image
+ * vector. No filter set.
  */
 export function rankingQueries(words: string, vectors: QueryVectors, limit: number): StoreQuery[] {
   const queries: StoreQuery[] = [];
@@ -110,6 +138,8 @@ export function rankingQueries(words: string, vectors: QueryVectors, limit: numb
       { vector: { column: "textVec", value }, limit },
       { text: words, limit },
     );
+  } else if (words !== "") {
+    queries.push({ text: words, limit });
   }
   if (vectors.like) {
     queries.push({ vector: { column: "imageVec", value: vectors.like }, limit });
@@ -184,12 +214,93 @@ export interface SearchIndexOptions {
   /** How long `index()` waits for another writer; queries never wait. */
   lockTimeoutMs?: number;
   onProgress?: (done: number, total: number) => void;
+  /** Never writes: `refresh` reports freshness against `builtFrom` and `index` refuses. */
+  readOnly?: boolean;
+}
+
+const sameEmbedder = (a: EmbedderRecord, b: EmbedderRecord): boolean =>
+  a.id === b.id && a.revision === b.revision && a.route === b.route && a.model === b.model;
+
+const embedderLabel = (r: Pick<EmbedderRecord, "id" | "revision" | "route" | "model">): string =>
+  r.route !== undefined ? `${r.id} ${r.route}/${r.model}` : `${r.id}@${r.revision}`;
+
+/**
+ * Whether a shared store is fresh for its source: built at the source's head, or at a commit since
+ * which nothing the source covers changed. A source that cannot answer `changedSince` leaves it
+ * fresh only at its build commit.
+ */
+export async function sharedFresh(
+  built: BuiltFrom | undefined,
+  head: (() => Promise<string>) | undefined,
+  changedSince: ((commit: string) => Promise<boolean>) | undefined,
+): Promise<boolean> {
+  if (built === undefined) return false;
+  if (head !== undefined && built.head === (await head())) return true;
+  return changedSince !== undefined && !(await changedSince(built.head));
+}
+
+/**
+ * The stored image vector of these exact bytes, found by content hash: the vector cache first,
+ * then the rows holding that hash. Embeds nothing; undefined when no index has it.
+ */
+export async function storedImageVector(
+  indexes: SearchIndex[],
+  bytes: Uint8Array,
+  o: { allTrees?: boolean } = {},
+): Promise<Float32Array | undefined> {
+  const sha256 = sha256Hex(bytes);
+  for (const ix of indexes) {
+    const [cached] = await ix.store.cachedVectors(embedderKey(ix.embedder), [{ sha256, view: "" }]);
+    if (cached) return cached.vec;
+  }
+  for (const ix of indexes) {
+    const found = await ix.store.query({
+      filter: [
+        ...(o.allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
+        { field: "sha256", op: "=", value: sha256 },
+      ],
+      limit: 50,
+    });
+    const vec = found.find((h) => h.row.imageVec)?.row.imageVec;
+    if (vec) return vec;
+  }
+  return undefined;
+}
+
+/**
+ * Every listed document ranked by its stored image vector, most distant first, uncut. Reads only:
+ * it embeds nothing and refreshes nothing, so a member not indexed is skipped.
+ */
+export async function outliers(
+  indexes: SearchIndex[],
+  ids: string[],
+): Promise<{ members: number; ranking: RankedMember[] }> {
+  for (const ix of indexes) await ix.assertSameEmbedder();
+  const members: Member[] = [];
+  for (const id of new Set(ids)) {
+    for (const ix of indexes) {
+      const found = await ix.store.query({
+        filter: [
+          { field: "tree", op: "=", value: ix.tree },
+          { field: "id", op: "=", value: id },
+        ],
+        limit: 50,
+      });
+      const vector = found.find((h) => h.row.imageVec)?.row.imageVec;
+      if (vector) {
+        members.push({ id, vector });
+        break;
+      }
+    }
+  }
+  return { members: members.length, ranking: findOutliers(members) };
 }
 
 export class SearchIndex {
   readonly dir: string;
   readonly tree: string;
   readonly store: Store;
+  readonly embedder: Embedder;
   private readonly o: SearchIndexOptions;
 
   private constructor(o: SearchIndexOptions, store: Store) {
@@ -197,6 +308,7 @@ export class SearchIndex {
     this.dir = o.dir;
     this.tree = o.tree;
     this.store = store;
+    this.embedder = o.embedder;
   }
 
   /** Opens without writing. Refuses on darwin-x64 before LanceDB is imported. */
@@ -234,38 +346,190 @@ export class SearchIndex {
     }
   }
 
-  /** Brings the tree up to date unless another process holds the lock; never waits. */
+  private async sharedFreshness(): Promise<boolean> {
+    const { source } = this.o;
+    return sharedFresh(
+      await this.store.builtFrom(this.tree),
+      source.head && (() => source.head!()),
+      source.changedSince && ((commit) => source.changedSince!(commit)),
+    );
+  }
+
+  /**
+   * Brings the tree up to date unless another process holds the lock; never waits. A read-only
+   * index writes nothing and reports whether its store is fresh for its source.
+   */
   async refresh(): Promise<{ fresh: boolean; stats?: RefreshStats }> {
+    if (this.o.readOnly) return { fresh: await this.sharedFreshness() };
     const lock = await tryAcquireWriteLock(this.dir);
     if (!lock) return { fresh: false };
     return { fresh: true, stats: await this.refreshUnder(lock) };
   }
 
   /**
-   * The writer's path (`search index`): waits its turn for the lock, then refreshes. `before`
-   * runs under the same lock first (a rebuild records its embedder there, so no concurrent
-   * refresh sees the record missing).
+   * The writer's path (`search index`): waits its turn for the lock, then refreshes. A rebuild
+   * resets the store and records its embedder under the lock first (a paid embedder keeps its
+   * vector cache); `before` runs after that, under the same lock.
    */
-  async index(options: { before?: (store: Store) => Promise<void> } = {}): Promise<RefreshStats> {
+  async index(
+    options: { rebuild?: boolean; before?: (store: Store) => Promise<void> } = {},
+  ): Promise<RefreshStats> {
+    if (this.o.readOnly) {
+      throw new GroveIndexError("invalid_input", "This index is read-only and never writes.", {
+        hint: "Open it without readOnly to index.",
+      });
+    }
+    if ((await this.o.source.clean?.()) === false) {
+      throw new GroveIndexError(
+        "source_unclean",
+        "The source has uncommitted changes, so an index built from it would not match any commit.",
+        { hint: "Commit or stash the changes, then index again." },
+      );
+    }
+    if (!options.rebuild) await this.assertSameEmbedder();
     const lock = await acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs });
-    return this.refreshUnder(lock, options.before);
+    const { rebuild, before } = options;
+    return this.refreshUnder(
+      lock,
+      rebuild || before
+        ? async (store) => {
+            if (rebuild) {
+              await store.reset({ keepVectors: this.embedder.paid === true });
+              await store.recordEmbedder(embedderRecord(this.embedder));
+            }
+            await before?.(store);
+          }
+        : undefined,
+    );
   }
 
-  async find(q: FindOptions): Promise<FindResult> {
-    const filter: FilterTerm[] = [
+  /** One embedder per index: a store built by another embedder is rebuilt, never mixed. */
+  async assertSameEmbedder(): Promise<void> {
+    const built = await this.store.embedder();
+    const current = embedderRecord(this.embedder);
+    if (!built || sameEmbedder(built, current)) return;
+    throw new GroveIndexError(
+      "embedder_changed",
+      `The index at ${this.dir} was built by ${embedderLabel(built)} and this request uses ${embedderLabel(current)}.`,
+      {
+        hint: "Rebuild the index: index({ rebuild: true }).",
+        details: { built, current },
+      },
+    );
+  }
+
+  async status(): Promise<{
+    embedder: Pick<EmbedderRecord, "id" | "revision" | "route" | "model">;
+    recordedEmbedder: EmbedderRecord | null;
+    files: number;
+    builtFrom: BuiltFrom | null;
+    fresh: boolean;
+  }> {
+    const { id, revision, route, model } = this.embedder;
+    const builtFrom = await this.store.builtFrom(this.tree);
+    return {
+      embedder: {
+        id,
+        revision,
+        ...(route !== undefined && { route }),
+        ...(model !== undefined && { model }),
+      },
+      recordedEmbedder: (await this.store.embedder()) ?? null,
+      files: (await this.store.sources(this.tree)).length,
+      builtFrom: builtFrom ?? null,
+      fresh: this.o.readOnly ? await this.sharedFreshness() : builtFrom !== undefined,
+    };
+  }
+
+  /** What `index` would embed, counted without embedding or writing. */
+  async pending(options: { rebuild?: boolean } = {}): Promise<PendingWork> {
+    if (!options.rebuild) await this.assertSameEmbedder();
+    return pendingWork({
+      store: this.store,
+      embedder: this.embedder,
+      source: this.o.source,
+      fields: this.o.fields,
+      tree: this.tree,
+      ...(options.rebuild !== undefined && { rebuild: options.rebuild }),
+    });
+  }
+
+  outliers(ids: string[]): Promise<{ members: number; ranking: RankedMember[] }> {
+    return outliers([this], ids);
+  }
+
+  private async likeVector(
+    like: NonNullable<FindOptions["like"]>,
+    indexes: SearchIndex[],
+    allTrees: boolean,
+  ): Promise<Float32Array> {
+    if ("image" in like) {
+      if (this.embedder.paid !== true) {
+        return (await this.embedder.embedImages([like.image]))[0] as Float32Array;
+      }
+      const stored = await storedImageVector(indexes, like.image, { allTrees });
+      if (stored) return stored;
+      throw new GroveIndexError(
+        "invalid_input",
+        "This image is not in the index, and a paid embedder embeds nothing for a query.",
+        { details: { sha256: sha256Hex(like.image), reason: "not_indexed" } },
+      );
+    }
+    const field = "id" in like ? "id" : "uri";
+    const value = "id" in like ? like.id : like.uri;
+    for (const ix of indexes) {
+      const found = await ix.store.query({
+        filter: [
+          ...(allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
+          { field, op: "=", value },
+        ],
+        limit: 50,
+      });
+      const vec = found.find((h) => h.row.imageVec)?.row.imageVec;
+      if (vec) return vec;
+    }
+    throw new GroveIndexError("invalid_input", `No indexed image for ${field} ${value}.`, {
+      details: { [field]: value },
+    });
+  }
+
+  /**
+   * Ranks across this index and `also`, each rankings merged by score across the stores and fused
+   * once. Writable indexes refresh first unless the embedder is paid, which embeds nothing: a paid
+   * query answers from text and stored vectors and reports not fresh.
+   */
+  async find(q: FindOptions, o: { also?: SearchIndex[] } = {}): Promise<FindResult> {
+    const indexes = [this, ...(o.also ?? [])];
+    const terms: FilterTerm[] = [
       ...(q.where === undefined ? [] : parseWhere(q.where, this.o.fields)),
       ...checkTerms(q.filter ?? [], this.o.fields),
     ];
     const limit = q.limit ?? 20;
-    const { fresh } = await this.refresh();
-    if (!q.allTrees) filter.push({ field: "tree", op: "=", value: this.tree });
+    // A lone index keeps a table per embedder revision, so only indexes ranked together are checked.
+    if (o.also?.length) for (const ix of indexes) await ix.assertSameEmbedder();
+    const paid = this.embedder.paid === true;
+    const stores: FindResult["stores"] = [];
+    for (const ix of indexes) {
+      const fresh = ix.o.readOnly || !paid ? (await ix.refresh()).fresh : false;
+      stores.push({ tree: ix.tree, fresh, builtFrom: (await ix.store.builtFrom(ix.tree)) ?? null });
+    }
 
     const words = q.words?.trim() ?? "";
-    const vec = words !== "" ? (await this.o.embedder.embedTexts([words]))[0] : undefined;
+    const vectors: QueryVectors = {};
+    if (words !== "" && !paid) {
+      vectors.words = (await this.embedder.embedTexts([words]))[0] as Float32Array;
+    }
+    if (q.like) vectors.like = await this.likeVector(q.like, indexes, q.allTrees === true);
+
     const ranked = await rankAcross(
-      [{ store: this.store, filter }],
+      indexes.map((ix) => ({
+        store: ix.store,
+        filter: q.allTrees
+          ? terms
+          : [...terms, { field: "tree", op: "=" as const, value: ix.tree }],
+      })),
       { words, limit },
-      vec ? { words: vec } : {},
+      vectors,
       this.o.fields,
     );
     const hits = bestViewPerDocument(ranked) // one row per document already after fusion
@@ -282,7 +546,12 @@ export class SearchIndex {
           ...(row.text !== undefined && { text: row.text }),
         }),
       );
-    return { hits, fresh, builtFrom: await this.store.builtFrom(this.tree) };
+    return {
+      hits,
+      fresh: stores.every((s) => s.fresh),
+      builtFrom: stores[stores.length - 1]?.builtFrom ?? undefined,
+      stores,
+    };
   }
 
   close(): void {
