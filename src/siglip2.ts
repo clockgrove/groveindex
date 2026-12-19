@@ -2,15 +2,16 @@ import { join } from "node:path";
 import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import { assertSupportedPlatform } from "./platform.ts";
 import { flattenRgba, type RgbImage } from "./flatten.ts";
 import { MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { exists, modelFolder } from "./setup.ts";
 import { fitTokens } from "./tokens.ts";
 
 const MAX_TEXT_TOKENS = 64;
-const NEEDS_SETUP = "Run `assetgrove extensions setup search` to download the model.";
+const NEEDS_SETUP = "Call setupModel({ modelsDir }) from groveindex to download the model.";
 
-/** Throws a structured error naming `extensions setup search` when any model file is missing. No network call. */
+/** Throws a structured error naming `setupModel` when any model file is missing. No network call. */
 export async function assertModelFiles(
   modelsDir: string,
   manifest: ModelManifest = MODEL_MANIFEST,
@@ -40,7 +41,9 @@ function toTensorImage(img: RgbImage, tjs: Tjs) {
 export async function loadSiglip2(
   modelsDir: string,
   manifest: ModelManifest = MODEL_MANIFEST,
+  options: { platform?: { platform: string; arch: string } } = {},
 ): Promise<Embedder> {
+  assertSupportedPlatform(options.platform);
   await assertModelFiles(modelsDir, manifest);
   const tjs: Tjs = await import("@huggingface/transformers");
   tjs.env.allowRemoteModels = false;
