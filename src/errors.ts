@@ -13,6 +13,7 @@ export type GroveIndexErrorCode =
   | "source_unclean"
   | "unauthorized"
   | "remote_failed"
+  | "unsupported_media"
   | "decode_failed";
 
 export class GroveIndexError extends Error {

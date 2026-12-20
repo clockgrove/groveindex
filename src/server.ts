@@ -18,6 +18,7 @@ import {
   type ErrorBody,
   isOperation,
   REQUEST_SCHEMAS,
+  type RequestBodies,
   statusFor,
 } from "./wire.ts";
 
@@ -188,9 +189,14 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     bodyLimit({
       maxSize: o.bodyLimit ?? 256 * 1024 * 1024,
       onError: () =>
-        fail("invalid_input", "The request body is too large.", 413, {
-          limit: o.bodyLimit ?? 256 * 1024 * 1024,
-        }),
+        fail(
+          "invalid_input",
+          `The request body is over the limit of ${o.bodyLimit ?? 256 * 1024 * 1024} bytes.`,
+          413,
+          {
+            limit: o.bodyLimit ?? 256 * 1024 * 1024,
+          },
+        ),
     }),
   );
   app.get(CAPABILITIES_PATH, (c) =>
@@ -216,6 +222,19 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       return fail("invalid_input", "The request body is not valid JSON.", 400, {
         reason: (e as Error).message,
       });
+    }
+    if (op === "put" && typeof json === "object" && json !== null) {
+      const sent = (json as { documents?: unknown }).documents;
+      for (const d of Array.isArray(sent) ? sent : [sent]) {
+        if (typeof d === "object" && d !== null && "file" in d) {
+          return fail(
+            "invalid_input",
+            "The server reads no path a request names; send the file's bytes or markdown.",
+            400,
+            { id: (d as { id?: unknown }).id },
+          );
+        }
+      }
     }
     const parsed = REQUEST_SCHEMAS[op].safeParse(json);
     if (!parsed.success) {
@@ -249,6 +268,16 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         });
       case "rank":
         return c.json(await index.rank(body));
+      case "put": {
+        const { documents, client, transcriber } = body as RequestBodies["put"];
+        const options = {
+          ...(client && { client }),
+          ...(transcriber !== undefined && { transcriber }),
+        };
+        return c.json(await queued(() => index.put(documents, options)));
+      }
+      case "remove":
+        return c.json(await queued(() => index.remove((body as RequestBodies["remove"]).ids)));
     }
   });
   const mcp = o.mcp;

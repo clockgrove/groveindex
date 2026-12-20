@@ -35,5 +35,7 @@ export function jsonIndex(inner: Index): Index {
     exampleVector: (e, space) => call((x, sp) => inner.exampleVector(x, sp ?? undefined), e, space),
     rank: (r) => call((x) => inner.rank(x), r),
     status: () => call(() => inner.status()),
+    put: (d, o) => call((x, y) => inner.put(x, y), d, o),
+    remove: (ids) => call((x) => inner.remove(x), ids),
   };
 }

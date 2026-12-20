@@ -86,6 +86,7 @@ export function folderSource(
   }
 
   return {
+    origin: "folder",
     async list() {
       const ok = await stat(root).then(
         (s) => s.isDirectory(),

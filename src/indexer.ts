@@ -11,6 +11,7 @@ import {
   documentMeta,
   documentText,
   type LoadedView,
+  originOf,
   sha256Hex,
   type Source,
   type SourceDocument,
@@ -219,6 +220,27 @@ async function missingBy(
   );
 }
 
+/** Throws `invalid_input` when an item's path is held by a document of another origin. */
+export function assertNotHeldElsewhere(
+  held: SourceRow[],
+  items: SourceDocument[],
+  origin: string,
+): void {
+  const byPath = new Map(held.map((s) => [s.path, s.origin]));
+  for (const item of items) {
+    const other = byPath.get(item.path);
+    if (other !== undefined && other !== origin) {
+      throw new GroveIndexError(
+        "invalid_input",
+        `Document "${item.id}" is held by origin "${other}".`,
+        {
+          details: { id: item.id, origin: other, by: origin },
+        },
+      );
+    }
+  }
+}
+
 /** Brings one tree's rows up to date. Returns what it did; writes nothing when nothing changed. */
 export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   const { store, source, fields, tree } = o;
@@ -232,8 +254,10 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   };
   const skip = o.skip ?? new Set<string>();
   const items = (await source.list()).filter((i) => !skip.has(i.path));
+  const all = await store.sources(tree);
+  assertNotHeldElsewhere(all, items, originOf(source));
   const known = new Map(
-    (await store.sources(tree)).filter((s) => !skip.has(s.path)).map((s) => [s.path, s]),
+    all.filter((s) => s.origin === originOf(source) && !skip.has(s.path)).map((s) => [s.path, s]),
   );
   const listed = new Set(items.map((i) => i.path));
 
@@ -302,7 +326,11 @@ export async function pendingWork(o: {
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
-  const known = new Map((o.rebuild ? [] : await store.sources(tree)).map((s) => [s.path, s]));
+  const all = await store.sources(tree);
+  assertNotHeldElsewhere(all, items, originOf(source));
+  const known = new Map(
+    (o.rebuild ? [] : all.filter((s) => s.origin === originOf(source))).map((s) => [s.path, s]),
+  );
   const listed = new Set(items.map((i) => i.path));
   const gone = [...known.keys()].filter((p) => !listed.has(p)).sort();
   const stale = staleDocuments(known, items, fields);
@@ -367,6 +395,7 @@ async function refreshBatch(
   stats: RefreshStats,
 ): Promise<void> {
   const { store, embedders, source, fields, tree } = o;
+  const origin = originOf(source);
   const sources: SourceRow[] = [];
   const toWrite: { item: SourceDocument; sha256: string; pieces: Piece[] }[] = [];
 
@@ -382,12 +411,12 @@ async function refreshBatch(
     const identical = (sha: string) => was !== undefined && was.sha256 === sha && was.meta === meta;
     // Touched but identical: only the version changes, and the file need not be read again.
     if (memo !== undefined && identical(memo)) {
-      sources.push({ tree, path: item.path, version: item.version, sha256: memo, meta });
+      sources.push({ tree, path: item.path, origin, version: item.version, sha256: memo, meta });
       continue;
     }
     const loaded = await source.load(item);
     const sha256 = loaded.sha256 ?? memo ?? sha256Hex(loaded.bytes);
-    sources.push({ tree, path: item.path, version: item.version, sha256, meta });
+    sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
     if (identical(sha256)) continue;
     const pieces = piecesOf(loaded.views, documentText(item, fields));
     if (o.transcriber) {
@@ -478,6 +507,8 @@ async function refreshBatch(
         fields: Object.fromEntries(
           Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),
         ) as Row["fields"],
+        provenance: { ...item.provenance, origin },
+        ...(item.metadata && { metadata: item.metadata }),
         vectors,
       };
     }),

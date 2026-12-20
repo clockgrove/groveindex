@@ -6,6 +6,7 @@ import {
   type Example,
   type Index,
   type IndexStatus,
+  type PutDocument,
   type SyncResult,
   syncSource,
   toBase64,
@@ -18,6 +19,7 @@ import { openIndex } from "./open-index.ts";
 import { publicProviders } from "./public/providers.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
+import { parse as parseYaml } from "yaml";
 import { setupModel } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { loadSiglip2 } from "./siglip2.ts";
@@ -158,6 +160,80 @@ export async function exampleFromFile(
 export async function closeIndex(index: Index): Promise<void> {
   const closable = index as { close?: () => unknown };
   if (typeof closable.close === "function") await closable.close();
+}
+
+const FRONTMATTER = /^\s*---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/;
+
+const badInput = (message: string, hint?: string): GroveIndexError =>
+  new GroveIndexError("invalid_input", message, hint === undefined ? {} : { hint });
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The documents a body of markdown with frontmatter, a JSON document, a JSON array or JSONL holds. */
+export function parsePutBody(raw: string, id?: string): PutDocument[] {
+  const text = raw.replace(/^\uFEFF/, "");
+  const trimmed = text.trim();
+  if (trimmed.startsWith("---")) {
+    const m = FRONTMATTER.exec(text.replace(/^\s+/, ""));
+    if (m === null) throw badInput("The frontmatter is not closed with a line of ---.");
+    let meta: unknown;
+    try {
+      meta = parseYaml(m[1] ?? "") ?? {};
+    } catch (e) {
+      throw badInput(`The frontmatter is not valid YAML: ${(e as Error).message}`);
+    }
+    if (!isObject(meta)) throw badInput("The frontmatter must be a mapping of document fields.");
+    for (const key of ["markdown", "bytes", "file"]) {
+      if (key in meta)
+        throw badInput(`The frontmatter cannot set ${key}; the body is the markdown.`);
+    }
+    const doc = { ...meta, ...(id !== undefined && { id }), markdown: m[2] ?? "" };
+    if (typeof doc.id !== "string" || doc.id === "") {
+      throw badInput("give --id or an id in the frontmatter");
+    }
+    return [doc as unknown as PutDocument];
+  }
+  // --id says the body is one markdown document, whatever its first character.
+  if (id !== undefined) return [{ id, markdown: text }];
+  const json = (source: string, where: string): unknown => {
+    try {
+      return JSON.parse(source);
+    } catch (e) {
+      throw badInput(`${where} is not valid JSON: ${(e as Error).message}`);
+    }
+  };
+  const checked = (v: unknown, where: string): PutDocument => {
+    if (!isObject(v)) throw badInput(`${where} is not a JSON object.`);
+    return v as unknown as PutDocument;
+  };
+  if (trimmed.startsWith("[")) {
+    const list = json(trimmed, "The body");
+    if (!Array.isArray(list)) throw badInput("The body is not a JSON array.");
+    return list.map((v, i) => checked(v, `Document ${i + 1}`));
+  }
+  try {
+    const one = JSON.parse(trimmed);
+    if (isObject(one)) return [one as unknown as PutDocument];
+  } catch {
+    // not one JSON document: JSONL, or plain markdown
+  }
+  if (trimmed.startsWith("{")) {
+    const lines = text.split(/\r?\n/);
+    const docs: PutDocument[] = [];
+    lines.forEach((line, i) => {
+      if (line.trim() === "") return;
+      docs.push(checked(json(line, `Line ${i + 1}`), `Line ${i + 1}`));
+    });
+    return docs;
+  }
+  throw badInput("give --id or an id in the frontmatter");
+}
+
+export async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 function clock(seconds: number): string {
