@@ -178,7 +178,7 @@ describe("baseline", () => {
       Object.values(r.pieces).map((x) => x.installed),
       Array(5).fill(false),
     );
-    assert.ok(installedFfmpegPath("/m", PLATFORM).endsWith("ffmpeg/b6.1.1/ffmpeg"));
+    assert.ok(installedFfmpegPath("/m", PLATFORM).endsWith(join("ffmpeg", "b6.1.1", "ffmpeg")));
   });
 
   it("pins every supported platform's FFmpeg and browser by sha256 and size", async () => {

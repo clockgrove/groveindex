@@ -186,7 +186,10 @@ describe("README checked blocks", () => {
       }
       const pwdFile = join(dir, "pwd.txt");
       const savePwd = `\nnode -e 'require("fs").writeFileSync(process.argv[1], process.cwd())' "${pwdFile.replace(/\\/g, "/")}"\n`;
-      assertOutput(run("bash", ["-c", prelude + foreground.join("\n") + savePwd], cwd), block);
+      // From a file, not `bash -c`: Windows' command line would fold the block's `\\` into `\`.
+      const script = join(dir, "block.sh");
+      await writeFile(script, prelude + foreground.join("\n") + savePwd);
+      assertOutput(run("bash", [script.replace(/\\/g, "/")], cwd), block);
       cwd = await readFile(pwdFile, "utf8");
     } finally {
       stop(background);

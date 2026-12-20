@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { before, describe, test } from "node:test";
 import { CANARY_TEXT } from "../src/canary.ts";
 import { tempDir } from "./helpers/fixture.ts";
@@ -66,7 +67,15 @@ describe("gidx --space, a hosted text space beside the image-text one", () => {
     new Promise((resolve) => {
       execFile(
         process.execPath,
-        ["--import", preload, "src/cli.ts", ...args, "--folder", folder, "--json"],
+        [
+          "--import",
+          pathToFileURL(preload).href,
+          "src/cli.ts",
+          ...args,
+          "--folder",
+          folder,
+          "--json",
+        ],
         {
           cwd: ROOT,
           env: {
@@ -188,7 +197,7 @@ globalThis.fetch = async (_url, init) => {
         process.execPath,
         [
           "--import",
-          voyage,
+          pathToFileURL(voyage).href,
           "src/cli.ts",
           "index",
           "--folder",
