@@ -8,6 +8,61 @@ Setup downloads the pinned SigLIP2 model once: 689,657,771 bytes.
 
 GroveIndex is in development and not yet published.
 
+## Command line
+
+Any app can use GroveIndex through its library; `gidx` is the command line over a plain folder. Node 24 or later is required, because the package runs its TypeScript sources directly. It is not published, so install from a clone:
+
+```sh
+corepack pnpm install
+pnpm link --global   # puts gidx on your PATH; or run `node src/cli.ts` or `npx gidx` inside the checkout
+```
+
+Each non-hidden file in the folder is a document whose id is its `/`-separated path relative to the folder, with the fields `folder`, `name`, `ext` and `size`; there is nothing to configure. The local index lives in `<folder>/.gidx` (`--index <dir>` moves it). `--collection <name>` names the collection, `"default"` when absent and the same on every machine.
+
+```sh
+gidx setup                                   # downloads the model once
+gidx index ~/media                           # --rebuild embeds everything again
+gidx find red lantern --folder ~/media       # by words
+gidx find --like photo.png --where ext=png --limit 5 --folder ~/media
+gidx find --like-id sub/lantern.png --folder ~/media
+gidx rank a.png b.png --folder ~/media       # most distant first
+gidx status --folder ~/media
+```
+
+`--folder <dir>` defaults to the current directory, `--models <dir>` says where the model is kept, and `--json` prints JSON. A failure prints `error <code>: ...` and exits 1; with `--json` the error is JSON on stderr. `--embedder scripted` is a deterministic offline embedder for tests; the default is `siglip2`.
+
+### Server
+
+```sh
+GROVEINDEX_API_KEY=secret gidx serve --folder ~/media --port 7700   # --host defaults to 127.0.0.1
+GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
+```
+
+`--key-env <name>` names another environment variable for the key. Every command works against `--remote`, and the server embeds.
+
+### MCP
+
+`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank` and `status`. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path inside the served folder that the server reads. Values from indexed files are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
+
+```json
+{
+  "mcpServers": {
+    "GroveIndex": { "command": "gidx", "args": ["mcp", "--folder", "/path/to/media"] }
+  }
+}
+```
+
+`gidx serve` also serves the same tools over Streamable HTTP at `<server>/mcp`, behind the same key: send `Authorization: Bearer <key>`.
+
+### What leaves the machine
+
+Local mode with the model installed sends nothing. These modes send data off the machine:
+
+- `gidx setup` fetches the model from Hugging Face (`huggingface.co`), then from the mirror (GitHub releases) if that fails. It only downloads.
+- `--remote` sends the server the documents' ids and fields, the media bytes it asks for, your query words and example images.
+- `gidx serve` with a `--host` other than loopback serves indexed content, over MCP too, to anyone holding the key.
+- `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
+
 ## Use
 
 An app declares its collection's fields (`string`, `number`, `strings` for a string list, `version` for a string whose `<` and `>` order as versions), and hands GroveIndex its documents through its own `Source`: each with an id, a URI, the media's path, size and modification time, text, and field values.

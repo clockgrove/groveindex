@@ -72,6 +72,18 @@ describe("gidx over a local index", () => {
   });
   after(() => cleanup(folder));
 
+  test("a folder given to index holds its own index", async () => {
+    const other = await makeFolder();
+    try {
+      const indexed = await json(["index", other, "--embedder", "scripted"]);
+      assert.equal(indexed.written, 5);
+      const status = await json(["status", "--folder", other, "--embedder", "scripted"]);
+      assert.equal(status.documents, 5);
+    } finally {
+      await cleanup(other);
+    }
+  });
+
   test("index, find, filter, rank and status", async () => {
     const c = common(folder);
     const indexed = await json(["index", ...c, "--collection", "pics"]);

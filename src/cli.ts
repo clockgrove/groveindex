@@ -114,13 +114,13 @@ function build(io: Io): Command {
 
   sub("index")
     .description("index the folder")
-    .argument("[folder]", "the folder (default --folder)")
+    .argument("[folder]", "the folder, as --folder (default --folder)")
     .option("--rebuild", "embed everything again")
     .action(async (folder: string | undefined, o: { rebuild?: boolean }, cmd: Command) => {
-      const g = globals(cmd);
+      const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
       const index = await openSurfaceIndex(g);
       try {
-        const r = await indexFolder(index, folder ?? g.folder, o.rebuild ? { rebuild: true } : {});
+        const r = await indexFolder(index, g.folder, o.rebuild ? { rebuild: true } : {});
         const images = r.embeddedImages;
         print(
           g,
