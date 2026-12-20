@@ -1,5 +1,6 @@
 import { GroveIndexError } from "../../errors.ts";
 import { imageMime } from "../media.ts";
+import { loadPeer } from "../peer.ts";
 import { HttpStatusError, type RouteFactory } from "../route.ts";
 import { MAX_RETRIES, realSleep, type Sleep, waitMs } from "./retry.ts";
 
@@ -32,7 +33,8 @@ export function mistralRoute(sleep: Sleep): RouteFactory {
               type: "image_url" as const,
               imageUrl: `data:${imageMime(bytes)};base64,${Buffer.from(bytes).toString("base64")}`,
             }));
-      const { HTTPClient, Mistral } = await import("@mistralai/mistralai");
+      const { HTTPClient, Mistral } =
+        await loadPeer<typeof import("@mistralai/mistralai")>("@mistralai/mistralai");
       // The SDK appends `v1/embeddings` to its server URL; the configured base already names the
       // API root (the default is https://api.mistral.ai/v1), so its own path is kept as given and
       // only `/embeddings` follows it, whatever that path is.

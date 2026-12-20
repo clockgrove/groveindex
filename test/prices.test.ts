@@ -42,7 +42,7 @@ describe("the price table", () => {
       ["voyage", "voyage", "voyage-multimodal-3.5", ["text", "image"]],
       ["voyage", "voyage", "voyage-4", ["text"]],
       ["gateway", "openai", "text-embedding-3-large", ["text"]],
-      ["gateway", "voyage", "voyage-4", ["text"]],
+      ["gateway", "google", "gemini-embedding-2", ["text"]],
       ["openrouter", "google", "gemini-embedding-2", ["text", "image", "audio", "video"]],
       ["openrouter", "cohere", "embed-5-pro", ["text", "image"]],
     ] as const) {

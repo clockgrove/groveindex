@@ -145,7 +145,32 @@ function statusOf(e: Record<string, unknown>): number | undefined {
   if (typeof e.statusCode === "number") return e.statusCode;
   if (typeof e.status === "number") return e.status;
   const r = e.response as { status?: unknown } | undefined;
-  return typeof r?.status === "number" ? r.status : undefined;
+  if (typeof r?.status === "number") return r.status;
+  const aws = (e.$metadata as { httpStatusCode?: unknown } | undefined)?.httpStatusCode;
+  return typeof aws === "number" ? aws : undefined;
+}
+
+/** The failed call's HTTP status on any common SDK error shape, also under a retry wrapper. */
+export function statusFrom(err: unknown, depth = 0): number | undefined {
+  if (!err || typeof err !== "object" || depth > 4) return undefined;
+  const e = err as Record<string, unknown>;
+  return statusOf(e) ?? statusFrom(e.lastError, depth + 1) ?? statusFrom(e.cause, depth + 1);
+}
+
+/** AWS's names for a request signed with keys it does not accept (HTTP 403). */
+const AWS_REJECTED = new Set(["UnrecognizedClientException", "InvalidSignatureException"]);
+
+/** Whether the service refused the caller's key: a 401, AWS's unrecognised keys, or Google's API_KEY_INVALID (HTTP 400). */
+export function keyRejected(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== "object" || depth > 4) return false;
+  const e = err as Record<string, unknown>;
+  const status = statusOf(e);
+  if (status === 401) return true;
+  if (status === 403 && AWS_REJECTED.has(String(e.name))) return true;
+  if (status === 400 && `${e.message} ${e.responseBody ?? ""}`.includes("API_KEY_INVALID")) {
+    return true;
+  }
+  return keyRejected(e.lastError, depth + 1) || keyRejected(e.cause, depth + 1);
 }
 
 function retryAfterMs(e: Record<string, unknown>): number | undefined {

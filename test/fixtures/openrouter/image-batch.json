@@ -27,7 +27,7 @@
     "encoding_format": "float",
     "dimensions": 768,
     "provider": {
-      "only": ["google-vertex"],
+      "only": ["google-ai-studio"],
       "allow_fallbacks": false
     }
   },
