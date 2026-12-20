@@ -66,11 +66,19 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
 export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
 
 /**
- * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Keyed by the stat
- * the index already trusts, so a changed file misses; each tree's entries are replaced by its
- * next `pendingWork` and deleted as `refreshTree` consumes them.
+ * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
+ * and the source object, so neither another index nor another request's content can answer for
+ * this one; within that, keyed by the stat the index already trusts, so a changed file misses.
+ * Each tree's entries are replaced by its next `pendingWork` and deleted as `refreshTree` consumes them.
  */
-const hashed = new Map<string, string>();
+const memos = new WeakMap<Store, WeakMap<Source, Map<string, string>>>();
+function memoFor(store: Store, source: Source): Map<string, string> {
+  let bySource = memos.get(store);
+  if (!bySource) memos.set(store, (bySource = new WeakMap()));
+  let m = bySource.get(source);
+  if (!m) bySource.set(source, (m = new Map()));
+  return m;
+}
 const hashKey = (tree: string, item: SourceDocument) =>
   `${tree}\0${item.path}\0${item.size}\0${item.mtimeMs}`;
 
@@ -140,6 +148,7 @@ export async function pendingWork(o: {
   const gone = [...known.keys()].filter((p) => !listed.has(p)).sort();
   const stale = staleDocuments(known, items, fields);
 
+  const hashed = memoFor(store, source);
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
   const wanted = new Map<string, { sha256: string; view: string; image: boolean }>();
   const changed: string[][] = [];
@@ -193,6 +202,7 @@ async function refreshBatch(
     views: { view: string; image: Uint8Array; sha256: string }[];
   }[] = [];
 
+  const hashed = memoFor(store, source);
   for (const item of batch) {
     checkDocument(item, fields);
     const key = hashKey(tree, item);
@@ -214,7 +224,7 @@ async function refreshBatch(
       continue;
     }
     const loaded = await source.load(item);
-    const sha256 = memo ?? loaded.sha256 ?? sha256Hex(loaded.bytes);
+    const sha256 = loaded.sha256 ?? memo ?? sha256Hex(loaded.bytes);
     sources.push({ tree, path: item.path, size: item.size, mtimeMs: item.mtimeMs, sha256, meta });
     if (identical(sha256)) continue;
     const text = documentText(item, fields);

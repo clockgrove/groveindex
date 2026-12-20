@@ -179,6 +179,83 @@ for (const backend of ["local", "json"] as const) {
       assert.equal((await f.index.status()).documents, 0);
     });
 
+    it("records each index's own content hash, never one another index's pending work took", async () => {
+      const raw = (sha: string, mtimeMs: number): SyncDocument[] => [
+        {
+          id: "shared/doc",
+          uri: "doc://shared/doc",
+          size: 1,
+          mtimeMs,
+          fields: { kind: "sprite" },
+          content: {
+            sha256: sha,
+            views: [{ view: "", sha256: sha, image: toBase64(Buffer.from(sha)) }],
+          },
+        },
+      ];
+      const a = await open();
+      const b = await open();
+      await a.index.pending({ documents: raw("content-a", 1) });
+      assert.equal((await b.index.sync({ documents: raw("content-b", 1) })).written, 1);
+      // B holds content-b, so content-a under a new stat is a change it must write.
+      assert.equal((await b.index.sync({ documents: raw("content-a", 2) })).written, 1);
+      // On one index, a sync's own hash wins over the one its preceding pending took.
+      await b.index.pending({ documents: raw("content-c", 3) });
+      assert.equal((await b.index.sync({ documents: raw("content-d", 3) })).written, 1);
+      assert.equal((await b.index.sync({ documents: raw("content-c", 4) })).written, 1);
+    });
+
+    it("rebuilds a synced collection from scratch through sync and pending", async () => {
+      const f = await fresh();
+      await syncSource(f.index, f.source);
+      const count = Object.keys(PROJECT).length;
+      const plain = await pendingSource(f.index, f.source);
+      const rebuilding = await pendingSource(f.index, f.source, { rebuild: true });
+      assert.equal(plain.images + plain.texts, 0);
+      assert.equal(rebuilding.needed.length, 0);
+      assert.notEqual(rebuilding.fingerprint, plain.fingerprint);
+      const rebuilt = await syncSource(f.index, f.source, { rebuild: true });
+      assert.equal(rebuilt.written, count);
+      assert.equal(rebuilt.removed, 0);
+      const s = await f.index.status();
+      assert.equal(s.documents, count);
+      assert.equal(s.fresh, true);
+      assert.equal((await f.index.find({ words: LANTERN, limit: 1 })).hits[0]?.id, "pick/lantern");
+    });
+
+    it("serves a paid embedder: no query embedding, stored images by content, not_indexed otherwise", async () => {
+      const paid = Object.assign(new CountingEmbedder(), { paid: true });
+      const r = await projectRoot();
+      dirs.push(r);
+      const p = await open("project", paid);
+      await syncSource(p.index, withHead(r));
+      assert.equal((await p.index.describe()).embedder.paid, true);
+
+      paid.reset();
+      const byWords = await p.index.find({ words: LANTERN });
+      assert.equal(byWords.hits[0]?.id, "pick/lantern");
+      const names = new Set(byWords.hits.flatMap((h) => h.signals.map((s) => s.signal)));
+      assert.deepEqual([...names], ["words-fulltext"]);
+      const byImage = await p.index.find({ like: { image: toBase64(Buffer.from(LANTERN)) } });
+      assert.equal(byImage.hits[0]?.id, "pick/lantern");
+      assert.equal(paid.images + paid.texts, 0);
+
+      await assert.rejects(
+        p.index.find({ like: { image: toBase64(Buffer.from("never indexed")) } }),
+        (e: unknown) => {
+          assert.ok(e instanceof GroveIndexError);
+          assert.equal(e.code, "invalid_input");
+          assert.equal((e.details as { reason?: string }).reason, "not_indexed");
+          return true;
+        },
+      );
+      assert.equal(paid.images + paid.texts, 0);
+
+      const rebuilt = await syncSource(p.index, withHead(r), { rebuild: true });
+      assert.equal(rebuilt.written, Object.keys(PROJECT).length);
+      assert.equal(paid.images, 0, "a paid rebuild keeps the vectors it paid for");
+    });
+
     it("counts pending work without embedding, and none after a sync", async () => {
       const f = await fresh();
       embedder.reset();
