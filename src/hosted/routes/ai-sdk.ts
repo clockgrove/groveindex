@@ -1,25 +1,44 @@
-import { embedMany } from "ai";
+import type * as Ai from "ai";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
+import { catalogModel } from "../catalog.ts";
+import { audioMime, imageMime, videoMime } from "../media.ts";
+import { loadPeer } from "../peer.ts";
 import {
   HttpStatusError,
   type RouteClient,
   type RouteContext,
+  type RouteCost,
   type RouteFactory,
+  type RouteName,
   rateLimitedFrom,
 } from "../route.ts";
 
-type EmbeddingModel = Parameters<typeof embedMany>[0]["model"];
-type ProviderOptions = Parameters<typeof embedMany>[0]["providerOptions"];
+type EmbeddingModel = Parameters<typeof Ai.embedMany>[0]["model"];
+type ProviderOptions = Parameters<typeof Ai.embedMany>[0]["providerOptions"];
+type EmbedResult = Awaited<ReturnType<typeof Ai.embedMany>>;
+type Item = string | Uint8Array;
+
+interface Call {
+  values: string[];
+  providerOptions?: ProviderOptions;
+  dimensions?: number;
+}
 
 interface Built {
   model: EmbeddingModel;
+  /** The call's values, provider options and requested dimensions for one batch of one kind. */
+  call?: (kind: EmbedderInput, items: Item[]) => Call;
   providerOptions?: ProviderOptions;
+  dimensions?: number;
+  /** What the response says the call cost, if it says. */
+  cost?: (result: EmbedResult) => RouteCost | undefined;
 }
 
 /** Wraps a lazily built SDK model in the route contract; the SDK keeps its default retries. */
-function sdkRoute(build: (ctx: RouteContext) => Promise<Built>): RouteFactory {
+function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>): RouteFactory {
   return (ctx) => {
+    const takes = ctx.inputs ?? catalogModel(route, ctx.vendor, ctx.model)?.inputs ?? ["text"];
     // Some SDKs (the gateway's) drop a 429's headers from the error they throw; keep them here.
     let limited: Headers | undefined;
     const seeing: typeof fetch = async (input, init) => {
@@ -30,18 +49,30 @@ function sdkRoute(build: (ctx: RouteContext) => Promise<Built>): RouteFactory {
     let built: Promise<Built> | undefined;
     const client: RouteClient = {
       async embed(kind: EmbedderInput, items) {
-        if (kind !== "text") {
-          throw new GroveIndexError("invalid_input", `this route embeds text only, not ${kind}`);
+        if (!takes.includes(kind)) {
+          throw new GroveIndexError(
+            "invalid_input",
+            `${ctx.model} on the ${route} route does not embed ${kind}`,
+          );
         }
         built ??= build({ ...ctx, fetch: seeing });
-        const { model, providerOptions } = await built;
+        const b = await built;
+        const call: Call = b.call?.(kind, items) ?? {
+          values: items as string[],
+          ...(b.providerOptions ? { providerOptions: b.providerOptions } : {}),
+          ...(b.dimensions === undefined ? {} : { dimensions: b.dimensions }),
+        };
+        const { embedMany } = await loadPeer<typeof Ai>("ai");
         try {
-          const { embeddings } = await embedMany({
-            model,
-            values: items as string[],
-            ...(providerOptions ? { providerOptions } : {}),
+          const result = await embedMany({
+            model: b.model,
+            values: call.values,
+            ...(call.providerOptions ? { providerOptions: call.providerOptions } : {}),
+            ...(call.dimensions === undefined ? {} : { dimensions: call.dimensions }),
           });
-          return embeddings;
+          const cost = b.cost?.(result);
+          if (cost) ctx.record?.(cost);
+          return result.embeddings;
         } catch (err) {
           if (limited && rateLimitedFrom(err)) throw new HttpStatusError(429, limited);
           throw err;
@@ -59,16 +90,61 @@ function textModel(provider: unknown, id: string): EmbeddingModel {
   return make.call(provider, id);
 }
 
-export const gateway = sdkRoute(async (ctx) => {
-  const { createGateway } = await import("ai");
+const base64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+const dataUri = (mime: string, b: Uint8Array) => `data:${mime};base64,${base64(b)}`;
+const resizable = (route: RouteName, ctx: RouteContext) =>
+  (catalogModel(route, ctx.vendor, ctx.model)?.allowedDims.length ?? 0) > 1;
+
+/** A finite number, or a non-empty numeric string; anything else (null, "", []) is no cost. */
+function usd(value: unknown): number | undefined {
+  const n =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : Number.NaN;
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function gatewayCost(result: EmbedResult): RouteCost | undefined {
+  const cost = usd((result.providerMetadata?.gateway as { cost?: unknown } | undefined)?.cost);
+  return cost === undefined ? undefined : { usd: cost };
+}
+
+const BILLED = { input_tokens: "inputTokens", image_tokens: "imageTokens" } as const;
+
+function cohereCost(result: EmbedResult): RouteCost | undefined {
+  const units: Record<string, number> = {};
+  for (const r of result.responses ?? []) {
+    const billed = (r?.body as { meta?: { billed_units?: Record<string, unknown> } } | undefined)
+      ?.meta?.billed_units;
+    for (const [wire, key] of Object.entries(BILLED)) {
+      const n = billed?.[wire];
+      if (typeof n === "number" && Number.isFinite(n)) units[key] = (units[key] ?? 0) + n;
+    }
+  }
+  return Object.keys(units).length > 0 ? { billedUnits: units } : undefined;
+}
+
+export const gateway = sdkRoute("gateway", async (ctx) => {
+  const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
   const provider = createGateway({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
   return {
     model: textModel(provider, `${ctx.vendor}/${ctx.model}`),
-    providerOptions: { gateway: { only: [ctx.vendor], order: [ctx.vendor] } },
+    providerOptions: {
+      gateway: {
+        only: [ctx.vendor],
+        order: [ctx.vendor],
+        zeroDataRetention: true,
+        disallowPromptTraining: true,
+      },
+    },
+    ...(resizable("gateway", ctx) ? { dimensions: ctx.dimension } : {}),
+    cost: gatewayCost,
   };
 });
 
-export const openrouter = sdkRoute(async (ctx) => {
+export const openrouter = sdkRoute("openrouter", async (ctx) => {
   const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
   const provider = createOpenRouter({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
   const make = provider.textEmbeddingModel ?? provider.embedding;
@@ -79,8 +155,8 @@ export const openrouter = sdkRoute(async (ctx) => {
   };
 });
 
-export const openai = sdkRoute(async (ctx) => {
-  const { createOpenAI } = await import("@ai-sdk/openai");
+export const openai = sdkRoute("openai", async (ctx) => {
+  const { createOpenAI } = await loadPeer<typeof import("@ai-sdk/openai")>("@ai-sdk/openai");
   const provider = createOpenAI({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
   return {
     model: textModel(provider, ctx.model),
@@ -88,20 +164,109 @@ export const openai = sdkRoute(async (ctx) => {
   };
 });
 
-export const google = sdkRoute(async (ctx) => {
-  const { createGoogleGenerativeAI } = await import("@ai-sdk/google");
+export const google = sdkRoute("google", async (ctx) => {
+  const { createGoogleGenerativeAI } =
+    await loadPeer<typeof import("@ai-sdk/google")>("@ai-sdk/google");
   const provider = createGoogleGenerativeAI({
     apiKey: ctx.key,
     baseURL: ctx.baseURL,
     fetch: ctx.fetch,
   });
+  const part = (kind: EmbedderInput, b: Uint8Array) => ({
+    inlineData: {
+      mimeType: kind === "image" ? imageMime(b) : kind === "audio" ? audioMime(b) : videoMime(b),
+      data: base64(b),
+    },
+  });
   return {
     model: textModel(provider, ctx.model),
-    providerOptions: { google: { outputDimensionality: ctx.dimension } },
+    call: (kind, items) => ({
+      values: kind === "text" ? (items as string[]) : items.map(() => ""),
+      providerOptions: {
+        google: {
+          outputDimensionality: ctx.dimension,
+          ...(kind === "text" ? {} : { content: items.map((b) => [part(kind, b as Uint8Array)]) }),
+        },
+      },
+    }),
   };
 });
 
-export const mistral = sdkRoute(async (ctx) => {
+export const cohere = sdkRoute("cohere", async (ctx) => {
+  const { createCohere } = await loadPeer<typeof import("@ai-sdk/cohere")>("@ai-sdk/cohere");
+  // The SDK posts to `${baseURL}/embed`; the catalog's host is the API root, whose v2 API it wants.
+  const root = ctx.baseURL.replace(/\/+$/, "");
+  const provider = createCohere({
+    apiKey: ctx.key,
+    baseURL: /\/v\d+$/.test(root) ? root : `${root}/v2`,
+    fetch: ctx.fetch,
+  });
+  const options = {
+    inputType: "search_document",
+    ...(resizable("cohere", ctx) ? { outputDimension: ctx.dimension } : {}),
+  };
+  return {
+    model: textModel(provider, ctx.model),
+    call: (kind, items) =>
+      kind === "text"
+        ? { values: items as string[], providerOptions: { cohere: options } }
+        : {
+            values: items.map(() => ""),
+            providerOptions: {
+              cohere: {
+                ...options,
+                content: items.map((b) => [
+                  {
+                    type: "image_url",
+                    image_url: { url: dataUri(imageMime(b as Uint8Array), b as Uint8Array) },
+                  },
+                ]),
+              },
+            },
+          },
+    cost: cohereCost,
+  };
+});
+
+export const voyage = sdkRoute("voyage", async (ctx) => {
+  const { createVoyage } =
+    await loadPeer<typeof import("voyage-ai-provider")>("voyage-ai-provider");
+  const provider = createVoyage({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
+  const info = catalogModel("voyage", ctx.vendor, ctx.model);
+  if ((ctx.inputs ?? info?.inputs ?? []).includes("image")) {
+    return {
+      model: provider.multimodalEmbeddingModel(ctx.model) as unknown as EmbeddingModel,
+      call: (kind, items) =>
+        kind === "text"
+          ? { values: items as string[], providerOptions: { voyage: { inputType: "document" } } }
+          : {
+              values: items.map(() => ""),
+              providerOptions: {
+                voyage: {
+                  inputType: "document",
+                  content: items.map((b) => [
+                    {
+                      type: "image_base64",
+                      image_base64: dataUri(imageMime(b as Uint8Array), b as Uint8Array),
+                    },
+                  ]),
+                },
+              },
+            },
+    };
+  }
+  return {
+    model: provider.embeddingModel(ctx.model) as unknown as EmbeddingModel,
+    providerOptions: {
+      voyage: {
+        inputType: "document",
+        ...(resizable("voyage", ctx) ? { outputDimension: ctx.dimension } : {}),
+      },
+    },
+  };
+});
+
+export const mistral = sdkRoute("mistral", async (ctx) => {
   const { createMistral } = await import("@ai-sdk/mistral");
   const provider = createMistral({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
   return { model: textModel(provider, ctx.model) };
@@ -112,7 +277,7 @@ export const bedrock = (ctx: RouteContext): RouteClient => {
     throw new GroveIndexError("invalid_input", "the bedrock route needs a region");
   }
   const region = ctx.region;
-  return sdkRoute(async (c) => {
+  return sdkRoute("bedrock", async (c) => {
     const { createAmazonBedrock } = await import("@ai-sdk/amazon-bedrock");
     // An explicit baseURL (the caller's, else the region's host), region and apiKey keep the SDK
     // from reading AWS_* variables or signing with SigV4.

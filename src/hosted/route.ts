@@ -26,6 +26,12 @@ export const ROUTE_NAMES: readonly RouteName[] = [
   "twelvelabs",
 ];
 
+/** What one response reported it cost: `usd` in US dollars as the route's response states it; `billedUnits` the vendor's billed units, e.g. `{ inputTokens, imageTokens }`. */
+export interface RouteCost {
+  usd?: number;
+  billedUnits?: Record<string, number>;
+}
+
 /** What a route needs to build a client; the key is handed over explicitly, never read from a default variable. */
 export interface RouteContext {
   key: string;
@@ -35,6 +41,10 @@ export interface RouteContext {
   baseURL: string;
   fetch: typeof fetch;
   region?: string;
+  /** The kinds the embedder declared it takes; a route falls back to the catalog's, then text only. */
+  inputs?: readonly EmbedderInput[];
+  /** A route calls it once per successful response that reports a cost. */
+  record?: (cost: RouteCost) => void;
 }
 
 /** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */
@@ -52,11 +62,9 @@ export async function loadRoute(name: RouteName): Promise<RouteFactory> {
     case "google":
     case "mistral":
     case "bedrock":
-      return (await import("./routes/ai-sdk.ts"))[name];
     case "cohere":
-      return (await import("./routes/cohere.ts")).cohere;
     case "voyage":
-      return (await import("./routes/voyage.ts")).voyage;
+      return (await import("./routes/ai-sdk.ts"))[name];
     case "jina":
       return (await import("./routes/jina.ts")).jina;
     case "twelvelabs":

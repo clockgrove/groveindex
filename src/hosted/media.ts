@@ -12,6 +12,32 @@ export function imageMime(bytes: Uint8Array): string {
   throw new GroveIndexError("invalid_input", "image must be png, jpeg, webp or gif");
 }
 
+const ascii = (bytes: Uint8Array, from: number, to: number) =>
+  String.fromCharCode(...bytes.subarray(from, to));
+
+/** The MIME type of WAV, MP3, AAC, FLAC, Ogg or MP4-audio bytes, read from their signature; anything else is `unsupported_media`. */
+export function audioMime(bytes: Uint8Array): string {
+  if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WAVE") return "audio/wav";
+  if (ascii(bytes, 0, 4) === "fLaC") return "audio/flac";
+  if (ascii(bytes, 0, 4) === "OggS") return "audio/ogg";
+  if (ascii(bytes, 4, 8) === "ftyp") return "audio/mp4";
+  if (ascii(bytes, 0, 3) === "ID3") return "audio/mpeg";
+  if (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xf6) === 0xf0) return "audio/aac";
+  if (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0) return "audio/mpeg";
+  throw new GroveIndexError("unsupported_media", "audio must be wav, mp3, aac, flac, ogg or m4a");
+}
+
+/** The MIME type of MP4, QuickTime or WebM bytes, read from their signature; anything else is `unsupported_media`. */
+export function videoMime(bytes: Uint8Array): string {
+  if (ascii(bytes, 4, 8) === "ftyp") {
+    return ascii(bytes, 8, 12) === "qt  " ? "video/quicktime" : "video/mp4";
+  }
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return "video/webm";
+  }
+  throw new GroveIndexError("unsupported_media", "video must be mp4, quicktime or webm");
+}
+
 /** Width times height from a PNG, JPEG, GIF or WebP header; undefined when the header does not say. */
 export function imagePixels(bytes: Uint8Array): number | undefined {
   let mime: string;

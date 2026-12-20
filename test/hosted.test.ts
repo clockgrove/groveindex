@@ -8,6 +8,7 @@ import {
   rateLimitedFrom,
   type RouteClient,
   type RouteContext,
+  type RouteCost,
   type RouteFactory,
 } from "../src/hosted/route.ts";
 
@@ -151,6 +152,55 @@ describe("a hosted embedder", () => {
     sizes.length = 0;
     await b.embedTexts(["a", "b", "c"]);
     assert.deepEqual(sizes, [1, 1, 1]);
+  });
+
+  it("tallies what the route's responses reported", async () => {
+    const cohere = {
+      ...base,
+      route: "cohere",
+      vendor: "cohere",
+      model: "embed-english-v3.0",
+    } as const;
+    const recording =
+      (cost: RouteCost): RouteFactory =>
+      (ctx) => ({
+        embed: async (_k, items) => {
+          ctx.record?.(cost);
+          return items.map(() => vec(1024));
+        },
+      });
+    const idle = hostedEmbedder(cohere, { factory: recording({}) });
+    assert.deepEqual(idle.spent(), { requests: 0, usd: 0, billedUnits: {} });
+
+    const priced = hostedEmbedder(cohere, { factory: recording({ usd: 0.0001 }) });
+    await priced.embedTexts(Array.from({ length: 100 }, (_, i) => `t${i}`));
+    const s = priced.spent();
+    assert.equal(s.requests, 2);
+    assert.ok(typeof s.usd === "number" && Math.abs(s.usd - 0.0002) < 1e-12);
+    assert.deepEqual(s.billedUnits, {});
+
+    const billed = hostedEmbedder(cohere, {
+      factory: recording({ billedUnits: { inputTokens: 5, imageTokens: 3 } }),
+    });
+    await billed.embedTexts(["a"]);
+    await billed.embedTexts(["b"]);
+    assert.deepEqual(billed.spent(), {
+      requests: 2,
+      usd: "unknown",
+      billedUnits: { inputTokens: 10, imageTokens: 6 },
+    });
+    billed.spent().billedUnits.inputTokens = 0;
+    assert.equal(billed.spent().billedUnits.inputTokens, 10);
+  });
+
+  it("does not count a batch that failed", async () => {
+    const e = hostedEmbedder(base, {
+      factory: fake(async () => {
+        throw new Error("down");
+      }).factory,
+    });
+    await rejection(e.embedTexts(["a"]));
+    assert.deepEqual(e.spent(), { requests: 0, usd: 0, billedUnits: {} });
   });
 
   it("fails embedder_changed when a vector is not the configured dimension", async () => {

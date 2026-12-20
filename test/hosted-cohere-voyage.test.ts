@@ -52,9 +52,8 @@ const vec = (n: number, v: number) => Array.from({ length: n }, () => v);
 const cohereReply = (dim: number) => (b: any) =>
   json({
     id: "abc",
-    embeddings: { float: (b.texts ?? b.images).map(() => vec(dim, 3)) },
-    texts: b.texts ?? [],
-    meta: { api_version: { version: "2" } },
+    embeddings: { float: (b.texts ?? b.inputs).map(() => vec(dim, 3)) },
+    meta: { api_version: { version: "2" }, billed_units: { input_tokens: 1 } },
   });
 const voyageReply = (dim: number) => (b: any) =>
   json({
@@ -128,10 +127,18 @@ describe("cohere route", () => {
     const e = make("cohere", "embed-v4.0", fetchFn);
     assert.ok(e.embedImages);
     await e.embedImages([PNG]);
-    assert.equal(at(seen, 0).body.input_type, "image");
-    assert.deepEqual(at(seen, 0).body.images, [
-      `data:image/png;base64,${Buffer.from(PNG).toString("base64")}`,
+    assert.equal(at(seen, 0).body.input_type, "search_document");
+    assert.deepEqual(at(seen, 0).body.inputs, [
+      {
+        content: [
+          {
+            type: "image_url",
+            image_url: { url: `data:image/png;base64,${Buffer.from(PNG).toString("base64")}` },
+          },
+        ],
+      },
     ]);
+    assert.equal(at(seen, 0).auth, "Bearer secret-xyz");
 
     const fixed = recorder(cohereReply(1024));
     await make("cohere", "embed-english-v3.0", fixed.fetchFn).embedTexts(["a"]);
@@ -165,17 +172,54 @@ describe("cohere route", () => {
   });
 });
 
+describe("a model outside the catalog", () => {
+  it("embeds the images the caller declared on the cohere route", async () => {
+    const { seen, fetchFn } = recorder(cohereReply(512));
+    const e: any = hostedEmbedder({
+      route: "cohere",
+      vendor: "cohere",
+      model: "embed-v9.9-preview",
+      dimension: 512,
+      inputs: ["text", "image"],
+      key: { keyEnv: "TEST_KEY" },
+      env: { TEST_KEY: "secret-xyz" },
+      fetch: fetchFn,
+    });
+    const out = await e.embedImages([PNG]);
+    assert.equal(out.length, 1);
+    assert.equal(seen.length, 1);
+    assert.equal(at(seen, 0).body.inputs.length, 1);
+  });
+
+  it("embeds the images the caller declared on the voyage route", async () => {
+    const { seen, fetchFn } = recorder(voyageReply(1024));
+    const e: any = hostedEmbedder({
+      route: "voyage",
+      vendor: "voyage",
+      model: "voyage-multimodal-9-preview",
+      dimension: 1024,
+      inputs: ["text", "image"],
+      key: { keyEnv: "TEST_KEY" },
+      env: { TEST_KEY: "secret-xyz" },
+      fetch: fetchFn,
+    });
+    const out = await e.embedImages([PNG]);
+    assert.equal(out.length, 1);
+    assert.ok(at(seen, 0).url.endsWith("/multimodalembeddings"));
+  });
+});
+
 describe("voyage route", () => {
   it("embeds text with a text model, split at the limit, never taking images", async () => {
     const { seen, fetchFn } = recorder(voyageReply(256));
     const e = make("voyage", "voyage-3.5", fetchFn, 256);
     assert.equal(e.embedImages, undefined);
-    const out = await e.embedTexts(Array.from({ length: 1001 }, (_, i) => `t${i}`));
-    assert.equal(out.length, 1001);
+    const out = await e.embedTexts(Array.from({ length: 129 }, (_, i) => `t${i}`));
+    assert.equal(out.length, 129);
     assert.ok(Math.abs(Math.hypot(...at(out, 0)) - 1) < 1e-5);
     assert.deepEqual(
       seen.map((s) => s.body.input.length),
-      [1000, 1],
+      [128, 1],
     );
     assert.ok(at(seen, 0).url.startsWith("https://api.voyageai.com/v1/embeddings"));
     assert.equal(at(seen, 0).auth, "Bearer secret-xyz");
