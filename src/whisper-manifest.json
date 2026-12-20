@@ -1,44 +1,53 @@
 {
-  "id": "whisper-base",
-  "repo": "onnx-community/whisper-base",
-  "revision": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+  "id": "whisper-large-v3-turbo",
+  "repo": "onnx-community/whisper-large-v3-turbo",
+  "revision": "360ebcde2559d60bb474678be3c1de9ef347d01a",
   "primaryBase": "https://huggingface.co",
-  "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-whisper-base",
+  "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-whisper-large-v3-turbo",
   "files": [
     {
       "path": "config.json",
-      "sha256": "f4d0608f7d918166da7edb3e188de5ef1bfe70d9802e785d271fd88111e9cf4b",
-      "bytes": 2243
+      "sha256": "35cd83669f75bc2867f3b3a4461850392d5e308cd6ea951c3700539883c28df1",
+      "bytes": 1332
     },
     {
       "path": "generation_config.json",
-      "sha256": "61070cf8de25b1e9256e8e102ded49d8d24a8369ed36ef84fdf21549e68125a0",
-      "bytes": 3832
+      "sha256": "16f95291d2f47c944d3c2b19390bba7965666555c1ea2a0bdc850d1fab45612f",
+      "bytes": 3897
     },
     {
       "path": "preprocessor_config.json",
-      "sha256": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d",
-      "bytes": 339
+      "sha256": "7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711",
+      "bytes": 340
     },
     {
       "path": "tokenizer.json",
-      "sha256": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
-      "bytes": 2480466
+      "sha256": "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca",
+      "bytes": 2480617
     },
     {
       "path": "tokenizer_config.json",
-      "sha256": "2e036e4dbacfdeb7242c7d4ec4149f4a16e86026048f94d1637e3a8ee9c6a573",
-      "bytes": 282682
+      "sha256": "844b642c73a91359722f47b35705f7174686df33d252695d8572cf9ac03a6389",
+      "bytes": 282843
     },
     {
       "path": "onnx/encoder_model.onnx",
-      "sha256": "a9f3b752833b49e880dec91ee5b6d936112be7c3ea07c221024ba493439f46fe",
-      "bytes": 82468078
+      "sha256": "67241dccb6b4023e3e56b87e89a44077577f84c4f6fe3f629e3447dd27eabb59",
+      "bytes": 439254
+    },
+    {
+      "path": "onnx/encoder_model.onnx_data",
+      "sha256": "c87f74d17ea85478cd563a614215868eff35a8a7ec4ff692d1edd49413f56f86",
+      "bytes": 2547875840
     },
     {
       "path": "onnx/decoder_model_merged_quantized.onnx",
-      "sha256": "fa3ef9902734ce5ae6f9ef2bdb2ba9a6c4b5785b09f4f420ce036573dc9d090b",
-      "bytes": 53693315
+      "sha256": "61481bd3be3a445d5a4b9070e8f8b2c6cc4fbbbbdc9f0e7ed048a132b8b84e0d",
+      "bytes": 439936716
     }
-  ]
+  ],
+  "dtype": {
+    "encoder_model": "fp32",
+    "decoder_model_merged": "q8"
+  }
 }

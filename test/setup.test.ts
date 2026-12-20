@@ -13,7 +13,7 @@ import { loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
 import { chooseSpeech } from "../src/speech.ts";
 import { installedAudioModels, setup } from "../src/surface.ts";
-import { CLAP_MANIFEST, MOONSHINE_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import { CLAP_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
 
 const REV = "a".repeat(40);
 const contents: Record<string, string> = {
@@ -321,16 +321,16 @@ describe("audio setup", () => {
         return { id } as never;
       },
     };
-    await chooseSpeech(dir, "moonshine-base");
+    await chooseSpeech(dir, "whisper-large-v3-turbo");
     assert.deepEqual(await installedAudioModels(dir, loaders), {});
-    for (const f of MOONSHINE_MANIFEST.files) {
-      await mkdir(dirname(join(modelFolder(dir, MOONSHINE_MANIFEST), f.path)), { recursive: true });
-      await writeFile(join(modelFolder(dir, MOONSHINE_MANIFEST), f.path), "");
+    for (const f of WHISPER_MANIFEST.files) {
+      await mkdir(dirname(join(modelFolder(dir, WHISPER_MANIFEST), f.path)), { recursive: true });
+      await writeFile(join(modelFolder(dir, WHISPER_MANIFEST), f.path), "");
     }
     assert.deepEqual(await installedAudioModels(dir, loaders), {
-      transcriber: { id: "moonshine-base" },
+      transcriber: { id: "whisper-large-v3-turbo" },
     });
-    assert.deepEqual(loaded, ["moonshine-base"]);
+    assert.deepEqual(loaded, ["whisper-large-v3-turbo"]);
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -338,10 +338,11 @@ describe("audio setup", () => {
     const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
     await assert.rejects(
       setup({ models: dir }, undefined, "audio", { speech: "nope" }),
-      (e: GroveIndexError) => e.code === "invalid_input" && /moonshine-base/.test(e.hint ?? ""),
+      (e: GroveIndexError) =>
+        e.code === "invalid_input" && /whisper-large-v3-turbo/.test(e.hint ?? ""),
     );
     await assert.rejects(
-      setup({ models: dir }, undefined, "image", { speech: "moonshine-base" }),
+      setup({ models: dir }, undefined, "image", { speech: "whisper-large-v3-turbo" }),
       (e: GroveIndexError) => e.code === "invalid_input",
     );
     await rm(dir, { recursive: true, force: true });

@@ -59,17 +59,15 @@ gidx setup          # the image model; the same as `gidx setup image`
 gidx setup audio    # the audio models
 ```
 
-| Target            | Model                                           | Size                |
-| ----------------- | ----------------------------------------------- | ------------------- |
-| `image` (default) | SigLIP2 base, which embeds images and text      | 689,657,771 bytes   |
-| `audio`           | CLAP htsat-unfused, which embeds audio and text | 246,243,365 bytes   |
-|                   | Whisper base, which transcribes speech          | 138,930,955 bytes   |
-|                   | or, with `--speech whisper-large-v3-turbo`      | 2,991,020,839 bytes |
-|                   | or, with `--speech moonshine-base` (English)    | 127,216,337 bytes   |
+| Target            | Model                                            | Size                |
+| ----------------- | ------------------------------------------------ | ------------------- |
+| `image` (default) | SigLIP2 base, which embeds images and text       | 689,657,771 bytes   |
+| `audio`           | CLAP htsat-unfused, which embeds audio and text  | 246,243,365 bytes   |
+|                   | Whisper large-v3-turbo, which transcribes speech | 2,991,020,839 bytes |
 
 Each model is pinned to a Hugging Face revision, with a sha256 and size per file. Setup downloads from Hugging Face. When that host fails, it uses the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. Prints the model folder, one per line for `audio`. Any other target is `invalid_input`.
 
-`gidx setup audio --speech <model>` chooses the speech model: `whisper-base` (the default), `whisper-large-v3-turbo` or `moonshine-base`. The choice is recorded in the models folder as `speech.json`; a record that cannot be read or names no speech model is `invalid_input`, and `gidx setup audio --speech <model>` records one again. `--speech` with any other target is `invalid_input`.
+`gidx setup audio --speech <model>` chooses the speech model; `whisper-large-v3-turbo` is the default and the only one. The choice is recorded in the models folder as `speech.json`; a record that cannot be read or names no speech model is `invalid_input`, and `gidx setup audio --speech <model>` records one again. `--speech` with any other target is `invalid_input`.
 
 ```sh
 gidx setup web                                  # the Chromium headless shell
@@ -80,7 +78,7 @@ gidx setup web --cdp http://host:9222           # Chrome DevTools Protocol
 
 `gidx setup web` chooses the browser that [web indexing](#index-web-pages) captures with. With no option it installs the Chromium headless shell through playwright-core's installer; GroveIndex depends on `playwright-core`, so installing GroveIndex downloads no browser. `--channel chrome` uses an installed Chrome. `--connect <ws-endpoint>` uses a Playwright browser server and `--cdp <url>` a Chrome DevTools Protocol endpoint; both are remote browsers. Nothing is installed for `--channel`, `--connect` or `--cdp`. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it. An unreachable browser is `browser_missing`.
 
-Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Speech is transcribed in the language `--language` names; without it, Whisper detects each document's language from its first 30 seconds. Moonshine base is English-only.
+Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Speech is transcribed in the language `--language` names; without it, Whisper detects each document's language from its first 30 seconds.
 
 ### gidx index
 
