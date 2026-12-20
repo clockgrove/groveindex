@@ -104,6 +104,8 @@ The collection key is the caller's and means the same on every machine; its defa
 
 `openStore` opens a store in memory, in a folder, or at an `s3://`, `gs://` or `az://` URI with credentials read from named environment variables; pass it as `store` to `openIndex`.
 
+Blob store: `openBlobStore` stores and reads bytes by their sha256 hash in a folder or over HTTPS, with no server; see [docs/blob-store.md](docs/blob-store.md).
+
 Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
 
 ## Serve
