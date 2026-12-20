@@ -541,6 +541,23 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   return out;
 }
 
+/** Refuses an index that would send a document's content off this machine: a remote one, or one with a hosted space. */
+function assertKeepsLocal(d: IndexDescription): void {
+  const hosted = d.spaces.filter((s) => s.hosted !== undefined).map((s) => s.id);
+  if (d.backend !== "local" || hosted.length > 0) {
+    throw new GroveIndexError(
+      "invalid_input",
+      d.backend !== "local"
+        ? "This source's content stays on this machine; it is not sent to a remote index."
+        : `This source's content stays on this machine; it is not sent to the hosted space ${hosted.join(", ")}.`,
+      {
+        hint: "Index it into a local index whose spaces are all local.",
+        details: { backend: d.backend, hosted },
+      },
+    );
+  }
+}
+
 /** Syncs a source: lists it, then loads and sends only the documents the backend asks for. */
 export async function syncSource(
   index: Index,
@@ -554,9 +571,11 @@ export async function syncSource(
       { hint: "Commit or stash the changes, then index again." },
     );
   }
+  const described = await index.describe();
+  if (source.staysLocal === true) assertKeepsLocal(described);
   // The first request carries no content, so a gated transcriber's refusal could come only after
   // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
-  const t = (await index.describe()).transcriber;
+  const t = described.transcriber;
   if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
     const work = await pendingSource(
       index,

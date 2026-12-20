@@ -14,6 +14,7 @@ Every command takes these. Put them before or after the command name.
 | `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                           |
 | `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                                     |
 | `--models <dir>`            | see below                                    | Where the models are kept.                                                                                                    |
+| `--state <dir>`             | see below                                    | GroveIndex's state directory, which holds the podcast feed cache.                                                             |
 | `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.        |
 | `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                  |
 | `--embedder-profile <name>` | none                                         | The AWS profile for a `bedrock` embedder, in place of a key variable.                                                         |
@@ -31,7 +32,7 @@ Every command takes these. Put them before or after the command name.
 | `-V`, `--version`           |                                              | Print the version.                                                                                                            |
 | `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                        |
 
-The models folder is the first of: `--models`, `$GIDX_MODELS`, `$XDG_CACHE_HOME/groveindex/models`, `%LOCALAPPDATA%\groveindex\models` on Windows, and `~/.cache/groveindex/models`.
+The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache).
 
 With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup audio`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
@@ -100,6 +101,27 @@ indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0
 ```
 
 `gidx find` does not re-index. Run `gidx index` after the folder changes.
+
+#### Podcast feeds
+
+```sh
+gidx index --feed https://example.com/feed.xml --feed https://example.org/atom.xml
+gidx index --opml subscriptions.opml
+```
+
+`--feed <url>` (repeatable) and `--opml <file>` index the episodes of RSS 2.0 and Atom feeds, given by URL or listed in an OPML file, instead of the folder. The feeds are parsed with the iTunes and Podcast Index namespaces. Each run makes the feed documents match the feeds given; folder documents are untouched. Each item with an enclosure is one document:
+
+- Its id is the feed URL, `#`, and the item's `guid` (the enclosure URL when it has none).
+- Its `uri` is the episode's link, or else the enclosure URL.
+- Its text is the title and the show notes as plain text.
+- Its fields are `feed` (the feed's title), `published` (ISO 8601), `duration` (seconds), `enclosureType` and `media` (`audio`, `video`, or the enclosure type's first part).
+- Its version is its `guid`, enclosure URL and enclosure length.
+
+Only the feeds are fetched to list the episodes. An episode's enclosure downloads only when the index asks for that episode, streamed into a content-addressed cache at `<state>/feeds`. Feeds and enclosures are fetched with their `ETag` and `Last-Modified`, so a second run downloads nothing new. An `audio/*` enclosure takes the audio path above. A `video/*` enclosure takes the video path above; without FFmpeg it is never downloaded, and is indexed by its text and fields.
+
+A publisher's timed `podcast:transcript` (VTT, SRT, Podcast Index JSON, or one marked `rel="captions"`) becomes the episode's `transcript` views, anchored by its cues, and the transcriber does not run on that episode. An untimed transcript (plain text or HTML) joins the episode's text, and the transcriber still runs.
+
+Cached enclosures and publisher transcripts stay in the state directory. They go to no service except a transcriber you name: indexing feeds into a remote index (`--remote`), or into one with a hosted embedder or space, is refused with `invalid_input`. You must hold the rights to the episodes and transcripts to send them there.
 
 ### gidx find
 
@@ -312,6 +334,7 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ---------------------------------------------------------- |
 | `GROVEINDEX_API_KEY`                                                                                                                       | `serve`, `--remote`              | The server's API key (rename with `--key-env`)             |
 | `GIDX_MODELS`                                                                                                                              | every command                    | The model folder, when `--models` is not given             |
+| `GIDX_STATE`                                                                                                                               | every command                    | The state directory, when `--state` is not given           |
 | `GROVEINDEX_FFMPEG`                                                                                                                        | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given            |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                           | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits          |
 | `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `BRAVE_SEARCH_API_KEY`, `SERPAPI_API_KEY`                                      | `public`, `save`, `mcp --public` | The key of each keyed provider, read only when it is named |
