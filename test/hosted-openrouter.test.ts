@@ -1,0 +1,255 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { type HostedOptions, type HostedUsage, hostedEmbedder } from "../src/hosted/embedder.ts";
+
+const SENTINEL = "sentinel-default-key-999";
+const KEY = "sk-or-test";
+const DEFAULT_VARS = ["OPENROUTER_API_KEY", "OPENROUTER_SERVER_URL", "OPENAI_API_KEY"];
+
+interface Fixture {
+  source: string;
+  request: Record<string, unknown>;
+  status: number;
+  headers?: Record<string, string>;
+  response: unknown;
+}
+
+const fixture = (name: string): Fixture =>
+  JSON.parse(readFileSync(new URL(`./fixtures/openrouter/${name}.json`, import.meta.url), "utf8"));
+
+interface Seen {
+  url: URL;
+  headers: Record<string, string>;
+  body: Record<string, unknown>;
+}
+
+function replay(respond: (seen: Seen) => Response) {
+  const seen: Seen[] = [];
+  const fn: typeof fetch = async (input, init) => {
+    const req = input instanceof Request ? input : undefined;
+    const url = new URL(req ? req.url : String(input));
+    const headers: Record<string, string> = {};
+    new Headers(init?.headers ?? req?.headers).forEach((v, k) => {
+      headers[k.toLowerCase()] = v;
+    });
+    const raw = init?.body ?? (req ? await req.text() : "{}");
+    const entry = { url, headers, body: JSON.parse(String(raw)) };
+    seen.push(entry);
+    return respond(entry);
+  };
+  return { seen, fn };
+}
+
+const fromFixture = (f: Fixture) =>
+  replay(
+    () =>
+      new Response(JSON.stringify(f.response), {
+        status: f.status,
+        headers: { "content-type": "application/json", ...f.headers },
+      }),
+  );
+
+const png = (n: number) => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, n]);
+const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+
+const make = (fetchFn: typeof fetch, over: Partial<HostedOptions> = {}) =>
+  hostedEmbedder({
+    route: "openrouter",
+    vendor: "openai",
+    model: "text-embedding-3-small",
+    dimension: 512,
+    key: { keyEnv: "TEST_KEY" },
+    env: { TEST_KEY: KEY },
+    fetch: fetchFn,
+    ...over,
+  });
+
+describe("hosted embedders through the OpenRouter route", () => {
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const v of DEFAULT_VARS) {
+      saved[v] = process.env[v];
+      process.env[v] = SENTINEL;
+    }
+  });
+  afterEach(() => {
+    for (const v of DEFAULT_VARS) {
+      if (saved[v] === undefined) delete process.env[v];
+      else process.env[v] = saved[v];
+    }
+  });
+
+  it("embeds a text batch with zdr and dataCollection, in index order, and records usage", async () => {
+    const f = fixture("text-batch");
+    const rec = fromFixture(f);
+    const onUsage: HostedUsage[] = [];
+    const e = make(rec.fn, { zdr: true, dataCollection: "deny", onUsage: (u) => onUsage.push(u) });
+    assert.equal(e.id, "openrouter/openai/text-embedding-3-small");
+    const out = await e.embedTexts(["alpha", "beta", "gamma"]);
+
+    assert.equal(rec.seen.length, 1);
+    const s = rec.seen[0] as Seen;
+    assert.equal(s.url.href, "https://openrouter.ai/api/v1/embeddings");
+    assert.equal(s.headers.authorization, `Bearer ${KEY}`);
+    assert.ok(!JSON.stringify(s).includes(SENTINEL), "no default variable reaches the wire");
+    assert.deepEqual(s.body, f.request);
+
+    assert.equal(out.length, 3);
+    out.forEach((v, i) => {
+      assert.equal(v.length, 512);
+      assert.ok(Math.abs(Math.hypot(...v) - 1) < 1e-5);
+      assert.equal(v[i], 1, `vector ${i} is the one the service indexed ${i}`);
+    });
+
+    const expected = {
+      route: "openrouter",
+      vendor: "openai",
+      model: "text-embedding-3-small",
+      input: "text",
+      count: 3,
+      promptTokens: 3,
+      cost: 0.00000006,
+      isByok: false,
+    };
+    assert.deepEqual(e.usage, [expected]);
+    assert.deepEqual(onUsage, [expected]);
+  });
+
+  it("leaves zdr and data_collection out unless asked", async () => {
+    const rec = fromFixture(fixture("text-batch"));
+    await make(rec.fn).embedTexts(["alpha", "beta", "gamma"]);
+    const provider = (rec.seen[0] as Seen).body.provider;
+    assert.deepEqual(provider, { only: ["openai"], allow_fallbacks: false });
+  });
+
+  it("embeds images as image_url parts on a model outside the catalog", async () => {
+    const f = fixture("image-batch");
+    const rec = fromFixture(f);
+    const e = make(rec.fn, {
+      vendor: "google",
+      model: "gemini-embedding-2",
+      dimension: 4,
+      inputs: ["text", "image"],
+    });
+    assert.equal(e.id, "openrouter/google/gemini-embedding-2");
+    assert.ok(e.embedImages);
+    assert.equal(e.embedAudio, undefined);
+    const out = await e.embedImages?.([png(1), png(2)]);
+    assert.equal(out?.length, 2);
+    assert.deepEqual(Array.from(out?.[1] as Float32Array), [0, 1, 0, 0]);
+
+    const s = rec.seen[0] as Seen;
+    assert.deepEqual(s.body, f.request);
+    assert.deepEqual((s.body.input as unknown[])[0], {
+      content: [{ type: "image_url", image_url: { url: `data:image/png;base64,${b64(png(1))}` } }],
+    });
+    assert.deepEqual(e.usage, [
+      {
+        route: "openrouter",
+        vendor: "google",
+        model: "gemini-embedding-2",
+        input: "image",
+        count: 2,
+        promptTokens: 516,
+        cost: 0,
+        isByok: true,
+      },
+    ]);
+  });
+
+  it("sends audio and video as input_audio and input_video parts when the model takes them", async () => {
+    const wav = Uint8Array.from(
+      [..."RIFF", 0, 0, 0, 0, ..."WAVE"].map((c) => +(typeof c === "string" ? c.charCodeAt(0) : c)),
+    );
+    const mp4 = Uint8Array.from(
+      [0, 0, 0, 24, ..."ftypisom"].map((c) => (typeof c === "string" ? c.charCodeAt(0) : c)),
+    );
+    const rec = replay((s) => {
+      const n = (s.body.input as unknown[]).length;
+      return new Response(
+        JSON.stringify({
+          id: "gen-emb-3",
+          object: "list",
+          model: "acme/omni-embed",
+          data: Array.from({ length: n }, (_, i) => ({
+            object: "embedding",
+            index: i,
+            embedding: [1, 1, 1, 1],
+          })),
+          usage: { prompt_tokens: n, total_tokens: n },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    });
+    const e = make(rec.fn, {
+      vendor: "acme",
+      model: "omni-embed",
+      dimension: 4,
+      inputs: ["text", "audio", "video"],
+    });
+    assert.equal(e.embedImages, undefined);
+    await e.embedAudio?.([wav]);
+    await e.embedVideo?.([mp4]);
+    assert.deepEqual((rec.seen[0] as Seen).body.input, [
+      { content: [{ type: "input_audio", input_audio: { data: b64(wav), format: "wav" } }] },
+    ]);
+    assert.deepEqual((rec.seen[1] as Seen).body.input, [
+      { content: [{ type: "input_video", input_video: { data: b64(mp4), format: "mp4" } }] },
+    ]);
+    assert.equal((rec.seen[0] as Seen).body.dimensions, 4);
+    assert.deepEqual(
+      e.usage.map((u) => u.input),
+      ["audio", "video"],
+    );
+  });
+
+  it("turns a refused request into remote_failed with no key and no usage", async () => {
+    const f = fixture("refused");
+    const rec = fromFixture(f);
+    const e = make(rec.fn, { zdr: true, dataCollection: "deny" });
+    await assert.rejects(e.embedTexts(["alpha"]), (err: unknown) => {
+      const x = err as { code: string; message: string; details?: unknown };
+      assert.equal(x.code, "remote_failed");
+      assert.ok(x.message.includes("No endpoints found matching your data policy"));
+      assert.ok(!`${x.message}${JSON.stringify(x.details)}`.includes(KEY));
+      return true;
+    });
+    assert.deepEqual((rec.seen[0] as Seen).body, f.request);
+    assert.equal(e.usage.length, 0);
+  });
+
+  it("turns a 429 into rate_limited with the server's wait", async () => {
+    const rec = replay(
+      () =>
+        new Response(JSON.stringify({ error: { code: 429, message: "slow down" } }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "2" },
+        }),
+    );
+    const e = make(rec.fn);
+    await assert.rejects(e.embedTexts(["a"]), (err: unknown) => {
+      const x = err as { code: string; details: { retryAfterMs: number } };
+      assert.equal(x.code, "rate_limited");
+      assert.equal(x.details.retryAfterMs, 2000);
+      return true;
+    });
+    assert.equal(e.usage.length, 0);
+  });
+
+  it("rejects zdr and dataCollection off the openrouter route before any request", () => {
+    const rec = replay(() => new Response("{}"));
+    const bad = (over: Partial<HostedOptions>) =>
+      assert.throws(
+        () => make(rec.fn, { route: "openai", ...over }),
+        (e: unknown) => (e as { code: string }).code === "invalid_input",
+      );
+    bad({ zdr: true });
+    bad({ dataCollection: "deny" });
+    assert.throws(
+      () => make(rec.fn, { dataCollection: "allow" as "deny" }),
+      (e: unknown) => (e as { code: string }).code === "invalid_input",
+    );
+    assert.equal(rec.seen.length, 0);
+  });
+});

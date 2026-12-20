@@ -1,0 +1,22 @@
+{
+  "source": "https://openrouter.ai/docs/api/api-reference/embeddings/create-embeddings",
+  "request": {
+    "model": "openai/text-embedding-3-small",
+    "input": ["alpha"],
+    "encoding_format": "float",
+    "dimensions": 512,
+    "provider": {
+      "only": ["openai"],
+      "allow_fallbacks": false,
+      "zdr": true,
+      "data_collection": "deny"
+    }
+  },
+  "status": 404,
+  "response": {
+    "error": {
+      "code": 404,
+      "message": "No endpoints found matching your data policy"
+    }
+  }
+}
