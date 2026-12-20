@@ -1,7 +1,21 @@
-/** A plain folder as a source: each file is a document whose id is its path relative to the folder. */
+/**
+ * A plain folder as a source: each file is a document whose id is its path relative to the folder.
+ * An image file is one image view. An audio file (by extension) has media `audio` and is cut into
+ * 10-second mono 48 kHz windows, one `audio` view each with its start and end. WAV decodes in
+ * GroveIndex's own code; any other format decodes through FFmpeg, and without FFmpeg it yields no
+ * views and is indexed by its text and fields alone.
+ */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  AUDIO_EXTENSIONS,
+  audioWindows,
+  decodeAudio,
+  encodeWav,
+  isWav,
+  resolveFfmpeg,
+} from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LoadedDocument, Source, SourceDocument } from "./source.ts";
 import type { Fields } from "./store.ts";
@@ -11,6 +25,7 @@ export const FOLDER_FIELDS: Fields = {
   name: "string",
   ext: "string",
   size: "number",
+  media: "string",
 };
 
 /** `file` resolved against `dir`; throws `invalid_input` when the result is outside `dir`. */
@@ -27,7 +42,10 @@ export function resolveInside(dir: string, file: string): string {
   return abs;
 }
 
-export function folderSource(dir: string): Source {
+export function folderSource(
+  dir: string,
+  options: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = {},
+): Source {
   const root = resolve(dir);
 
   async function walk(rel: string, out: SourceDocument[]): Promise<void> {
@@ -39,6 +57,7 @@ export function folderSource(dir: string): Source {
       if (e.isDirectory()) await walk(relPath, out);
       else if (e.isFile()) {
         const abs = join(root, relPath);
+        const ext = extname(e.name).slice(1).toLowerCase();
         const s = await stat(abs);
         out.push({
           id: relPath,
@@ -48,8 +67,9 @@ export function folderSource(dir: string): Source {
           fields: {
             folder: rel,
             name: basename(e.name),
-            ext: extname(e.name).slice(1).toLowerCase(),
+            ext,
             size: s.size,
+            media: AUDIO_EXTENSIONS.has(ext) ? "audio" : "image",
           },
         });
       }
@@ -74,7 +94,19 @@ export function folderSource(dir: string): Source {
     },
     async load(doc: SourceDocument): Promise<LoadedDocument> {
       const bytes = new Uint8Array(await readFile(resolveInside(root, doc.path)));
-      return { bytes, views: [{ view: "", image: bytes }] };
+      if (!AUDIO_EXTENSIONS.has(extname(doc.path).slice(1).toLowerCase())) {
+        return { bytes, views: [{ view: "", image: bytes }] };
+      }
+      const ffmpeg = isWav(bytes) ? null : resolveFfmpeg(options);
+      if (ffmpeg === null && !isWav(bytes)) return { bytes, views: [] };
+      const samples = await decodeAudio(bytes, { ffmpeg });
+      const views = audioWindows(samples).map((w, i) => ({
+        view: `w${i}`,
+        kind: "audio" as const,
+        anchor: { startS: w.startS, endS: w.endS },
+        audio: encodeWav(w.samples),
+      }));
+      return { bytes, views };
     },
   };
 }

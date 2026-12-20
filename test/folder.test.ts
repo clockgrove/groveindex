@@ -44,9 +44,22 @@ describe("a plain folder as a source", () => {
       name: "red-lantern.PNG",
       ext: "png",
       size: 19,
+      media: "image",
     });
-    assert.deepEqual(docs[0]?.fields, { folder: "lamps/deep", name: "noext", ext: "", size: 1 });
-    assert.deepEqual(docs[2]?.fields, { folder: "", name: "top.txt", ext: "txt", size: 5 });
+    assert.deepEqual(docs[0]?.fields, {
+      folder: "lamps/deep",
+      name: "noext",
+      ext: "",
+      size: 1,
+      media: "image",
+    });
+    assert.deepEqual(docs[2]?.fields, {
+      folder: "",
+      name: "top.txt",
+      ext: "txt",
+      size: 5,
+      media: "image",
+    });
   });
 
   it("skips hidden files and folders, including the index folder", async () => {

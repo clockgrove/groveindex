@@ -1,0 +1,206 @@
+import assert from "node:assert/strict";
+import { chmod, existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { delimiter } from "node:path";
+import { after, describe, it } from "node:test";
+import { decodeWav, FFMPEG_ARGS } from "../src/audio.ts";
+import { folderSource } from "../src/folder.ts";
+import type { Source } from "../src/source.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { spokenWav } from "./helpers/wav.ts";
+
+const dirs: string[] = [];
+async function dir(name: string): Promise<string> {
+  const d = await tempDir(name);
+  dirs.push(d);
+  return d;
+}
+
+/** An `ffmpeg` that logs its arguments and writes `known` to stdout. */
+async function standIn(into: string, log: string): Promise<string> {
+  const known = join(into, "known.wav");
+  await writeFile(known, spokenWav("known clip"));
+  const path = join(into, "ffmpeg");
+  await writeFile(
+    path,
+    `#!/bin/sh\nprintf '%s\\n' "$@" >> '${log}'\n/bin/cat > /dev/null\n/bin/cat '${known}'\n`,
+  );
+  await new Promise<void>((ok, bad) => chmod(path, 0o755, (e) => (e ? bad(e) : ok())));
+  return path;
+}
+
+async function load(source: Source, id: string) {
+  const doc = (await source.list()).find((d) => d.id === id);
+  assert.ok(doc, id);
+  return { doc, loaded: await source.load(doc) };
+}
+
+async function knownViews(source: Source) {
+  const { loaded } = await load(source, "a.mp3");
+  assert.equal(loaded.views.length, 1);
+  const v = loaded.views[0];
+  assert.equal(v?.view, "w0");
+  assert.equal(v?.kind, "audio");
+  assert.deepEqual(v?.anchor, { startS: 0, endS: 10 / 48000 });
+  const wav = decodeWav(v?.audio ?? new Uint8Array());
+  assert.equal(wav.sampleRate, 48000);
+  assert.equal(wav.channels.length, 1);
+  assert.equal(wav.channels[0]?.length, 10);
+}
+
+describe("audio files in a folder source", () => {
+  after(() => cleanup(...dirs));
+
+  it("cuts a WAV into 10-second windows without running FFmpeg", async () => {
+    const root = await dir("fa-wav");
+    const bin = await dir("fa-bin");
+    const log = join(bin, "log.txt");
+    await standIn(bin, log);
+    await writeFile(join(root, "talk.WAV"), spokenWav("hello", { leadS: 24.999 }));
+    const source = folderSource(root, { env: { PATH: bin } });
+    const [doc] = await source.list();
+    assert.equal(doc?.fields?.media, "audio");
+    const { loaded } = await load(source, "talk.WAV");
+    assert.deepEqual(
+      loaded.views.map((v) => [v.view, v.kind]),
+      [
+        ["w0", "audio"],
+        ["w1", "audio"],
+        ["w2", "audio"],
+      ],
+    );
+    const len = Math.round(24.999 * 48000) + 5;
+    assert.deepEqual(
+      loaded.views.map((v) => v.anchor),
+      [
+        { startS: 0, endS: 10 },
+        { startS: 10, endS: 20 },
+        { startS: 20, endS: len / 48000 },
+      ],
+    );
+    for (const v of loaded.views) {
+      const wav = decodeWav(v.audio ?? new Uint8Array());
+      assert.equal(wav.sampleRate, 48000);
+      assert.equal(wav.channels.length, 1);
+    }
+    assert.equal(existsSync(log), false);
+  });
+
+  it("cuts exactly 25 seconds as 0-10, 10-20 and 20-25", async () => {
+    const root = await dir("fa-25");
+    await writeFile(join(root, "a.wav"), spokenWav("", { leadS: 25 }));
+    const { loaded } = await load(folderSource(root, { env: { PATH: "" } }), "a.wav");
+    assert.deepEqual(
+      loaded.views.map((v) => v.anchor),
+      [
+        { startS: 0, endS: 10 },
+        { startS: 10, endS: 20 },
+        { startS: 20, endS: 25 },
+      ],
+    );
+  });
+
+  it("brings 44.1 kHz stereo to 48 kHz mono", async () => {
+    const root = await dir("fa-stereo");
+    await writeFile(join(root, "s.wav"), spokenWav("ab", { rate: 44100, channels: 2, leadS: 1 }));
+    const { loaded } = await load(folderSource(root, { env: { PATH: "" } }), "s.wav");
+    assert.equal(loaded.views.length, 1);
+    const wav = decodeWav(loaded.views[0]?.audio ?? new Uint8Array());
+    assert.equal(wav.sampleRate, 48000);
+    assert.equal(wav.channels.length, 1);
+    assert.ok(Math.abs((wav.channels[0]?.length ?? 0) - 48000) < 10);
+  });
+
+  it("an empty WAV has no views", async () => {
+    const root = await dir("fa-empty");
+    await writeFile(join(root, "e.wav"), spokenWav(""));
+    const { loaded } = await load(folderSource(root, { env: { PATH: "" } }), "e.wav");
+    assert.deepEqual(loaded.views, []);
+  });
+
+  it("decodes other formats through the FFmpeg found on PATH (env option)", async () => {
+    const root = await dir("fa-env");
+    const bin = await dir("fa-bin");
+    const log = join(bin, "log.txt");
+    await standIn(bin, log);
+    await writeFile(join(root, "a.mp3"), "not really mp3");
+    await knownViews(folderSource(root, { env: { PATH: bin } }));
+    assert.deepEqual((await readFile(log, "utf8")).trimEnd().split("\n"), FFMPEG_ARGS);
+  });
+
+  it("finds FFmpeg on the process PATH when no env is given", async () => {
+    const root = await dir("fa-proc");
+    const bin = await dir("fa-bin");
+    const log = join(bin, "log.txt");
+    await standIn(bin, log);
+    await writeFile(join(root, "a.mp3"), "not really mp3");
+    const source = folderSource(root);
+    const saved = process.env.PATH;
+    const savedVar = process.env.GROVEINDEX_FFMPEG;
+    delete process.env.GROVEINDEX_FFMPEG;
+    process.env.PATH = `${bin}${delimiter}${saved ?? ""}`;
+    try {
+      await knownViews(source);
+    } finally {
+      process.env.PATH = saved;
+      if (savedVar !== undefined) process.env.GROVEINDEX_FFMPEG = savedVar;
+    }
+    assert.deepEqual((await readFile(log, "utf8")).trimEnd().split("\n"), FFMPEG_ARGS);
+  });
+
+  it("honours GROVEINDEX_FFMPEG and the ffmpeg option", async () => {
+    const root = await dir("fa-named");
+    const bin = await dir("fa-bin");
+    const empty = await dir("fa-empty-path");
+    const log = join(bin, "log.txt");
+    const fake = await standIn(bin, log);
+    await writeFile(join(root, "a.mp3"), "x");
+    await knownViews(folderSource(root, { env: { PATH: empty, GROVEINDEX_FFMPEG: fake } }));
+    await knownViews(folderSource(root, { ffmpeg: fake, env: { PATH: empty } }));
+    const lines = (await readFile(log, "utf8")).trimEnd().split("\n");
+    assert.deepEqual(lines, [...FFMPEG_ARGS, ...FFMPEG_ARGS]);
+  });
+
+  it("without FFmpeg a non-WAV file has no views while a WAV still does", async () => {
+    const root = await dir("fa-none");
+    const empty = await dir("fa-empty-path");
+    await writeFile(join(root, "a.mp3"), "x");
+    await writeFile(join(root, "b.wav"), spokenWav("hi", { leadS: 1 }));
+    const source = folderSource(root, { env: { PATH: empty } });
+    const mp3 = await load(source, "a.mp3");
+    assert.deepEqual(mp3.loaded.views, []);
+    assert.equal(Buffer.from(mp3.loaded.bytes).toString(), "x");
+    assert.equal((await load(source, "b.wav")).loaded.views.length, 1);
+  });
+
+  it("a failing FFmpeg or a corrupt WAV is decode_failed", async () => {
+    const root = await dir("fa-fail");
+    const bin = await dir("fa-bin");
+    const bad = join(bin, "ffmpeg");
+    await writeFile(bad, "#!/bin/sh\n/bin/cat > /dev/null\nexit 1\n");
+    await new Promise<void>((ok) => chmod(bad, 0o755, () => ok()));
+    await writeFile(join(root, "a.mp3"), "x");
+    await writeFile(join(root, "c.wav"), spokenWav("hello", { leadS: 1 }).subarray(0, 30));
+    const source = folderSource(root, { env: { PATH: bin } });
+    for (const id of ["a.mp3", "c.wav"]) {
+      await assert.rejects(
+        load(source, id),
+        (e: unknown) => (e as { code?: string }).code === "decode_failed",
+      );
+    }
+  });
+
+  it("loads images as one image view with media image", async () => {
+    const root = await dir("fa-img");
+    await mkdir(join(root, "x"));
+    await writeFile(join(root, "x", "p.png"), "pixels");
+    const source = folderSource(root, { env: { PATH: "" } });
+    const [doc] = await source.list();
+    assert.equal(doc?.fields?.media, "image");
+    const { loaded } = await load(source, "x/p.png");
+    assert.equal(loaded.views.length, 1);
+    assert.equal(loaded.views[0]?.view, "");
+    assert.equal(loaded.views[0]?.kind, undefined);
+  });
+});
