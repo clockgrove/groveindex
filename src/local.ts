@@ -17,6 +17,7 @@ import type {
   PutResult,
   RemoveResult,
   SpaceDescription,
+  StatusOptions,
 } from "./contract.ts";
 import type {
   IndexHit,
@@ -32,6 +33,7 @@ import type {
   SyncRequest,
   SyncResult,
 } from "./contract.ts";
+import { checkDrift } from "./canary.ts";
 import { fromBase64, sourceDocument } from "./contract.ts";
 import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -887,7 +889,7 @@ export class LocalIndex implements Index {
     };
   }
 
-  async status(): Promise<IndexStatus> {
+  async status(options?: StatusOptions): Promise<IndexStatus> {
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
     // The decoders are the source's: it decodes, so the report describes what runs.
@@ -906,6 +908,7 @@ export class LocalIndex implements Index {
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
       ...(decoders !== undefined && { decoders }),
+      ...(options?.checkDrift === true && { drift: await checkDrift(this.store, this.spaces) }),
     };
   }
 

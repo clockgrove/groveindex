@@ -226,9 +226,11 @@ export function indexFolder(
 export async function folderStatus(
   index: Index,
   folder: string,
-  { ffmpeg }: { ffmpeg?: string } = {},
+  { ffmpeg, checkDrift }: { ffmpeg?: string; checkDrift?: boolean } = {},
 ): Promise<IndexStatus> {
-  const { decoders: _theirs, ...status } = await index.status();
+  const { decoders: _theirs, ...status } = await index.status(
+    checkDrift === true ? { checkDrift } : {},
+  );
   if (!(await index.describe()).media.includes("audio")) return status;
   const decoders = folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }).decoders?.();
   return { ...status, ...(decoders !== undefined && { decoders }) };

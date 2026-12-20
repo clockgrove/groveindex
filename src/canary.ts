@@ -1,3 +1,4 @@
+import type { SpaceDrift } from "./contract.ts";
 import { cosine, type Embedder, embedderKey } from "./embedder.ts";
 import { sha256Hex } from "./source.ts";
 import type { Store } from "./store.ts";
@@ -30,12 +31,6 @@ export async function storeCanaries(store: Store, spaces: Embedder[]): Promise<v
     const [vec] = await space.embedTexts([CANARY_TEXT]);
     if (vec) await store.cacheVectors(embedderKey(space), [{ ...key(), vec }]);
   }
-}
-
-export interface SpaceDrift {
-  space: string;
-  /** Cosine between the stored canary and a fresh embedding of it; null when no canary is stored. */
-  cosine: number | null;
 }
 
 /** Re-embeds the canary once in each hosted space that has one and reports the cosine; writes nothing. */

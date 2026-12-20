@@ -281,6 +281,18 @@ export interface DecoderStatus {
   formats: string;
 }
 
+/** What `status` reports about one hosted space's canary. */
+export interface SpaceDrift {
+  space: string;
+  /** Cosine between the stored canary and a fresh embedding of it; null when no canary is stored. */
+  cosine: number | null;
+}
+
+export interface StatusOptions {
+  /** Re-embed each hosted space's canary and report the cosine; sends the canary to each hosted service. */
+  checkDrift?: boolean;
+}
+
 export interface IndexStatus {
   collection: string;
   backend: string;
@@ -291,6 +303,8 @@ export interface IndexStatus {
   fresh: boolean;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
+  /** One entry per hosted space, only when `checkDrift` was asked. */
+  drift?: SpaceDrift[];
 }
 
 export interface Index {
@@ -304,7 +318,7 @@ export interface Index {
   exampleVector(example: Example, space?: string): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
-  status(): Promise<IndexStatus>;
+  status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
   /** Removes pushed documents by id; an unknown id is skipped, a document of another origin is refused. */
