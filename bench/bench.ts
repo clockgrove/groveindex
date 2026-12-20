@@ -9,10 +9,16 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { arch, availableParallelism, cpus, platform, tmpdir, totalmem } from "node:os";
 import { extname, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { type FindQuery, type Index, pendingSource, syncSource, toBase64 } from "../src/index.ts";
+import {
+  type FindQuery,
+  type Index,
+  openIndex,
+  pendingSource,
+  syncSource,
+  toBase64,
+} from "../src/index.ts";
 import { type Embedder, normalize } from "../src/embedder.ts";
 import { LanceStore } from "../src/lance-store.ts";
-import { openIndex } from "../src/local.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
 import type { Fields, FieldValue, Row, Store } from "../src/store.ts";
 import { type Bar, passes } from "./bars.ts";
