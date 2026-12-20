@@ -20,6 +20,14 @@ export const isOperation = (s: string): s is Operation =>
 
 export const DEFAULT_KEY_VARIABLE = "GROVEINDEX_API_KEY";
 
+export const CAPABILITIES_PATH = "/v1/capabilities";
+
+/** What a server can do beyond the contract's operations. */
+export interface Capabilities {
+  /** True when the server reads a view sent as `sha256` and `mediaType` alone from its blob source. */
+  resolvesHashes: boolean;
+}
+
 export const operationPath = (collection: string, op: Operation): string =>
   `/v1/indexes/${encodeURIComponent(collection)}/${op}`;
 
@@ -41,6 +49,7 @@ const syncDocument = z.object({
         z.object({
           view: z.string(),
           sha256: z.string(),
+          mediaType: z.string().optional(),
           image: z.string().optional(),
           vector: vector.optional(),
         }),
@@ -128,6 +137,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   model_unpinned: 500,
   download_failed: 500,
   hash_mismatch: 500,
+  hash_unresolvable: 422,
   platform_unsupported: 500,
   remote_failed: 500,
 };
