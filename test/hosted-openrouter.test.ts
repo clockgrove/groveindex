@@ -122,7 +122,7 @@ describe("hosted embedders through the OpenRouter route", () => {
     const rec = fromFixture(fixture("text-batch"));
     await make(rec.fn).embedTexts(["alpha", "beta", "gamma"]);
     const provider = (rec.seen[0] as Seen).body.provider;
-    assert.deepEqual(provider, { only: ["openai"], allow_fallbacks: false, zdr: true });
+    assert.deepEqual(provider, { only: ["azure"], allow_fallbacks: false, zdr: true });
   });
 
   it("embeds images as image_url parts on a multimodal catalog model", async () => {
@@ -260,7 +260,7 @@ describe("hosted embedders through the OpenRouter route", () => {
   it("pins the listed provider for a model outside the catalog and needs provider for an unlisted one", async () => {
     const rec = fromFixture(fixture("text-batch"));
     for (const [vendor, model, slug] of [
-      ["mongodb", "voyage-4-large", "voyageai"],
+      ["perplexity", "pplx-embed-v1-4b", "perplexity"],
       ["mistralai", "codestral-embed-2505", "mistral"],
       ["qwen", "qwen3-embedding-8b", "deepinfra"],
     ] as const) {
@@ -304,7 +304,7 @@ describe("hosted embedders through the OpenRouter route", () => {
     assert.equal(rec.seen.length, 1);
   });
 
-  it("pins the catalog's provider and sends no dimensions for a fixed-size model", async () => {
+  it("pins the catalog's provider", async () => {
     const rec = replay(
       () =>
         new Response(
@@ -318,24 +318,14 @@ describe("hosted embedders through the OpenRouter route", () => {
           { headers: { "content-type": "application/json" } },
         ),
     );
-    const fixed = make(rec.fn, {
-      vendor: "mongodb",
-      model: "voyage-multimodal-3.5",
-      dimension: 1024,
-    });
-    await fixed.embedTexts(["a"]);
-    const s = rec.seen[0] as Seen;
-    assert.equal("dimensions" in s.body, false);
-    assert.deepEqual(s.body.provider, { only: ["voyageai"], allow_fallbacks: false, zdr: true });
-
     const cohere = make(rec.fn, { vendor: "cohere", model: "embed-5-fast", dimension: 1024 });
     await cohere.embedTexts(["a"]);
-    assert.deepEqual((rec.seen[1] as Seen).body.provider, {
+    assert.deepEqual((rec.seen[0] as Seen).body.provider, {
       only: ["cohere"],
       allow_fallbacks: false,
       zdr: true,
     });
-    assert.equal((rec.seen[1] as Seen).body.dimensions, 1024);
+    assert.equal((rec.seen[0] as Seen).body.dimensions, 1024);
   });
 
   it("lets the provider option override the catalog's", async () => {

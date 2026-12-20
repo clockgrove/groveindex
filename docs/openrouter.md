@@ -8,7 +8,7 @@ The list below is OpenRouter's API reference as read on 2026-12-20. Models come 
 
 - **Takes** is the input modalities OpenRouter lists. OpenRouter lists `file`, but GroveIndex sends only text, image, audio and video.
 - **Providers** is OpenRouter's provider slugs that serve the model.
-- **Pinned** is the provider the route sends in `provider.only`, with `allowFallbacks: false`. It is the provider whose slug matches the model's namespace, else the first OpenRouter lists. For open-weight models it is a host other than the model's maker, such as `deepinfra`. `provider: "<slug>"` pins another; a model not listed here needs it.
+- **Pinned** is the provider the route sends in `provider.only`, with `allowFallbacks: false`. It is a provider with a zero-data-retention endpoint ([`GET https://openrouter.ai/api/v1/endpoints/zdr`](https://openrouter.ai/api/v1/endpoints/zdr)): the one whose slug matches the model's namespace when it has one, else the first such provider OpenRouter lists. A model with no zero-data-retention provider is not listed. For open-weight models it is a host other than the model's maker, such as `deepinfra`. `provider: "<slug>"` pins another; a model not listed here needs it.
 - **Dimensions** is the catalog's default size first, then the other sizes the model accepts. A model with "—" is outside the catalog. The caller gives `dimension`, and `inputs` for images.
 - **Prices** are OpenRouter's, in US dollars. Its `prompt` price per token is shown per 1M tokens. Its `image` price is per input image. Its `image_token` and `audio` prices are per token, shown per 1M tokens.
 
@@ -19,13 +19,8 @@ The list below is OpenRouter's API reference as read on 2026-12-20. Models come 
 | `cohere/embed-5-fast`                   | text, image | `cohere`                                               | `cohere`     | $0.08               | $0.4 per 1M image tokens   | 2048, 256, 512, 768, 1024, 1536 |
 | `cohere/embed-5-pro`                    | text, image | `cohere`                                               | `cohere`     | $0.12               | $0.4 per 1M image tokens   | 2048, 256, 512, 768, 1024, 1536 |
 | `mistralai/codestral-embed-2505`        | text        | `mistral`                                              | `mistral`    | $0.15               | —                          | —                               |
-| `mongodb/voyage-4`                      | text        | `voyageai`                                             | `voyageai`   | $0.06               | —                          | 1024, 256, 512, 2048            |
-| `mongodb/voyage-4-large`                | text        | `voyageai`                                             | `voyageai`   | $0.12               | —                          | —                               |
-| `mongodb/voyage-4-lite`                 | text        | `voyageai`                                             | `voyageai`   | $0.02               | —                          | —                               |
-| `mongodb/voyage-code-4`                 | text        | `voyageai`                                             | `voyageai`   | $0.12               | —                          | —                               |
-| `mongodb/voyage-multimodal-3.5`         | text, image | `voyageai`                                             | `voyageai`   | $0.12               | —                          | 1024                            |
 | `nvidia/nemotron-3.5-embed-1b`          | text, image | `deepinfra`                                            | `deepinfra`  | $0.015              | $0.035 per 1M image tokens | —                               |
-| `openai/text-embedding-3-large`         | text        | `azure`, `openai`                                      | `openai`     | $0.13               | —                          | 3072, 256, 1024                 |
+| `openai/text-embedding-3-large`         | text        | `azure`, `openai`                                      | `azure`      | $0.13               | —                          | 3072, 256, 1024                 |
 | `perplexity/pplx-embed-v1-0.6b`         | text        | `perplexity`                                           | `perplexity` | $0.004              | —                          | —                               |
 | `perplexity/pplx-embed-v1-4b`           | text        | `perplexity`                                           | `perplexity` | $0.03               | —                          | —                               |
 | `perplexity/pplx-embed-v2-context-0.6b` | text, image | `perplexity`                                           | `perplexity` | $0.02               | $0.4 per 1M image tokens   | —                               |

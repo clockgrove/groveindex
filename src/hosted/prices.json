@@ -158,7 +158,7 @@
     "model": "amazon.nova-2-multimodal-embeddings-v1:0",
     "input": "image",
     "unit": "image",
-    "usd": 0.00006,
+    "usd": 6e-5,
     "source": "https://aws.amazon.com/bedrock/pricing/"
   },
   {
@@ -276,33 +276,6 @@
     "input": "image",
     "unit": "image",
     "usd": "unknown",
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "mongodb",
-    "model": "voyage-multimodal-3.5",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.12,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "mongodb",
-    "model": "voyage-multimodal-3.5",
-    "input": "image",
-    "unit": "image",
-    "usd": "unknown",
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "mongodb",
-    "model": "voyage-4",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.06,
     "source": "https://openrouter.ai/api/v1/embeddings/models"
   },
   {

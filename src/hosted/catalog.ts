@@ -145,9 +145,7 @@ const both: HostedInput[] = ["text", "image"];
 const OPENROUTER: [string, string, number, EmbedderInput[], number[], string][] = [
   ["cohere", "embed-5-fast", 2048, ["text", "image"], [256, 512, 768, 1024, 1536], "cohere"],
   ["cohere", "embed-5-pro", 2048, ["text", "image"], [256, 512, 768, 1024, 1536], "cohere"],
-  ["mongodb", "voyage-multimodal-3.5", 1024, ["text", "image"], [], "voyageai"],
-  ["mongodb", "voyage-4", 1024, ["text"], [256, 512, 2048], "voyageai"],
-  ["openai", "text-embedding-3-large", 3072, ["text"], [256, 1024], "openai"],
+  ["openai", "text-embedding-3-large", 3072, ["text"], [256, 1024], "azure"],
 ];
 
 export const CATALOG: readonly CatalogModel[] = [
@@ -199,14 +197,11 @@ export function catalogModel(route: RouteName, vendor: string, model: string) {
 
 /**
  * The provider slug that serves each OpenRouter embedding model outside the catalog, from
- * `GET https://openrouter.ai/api/v1/models/{id}/endpoints` (docs/openrouter.md): the slug matching
- * the model's namespace, else the first listed. A model's namespace is often not its provider's slug.
+ * `GET https://openrouter.ai/api/v1/models/{id}/endpoints` (docs/openrouter.md): a provider with a zero-data-retention
+ * endpoint, since every request sends `zdr: true`. A model's namespace is often not its provider's slug.
  */
 const OPENROUTER_PROVIDERS: Record<string, string> = {
   "mistralai/codestral-embed-2505": "mistral",
-  "mongodb/voyage-4-large": "voyageai",
-  "mongodb/voyage-4-lite": "voyageai",
-  "mongodb/voyage-code-4": "voyageai",
   "nvidia/nemotron-3.5-embed-1b": "deepinfra",
   "perplexity/pplx-embed-v1-0.6b": "perplexity",
   "perplexity/pplx-embed-v1-4b": "perplexity",
