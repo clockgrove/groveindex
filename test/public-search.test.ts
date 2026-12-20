@@ -1,0 +1,282 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import type { IndexHit } from "../src/contract.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { RRF_K } from "../src/find.ts";
+import {
+  type PublicCandidate,
+  type PublicHit,
+  type PublicLicence,
+  type PublicProvider,
+  providerFetch,
+} from "../src/public/provider.ts";
+import { fusePublic, searchPublic } from "../src/public/search.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { type PublicServer, type Route, startPublicServer } from "./helpers/public-server.ts";
+
+interface Item {
+  id: string;
+  caption: string;
+  licence?: PublicLicence;
+  thumb404?: boolean;
+}
+
+const rules = { cache: "query", hotlink: false, note: "test" } as const;
+
+function provider(id: string, base: string, paid = false): PublicProvider {
+  return {
+    id,
+    paid,
+    rules,
+    async search(request, ctx) {
+      const url = `${base}/${id}/search?q=${encodeURIComponent(request.words)}&n=${request.limit}`;
+      const body = (await (await providerFetch(ctx, "search", url)).json()) as PublicCandidate[];
+      return body;
+    },
+    async thumbnail(candidate, ctx) {
+      const response = await providerFetch(ctx, "thumbnail", candidate.thumbnail as string);
+      return new Uint8Array(await response.arrayBuffer());
+    },
+  };
+}
+
+function routes(id: string, items: Item[], searchStatus = 200): Route[] {
+  const list = items.map((it) => ({
+    id: it.id,
+    title: it.caption,
+    thumbnail: `{{base}}/${id}/thumb/${it.id}`,
+    landing: `https://example.test/${id}/${it.id}`,
+    licence: it.licence ?? "by",
+    attribution: `${it.caption} by someone`,
+  }));
+  return [
+    { path: `/${id}/search`, status: searchStatus, body: JSON.stringify(list) },
+    ...items.map(
+      (it): Route => ({
+        path: `/${id}/thumb/${it.id}`,
+        status: it.thumb404 ? 404 : 200,
+        contentType: "image/jpeg",
+        body: it.caption,
+      }),
+    ),
+  ];
+}
+
+const ALPHA: Item[] = [
+  { id: "a1", caption: "red barn" },
+  { id: "a2", caption: "blue sea" },
+  { id: "a3", caption: "blue sea boat" },
+  { id: "a4", caption: "green forest" },
+];
+const BETA: Item[] = [
+  { id: "b1", caption: "yellow desert" },
+  { id: "b2", caption: "blue sea wave" },
+];
+
+let server: PublicServer | undefined;
+afterEach(async () => {
+  await server?.close();
+  server = undefined;
+});
+
+async function setup(extra: Route[] = [], alpha = ALPHA, beta = BETA) {
+  server = await startPublicServer([
+    ...routes("alpha", alpha),
+    ...routes("beta", beta),
+    ...routes("gamma", [{ id: "g1", caption: "blue sea gull" }]),
+    ...extra,
+  ]);
+  const providers = [
+    provider("alpha", server.base),
+    provider("beta", server.base),
+    provider("gamma", server.base, true),
+  ];
+  return { server, providers, embedder: new ScriptedEmbedder() };
+}
+
+const rejects = (p: Promise<unknown>) =>
+  assert.rejects(p, (e) => e instanceof GroveIndexError && e.code === "invalid_input" && !!e.hint);
+
+describe("searchPublic", () => {
+  it("ranks by the words against the thumbnails and fuses with the provider order", async () => {
+    const { providers, embedder } = await setup();
+    const r = await searchPublic(
+      { words: "blue sea", providers: ["alpha"] },
+      { embedder, providers },
+    );
+    assert.equal(r.hits[0]?.id, "a2");
+    const top = r.hits[0] as PublicHit;
+    assert.equal(top.provider, "alpha");
+    assert.equal(top.landing, "https://example.test/alpha/a2");
+    assert.equal(top.licence, "by");
+    assert.equal(top.attribution, "blue sea by someone");
+    assert.deepEqual(
+      top.signals.map((s) => [s.signal, s.rank]),
+      [
+        ["provider", 2],
+        ["words-image", 1],
+      ],
+    );
+    assert.equal(top.score, 1 / (RRF_K + 2) + 1 / (RRF_K + 1));
+    assert.deepEqual(
+      r.hits.map((h) => h.rank),
+      [1, 2, 3, 4],
+    );
+    for (const h of r.hits) {
+      assert.equal("vector" in h, false);
+      assert.equal("bytes" in h, false);
+    }
+    assert.deepEqual(r.providers, [{ id: "alpha", paid: false, rules }]);
+  });
+
+  it("an example only re-ranks and never changes what the words found", async () => {
+    const { server, providers, embedder } = await setup();
+    const q = { words: "blue sea", providers: ["alpha", "beta"], limit: 10 };
+    const plain = await searchPublic(q, { embedder, providers });
+    const withExample = await searchPublic(
+      { ...q, example: { image: Buffer.from("green forest").toString("base64") } },
+      { embedder, providers },
+    );
+    assert.deepEqual(withExample.hits.map((h) => h.id).sort(), plain.hits.map((h) => h.id).sort());
+    assert.notDeepEqual(
+      withExample.hits.map((h) => h.id),
+      plain.hits.map((h) => h.id),
+    );
+    const rankOf = (hits: PublicHit[]) => hits.findIndex((h) => h.id === "a4");
+    assert.ok(rankOf(withExample.hits) < rankOf(plain.hits));
+    assert.ok(withExample.hits.every((h) => h.signals.some((s) => s.signal === "example")));
+    for (const req of server.requests.filter((x) => x.path.includes("/search"))) {
+      assert.equal(new URL(req.path, "http://x").searchParams.get("q"), "blue sea");
+    }
+  });
+
+  it("requires words and makes no request without them", async () => {
+    const { server, providers, embedder } = await setup();
+    for (const words of ["", "   "]) {
+      await rejects(searchPublic({ words, example: { vector: [1, 0] } }, { embedder, providers }));
+    }
+    assert.equal(server.requests.length, 0);
+  });
+
+  it("records every request, survives a failing provider and a missing thumbnail", async () => {
+    const beta = BETA.map((b) => (b.id === "b2" ? { ...b, thumb404: true } : b));
+    const { server, providers, embedder } = await setup([], ALPHA, beta);
+    const r = await searchPublic({ words: "blue sea" }, { embedder, providers });
+    const alphaCalls = r.calls.filter((c) => c.provider === "alpha");
+    assert.equal(alphaCalls[0]?.purpose, "search");
+    assert.equal(alphaCalls[0]?.url, `${server.base}/alpha/search?q=blue%20sea&n=20`);
+    assert.equal(alphaCalls.length, 5);
+    assert.ok(alphaCalls.every((c) => c.status === 200));
+    const b2 = r.hits.find((h) => h.id === "b2");
+    assert.deepEqual(
+      b2?.signals.map((s) => s.signal),
+      ["provider"],
+    );
+    assert.equal(r.calls.find((c) => c.url.endsWith("/beta/thumb/b2"))?.status, 404);
+  });
+
+  it("a provider whose search fails contributes nothing and the others still answer", async () => {
+    server = await startPublicServer([...routes("alpha", ALPHA, 500), ...routes("beta", BETA)]);
+    const providers = [provider("alpha", server.base), provider("beta", server.base)];
+    const r2 = await searchPublic(
+      { words: "blue sea" },
+      { embedder: new ScriptedEmbedder(), providers },
+    );
+    assert.equal(r2.calls.find((c) => c.provider === "alpha")?.status, 500);
+    assert.deepEqual(
+      r2.hits.map((h) => h.provider),
+      ["beta", "beta"],
+    );
+  });
+
+  it("calls a paid provider only when named and rejects an unknown id", async () => {
+    const { server, providers, embedder } = await setup();
+    const r = await searchPublic({ words: "blue sea" }, { embedder, providers });
+    assert.ok(!server.requests.some((x) => x.path.startsWith("/gamma")));
+    assert.deepEqual(
+      r.providers.map((p) => p.id),
+      ["alpha", "beta"],
+    );
+    const named = await searchPublic(
+      { words: "blue sea", providers: ["gamma"] },
+      { embedder, providers },
+    );
+    assert.deepEqual(
+      named.hits.map((h) => h.provider),
+      ["gamma"],
+    );
+    assert.ok(server.requests.some((x) => x.path.startsWith("/gamma/search")));
+    await assert.rejects(
+      searchPublic({ words: "x", providers: ["nope"] }, { embedder, providers }),
+      (e) =>
+        e instanceof GroveIndexError &&
+        e.code === "invalid_input" &&
+        (e.details.known as string[]).join() === "alpha,beta,gamma",
+    );
+  });
+
+  it("filters by licence and keeps unknown only when listed", async () => {
+    const items: Item[] = [
+      { id: "a1", caption: "blue sea", licence: "cc0" },
+      { id: "a2", caption: "blue sea boat", licence: "unknown" },
+      { id: "a3", caption: "blue sea sky", licence: "by" },
+    ];
+    const { providers, embedder } = await setup([], items);
+    const base = { words: "blue sea", providers: ["alpha"] };
+    const cc0 = await searchPublic({ ...base, licences: ["cc0"] }, { embedder, providers });
+    assert.deepEqual(
+      cc0.hits.map((h) => h.id),
+      ["a1"],
+    );
+    const withUnknown = await searchPublic(
+      { ...base, licences: ["cc0", "unknown"] },
+      { embedder, providers },
+    );
+    assert.deepEqual(withUnknown.hits.map((h) => h.id).sort(), ["a1", "a2"]);
+    const all = await searchPublic(base, { embedder, providers });
+    assert.equal(all.hits.find((h) => h.id === "a2")?.licence, "unknown");
+    await rejects(
+      searchPublic({ ...base, licences: ["gpl" as PublicLicence] }, { embedder, providers }),
+    );
+  });
+
+  it("cuts to the limit and asks providers for min(2*limit, 20)", async () => {
+    const { server, providers, embedder } = await setup();
+    const r = await searchPublic(
+      { words: "blue sea", providers: ["alpha"], limit: 2 },
+      { embedder, providers },
+    );
+    assert.equal(r.hits.length, 2);
+    assert.ok(
+      server.requests.some((x) => x.path.includes("/alpha/search") && x.path.endsWith("&n=4")),
+    );
+    await searchPublic(
+      { words: "blue sea", providers: ["beta"], limit: 50 },
+      { embedder, providers },
+    );
+    assert.ok(
+      server.requests.some((x) => x.path.includes("/beta/search") && x.path.endsWith("&n=20")),
+    );
+    const none = await searchPublic({ words: "blue", limit: 0 }, { embedder, providers });
+    assert.deepEqual([none.hits, none.calls], [[], []]);
+    await rejects(searchPublic({ words: "blue", limit: -1 }, { embedder, providers }));
+  });
+});
+
+describe("fusePublic", () => {
+  it("interleaves two lists by RRF, keeping each hit whole", () => {
+    const idx = (id: string) => ({ id }) as unknown as IndexHit;
+    const pub = (id: string) => ({ id }) as unknown as PublicHit;
+    const fused = fusePublic([idx("i1"), idx("i2")], [pub("p1"), pub("p2")]);
+    assert.deepEqual(
+      fused.map((f) => [f.source, f.rank, f.score, f.hit.id]),
+      [
+        ["index", 1, 1 / (RRF_K + 1), "i1"],
+        ["public", 2, 1 / (RRF_K + 1), "p1"],
+        ["index", 3, 1 / (RRF_K + 2), "i2"],
+        ["public", 4, 1 / (RRF_K + 2), "p2"],
+      ],
+    );
+    assert.equal(fusePublic([idx("i1")], [pub("p1")], 1).length, 1);
+  });
+});
