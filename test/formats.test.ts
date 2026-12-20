@@ -179,6 +179,26 @@ describe("workiq", () => {
       (docs[1]?.metadata?.sensitivityLabel as { name: string } | undefined)?.name,
       "Highly Confidential",
     );
+    // The hit's other text key and the retrieval wrapper's keys are kept, not dropped.
+    assert.equal(docs[1]?.markdown, "The night shift roster rotates every fortnight.");
+    assert.equal(docs[1]?.metadata?.content, "Roster summary: nights rotate.");
+    assert.equal(docs[1]?.metadata?.markdown, undefined);
+    assert.deepEqual(docs[0]?.metadata?.retrieval, {
+      markdown: "Two documents match: the budget plan [1] and the staff roster [2].",
+      resultCount: 2,
+    });
+  });
+
+  it("keeps a text key that did not become the text, and a list under results", async () => {
+    const [d] = await fromFormat("workiq", {
+      results: [{ id: "a", content: "first words", text: "second words", retrieval: "x" }],
+      resultCount: 1,
+    });
+    assert.equal(d?.markdown, "first words");
+    assert.equal(d?.metadata?.text, "second words");
+    assert.equal(d?.metadata?.content, undefined);
+    assert.equal(d?.metadata?.retrieval, "x");
+    assert.deepEqual(d?.metadata?._retrieval, { resultCount: 1 });
   });
 
   it("maps a fetch_blob result as bytes", async () => {

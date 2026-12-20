@@ -158,29 +158,44 @@ async function screenshotBase64(
   return value;
 }
 
+/** The keys a list of retrieve hits sits under, the published `retrievalHits` first. */
+const LIST_KEYS = ["retrievalHits", "results", "value", "items", "documents"];
+
 function workiq(input: unknown): PutDocument[] {
   const top = Array.isArray(input) ? input : [input];
-  const items: Obj[] = [];
+  const items: { item: Obj; retrieval?: Obj }[] = [];
   for (const entry of top) {
     const v = unwrapMcp(entry);
     const list = Array.isArray(v) ? v : [v];
     for (const one of list) {
       if (!isObj(one)) throw invalid("Unrecognized workiq result.");
-      const nested = ["results", "value", "items", "documents"]
-        .map((k) => one[k])
-        .find((x) => Array.isArray(x));
-      if (nested !== undefined && !("base64Content" in one)) {
+      const key = LIST_KEYS.find((k) => Array.isArray(one[k]));
+      if (key !== undefined && !("base64Content" in one)) {
+        // The wrapper's other keys (its markdown, resultCount, stoppedReason…) are kept on each hit.
+        const { [key]: nested, ...wrapper } = one;
+        const retrieval = Object.keys(wrapper).length > 0 ? wrapper : undefined;
         for (const item of nested as unknown[]) {
           if (!isObj(item)) throw invalid("A workiq result item is not an object.");
-          items.push(item);
+          items.push(retrieval === undefined ? { item } : { item, retrieval });
         }
-      } else items.push(one);
+      } else items.push({ item: one });
     }
   }
   if (items.length === 0) throw invalid("The workiq result holds no documents.");
-  return items.map((item, i) =>
-    typeof item.base64Content === "string" ? blob(item, i) : retrieved(item, i),
-  );
+  return items.map(({ item, retrieval }, i) => {
+    const doc = typeof item.base64Content === "string" ? blob(item, i) : retrieved(item, i);
+    if (retrieval !== undefined) {
+      doc.metadata = { ...doc.metadata, [key(doc.metadata, "retrieval")]: retrieval };
+    }
+    return doc;
+  });
+}
+
+/** `name`, or `name` prefixed with `_` until it is not a key of `o`. */
+function key(o: Obj | undefined, name: string): string {
+  let k = name;
+  while (o !== undefined && k in o) k = `_${k}`;
+  return k;
 }
 
 const sourceOf = (item: Obj): string | undefined =>
@@ -217,7 +232,7 @@ function blob(item: Obj, i: number): PutDocument {
 }
 
 function retrieved(item: Obj, i: number): PutDocument {
-  const markdown = [item.markdown, item.content, item.text].find((x) => typeof x === "string");
+  const textKey = ["markdown", "content", "text"].find((k) => typeof item[k] === "string");
   const uri = sourceOf(item);
   const id = firstString(item.entityId, item.id) ?? uri;
   if (id === undefined) throw invalid(`workiq item ${i} has no entityId, id or source URL.`);
@@ -228,12 +243,12 @@ function retrieved(item: Obj, i: number): PutDocument {
   if (title !== undefined) fields.title = title;
   const metadata: Obj = {};
   for (const [k, v] of Object.entries(item)) {
-    if (k === "markdown" || k === "content" || k === "text") continue;
+    if (k === textKey) continue;
     metadata[k] = v;
   }
   const doc: PutDocument = {
     id,
-    markdown: (markdown as string | undefined) ?? "",
+    markdown: textKey === undefined ? "" : (item[textKey] as string),
     fields,
     metadata,
     via: "workiq",
@@ -351,14 +366,26 @@ export async function fetchPublicImage(
       `${message} (${url}).`,
       cause === undefined ? {} : { cause },
     );
-  return new Promise<string>((resolve, reject) => {
+  return new Promise<string>((resolveDownload, rejectDownload) => {
+    // A total deadline: a host that trickles bytes never trips a socket idle timeout.
+    const deadline = setTimeout(() => {
+      reject(failed(`Download timed out after ${timeoutMs} ms`));
+      req.destroy();
+    }, timeoutMs);
+    const resolve = (v: string) => {
+      clearTimeout(deadline);
+      resolveDownload(v);
+    };
+    const reject = (e: unknown) => {
+      clearTimeout(deadline);
+      rejectDownload(e);
+    };
     const chunks: Buffer[] = [];
     let size = 0;
     const req = get(
       u,
       {
         ...(isIP(hostname) === 0 && { servername: hostname }),
-        timeout: timeoutMs,
         lookup: (_h, opts, cb) => {
           const done = cb as (e: null, a: unknown, f?: number) => void;
           if ((opts as { all?: boolean }).all) done(null, [{ address, family }]);
@@ -392,10 +419,6 @@ export async function fetchPublicImage(
         res.on("error", (e) => reject(failed("Download failed", e)));
       },
     );
-    req.on("timeout", () => {
-      reject(failed(`Download timed out after ${timeoutMs} ms`));
-      req.destroy();
-    });
     req.on("error", (e) => reject(failed("Download failed", e)));
   });
 }

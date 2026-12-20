@@ -80,7 +80,7 @@ Filter with `where`, such as `"language=en"` or `"statusCode=200"`; the [express
 | all of `metadata`, and every other key of the page (`links`, `html`, …) | `metadata`. A page key that collides with a metadata key goes under `metadata.page`. |
 | the format                                                              | `via: "firecrawl"`                                                                   |
 
-A screenshot that is a `data:` URL or base64 is used as it is. An `https` URL is downloaded, only when its host resolves to public addresses alone; the download is pinned to the checked address, follows no redirects, and stops after 30 seconds or at the body limit. An `http` URL or a private or loopback address is `invalid_input`, a failed download is `download_failed`, and a body over the limit is `payload_too_large`.
+A screenshot that is a `data:` URL or base64 is used as it is. An `https` URL is downloaded, only when its host resolves to public addresses alone; the download is pinned to the checked address, follows no redirects, and stops 30 seconds after it starts, however slowly bytes arrive, or at the body limit. An `http` URL or a private or loopback address is `invalid_input`, a failed download is `download_failed`, and a body over the limit is `payload_too_large`.
 
 ## A retrieve and a blob fetch
 
@@ -93,7 +93,9 @@ For `workiq`, pass the tool result of a retrieve or of a blob fetch. A retrieve 
     "format": "workiq",
     "result": {
       "structuredContent": {
-        "results": [
+        "markdown": "One document matches: the Q3 plan [1].",
+        "resultCount": 1,
+        "retrievalHits": [
           {
             "entityId": "doc-41",
             "title": "Q3 plan",
@@ -140,11 +142,11 @@ Search, keeping documents with one label:
 
 The result is an MCP tool result (its `structuredContent`, else its JSON text content), that object itself, or an array of them.
 
-A retrieve is one item, or a list under `results`, `value`, `items` or `documents`. Each item:
+A retrieve is one item, or a list of hits under `retrievalHits`, `results`, `value`, `items` or `documents`. The wrapper's other keys (its own `markdown`, `resultCount`, `stoppedReason` and so on) are kept on each hit's document as `metadata.retrieval`. Each item:
 
 | Source                                                                     | Document                 |
 | -------------------------------------------------------------------------- | ------------------------ |
-| `markdown`, else `content`, else `text`                                    | the text                 |
+| `markdown`, else `content`, else `text` (the others stay in `metadata`)    | the text                 |
 | `entityId`, else `id`, else the source URL                                 | `id`                     |
 | `sourceUrl`, `sourceURL`, `webUrl` or `url`                                | `uri`                    |
 | `sensitivityLabel`: a string, or an object's `name`, `displayName` or `id` | field `sensitivityLabel` |
