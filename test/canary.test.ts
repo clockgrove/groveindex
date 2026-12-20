@@ -108,8 +108,10 @@ describe("a hosted space stores a canary and reports drift only when asked", () 
     assert.equal(other?.units?.texts ?? 2, 2);
     assert.equal(rec.sent.length, 0);
 
-    await syncSource(index, textSource(TEXTS));
+    const synced = await syncSource(index, textSource(TEXTS));
     assert.equal(rec.canaries(), 1);
+    // The sync counts the canary it embedded, as pending() did before it.
+    assert.equal(synced.embeddedTexts, before.texts);
     const [hit] = await store.cachedVectors(embedderKey(hosted), [
       { sha256: sha256Hex(CANARY_TEXT), view: CANARY_VIEW },
     ]);

@@ -6,7 +6,7 @@ import { Command, CommanderError } from "commander";
 import type { Example, FindQuery, Index } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { Embedder } from "./embedder.ts";
+import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
@@ -219,6 +219,7 @@ function build(io: Io): Command {
     flag: string,
     dimension: [flag: string, value: string | undefined],
     region: string | undefined,
+    inputs?: EmbedderInput[],
   ): Embedder => {
     const parts = name.split("/");
     if (parts.length !== 3 || parts.some((part) => part === "")) {
@@ -241,6 +242,7 @@ function build(io: Io): Command {
       key: { keyEnv },
       ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
       ...(region !== undefined && { region }),
+      ...(inputs !== undefined && { inputs }),
     });
   };
 
@@ -266,6 +268,8 @@ function build(io: Io): Command {
           "--space-key-env",
           ["--space-dimension", g.spaceDimension],
           g.spaceRegion,
+          // A text space: images, audio and video stay in the image-text space, even with a multimodal model.
+          ["text"],
         ),
       ];
     }

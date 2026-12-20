@@ -1,5 +1,5 @@
 import type { SpaceDrift } from "./contract.ts";
-import { cosine, type Embedder, embedderKey } from "./embedder.ts";
+import { cosine, type Embedder, embedderKey, hostedOf } from "./embedder.ts";
 import { sha256Hex } from "./source.ts";
 import type { Store } from "./store.ts";
 
@@ -11,7 +11,7 @@ export const CANARY_TEXT =
 export const CANARY_VIEW = "#canary";
 
 /** Whether the embedder is a hosted one, that is, it carries a `hosted` descriptor. */
-export const isHosted = (e: Embedder): boolean => (e as { hosted?: unknown }).hosted !== undefined;
+export const isHosted = (e: Embedder): boolean => hostedOf(e) !== undefined;
 
 const key = () => ({ sha256: sha256Hex(CANARY_TEXT), view: CANARY_VIEW });
 
@@ -24,13 +24,19 @@ export async function storedCanary(
   return hit?.vec;
 }
 
-/** Embeds the canary in each hosted space that lacks one and stores it; never rewrites a stored one. */
-export async function storeCanaries(store: Store, spaces: Embedder[]): Promise<void> {
+/**
+ * Embeds the canary in each hosted space that lacks one and stores it; never rewrites a stored one.
+ * Returns how many canaries it embedded, the texts `pending()` counted for them.
+ */
+export async function storeCanaries(store: Store, spaces: Embedder[]): Promise<number> {
+  let embedded = 0;
   for (const space of spaces) {
     if (!isHosted(space) || (await storedCanary(store, space))) continue;
     const [vec] = await space.embedTexts([CANARY_TEXT]);
+    embedded++;
     if (vec) await store.cacheVectors(embedderKey(space), [{ ...key(), vec }]);
   }
+  return embedded;
 }
 
 /** Re-embeds the canary once in each hosted space that has one and reports the cosine; writes nothing. */

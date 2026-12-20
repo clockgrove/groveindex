@@ -307,7 +307,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   if ((await store.embedders()).length === 0) {
     await store.recordEmbedders(o.embedders.map(embedderRecord));
   }
-  await storeCanaries(store, o.embedders);
+  stats.embeddedTexts += await storeCanaries(store, o.embedders);
   return stats;
 }
 

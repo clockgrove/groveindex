@@ -154,4 +154,71 @@ describe("gidx --space, a hosted text space beside the image-text one", () => {
     assert.notEqual(r.code, 0);
     assert.match(r.stdout + r.stderr, /invalid_input/);
   });
+
+  test("a multimodal model named by --space embeds text only; images stay in the image-text space", async () => {
+    const dir = await tempDir("cli-text-space-multimodal");
+    const media = join(dir, "folder");
+    await mkdir(media);
+    await writeFile(join(media, "lantern.png"), "red lantern glowing on a wooden porch");
+    const bodies = join(dir, "bodies.log");
+    await writeFile(bodies, "");
+    const voyage = join(dir, "voyage.mjs");
+    await writeFile(
+      voyage,
+      `
+import { appendFileSync } from "node:fs";
+globalThis.fetch = async (_url, init) => {
+  appendFileSync(process.env.GIDX_TEST_BODIES, init.body + "\\n");
+  const b = JSON.parse(init.body);
+  const items = b.input ?? b.inputs;
+  const data = items.map((_, index) => ({
+    object: "embedding",
+    index,
+    embedding: Array.from({ length: 1024 }, (_, i) => ((index + i) % 7) + 1),
+  }));
+  return new Response(JSON.stringify({ object: "list", data, model: b.model, usage: { total_tokens: 1 } }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+};
+`,
+    );
+    const r = await new Promise<Run>((resolve) => {
+      execFile(
+        process.execPath,
+        [
+          "--import",
+          voyage,
+          "src/cli.ts",
+          "index",
+          "--folder",
+          media,
+          "--embedder",
+          "scripted",
+          "--space",
+          "voyage/voyage/voyage-multimodal-3",
+          "--space-key-env",
+          "GIDX_TEST_SPACE_KEY",
+          "--json",
+        ],
+        {
+          cwd: ROOT,
+          env: { ...process.env, GIDX_TEST_BODIES: bodies, GIDX_TEST_SPACE_KEY: SECRET },
+        },
+        (error, stdout, stderr) => {
+          const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+          resolve({ code, stdout, stderr });
+        },
+      );
+    });
+    assert.equal(r.code, 0, r.stderr);
+    quiet(r);
+    const sentBodies = (await readFile(bodies, "utf8")).split("\n").filter((l) => l !== "");
+    assert.ok(sentBodies.length > 0);
+    const all = sentBodies.join("\n");
+    assert.doesNotMatch(all, /image_base64|"type":"image/);
+    // The space still embeds the image's text view (its path) and the canary.
+    assert.match(all, /lantern\.png/);
+    assert.ok(all.includes(CANARY_TEXT));
+  });
 });
