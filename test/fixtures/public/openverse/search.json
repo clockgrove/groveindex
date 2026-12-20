@@ -1,0 +1,63 @@
+{
+  "result_count": 4,
+  "page_count": 1,
+  "page_size": 20,
+  "page": 1,
+  "results": [
+    {
+      "id": "3f2a9c1e-5b7d-4e8a-9a61-0c2d7e4f1a10",
+      "title": "Red lantern at dusk",
+      "url": "https://images.example.org/red-lantern.jpg",
+      "thumbnail": "{{base}}/v1/images/3f2a9c1e-5b7d-4e8a-9a61-0c2d7e4f1a10/thumb/",
+      "foreign_landing_url": "https://photos.example.org/lantern-1",
+      "creator": "Mei Tanaka",
+      "creator_url": "https://photos.example.org/mei",
+      "license": "by",
+      "license_version": "4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "attribution": "\"Red lantern at dusk\" by Mei Tanaka is licensed under CC BY 4.0. To view a copy of this license, visit https://creativecommons.org/licenses/by/4.0/.",
+      "provider": "flickr",
+      "source": "flickr"
+    },
+    {
+      "id": "7d6b0e42-18c3-4f95-b2a7-6e9d3a5c8b21",
+      "title": "Stone bridge in fog",
+      "url": "https://images.example.org/stone-bridge.jpg",
+      "thumbnail": "{{base}}/v1/images/7d6b0e42-18c3-4f95-b2a7-6e9d3a5c8b21/thumb/",
+      "foreign_landing_url": "https://photos.example.org/bridge-2",
+      "creator": "Jonas Weber",
+      "creator_url": "https://photos.example.org/jonas",
+      "license": "cc0",
+      "license_version": "1.0",
+      "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "provider": "stocksnap",
+      "source": "stocksnap"
+    },
+    {
+      "id": "a91c5d07-42e6-4b38-8f10-d3b7e2a64c32",
+      "title": "Red paper lantern festival",
+      "url": "https://images.example.org/lantern-festival.jpg",
+      "thumbnail": "{{base}}/v1/images/a91c5d07-42e6-4b38-8f10-d3b7e2a64c32/thumb/",
+      "foreign_landing_url": "https://commons.example.org/wiki/File:Lantern_festival.jpg",
+      "creator": "Ana Souza",
+      "license": "by-sa",
+      "license_version": "3.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+      "attribution": "\"Red paper lantern festival\" by Ana Souza is licensed under CC BY-SA 3.0.",
+      "provider": "wikimedia",
+      "source": "wikimedia"
+    },
+    {
+      "id": "c5e8f2a3-9d14-47b0-a6c9-1f3e7b8d2d43",
+      "title": "Old stone bridge",
+      "url": "https://images.example.org/old-bridge.jpg",
+      "thumbnail": "{{base}}/v1/images/c5e8f2a3-9d14-47b0-a6c9-1f3e7b8d2d43/thumb/",
+      "foreign_landing_url": "https://photos.example.org/bridge-4",
+      "creator": "Pia Lindqvist",
+      "license": "gfdl",
+      "license_version": "1.2",
+      "provider": "wikimedia",
+      "source": "wikimedia"
+    }
+  ]
+}
