@@ -5,8 +5,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Example, type Index, type SyncResult, syncSource } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { Embedder } from "./embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
+import { publicProviders } from "./public/providers.ts";
+import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedEmbedder } from "./scripted.ts";
 import { setupModel } from "./setup.ts";
 import { loadSiglip2 } from "./siglip2.ts";
@@ -34,6 +37,26 @@ export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(homedir(), ".cache", "groveindex", "models");
 }
 
+export async function loadEmbedder(
+  o: Pick<SurfaceOptions, "embedder" | "models">,
+): Promise<Embedder> {
+  return o.embedder === "scripted"
+    ? new ScriptedEmbedder()
+    : await loadSiglip2(o.models ?? defaultModelsDir());
+}
+
+/** Searches public image libraries; the embedder loads on the first query and is kept. */
+export function publicSearch(
+  o: Pick<SurfaceOptions, "embedder" | "models">,
+): (query: PublicQuery) => Promise<PublicResult> {
+  let embedder: Promise<Embedder> | undefined;
+  const providers = publicProviders();
+  return async (query) => {
+    embedder ??= loadEmbedder(o);
+    return searchPublic(query, { embedder: await embedder, providers });
+  };
+}
+
 export async function openSurfaceIndex(
   o: SurfaceOptions,
   { readOnly }: { readOnly?: boolean } = {},
@@ -47,10 +70,7 @@ export async function openSurfaceIndex(
       collection,
     });
   }
-  const embedder =
-    o.embedder === "scripted"
-      ? new ScriptedEmbedder()
-      : await loadSiglip2(o.models ?? defaultModelsDir());
+  const embedder = await loadEmbedder(o);
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),

@@ -54,3 +54,32 @@ export { MODEL_MANIFEST } from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 
 export { RRF_K } from "./find.ts";
+
+export { searchPublic, fusePublic, PUBLIC_POOL_MAX } from "./public/search.ts";
+export type { PublicQuery, PublicResult, SearchPublicOptions, FusedHit } from "./public/search.ts";
+export { publicProviders } from "./public/providers.ts";
+export { openverseProvider } from "./public/openverse.ts";
+export type { OpenverseOptions } from "./public/openverse.ts";
+export { commonsProvider } from "./public/commons.ts";
+export type { CommonsOptions } from "./public/commons.ts";
+export {
+  LICENCES,
+  isLicence,
+  normaliseLicence,
+  PUBLIC_USER_AGENT,
+  providerFetch,
+} from "./public/provider.ts";
+export type {
+  KnownLicence,
+  PublicLicence,
+  PublicRules,
+  PublicCandidate,
+  PublicCall,
+  PublicCallPurpose,
+  PublicContext,
+  PublicSearchRequest,
+  PublicProvider,
+  PublicSignal,
+  PublicSignalName,
+  PublicHit,
+} from "./public/provider.ts";
