@@ -283,7 +283,11 @@ export function indexFeeds(
     ffmpeg,
     publicOnly,
     rebuild,
+    sceneThreshold,
+    frameEveryS,
   }: {
+    sceneThreshold?: number;
+    frameEveryS?: number;
     feeds?: string[];
     opml?: string;
     state?: string;
@@ -298,6 +302,8 @@ export function indexFeeds(
     cacheDir: join(state ?? defaultStateDir(), "feeds"),
     ...(publicOnly !== undefined && { publicOnly }),
     ...(ffmpeg !== undefined && { ffmpeg }),
+    ...(sceneThreshold !== undefined && { sceneThreshold }),
+    ...(frameEveryS !== undefined && { frameEveryS }),
   });
   return syncSource(index, source, rebuild === true ? { rebuild } : {});
 }

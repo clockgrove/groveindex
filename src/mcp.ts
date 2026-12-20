@@ -227,6 +227,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ...(await indexFeeds(await index(), {
             ...(rebuild && { rebuild: true }),
             ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+            ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
+            ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
             ...(feeds !== undefined && { feeds }),
             ...(opml !== undefined && { opml: resolveInside(ctx.folder, opml) }),
             ...(ctx.state !== undefined && { state: ctx.state }),

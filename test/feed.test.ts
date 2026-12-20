@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { type IndexHit, syncSource } from "../src/contract.ts";
@@ -11,12 +12,15 @@ import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
 const OTTER = spokenWav("the otter crossed the river");
 const SECRET = spokenWav("secret words never heard");
 const PLAIN = spokenWav("a kettle whistles");
 const ATOM_AUDIO = spokenWav("the heron waits patiently");
+
+const FILM = "not really video";
 
 const VTT = `WEBVTT
 
@@ -56,6 +60,7 @@ describe("a podcast feed source", () => {
   let feedA: string;
   let feedB: string;
   let opmlPath: string;
+  let noPath: string;
   let cacheDir: string;
 
   before(async () => {
@@ -87,7 +92,7 @@ describe("a podcast feed source", () => {
         case "/b.wav":
           return send(200, "audio/wav", ATOM_AUDIO);
         case "/3.mp4":
-          return send(200, "video/mp4", "not really video");
+          return send(200, "video/mp4", FILM);
         case "/2.vtt":
           return send(200, "text/vtt", VTT);
         case "/4.txt":
@@ -107,6 +112,8 @@ describe("a podcast feed source", () => {
       opmlPath,
       `<?xml version="1.0"?><opml version="2.0"><head/><body><outline text="all"><outline type="rss" text="A" xmlUrl="${feedA}"/><outline type="rss" text="B" xmlUrl="${feedB}"/></outline></body></opml>`,
     );
+    noPath = join(dir, "no-ffmpeg");
+    await mkdir(noPath);
     cacheDir = join(dir, "cache");
     await mkdir(cacheDir);
   });
@@ -151,7 +158,8 @@ describe("a podcast feed source", () => {
     return local;
   }
 
-  const sourceA = () => feedSource({ feeds: [feedA], cacheDir });
+  // An empty PATH: no FFmpeg is found, whatever the machine has.
+  const sourceA = () => feedSource({ feeds: [feedA], cacheDir, env: { PATH: noPath } });
 
   describe("one feed", () => {
     let local: LocalIndex;
@@ -201,7 +209,7 @@ describe("a podcast feed source", () => {
       assert.ok(t.heard.some((h) => h.includes("otter")));
     });
 
-    it("indexes a video episode by its text and fields without requesting it", async () => {
+    it("indexes a video episode by its text and fields without requesting it, with no FFmpeg", async () => {
       const { hits } = await local.find({ words: "moving pictures of weather", limit: 5 });
       const hit = hits.find((h) => h.id === idOf("g3")) as IndexHit;
       assert.ok(hit);
@@ -234,12 +242,45 @@ describe("a podcast feed source", () => {
     const local = await open(new Recording());
     const dir = await tempDir("feed-opml-cache");
     dirs.push(dir);
-    await syncSource(local, feedSource({ opml: opmlPath, cacheDir: dir }));
+    await syncSource(local, feedSource({ opml: opmlPath, cacheDir: dir, env: { PATH: noPath } }));
     const otter = await local.find({ words: "otter", limit: 3 });
     assert.equal(otter.hits[0]?.id, `${feedA}#g1`);
     const heron = await local.find({ words: "heron waits", limit: 3 });
     assert.equal(heron.hits[0]?.id, `${feedB}#urn:b1`);
     assert.equal(heron.hits[0]?.uri, `${base}/ep/b1`);
+  });
+
+  it("takes the video path for a video episode when FFmpeg is found", async () => {
+    // The stand-in FFmpeg knows a video by file name: the cache keeps it under its SHA-256.
+    const name = createHash("sha256").update(FILM).digest("hex");
+    const stand = await videoStandIn({
+      [name]: {
+        video: true,
+        durationS: 20,
+        frames: [
+          { t: 0, caption: "red lantern on a porch" },
+          { t: 4.5, caption: "blue rowing boat on a calm lake" },
+        ],
+        speech: "the harbour bell rings twice",
+        leadS: 12,
+      },
+    });
+    const dir = await tempDir("feed-video-cache");
+    dirs.push(dir, stand.dir);
+    const local = await open(new Recording());
+    requests.length = 0;
+    await syncSource(
+      local,
+      feedSource({ feeds: [feedA], cacheDir: dir, ffmpeg: stand.ffmpeg, env: { PATH: noPath } }),
+    );
+    assert.ok(requests.some((r) => r.path === "/3.mp4" && r.status === 200));
+    const boat = await local.find({ words: "rowing boat", limit: 3 });
+    assert.equal(boat.hits[0]?.id, `${feedA}#g3`);
+    assert.deepEqual(boat.hits[0]?.anchor, { startS: 4.5, endS: 20 });
+    const bell = await local.find({ words: "harbour bell", limit: 3 });
+    assert.equal(bell.hits[0]?.id, `${feedA}#g3`);
+    const a = bell.hits[0]?.anchor as { startS: number; endS: number };
+    assert.ok(a.startS >= 10 && a.endS > a.startS);
   });
 
   it("needs feeds or an OPML file", () => {

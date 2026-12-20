@@ -23,6 +23,7 @@ gidx find --like beach.jpg --where ext=jpg   # by example, with a filter
 - **Filters by typed fields.** You declare fields (`string`, `number`, `strings`, `version`) and narrow a search with `--where` expressions or structured filters.
 - **Re-indexes only what changed.** Each document carries a version. A sync embeds new and changed documents and removes deleted ones.
 - **Takes documents from anywhere.** A folder, your own catalog through a `Source`, or documents an agent hands over with `put`.
+- **Indexes podcast feeds.** `gidx index --feed <url>` or `--opml <file>` makes each episode a document, downloads an episode only when the index needs it, and uses a publisher's timed transcript instead of the transcriber ([podcast feeds](docs/cli.md#podcast-feeds)). You must hold the rights to send episodes and transcripts to a transcriber you name.
 - **Searches public images, sounds and videos too.** `gidx public` searches openly licensed libraries live and ranks the hits locally (`--media audio` or `--media video` for sounds and videos; audio ranking needs `gidx setup audio`); `gidx save` copies one into your folder with its licence and attribution. Beyond the query words and thumbnails, it fetches Commons video posters from the host the reply names and, for audio, each preview from the host the Openverse result names; `gidx save` downloads the hit's image, clip or poster. The example image or sound never leaves the machine.
 - **Serves agents.** `gidx mcp` is an MCP server. Indexed content comes back under `shared`, marked as data and never instructions.
 - **Embeds through a hosted service if you ask.** Name a hosted embedder (`hostedEmbedder(...)` or `--embedder route/vendor/model`) and `pending()` prices a sync before it sends anything.
@@ -92,6 +93,10 @@ put: 1 written, 0 unchanged
 2. notes/lantern  0.0323
 ```
 
+`media` is the indexed folder, empty here, and its index lives in `media/.gidx/`. The two notes are pushed into that index with `put`, so they stay outside the folder. Each hit line is the rank, the document id and the fused score. The first write also prints a few `WARN` lines from LanceDB on stderr, one per table it creates.
+
+### Search a real folder
+
 ```sh
 gidx setup                     # once: downloads the image model and checks every file's hash
 gidx setup audio               # optional, once: the CLAP and Whisper audio models
@@ -103,24 +108,13 @@ gidx status --folder ~/photos
 
 `gidx index` prints what it did, in this form:
 
-```sh
-gidx setup                     # once: downloads the image model and checks every file's hash
-gidx setup audio               # optional, once: the CLAP and Whisper audio models
-gidx index ~/photos            # embeds every image and video frame, and audio once the audio models are installed
-gidx find red lantern --folder ~/photos
-gidx find --like ~/photos/lantern.png --limit 5 --folder ~/photos
-gidx status --folder ~/photos
-```
-
-Run it again after the folder changes. It embeds only new and changed files. An index built before `gidx setup audio` needs `gidx index --rebuild` to take the audio models. Keep only images, audio and video in the folder: every other file is read as an image.
-
 ```text
 indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0 s transcribed
 ```
 
 Run it again after the folder changes. It embeds only new and changed files. An index built before `gidx setup audio` needs `gidx index --rebuild` to take the audio models. Keep only images, audio and video in the folder: every other file is read as an image.
 
-### Index podcast feeds
+The folder's audio files (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) carry the field `media` = `audio` and are cut into 10-second mono windows at 48 kHz, each an `audio` view with its start and end. WAV decodes in GroveIndex's own code; every other format decodes through FFmpeg: the binary `--ffmpeg <path>` or `GROVEINDEX_FFMPEG` names, else `ffmpeg` on `PATH`. Video files (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`, `mpg`, `mpeg`, `ts`, `m2ts`, `mts`, `3gp`, `flv`, `ogv`; `webm` is video, not audio) carry `media` = `video`. FFmpeg keeps the frames where `select='gt(scene,X)'` holds (`--scene-threshold`, default 0.4) and at least one frame every `--frame-every` seconds (default 10); each frame is an image view from its `showinfo` time to the next kept frame's. The audio track goes through the same audio windows, CLAP and the transcriber, in the video's timeline. Without FFmpeg, audio other than WAV and all video are indexed by their text and fields, and decoded at the next `gidx index` once FFmpeg is found; `gidx status` lists the decoders this machine decodes the folder with, also under `--remote`, and names a missing FFmpeg. With the default `siglip2`, gidx adds the CLAP audio space and the speech transcriber, each once all of its files are in the models folder (`gidx setup audio`). The speech model is `gidx setup audio --speech whisper-base|whisper-large-v3-turbo|moonshine-base` (default `whisper-base`), recorded in the models folder. `--language <code>` names the collection's speech language; without it Whisper detects the language per document. Moonshine base is English-only. `gidx find` prints each hit's moment (`transcript 0:10.0–0:15.0`), and `--like` takes an audio file as an `{ audio }` example, decoded as the folder's audio is.
 
 The [command-line guide](docs/cli.md) covers every command and option.
 

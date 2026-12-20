@@ -128,6 +128,36 @@ export async function audioDocument(
   return { bytes, views };
 }
 
+/**
+ * A video file's loaded document: its scene-change frames as image views `f0`, `f1`, ... and its
+ * first audio stream's windows as audio views `w0`, `w1`, ..., each anchored on the video's timeline.
+ */
+export async function videoDocument(
+  ffmpeg: string,
+  path: string,
+  bytes: Uint8Array,
+  { sceneThreshold, frameEveryS }: { sceneThreshold: number; frameEveryS: number },
+): Promise<LoadedDocument> {
+  const video = await decodeVideo(ffmpeg, path, { sceneThreshold, frameEveryS });
+  return {
+    bytes,
+    sha256: sha256Hex(`video:${sceneThreshold}:${frameEveryS}:${sha256Hex(bytes)}`),
+    views: [
+      ...video.frames.map((f, i) => ({
+        view: `f${i}`,
+        anchor: { startS: f.startS, endS: f.endS },
+        image: f.image,
+      })),
+      ...audioWindows(video.audio ?? new Float32Array()).map((w, i) => ({
+        view: `w${i}`,
+        kind: "audio" as const,
+        anchor: { startS: w.startS, endS: w.endS },
+        audio: encodeWav(w.samples),
+      })),
+    ],
+  };
+}
+
 export function folderSource(
   dir: string,
   options: {
@@ -209,27 +239,10 @@ export function folderSource(
         if (ffmpeg === null) {
           return { bytes, sha256: sha256Hex(`no-ffmpeg:${sha256Hex(bytes)}`), views: [] };
         }
-        const video = await decodeVideo(ffmpeg, resolveInside(root, doc.path), {
+        return videoDocument(ffmpeg, resolveInside(root, doc.path), bytes, {
           sceneThreshold,
           frameEveryS,
         });
-        return {
-          bytes,
-          sha256: sha256Hex(`video:${sceneThreshold}:${frameEveryS}:${sha256Hex(bytes)}`),
-          views: [
-            ...video.frames.map((f, i) => ({
-              view: `f${i}`,
-              anchor: { startS: f.startS, endS: f.endS },
-              image: f.image,
-            })),
-            ...audioWindows(video.audio ?? new Float32Array()).map((w, i) => ({
-              view: `w${i}`,
-              kind: "audio" as const,
-              anchor: { startS: w.startS, endS: w.endS },
-              audio: encodeWav(w.samples),
-            })),
-          ],
-        };
       }
       if (!AUDIO_EXTENSIONS.has(ext)) {
         return { bytes, views: [{ view: "", image: bytes }] };

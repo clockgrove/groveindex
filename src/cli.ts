@@ -366,7 +366,7 @@ function build(io: Io): Command {
             o.feed !== undefined || o.opml !== undefined
               ? await indexFeeds(index, {
                   ...(o.rebuild && { rebuild: true }),
-                  ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+                  ...folderOptions(g),
                   ...(o.feed !== undefined && { feeds: o.feed }),
                   ...(o.opml !== undefined && { opml: o.opml }),
                   ...(g.state !== undefined && { state: g.state }),

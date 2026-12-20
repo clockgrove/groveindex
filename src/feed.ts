@@ -1,8 +1,10 @@
 /**
  * Podcast feeds as a source: RSS 2.0 and Atom feeds, given by URL or listed in an OPML file. Each
  * item with an enclosure is one document, id `<feed URL>#<guid>`. An `audio/*` enclosure takes the
- * audio path; a `video/*` enclosure is media `video` and is indexed by its text and fields. Only
- * feeds are fetched when listing; an enclosure or transcript downloads when its episode is loaded.
+ * audio path; a `video/*` enclosure is media `video` and takes the video path (frames and audio,
+ * through FFmpeg), or, with no FFmpeg found, is indexed by its text and fields and never fetched.
+ * Only feeds are fetched when listing; an enclosure or transcript downloads when its episode is
+ * loaded.
  * A timed transcript (VTT, SRT, or any marked `rel="captions"`) becomes the episode's transcript
  * views, so the transcriber does not run; an untimed one joins its text as one text view.
  */
@@ -10,7 +12,7 @@ import { readFile } from "node:fs/promises";
 import { parseFeed, parseOpml } from "feedsmith";
 import { resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
-import { audioDocument } from "./folder.ts";
+import { audioDocument, videoDocument } from "./folder.ts";
 import {
   type LoadedDocument,
   type LoadedView,
@@ -20,6 +22,7 @@ import {
 } from "./source.ts";
 import type { Fields } from "./store.ts";
 import { urlCache } from "./feed-fetch.ts";
+import { checkVideoOptions } from "./video.ts";
 
 export const FEED_FIELDS: Fields = {
   feed: "string",
@@ -40,6 +43,10 @@ export interface FeedSourceOptions {
   publicOnly?: boolean;
   ffmpeg?: string;
   env?: NodeJS.ProcessEnv;
+  /** As the folder source's: FFmpeg's scene-change threshold for a video enclosure's frames. */
+  sceneThreshold?: number;
+  /** As the folder source's: the longest gap, in seconds, between a video enclosure's frames. */
+  frameEveryS?: number;
 }
 
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -235,6 +242,8 @@ export function feedSource(o: FeedSourceOptions): Source {
     o.cacheDir,
     o.publicOnly === undefined ? {} : { publicOnly: o.publicOnly },
   );
+  const { sceneThreshold, frameEveryS } = checkVideoOptions(o);
+  const videoStamp = `:scene=${sceneThreshold}:every=${frameEveryS}`;
   const decodeOptions = {
     ...(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg }),
     ...(o.env === undefined ? {} : { env: o.env }),
@@ -289,7 +298,10 @@ export function feedSource(o: FeedSourceOptions): Source {
       const duration = seconds(item.itunes?.duration);
       const published = isoTime(atom ? (item.published ?? item.updated) : item.pubDate);
       const media = mediaOf(type);
-      const undecoded = media === "audio" && !WAV_TYPES.has(type) && ffmpeg() === null;
+      // An enclosure FFmpeg would decode, while no FFmpeg is found, loads with no views: its
+      // version records that, so the episode is stale, and decoded, once FFmpeg appears.
+      const undecoded =
+        ((media === "audio" && !WAV_TYPES.has(type)) || media === "video") && ffmpeg() === null;
       const transcripts: TranscriptRef[] = ((item.podcast?.transcripts ?? []) as Loose[])
         .filter((t) => typeof t.url === "string" && t.url !== "")
         .map((t) => ({
@@ -308,7 +320,7 @@ export function feedSource(o: FeedSourceOptions): Source {
         id,
         path: id,
         uri: link ? absolute(link, feedUrl) : encUrl,
-        version: `${guid}\n${encUrl}\n${length ?? ""}${undecoded ? ":no-ffmpeg" : ""}`,
+        version: `${guid}\n${encUrl}\n${length ?? ""}${media === "video" ? videoStamp : ""}${undecoded ? ":no-ffmpeg" : ""}`,
         text: `${title}\n\n${plainText(notes)}`.trim(),
         fields: {
           ...(feedTitle === undefined ? {} : { feed: feedTitle }),
@@ -404,6 +416,17 @@ export function feedSource(o: FeedSourceOptions): Source {
         const got = await cache.get(meta.enclosure.url, { revalidate: false });
         base = await audioDocument(await cache.read(got), decodeOptions);
         enclosureSha = base.sha256 ?? got.sha256;
+      } else if (meta.enclosure.type.startsWith("video/")) {
+        // With no FFmpeg the video is never fetched: its text, fields and transcript index it.
+        const ffmpeg = resolveFfmpeg(decodeOptions);
+        if (ffmpeg !== null) {
+          const got = await cache.get(meta.enclosure.url, { revalidate: false });
+          base = await videoDocument(ffmpeg, got.path, await cache.read(got), {
+            sceneThreshold,
+            frameEveryS,
+          });
+          enclosureSha = base.sha256 ?? got.sha256;
+        }
       }
       const transcript = await transcriptViews(meta.transcripts);
       return {
