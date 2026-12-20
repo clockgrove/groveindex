@@ -21,6 +21,7 @@ import { LocalIndex } from "../src/local.ts";
 import type { ModelManifest } from "../src/model-manifest.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { videoStandIn } from "./helpers/video.ts";
 import { fakeFfmpeg } from "./helpers/ffmpeg.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
@@ -160,6 +161,60 @@ describe("the FFmpeg that gidx setup installs", { skip: process.platform === "wi
     const lines = (await readFile(log, "utf8")).trimEnd().split("\n");
     assert.ok(lines.length >= FFMPEG_ARGS.length);
     assert.deepEqual(lines.slice(0, FFMPEG_ARGS.length), FFMPEG_ARGS);
+  });
+
+  it("decodes video with no FFmpeg on PATH", async () => {
+    const stand = await videoStandIn({
+      "clip.mp4": {
+        durationS: 12,
+        video: true,
+        speech: "hello there",
+        frames: [
+          { t: 0, caption: "red lantern" },
+          { t: 5, caption: "blue boat" },
+        ],
+      },
+    });
+    dirs.push(stand.dir);
+    const wrapper = Buffer.from(`#!/bin/sh\nexec "${process.execPath}" "${stand.ffmpeg}" "$@"\n`);
+    const models = await dir("fb-vmodels");
+    const p = pins(wrapper);
+    await setupBaseline({
+      modelsDir: models,
+      platform: PLATFORM,
+      pins: p,
+      installBrowser: async (_args, env) => {
+        const target = join(env.PLAYWRIGHT_BROWSERS_PATH ?? "", "shell/chrome-headless-shell");
+        await mkdir(join(target, ".."), { recursive: true });
+        await writeFile(target, "fake-browser");
+      },
+    });
+    assert.equal((await stand.log()).length, 0);
+
+    const env = { PATH: await dir("fb-vempty-path") };
+    const root = await dir("fb-vroot");
+    await writeFile(join(root, "clip.mp4"), "container bytes");
+    const source = folderSource(root, { env, modelsDir: models });
+    const doc = (await source.list()).find((d) => d.id === "clip.mp4");
+    assert.ok(doc);
+    assert.doesNotMatch(doc.version, /no-ffmpeg/);
+    const loaded = await source.load(doc);
+    const frames = loaded.views.filter((v) => v.view.startsWith("f"));
+    assert.equal(frames.length, 2);
+    assert.ok(loaded.views.some((v) => v.kind === "audio"));
+    assert.ok((await stand.log()).length > 0);
+
+    const index = await LocalIndex.open({
+      dir: await dir("fb-vindex"),
+      embedder: new ScriptedEmbedder(),
+      spaces: [new ScriptedAudioEmbedder()],
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      await syncSource(index, source);
+    } finally {
+      index.close();
+    }
   });
 
   it("without the installed build, a non-WAV file names the piece and gidx setup", async () => {
