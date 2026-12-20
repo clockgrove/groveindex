@@ -82,7 +82,12 @@ const putDocument = wirePutDocument
     uri: wire.uri.describe("where the document lives, if anywhere"),
     fields: wire.fields.describe("values to filter by with `where`"),
     metadata: wire.metadata.describe("anything else to keep"),
-    anchors: wire.anchors.describe("passages of the document with where each lies"),
+    document: wire.document.describe(
+      "a canonical document (GroveConvert's format): markdown, metadata, anchors, segments, assets, warnings, producer",
+    ),
+    assetBytes: wire.assetBytes.describe(
+      "the bytes of the document's extracted assets, base64, by asset id",
+    ),
     screenshot: wire.screenshot.describe("an image of the document, base64"),
     via: wire.via.describe("the tool that supplied it"),
     sourceUri: wire.sourceUri.describe("the URL or path it was fetched from"),

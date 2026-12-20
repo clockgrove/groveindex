@@ -62,7 +62,7 @@ import {
   VECTOR_TAG,
 } from "./indexer.ts";
 import { acquireWriteLock } from "./lock.ts";
-import { canonicalize, DEFAULT_BODY_LIMIT, readPutFile } from "./push.ts";
+import { canonicalize, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, type StoreSpec } from "./open-store.ts";
 import {
   DEFAULT_ORIGIN,
@@ -722,11 +722,13 @@ export class LocalIndex implements Index {
     const canonical = new Map<string, LoadedDocument>();
     const docs: SourceDocument[] = [];
     for (const d of given) {
+      const read = await readPut(d, limit);
       const { source, loaded } = canonicalize(
-        await readPutFile(d, limit),
+        read.doc,
         this.o.fields,
         options,
         limit,
+        read.sourcePath,
       );
       docs.push(source);
       canonical.set(source.id, loaded);

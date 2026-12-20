@@ -275,15 +275,27 @@ describe("put and remove", () => {
     await index.put({ id: "a", markdown: "x", collection: "mine" });
   });
 
-  it("makes anchored hits of anchors", async () => {
+  it("makes anchored hits of a canonical document", async () => {
     const { index } = await open();
+    const markdown = "a long report about many things\n\nvolcano eruption ash cloud";
+    const start = markdown.indexOf("volcano");
     await index.put({
       id: "doc",
-      markdown: "a long report about many things",
-      anchors: [
-        { anchor: { page: 1 }, text: "introduction overview" },
-        { anchor: { page: 7 }, text: "volcano eruption ash cloud" },
-      ],
+      document: {
+        markdown,
+        metadata: { mediaType: "application/pdf" },
+        anchors: [
+          { id: "p1", page: 1 },
+          { id: "p7", page: 7 },
+        ],
+        segments: [
+          { start: 0, end: start - 2, anchors: ["p1"] },
+          { start, end: markdown.length, anchors: ["p7"] },
+        ],
+        assets: [],
+        warnings: [],
+        producer: { name: "test", version: "1", converter: "fixture" },
+      },
     });
     const hit = (await index.find({ words: "volcano eruption" })).hits[0];
     assert.equal(hit?.id, "doc");
