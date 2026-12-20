@@ -64,6 +64,10 @@ const { hits } = await index.find({ words: "revenue doubled" });
 // hits[0].anchor is { page: 2 }
 ```
 
+## Mapped formats
+
+A web scrape or crawl result in the `firecrawl` format, and a retrieve or blob fetch in the `workiq` format, are mapped to documents before they are put. The fields they use are `FORMAT_FIELDS`. [Agent push](agents.md) shows the flows and the mappings.
+
 ## What is kept
 
 Only the canonical document (its markdown, as full text, and its views) and the provenance:

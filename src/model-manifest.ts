@@ -1,5 +1,7 @@
 import clapJson from "./clap-manifest.json" with { type: "json" };
 import manifestJson from "./model-manifest.json" with { type: "json" };
+import moonshineJson from "./moonshine-manifest.json" with { type: "json" };
+import whisperTurboJson from "./whisper-large-v3-turbo-manifest.json" with { type: "json" };
 import whisperJson from "./whisper-manifest.json" with { type: "json" };
 
 export interface ModelFile {
@@ -20,11 +22,15 @@ export interface ModelManifest {
   primaryBase: string;
   mirrorBase: string;
   files: ModelFile[];
+  /** Transformers.js dtype per ONNX part, such as `{ encoder_model: "fp32" }`; absent for the loader's default. */
+  dtype?: Record<string, string>;
 }
 
 export const MODEL_MANIFEST: ModelManifest = manifestJson;
 export const CLAP_MANIFEST: ModelManifest = clapJson;
 export const WHISPER_MANIFEST: ModelManifest = whisperJson;
+export const WHISPER_TURBO_MANIFEST: ModelManifest = whisperTurboJson;
+export const MOONSHINE_MANIFEST: ModelManifest = moonshineJson;
 
 export function isPinned(m: ModelManifest): boolean {
   return (

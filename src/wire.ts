@@ -79,6 +79,7 @@ const syncDocument = z.object({
           sha256: z.string(),
           mediaType: z.string().optional(),
           pixels: z.number().int().nonnegative().optional(),
+          seconds: z.number().nonnegative().optional(),
           image: z.string().optional(),
           audio: z.string().optional(),
           video: z.string().optional(),
@@ -201,6 +202,7 @@ export interface ErrorBody {
 const STATUS: Record<GroveIndexErrorCode, number> = {
   unauthorized: 401,
   invalid_input: 400,
+  payload_too_large: 413,
   store_settings_invalid: 400,
   source_unclean: 400,
   store_locked: 409,

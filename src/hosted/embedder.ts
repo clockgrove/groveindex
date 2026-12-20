@@ -1,7 +1,20 @@
-import { type Embedder, type EmbedderInput, normalize } from "../embedder.ts";
-import { GroveIndexError } from "../errors.ts";
-import { catalogModel, defaultBaseURL, maxInputsFor, openrouterProvider } from "./catalog.ts";
 import {
+  type Embedder,
+  type EmbedderInput,
+  type JobEmbedding,
+  type JobStatus,
+  normalize,
+} from "../embedder.ts";
+import { GroveIndexError } from "../errors.ts";
+import {
+  catalogModel,
+  defaultBaseURL,
+  maxInputsFor,
+  openrouterProvider,
+  ROUTES,
+} from "./catalog.ts";
+import {
+  type HostedInput,
   loadRoute,
   type RouteClient,
   type RouteCost,
@@ -15,10 +28,13 @@ export interface HostedOptions {
   route: RouteName;
   vendor: string;
   model: string;
-  /** The environment variable that holds the API key; the key itself is never passed in. */
-  key: { keyEnv: string };
+  /**
+   * Where the credential comes from, exactly one: the environment variable that holds the API key
+   * (the key itself is never passed in), or a named AWS profile (route `bedrock` only).
+   */
+  key: { keyEnv: string } | { profile: string };
   dimension?: number;
-  inputs?: EmbedderInput[];
+  inputs?: HostedInput[];
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
   baseURL?: string;
@@ -28,6 +44,8 @@ export interface HostedOptions {
    * counts tokens and prices text from the table; without it text has no price (`"unknown"`).
    */
   countTokens?: (text: string) => number;
+  /** Polling for the inputs the model embeds as jobs (video, audio, some images). */
+  jobs?: { pollIntervalMs?: number; timeoutMs?: number };
   /** Route only to zero-data-retention endpoints; openrouter only. */
   zdr?: boolean;
   /** Route only to providers that do not collect data; openrouter only. */
@@ -43,7 +61,7 @@ export interface HostedUsage {
   route: RouteName;
   vendor: string;
   model: string;
-  input: EmbedderInput;
+  input: HostedInput;
   /** Inputs in the request. */
   count: number;
   promptTokens?: number;
@@ -67,14 +85,17 @@ export interface HostedDescriptor {
   route: RouteName;
   vendor: string;
   model: string;
-  keyEnv: string;
-  inputs: EmbedderInput[];
+  keyEnv?: string;
+  profile?: string;
+  inputs: HostedInput[];
 }
 
 export interface HostedEmbedder extends Embedder {
   readonly hosted: HostedDescriptor;
   /** The caller's token counter (`HostedOptions.countTokens`), if given. */
   readonly countTokens?: (text: string) => number;
+  /** Present when the model takes documents: each item is one page image. */
+  embedDocuments?: (pages: Uint8Array[]) => Promise<Float32Array[]>;
   /** The last 1000 successful requests, oldest first. */
   readonly usage: readonly HostedUsage[];
   /** What this embedder's responses have reported costing so far. */
@@ -93,6 +114,8 @@ export interface HostedSpend {
 /** Test seam: replaces the route registry. */
 export interface HostedSeam {
   factory?: RouteFactory;
+  /** The route SDK's HTTP handler, where its SDK takes one. */
+  requestHandler?: unknown;
 }
 
 const REDACTED = "[redacted]";
@@ -105,15 +128,20 @@ class Hosted implements HostedEmbedder {
   readonly inputs: EmbedderInput[];
   readonly hosted: HostedDescriptor;
   readonly countTokens?: (text: string) => number;
+  readonly jobs?: JobEmbedding;
   readonly usage: HostedUsage[] = [];
   embedImages?: (images: Uint8Array[]) => Promise<Float32Array[]>;
   embedAudio?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
   embedVideo?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
+  /** One page image per item. */
+  embedDocuments?: (pages: Uint8Array[]) => Promise<Float32Array[]>;
   #key: string;
   #options: HostedOptions;
   #factory: RouteFactory | undefined;
   #limit: number;
-  #client: RouteClient | undefined;
+  #seam: HostedSeam;
+  #concurrency: number;
+  #client: Promise<RouteClient> | undefined;
   #requests = 0;
   #usdRecords = 0;
   #usd = 0;
@@ -121,17 +149,29 @@ class Hosted implements HostedEmbedder {
 
   constructor(options: HostedOptions, seam: HostedSeam) {
     const { route, vendor, model } = options;
-    const keyEnv = options.key?.keyEnv;
-    if (typeof keyEnv !== "string" || keyEnv === "") {
-      throw new GroveIndexError("invalid_input", "a hosted embedder needs key: { keyEnv: NAME }");
-    }
-    const key = (options.env ?? process.env)[keyEnv];
-    if (key === undefined || key === "") {
+    const given = (options.key ?? {}) as { keyEnv?: unknown; profile?: unknown };
+    const names = [given.keyEnv, given.profile].filter((v) => v !== undefined);
+    const keyEnv = given.keyEnv;
+    const profile = given.profile;
+    if (names.length !== 1 || typeof names[0] !== "string" || names[0] === "") {
       throw new GroveIndexError(
-        "credential_missing",
-        `the environment variable ${keyEnv} is not set`,
-        { details: { keyEnv }, hint: `set ${keyEnv} to the ${route} API key` },
+        "invalid_input",
+        "a hosted embedder needs exactly one of key: { keyEnv: NAME } and key: { profile: NAME }",
       );
+    }
+    if (profile !== undefined && route !== "bedrock") {
+      throw new GroveIndexError("invalid_input", `the ${route} route takes keyEnv, not a profile`);
+    }
+    let key = "";
+    if (typeof keyEnv === "string") {
+      key = (options.env ?? process.env)[keyEnv] ?? "";
+      if (key === "") {
+        throw new GroveIndexError(
+          "credential_missing",
+          `the environment variable ${keyEnv} is not set`,
+          { details: { keyEnv }, hint: `set ${keyEnv} to the ${route} API key` },
+        );
+      }
     }
     if (
       (options.zdr !== undefined ||
@@ -190,19 +230,58 @@ class Hosted implements HostedEmbedder {
     this.#key = key;
     this.#options = options;
     this.#factory = seam.factory;
+    this.#seam = seam;
+    this.#concurrency = ROUTES[route].concurrency;
     this.#limit = maxInputsFor(route, vendor);
     this.id = `${route}/${vendor}/${model}`;
     this.revision = `${known?.version ?? model}+d${dimension}+${known?.dtype ?? "float32"}`;
     this.dimension = dimension;
-    this.inputs = [...inputs];
-    this.hosted = { route, vendor, model, keyEnv, inputs: [...inputs] };
+    this.inputs = inputs.filter((i): i is EmbedderInput => i !== "document");
+    this.hosted = {
+      route,
+      vendor,
+      model,
+      ...(typeof keyEnv === "string" ? { keyEnv } : { profile: profile as string }),
+      inputs: [...inputs],
+    };
     if (options.countTokens !== undefined) this.countTokens = options.countTokens;
+    const pollIntervalMs = options.jobs?.pollIntervalMs ?? 5000;
+    const timeoutMs = options.jobs?.timeoutMs ?? 3_600_000;
+    for (const [name, v] of [
+      ["pollIntervalMs", pollIntervalMs],
+      ["timeoutMs", timeoutMs],
+    ] as const) {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
+        throw new GroveIndexError("invalid_input", `jobs.${name} must be a non-negative number`);
+      }
+    }
+    const jobInputs = this.inputs.filter((i) => known?.jobInputs?.includes(i));
+    if (jobInputs.length > 0) {
+      this.jobs = {
+        inputs: jobInputs,
+        pollIntervalMs,
+        timeoutMs,
+        submit: (kind, media) => this.#job((jobs) => jobs.submit(kind, media)),
+        poll: async (job): Promise<JobStatus> => {
+          const r = await this.#job((jobs) => jobs.poll(job));
+          if (r.status !== "ready") return r;
+          return {
+            status: "ready",
+            segments: r.segments.map((s) => {
+              this.#checkDimension(s.vector.length);
+              return { ...s, vector: normalize(Float32Array.from(s.vector)) };
+            }),
+          };
+        },
+      };
+    }
     const kinds = {
       embedImages: "image",
       embedAudio: "audio",
       embedVideo: "video",
+      embedDocuments: "document",
     } as const;
-    for (const [method, kind] of Object.entries(kinds) as [keyof typeof kinds, EmbedderInput][]) {
+    for (const [method, kind] of Object.entries(kinds) as [keyof typeof kinds, HostedInput][]) {
       if (inputs.includes(kind)) this[method] = (items) => this.#embed(kind, items);
     }
   }
@@ -253,45 +332,80 @@ class Hosted implements HostedEmbedder {
     );
   }
 
-  async #embed(kind: EmbedderInput, items: (string | Uint8Array)[]): Promise<Float32Array[]> {
-    const out: Float32Array[] = [];
-    try {
-      for (let i = 0; i < items.length; i += this.#limit) {
-        this.#client ??= await this.#build();
-        const batch = items.slice(i, i + this.#limit);
-        const res = await this.#client.embed(kind, batch);
-        this.#requests++;
-        const raw = Array.isArray(res) ? res : res.vectors;
-        if (raw.length !== batch.length) {
-          throw new GroveIndexError(
-            "remote_failed",
-            `${this.id} returned ${raw.length} vectors for ${batch.length} inputs`,
-          );
-        }
-        for (const v of raw) {
-          if (v.length !== this.dimension) {
-            throw new GroveIndexError(
-              "embedder_changed",
-              `${this.id} returned ${v.length} dimensions, expected ${this.dimension}`,
-              {
-                details: { expected: this.dimension, got: v.length },
-                hint: "the hosted model changed or the configured dimension is wrong",
-              },
-            );
-          }
-          out.push(normalize(Float32Array.from(v)));
-        }
-        this.#recordUsage(kind, batch.length, Array.isArray(res) ? undefined : res.usage);
-      }
-    } catch (err) {
-      if (err instanceof UsageCallbackFailure) throw err.cause;
-      const limited = rateLimitedFrom(err);
-      throw this.#scrubbed(limited ?? err);
+  #checkDimension(got: number): void {
+    if (got !== this.dimension) {
+      throw new GroveIndexError(
+        "embedder_changed",
+        `${this.id} returned ${got} dimensions, expected ${this.dimension}`,
+        {
+          details: { expected: this.dimension, got },
+          hint: "the hosted model changed or the configured dimension is wrong",
+        },
+      );
     }
+  }
+
+  async #job<T>(run: (jobs: NonNullable<RouteClient["jobs"]>) => Promise<T>): Promise<T> {
+    try {
+      const jobs = (await this.#connect()).jobs;
+      if (jobs === undefined) {
+        throw new GroveIndexError("remote_failed", `${this.id} has no job route`);
+      }
+      return await run(jobs);
+    } catch (err) {
+      throw this.#scrubbed(rateLimitedFrom(err) ?? err);
+    }
+  }
+
+  async #embed(kind: HostedInput, items: (string | Uint8Array)[]): Promise<Float32Array[]> {
+    const batches: (string | Uint8Array)[][] = [];
+    for (let i = 0; i < items.length; i += this.#limit)
+      batches.push(items.slice(i, i + this.#limit));
+    const results: Float32Array[][] = new Array(batches.length);
+    let next = 0;
+    let failed = false;
+    let first: unknown;
+    const worker = async () => {
+      while (!failed && next < batches.length) {
+        const at = next++;
+        try {
+          results[at] = await this.#one(kind, batches[at] as (string | Uint8Array)[]);
+        } catch (err) {
+          if (!failed) first = err;
+          failed = true;
+        }
+      }
+    };
+    const workers = Math.min(this.#concurrency, batches.length);
+    await Promise.all(Array.from({ length: workers }, worker));
+    if (failed) {
+      if (first instanceof UsageCallbackFailure) throw first.cause;
+      const limited = rateLimitedFrom(first);
+      throw this.#scrubbed(limited ?? first);
+    }
+    return results.flat();
+  }
+
+  async #one(kind: HostedInput, batch: (string | Uint8Array)[]): Promise<Float32Array[]> {
+    const client = await this.#connect();
+    const res = await client.embed(kind, batch);
+    this.#requests++;
+    const raw = Array.isArray(res) ? res : res.vectors;
+    if (raw.length !== batch.length) {
+      throw new GroveIndexError(
+        "remote_failed",
+        `${this.id} returned ${raw.length} vectors for ${batch.length} inputs`,
+      );
+    }
+    const out = raw.map((v) => {
+      this.#checkDimension(v.length);
+      return normalize(Float32Array.from(v));
+    });
+    this.#recordUsage(kind, batch.length, Array.isArray(res) ? undefined : res.usage);
     return out;
   }
 
-  #recordUsage(input: EmbedderInput, count: number, reported: RouteUsage | undefined): void {
+  #recordUsage(input: HostedInput, count: number, reported: RouteUsage | undefined): void {
     const o = this.#options;
     const entry: HostedUsage = { route: o.route, vendor: o.vendor, model: o.model, input, count };
     if (reported?.promptTokens !== undefined) entry.promptTokens = reported.promptTokens;
@@ -304,6 +418,16 @@ class Hosted implements HostedEmbedder {
     } catch (err) {
       // The caller's own error reaches the caller as thrown, and no further batch is sent.
       throw new UsageCallbackFailure(err);
+    }
+  }
+
+  async #connect(): Promise<RouteClient> {
+    const building = (this.#client ??= this.#build());
+    try {
+      return await building;
+    } catch (err) {
+      if (this.#client === building) this.#client = undefined;
+      throw err;
     }
   }
 
@@ -320,9 +444,13 @@ class Hosted implements HostedEmbedder {
       record: this.#record,
       inputs: this.inputs,
       ...(o.region === undefined ? {} : { region: o.region }),
+      ...("profile" in o.key ? { profile: o.key.profile } : {}),
       ...(o.zdr === undefined ? {} : { zdr: o.zdr }),
       ...(o.dataCollection === undefined ? {} : { dataCollection: o.dataCollection }),
       ...(o.provider === undefined ? {} : { provider: o.provider }),
+      ...(this.#seam.requestHandler === undefined
+        ? {}
+        : { requestHandler: this.#seam.requestHandler }),
     });
   }
 }

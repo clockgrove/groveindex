@@ -217,7 +217,7 @@ describe("a gated transcriber", () => {
     const absent = (await missing.local.status()).decoders;
     assert.deepEqual(absent, [
       { name: "wav", found: true, formats: "WAV" },
-      { name: "ffmpeg", found: false, formats: "every audio format but WAV" },
+      { name: "ffmpeg", found: false, formats: "video and every audio format but WAV" },
     ]);
     const bin = join(empty, "bin");
     await mkdir(bin);
@@ -231,10 +231,29 @@ describe("a gated transcriber", () => {
       name: "ffmpeg",
       found: true,
       path: stand,
-      formats: "every audio format but WAV",
+      formats: "video and every audio format but WAV",
     });
     const sourceless = await open(new Marked({}));
     assert.equal((await sourceless.local.status()).decoders, undefined);
+  });
+
+  it("names the missing FFmpeg for an image-only index over a folder source", async () => {
+    const dir = await tempDir("gate-image-folder");
+    dirs.push(dir);
+    const local = await LocalIndex.open({
+      dir,
+      embedder: new ScriptedEmbedder(768),
+      fields: MEDIA_FIELDS,
+      store: new MemoryStore(MEDIA_FIELDS),
+      source: folderSource(dir, { env: { PATH: dir } }),
+    });
+    locals.push(local);
+    const ffmpeg = (await local.status()).decoders?.find((d) => d.name === "ffmpeg");
+    assert.deepEqual(ffmpeg, {
+      name: "ffmpeg",
+      found: false,
+      formats: "video and every audio format but WAV",
+    });
   });
 
   it("lists no decoders for an image-only index", async () => {

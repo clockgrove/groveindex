@@ -1,4 +1,6 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: request bodies and fixtures are free-form JSON
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
@@ -116,6 +118,92 @@ describe("jina route", () => {
   });
 });
 
+describe("jina route against the vendor reference fixture", () => {
+  const PNG = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const fixture = JSON.parse(
+    readFileSync(new URL("./fixtures/hosted/jina.json", import.meta.url), "utf8"),
+  );
+  const options = (c: any, fetchFn: typeof fetch) => ({
+    route: "jina" as const,
+    vendor: c.vendor,
+    model: c.model,
+    dimension: c.dimension,
+    key: { keyEnv: "TEST_KEY" },
+    env,
+    fetch: fetchFn,
+  });
+  const run = (e: ReturnType<typeof hostedEmbedder>, c: any) =>
+    c.kind === "text"
+      ? e.embedTexts(c.items)
+      : (e.embedImages as NonNullable<typeof e.embedImages>)(c.items.map(() => PNG));
+
+  it("cites the vendor's OpenAPI", () => {
+    assert.ok(fixture.source.includes("https://api.jina.ai/openapi.json"));
+  });
+
+  for (const c of fixture.cases as any[]) {
+    it(`replays ${c.name}`, async () => {
+      const { seen, fetchFn } = recorder((s) => {
+        const n = (JSON.parse(s.body as string) as { input: unknown[] }).input.length;
+        const data = Array.from({ length: n }, (_, index) => ({
+          object: "embedding",
+          index,
+          embedding: Array.from({ length: c.dimension }, (_, i) => ((i + index) % 7) + 1),
+        })).reverse();
+        return json({ ...c.response, data });
+      });
+      const e = hostedEmbedder(options(c, fetchFn));
+      const out = await run(e, c);
+      assert.equal(seen.length, 1);
+      assert.equal(new URL(seen[0]!.url).pathname, c.request.path);
+      assert.deepEqual(JSON.parse(seen[0]!.body as string), c.request.body);
+      assert.equal(seen[0]!.headers.get("authorization"), `Bearer ${KEY}`);
+      assert.equal(out.length, c.items.length);
+      for (const v of out) {
+        assert.equal(v.length, c.dimension);
+        assert.ok(Math.abs(norm(v) - 1) < 1e-5);
+      }
+      assert.ok(out[0]![0]! !== out[out.length - 1]![0]! || out.length === 1);
+      const u = c.response.usage;
+      const expected: Record<string, number> = { totalTokens: u.total_tokens };
+      if (typeof u.prompt_tokens === "number") expected.promptTokens = u.prompt_tokens;
+      if (typeof u.image_tokens === "number") expected.imageTokens = u.image_tokens;
+      assert.deepEqual(e.spent().billedUnits, expected);
+    });
+  }
+
+  it("refuses a dimension outside the catalog before any request", () => {
+    for (const [model, dimension] of [
+      ["jina-embeddings-v4", 100],
+      ["jina-clip-v2", 2048],
+    ] as const) {
+      const { seen, fetchFn } = recorder(() => json({}));
+      const make = () =>
+        hostedEmbedder({ ...options({ vendor: "jina", model, dimension }, fetchFn) });
+      assert.throws(make, (err: unknown) => {
+        assert.ok(err instanceof GroveIndexError);
+        assert.equal(err.code, "invalid_input");
+        return true;
+      });
+      assert.equal(seen.length, 0);
+    }
+  });
+
+  it("fails on a base64 string where a vector is expected", async () => {
+    const { fetchFn } = recorder(() =>
+      json({ data: [{ index: 0, embedding: "AAAA" }], usage: { total_tokens: 1 } }),
+    );
+    const c = { vendor: "jina", model: "jina-clip-v2", dimension: 64 };
+    const e = hostedEmbedder(options(c, fetchFn));
+    const err = await e.embedTexts(["a"]).catch((x) => x);
+    assert.ok(err instanceof GroveIndexError);
+    assert.equal(err.code, "invalid_input");
+  });
+});
+
 describe("twelvelabs route", () => {
   const model = "marengo3.0";
   const opts = {
@@ -223,5 +311,61 @@ describe("twelvelabs route", () => {
       mock.timers.reset();
     }
     assert.ok(seen.length > 1, "the SDK retried");
+  });
+
+  it("sends a marengo3.5 text query as multi_input", async () => {
+    const seen = stub(() => json({ data: [{ embedding: vec(512, 2) }] }));
+    const e = hostedEmbedder({ ...opts, model: "marengo3.5", fetch: original });
+    await e.embedTexts(["hello"]);
+    const b = bodyOf(seen[0]!);
+    assert.equal(b.model_name, "marengo3.5");
+    assert.equal(b.input_type, "multi_input");
+    assert.equal(b.multi_input.input_text, "hello");
+  });
+
+  it("offers jobs for the inputs the catalog lists", () => {
+    assert.deepEqual(hostedEmbedder(opts).jobs?.inputs, ["audio", "video"]);
+    assert.deepEqual(hostedEmbedder({ ...opts, model: "marengo3.5" }).jobs?.inputs, [
+      "image",
+      "audio",
+      "video",
+    ]);
+    assert.equal(hostedEmbedder({ ...opts, inputs: ["text"] }).jobs, undefined);
+    assert.equal(hostedEmbedder(opts).jobs?.pollIntervalMs, 5000);
+    assert.equal(hostedEmbedder(opts).jobs?.timeoutMs, 3_600_000);
+  });
+
+  it("submits and polls an embed task at the documented paths", async () => {
+    const seen = stub((s) =>
+      s.url.endsWith("/embed-v2/tasks")
+        ? json({ _id: "task1", status: "processing" })
+        : json({
+            _id: "task1",
+            status: "ready",
+            data: [
+              { embedding: vec(512, 2), start_sec: 6, end_sec: 12 },
+              { embedding: vec(512, 1), start_sec: 0, end_sec: 6 },
+            ],
+          }),
+    );
+    const e = hostedEmbedder({ ...opts, fetch: original });
+    assert.ok(e.jobs);
+    assert.equal(await e.jobs.submit("video", new Uint8Array([3, 3])), "task1");
+    assert.equal(seen[0]!.url, "https://api.twelvelabs.io/v1.3/embed-v2/tasks");
+    assert.equal(seen[0]!.headers.get("x-api-key"), KEY);
+    assert.equal(bodyOf(seen[0]!).video.media_source.base64_string, "AwM=");
+    const r = await e.jobs.poll("task1");
+    assert.equal(seen[1]!.url, "https://api.twelvelabs.io/v1.3/embed-v2/tasks/task1");
+    assert.equal(r.status, "ready");
+    if (r.status === "ready") {
+      assert.deepEqual(
+        r.segments.map((x) => [x.startS, x.endS]),
+        [
+          [0, 6],
+          [6, 12],
+        ],
+      );
+      assert.ok(Math.abs(norm(r.segments[0]!.vector) - 1) < 1e-5);
+    }
   });
 });

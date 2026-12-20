@@ -3,6 +3,33 @@ import type { HostedDescriptor } from "./hosted/embedder.ts";
 /** What an embedder takes in. */
 export type EmbedderInput = "image" | "text" | "audio" | "video";
 
+/** One embedding a job returned: its span of the clip in seconds (absent for a whole input such as an image) and its unit vector. */
+export interface JobSegment {
+  startS?: number;
+  endS?: number;
+  vector: Float32Array;
+}
+
+/** A job's state as read once. */
+export type JobStatus =
+  | { status: "processing" }
+  | { status: "ready"; segments: JobSegment[] }
+  | { status: "failed"; reason: string };
+
+/** Media embedded as jobs the vendor runs asynchronously: submit, then poll until ready or failed. */
+export interface JobEmbedding {
+  /** The inputs sent as jobs; the embedder's other inputs use its embed methods. */
+  readonly inputs: readonly EmbedderInput[];
+  /** Milliseconds between polls of a running job. */
+  readonly pollIntervalMs: number;
+  /** How long one sync waits for its jobs; past it the sync fails `remote_failed` and the next sync resumes them. */
+  readonly timeoutMs: number;
+  /** Submits one input; returns the vendor's job id. */
+  submit(kind: EmbedderInput, media: Uint8Array): Promise<string>;
+  /** Reads a job's state once. */
+  poll(job: string): Promise<JobStatus>;
+}
+
 /** An embedder turns images, text, audio and video into vectors of one space. */
 export interface Embedder {
   /** Stable name, e.g. `siglip2-base`. */
@@ -22,6 +49,8 @@ export interface Embedder {
   embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>;
   /** Each clip is encoded video bytes. Returns unit vectors. */
   embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>;
+  /** Inputs embedded as asynchronous jobs, when the embedder has any; a sync records each job before it waits. */
+  readonly jobs?: JobEmbedding;
 }
 
 /** The inputs an embedder takes: its `inputs`, else those its methods provide, in the order image, text, audio, video. */

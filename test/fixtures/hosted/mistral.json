@@ -1,0 +1,71 @@
+{
+  "source": "https://docs.mistral.ai/api/endpoint/embeddings and https://docs.mistral.ai/openapi.yaml (EmbeddingRequest: model, input as strings or text and image_url chunks; EmbeddingResponse: id, object, model, usage, data)",
+  "note": "response holds only the fields besides the vectors; the test adds one vector per input",
+  "cases": [
+    {
+      "name": "mistral-embed text",
+      "route": "mistral",
+      "vendor": "mistral",
+      "model": "mistral-embed",
+      "dimension": 1024,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": { "model": "mistral-embed", "input": ["alpha", "beta"] }
+      },
+      "response": {
+        "id": "cmpl-0",
+        "object": "list",
+        "model": "mistral-embed",
+        "usage": { "prompt_tokens": 9, "completion_tokens": 0, "total_tokens": 9 }
+      }
+    },
+    {
+      "name": "multimodal text",
+      "route": "mistral",
+      "vendor": "mistral",
+      "model": "mistral-multimodal-embed",
+      "dimension": 1024,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": { "model": "mistral-multimodal-embed", "input": ["alpha", "beta"] }
+      },
+      "response": {
+        "id": "cmpl-1",
+        "object": "list",
+        "model": "mistral-multimodal-embed",
+        "usage": { "prompt_tokens": 9, "completion_tokens": 0, "total_tokens": 9 }
+      }
+    },
+    {
+      "name": "multimodal image",
+      "route": "mistral",
+      "vendor": "mistral",
+      "model": "mistral-multimodal-embed",
+      "dimension": 1024,
+      "kind": "image",
+      "items": [{ "media": "png" }],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "model": "mistral-multimodal-embed",
+          "input": [
+            {
+              "type": "image_url",
+              "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+            }
+          ]
+        }
+      },
+      "response": {
+        "id": "cmpl-2",
+        "object": "list",
+        "model": "mistral-multimodal-embed",
+        "usage": { "prompt_tokens": 12, "completion_tokens": 0, "total_tokens": 12 }
+      }
+    }
+  ]
+}

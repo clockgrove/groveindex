@@ -37,10 +37,12 @@ import { checkDrift } from "./canary.ts";
 import { fromBase64, sourceDocument } from "./contract.ts";
 import { type Embedder, type EmbedderInput, hostedOf, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
   bestViewPerDocument,
   documentOf,
+  fullTextAt,
   hitRow,
   type ExampleVector,
   outliers,
@@ -49,6 +51,7 @@ import {
   rankAcross,
   rankedLists,
   rankingsFor,
+  RRF_K,
   rrf,
   SearchIndex,
   type SearchIndexOptions,
@@ -95,6 +98,8 @@ export interface LocalIndexOptions {
   spaces?: Embedder[];
   /** Transcribes the audio of changed documents into transcript views. */
   transcriber?: Transcriber;
+  /** The language the collection's speech is in; detected per document when absent. */
+  language?: string;
   fields: Fields;
   /** Where the rows live: a StoreSpec for openStore (default { dir }), or an open Store. */
   store?: StoreSpec | Store;
@@ -164,6 +169,9 @@ export class LocalIndex implements Index {
           platform: o.platform,
           importLance: o.importLance,
         });
+    if (o.language !== undefined && o.language.trim() === "") {
+      throw invalid("The language must be a non-empty language code.", { language: o.language });
+    }
     const index = new LocalIndex(o, store);
     index.engine = await SearchIndex.open({
       dir: o.dir,
@@ -173,6 +181,7 @@ export class LocalIndex implements Index {
       source: index.wrapped,
       fields: o.fields,
       tree: index.collection,
+      ...(index.language !== undefined && { language: index.language }),
       store,
       platform: o.platform,
       importLance: o.importLance,
@@ -185,6 +194,10 @@ export class LocalIndex implements Index {
 
   private identity(e: Embedder = this.o.embedder): EmbedderIdentity {
     return { id: e.id, revision: e.revision, dimension: e.dimension, paid: e.paid === true };
+  }
+
+  private get language(): string | undefined {
+    return this.o.language?.trim();
   }
 
   private gatedTranscriber(): boolean {
@@ -229,6 +242,7 @@ export class LocalIndex implements Index {
           revision: t.revision,
           ...(t.paid === true && { paid: true as const }),
           ...(t.leavesMachine === true && { leavesMachine: true as const }),
+          ...(this.language !== undefined && { language: this.language }),
         },
       }),
       fields: { ...this.o.fields },
@@ -281,6 +295,11 @@ export class LocalIndex implements Index {
             if (v.kind !== undefined) view.kind = v.kind;
             if (v.anchor !== undefined) view.anchor = v.anchor;
             if (v.pixels !== undefined) view.pixels = v.pixels;
+            if (v.seconds !== undefined) view.seconds = v.seconds;
+            else if ((kind === "audio" || kind === "video") && v[kind] !== undefined) {
+              const seconds = mediaSeconds(fromBase64(v[kind]));
+              if (seconds !== undefined) view.seconds = seconds;
+            }
             if (kind === "text") view.text = v.text ?? "";
             else {
               const bytes =
@@ -319,6 +338,7 @@ export class LocalIndex implements Index {
         ...(this.o.transcriber && {
           transcriber: this.o.transcriber,
           transcriberNamed: req.transcriber === this.o.transcriber.id,
+          ...(this.language !== undefined && { language: this.language }),
         }),
         source: this.pushed(req, docs, true),
         fields: this.o.fields,
@@ -720,7 +740,10 @@ export class LocalIndex implements Index {
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
       const lists = await rankedLists(asked, rankings, fields);
-      ranked = lists.length === 1 ? bestViewPerDocument(lists[0] as Hit[]) : rrf(lists);
+      ranked =
+        lists.length === 1
+          ? bestViewPerDocument(lists[0] as Hit[])
+          : rrf(lists, RRF_K, fullTextAt(rankings));
       lists.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {
@@ -823,7 +846,11 @@ export class LocalIndex implements Index {
       const stats = await refreshTree({
         store: this.store,
         embedders: this.spaces,
-        ...(t && { transcriber: t, transcriberNamed: named }),
+        ...(t && {
+          transcriber: t,
+          transcriberNamed: named,
+          ...(this.language !== undefined && { language: this.language }),
+        }),
         source: {
           origin: PUSH_ORIGIN,
           list: async () => docs,
@@ -889,9 +916,7 @@ export class LocalIndex implements Index {
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
     // The decoders are the source's: it decodes, so the report describes what runs.
-    const decoders = (await this.describe()).media.includes("audio")
-      ? this.o.source?.decoders?.()
-      : undefined;
+    const decoders = this.o.source?.decoders?.();
     return {
       collection: this.collection,
       backend: "local",

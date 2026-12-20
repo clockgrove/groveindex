@@ -1,6 +1,9 @@
 import type { EmbedderInput } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
 
+/** What a hosted model may take: the engine's inputs, and document pages (each a page image). */
+export type HostedInput = EmbedderInput | "document";
+
 export type RouteName =
   | "gateway"
   | "openrouter"
@@ -47,6 +50,10 @@ export interface RouteContext {
   dataCollection?: "deny";
   /** The OpenRouter provider slug to pin (openrouter only). */
   provider?: string;
+  /** A named AWS profile (bedrock only); `key` is then empty. */
+  profile?: string;
+  /** Test seam: the SDK's HTTP handler, for routes whose SDK takes one. */
+  requestHandler?: unknown;
   /** The kinds the embedder declared it takes; a route falls back to the catalog's, then text only. */
   inputs?: readonly EmbedderInput[];
   /** A route calls it once per successful response that reports a cost. */
@@ -56,9 +63,13 @@ export interface RouteContext {
 /** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */
 export interface RouteClient {
   embed(
-    kind: EmbedderInput,
+    kind: HostedInput,
     items: (string | Uint8Array)[],
   ): Promise<number[][] | { vectors: number[][]; usage?: RouteUsage }>;
+  jobs?: {
+    submit(kind: EmbedderInput, media: Uint8Array): Promise<string>;
+    poll(job: string): Promise<RouteJobStatus>;
+  };
 }
 
 /** What a service reports for one request; never estimated. */
@@ -68,6 +79,12 @@ export interface RouteUsage {
   isByok?: boolean;
 }
 
+/** A job's state with raw (not yet normalised) segment vectors. */
+export type RouteJobStatus =
+  | { status: "processing" }
+  | { status: "ready"; segments: { startS?: number; endS?: number; vector: number[] }[] }
+  | { status: "failed"; reason: string };
+
 export type RouteFactory = (ctx: RouteContext) => RouteClient;
 
 export async function loadRoute(name: RouteName): Promise<RouteFactory> {
@@ -75,13 +92,15 @@ export async function loadRoute(name: RouteName): Promise<RouteFactory> {
     case "gateway":
     case "openai":
     case "google":
-    case "mistral":
-    case "bedrock":
     case "cohere":
     case "voyage":
       return (await import("./routes/ai-sdk.ts"))[name];
     case "openrouter":
       return (await import("./routes/openrouter.ts")).openrouter;
+    case "bedrock":
+      return (await import("./routes/bedrock.ts")).bedrock;
+    case "mistral":
+      return (await import("./routes/mistral.ts")).mistral;
     case "jina":
       return (await import("./routes/jina.ts")).jina;
     case "twelvelabs":

@@ -10,6 +10,8 @@ export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
 export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
+export { FORMAT_FIELDS, PUT_FORMATS, fetchPublicImage, fromFormat } from "./formats.ts";
+export type { PutFormat } from "./formats.ts";
 export { sha256Hex } from "./source.ts";
 export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
 export type {
@@ -23,7 +25,13 @@ export type {
 } from "./source.ts";
 
 export { cosine, inputsOf, normalize } from "./embedder.ts";
-export type { Embedder, EmbedderInput } from "./embedder.ts";
+export type {
+  Embedder,
+  EmbedderInput,
+  JobEmbedding,
+  JobSegment,
+  JobStatus,
+} from "./embedder.ts";
 export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 export {
   AUDIO_EXTENSIONS,
@@ -41,6 +49,17 @@ export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
+export { loadMoonshine } from "./moonshine.ts";
+export {
+  chooseSpeech,
+  chosenSpeech,
+  DEFAULT_SPEECH_MODEL,
+  isSpeechModel,
+  loadSpeech,
+  SPEECH_MODELS,
+  speechManifest,
+} from "./speech.ts";
+export type { SpeechModelId } from "./speech.ts";
 
 export { checkFields } from "./store.ts";
 export type {
@@ -53,6 +72,7 @@ export type {
   FilterOp,
   FilterTerm,
   Hit,
+  JobRecord,
   Provenance,
   Row,
   Scalar,
@@ -78,7 +98,13 @@ export { modelFolder, modelIsInstalled, setupModel } from "./setup.ts";
 export type { SetupOptions } from "./setup.ts";
 export { pinnedDownload } from "./download.ts";
 export type { Download, PinnedDownload } from "./download.ts";
-export { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "./model-manifest.ts";
+export {
+  CLAP_MANIFEST,
+  MODEL_MANIFEST,
+  MOONSHINE_MANIFEST,
+  WHISPER_MANIFEST,
+  WHISPER_TURBO_MANIFEST,
+} from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 
 export { RRF_K } from "./find.ts";
@@ -144,6 +170,7 @@ export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts
 export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
 export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
 export type {
+  HostedInput,
   RouteClient,
   RouteContext,
   RouteCost,

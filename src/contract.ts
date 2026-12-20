@@ -6,7 +6,7 @@ import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
-import { imagePixels } from "./hosted/media.ts";
+import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import type { PriceRow, Units } from "./hosted/prices.ts";
 import { poolFor, RRF_K, type SignalName } from "./find.ts";
 import {
@@ -50,7 +50,13 @@ export interface IndexDescription {
   embedder: EmbedderIdentity;
   spaces: SpaceDescription[];
   media: MediaKind[];
-  transcriber?: { id: string; revision: string; paid?: true; leavesMachine?: true };
+  transcriber?: {
+    id: string;
+    revision: string;
+    paid?: true;
+    leavesMachine?: true;
+    language?: string;
+  };
   fields: Fields;
 }
 
@@ -78,6 +84,8 @@ export interface SyncView {
   mediaType?: string;
   /** An image's width times height, read from its header, so pending work can be priced without the bytes. */
   pixels?: number;
+  /** An audio or video view's length in seconds, read from its header, so pending work can be priced without the bytes. */
+  seconds?: number;
   image?: string;
   audio?: string;
   video?: string;
@@ -511,6 +519,13 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (v.anchor !== undefined) out.anchor = v.anchor;
   const pixels = v.pixels ?? (v.image === undefined ? undefined : imagePixels(v.image));
   if (pixels !== undefined) out.pixels = pixels;
+  const media = v.audio ?? v.video;
+  const seconds =
+    v.anchor !== undefined && "startS" in v.anchor
+      ? undefined
+      : (v.seconds ??
+        (media === undefined || media.length === 0 ? undefined : mediaSeconds(media)));
+  if (seconds !== undefined) out.seconds = seconds;
   if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);

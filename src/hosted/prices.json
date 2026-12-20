@@ -69,7 +69,25 @@
     "input": "text",
     "unit": "1M tokens",
     "usd": 0.1,
-    "source": "https://mistral.ai/pricing"
+    "source": "https://docs.mistral.ai/models/mistral-embed-23-12"
+  },
+  {
+    "route": "mistral",
+    "vendor": "mistral",
+    "model": "mistral-multimodal-embed",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://docs.mistral.ai/models/mistral-multimodal-embed"
+  },
+  {
+    "route": "mistral",
+    "vendor": "mistral",
+    "model": "mistral-multimodal-embed",
+    "input": "image",
+    "unit": "image",
+    "usd": "unknown",
+    "source": "https://docs.mistral.ai/models/mistral-multimodal-embed"
   },
   {
     "route": "cohere",
@@ -204,16 +222,16 @@
     "input": "text",
     "unit": "1M tokens",
     "usd": 0.05,
-    "source": "https://jina.ai/embeddings/"
+    "source": "https://jina.ai/api-dashboard/pricing/"
   },
   {
     "route": "jina",
     "vendor": "jina",
     "model": "jina-embeddings-v4",
     "input": "image",
-    "unit": "1M tokens",
-    "usd": 0.05,
-    "source": "https://jina.ai/embeddings/"
+    "unit": "image",
+    "usd": "unknown",
+    "source": "https://jina.ai/api-dashboard/pricing/"
   },
   {
     "route": "jina",
@@ -221,17 +239,17 @@
     "model": "jina-clip-v2",
     "input": "text",
     "unit": "1M tokens",
-    "usd": "unknown",
-    "source": "https://jina.ai/embeddings/"
+    "usd": 0.05,
+    "source": "https://jina.ai/api-dashboard/pricing/"
   },
   {
     "route": "jina",
     "vendor": "jina",
     "model": "jina-clip-v2",
     "input": "image",
-    "unit": "1M tokens",
+    "unit": "image",
     "usd": "unknown",
-    "source": "https://jina.ai/embeddings/"
+    "source": "https://jina.ai/api-dashboard/pricing/"
   },
   {
     "route": "bedrock",
@@ -257,7 +275,52 @@
     "model": "amazon.titan-embed-image-v1",
     "input": "image",
     "unit": "image",
+    "usd": 6e-5,
+    "source": "https://aws.amazon.com/bedrock/pricing/"
+  },
+  {
+    "route": "bedrock",
+    "vendor": "amazon",
+    "model": "amazon.nova-2-multimodal-embeddings-v1:0",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.135,
+    "source": "https://aws.amazon.com/bedrock/pricing/"
+  },
+  {
+    "route": "bedrock",
+    "vendor": "amazon",
+    "model": "amazon.nova-2-multimodal-embeddings-v1:0",
+    "input": "image",
+    "unit": "image",
     "usd": 0.00006,
+    "source": "https://aws.amazon.com/bedrock/pricing/"
+  },
+  {
+    "route": "bedrock",
+    "vendor": "amazon",
+    "model": "amazon.nova-2-multimodal-embeddings-v1:0",
+    "input": "document",
+    "unit": "image",
+    "usd": 0.0006,
+    "source": "https://aws.amazon.com/bedrock/pricing/"
+  },
+  {
+    "route": "bedrock",
+    "vendor": "amazon",
+    "model": "amazon.nova-2-multimodal-embeddings-v1:0",
+    "input": "audio",
+    "unit": "audio second",
+    "usd": 0.00014,
+    "source": "https://aws.amazon.com/bedrock/pricing/"
+  },
+  {
+    "route": "bedrock",
+    "vendor": "amazon",
+    "model": "amazon.nova-2-multimodal-embeddings-v1:0",
+    "input": "video",
+    "unit": "video second",
+    "usd": 0.0007,
     "source": "https://aws.amazon.com/bedrock/pricing/"
   },
   {
@@ -291,6 +354,42 @@
     "route": "twelvelabs",
     "vendor": "twelvelabs",
     "model": "marengo3.0",
+    "input": "video",
+    "unit": "video minute",
+    "usd": "unknown",
+    "source": "https://www.twelvelabs.io/pricing"
+  },
+  {
+    "route": "twelvelabs",
+    "vendor": "twelvelabs",
+    "model": "marengo3.5",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://www.twelvelabs.io/pricing"
+  },
+  {
+    "route": "twelvelabs",
+    "vendor": "twelvelabs",
+    "model": "marengo3.5",
+    "input": "image",
+    "unit": "image",
+    "usd": "unknown",
+    "source": "https://www.twelvelabs.io/pricing"
+  },
+  {
+    "route": "twelvelabs",
+    "vendor": "twelvelabs",
+    "model": "marengo3.5",
+    "input": "audio",
+    "unit": "audio minute",
+    "usd": "unknown",
+    "source": "https://www.twelvelabs.io/pricing"
+  },
+  {
+    "route": "twelvelabs",
+    "vendor": "twelvelabs",
+    "model": "marengo3.5",
     "input": "video",
     "unit": "video minute",
     "usd": "unknown",

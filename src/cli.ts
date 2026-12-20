@@ -3,9 +3,10 @@ import { readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
-import type { Example, FindQuery, Index } from "./contract.ts";
+import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
+import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
@@ -38,7 +39,10 @@ export interface Io {
 
 interface Globals extends SurfaceOptions {
   json?: boolean;
+  /** Commander's name for `--frame-every`. */
+  frameEvery?: number;
   embedderKeyEnv?: string;
+  embedderProfile?: string;
   dimension?: string;
   region?: string;
   space?: unknown;
@@ -58,6 +62,19 @@ function parseCount(name: string, text: string): number {
     throw invalid(`${name} must be a whole number, not "${text}".`);
   return n;
 }
+
+function parseNumber(name: string, text: string): number {
+  const n = Number(text);
+  if (text.trim() === "" || !Number.isFinite(n))
+    throw invalid(`${name} must be a number, not "${text}".`);
+  return n;
+}
+
+const folderOptions = (g: Globals) => ({
+  ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+  ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
+  ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
+});
 
 const CREDENTIAL_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
 
@@ -109,13 +126,20 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
  * The MCP endpoint is served at /mcp over the same index, behind the same key.
  */
 export async function serveCommand(
-  o: Globals & { host?: string; port?: string } & BlobFlags,
+  o: Globals & { host?: string; port?: string; allowRoot?: string[] } & BlobFlags,
   io: Io,
 ): Promise<void> {
   if (o.remote !== undefined) {
     throw invalid("serve runs the local index of the folder.", "Drop --remote.");
   }
   const blobSource = blobSourceOptions(o);
+  const allowedRoots = (o.allowRoot ?? []).map((dir) => {
+    try {
+      return realpathSync(dir);
+    } catch {
+      throw invalid(`The allowed root "${dir}" does not exist.`);
+    }
+  });
   const index = await openSurfaceIndex(o);
   let server: Awaited<ReturnType<typeof startServer>>;
   try {
@@ -127,7 +151,8 @@ export async function serveCommand(
       mcp: mcpHttpHandler(() => ({
         folder: o.folder,
         index: async () => index,
-        ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+        ...(allowedRoots.length > 0 && { allowedRoots }),
+        ...folderOptions(o),
       })),
       ...(blobSource !== undefined && { blobSource }),
     });
@@ -182,7 +207,7 @@ async function hitFromFile(file: string): Promise<PublicHit> {
 
 function build(io: Io): Command {
   const program = new Command("gidx")
-    .description("Index and search a folder of images and audio.")
+    .description("Index and search a folder of images, audio and video.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
@@ -196,6 +221,7 @@ function build(io: Io): Command {
       "siglip2",
     )
     .option("--embedder-key-env <name>", "environment variable holding the hosted embedder's key")
+    .option("--embedder-profile <name>", "the AWS profile for a bedrock embedder")
     .option("--dimension <n>", "the hosted embedder's vector dimension")
     .option("--region <region>", "the hosted embedder's region")
     .option(
@@ -209,14 +235,26 @@ function build(io: Io): Command {
       "--ffmpeg <path>",
       "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
     )
+    .option(
+      "--scene-threshold <x>",
+      "the scene-change threshold for video frames, 0 to 1 (default 0.4)",
+      (t) => parseNumber("--scene-threshold", t),
+    )
+    .option("--frame-every <seconds>", "the longest gap between video frames (default 10)", (t) =>
+      parseNumber("--frame-every", t),
+    )
+    .option(
+      "--language <code>",
+      "the collection's speech language (default: detected per document)",
+    )
     .option("--json", "print JSON")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
 
   const hosted = (
     name: string,
-    keyEnv: string | undefined,
-    flag: string,
+    keyEnv: [flag: string, value: string | undefined],
+    profile: [flag: string, value: string | undefined] | undefined,
     dimension: [flag: string, value: string | undefined],
     region: string | undefined,
     inputs?: EmbedderInput[],
@@ -232,14 +270,23 @@ function build(io: Io): Command {
     if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
       throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
     }
-    if (keyEnv === undefined) {
-      throw invalid(`The hosted embedder ${name} needs ${flag}.`);
+    if (profile === undefined) {
+      if (keyEnv[1] === undefined) {
+        throw invalid(`The hosted embedder ${name} needs ${keyEnv[0]}.`);
+      }
+    } else if ((keyEnv[1] === undefined) === (profile[1] === undefined)) {
+      throw invalid(
+        `The hosted embedder ${name} needs exactly one of ${keyEnv[0]} and ${profile[0]}.`,
+      );
     }
     return hostedEmbedder({
       route: route as RouteName,
       vendor,
       model,
-      key: { keyEnv },
+      key:
+        keyEnv[1] !== undefined
+          ? { keyEnv: keyEnv[1] }
+          : { profile: (profile as [string, string])[1] },
       ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
       ...(region !== undefined && { region }),
       ...(inputs !== undefined && { inputs }),
@@ -252,8 +299,8 @@ function build(io: Io): Command {
     if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
       g.embedder = hosted(
         name,
-        g.embedderKeyEnv,
-        "--embedder-key-env",
+        ["--embedder-key-env", g.embedderKeyEnv],
+        ["--embedder-profile", g.embedderProfile],
         ["--dimension", g.dimension],
         g.region,
       );
@@ -264,8 +311,8 @@ function build(io: Io): Command {
       g.spaces = [
         hosted(
           space,
-          g.spaceKeyEnv,
-          "--space-key-env",
+          ["--space-key-env", g.spaceKeyEnv],
+          undefined,
           ["--space-dimension", g.spaceDimension],
           g.spaceRegion,
           // A text space: images, audio and video stay in the image-text space, even with a multimodal model.
@@ -273,7 +320,7 @@ function build(io: Io): Command {
         ),
       ];
     }
-    return g;
+    return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
   };
   const print = (g: Globals, data: unknown, readable: string): void =>
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
@@ -281,10 +328,16 @@ function build(io: Io): Command {
 
   sub("setup")
     .description("download and verify the pinned models: image (default) or audio")
-    .argument("[target]", "image (SigLIP2, the default) or audio (CLAP and Whisper)")
-    .action(async (target: string | undefined, _o, cmd: Command) => {
+    .argument("[target]", "image (SigLIP2, the default) or audio (CLAP and a speech model)")
+    .option("--speech <model>", "whisper-base (default), whisper-large-v3-turbo or moonshine-base")
+    .action(async (target: string | undefined, o: { speech?: string }, cmd: Command) => {
       const g = globals(cmd);
-      const done = await setup(g, g.json ? undefined : (m) => io.stderr(`${m}\n`), target);
+      const done = await setup(
+        g,
+        g.json ? undefined : (m) => io.stderr(`${m}\n`),
+        target,
+        o.speech === undefined ? {} : { speech: o.speech },
+      );
       print(g, done, "dirs" in done ? done.dirs.join("\n") : done.dir);
     });
 
@@ -298,7 +351,7 @@ function build(io: Io): Command {
       try {
         const r = await indexFolder(index, g.folder, {
           ...(o.rebuild && { rebuild: true }),
-          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          ...folderOptions(g),
         });
         print(
           g,
@@ -314,10 +367,24 @@ function build(io: Io): Command {
     .description("index documents by id: markdown with frontmatter, JSON, or JSONL")
     .argument("[file]", "the file to read; standard input when absent or -")
     .option("--id <id>", "the id of a markdown document")
+    .option("--format <name>", `map a tool result: ${PUT_FORMATS.join(", ")}`)
     .option("--transcriber <id>", "a paid or off-machine transcriber allowed to run on the audio")
     .action(
-      async (file: string | undefined, o: { id?: string; transcriber?: string }, cmd: Command) => {
+      async (
+        file: string | undefined,
+        o: { id?: string; format?: string; transcriber?: string },
+        cmd: Command,
+      ) => {
         const g = globals(cmd);
+        if (o.format !== undefined) {
+          if (!(PUT_FORMATS as readonly string[]).includes(o.format)) {
+            throw invalid(
+              `Unknown format "${o.format}".`,
+              `Choose one of: ${PUT_FORMATS.join(", ")}.`,
+            );
+          }
+          if (o.id !== undefined) throw invalid("--id does not go with --format.");
+        }
         let body: string;
         if (file === undefined || file === "-") {
           body = await (io.stdin ?? readStdin)();
@@ -328,7 +395,18 @@ function build(io: Io): Command {
             throw invalid(`Cannot read "${file}".`, (e as NodeJS.ErrnoException).code);
           }
         }
-        const documents = parsePutBody(body, o.id);
+        let documents: PutDocument[];
+        if (o.format === undefined) {
+          documents = parsePutBody(body, o.id);
+        } else {
+          let json: unknown;
+          try {
+            json = JSON.parse(body);
+          } catch {
+            throw invalid("The body is not valid JSON.");
+          }
+          documents = await fromFormat(o.format as PutFormat, json);
+        }
         const index = await openSurfaceIndex(g);
         try {
           const r = await index.put(
@@ -537,7 +615,7 @@ function build(io: Io): Command {
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
         const s = await folderStatus(index, g.folder, {
-          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          ...folderOptions(g),
           ...(o.checkDrift === true && { checkDrift: true }),
         });
         print(
@@ -558,7 +636,7 @@ function build(io: Io): Command {
             ...(s.decoders ?? []).map((d) =>
               d.found
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`
-                : `decoder ${d.name}: missing (every audio format but WAV is indexed by text and fields)`,
+                : `decoder ${d.name}: missing (${d.formats} are indexed by text and fields)`,
             ),
           ].join("\n"),
         );
@@ -581,17 +659,23 @@ function build(io: Io): Command {
     )
     .option("--blob-region <name>", "the blob source's region")
     .option(
+      "--allow-root <dir>",
+      "a folder the MCP put tool may read files from over HTTP; repeatable",
+      collect,
+    )
+    .option(
       "--blob-credential <field=VARIABLE>",
       "a credential field read from this environment variable; repeatable",
       (v: string, all: string[]) => [...all, v],
       [] as string[],
     )
-    .action((o: BlobFlags & { host: string; port: string }, cmd: Command) =>
+    .action((o: BlobFlags & { host: string; port: string; allowRoot?: string[] }, cmd: Command) =>
       serveCommand(
         {
           ...globals(cmd),
           host: o.host,
           port: o.port,
+          ...(o.allowRoot !== undefined && { allowRoot: o.allowRoot }),
           ...(o.blobSource !== undefined && { blobSource: o.blobSource }),
           ...(o.blobEndpoint !== undefined && { blobEndpoint: o.blobEndpoint }),
           ...(o.blobRegion !== undefined && { blobRegion: o.blobRegion }),
@@ -619,7 +703,7 @@ function build(io: Io): Command {
         folder: g.folder,
         readsFiles: true,
         index: openShared,
-        ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+        ...folderOptions(g),
         ...(g.remote === undefined && { setup: () => setup(g) }),
         ...(surface !== undefined && {
           public: surface.search,
