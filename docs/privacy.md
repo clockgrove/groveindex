@@ -23,6 +23,6 @@ A hosted embedder sends these to its route:
 - `openai`: texts to `api.openai.com`; `google`: texts to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
 - `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
 - `cohere`: texts and image bytes to `api.cohere.com`; `voyage`: texts, and image bytes for the multimodal model, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
-- `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
+- `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`, media as embedding tasks.
 
 Public provider requests send the User-Agent `GroveIndex/<version> (https://github.com/clockgrove/groveindex; public media search)`.
