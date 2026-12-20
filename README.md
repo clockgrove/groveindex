@@ -128,6 +128,10 @@ A sync has two modes. By default the server embeds: the caller sends only the vi
 
 There are no accounts, quotas or TLS. Put the server behind your own TLS terminator when it leaves the machine.
 
+## Bench
+
+The search bench, its bars and how it measures are in [docs/bench.md](docs/bench.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

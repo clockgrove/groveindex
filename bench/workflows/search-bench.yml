@@ -1,0 +1,120 @@
+# Ready to add as .github/workflows/search-bench.yml (a protected path this branch cannot write).
+# Kept here so the maintainer's hand-run check has its exact file in review.
+name: Search bench
+
+# The search bench on the labelled library, run by hand only. Three steps, chosen at dispatch:
+# card-texts writes each library image's card text with a vision model; relevance pools each written
+# query's candidates and has a model judge each one against its image (both paid, capped; what they
+# write is committed afterwards through a pull request); bench measures search through the index
+# contract on a LanceDB store with the pinned SigLIP2 model against the bars in docs/bench.md and
+# fails the run when it misses a bar.
+run-name: "Search bench: ${{ inputs.step }}"
+on:
+  workflow_dispatch:
+    inputs:
+      step:
+        description: Which step to run
+        type: choice
+        options: [bench, card-texts, relevance]
+        default: bench
+      max-calls:
+        description: card-texts and relevance - the most model calls this run may make
+        type: string
+        default: "400"
+      model:
+        description: relevance only - the model that judges; empty uses the script's default
+        type: string
+        default: ""
+
+concurrency:
+  group: search-bench
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  search-bench:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Write the card texts
+        if: inputs.step == 'card-texts'
+        env:
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          MAX_CALLS: ${{ inputs.max-calls }}
+        run: node bench/write-card-texts.ts --provider gateway --max-calls "$MAX_CALLS"
+
+      - name: Upload the manifest with its card texts
+        if: always() && inputs.step == 'card-texts'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: search-bench-manifest
+          path: bench/manifest.json
+          if-no-files-found: error
+
+      # The pinned model, each file checked against the hash GroveIndex records.
+      - name: Download the pinned model
+        if: inputs.step == 'bench' || inputs.step == 'relevance'
+        run: >-
+          node --input-type=module -e
+          "const { setupModel, pinnedDownload } = await import('./src/index.ts');
+          const modelsDir = process.env.RUNNER_TEMP + '/models';
+          const out = await setupModel({ modelsDir, download: pinnedDownload(modelsDir) });
+          console.log('installed', out.dir);"
+
+      - name: Pool the candidates of each written query
+        if: inputs.step == 'relevance'
+        run: node bench/judge-relevance.ts --pool --embedder siglip2 --models "$RUNNER_TEMP/models"
+
+      - name: Judge each candidate against its query
+        if: inputs.step == 'relevance'
+        env:
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          MAX_CALLS: ${{ inputs.max-calls }}
+          JUDGE_MODEL: ${{ inputs.model }}
+        shell: bash
+        run: |
+          args=(--provider gateway --max-calls "$MAX_CALLS")
+          if [ -n "$JUDGE_MODEL" ]; then args+=(--model "$JUDGE_MODEL"); fi
+          node bench/judge-relevance.ts "${args[@]}"
+
+      - name: Upload the manifest with its judgements
+        if: always() && inputs.step == 'relevance'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: search-bench-manifest
+          path: bench/manifest.json
+          if-no-files-found: error
+
+      - name: Run the bench
+        if: inputs.step == 'bench'
+        shell: bash
+        run: |
+          set -o pipefail
+          node bench/run.ts --embedder siglip2 --models "$RUNNER_TEMP/models" --fail-on-miss | tee search-bench.txt
+
+      - name: Upload the bench report
+        if: always() && inputs.step == 'bench'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: search-bench-report
+          path: search-bench.txt
+          if-no-files-found: warn
