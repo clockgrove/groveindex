@@ -1,0 +1,58 @@
+{
+  "source": "https://platform.openai.com/docs/api-reference/embeddings/create (model, input, dimensions, encoding_format)",
+  "note": "response holds only the fields besides the vectors; the test adds one vector per input",
+  "cases": [
+    {
+      "name": "text with dimensions",
+      "route": "openai",
+      "vendor": "openai",
+      "model": "text-embedding-3-small",
+      "dimension": 512,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "model": "text-embedding-3-small",
+          "input": ["alpha", "beta"],
+          "encoding_format": "float",
+          "dimensions": 512
+        }
+      },
+      "response": {
+        "object": "list",
+        "model": "text-embedding-3-small",
+        "usage": {
+          "prompt_tokens": 2,
+          "total_tokens": 2
+        }
+      }
+    },
+    {
+      "name": "text-embedding-3-large with dimensions",
+      "route": "openai",
+      "vendor": "openai",
+      "model": "text-embedding-3-large",
+      "dimension": 256,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "model": "text-embedding-3-large",
+          "input": ["alpha", "beta"],
+          "encoding_format": "float",
+          "dimensions": 256
+        }
+      },
+      "response": {
+        "object": "list",
+        "model": "text-embedding-3-large",
+        "usage": {
+          "prompt_tokens": 2,
+          "total_tokens": 2
+        }
+      }
+    }
+  ]
+}

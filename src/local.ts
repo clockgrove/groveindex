@@ -17,6 +17,7 @@ import type {
   PutResult,
   RemoveResult,
   SpaceDescription,
+  StatusOptions,
 } from "./contract.ts";
 import type {
   IndexHit,
@@ -32,10 +33,10 @@ import type {
   SyncRequest,
   SyncResult,
 } from "./contract.ts";
+import { checkDrift } from "./canary.ts";
 import { fromBase64, sourceDocument } from "./contract.ts";
-import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
+import { type Embedder, type EmbedderInput, hostedOf, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { HostedDescriptor } from "./hosted/embedder.ts";
 import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
@@ -83,9 +84,6 @@ import {
 import type { Fields, Hit, SourceRow, Store } from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 import { checkTerms, parseWhere } from "./where.ts";
-
-const hostedOf = (e: Embedder): HostedDescriptor | undefined =>
-  (e as { hosted?: HostedDescriptor }).hosted;
 
 export interface LocalIndexOptions {
   /** The backend's folder: it holds the write lock, and the LanceDB store unless `store` says otherwise. */
@@ -893,7 +891,7 @@ export class LocalIndex implements Index {
     };
   }
 
-  async status(): Promise<IndexStatus> {
+  async status(options?: StatusOptions): Promise<IndexStatus> {
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
     // The decoders are the source's: it decodes, so the report describes what runs.
@@ -912,6 +910,7 @@ export class LocalIndex implements Index {
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
       ...(decoders !== undefined && { decoders }),
+      ...(options?.checkDrift === true && { drift: await checkDrift(this.store, this.spaces) }),
     };
   }
 

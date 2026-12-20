@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, describe, it, mock } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { CANARY_TEXT } from "../src/canary.ts";
 import { type Index, pendingSource, syncSource } from "../src/contract.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import type { RouteClient, RouteFactory, RouteName } from "../src/hosted/route.ts";
@@ -193,7 +194,7 @@ describe("a hosted space embeds a query only when asked", () => {
     const text = await pendingSource(openai, textSource(TEXTS));
     const space = text.spaces[0];
     assert.deepEqual(space?.units, {
-      texts: 3,
+      texts: 3 + 1 /* the canary */,
       images: 0,
       audio: 0,
       video: 0,
@@ -208,7 +209,7 @@ describe("a hosted space embeds a query only when asked", () => {
     const images = await pendingSource(multi, imageSource(["a", "b"]));
     assert.equal(images.spaces[0]?.units?.images, 2);
     // Every document also has a text row, priced per token, and no token counter was given.
-    assert.equal(images.spaces[0]?.units?.texts, 1);
+    assert.equal(images.spaces[0]?.units?.texts, 1 + 1 /* the canary */);
     assert.equal(images.price, "unknown");
 
     await syncSource(multi, imageSource(["a", "b"]));
@@ -290,7 +291,7 @@ describe("pending() prices hosted work from the price table", () => {
       countTokens: words,
     });
     const r = await pendingSource(index, textSource(TEXTS));
-    const tokens = Object.values(TEXTS).reduce((n, t) => n + words(t), 0);
+    const tokens = Object.values(TEXTS).reduce((n, t) => n + words(t), words(CANARY_TEXT));
     assert.equal(r.spaces[0]?.units?.tokens, tokens);
     // text-embedding-3-small: $0.02 per 1M tokens in src/hosted/prices.json.
     assert.deepEqual(r.spaces[0]?.price, { usd: (tokens / 1e6) * 0.02 });

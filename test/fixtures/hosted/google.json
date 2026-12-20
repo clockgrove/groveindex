@@ -1,0 +1,281 @@
+{
+  "source": "https://ai.google.dev/api/embeddings (batchEmbedContents requests[].content.parts, Part.inlineData {mimeType, data}, outputDimensionality; embedContent for one value) and https://ai.google.dev/gemini-api/docs/embeddings (multimodal embeddings)",
+  "note": "response holds only the fields besides the vectors; the test adds one vector per input",
+  "cases": [
+    {
+      "name": "text batch",
+      "route": "google",
+      "vendor": "google",
+      "model": "gemini-embedding-2",
+      "dimension": 768,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents",
+        "body": {
+          "requests": [
+            {
+              "model": "models/gemini-embedding-2",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "alpha"
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            },
+            {
+              "model": "models/gemini-embedding-2",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "beta"
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            }
+          ]
+        }
+      },
+      "response": {}
+    },
+    {
+      "name": "one image uses embedContent",
+      "route": "google",
+      "vendor": "google",
+      "model": "gemini-embedding-2",
+      "dimension": 768,
+      "kind": "image",
+      "items": [
+        {
+          "media": "png"
+        }
+      ],
+      "request": {
+        "path": "/v1beta/models/gemini-embedding-2:embedContent",
+        "body": {
+          "model": "models/gemini-embedding-2",
+          "content": {
+            "parts": [
+              {
+                "inlineData": {
+                  "mimeType": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+                }
+              }
+            ]
+          },
+          "outputDimensionality": 768
+        }
+      },
+      "response": {}
+    },
+    {
+      "name": "image batch",
+      "route": "google",
+      "vendor": "google",
+      "model": "gemini-embedding-2",
+      "dimension": 768,
+      "kind": "image",
+      "items": [
+        {
+          "media": "png"
+        },
+        {
+          "media": "png"
+        }
+      ],
+      "request": {
+        "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents",
+        "body": {
+          "requests": [
+            {
+              "model": "models/gemini-embedding-2",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "inlineData": {
+                      "mimeType": "image/png",
+                      "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+                    }
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            },
+            {
+              "model": "models/gemini-embedding-2",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "inlineData": {
+                      "mimeType": "image/png",
+                      "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+                    }
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            }
+          ]
+        }
+      },
+      "response": {}
+    },
+    {
+      "name": "audio batch",
+      "route": "google",
+      "vendor": "google",
+      "model": "gemini-embedding-2",
+      "dimension": 768,
+      "kind": "audio",
+      "items": [
+        {
+          "media": "wav"
+        },
+        {
+          "media": "wav"
+        }
+      ],
+      "request": {
+        "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents",
+        "body": {
+          "requests": [
+            {
+              "model": "models/gemini-embedding-2",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "inlineData": {
+                      "mimeType": "audio/wav",
+                      "data": "UklGRgQAAABXQVZF"
+                    }
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            },
+            {
+              "model": "models/gemini-embedding-2",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "inlineData": {
+                      "mimeType": "audio/wav",
+                      "data": "UklGRgQAAABXQVZF"
+                    }
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            }
+          ]
+        }
+      },
+      "response": {}
+    },
+    {
+      "name": "video batch",
+      "route": "google",
+      "vendor": "google",
+      "model": "gemini-embedding-2",
+      "dimension": 768,
+      "kind": "video",
+      "items": [
+        {
+          "media": "mp4"
+        },
+        {
+          "media": "mp4"
+        }
+      ],
+      "request": {
+        "path": "/v1beta/models/gemini-embedding-2:batchEmbedContents",
+        "body": {
+          "requests": [
+            {
+              "model": "models/gemini-embedding-2",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "inlineData": {
+                      "mimeType": "video/mp4",
+                      "data": "AAAAGGZ0eXBpc29t"
+                    }
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            },
+            {
+              "model": "models/gemini-embedding-2",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "inlineData": {
+                      "mimeType": "video/mp4",
+                      "data": "AAAAGGZ0eXBpc29t"
+                    }
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            }
+          ]
+        }
+      },
+      "response": {}
+    },
+    {
+      "name": "gemini-embedding-001 text batch",
+      "route": "google",
+      "vendor": "google",
+      "model": "gemini-embedding-001",
+      "dimension": 768,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1beta/models/gemini-embedding-001:batchEmbedContents",
+        "body": {
+          "requests": [
+            {
+              "model": "models/gemini-embedding-001",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "alpha"
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            },
+            {
+              "model": "models/gemini-embedding-001",
+              "content": {
+                "role": "user",
+                "parts": [
+                  {
+                    "text": "beta"
+                  }
+                ]
+              },
+              "outputDimensionality": 768
+            }
+          ]
+        }
+      },
+      "response": {}
+    }
+  ]
+}

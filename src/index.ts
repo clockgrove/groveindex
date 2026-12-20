@@ -1,4 +1,5 @@
 export * from "./contract.ts";
+export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
 export { openIndex } from "./open-index.ts";
@@ -143,10 +144,17 @@ export type {
   HostedEmbedder,
   HostedOptions,
   HostedSeam,
+  HostedSpend,
 } from "./hosted/embedder.ts";
 export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
 export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
 export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
-export type { RouteClient, RouteContext, RouteFactory, RouteName } from "./hosted/route.ts";
+export type {
+  RouteClient,
+  RouteContext,
+  RouteCost,
+  RouteFactory,
+  RouteName,
+} from "./hosted/route.ts";
 export { PRICES, priceOf, pricesFor } from "./hosted/prices.ts";
 export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";

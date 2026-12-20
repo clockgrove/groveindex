@@ -27,6 +27,42 @@
     "source": "https://ai.google.dev/gemini-api/docs/pricing"
   },
   {
+    "route": "google",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://ai.google.dev/gemini-api/docs/pricing"
+  },
+  {
+    "route": "google",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "image",
+    "unit": "image",
+    "usd": "unknown",
+    "source": "https://ai.google.dev/gemini-api/docs/pricing"
+  },
+  {
+    "route": "google",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "audio",
+    "unit": "audio second",
+    "usd": "unknown",
+    "source": "https://ai.google.dev/gemini-api/docs/pricing"
+  },
+  {
+    "route": "google",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "video",
+    "unit": "video second",
+    "usd": "unknown",
+    "source": "https://ai.google.dev/gemini-api/docs/pricing"
+  },
+  {
     "route": "mistral",
     "vendor": "mistral",
     "model": "mistral-embed",
@@ -63,6 +99,42 @@
     "source": "https://cohere.com/pricing"
   },
   {
+    "route": "cohere",
+    "vendor": "cohere",
+    "model": "embed-v5.0-pro",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://cohere.com/pricing"
+  },
+  {
+    "route": "cohere",
+    "vendor": "cohere",
+    "model": "embed-v5.0-pro",
+    "input": "image",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://cohere.com/pricing"
+  },
+  {
+    "route": "cohere",
+    "vendor": "cohere",
+    "model": "embed-v5.0-fast",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://cohere.com/pricing"
+  },
+  {
+    "route": "cohere",
+    "vendor": "cohere",
+    "model": "embed-v5.0-fast",
+    "input": "image",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://cohere.com/pricing"
+  },
+  {
     "route": "voyage",
     "vendor": "voyage",
     "model": "voyage-3.5",
@@ -96,6 +168,33 @@
     "input": "image",
     "unit": "1M pixels",
     "usd": 0.0006,
+    "source": "https://docs.voyageai.com/docs/pricing"
+  },
+  {
+    "route": "voyage",
+    "vendor": "voyage",
+    "model": "voyage-4",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://docs.voyageai.com/docs/pricing"
+  },
+  {
+    "route": "voyage",
+    "vendor": "voyage",
+    "model": "voyage-multimodal-3.5",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://docs.voyageai.com/docs/pricing"
+  },
+  {
+    "route": "voyage",
+    "vendor": "voyage",
+    "model": "voyage-multimodal-3.5",
+    "input": "image",
+    "unit": "1M pixels",
+    "usd": "unknown",
     "source": "https://docs.voyageai.com/docs/pricing"
   },
   {
@@ -268,6 +367,42 @@
     "unit": "1M tokens",
     "usd": 0.12,
     "source": "https://vercel.com/ai-gateway/models/embed-v4.0"
+  },
+  {
+    "route": "gateway",
+    "vendor": "openai",
+    "model": "text-embedding-3-large",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.13,
+    "source": "https://vercel.com/ai-gateway/models/text-embedding-3-large"
+  },
+  {
+    "route": "gateway",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://vercel.com/ai-gateway/models/gemini-embedding-2"
+  },
+  {
+    "route": "gateway",
+    "vendor": "voyage",
+    "model": "voyage-3.5",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.06,
+    "source": "https://vercel.com/ai-gateway/models/voyage-3.5"
+  },
+  {
+    "route": "gateway",
+    "vendor": "voyage",
+    "model": "voyage-4",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://vercel.com/ai-gateway/models/voyage-4"
   },
   {
     "route": "openrouter",

@@ -13,6 +13,7 @@ import {
   type PutDocument,
   type PutOptions,
   type PutResult,
+  type StatusOptions,
   type RankRequest,
   type RankResult,
   type RemoveResult,
@@ -135,8 +136,8 @@ export class RemoteIndex implements Index {
     return { ...(await this.call<IndexDescription>("describe", {})), backend: "remote" };
   }
 
-  async status(): Promise<IndexStatus> {
-    return { ...(await this.call<IndexStatus>("status", {})), backend: "remote" };
+  async status(options: StatusOptions = {}): Promise<IndexStatus> {
+    return { ...(await this.call<IndexStatus>("status", options)), backend: "remote" };
   }
 
   async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutResult> {
