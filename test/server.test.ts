@@ -7,7 +7,7 @@ import { RemoteIndex } from "../src/remote-index.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { type Source, type SourceDocument, sha256Hex } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
-import { CountingEmbedder, FIELDS, folderSource } from "./helpers/source.ts";
+import { CountingEmbedder, FIELDS, viewSource, withHead } from "./helpers/source.ts";
 
 const TEST_KEY = "server-test-key";
 const KEY_VARIABLE = "GROVEINDEX_SERVER_TEST_KEY";
@@ -15,10 +15,8 @@ const WRONG_KEY_VARIABLE = "GROVEINDEX_SERVER_TEST_WRONG_KEY";
 process.env[KEY_VARIABLE] = TEST_KEY;
 process.env[WRONG_KEY_VARIABLE] = "not-the-key";
 
-const HEAD = "head-1";
 const LANTERN = "red lantern glowing on a wooden porch";
 const COUNT = Object.keys(PROJECT).length;
-const withHead = (root: string): Source => ({ ...folderSource(root), head: async () => HEAD });
 
 class OtherRevisionEmbedder extends CountingEmbedder {
   override readonly revision = "other-revision" as "1";
@@ -44,30 +42,6 @@ function recordingFetch() {
 /** A document's views of one sync body, whatever documents carry content. */
 const contentViews = (r: Recorded) =>
   r.body.documents.flatMap((d) => (d.content ? d.content.views : []));
-
-function viewSource(views: { current: Record<string, string> }, mtimeMs: { current: number }) {
-  const doc = (): SourceDocument => ({
-    id: "turn/table",
-    uri: "doc://turn/table",
-    path: "turn/table.png",
-    size: 1,
-    mtimeMs: mtimeMs.current,
-    fields: { kind: "sprite" },
-  });
-  const source: Source = {
-    list: async () => [doc()],
-    load: async () => ({
-      bytes: new Uint8Array(),
-      sha256: `turntable-${Object.values(views.current).join("|")}`,
-      views: Object.entries(views.current).map(([view, caption]) => ({
-        view,
-        image: Buffer.from(caption),
-      })),
-    }),
-    head: async () => HEAD,
-  };
-  return source;
-}
 
 describe("a GroveIndex server over loopback HTTP", () => {
   const dirs: string[] = [];
@@ -397,6 +371,35 @@ describe("a GroveIndex server over loopback HTTP", () => {
     assert.equal(results.length, 2);
     assert.equal((await a.status()).documents, COUNT);
     assert.equal((await b.find({ words: LANTERN })).hits[0]?.id, "pick/lantern");
+  });
+
+  it("coordinates two callers syncing two collections of one store at once", async () => {
+    const dir = await tempDir("server-store");
+    dirs.push(dir);
+    const open = async (collection: string) => {
+      const index = await LocalIndex.open({
+        dir,
+        collection,
+        embedder: new CountingEmbedder(),
+        fields: FIELDS,
+        lockTimeoutMs: 0,
+      });
+      locals.push(index);
+      return index;
+    };
+    const server = await startServer({
+      indexes: [await open("a"), await open("b")],
+      key: TEST_KEY,
+      host: "127.0.0.1",
+    });
+    servers.push(server);
+    const remote = (collection: string) =>
+      RemoteIndex.open({ url: server.url, keyVariable: KEY_VARIABLE, collection });
+    const [a, b] = await Promise.all([remote("a"), remote("b")]);
+
+    await Promise.all([syncSource(a, await project()), syncSource(b, await project())]);
+    assert.equal((await a.status()).documents, COUNT);
+    assert.equal((await b.status()).documents, COUNT);
   });
 
   it("answers one query across a local and a remote index", async () => {

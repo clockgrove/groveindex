@@ -301,6 +301,19 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   return { hits: fuseHits(lists).slice(0, limit), fresh, indexes: freshness };
 }
 
+/** The source document a sync entry describes: what both the server and a caller compose its text from. */
+export function sourceDocument(d: SyncDocument): SourceDocument {
+  return {
+    id: d.id,
+    uri: d.uri,
+    path: d.id,
+    size: d.size,
+    mtimeMs: d.mtimeMs,
+    ...(d.text !== undefined && { text: d.text }),
+    ...(d.fields !== undefined && { fields: d.fields }),
+  };
+}
+
 function listing(docs: SourceDocument[]): SyncDocument[] {
   return docs.map((d) => {
     const entry: SyncDocument = { id: d.id, uri: d.uri, size: d.size, mtimeMs: d.mtimeMs };

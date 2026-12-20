@@ -127,3 +127,40 @@ export function projectSource(
     }),
   };
 }
+
+/** The commit every test source reports. */
+export const HEAD = "head-1";
+
+/** A fixture folder as a source at {@link HEAD}. */
+export const withHead = (root: string): Source => ({
+  ...folderSource(root),
+  head: async () => HEAD,
+});
+
+/** A one-document source with named views under a stable content hash, so a view can be added. */
+export function viewSource(
+  views: { current: Record<string, string> },
+  mtimeMs: { current: number },
+) {
+  const doc = (): SourceDocument => ({
+    id: "turn/table",
+    uri: "doc://turn/table",
+    path: "turn/table.png",
+    size: 1,
+    mtimeMs: mtimeMs.current,
+    fields: { kind: "sprite" },
+  });
+  const source: Source = {
+    list: async () => [doc()],
+    load: async () => ({
+      bytes: new Uint8Array(),
+      sha256: `turntable-${Object.values(views.current).join("|")}`,
+      views: Object.entries(views.current).map(([view, caption]) => ({
+        view,
+        image: Buffer.from(caption),
+      })),
+    }),
+    head: async () => HEAD,
+  };
+  return source;
+}

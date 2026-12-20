@@ -16,10 +16,11 @@ import {
   type SyncDocument,
   type SyncRequest,
   type SyncResult,
+  sourceDocument,
 } from "./contract.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import { documentText, type SourceDocument } from "./source.ts";
+import { documentText } from "./source.ts";
 import { DEFAULT_KEY_VARIABLE, isErrorCode, type Operation, operationPath } from "./wire.ts";
 
 export interface RemoteIndexOptions {
@@ -46,7 +47,9 @@ export class RemoteIndex implements Index {
   private description: Promise<IndexDescription> | undefined;
 
   private constructor(o: RemoteIndexOptions, key: string) {
-    this.url = o.url.replace(/\/+$/, "");
+    let end = o.url.length;
+    while (end > 0 && o.url[end - 1] === "/") end--;
+    this.url = o.url.slice(0, end);
     this.key = key;
     this.collection = o.collection ?? "default";
     this.embedder = o.embedder;
@@ -224,18 +227,7 @@ export class RemoteIndex implements Index {
         : await embedder.embedImages(hashes.map((h) => fromBase64(toEmbed.get(h) as string)));
     const vectorOf = new Map(hashes.map((h, i) => [h, Array.from(imageVectors[i] ?? [])]));
 
-    const texts = withContent.map((d) => {
-      const doc: SourceDocument = {
-        id: d.id,
-        uri: d.uri,
-        path: d.id,
-        size: d.size,
-        mtimeMs: d.mtimeMs,
-        ...(d.text !== undefined && { text: d.text }),
-        ...(d.fields !== undefined && { fields: d.fields }),
-      };
-      return documentText(doc, served.fields);
-    });
+    const texts = withContent.map((d) => documentText(sourceDocument(d), served.fields));
     const textVectors = texts.length === 0 ? [] : await embedder.embedTexts(texts);
     const textVectorOf = new Map(
       withContent.map((d, i) => [d.id, Array.from(textVectors[i] ?? [])]),

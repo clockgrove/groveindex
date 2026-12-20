@@ -25,7 +25,7 @@ import type {
   SyncRequest,
   SyncResult,
 } from "./contract.ts";
-import { fromBase64 } from "./contract.ts";
+import { fromBase64, sourceDocument } from "./contract.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -162,15 +162,7 @@ export class LocalIndex implements Index {
       if (seen.has(d.id)) throw invalid(`Document id "${d.id}" is listed twice.`, { id: d.id });
       seen.add(d.id);
     }
-    return req.documents.map((d) => ({
-      id: d.id,
-      uri: d.uri,
-      path: d.id,
-      size: d.size,
-      mtimeMs: d.mtimeMs,
-      ...(d.text !== undefined && { text: d.text }),
-      ...(d.fields !== undefined && { fields: d.fields }),
-    }));
+    return req.documents.map(sourceDocument);
   }
 
   private pushed(req: SyncRequest, docs: SourceDocument[], withImages: boolean): Source {

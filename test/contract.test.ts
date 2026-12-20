@@ -15,39 +15,19 @@ import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir, writeFixture } from "./helpers/fixture.ts";
 import { jsonIndex } from "./helpers/json-index.ts";
-import { CountingEmbedder, FIELDS, folderSource } from "./helpers/source.ts";
+import {
+  CountingEmbedder,
+  FIELDS,
+  folderSource,
+  HEAD,
+  viewSource,
+  withHead,
+} from "./helpers/source.ts";
 
 const TEST_KEY = "contract-test-key";
 const KEY_VARIABLE = "GROVEINDEX_CONTRACT_TEST_KEY";
 process.env[KEY_VARIABLE] = TEST_KEY;
-const HEAD = "head-1";
-const withHead = (root: string): Source => ({ ...folderSource(root), head: async () => HEAD });
 const LANTERN = "red lantern glowing on a wooden porch";
-
-/** A one-document source with named views under a stable content hash, so a view can be added. */
-function viewSource(views: { current: Record<string, string> }, mtimeMs: { current: number }) {
-  const doc = (): SourceDocument => ({
-    id: "turn/table",
-    uri: "doc://turn/table",
-    path: "turn/table.png",
-    size: 1,
-    mtimeMs: mtimeMs.current,
-    fields: { kind: "sprite" },
-  });
-  const source: Source = {
-    list: async () => [doc()],
-    load: async () => ({
-      bytes: new Uint8Array(),
-      sha256: `turntable-${Object.values(views.current).join("|")}`,
-      views: Object.entries(views.current).map(([view, caption]) => ({
-        view,
-        image: Buffer.from(caption),
-      })),
-    }),
-    head: async () => HEAD,
-  };
-  return source;
-}
 
 for (const backend of ["local", "json", "remote"] as const) {
   describe(`the index contract over the ${backend} backend`, () => {

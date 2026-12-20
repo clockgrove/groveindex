@@ -65,13 +65,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   }
 
   const expected = digest(key);
-  const queues = new Map<string, Promise<unknown>>();
-  const queued = <T>(collection: string, work: () => Promise<T>): Promise<T> => {
-    const run = (queues.get(collection) ?? Promise.resolve()).then(work);
-    queues.set(
-      collection,
-      run.catch(() => undefined),
-    );
+  // One write queue for the whole server: served collections may share one store, whose write
+  // lock covers every collection in it, so writes are serialized server-wide.
+  let writes: Promise<unknown> = Promise.resolve();
+  const queued = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = writes.then(work);
+    writes = run.catch(() => undefined);
     return run;
   };
 
@@ -138,7 +137,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "status":
         return c.json(await index.status());
       case "sync":
-        return c.json(await queued(collection, () => index.sync(body)));
+        return c.json(await queued(() => index.sync(body)));
       case "pending":
         return c.json(await index.pending(body));
       case "held-views":

@@ -97,7 +97,7 @@ export interface RequestBodies {
   rank: RankRequest;
 }
 
-export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType } = {
+export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
   describe: empty,
   status: empty,
   sync: syncRequest,
