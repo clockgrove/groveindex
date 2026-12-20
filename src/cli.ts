@@ -16,6 +16,7 @@ import {
   closeIndex,
   exampleFromFile,
   folderStatus,
+  indexFeeds,
   indexFolder,
   momentOf,
   openSurfaceIndex,
@@ -118,6 +119,7 @@ export async function serveCommand(
         folder: o.folder,
         index: async () => index,
         ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+        ...(o.state !== undefined && { state: o.state }),
       })),
       ...(blobSource !== undefined && { blobSource }),
     });
@@ -180,6 +182,10 @@ function build(io: Io): Command {
     .option("--remote <url>", "use the GroveIndex at this URL")
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
+    .option(
+      "--state <dir>",
+      "GroveIndex's state directory: the feed cache (default GIDX_STATE, then the user cache folder)",
+    )
     .option("--embedder <name>", "siglip2 or scripted", "siglip2")
     .option(
       "--ffmpeg <path>",
@@ -210,26 +216,43 @@ function build(io: Io): Command {
     });
 
   sub("index")
-    .description("index the folder")
+    .description("index the folder, or podcast feeds with --feed or --opml")
     .argument("[folder]", "the folder, as --folder (default --folder)")
     .option("--rebuild", "embed everything again")
-    .action(async (folder: string | undefined, o: { rebuild?: boolean }, cmd: Command) => {
-      const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
-      const index = await openSurfaceIndex(g);
-      try {
-        const r = await indexFolder(index, g.folder, {
-          ...(o.rebuild && { rebuild: true }),
-          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
-        });
-        print(
-          g,
-          r,
-          `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
-        );
-      } finally {
-        await closeIndex(index);
-      }
-    });
+    .option("--feed <url>", "a podcast feed to index instead of the folder (repeatable)", collect)
+    .option("--opml <file>", "an OPML file listing podcast feeds to index instead of the folder")
+    .action(
+      async (
+        folder: string | undefined,
+        o: { rebuild?: boolean; feed?: string[]; opml?: string },
+        cmd: Command,
+      ) => {
+        const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
+        const index = await openSurfaceIndex(g);
+        try {
+          const common = {
+            ...(o.rebuild && { rebuild: true }),
+            ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          };
+          const r =
+            o.feed !== undefined || o.opml !== undefined
+              ? await indexFeeds(index, {
+                  ...common,
+                  ...(o.feed !== undefined && { feeds: o.feed }),
+                  ...(o.opml !== undefined && { opml: o.opml }),
+                  ...(g.state !== undefined && { state: g.state }),
+                })
+              : await indexFolder(index, g.folder, common);
+          print(
+            g,
+            r,
+            `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
+          );
+        } finally {
+          await closeIndex(index);
+        }
+      },
+    );
 
   sub("put")
     .description("index documents by id: markdown with frontmatter, JSON, or JSONL")
@@ -509,6 +532,7 @@ function build(io: Io): Command {
         readsFiles: true,
         index: openShared,
         ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+        ...(g.state !== undefined && { state: g.state }),
         ...(g.remote === undefined && { setup: () => setup(g) }),
         ...(surface !== undefined && {
           public: surface.search,

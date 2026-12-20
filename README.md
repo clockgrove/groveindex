@@ -23,6 +23,7 @@ Each non-hidden file in the folder is a document whose id is its `/`-separated p
 gidx setup                                   # downloads the image model once (also `gidx setup image`)
 gidx setup audio                             # downloads the CLAP and Whisper models once
 gidx index ~/media                           # --rebuild embeds everything again
+gidx index --feed https://example.com/feed.xml --opml feeds.opml   # podcast feeds instead of the folder
 gidx find red lantern --folder ~/media       # by words
 gidx find --like photo.png --where ext=png --limit 5 --folder ~/media
 gidx find --like-id sub/lantern.png --folder ~/media
@@ -81,9 +82,13 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 
 `VARIABLE` is the name of an environment variable, never the value. `az://` and `gs://` are refused with `store_settings_invalid` for now, as is credential or option use on a folder or `https://` source. The server only reads one object by hash: it never writes, lists or deletes. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`.
 
+### Podcast feeds
+
+`gidx index --feed <url>` (repeatable) and `--opml <file>` index the episodes of RSS or Atom feeds, listed or in an OPML file, instead of the folder. A document is an episode, with the feed's fields. An episode's audio is downloaded only when the index needs it, into a content-addressed cache at `<state>/feeds`, and the feed, enclosure and transcript are revalidated with their `ETag` and `Last-Modified`. The state directory is `--state <dir>`, else `GIDX_STATE`, else `groveindex` in the user cache folder (`$XDG_CACHE_HOME`, `%LOCALAPPDATA%` or `~/.cache`); the models are in `<state>/models` unless `--models` or `GIDX_MODELS` says otherwise. A publisher's timed transcript (VTT, SRT, captions) is used instead of the transcriber; an untimed one joins the episode's text. A video episode is indexed by its text and fields.
+
 ### MCP
 
-`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`; `gidx mcp --public` adds `find_public`, which searches public images as `gidx public` does (with `dryRun`, `paidCalls` and the planned calls), and `save_public { provider, id }`, which saves a hit this server's `find_public` returned and indexes it. A hit's title, creator, attribution and description are under `shared`. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path that the stdio server reads (the Streamable HTTP endpoint reads no path). `put` takes `document` or `documents`; the client's name and version come from the MCP handshake and are recorded on the document (the stateless HTTP endpoint has none). Values from indexed files, pushed documents and public providers, with their provenance and metadata, are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
+`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`; `gidx mcp --public` adds `find_public`, which searches public images as `gidx public` does (with `dryRun`, `paidCalls` and the planned calls), and `save_public { provider, id }`, which saves a hit this server's `find_public` returned and indexes it. A hit's title, creator, attribution and description are under `shared`. `index` takes `feeds` (podcast feed URLs) or `opml` (an OPML file in the server's folder) to index those feeds instead of the folder, as above. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path that the stdio server reads (the Streamable HTTP endpoint reads no path). `put` takes `document` or `documents`; the client's name and version come from the MCP handshake and are recorded on the document (the stateless HTTP endpoint has none). Values from indexed files, pushed documents and public providers, with their provenance and metadata, are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
 
 ```json
 {
@@ -93,7 +98,7 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 }
 ```
 
-`gidx serve` also serves the same tools over Streamable HTTP at `<server>/mcp`, behind the same key: send `Authorization: Bearer <key>`.
+`gidx serve` also serves the same tools over Streamable HTTP at `<server>/mcp`, behind the same key: send `Authorization: Bearer <key>`. Over Streamable HTTP `index` fetches feed, enclosure and transcript URLs only from public `https` addresses; a private, loopback or link-local address, or `http`, is refused with `invalid_input`.
 
 ### What leaves the machine
 
@@ -105,6 +110,7 @@ Local mode with the model installed sends nothing. These modes send data off the
 - `gidx serve` with `--blob-source` reads media from that store, one object by hash (an `https://` store follows the redirects its server sends).
 - Pushed content is embedded by the index's own embedders, a hosted one only when the caller configured it.
 - `gidx public`, `find_public` (under `gidx mcp --public`) and `searchPublic` send the query words to `api.openverse.org` and `commons.wikimedia.org` and fetch thumbnails from the provider (Commons thumbnails from the host its reply names, now `thumb.wikimedia.org`). Only when named, they also call `api.unsplash.com`, `api.pexels.com`, `pixabay.com`, `api.search.brave.com` and `serpapi.com`, with keys from `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `BRAVE_SEARCH_API_KEY` and `SERPAPI_API_KEY`; a missing key is `credential_missing`. `gidx save`, `save_public` and `savePublic` download the hit's image from the host it names (and call Unsplash's `download_location`). The example image never leaves the machine.
+- Indexing podcast feeds (`gidx index --feed` or `--opml`, the MCP `index` tool) contacts the hosts the feeds name, for the feed, its enclosures and its transcripts. Cached enclosures and publisher transcripts stay in the state directory and go to no service except a transcriber the caller names (a paid or off-machine one runs only when named). You must hold the rights to the episodes and transcripts to send them there.
 - `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
 
 ## Use

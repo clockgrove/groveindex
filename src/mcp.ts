@@ -8,7 +8,7 @@ import { GroveIndexError } from "./errors.ts";
 import { resolveInside } from "./folder.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
-import { exampleFromFile, folderStatus, indexFolder, momentOf } from "./surface.ts";
+import { exampleFromFile, folderStatus, indexFeeds, indexFolder, momentOf } from "./surface.ts";
 import { packageVersion } from "./version.ts";
 import { putDocument as wirePutDocument } from "./wire.ts";
 
@@ -26,6 +26,10 @@ export interface McpContext {
   readsFiles?: boolean;
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
+  /** GroveIndex's state directory, where the feed cache lies. */
+  state?: string;
+  /** Fetch feed, enclosure and transcript URLs only from public https addresses. */
+  publicFetchOnly?: boolean;
   /** Searches public image libraries; the `find_public` tool exists only with it. */
   public?: (query: PublicQuery) => Promise<PublicResult>;
   /** Saves a hit that `public` returned into the folder and indexes it; the `save_public` tool exists only with it. */
@@ -126,17 +130,37 @@ export function createMcpServer(ctx: McpContext): McpServer {
   server.registerTool(
     "index",
     {
-      description: "Index the server's own folder: add, change and remove documents to match it.",
-      inputSchema: { rebuild: z.boolean().optional().describe("embed everything again") },
+      description:
+        "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead.",
+      inputSchema: {
+        rebuild: z.boolean().optional().describe("embed everything again"),
+        feeds: z
+          .array(z.string())
+          .optional()
+          .describe("podcast feed URLs to index instead of the folder"),
+        opml: z.string().optional().describe("an OPML file in the server's folder listing feeds"),
+      },
       outputSchema: loose,
     },
-    ({ rebuild }) =>
-      run(async () => ({
-        ...(await indexFolder(await index(), ctx.folder, {
+    ({ rebuild, feeds, opml }) =>
+      run(async () => {
+        const common = {
           ...(rebuild && { rebuild: true }),
           ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
-        })),
-      })),
+        };
+        if (feeds === undefined && opml === undefined) {
+          return { ...(await indexFolder(await index(), ctx.folder, common)) };
+        }
+        return {
+          ...(await indexFeeds(await index(), {
+            ...common,
+            ...(feeds !== undefined && { feeds }),
+            ...(opml !== undefined && { opml: resolveInside(ctx.folder, opml) }),
+            ...(ctx.state !== undefined && { state: ctx.state }),
+            publicOnly: ctx.publicFetchOnly === true,
+          })),
+        };
+      }),
   );
 
   server.registerTool(
@@ -387,7 +411,7 @@ export function mcpHttpHandler(
   ctxFactory: () => McpContext,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
-    const server = createMcpServer(ctxFactory());
+    const server = createMcpServer({ ...ctxFactory(), publicFetchOnly: true });
     const transport = new WebStandardStreamableHTTPServerTransport({
       enableJsonResponse: true,
     });

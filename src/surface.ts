@@ -14,6 +14,7 @@ import {
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Embedder } from "./embedder.ts";
+import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
 import { publicProviders } from "./public/providers.ts";
@@ -41,18 +42,27 @@ export interface SurfaceOptions {
   /** The environment variable holding the remote's API key. */
   keyEnv?: string;
   models?: string;
+  /** GroveIndex's state directory, where the feed cache lies; see `defaultStateDir`. */
+  state?: string;
   embedder?: "siglip2" | "scripted";
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
 }
 
+function userCacheDir(env: NodeJS.ProcessEnv): string {
+  if (env.XDG_CACHE_HOME) return join(env.XDG_CACHE_HOME, "groveindex");
+  if (process.platform === "win32" && env.LOCALAPPDATA) return join(env.LOCALAPPDATA, "groveindex");
+  return join(homedir(), ".cache", "groveindex");
+}
+
+/** GroveIndex's state directory: GIDX_STATE, else the user cache folder's `groveindex`. */
+export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.GIDX_STATE ? env.GIDX_STATE : userCacheDir(env);
+}
+
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.GIDX_MODELS) return env.GIDX_MODELS;
-  if (env.XDG_CACHE_HOME) return join(env.XDG_CACHE_HOME, "groveindex", "models");
-  if (process.platform === "win32" && env.LOCALAPPDATA) {
-    return join(env.LOCALAPPDATA, "groveindex", "models");
-  }
-  return join(homedir(), ".cache", "groveindex", "models");
+  return join(defaultStateDir(env), "models");
 }
 
 export async function loadEmbedder(
@@ -124,7 +134,7 @@ export async function openSurfaceIndex(
       transcriber: new ScriptedTranscriber(),
     }),
     ...audio,
-    fields: FOLDER_FIELDS,
+    fields: { ...FOLDER_FIELDS, ...FEED_FIELDS },
     ...(readOnly === true && { readOnly }),
   });
 }
@@ -190,6 +200,34 @@ export function indexFolder(
   { ffmpeg, ...o }: { rebuild?: boolean; ffmpeg?: string } = {},
 ): Promise<SyncResult> {
   return syncSource(index, folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }), o);
+}
+
+export function indexFeeds(
+  index: Index,
+  {
+    feeds,
+    opml,
+    state,
+    ffmpeg,
+    publicOnly,
+    rebuild,
+  }: {
+    feeds?: string[];
+    opml?: string;
+    state?: string;
+    ffmpeg?: string;
+    publicOnly?: boolean;
+    rebuild?: boolean;
+  },
+): Promise<SyncResult> {
+  const source = feedSource({
+    ...(feeds !== undefined && { feeds }),
+    ...(opml !== undefined && { opml }),
+    cacheDir: join(state ?? defaultStateDir(), "feeds"),
+    ...(publicOnly !== undefined && { publicOnly }),
+    ...(ffmpeg !== undefined && { ffmpeg }),
+  });
+  return syncSource(index, source, rebuild === true ? { rebuild } : {});
 }
 
 /**
