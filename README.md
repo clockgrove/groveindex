@@ -29,7 +29,7 @@ gidx rank a.png b.png --folder ~/media       # most distant first
 gidx status --folder ~/media
 ```
 
-`--folder <dir>` defaults to the current directory, `--models <dir>` says where the model is kept, and `--json` prints JSON. A failure prints `error <code>: ...` and exits 1; with `--json` the error is JSON on stderr. `--embedder scripted` is a deterministic offline embedder for tests; the default is `siglip2`.
+`--folder <dir>` defaults to the current directory, `--models <dir>` says where the model is kept, and `--json` prints JSON. A failure prints `error <code>: ...` and exits 1; with `--json` the error is JSON on stderr. `--embedder scripted` is a deterministic offline embedder for tests; the default is `siglip2`. A hosted embedder is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with `--embedder-key-env <NAME>`, the variable that holds its key, and optionally `--dimension <n>` and `--region <region>`; `gidx find --embed-query` also sends the query to it.
 
 ### Public images
 
@@ -83,11 +83,18 @@ Local mode with the model installed sends nothing. These modes send data off the
 - `gidx serve` with a `--host` other than loopback serves indexed content, over MCP too, to anyone holding the key.
 - `gidx serve` with `--blob-source` reads media from that store (for `gs://`, also from the token endpoint named in the key), one object by hash.
 - `gidx public`, `find_public` (under `gidx mcp --public`) and `searchPublic` send the query words to `api.openverse.org` and `commons.wikimedia.org` and fetch thumbnails from the provider (Commons thumbnails from the host its reply names, now `thumb.wikimedia.org`). The example image never leaves the machine.
+- A hosted embedder, which only a caller names (`hostedEmbedder(...)` or `--embedder route/vendor/model`), sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes. A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. `pending()` sends nothing. Per route:
+  - `gateway`: texts to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off.
+  - `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
+  - `openai`: texts to `api.openai.com`; `google`: texts to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
+  - `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
+  - `cohere`: texts and image bytes to `api.cohere.com`; `voyage`: texts, and image bytes for the multimodal model, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
+  - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
 - `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
 
 ## Use
 
-An app declares its collection's fields (`string`, `number`, `strings` for a string list, `version` for a string whose `<` and `>` order as versions), and hands GroveIndex its documents through its own `Source`: each with an id, a URI, the media's path, a `version` (an opaque string that changes whenever its content does, which freshness compares), text, and field values. A loaded document has views of four kinds (`image`, `audio`, `transcript`, `text`), each optionally anchored (`{ startS, endS }`, `{ page, bbox? }`, `{ section }`, `{ sheet, range }`, `{ slide }` or `{ fragment }`).
+An app declares its collection's fields (`string`, `number`, `strings` for a string list, `version` for a string whose `<` and `>` order as versions), and hands GroveIndex its documents through its own `Source`: each with an id, a URI, the media's path, a `version` (an opaque string that changes whenever its content does, which freshness compares), text, and field values. A loaded document has views of five kinds (`image`, `audio`, `video`, `transcript`, `text`), each optionally anchored (`{ startS, endS }`, `{ page, bbox? }`, `{ section }`, `{ sheet, range }`, `{ slide }` or `{ fragment }`).
 
 ```ts
 import { openIndex, syncSource, toBase64, ScriptedEmbedder } from "@clockgrove/groveindex";
@@ -108,7 +115,25 @@ await index.find({
 });
 ```
 
-`openIndex` returns an `Index`, a contract whose every value is plain JSON. `find` ranks by words, by examples (`{ id }`, `{ uri }`, `{ image: base64 }`, `{ audio: base64 }`, `{ vector, space? }`, one or several) or both, narrowed by `where` and `filter`. Each hit carries its `signals`, the rankings that placed it (`words-image`, `words-audio`, `words-text`, `words-fulltext`, `example`; a vector signal names its `space`), the `media` kind of its best view and that view's `anchor`; hits carry no source path, and `localPaths(ids)` on the local backend is the one place a path appears. `rank({ ids })` orders a set by distance, most distant first. `status()` reports the collection and its freshness, `describe()` its backend, collection, embedder, `spaces`, `media`, `transcriber` and fields, and `pending(request)` or `pendingSource(index, source)` counts what a sync would embed per space, with `audioWindows` and `transcribeSeconds`, without embedding. `findAcross([a, b], query)` ranks across several indexes that describe the same spaces and `fuseHits(lists)` fuses hit lists by Reciprocal Rank Fusion, for an app's own rankings. Under a paid embedder (`embedder.paid`), a query embeds nothing: words rank by full text and an example image's vector is found by its content hash. An index has one or more vector spaces, one embedder each: `embedder` is the first (it takes images and text), `spaces: [...]` adds more, and each ranks the words and the views whose modality it takes. A `transcriber` (`{ id, revision, transcribe(audio) }`) turns each audio view of a changed document into `transcript` views anchored in time. `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic offline stand-ins; no audio model ships. A changed field declaration starts a fresh index rebuilt from the source; older layouts are never read.
+`openIndex` returns an `Index`, a contract whose every value is plain JSON. `find` ranks by words, by examples (`{ id }`, `{ uri }`, `{ image: base64 }`, `{ audio: base64 }`, `{ vector, space? }`, one or several) or both, narrowed by `where` and `filter`. Each hit carries its `signals`, the rankings that placed it (`words-image`, `words-audio`, `words-text`, `words-fulltext`, `example`; a vector signal names its `space`), the `media` kind of its best view and that view's `anchor`; hits carry no source path, and `localPaths(ids)` on the local backend is the one place a path appears. `rank({ ids })` orders a set by distance, most distant first. `status()` reports the collection and its freshness, `describe()` its backend, collection, embedder, `spaces`, `media`, `transcriber` and fields, and `pending(request)` or `pendingSource(index, source)` counts what a sync would embed per space, with `audioWindows` and `transcribeSeconds`, without embedding. `findAcross([a, b], query)` ranks across several indexes that describe the same spaces and `fuseHits(lists)` fuses hit lists by Reciprocal Rank Fusion, for an app's own rankings. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. An index has one or more vector spaces, one embedder each: `embedder` is the first (it takes images and text), `spaces: [...]` adds more, and each ranks the words and the views whose modality it takes. A `transcriber` (`{ id, revision, transcribe(audio) }`) turns each audio view of a changed document into `transcript` views anchored in time. `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic offline stand-ins; no audio model ships. A changed field declaration starts a fresh index rebuilt from the source; older layouts are never read.
+
+A hosted embedder is a paid one, named by the caller:
+
+```ts
+import { hostedEmbedder } from "@clockgrove/groveindex";
+
+const embedder = hostedEmbedder({
+  route: "voyage",
+  vendor: "voyage",
+  model: "voyage-3.5",
+  key: { keyEnv: "VOYAGE_API_KEY" }, // the variable's name, never the key
+  dimension: 512, // optional, from the model's allowed dimensions
+  region: "us-east-1", // optional, bedrock only
+});
+await index.find({ words: "red lantern", embedQuery: true });
+```
+
+Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. A variable that is unset or empty fails as `credential_missing`; a 429 that outlasts the SDK's retries fails as `rate_limited`, with `retryAfterMs` when the service says; a vector whose length is not the declared dimension fails as `embedder_changed`. `pending()` reports the units a sync would send (texts, tokens, images, pixels, audio and video seconds) and their `price` in US dollars, `"unknown"` where the vendor publishes no price or the tokens or pixels are not counted; it is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL; `node scripts/check-prices.ts` checks them by hand against the live pages.
 
 The collection key is the caller's and means the same on every machine; its default never depends on file paths. The backend coordinates writers: one writes at a time, and a find that refreshes from the source never waits for another writer. On the remote backend the server runs one sync per collection at a time.
 
