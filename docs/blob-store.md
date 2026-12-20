@@ -267,4 +267,4 @@ test("a caller sees an injected fault", async () => {
 
 The store API is part of the package's public API and follows its semver `version`. While the version is 0.x, a minor release may break it and a patch release does not. Version 1.0 fixes it.
 
-The package is published as `pnpm pack` builds it: `prepack` runs `pnpm build`, which compiles `src/` to JavaScript and type declarations in `dist/`, and the published `exports` and `bin` point there, because Node does not run TypeScript from `node_modules`. Inside the checkout, `exports` points to `src/` and needs no build.
+The package is published as `pnpm pack` builds it: `prepack` runs the compile of `pnpm build` (`tsc -p tsconfig.build.json`), which turns `src/` to JavaScript and type declarations in `dist/`, and the published `exports` and `bin` point there, because Node does not run TypeScript from `node_modules`. Inside the checkout, `exports` points to `src/` and needs no build.

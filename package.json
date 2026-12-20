@@ -40,7 +40,7 @@
   "scripts": {
     "check": "biome check . && tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "prepack": "pnpm build",
+    "prepack": "tsc -p tsconfig.build.json",
     "format": "biome format --write .",
     "test": "node --test \"test/**/*.test.ts\"",
     "pin-model": "node scripts/pin-model.ts"
