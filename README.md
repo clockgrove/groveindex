@@ -27,6 +27,10 @@ gidx find --like photo.png --where ext=png --limit 5 --folder ~/media
 gidx find --like-id sub/lantern.png --folder ~/media
 gidx rank a.png b.png --folder ~/media       # most distant first
 gidx status --folder ~/media
+gidx put note.md --id notes/1                # markdown, with optional YAML frontmatter for fields
+gidx put doc.json                            # a canonical document, a JSON array or JSONL
+cat docs.jsonl | gidx put                    # standard input when no file is given
+gidx remove notes/1 notes/2
 ```
 
 `--folder <dir>` defaults to the current directory, `--models <dir>` says where the model is kept, and `--json` prints JSON. A failure prints `error <code>: ...` and exits 1; with `--json` the error is JSON on stderr. `--embedder scripted` is a deterministic offline embedder for tests; the default is `siglip2`.
@@ -53,7 +57,7 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 
 ### MCP
 
-`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank` and `status`. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path inside the served folder that the server reads. Values from indexed files are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
+`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path that the stdio server reads (the Streamable HTTP endpoint reads no path). `put` takes `document` or `documents`; the client's name and version come from the MCP handshake and are recorded on the document (the stateless HTTP endpoint has none). Values from indexed files and pushed documents, with their provenance and metadata, are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
 
 ```json
 {
@@ -70,9 +74,10 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 Local mode with the model installed sends nothing. These modes send data off the machine:
 
 - `gidx setup` fetches the model from Hugging Face (`huggingface.co`), then from the mirror (GitHub releases) if that fails. It only downloads.
-- `--remote` sends the server the documents' ids and fields, the media bytes it asks for, your query words and example images.
+- `--remote` sends the server the documents' ids and fields, the content of documents you put, the media bytes it asks for, your query words and example images.
 - `gidx serve` with a `--host` other than loopback serves indexed content, over MCP too, to anyone holding the key.
 - `gidx serve` with `--blob-source` reads media from that store (for `gs://`, also from the token endpoint named in the key), one object by hash.
+- Pushed content is embedded by the index's own embedders, a hosted one only when the caller configured it.
 - `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
 
 ## Use
@@ -108,6 +113,24 @@ The content-addressed blob store lives in its own project, [GroveStore](https://
 
 Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
 
+### Agent push
+
+`put` hands an index documents directly, without a `Source`; `remove` deletes them by id.
+
+```ts
+await index.put({
+  id: "notes/1",
+  markdown: "# ...",
+  via: "fetch",
+  sourceUri: "https://example.com/a",
+});
+await index.remove("notes/1");
+```
+
+A document has an `id` and one of `markdown`, `bytes` (base64) with `mediaType`, or `file` (a path the caller's own process reads: the library, `gidx put` or the stdio MCP server). Optional: `uri`, `fields` (declared ones), `metadata`, `anchors` (`[{ anchor, text }]`), `screenshot` (base64 image), `collection`, `via`, `sourceUri` and `retrievedAt`. Readable media types are `text/markdown`, `text/plain`, `application/json`; `image/png`, `image/jpeg`, `image/webp`, `image/gif`; `audio/wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`. Others are `unsupported_media`. A body over the limit (256 MiB; `bodyLimit` on `LocalIndex` and on `startServer`) is refused, naming the limit. `put` returns `written`, `unchanged` and what it embedded; `remove` returns `{ removed }`. Re-sending unchanged canonical content writes nothing (provenance is not canonical content); a change replaces the document.
+
+Each document records an origin: `"push"` for `put`, `"folder"` for `gidx`'s folder, a `Source`'s own `origin`, else `"source"`. A sync of one origin never removes another origin's documents, and an id another origin holds is `invalid_input`. A rebuild keeps other origins' documents unless the embedders changed. Hits carry `provenance` (`origin`, `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client`) and `metadata`.
+
 ## Serve
 
 `startServer` serves indexes over HTTP, and `openIndex` with the remote backend returns the same `Index` against it.
@@ -125,6 +148,8 @@ await remote.find({ words: "red lantern" });
 A sync has two modes. By default the server embeds: the caller sends only the view images whose content hash the server does not already hold (`heldViews`). The caller's `heldViews` asks per kind (`image` or `audio`). Given an `embedder` (and `spaces`) with the server's spaces by id and revision, the caller embeds and sends vectors by space (`vectors: { [space]: number[] }` on each view, `textVectors` for the document's text, and `vectorsBy`, the `{ id, revision }` of each space), fields and text, never media; the server then transcribes nothing. An unchanged document sends no content in either mode.
 
 `startServer` also takes `blobSource: { uri, options?: { endpoint, region }, credentialsEnv?, env? }`, a read-only content-addressed source with the layout `<root>/sha256/<64 hex>` (raw bytes). `uri` is a folder (path or `file://`), `s3://bucket[/prefix]`, `az://container[/prefix]` or `gs://bucket[/prefix]`; `credentialsEnv` maps the credential fields (`accessKeyId`, `secretAccessKey`, `sessionToken`; `accountName`, `accountKey`; `serviceAccountKey`) to the names of environment variables read from `env` (default `process.env`), never values. The server only reads one object by key; it never writes, lists or deletes. A sync view sent as `{ view, sha256, mediaType }` with no image or vector is read from the source and its bytes are checked against the hash: a mismatch is `hash_mismatch` and nothing is indexed; a hash the source lacks or refuses is `hash_unresolvable` (HTTP 422) with `details.reason` `"missing"` or `"refused"`. A view whose hash the index already holds is not read. `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`.
+
+The server serves `put` and `remove` too. It reads no path a request names: the remote backend reads a `file` on the caller's side and sends its bytes, and a body over `bodyLimit` is refused with 413 naming the limit.
 
 There are no accounts, quotas or TLS. Put the server behind your own TLS terminator when it leaves the machine.
 

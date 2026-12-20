@@ -70,7 +70,10 @@ const putDocument = z
     id: z.string().describe("the id you choose; putting the same id again replaces the document"),
     markdown: z.string().optional().describe("the document's text, as markdown"),
     bytes: z.string().optional().describe("the file's bytes, base64; give mediaType with it"),
-    mediaType: z.string().optional().describe("the media type of bytes, e.g. image/png or text/markdown"),
+    mediaType: z
+      .string()
+      .optional()
+      .describe("the media type of bytes, e.g. image/png or text/markdown"),
     file: z
       .string()
       .optional()
