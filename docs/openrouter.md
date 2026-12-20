@@ -2,19 +2,19 @@
 
 The `openrouter` route sends `<vendor>/<model>` as OpenRouter's model id. For example, `--embedder openrouter/cohere/embed-5-pro` or `hostedEmbedder({ route: "openrouter", vendor: "cohere", model: "embed-5-pro", key: { keyEnv: "OPENROUTER_API_KEY" } })`.
 
-Every request sends `provider.zdr: true`, so OpenRouter serves it only from a zero-data-retention endpoint and refuses it when the pinned provider has none.
+Under `retention: "zero"` (the default), every request sends `provider.zdr: true`, so OpenRouter serves it only from a zero-data-retention endpoint and refuses it when the pinned provider has none. Under `retention: "provider-terms"` (`--allow-retention`), `provider.zdr` is omitted and the provider's own terms apply.
 
 The list below is OpenRouter's API reference as read on 2026-12-20. Models come from [`GET https://openrouter.ai/api/v1/embeddings/models`](https://openrouter.ai/docs/api/api-reference/embeddings/list-all-embeddings-models). Providers come from `GET https://openrouter.ai/api/v1/models/{id}/endpoints`. OpenRouter adds and removes models, so check the live list.
 
 - **Takes** is the input modalities OpenRouter lists, or for `google/gemini-embedding-2` the ones the route offers. OpenRouter lists `file`, but GroveIndex sends only text, image, audio and video.
 - **Providers** is OpenRouter's provider slugs that serve the model.
-- **Pinned** is the provider the route sends in `provider.only`, with `allowFallbacks: false`. It is the provider whose slug matches the model's namespace, else the first OpenRouter lists. For open-weight models it is a host other than the model's maker, such as `deepinfra`. `provider: "<slug>"` pins another; a model not listed here needs it.
+- **Pinned** is the provider the route sends in `provider.only`, with `allowFallbacks: false`. Under `retention: "zero"` it is the provider whose slug matches the model's namespace, else the first OpenRouter lists. For open-weight models it is a host other than the model's maker, such as `deepinfra`. `provider: "<slug>"` pins another; a model not listed here needs it.
 - **Dimensions** is the catalog's default size first, then the other sizes the model accepts. A model with "—" is outside the catalog. The caller gives `dimension`, and `inputs` for images.
 - **Prices** are OpenRouter's, in US dollars. Its `prompt` price per token is shown per 1M tokens. Its `image` price is per input image. Its `image_token` and `audio` prices are per token, shown per 1M tokens.
 
 `pending()` prices text per 1M tokens and images per image, from `src/hosted/prices.json`. A price per image token or audio token, which GroveIndex does not count, is `"unknown"`. So is video, which has no published price. GroveIndex never estimates a price.
 
-`google/gemini-embedding-2` is served only by `google-vertex` under `zdr: true`, which takes one input per request, so the route sends one request per input for it and the `google` route is faster for large libraries. OpenRouter lists its `image` price of $0.00000045 but bills it per image token (258 tokens for a small PNG), so its image price is `"unknown"`.
+`google/gemini-embedding-2` is pinned to `google-vertex` under `retention: "zero"`, which takes one input per request, so the route sends one request per input for it and the `google` route is faster for large libraries. Under `retention: "provider-terms"` it is pinned to `google-ai-studio` and batched (Google's limit, 100 inputs per request); `provider: "google-vertex"` pins Vertex and keeps one input per request. OpenRouter lists its `image` price of $0.00000045 but bills it per image token (258 tokens for a small PNG), so its image price is `"unknown"`.
 
 | Model                                   | Takes       | Providers                                              | Pinned          | Text, per 1M tokens | Other published prices                              | Dimensions                      |
 | --------------------------------------- | ----------- | ------------------------------------------------------ | --------------- | ------------------- | --------------------------------------------------- | ------------------------------- |
