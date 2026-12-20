@@ -294,7 +294,7 @@ describe("put and remove", () => {
         ],
         assets: [],
         warnings: [],
-        producer: { name: "test", version: "1", converter: "fixture" },
+        producer: { name: "test", version: "1", converter: "fixture", leavesMachine: false },
       },
     });
     const hit = (await index.find({ words: "volcano eruption" })).hits[0];

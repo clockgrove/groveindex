@@ -48,6 +48,7 @@
   "producer": {
     "name": "converter",
     "version": "1.0.0",
-    "converter": "pdf"
+    "converter": "pdf",
+    "leavesMachine": false
   }
 }

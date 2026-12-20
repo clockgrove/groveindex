@@ -83,7 +83,7 @@ function document(
     segments,
     assets: [],
     warnings: [],
-    producer: { name: "groveindex", version: packageVersion, converter },
+    producer: { name: "groveindex", version: packageVersion, converter, leavesMachine: false },
   };
 }
 
