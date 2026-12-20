@@ -169,6 +169,27 @@ async function ordered(s: Searched, fields: Fields): Promise<FilterTerm[]> {
 }
 
 /**
+ * Each query asked of every store with that store's filter (version-ordered terms resolved), the
+ * answers merged by the query's own score: one list per query, in order.
+ */
+export async function rankedLists(
+  asked: Searched[],
+  queries: StoreQuery[],
+  fields: Fields,
+): Promise<Hit[][]> {
+  const searched = await Promise.all(
+    asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
+  );
+  return Promise.all(
+    queries.map(async (r) =>
+      mergeByScore(
+        await Promise.all(searched.map((s) => s.store.query({ ...r, filter: s.filter }))),
+      ),
+    ),
+  );
+}
+
+/**
  * The shipped ranking: each ranking asked of every store, merged across stores by its own score,
  * then fused once. With no ranking, every store's filtered rows, local first.
  */
@@ -178,24 +199,32 @@ export async function rankAcross(
   vectors: QueryVectors,
   fields: Fields,
 ): Promise<Hit[]> {
-  const searched = await Promise.all(
-    asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
-  );
   const rankings = rankingQueries(q.words?.trim() ?? "", vectors, poolFor(q.limit));
   if (rankings.length === 0) {
+    const searched = await Promise.all(
+      asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
+    );
     const rows = await Promise.all(
       searched.map((s) => s.store.query({ filter: s.filter, limit: Number.MAX_SAFE_INTEGER })),
     );
     return rows.flat();
   }
-  const merged = await Promise.all(
-    rankings.map(async (r) =>
-      mergeByScore(
-        await Promise.all(searched.map((s) => s.store.query({ ...r, filter: s.filter }))),
-      ),
-    ),
-  );
+  const merged = await rankedLists(asked, rankings, fields);
   return merged.length === 1 ? bestViewPerDocument(merged[0] as Hit[]) : rrf(merged);
+}
+
+/**
+ * A rebuild's reset: the whole store when another embedder built it, else only this tree (other
+ * trees sharing the store keep their rows); a paid embedder keeps its vector cache. Then the
+ * embedder is recorded.
+ */
+export async function startOver(store: Store, embedder: Embedder, tree: string): Promise<void> {
+  const keepVectors = embedder.paid === true;
+  const built = await store.embedder();
+  const current = embedderRecord(embedder);
+  if (built && !sameEmbedder(built, current)) await store.reset({ keepVectors });
+  else await store.resetTree(tree, { keepVectors });
+  await store.recordEmbedder(current);
 }
 
 export interface SearchIndexOptions {
@@ -399,17 +428,7 @@ export class SearchIndex {
       lock,
       rebuild || before
         ? async (store) => {
-            if (rebuild) {
-              // A store holds one embedder's vectors: a rebuild by another embedder starts the
-              // whole store over; by the same one it starts over only this tree, so other trees
-              // sharing the store keep their rows.
-              const keepVectors = this.embedder.paid === true;
-              const built = await store.embedder();
-              const current = embedderRecord(this.embedder);
-              if (built && !sameEmbedder(built, current)) await store.reset({ keepVectors });
-              else await store.resetTree(this.tree, { keepVectors });
-              await store.recordEmbedder(current);
-            }
+            if (rebuild) await startOver(store, this.embedder, this.tree);
             await before?.(store);
           }
         : undefined,

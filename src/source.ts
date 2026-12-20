@@ -23,6 +23,8 @@ export interface SourceDocument {
 /** A document loaded on demand: the media's bytes and each image view to embed. */
 export interface LoadedDocument {
   bytes: Uint8Array;
+  /** The content hash when the caller already took it; otherwise taken of `bytes`. */
+  sha256?: string;
   /** One per view; a still image has one view named `""`. */
   views: { view: string; image: Uint8Array }[];
 }

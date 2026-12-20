@@ -34,6 +34,27 @@ export interface RefreshOptions {
   fields: Fields;
   tree: string;
   onProgress?: (done: number, total: number) => void;
+  /** Paths neither removed nor refreshed: their rows and sources stay as they are. */
+  skip?: ReadonlySet<string>;
+  /** Whether to record built-from (default true). */
+  recordBuiltFrom?: boolean;
+}
+
+/** The items whose size, mtime or meta differ from what `known` holds, or that it lacks. */
+export function staleDocuments(
+  known: Map<string, SourceRow>,
+  items: SourceDocument[],
+  fields: Fields,
+): SourceDocument[] {
+  return items.filter((item) => {
+    const s = known.get(item.path);
+    return (
+      !s ||
+      s.size !== item.size ||
+      s.mtimeMs !== item.mtimeMs ||
+      s.meta !== documentMeta(item, fields)
+    );
+  });
 }
 
 export const embedderRecord = (e: Embedder): EmbedderRecord => ({
@@ -59,8 +80,11 @@ const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
 export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   const { store, source, fields, tree } = o;
   const stats: RefreshStats = { written: 0, removed: 0, embeddedImages: 0, embeddedTexts: 0 };
-  const items = await source.list();
-  const known = new Map((await store.sources(tree)).map((s) => [s.path, s]));
+  const skip = o.skip ?? new Set<string>();
+  const items = (await source.list()).filter((i) => !skip.has(i.path));
+  const known = new Map(
+    (await store.sources(tree)).filter((s) => !skip.has(s.path)).map((s) => [s.path, s]),
+  );
   const listed = new Set(items.map((i) => i.path));
 
   const gone = [...known.keys()].filter((p) => !listed.has(p));
@@ -70,21 +94,16 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     stats.removed = gone.length;
   }
 
-  const stale = items.filter((item) => {
-    const s = known.get(item.path);
-    return (
-      !s ||
-      s.size !== item.size ||
-      s.mtimeMs !== item.mtimeMs ||
-      s.meta !== documentMeta(item, fields)
-    );
-  });
+  const stale = staleDocuments(known, items, fields);
   for (let i = 0; i < stale.length; i += BATCH) {
     await refreshBatch(o, stale.slice(i, i + BATCH), known, stats);
     o.onProgress?.(Math.min(i + BATCH, stale.length), stale.length);
   }
 
-  if (stats.written + stats.removed > 0 || !(await store.builtFrom(tree))) {
+  if (
+    o.recordBuiltFrom !== false &&
+    (stats.written + stats.removed > 0 || !(await store.builtFrom(tree)))
+  ) {
     const head = (await source.head?.()) ?? "";
     await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
   }
@@ -119,22 +138,14 @@ export async function pendingWork(o: {
   const known = new Map((o.rebuild ? [] : await store.sources(tree)).map((s) => [s.path, s]));
   const listed = new Set(items.map((i) => i.path));
   const gone = [...known.keys()].filter((p) => !listed.has(p)).sort();
-  const stale = items.filter((item) => {
-    const s = known.get(item.path);
-    return (
-      !s ||
-      s.size !== item.size ||
-      s.mtimeMs !== item.mtimeMs ||
-      s.meta !== documentMeta(item, fields)
-    );
-  });
+  const stale = staleDocuments(known, items, fields);
 
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
   const wanted = new Map<string, { sha256: string; view: string; image: boolean }>();
   const changed: string[][] = [];
   for (const item of stale) {
     const loaded = await source.load(item);
-    const sha256 = sha256Hex(loaded.bytes);
+    const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
     hashed.set(hashKey(tree, item), sha256);
     const meta = documentMeta(item, fields);
     const was = known.get(item.path);
@@ -202,7 +213,7 @@ async function refreshBatch(
       continue;
     }
     const loaded = await source.load(item);
-    const sha256 = memo ?? sha256Hex(loaded.bytes);
+    const sha256 = memo ?? loaded.sha256 ?? sha256Hex(loaded.bytes);
     sources.push({ tree, path: item.path, size: item.size, mtimeMs: item.mtimeMs, sha256, meta });
     if (identical(sha256)) continue;
     const text = documentText(item, fields);
