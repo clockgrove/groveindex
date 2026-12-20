@@ -65,6 +65,7 @@ function reset(pages: WebFixture["pages"]) {
   Object.assign(web.pages, pages);
   web.requests.length = 0;
   delete web.robots.text;
+  delete web.robots.status;
   web.sitemap.on = false;
 }
 
@@ -225,6 +226,63 @@ describe("a web source", () => {
     await s.make({ urls }).list();
     await s.make({ urls, force: true }).list();
     assert.equal(s.capture.captured.length, 4);
+  });
+
+  it("records the text hash on a forced run, so the next run captures nothing new", async () => {
+    reset({ "/n": { html: article("N", ["A", "no validators"]) } });
+    const s = await setup();
+    const urls = [web.url("/n")];
+    await s.make({ urls, force: true }).list();
+    const meta = JSON.parse(
+      await readFile(join(webPageDir(s.stateDir, urls[0] ?? ""), "page.json"), "utf8"),
+    ) as { textHash?: string };
+    assert.match(meta.textHash ?? "", /^[0-9a-f]{64}$/);
+    await s.make({ urls }).list();
+    assert.equal(s.capture.captured.length, 1);
+  });
+
+  it("keeps the stored capture listed when the page answers 5xx", async () => {
+    reset({ "/busy": { html: article("Busy", ["A", "busy words"]) } });
+    const s = await setup();
+    const urls = [web.url("/busy"), web.url("/new")];
+    web.pages["/new"] = { html: "down", status: 503 };
+    const first = await s.make({ urls }).list();
+    assert.deepEqual(
+      first.map((d) => d.id),
+      [urls[0]],
+    );
+    assert.deepEqual(s.skipped, [[urls[1], "HTTP 503"]]);
+    web.pages["/busy"] = { html: "down", status: 503 };
+    s.skipped.length = 0;
+    const docs = await s.make({ urls }).list();
+    assert.deepEqual(
+      docs.map((d) => [d.id, d.version]),
+      [[urls[0], first[0]?.version]],
+    );
+    assert.deepEqual(s.skipped, [
+      [urls[0], "HTTP 503, stored capture kept"],
+      [urls[1], "HTTP 503"],
+    ]);
+  });
+
+  it("keeps the stored capture listed when robots.txt is unavailable", async () => {
+    reset({ "/r": { html: article("R", ["A", "robots words"]) } });
+    const s = await setup();
+    const urls = [web.url("/r")];
+    const first = await s.make({ urls }).list();
+    web.robots.status = 503;
+    web.requests.length = 0;
+    const docs = await s.make({ urls }).list();
+    assert.deepEqual(
+      docs.map((d) => [d.id, d.version]),
+      [[urls[0], first[0]?.version]],
+    );
+    assert.deepEqual(s.skipped, [[urls[0], "robots.txt unavailable, stored capture kept"]]);
+    assert.ok(!web.requests.some((r) => r.path === "/r"));
+    assert.equal(s.capture.captured.length, 1);
+    const fresh = await setup();
+    assert.deepEqual(await fresh.make({ urls }).list(), []);
+    assert.deepEqual(fresh.skipped, [[urls[0], "robots.txt unavailable"]]);
   });
 
   it("honours robots.txt unless overridden", async () => {

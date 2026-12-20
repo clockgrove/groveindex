@@ -223,6 +223,9 @@ importers:
       pngjs:
         specifier: 7.0.0
         version: 7.0.0
+      robots-parser:
+        specifier: 3.1.2
+        version: 3.1.2
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -1561,6 +1564,10 @@ packages:
   require-from-string@2.0.2:
     resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
     engines: {node: '>=0.10.0'}
+
+  robots-parser@3.1.2:
+    resolution: {integrity: sha512-smea6j7PZr2EACspuJLX6wlA1OfRSYcLjmMPiQOttvXaSjju8NLfi5xScYYM2tqz0011OUOYO+QDiLD1Z53UgA==}
+    engines: {node: '>=10.0.0'}
 
   router@2.3.0:
     resolution: {integrity: sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w==}
@@ -2950,6 +2957,8 @@ snapshots:
   reflect-metadata@0.2.2: {}
 
   require-from-string@2.0.2: {}
+
+  robots-parser@3.1.2: {}
 
   router@2.3.0:
     dependencies:

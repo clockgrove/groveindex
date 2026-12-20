@@ -21,8 +21,8 @@ export interface WebFixture {
   close(): Promise<void>;
   pages: Record<string, ServedPage>;
   requests: WebRequest[];
-  /** robots.txt text, served when set. */
-  robots: { text?: string };
+  /** robots.txt text, served when set; `status` answers robots.txt with that status instead. */
+  robots: { text?: string; status?: number };
   /** Serve /sitemap.xml listing every page with its lastmod. */
   sitemap: { on: boolean };
 }
@@ -30,14 +30,16 @@ export interface WebFixture {
 /** A local HTTP server whose pages can change between runs. */
 export async function serveWeb(pages: Record<string, ServedPage> = {}): Promise<WebFixture> {
   const requests: WebRequest[] = [];
-  const robots: { text?: string } = {};
+  const robots: { text?: string; status?: number } = {};
   const sitemap = { on: false };
   let base = "";
   const server = createServer((req, res) => {
     const path = (req.url ?? "/").split("?")[0] ?? "/";
     requests.push({ method: req.method ?? "GET", path, headers: req.headers });
     if (path === "/robots.txt") {
-      if (robots.text === undefined) {
+      if (robots.status !== undefined) {
+        res.writeHead(robots.status).end();
+      } else if (robots.text === undefined) {
         res.writeHead(404).end();
       } else {
         res.writeHead(200, { "content-type": "text/plain" }).end(robots.text);

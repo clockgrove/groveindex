@@ -1,3 +1,4 @@
+import robotsParser from "robots-parser";
 import { packageVersion } from "../version.ts";
 
 /** The User-Agent of every request GroveIndex itself makes for a web source (robots.txt, sitemaps, conditional requests). */
@@ -10,87 +11,35 @@ export interface RobotsRules {
   allows(url: string): boolean;
 }
 
-interface Rule {
-  allow: boolean;
-  pattern: RegExp;
-  length: number;
-}
-
-function compile(path: string): RegExp {
-  const anchored = path.endsWith("$");
-  const body = anchored ? path.slice(0, -1) : path;
-  const source = body
-    .split("*")
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join(".*");
-  return new RegExp(`^${source}${anchored ? "$" : ""}`);
-}
-
-/** Reads robots.txt (RFC 9309) into the rules that apply to the product token. */
+/** Reads robots.txt (RFC 9309, with `robots-parser`) into the rules that apply to the product token. robots.txt itself is always allowed. */
 export function parseRobots(text: string, token: string = ROBOTS_TOKEN): RobotsRules {
-  const wanted = token.toLowerCase();
-  const groups: { agents: string[]; rules: Rule[] }[] = [];
-  let current: { agents: string[]; rules: Rule[] } | undefined;
-  let inAgents = false;
-  for (const raw of text.split(/\r\n|\r|\n/)) {
-    const line = raw.replace(/#.*$/, "").trim();
-    const colon = line.indexOf(":");
-    if (colon < 0) continue;
-    const field = line.slice(0, colon).trim().toLowerCase();
-    const value = line.slice(colon + 1).trim();
-    if (field === "user-agent") {
-      if (!inAgents || current === undefined) {
-        current = { agents: [], rules: [] };
-        groups.push(current);
-      }
-      current.agents.push(value.toLowerCase());
-      inAgents = true;
-    } else if (field === "allow" || field === "disallow") {
-      inAgents = false;
-      if (current === undefined || value === "") continue;
-      current.rules.push({
-        allow: field === "allow",
-        pattern: compile(value),
-        length: value.length,
-      });
-    } else {
-      inAgents = false;
-    }
-  }
-  const named = groups.filter((group) => group.agents.includes(wanted));
-  const applicable = named.length > 0 ? named : groups.filter((g) => g.agents.includes("*"));
-  const rules = applicable.flatMap((group) => group.rules);
+  const byOrigin = new Map<string, ReturnType<typeof robotsParser>>();
   return {
     allows(url) {
       const parsed = new URL(url);
-      const path = parsed.pathname + parsed.search;
       if (parsed.pathname === "/robots.txt") return true;
-      let best: Rule | undefined;
-      for (const rule of rules) {
-        if (!rule.pattern.test(path)) continue;
-        if (
-          best === undefined ||
-          rule.length > best.length ||
-          (rule.length === best.length && rule.allow && !best.allow)
-        ) {
-          best = rule;
-        }
+      let robot = byOrigin.get(parsed.origin);
+      if (robot === undefined) {
+        robot = robotsParser(`${parsed.origin}/robots.txt`, text);
+        byOrigin.set(parsed.origin, robot);
       }
-      return best === undefined || best.allow;
+      return robot.isAllowed(url, token) !== false;
     },
   };
 }
 
-const ALLOW_ALL: RobotsRules = { allows: () => true };
-const DISALLOW_ALL: RobotsRules = { allows: (url) => new URL(url).pathname === "/robots.txt" };
+/** What robots.txt says of a URL: `unavailable` when robots.txt answered 5xx or could not be reached (RFC 9309 then disallows the whole host). */
+export type RobotsVerdict = "allowed" | "disallowed" | "unavailable";
 
-/** Whether robots.txt lets GroveIndex fetch a URL; robots.txt is fetched once per origin and kept. */
+type Loaded = RobotsRules | "unavailable";
+
+/** What robots.txt says of each URL; robots.txt is fetched once per origin and kept. A 4xx allows everything. */
 export function robotsGate(
   options: { fetch?: typeof fetch } = {},
-): (url: string) => Promise<boolean> {
+): (url: string) => Promise<RobotsVerdict> {
   const doFetch = options.fetch ?? fetch;
-  const byOrigin = new Map<string, Promise<RobotsRules>>();
-  const load = async (origin: string): Promise<RobotsRules> => {
+  const byOrigin = new Map<string, Promise<Loaded>>();
+  const load = async (origin: string): Promise<Loaded> => {
     try {
       const response = await doFetch(`${origin}/robots.txt`, {
         headers: { "User-Agent": WEB_USER_AGENT },
@@ -99,14 +48,11 @@ export function robotsGate(
       if (response.status >= 200 && response.status < 300) {
         return parseRobots(await response.text());
       }
-      if (response.status >= 400 && response.status < 500) {
-        await response.body?.cancel();
-        return ALLOW_ALL;
-      }
       await response.body?.cancel();
-      return DISALLOW_ALL;
+      if (response.status >= 400 && response.status < 500) return { allows: () => true };
+      return "unavailable";
     } catch {
-      return DISALLOW_ALL;
+      return "unavailable";
     }
   };
   return async (url) => {
@@ -116,6 +62,8 @@ export function robotsGate(
       rules = load(origin);
       byOrigin.set(origin, rules);
     }
-    return (await rules).allows(url);
+    const loaded = await rules;
+    if (loaded === "unavailable") return "unavailable";
+    return loaded.allows(url) ? "allowed" : "disallowed";
   };
 }

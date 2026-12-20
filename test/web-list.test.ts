@@ -89,8 +89,8 @@ test("robotsGate: rules, User-Agent, once per origin", async () => {
       gate(`${server.base}/open`),
       gate(`${server.base}/secret/b`),
     ]);
-    assert.deepEqual(results, [false, true, false]);
-    assert.equal(await gate(`${server.base}/more`), true);
+    assert.deepEqual(results, ["disallowed", "allowed", "disallowed"]);
+    assert.equal(await gate(`${server.base}/more`), "allowed");
     assert.equal(server.seen.length, 1);
     assert.equal(server.seen[0]?.path, "/robots.txt");
     assert.equal(server.seen[0]?.userAgent, WEB_USER_AGENT);
@@ -99,17 +99,17 @@ test("robotsGate: rules, User-Agent, once per origin", async () => {
   }
 });
 
-test("robotsGate: 404 allows all, 500 disallows all, a network failure disallows all", async () => {
+test("robotsGate: 404 allows all, 500 and a network failure are unavailable", async () => {
   const missing = await serve({});
   const broken = await serve({ "/robots.txt": { status: 500 } });
   try {
-    assert.equal(await robotsGate()(`${missing.base}/x`), true);
-    assert.equal(await robotsGate()(`${broken.base}/x`), false);
+    assert.equal(await robotsGate()(`${missing.base}/x`), "allowed");
+    assert.equal(await robotsGate()(`${broken.base}/x`), "unavailable");
   } finally {
     await missing.close();
     await broken.close();
   }
-  assert.equal(await robotsGate()(`${missing.base}/x`), false);
+  assert.equal(await robotsGate()(`${missing.base}/x`), "unavailable");
 });
 
 test("parseUrlList: comments, blanks, fragments and duplicates", () => {
@@ -235,6 +235,26 @@ test("readSitemap: comments are skipped and a namespace prefix is read", async (
     ]);
     assert.deepEqual(await readSitemap(`${server.base}/plain.xml`), [
       { url: "http://example.test/x" },
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("readSitemap: an extension's nested loc names no page", async () => {
+  const server = await serve({
+    "/sitemap.xml": {
+      body: `<?xml version="1.0"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">
+<url><loc>http://example.test/post</loc><image:image><image:loc>http://example.test/uploads/photo.jpg</image:loc></image:image><lastmod>2026-05-06</lastmod></url>
+<url><video:video><video:loc>http://example.test/clip.mp4</video:loc><video:lastmod>2020-01-01</video:lastmod></video:video><br/><loc>http://example.test/watch</loc></url>
+</urlset>`,
+    },
+  });
+  try {
+    assert.deepEqual(await readSitemap(`${server.base}/sitemap.xml`), [
+      { url: "http://example.test/post", lastmod: "2026-05-06" },
+      { url: "http://example.test/watch" },
     ]);
   } finally {
     await server.close();

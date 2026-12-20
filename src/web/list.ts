@@ -70,24 +70,28 @@ interface Sitemap {
   entries: { loc: string; lastmod?: string }[];
 }
 
-/** A sitemap read with htmlparser2 in XML mode: comments are skipped, CDATA and entities decoded, and a namespace prefix (`<sm:url>`) ignored. */
+/** A sitemap read with htmlparser2 in XML mode: comments are skipped, CDATA and entities decoded, and a namespace prefix (`<sm:url>`) ignored, and only a `<loc>`/`<lastmod>` directly inside a `<url>`/`<sitemap>` read. */
 function parseSitemap(xml: string): Sitemap {
   const local = (name: string) => (name.split(":").pop() ?? name).toLowerCase();
   let root: string | undefined;
   let entry: { loc?: string; lastmod?: string } | undefined;
   let field: "loc" | "lastmod" | undefined;
   let text = "";
+  let depth = 0;
   const entries: { loc: string; lastmod?: string }[] = [];
   const parser = new Parser(
     {
       onopentag(raw) {
         const name = local(raw);
+        depth++;
         if (root === undefined) {
           root = name;
           return;
         }
-        if (name === "url" || name === "sitemap") entry = {};
-        else if (entry !== undefined && (name === "loc" || name === "lastmod")) {
+        // Only the root's <url>/<sitemap> children and their own <loc>/<lastmod> count: an
+        // extension's nested <image:loc> or <video:loc> names no page.
+        if (depth === 2 && (name === "url" || name === "sitemap")) entry = {};
+        else if (entry !== undefined && depth === 3 && (name === "loc" || name === "lastmod")) {
           field = name;
           text = "";
         }
@@ -97,11 +101,13 @@ function parseSitemap(xml: string): Sitemap {
       },
       onclosetag(raw) {
         const name = local(raw);
-        if (entry !== undefined && field !== undefined && name === field) {
+        const at = depth;
+        depth--;
+        if (entry !== undefined && field !== undefined && at === 3 && name === field) {
           const value = text.trim();
           if (value !== "") entry[field] = value;
           field = undefined;
-        } else if (entry !== undefined && (name === "url" || name === "sitemap")) {
+        } else if (entry !== undefined && at === 2 && (name === "url" || name === "sitemap")) {
           if (entry.loc !== undefined) {
             entries.push(
               entry.lastmod === undefined

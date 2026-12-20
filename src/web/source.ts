@@ -46,7 +46,11 @@ export interface WebSourceOptions {
   /** For robots.txt, the sitemap and conditional requests. */
   fetch?: typeof fetch;
   maxTiles?: number;
-  /** Called for each URL left out, with why: "robots.txt" or "HTTP <status>". */
+  /**
+   * Called for each URL left out or not captured this run, with why: "robots.txt" or "HTTP <status>"
+   * when it is left out; "robots.txt unavailable" or "HTTP <5xx>" when the host failed, and then
+   * ", stored capture kept" when an earlier capture stays listed in its place.
+   */
   onSkip?: (url: string, reason: string) => void;
 }
 
@@ -150,12 +154,31 @@ export function webSource(o: WebSourceOptions): Source {
       let started: Capture | undefined;
       try {
         for (const { url, lastmod } of listed) {
-          if (allowed !== undefined && !(await allowed(url))) {
+          const verdict = allowed === undefined ? "allowed" : await allowed(url);
+          if (verdict === "disallowed") {
             o.onSkip?.(url, "robots.txt");
             continue;
           }
           const dir = webPageDir(o.stateDir, url);
           const prev = await readPrev(dir);
+          // A host that fails (robots.txt unreachable or 5xx, the page 5xx) leaves an earlier
+          // capture listed, so one server error never removes the page from the index.
+          const hostFailed = (reason: string) => {
+            if (prev === undefined) {
+              o.onSkip?.(url, reason);
+              return;
+            }
+            o.onSkip?.(url, `${reason}, stored capture kept`);
+            docs.push(documentOf(prev.meta, prev.markdown));
+          };
+          const refused = (status: number) => {
+            if (status >= 500) hostFailed(`HTTP ${status}`);
+            else o.onSkip?.(url, `HTTP ${status}`);
+          };
+          if (verdict === "unavailable") {
+            hostFailed("robots.txt unavailable");
+            continue;
+          }
           let fetched: Fetched | undefined;
           let unchanged = false;
           let decided = false;
@@ -173,7 +196,7 @@ export function webSource(o: WebSourceOptions): Source {
             }
             if (!decided) {
               if (fetched !== undefined && fetched.status >= 400) {
-                o.onSkip?.(url, `HTTP ${fetched.status}`);
+                refused(fetched.status);
                 continue;
               }
               if (lastmod !== undefined) {
@@ -181,12 +204,19 @@ export function webSource(o: WebSourceOptions): Source {
               } else {
                 fetched ??= await get(url, {});
                 if (fetched.status >= 400) {
-                  o.onSkip?.(url, `HTTP ${fetched.status}`);
+                  refused(fetched.status);
                   continue;
                 }
                 unchanged =
                   prev !== undefined && prev.meta.textHash === sha256Hex(visibleText(fetched.body));
               }
+            }
+          } else if (lastmod === undefined) {
+            // A forced run still records the page's text hash, so the next run can compare.
+            fetched = await get(url, {});
+            if (fetched.status >= 400) {
+              refused(fetched.status);
+              continue;
             }
           }
 
@@ -213,7 +243,7 @@ export function webSource(o: WebSourceOptions): Source {
           started ??= await capture;
           const page = await started.capture(url, { viewport });
           if (page.status >= 400) {
-            o.onSkip?.(url, `HTTP ${page.status}`);
+            refused(page.status);
             continue;
           }
           const extracted = await extractMarkdown(page.html, page.finalUrl);
