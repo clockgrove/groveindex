@@ -15,7 +15,7 @@ gidx find red lantern at night               # by words
 gidx find --like beach.jpg --where ext=jpg   # by example, with a filter
 ```
 
-**Status:** version 0.0.0, pre-1.0, not published to npm. Install it from a clone. Commands, the library API, the HTTP API and the index format can change before 1.0.
+**Status:** version 0.1.0, pre-1.0. GroveIndex ships to npm as `@clockgrove/groveindex`, at 0.x versions, through its release workflow ([CONTRIBUTING.md](CONTRIBUTING.md#releases)). Commands, the library API, the HTTP API and the index format can change before 1.0.
 
 ## What it does
 
@@ -38,7 +38,23 @@ gidx find --like beach.jpg --where ext=jpg   # by example, with a filter
 
 ## Install
 
-GroveIndex is not on npm. Clone it and install its locked dependencies:
+Install the command line globally, or the library in your project:
+
+```sh
+npm install -g @clockgrove/groveindex   # puts gidx on your PATH
+npm install @clockgrove/groveindex      # the library, in a project
+```
+
+GroveIndex needs none of its dependencies' install scripts. With pnpm, `pnpm add @clockgrove/groveindex` stops with `ERR_PNPM_IGNORED_BUILDS` until your project declines them in `pnpm-workspace.yaml`:
+
+```sh
+printf 'allowBuilds:\n  onnxruntime-node: false\n  protobufjs: false\n' >> pnpm-workspace.yaml
+pnpm add @clockgrove/groveindex
+```
+
+The installed package also puts `gidx` in `node_modules/.bin`, so `npx gidx` or `pnpm exec gidx` works there.
+
+In a checkout, clone it and install its locked dependencies:
 
 ```sh
 git clone https://github.com/clockgrove/groveindex
@@ -47,18 +63,7 @@ corepack pnpm install --frozen-lockfile
 alias gidx="node $PWD/src/cli.ts"
 ```
 
-Node runs the TypeScript sources directly, so the command line needs no build. To keep `gidx` in new shells, add the alias to your shell profile with the clone's full path in place of `$PWD`.
-
-To use the library in another project, build a package in the clone, then add it to your project. GroveIndex needs none of its dependencies' install scripts. pnpm stops with `ERR_PNPM_IGNORED_BUILDS` until your project declines them in `pnpm-workspace.yaml`:
-
-```sh
-corepack pnpm pack     # in the clone: builds dist/ and writes clockgrove-groveindex-0.0.0.tgz
-cd /path/to/your-project
-printf 'allowBuilds:\n  onnxruntime-node: false\n  protobufjs: false\n' >> pnpm-workspace.yaml
-pnpm add /path/to/groveindex/clockgrove-groveindex-0.0.0.tgz
-```
-
-The installed package also puts `gidx` in `node_modules/.bin`, so `pnpm exec gidx` works there.
+Node runs the TypeScript sources directly, so the command line needs no build; `pnpm build` or `pnpm pack` builds the published JavaScript into `dist/`. To keep `gidx` in new shells, add the alias to your shell profile with the clone's full path in place of `$PWD`.
 
 ## Quick start
 

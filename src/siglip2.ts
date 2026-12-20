@@ -9,7 +9,8 @@ import { exists, modelFolder } from "./setup.ts";
 import { fitTokens } from "./tokens.ts";
 
 const MAX_TEXT_TOKENS = 64;
-const NEEDS_SETUP = "Call setupModel({ modelsDir }) from groveindex to download the model.";
+const NEEDS_SETUP =
+  "Call setupModel({ modelsDir }) from @clockgrove/groveindex to download the model.";
 
 /** Throws a structured error naming `setupModel` when any model file is missing. No network call. */
 export async function assertModelFiles(
