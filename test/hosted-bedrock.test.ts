@@ -204,6 +204,18 @@ describe("bedrock route", () => {
     assert.deepEqual(h.seen[0]?.body, { inputText: "x", dimensions: 512, normalize: true });
   });
 
+  it("sends to the caller's baseURL over the region's host", async () => {
+    const h = handler(() => ok(TITAN_IMAGE, 256));
+    await embedder(TITAN, h, {
+      dimension: 256,
+      baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    }).embedTexts(["a"]);
+    assert.equal(h.seen.length, 1);
+    assert.equal(h.seen[0]?.hostname, "bedrock-runtime.us-east-1.amazonaws.com");
+    assert.equal(h.seen[0]?.path, `/model/${TITAN}/invoke`);
+    noSentinel(h.seen[0]!);
+  });
+
   it("nova: each modality has its documented body, one request per input", async () => {
     const h = handler(() => ok(NOVA, 1024));
     const e = embedder(NOVA_ID, h, { dimension: 1024 });
