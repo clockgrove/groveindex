@@ -42,12 +42,10 @@
     "build": "tsc -p tsconfig.build.json",
     "prepack": "tsc -p tsconfig.build.json",
     "format": "biome format --write .",
-    "test": "node --test \"test/**/*.test.ts\" \"packages/*/test/**/*.test.ts\"",
-    "pin-model": "node scripts/pin-model.ts",
-    "release": "node scripts/release.ts"
+    "test": "node --test \"test/**/*.test.ts\"",
+    "pin-model": "node scripts/pin-model.ts"
   },
   "dependencies": {
-    "@clockgrove/groveindex-store": "workspace:*",
     "@hono/node-server": "2.1.13",
     "@huggingface/transformers": "4.3.2",
     "@lancedb/lancedb": "0.42.1",

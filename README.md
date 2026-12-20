@@ -75,13 +75,6 @@ Local mode with the model installed sends nothing. These modes send data off the
 - `gidx serve` with `--blob-source` reads media from that store (for `gs://`, also from the token endpoint named in the key), one object by hash.
 - `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
 
-## Packages
-
-- `groveindex`: the search engine, `gidx`, the MCP server and the HTTP server.
-- `@clockgrove/groveindex-store`: the blob store API, with no dependencies, so an app can store and read media by hash without installing the search engine; see [docs/blob-store.md](docs/blob-store.md).
-
-`groveindex` depends on the store package at the same version and does not re-export it: import `openBlobStore` and the rest of the store API from `@clockgrove/groveindex-store`. Both are released together at one version (see [docs/releasing.md](docs/releasing.md)).
-
 ## Use
 
 An app declares its collection's fields (`string`, `number`, `strings` for a string list, `version` for a string whose `<` and `>` order as versions), and hands GroveIndex its documents through its own `Source`: each with an id, a URI, the media's path, size and modification time, text, and field values.
@@ -111,7 +104,7 @@ The collection key is the caller's and means the same on every machine; its defa
 
 `openStore` opens a store in memory, in a folder, or at an `s3://`, `gs://` or `az://` URI with credentials read from named environment variables; pass it as `store` to `openIndex`.
 
-Blob store: `openBlobStore`, from `@clockgrove/groveindex-store`, stores and reads bytes by their sha256 hash in a folder or over HTTPS, with no server; see [docs/blob-store.md](docs/blob-store.md).
+The content-addressed blob store lives in its own project, [GroveStore](https://github.com/clockgrove/grovestore).
 
 Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
 

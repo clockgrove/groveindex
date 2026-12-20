@@ -46,27 +46,6 @@ describe("package root", () => {
     assert.equal(typeof api.MODEL_MANIFEST, "object");
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.equal(pkg.exports["."], "./src/index.ts");
-    assert.equal(pkg.dependencies["@clockgrove/groveindex-store"], "workspace:*");
-  });
-
-  it("leaves the store API to @clockgrove/groveindex-store", async () => {
-    const root: Record<string, unknown> = await import("groveindex");
-    const store: Record<string, unknown> = await import("@clockgrove/groveindex-store");
-    for (const name of [
-      "openBlobStore",
-      "StoreRegistry",
-      "StoreError",
-      "isStoreError",
-      "fileAdapter",
-      "httpsAdapter",
-      "runStoreSuite",
-      "withStoreFaults",
-      "STORE_ERROR_KINDS",
-      "STORE_OPERATIONS",
-    ]) {
-      assert.equal(name in root, false, name);
-      assert.notEqual(store[name], undefined, name);
-    }
   });
 
   it("keeps store internals and the write lock out of the package root", async () => {

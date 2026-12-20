@@ -166,9 +166,6 @@ importers:
 
   .:
     dependencies:
-      '@clockgrove/groveindex-store':
-        specifier: workspace:*
-        version: link:packages/groveindex-store
       '@hono/node-server':
         specifier: 2.1.13
         version: 2.1.13(hono@5.0.3)
@@ -206,15 +203,6 @@ importers:
       '@types/pngjs':
         specifier: 6.0.5
         version: 6.0.5
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
-
-  packages/groveindex-store:
-    devDependencies:
-      '@types/node':
-        specifier: 24.19.5
-        version: 24.19.5
       typescript:
         specifier: 7.0.2
         version: 7.0.2
