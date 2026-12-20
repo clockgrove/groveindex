@@ -47,3 +47,24 @@ export function passes(bar: Bar, measured: number): boolean {
       return measured === bar.value;
   }
 }
+
+const BAR_CELL = /^(>=|<=|<|=)\s*([\d.]+)\s*(%|ms)?$/;
+
+/** Every table row with an id: its bar, or null where the bar cell is exactly `not set`. */
+export function parseSlots(markdown: string): Map<string, Bar | null> {
+  const known = new Map(parseBars(markdown).map((b) => [b.id, b]));
+  const slots = new Map<string, Bar | null>();
+  for (const line of markdown.split("\n")) {
+    const cells = line.split("|").map((c) => c.trim());
+    const id = cells[1] ?? "";
+    if (cells.length < 6 || !/^[a-z0-9-]+$/.test(id) || id === "id") continue;
+    const cell = cells[3] ?? "";
+    if (cell === "not set") slots.set(id, null);
+    else if (BAR_CELL.test(cell) && known.has(id)) slots.set(id, known.get(id) as Bar);
+  }
+  return slots;
+}
+
+export async function readSlots(path: string | URL = DOCS_URL): Promise<Map<string, Bar | null>> {
+  return parseSlots(await readFile(path, "utf8"));
+}
