@@ -64,3 +64,36 @@ export function imagePixels(bytes: Uint8Array): number | undefined {
   }
   return undefined;
 }
+
+const ascii = (b: Uint8Array, from: number, to: number) =>
+  String.fromCharCode(...b.subarray(from, to));
+
+/** The Bedrock audio format of mp3, wav or ogg bytes, read from their signature; anything else is `invalid_input`. */
+export function audioFormat(bytes: Uint8Array): "mp3" | "wav" | "ogg" {
+  if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WAVE") return "wav";
+  if (ascii(bytes, 0, 4) === "OggS") return "ogg";
+  if (ascii(bytes, 0, 3) === "ID3") return "mp3";
+  if (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0) return "mp3";
+  throw new GroveIndexError("invalid_input", "audio must be mp3, wav or ogg");
+}
+
+export type VideoFormat = "mp4" | "mov" | "mkv" | "webm" | "flv" | "mpeg" | "mpg" | "wmv" | "3gp";
+
+/** The Bedrock video format of the container's signature; anything else is `invalid_input`. */
+export function videoFormat(bytes: Uint8Array): VideoFormat {
+  if (ascii(bytes, 4, 8) === "ftyp") {
+    const brand = ascii(bytes, 8, 12);
+    if (brand === "qt  ") return "mov";
+    if (brand.startsWith("3g")) return "3gp";
+    return "mp4";
+  }
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    const head = ascii(bytes, 0, Math.min(bytes.length, 64));
+    return head.includes("webm") ? "webm" : "mkv";
+  }
+  if (ascii(bytes, 0, 3) === "FLV") return "flv";
+  if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0xba) return "mpeg";
+  const asf = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11];
+  if (asf.every((v, i) => bytes[i] === v)) return "wmv";
+  throw new GroveIndexError("invalid_input", "video format is not one Bedrock accepts");
+}

@@ -38,6 +38,7 @@ export interface Io {
 interface Globals extends SurfaceOptions {
   json?: boolean;
   embedderKeyEnv?: string;
+  embedderProfile?: string;
   dimension?: string;
   region?: string;
 }
@@ -191,6 +192,7 @@ function build(io: Io): Command {
       "siglip2",
     )
     .option("--embedder-key-env <name>", "environment variable holding the hosted embedder's key")
+    .option("--embedder-profile <name>", "the AWS profile for a bedrock embedder")
     .option("--dimension <n>", "the hosted embedder's vector dimension")
     .option("--region <region>", "the hosted embedder's region")
     .option(
@@ -216,14 +218,19 @@ function build(io: Io): Command {
       if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
         throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
       }
-      if (g.embedderKeyEnv === undefined) {
-        throw invalid(`The hosted embedder ${name} needs --embedder-key-env.`);
+      if ((g.embedderKeyEnv === undefined) === (g.embedderProfile === undefined)) {
+        throw invalid(
+          `The hosted embedder ${name} needs exactly one of --embedder-key-env and --embedder-profile.`,
+        );
       }
       g.embedder = hostedEmbedder({
         route: route as RouteName,
         vendor,
         model,
-        key: { keyEnv: g.embedderKeyEnv },
+        key:
+          g.embedderKeyEnv !== undefined
+            ? { keyEnv: g.embedderKeyEnv }
+            : { profile: g.embedderProfile as string },
         ...(g.dimension !== undefined && { dimension: parseCount("--dimension", g.dimension) }),
         ...(g.region !== undefined && { region: g.region }),
       });

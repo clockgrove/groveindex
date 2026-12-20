@@ -1,6 +1,9 @@
 import type { EmbedderInput } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
 
+/** What a hosted model may take: the engine's inputs, and document pages (each a page image). */
+export type HostedInput = EmbedderInput | "document";
+
 export type RouteName =
   | "gateway"
   | "openrouter"
@@ -35,11 +38,15 @@ export interface RouteContext {
   baseURL: string;
   fetch: typeof fetch;
   region?: string;
+  /** A named AWS profile (bedrock only); `key` is then empty. */
+  profile?: string;
+  /** Test seam: the SDK's HTTP handler, for routes whose SDK takes one. */
+  requestHandler?: unknown;
 }
 
 /** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */
 export interface RouteClient {
-  embed(kind: EmbedderInput, items: (string | Uint8Array)[]): Promise<number[][]>;
+  embed(kind: HostedInput, items: (string | Uint8Array)[]): Promise<number[][]>;
 }
 
 export type RouteFactory = (ctx: RouteContext) => RouteClient;
@@ -51,8 +58,9 @@ export async function loadRoute(name: RouteName): Promise<RouteFactory> {
     case "openai":
     case "google":
     case "mistral":
-    case "bedrock":
       return (await import("./routes/ai-sdk.ts"))[name];
+    case "bedrock":
+      return (await import("./routes/bedrock.ts")).bedrock;
     case "cohere":
       return (await import("./routes/cohere.ts")).cohere;
     case "voyage":

@@ -140,6 +140,12 @@ export type {
 export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
 export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
 export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
-export type { RouteClient, RouteContext, RouteFactory, RouteName } from "./hosted/route.ts";
+export type {
+  HostedInput,
+  RouteClient,
+  RouteContext,
+  RouteFactory,
+  RouteName,
+} from "./hosted/route.ts";
 export { PRICES, priceOf, pricesFor } from "./hosted/prices.ts";
 export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";
