@@ -167,8 +167,8 @@ importers:
   .:
     dependencies:
       '@clockgrove/groveconvert':
-        specifier: 0.2.0
-        version: 0.2.0(@llamaindex/liteparse@2.26.0)(@mistralai/mistralai@4.2.0(@opentelemetry/api@1.10.0))(ai@7.1.1(zod@4.6.7))
+        specifier: 0.3.0
+        version: 0.3.0(@mistralai/mistralai@4.2.0(@opentelemetry/api@1.10.0))(ai@7.1.1(zod@4.6.7))
       '@clockgrove/grovestore':
         specifier: ~0.1.0
         version: 0.1.0
@@ -181,9 +181,6 @@ importers:
       '@lancedb/lancedb':
         specifier: 0.42.1
         version: 0.42.1(@types/node@24.19.5)(apache-arrow@21.2.0)
-      '@llamaindex/liteparse':
-        specifier: 2.26.0
-        version: 2.26.0
       '@modelcontextprotocol/sdk':
         specifier: 1.32.3
         version: 1.32.3(zod@4.6.7)
@@ -257,6 +254,9 @@ importers:
       '@biomejs/biome':
         specifier: 2.6.10
         version: 2.6.10
+      '@llamaindex/liteparse':
+        specifier: 2.26.0
+        version: 2.26.0
       '@mistralai/mistralai':
         specifier: 4.2.0
         version: 4.2.0(@opentelemetry/api@1.10.0)
@@ -476,21 +476,15 @@ packages:
   '@borewit/text-codec@0.2.3':
     resolution: {integrity: sha512-49CycTz1aAZmvFcwkeFyhud1HUmRIB5Tabf7ALV+VA4Iu85MTfz2cUwzPagMFAdVBvrWdkCxG67I30tUwwpKsw==}
 
-  '@clockgrove/groveconvert@0.2.0':
-    resolution: {integrity: sha512-tnYiTfuOSoAZc2XxzqldPBfZMX92P6v42jfmUdZoq4NAjJ7og38Uc8G4QW/x+6dMKhst5D46JIVtvpYkEgUHRA==}
+  '@clockgrove/groveconvert@0.3.0':
+    resolution: {integrity: sha512-AJwmMamsTTAId8CC4awgwEqyeFbRUYXtkLJAiuRp3oEd9hdxnx2ztsS4euULrcsn5skBZD0v0nrukuTn4s71IA==}
     engines: {node: '>=26'}
     peerDependencies:
       '@ai-sdk/openai-compatible': 3.0.109
-      '@llamaindex/liteparse': 2.26.0
-      '@llamaindex/liteparse-wasm': 2.26.0
       '@mistralai/mistralai': 4.2.0
       ai: 7.1.15
     peerDependenciesMeta:
       '@ai-sdk/openai-compatible':
-        optional: true
-      '@llamaindex/liteparse':
-        optional: true
-      '@llamaindex/liteparse-wasm':
         optional: true
       '@mistralai/mistralai':
         optional: true
@@ -928,6 +922,9 @@ packages:
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
+
+  '@tesseract.js-data/eng@1.0.0':
+    resolution: {integrity: sha512-mbTumm6KQPUHyzTPQaF3ObXYnx0SqqfV2nabqFVQBwD6Kl7PhGSLSzOlfFTWy0P3BjghaSKA2W9GB19Jk+ZcTg==}
 
   '@tokenizer/inflate@0.6.1':
     resolution: {integrity: sha512-EuqSyHdOXN61cc5/rsW6uUn1TJZJGZr56jlkUbsLwVJ6uHgvwQyFkYfOCf+zzPFAYjftPk1WeJnEhpLVvzbm1A==}
@@ -2476,11 +2473,13 @@ snapshots:
 
   '@borewit/text-codec@0.2.3': {}
 
-  '@clockgrove/groveconvert@0.2.0(@llamaindex/liteparse@2.26.0)(@mistralai/mistralai@4.2.0(@opentelemetry/api@1.10.0))(ai@7.1.1(zod@4.6.7))':
+  '@clockgrove/groveconvert@0.3.0(@mistralai/mistralai@4.2.0(@opentelemetry/api@1.10.0))(ai@7.1.1(zod@4.6.7))':
     dependencies:
       '@firecrawl/anydoc-wasm': 0.2.5
       '@firecrawl/pdf-inspector-wasm': 1.27.2
       '@kenjiuno/msgreader': 1.29.0
+      '@llamaindex/liteparse': 2.26.0
+      '@tesseract.js-data/eng': 1.0.0
       chardet: 2.2.0
       fflate: 0.8.4
       file-type: 22.4.0
@@ -2501,7 +2500,6 @@ snapshots:
       rtf-stream-parser: 4.0.0
       yaml: 2.9.1
     optionalDependencies:
-      '@llamaindex/liteparse': 2.26.0
       '@mistralai/mistralai': 4.2.0(@opentelemetry/api@1.10.0)
       ai: 7.1.1(zod@4.6.7)
     transitivePeerDependencies:
@@ -2828,6 +2826,8 @@ snapshots:
       tslib: 2.9.1
 
   '@standard-schema/spec@1.1.0': {}
+
+  '@tesseract.js-data/eng@1.0.0': {}
 
   '@tokenizer/inflate@0.6.1':
     dependencies:

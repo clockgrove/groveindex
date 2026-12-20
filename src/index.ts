@@ -177,7 +177,6 @@ export {
   browserExecutable,
   installedFfmpegPath,
   setupBaseline,
-  tessdataDir,
 } from "./baseline.ts";
 export type { SetupBaselineOptions } from "./baseline.ts";
 export { defaultModelsDir } from "./paths.ts";

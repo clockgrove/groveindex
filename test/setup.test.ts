@@ -7,12 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
-import {
-  BASELINE_PINS,
-  BASELINE_PIECES,
-  type BaselinePins,
-  baselineReadiness,
-} from "../src/baseline.ts";
+import { BASELINE_PIECES, type BaselinePins, baselineReadiness } from "../src/baseline.ts";
 import { browserChoiceFile, readBrowserChoice } from "../src/web/setup.ts";
 import { type PinnedDownload, pinnedDownload } from "../src/download.ts";
 import { GroveIndexError } from "../src/errors.ts";
@@ -354,7 +349,6 @@ describe("setup", () => {
   const baselineFiles: Record<string, Buffer> = {};
   const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
   const ffmpegBinary = Buffer.from("fake-ffmpeg-binary");
-  const tess = Buffer.from("fake-tessdata");
   const browserBinary = Buffer.from("fake-browser");
 
   async function loopback(): Promise<string> {
@@ -384,7 +378,6 @@ describe("setup", () => {
   async function seams(calls: string[][]) {
     const base = await loopback();
     const gz = gzipSync(ffmpegBinary);
-    baselineFiles["/tess"] = tess;
     baselineFiles["/ffmpeg-linux-x64.gz"] = gz;
     const pins: BaselinePins = {
       models: {
@@ -392,7 +385,6 @@ describe("setup", () => {
         clap: fakeModel("clap", base),
         whisper: fakeModel("whisper", base),
       },
-      ocr: { ...BASELINE_PINS.ocr, url: `${base}/tess`, sha256: sha256(tess), bytes: tess.length },
       ffmpeg: {
         release: "b6.1.1",
         base,

@@ -46,12 +46,11 @@
     "pin-model": "node scripts/pin-model.ts"
   },
   "dependencies": {
-    "@clockgrove/groveconvert": "0.2.0",
+    "@clockgrove/groveconvert": "0.3.0",
     "@clockgrove/grovestore": "~0.1.0",
     "@hono/node-server": "2.1.13",
     "@huggingface/transformers": "4.3.2",
     "@lancedb/lancedb": "0.42.1",
-    "@llamaindex/liteparse": "2.26.0",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@plussub/srt-vtt-parser": "2.0.5",
     "ajv": "8.20.0",
@@ -78,6 +77,7 @@
     "@aws-sdk/client-bedrock-runtime": "3.1194.0",
     "@aws-sdk/credential-provider-ini": "3.974.2",
     "@biomejs/biome": "2.6.10",
+    "@llamaindex/liteparse": "2.26.0",
     "@mistralai/mistralai": "4.2.0",
     "@openrouter/sdk": "1.5.261",
     "@types/node": "24.19.5",
