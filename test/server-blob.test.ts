@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { openBlobSource } from "../src/blob-source.ts";
 import type { FindResult, SyncRequest, SyncResult } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { CAPABILITIES_PATH, operationPath } from "../src/wire.ts";
+import { stubS3 } from "./helpers/blob-stores.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS } from "./helpers/source.ts";
 
@@ -33,15 +33,10 @@ describe("a GroveIndex server with a blob source", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
   const servers: GroveIndexServer[] = [];
-  const stubs: Server[] = [];
 
   after(async () => {
     for (const s of servers) await s.close();
     for (const l of locals) l.close();
-    for (const s of stubs) {
-      s.close();
-      s.closeAllConnections();
-    }
     await cleanup(...dirs);
   });
 
@@ -98,27 +93,18 @@ describe("a GroveIndex server with a blob source", () => {
   const words = async (server: GroveIndexServer) =>
     ((await post(server, "find", { words: CAPTION })).json as FindResult).hits.map((h) => h.id);
 
-  async function s3Stub() {
-    const seen: { method: string; path: string }[] = [];
-    const server = createServer((req, res) => {
-      const path = new URL(req.url ?? "/", "http://stub").pathname;
-      seen.push({ method: req.method ?? "", path });
-      if (path === `/bucket/sha256/${HASH}`) return void res.writeHead(200).end(BYTES);
-      if (path === `/bucket/sha256/${REFUSED}`) return void res.writeHead(403).end();
-      res.writeHead(404).end();
-    });
-    stubs.push(server);
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    return {
-      seen,
-      settings: {
+  async function s3Source(options: { endpoint?: string; region?: string }) {
+    const stub = await stubS3({ [HASH]: BYTES }, REFUSED, dirs);
+    const source = await openBlobSource(
+      {
         uri: "s3://bucket",
-        options: { endpoint, region: "us-east-1" },
+        options,
         credentialsEnv: { accessKeyId: "ID", secretAccessKey: "SECRET" },
         env: CREDS,
       },
-    };
+      { adapters: [stub.adapter] },
+    );
+    return { gets: stub.gets, source };
   }
 
   it("indexes a view sent by hash as if its bytes were sent", async () => {
@@ -154,9 +140,9 @@ describe("a GroveIndex server with a blob source", () => {
   });
 
   it("answers a missing or refused hash as unresolvable, reading only by GET", async () => {
-    const { seen, settings } = await s3Stub();
+    const { gets, source } = await s3Source({ region: "us-east-1" });
     const embedder = new CountingEmbedder();
-    const server = await serve(await local(embedder), settings);
+    const server = await serve(await local(embedder), source);
     for (const [sha256, reason] of [
       [MISSING, "missing"],
       [REFUSED, "refused"],
@@ -170,23 +156,45 @@ describe("a GroveIndex server with a blob source", () => {
     }
     assert.equal(((await post(server, "status", {})).json as { documents: number }).documents, 0);
     assert.equal(embedder.images, 0);
-    assert.ok(seen.length >= 2);
-    for (const r of seen) {
-      assert.equal(r.method, "GET");
-      assert.match(r.path, /^\/bucket\/sha256\/[0-9a-f]{64}$/);
-    }
+    assert.deepEqual(gets, [MISSING, REFUSED]);
+    for (const h of gets) assert.match(h, /^[0-9a-f]{64}$/);
   });
 
   it("does not read a view hash the index already holds", async () => {
-    const { seen, settings } = await s3Stub();
-    const server = await serve(await local(), settings);
+    const { gets, source } = await s3Source({ region: "us-east-1" });
+    const server = await serve(await local(), source);
     const view = { view: "v", sha256: HASH, mediaType: "image/png" };
     assert.equal((await syncView(server, view)).status, 200);
-    const reads = seen.length;
-    assert.equal(reads, 1);
+    assert.deepEqual(gets, [HASH]);
     const again = await post(server, "sync", { documents: [doc(view, true)] });
     assert.equal(again.status, 200);
-    assert.equal(seen.length, reads);
+    assert.deepEqual(gets, [HASH]);
+  });
+
+  it("reads a view by hash from an https store", async () => {
+    const fetchStub = (async (url: string | URL | Request) =>
+      String(url) === `https://media.example.test/sha256/${HASH}`
+        ? new Response(BYTES)
+        : new Response(null, { status: 404 })) as typeof fetch;
+    const source = await openBlobSource(
+      { uri: "https://media.example.test" },
+      { fetch: fetchStub },
+    );
+    const server = await serve(await local(), source);
+    const done = await syncView(server, { view: "v", sha256: HASH, mediaType: "image/png" });
+    assert.equal(done.status, 200);
+    assert.equal((done.json as SyncResult).embeddedImages, 1);
+    assert.deepEqual(await words(server), ["porch"]);
+  });
+
+  it("reads a view by hash from an s3 store on an R2 endpoint", async () => {
+    const { gets, source } = await s3Source({ endpoint: "https://acct.r2.cloudflarestorage.com" });
+    const server = await serve(await local(), source);
+    const done = await syncView(server, { view: "v", sha256: HASH, mediaType: "image/png" });
+    assert.equal(done.status, 200);
+    assert.equal((done.json as SyncResult).embeddedImages, 1);
+    assert.deepEqual(await words(server), ["porch"]);
+    assert.deepEqual(gets, [HASH]);
   });
 
   it("answers its capabilities to a caller holding the key", async () => {
