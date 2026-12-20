@@ -25,7 +25,13 @@ export type {
 } from "./source.ts";
 
 export { cosine, inputsOf, normalize } from "./embedder.ts";
-export type { Embedder, EmbedderInput } from "./embedder.ts";
+export type {
+  Embedder,
+  EmbedderInput,
+  JobEmbedding,
+  JobSegment,
+  JobStatus,
+} from "./embedder.ts";
 export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 export {
   AUDIO_EXTENSIONS,
@@ -55,6 +61,7 @@ export type {
   FilterOp,
   FilterTerm,
   Hit,
+  JobRecord,
   Provenance,
   Row,
   Scalar,

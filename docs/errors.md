@@ -31,6 +31,13 @@ An unexpected failure that is not a `GroveIndexError` shows as code `internal` o
 | `platform_unsupported`   | 500  | This platform is not supported (Intel macOS).                                                                                                                                                                                                                                                                              | Use another machine, or a server on one through `--remote`.                                  |
 | `remote_failed`          | 500  | A server or public provider failed, or answered with something other than a GroveIndex error.                                                                                                                                                                                                                              | Check the server or provider; `details` has the URL and status.                              |
 
+A `remote_failed` from a hosted embedder's job route (`twelvelabs`) has one of these causes:
+
+- A task failed. The message holds the vendor's reason, and the next sync submits it again.
+- Tasks were still running after `jobs.timeoutMs`. Their ids are kept in the index, and the next sync resumes them.
+
+`invalid_input` also covers the `twelvelabs` route when the optional peer `twelvelabs-js@1.3.8` is not installed; install it beside GroveIndex.
+
 Some `invalid_input` errors carry a `details.reason`:
 
 | `details.reason`        | Means                                                                                                                                                         |

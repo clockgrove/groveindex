@@ -100,6 +100,8 @@ export interface CatalogModel {
   /** Other dimensions the model can be asked for. */
   allowedDims: number[];
   dtype: "float32";
+  /** Inputs the model embeds as asynchronous jobs rather than in one request. */
+  jobInputs?: EmbedderInput[];
 }
 
 const m = (
@@ -109,6 +111,7 @@ const m = (
   dims: number,
   inputs: EmbedderInput[] = ["text"],
   allowedDims: number[] = [],
+  jobInputs?: EmbedderInput[],
 ): CatalogModel => ({
   route,
   vendor,
@@ -118,6 +121,7 @@ const m = (
   dims,
   allowedDims: [dims, ...allowedDims],
   dtype: "float32",
+  ...(jobInputs === undefined ? {} : { jobInputs }),
 });
 
 const both: EmbedderInput[] = ["text", "image"];
@@ -155,7 +159,24 @@ export const CATALOG: readonly CatalogModel[] = [
   m("bedrock", "amazon", "amazon.titan-embed-text-v2:0", 1024, ["text"], [256, 512]),
   // The AI SDK's Bedrock provider embeds text only, so this route offers the image model's text side.
   m("bedrock", "amazon", "amazon.titan-embed-image-v1", 1024, ["text"], [256, 384]),
-  m("twelvelabs", "twelvelabs", "marengo3.0", 512, ["text", "image", "audio", "video"]),
+  m(
+    "twelvelabs",
+    "twelvelabs",
+    "marengo3.0",
+    512,
+    ["text", "image", "audio", "video"],
+    [],
+    ["audio", "video"],
+  ),
+  m(
+    "twelvelabs",
+    "twelvelabs",
+    "marengo3.5",
+    512,
+    ["text", "image", "audio", "video"],
+    [],
+    ["image", "audio", "video"],
+  ),
   ...THROUGH_GATEWAY("gateway"),
   m("gateway", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m("gateway", "google", "gemini-embedding-2", 3072, ["text"], [768, 1536]),
