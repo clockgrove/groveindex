@@ -144,6 +144,8 @@ Search, keeping documents with one label:
 
 The result is an MCP tool result (its `structuredContent`, else its JSON text content), that object itself, or an array of them. The tool result's own `_meta` is kept on each of its documents as `metadata._meta`, and its `_meta.sensitivityLabel` is the field `sensitivityLabel` of each document whose item carries no label of its own.
 
+The retrieve tool publishes no machine-readable output schema, so the keys read here (`entityId`, `sourceUrl`, `markdown`, `sensitivityLabel`, and the label under `_meta.sensitivityLabel`) follow Microsoft's documented tool output; a key it does not name is kept in `metadata`, never dropped.
+
 A retrieve is one item, or a list of hits under `retrievalHits`, `results`, `value`, `items` or `documents`. The wrapper's other keys (its own `markdown`, `resultCount`, `stoppedReason` and so on) are kept on each hit's document as `metadata.retrieval`. Each item:
 
 | Source                                                                     | Document                 |
