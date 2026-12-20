@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { CANARY_TEXT } from "../src/canary.ts";
 import { blobSourceOptions, main } from "../src/cli.ts";
@@ -598,7 +599,15 @@ describe("gidx hosted embedder credentials", () => {
     new Promise((resolve) => {
       execFile(
         process.execPath,
-        ["--import", preload, "src/cli.ts", ...args, "--folder", folder, "--json"],
+        [
+          "--import",
+          pathToFileURL(preload).href,
+          "src/cli.ts",
+          ...args,
+          "--folder",
+          folder,
+          "--json",
+        ],
         { cwd: ROOT, env: { ...process.env, ...extraEnv } },
         (error, stdout, stderr) => {
           const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;

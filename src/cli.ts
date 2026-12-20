@@ -500,8 +500,8 @@ function build(io: Io): Command {
           let json: unknown;
           try {
             json = JSON.parse(body);
-          } catch {
-            throw invalid("The body is not valid JSON.");
+          } catch (e) {
+            throw invalid(`The body is not valid JSON: ${(e as Error).message}`);
           }
           documents = await fromFormat(o.format as PutFormat, json);
         }
