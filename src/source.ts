@@ -3,8 +3,9 @@
  * so the indexer and its tests depend on no app.
  */
 import { createHash } from "node:crypto";
+import type { DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { FieldValue, Fields } from "./store.ts";
+import type { FieldValue, Fields, Provenance } from "./store.ts";
 
 /** The kind of one view of a document. */
 export type ViewKind = "image" | "audio" | "transcript" | "text";
@@ -32,6 +33,8 @@ export interface SourceDocument {
   /** Full-text indexed and embedded as the text vector; derived from the fields when absent. */
   text?: string;
   fields?: Record<string, FieldValue>;
+  provenance?: Omit<Provenance, "origin">;
+  metadata?: Record<string, unknown>;
 }
 
 /** One view of a loaded document: an image, an audio clip or a text, with where it lies. */
@@ -56,7 +59,12 @@ export interface LoadedDocument {
   views: LoadedView[];
 }
 
+export const DEFAULT_ORIGIN = "source";
+export const PUSH_ORIGIN = "push";
+
 export interface Source {
+  /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
+  origin?: string;
   list(): Promise<SourceDocument[]>;
   load(doc: SourceDocument): Promise<LoadedDocument>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
@@ -65,7 +73,11 @@ export interface Source {
   changedSince?(commit: string): Promise<boolean>;
   /** Whether the source has no uncommitted changes. */
   clean?(): Promise<boolean>;
+  /** The audio decoders the source's `load` uses, as `status()` reports them. */
+  decoders?(): DecoderStatus[];
 }
+
+export const originOf = (source: Source): string => source.origin ?? DEFAULT_ORIGIN;
 
 export const sha256Hex = (data: Uint8Array | string): string =>
   createHash("sha256").update(data).digest("hex");

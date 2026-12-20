@@ -10,6 +10,7 @@ export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
 export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
 export { sha256Hex } from "./source.ts";
+export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
 export type {
   Anchor,
   LoadedDocument,
@@ -23,6 +24,18 @@ export type {
 export { cosine, inputsOf, normalize } from "./embedder.ts";
 export type { Embedder, EmbedderInput } from "./embedder.ts";
 export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
+export {
+  AUDIO_EXTENSIONS,
+  AUDIO_RATE,
+  FFMPEG_ARGS,
+  WINDOW_S,
+  audioWindows,
+  decodeAudio,
+  decodeWav,
+  encodeWav,
+  isWav,
+  resolveFfmpeg,
+} from "./audio.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 
@@ -37,6 +50,7 @@ export type {
   FilterOp,
   FilterTerm,
   Hit,
+  Provenance,
   Row,
   Scalar,
   Store,

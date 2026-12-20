@@ -16,8 +16,15 @@ import {
 } from "./indexer.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
 import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
-import { sha256Hex, type Anchor, type Source, type ViewKind } from "./source.ts";
-import type { Transcriber } from "./transcriber.ts";
+import {
+  DEFAULT_ORIGIN,
+  originOf,
+  sha256Hex,
+  type Anchor,
+  type Source,
+  type ViewKind,
+} from "./source.ts";
+import { gated, type Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
 import type {
   BuiltFrom,
@@ -302,12 +309,37 @@ export async function rankAcross(
  * trees sharing the store keep their rows); a paid space keeps the vector cache. Then the
  * embedders are recorded.
  */
-export async function startOver(store: Store, embedders: Embedder[], tree: string): Promise<void> {
+export async function startOver(
+  store: Store,
+  embedders: Embedder[],
+  tree: string,
+  origin: string = DEFAULT_ORIGIN,
+): Promise<void> {
   const keepVectors = embedders.some((e) => e.paid === true);
   const built = await store.embedders();
   const current = embedders.map(embedderRecord);
-  if (built.length > 0 && !sameEmbedders(built, current)) await store.reset({ keepVectors });
-  else await store.resetTree(tree, { keepVectors });
+  if (built.length > 0 && !sameEmbedders(built, current)) {
+    await store.reset({ keepVectors });
+  } else {
+    const others = (await store.sources(tree)).filter((s) => s.origin !== origin);
+    const kept =
+      others.length === 0
+        ? []
+        : (
+            await store.query({
+              filter: [
+                { field: "tree", op: "=", value: tree },
+                { field: "path", op: "in", value: others.map((s) => s.path) },
+              ],
+              limit: Number.MAX_SAFE_INTEGER,
+            })
+          ).map((h) => h.row);
+    await store.resetTree(tree, { keepVectors });
+    if (others.length > 0) {
+      await store.upsert(kept);
+      await store.putSources(others);
+    }
+  }
   await store.recordEmbedders(current);
 }
 
@@ -536,7 +568,7 @@ export class SearchIndex {
       lock,
       rebuild || before
         ? async (store) => {
-            if (rebuild) await startOver(store, this.embedders, this.tree);
+            if (rebuild) await startOver(store, this.embedders, this.tree, originOf(this.o.source));
             await before?.(store);
           }
         : undefined,
@@ -657,9 +689,10 @@ export class SearchIndex {
     if (o.also?.length) for (const ix of indexes) await ix.assertSameEmbedder();
     else await this.assertSameEmbedder({ sameTablesOnly: true });
     const paid = this.embedders.some((e) => e.paid === true);
+    const gate = this.o.transcriber !== undefined && gated(this.o.transcriber);
     const stores: FindResult["stores"] = [];
     for (const ix of indexes) {
-      const fresh = ix.o.readOnly || !paid ? (await ix.refresh()).fresh : false;
+      const fresh = ix.o.readOnly || !(paid || gate) ? (await ix.refresh()).fresh : false;
       stores.push({ tree: ix.tree, fresh, builtFrom: (await ix.store.builtFrom(ix.tree)) ?? null });
     }
 

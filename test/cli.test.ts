@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { blobSourceOptions, main } from "../src/cli.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { spokenWav } from "./helpers/wav.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_TEST_KEY";
@@ -65,6 +66,52 @@ async function makeFolder(): Promise<string> {
 }
 
 const common = (folder: string) => ["--folder", folder, "--embedder", "scripted"];
+
+describe("gidx over a folder with audio", () => {
+  let folder: string;
+  before(async () => {
+    folder = await makeFolder();
+    await writeFile(
+      join(folder, "talk.wav"),
+      spokenWav("birdsong chirp\nhello grove", { leadS: 12 }),
+    );
+  });
+  after(() => cleanup(folder));
+
+  test("find shows the moment on each audio hit", async () => {
+    const c = common(folder);
+    const indexed = await gidx(["index", ...c]);
+    assert.equal(indexed.code, 0, indexed.stderr);
+    assert.match(indexed.stdout, /\d+ audio windows/);
+
+    const found = await gidx(["find", "hello", "grove", ...c]);
+    assert.equal(found.code, 0, found.stderr);
+    assert.match(found.stdout, /^\d+\. talk\.wav {2}\S+ {2}\w+ \d+:\d\d\.\d–\d+:\d\d\.\d$/m);
+
+    const hits = (await json(["find", "hello", "grove", ...c])).hits as {
+      id: string;
+      anchor?: { startS: number; endS: number };
+    }[];
+    const hit = hits.find((h) => h.id === "talk.wav");
+    assert.equal(typeof hit?.anchor?.startS, "number");
+    assert.equal(typeof hit?.anchor?.endS, "number");
+
+    const like = await gidx(["find", "--like", join(folder, "talk.wav"), ...c, "--json"]);
+    assert.equal(like.code, 0, like.stderr);
+    const first = JSON.parse(like.stdout).hits[0];
+    assert.equal(first.id, "talk.wav");
+    assert.equal(first.media, "audio");
+    assert.equal(typeof first.anchor.startS, "number");
+    assert.equal(typeof first.anchor.endS, "number");
+  });
+
+  test("status reports a missing FFmpeg and the built-in WAV decoder", async () => {
+    const r = await gidx(["status", ...common(folder), "--ffmpeg", join(folder, "no-ffmpeg")]);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /^decoder ffmpeg: missing \(every audio format but WAV/m);
+    assert.match(r.stdout, /^decoder wav: built in$/m);
+  });
+});
 
 describe("gidx over a local index", () => {
   let folder: string;

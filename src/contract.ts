@@ -16,7 +16,10 @@ import {
   viewKind,
   viewSha256,
 } from "./source.ts";
-import type { BuiltFrom, FieldValue, Fields, FilterTerm } from "./store.ts";
+import type { BuiltFrom, FieldValue, Fields, FilterTerm, Provenance } from "./store.ts";
+
+export type { Provenance } from "./store.ts";
+import { transcriberNotNamed } from "./transcriber.ts";
 
 /** Which embedder built the vectors. */
 export interface EmbedderIdentity {
@@ -39,7 +42,7 @@ export interface IndexDescription {
   embedder: EmbedderIdentity;
   spaces: SpaceDescription[];
   media: MediaKind[];
-  transcriber?: { id: string; revision: string };
+  transcriber?: { id: string; revision: string; paid?: true; leavesMachine?: true };
   fields: Fields;
 }
 
@@ -95,8 +98,12 @@ export interface SyncRequest {
   documents: SyncDocument[];
   head?: string;
   rebuild?: boolean;
+  /** The origin of the listed documents; "source" when absent. "push" is refused. */
+  origin?: string;
   /** The embedder of each space whose vectors the request carries. */
   vectorsBy?: { id: string; revision: string }[];
+  /** The id of a paid or off-machine transcriber the caller allows to run in this request. */
+  transcriber?: string;
 }
 
 /** View content hashes of one kind. */
@@ -153,6 +160,48 @@ export interface Signal {
   score: number;
 }
 
+/** A document an agent hands over: exactly one of `markdown`, `bytes` (with `mediaType`) and `file`. */
+export interface PutDocument {
+  id: string;
+  markdown?: string;
+  /** base64 */
+  bytes?: string;
+  mediaType?: string;
+  /** A path on the machine of the index it is put to. */
+  file?: string;
+  uri?: string;
+  fields?: Record<string, FieldValue>;
+  metadata?: Record<string, unknown>;
+  anchors?: { anchor: Anchor; text: string }[];
+  /** base64 image */
+  screenshot?: string;
+  collection?: string;
+  /** The tool that supplied it. */
+  via?: string;
+  sourceUri?: string;
+  retrievedAt?: string;
+}
+
+export interface PutOptions {
+  /** The MCP client as read from the handshake, never from a document. */
+  client?: { name: string; version: string };
+  /** The id of a paid or off-machine transcriber the caller allows to run on this put's audio. */
+  transcriber?: string;
+}
+
+export interface PutResult {
+  written: string[];
+  unchanged: string[];
+  embeddedImages: number;
+  embeddedTexts: number;
+  embeddedAudio: number;
+  transcribedSeconds: number;
+}
+
+export interface RemoveResult {
+  removed: number;
+}
+
 export interface IndexHit {
   collection: string;
   id: string;
@@ -166,6 +215,8 @@ export interface IndexHit {
   anchor?: Anchor;
   fields: Record<string, FieldValue>;
   text?: string;
+  provenance: Provenance;
+  metadata?: Record<string, unknown>;
   signals: Signal[];
 }
 
@@ -191,6 +242,14 @@ export interface RankResult {
   ranking: { id: string; distance: number }[];
 }
 
+/** One way the index can decode audio, and whether it is available. */
+export interface DecoderStatus {
+  name: "wav" | "ffmpeg";
+  found: boolean;
+  path?: string;
+  formats: string;
+}
+
 export interface IndexStatus {
   collection: string;
   backend: string;
@@ -199,6 +258,8 @@ export interface IndexStatus {
   documents: number;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
+  /** The audio decoders, when the index takes audio. */
+  decoders?: DecoderStatus[];
 }
 
 export interface Index {
@@ -213,6 +274,10 @@ export interface Index {
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
   status(): Promise<IndexStatus>;
+  /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
+  put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
+  /** Removes pushed documents by id; an unknown id is skipped, a document of another origin is refused. */
+  remove(ids: string | string[]): Promise<RemoveResult>;
 }
 
 export const toBase64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
@@ -409,7 +474,7 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
 export async function syncSource(
   index: Index,
   source: Source,
-  o: { rebuild?: boolean; batch?: number } = {},
+  o: { rebuild?: boolean; batch?: number; transcriber?: string } = {},
 ): Promise<SyncResult> {
   if ((await source.clean?.()) === false) {
     throw new GroveIndexError(
@@ -417,6 +482,17 @@ export async function syncSource(
       "The source has uncommitted changes, so an index built from it would not match any commit.",
       { hint: "Commit or stash the changes, then index again." },
     );
+  }
+  // The first request carries no content, so a gated transcriber's refusal could come only after
+  // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
+  const t = (await index.describe()).transcriber;
+  if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
+    const work = await pendingSource(
+      index,
+      source,
+      o.rebuild === undefined ? {} : { rebuild: o.rebuild },
+    );
+    if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
   }
   const docs = await source.list();
   const head = await source.head?.();
@@ -427,6 +503,8 @@ export async function syncSource(
   const first: SyncRequest = { documents };
   if (head !== undefined) first.head = head;
   if (o.rebuild !== undefined) first.rebuild = o.rebuild;
+  if (source.origin !== undefined) first.origin = source.origin;
+  if (o.transcriber !== undefined) first.transcriber = o.transcriber;
   let result = await index.sync(first);
   const total: SyncResult = { ...result };
 
@@ -457,6 +535,8 @@ export async function syncSource(
       }),
     };
     if (head !== undefined) request.head = head;
+    if (source.origin !== undefined) request.origin = source.origin;
+    if (o.transcriber !== undefined) request.transcriber = o.transcriber;
     result = await index.sync(request);
     total.written += result.written;
     total.removed += result.removed;
@@ -487,6 +567,7 @@ export async function pendingSource(
   const documents = listing(docs);
   const request: SyncRequest = { documents };
   if (o.rebuild !== undefined) request.rebuild = o.rebuild;
+  if (source.origin !== undefined) request.origin = source.origin;
   const first = await index.pending(request);
   if (first.needed.length === 0) return first;
 
@@ -509,5 +590,6 @@ export async function pendingSource(
   }
   const second: SyncRequest = { documents: withContent };
   if (o.rebuild !== undefined) second.rebuild = o.rebuild;
+  if (source.origin !== undefined) second.origin = source.origin;
   return index.pending(second);
 }

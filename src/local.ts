@@ -12,10 +12,15 @@ import type {
   HeldViewsResult,
   Index,
   IndexDescription,
+  PutDocument,
+  PutOptions,
+  PutResult,
+  RemoveResult,
   SpaceDescription,
 } from "./contract.ts";
 import type {
   IndexHit,
+  DecoderStatus,
   IndexStatus,
   PendingResult,
   RankRequest,
@@ -47,6 +52,7 @@ import {
   storedVector,
 } from "./find.ts";
 import {
+  assertNotHeldElsewhere,
   embedderKey,
   modalityOf,
   pendingWork,
@@ -56,18 +62,22 @@ import {
   VECTOR_TAG,
 } from "./indexer.ts";
 import { acquireWriteLock } from "./lock.ts";
+import { canonicalize, DEFAULT_BODY_LIMIT, readPutFile } from "./push.ts";
 import { openStore, type StoreSpec } from "./open-store.ts";
 import {
+  DEFAULT_ORIGIN,
   documentText,
   type LoadedDocument,
   type LoadedView,
+  PUSH_ORIGIN,
   sha256Hex,
   type Source,
   type SourceDocument,
   type ViewKind,
+  viewKind,
 } from "./source.ts";
-import type { Fields, Hit, Store } from "./store.ts";
-import type { Transcriber } from "./transcriber.ts";
+import type { Fields, Hit, SourceRow, Store } from "./store.ts";
+import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 
 export interface LocalIndexOptions {
@@ -87,6 +97,8 @@ export interface LocalIndexOptions {
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
   readOnly?: boolean;
+  /** The most bytes a pushed document's body may have; 256 MiB when absent. */
+  bodyLimit?: number;
   lockTimeoutMs?: number;
   onProgress?: (done: number, total: number) => void;
   platform?: SearchIndexOptions["platform"];
@@ -115,6 +127,7 @@ export class LocalIndex implements Index {
     this.spaces = [o.embedder, ...(o.spaces ?? [])];
     const source = o.source;
     const wrapped: Source = {
+      ...(source?.origin !== undefined && { origin: source.origin }),
       list: async () => {
         if (source === undefined) return [];
         const docs = await source.list();
@@ -170,6 +183,10 @@ export class LocalIndex implements Index {
     return { id: e.id, revision: e.revision, dimension: e.dimension, paid: e.paid === true };
   }
 
+  private gatedTranscriber(): boolean {
+    return this.o.transcriber !== undefined && gated(this.o.transcriber);
+  }
+
   private anyPaid(): boolean {
     return this.spaces.some((e) => e.paid === true);
   }
@@ -190,7 +207,14 @@ export class LocalIndex implements Index {
       embedder: this.identity(),
       spaces,
       media,
-      ...(t && { transcriber: { id: t.id, revision: t.revision } }),
+      ...(t && {
+        transcriber: {
+          id: t.id,
+          revision: t.revision,
+          ...(t.paid === true && { paid: true as const }),
+          ...(t.leavesMachine === true && { leavesMachine: true as const }),
+        },
+      }),
       fields: { ...this.o.fields },
     };
   }
@@ -204,9 +228,29 @@ export class LocalIndex implements Index {
     return req.documents.map(sourceDocument);
   }
 
+  private originOf(req: SyncRequest): string {
+    if (req.origin === PUSH_ORIGIN) {
+      throw invalid(`The origin "${PUSH_ORIGIN}" is reserved for put.`, { origin: req.origin });
+    }
+    return req.origin ?? DEFAULT_ORIGIN;
+  }
+
+  private async heldElsewhere(docs: SourceDocument[], origin: string): Promise<void> {
+    assertNotHeldElsewhere(await this.store.sources(this.collection), docs, origin);
+  }
+
+  private async knownOf(origin: string): Promise<Map<string, SourceRow>> {
+    return new Map(
+      (await this.store.sources(this.collection))
+        .filter((s) => s.origin === origin)
+        .map((s) => [s.path, s]),
+    );
+  }
+
   private pushed(req: SyncRequest, docs: SourceDocument[], withImages: boolean): Source {
     const content = new Map(req.documents.map((d) => [d.id, d.content]));
     return {
+      origin: this.originOf(req),
       list: async () => docs,
       head: async () => req.head ?? "",
       load: async (doc): Promise<LoadedDocument> => {
@@ -238,13 +282,16 @@ export class LocalIndex implements Index {
       throw invalid("This index is read-only and never writes.");
     }
     const docs = this.documents(req);
+    const origin = this.originOf(req);
     this.checkVectors(req);
     if (!req.rebuild) await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
-      if (req.rebuild) await startOver(this.store, this.spaces, this.collection);
+      await this.heldElsewhere(docs, origin);
+      await this.checkTranscriberNamed(req, docs);
+      if (req.rebuild) await startOver(this.store, this.spaces, this.collection, origin);
       await this.cacheSent(req, docs);
-      const known = new Map((await this.store.sources(this.collection)).map((s) => [s.path, s]));
+      const known = await this.knownOf(origin);
       const stale = staleDocuments(known, docs, this.o.fields);
       const contents = new Map(req.documents.map((d) => [d.id, d.content]));
       const needed = stale.filter((d) => contents.get(d.id) === undefined).map((d) => d.id);
@@ -252,7 +299,10 @@ export class LocalIndex implements Index {
       const stats = await refreshTree({
         store: this.store,
         embedders: this.spaces,
-        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+        ...(this.o.transcriber && {
+          transcriber: this.o.transcriber,
+          transcriberNamed: req.transcriber === this.o.transcriber.id,
+        }),
         source: this.pushed(req, docs, true),
         fields: this.o.fields,
         tree: this.collection,
@@ -279,6 +329,24 @@ export class LocalIndex implements Index {
     } finally {
       await lock.release();
     }
+  }
+
+  /**
+   * Refuses, before anything is written, a sync that would run a gated transcriber it did not
+   * name: one whose stale documents send audio. (`syncSource` asks `pending()` before its first,
+   * content-less request.)
+   */
+  private async checkTranscriberNamed(req: SyncRequest, docs: SourceDocument[]): Promise<void> {
+    const t = this.o.transcriber;
+    if (t === undefined || !gated(t) || req.transcriber === t.id) return;
+    const known = req.rebuild
+      ? new Map<string, SourceRow>()
+      : await this.knownOf(this.originOf(req));
+    const contents = new Map(req.documents.map((d) => [d.id, d.content]));
+    const audible = staleDocuments(known, docs, this.o.fields).some((d) =>
+      contents.get(d.id)?.views.some((v) => v.kind === "audio" && (v.audio ?? "").length > 0),
+    );
+    if (audible) throw transcriberNotNamed(t);
   }
 
   private checkVectors(req: SyncRequest): void {
@@ -412,10 +480,10 @@ export class LocalIndex implements Index {
 
   async pending(req: SyncRequest): Promise<PendingResult> {
     const docs = this.documents(req);
+    const origin = this.originOf(req);
     if (!req.rebuild) await this.engine.assertSameEmbedder();
-    const known = new Map(
-      (req.rebuild ? [] : await this.store.sources(this.collection)).map((s) => [s.path, s]),
-    );
+    await this.heldElsewhere(docs, origin);
+    const known = req.rebuild ? new Map<string, SourceRow>() : await this.knownOf(origin);
     const stale = staleDocuments(known, docs, this.o.fields);
     const contents = new Map(req.documents.map((d) => [d.id, d.content]));
     const needed = stale.filter((d) => contents.get(d.id) === undefined).map((d) => d.id);
@@ -447,7 +515,7 @@ export class LocalIndex implements Index {
     if (this.o.source === undefined) {
       return (await this.store.builtFrom(this.collection)) !== undefined;
     }
-    if (this.anyPaid() && !this.o.readOnly) return false;
+    if ((this.anyPaid() || this.gatedTranscriber()) && !this.o.readOnly) return false;
     return (await this.engine.refresh()).fresh;
   }
 
@@ -618,10 +686,12 @@ export class LocalIndex implements Index {
         view: row.view,
         media: row.viewKind,
         fields: { ...row.fields },
+        provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
         signals: signals.get(documentOf({ row, score })) ?? [],
       };
       if (row.anchor !== undefined) hit.anchor = row.anchor;
       if (row.text !== undefined) hit.text = row.text;
+      if (row.metadata !== undefined) hit.metadata = row.metadata;
       return hit;
     });
     return {
@@ -629,6 +699,118 @@ export class LocalIndex implements Index {
       fresh,
       indexes: [{ collection: this.collection, backend: "local", fresh, builtFrom }],
     };
+  }
+
+  async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutResult> {
+    if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
+    const limit = this.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
+    const given = [documents].flat();
+    const seen = new Set<string>();
+    for (const d of given) {
+      if (seen.has(d?.id)) throw invalid(`Document id "${d.id}" is given twice.`, { id: d.id });
+      seen.add(d?.id);
+      if (d.collection !== undefined && d.collection !== this.collection) {
+        throw invalid(
+          `Document "${d.id}" names collection "${d.collection}", not "${this.collection}".`,
+          {
+            id: d.id,
+            collection: d.collection,
+          },
+        );
+      }
+    }
+    const canonical = new Map<string, LoadedDocument>();
+    const docs: SourceDocument[] = [];
+    for (const d of given) {
+      const { source, loaded } = canonicalize(
+        await readPutFile(d, limit),
+        this.o.fields,
+        options,
+        limit,
+      );
+      docs.push(source);
+      canonical.set(source.id, loaded);
+    }
+    await this.engine.assertSameEmbedder();
+    const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
+    try {
+      await this.heldElsewhere(docs, PUSH_ORIGIN);
+      const all = await this.store.sources(this.collection);
+      const stale = new Set(
+        staleDocuments(
+          new Map(all.filter((s) => s.origin === PUSH_ORIGIN).map((s) => [s.path, s])),
+          docs,
+          this.o.fields,
+        ).map((d) => d.id),
+      );
+      const t = this.o.transcriber;
+      const named = t !== undefined && options.transcriber === t.id;
+      // Refused before anything is written, as sync refuses it.
+      if (t !== undefined && gated(t) && !named) {
+        const audible = docs.some(
+          (d) =>
+            stale.has(d.id) &&
+            (canonical.get(d.id) as LoadedDocument).views.some(
+              (v) => viewKind(v) === "audio" && (v.audio?.length ?? 0) > 0,
+            ),
+        );
+        if (audible) throw transcriberNotNamed(t, "put");
+      }
+      const stats = await refreshTree({
+        store: this.store,
+        embedders: this.spaces,
+        ...(t && { transcriber: t, transcriberNamed: named }),
+        source: {
+          origin: PUSH_ORIGIN,
+          list: async () => docs,
+          load: async (doc) => canonical.get(doc.id) as LoadedDocument,
+        },
+        fields: this.o.fields,
+        tree: this.collection,
+        skip: new Set(all.map((s) => s.path).filter((p) => !seen.has(p))),
+        recordBuiltFrom: false,
+      });
+      if (stats.written > 0) await this.store.optimize();
+      return {
+        written: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
+        unchanged: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
+        embeddedImages: stats.embeddedImages,
+        embeddedTexts: stats.embeddedTexts,
+        embeddedAudio: stats.embeddedAudio,
+        transcribedSeconds: stats.transcribedSeconds,
+      };
+    } finally {
+      await lock.release();
+    }
+  }
+
+  async remove(ids: string | string[]): Promise<RemoveResult> {
+    if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
+    const wanted = [...new Set([ids].flat())];
+    const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
+    try {
+      const held = new Map((await this.store.sources(this.collection)).map((s) => [s.path, s]));
+      const doomed: string[] = [];
+      for (const id of wanted) {
+        const row = held.get(id);
+        if (row === undefined) continue;
+        if (row.origin !== PUSH_ORIGIN) {
+          throw invalid(`Document "${id}" is held by origin "${row.origin}".`, {
+            id,
+            origin: row.origin,
+          });
+        }
+        doomed.push(id);
+      }
+      if (doomed.length > 0) {
+        await this.store.removePaths(this.collection, doomed);
+        await this.store.removeSources(this.collection, doomed);
+        await this.store.optimize();
+      }
+      return { removed: doomed.length };
+    } finally {
+      await lock.release();
+    }
   }
 
   async rank(req: RankRequest): Promise<RankResult> {
@@ -642,6 +824,10 @@ export class LocalIndex implements Index {
   async status(): Promise<IndexStatus> {
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
+    // The decoders are the source's: it decodes, so the report describes what runs.
+    const decoders = (await this.describe()).media.includes("audio")
+      ? this.o.source?.decoders?.()
+      : undefined;
     return {
       collection: this.collection,
       backend: "local",
@@ -653,6 +839,7 @@ export class LocalIndex implements Index {
       documents: engine.files,
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
+      ...(decoders !== undefined && { decoders }),
     };
   }
 

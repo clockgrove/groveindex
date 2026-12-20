@@ -15,9 +15,13 @@ import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import {
   closeIndex,
   exampleFromFile,
+  folderStatus,
   indexFolder,
+  momentOf,
   openSurfaceIndex,
+  parsePutBody,
   publicSurface,
+  readStdin,
   type SurfaceOptions,
   setup,
 } from "./surface.ts";
@@ -25,6 +29,8 @@ import {
 export interface Io {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
+  /** The whole of standard input; reads the process's when absent. */
+  stdin?: () => Promise<string>;
 }
 
 interface Globals extends SurfaceOptions {
@@ -115,7 +121,11 @@ export async function serveCommand(
       keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
       host: o.host ?? "127.0.0.1",
       port: o.port === undefined ? 7700 : parseCount("--port", o.port),
-      mcp: mcpHttpHandler(() => ({ folder: o.folder, index: async () => index })),
+      mcp: mcpHttpHandler(() => ({
+        folder: o.folder,
+        index: async () => index,
+        ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+      })),
       ...(blobSource !== undefined && { blobSource }),
     });
   } catch (e) {
@@ -169,7 +179,7 @@ async function hitFromFile(file: string): Promise<PublicHit> {
 
 function build(io: Io): Command {
   const program = new Command("gidx")
-    .description("Index and search a folder of images.")
+    .description("Index and search a folder of images and audio.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
@@ -178,6 +188,10 @@ function build(io: Io): Command {
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
     .option("--embedder <name>", "siglip2 or scripted", "siglip2")
+    .option(
+      "--ffmpeg <path>",
+      "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
+    )
     .option("--json", "print JSON")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
@@ -209,13 +223,61 @@ function build(io: Io): Command {
       const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
       const index = await openSurfaceIndex(g);
       try {
-        const r = await indexFolder(index, g.folder, o.rebuild ? { rebuild: true } : {});
-        const images = r.embeddedImages;
+        const r = await indexFolder(index, g.folder, {
+          ...(o.rebuild && { rebuild: true }),
+          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+        });
         print(
           g,
           r,
-          `indexed: ${r.written} written, ${r.removed} removed, ${images} images and ${r.embeddedTexts} texts embedded`,
+          `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
         );
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("put")
+    .description("index documents by id: markdown with frontmatter, JSON, or JSONL")
+    .argument("[file]", "the file to read; standard input when absent or -")
+    .option("--id <id>", "the id of a markdown document")
+    .option("--transcriber <id>", "a paid or off-machine transcriber allowed to run on the audio")
+    .action(
+      async (file: string | undefined, o: { id?: string; transcriber?: string }, cmd: Command) => {
+        const g = globals(cmd);
+        let body: string;
+        if (file === undefined || file === "-") {
+          body = await (io.stdin ?? readStdin)();
+        } else {
+          try {
+            body = await readFile(file, "utf8");
+          } catch (e) {
+            throw invalid(`Cannot read "${file}".`, (e as NodeJS.ErrnoException).code);
+          }
+        }
+        const documents = parsePutBody(body, o.id);
+        const index = await openSurfaceIndex(g);
+        try {
+          const r = await index.put(
+            documents,
+            o.transcriber === undefined ? {} : { transcriber: o.transcriber },
+          );
+          print(g, r, `put: ${r.written.length} written, ${r.unchanged.length} unchanged`);
+        } finally {
+          await closeIndex(index);
+        }
+      },
+    );
+
+  sub("remove")
+    .description("remove documents you put, by id")
+    .argument("<ids...>", "document ids")
+    .action(async (ids: string[], _o, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g);
+      try {
+        const r = await index.remove(ids);
+        print(g, r, `removed: ${r.removed}`);
       } finally {
         await closeIndex(index);
       }
@@ -224,7 +286,7 @@ function build(io: Io): Command {
   sub("find")
     .description("find documents by words, by example files, or both")
     .argument("[words...]", "words to search for")
-    .option("--like <file>", "an example image file (repeatable)", collect)
+    .option("--like <file>", "an example image or audio file (repeatable)", collect)
     .option("--like-id <id>", "an indexed document as an example (repeatable)", collect)
     .option("--where <expr>", "a field filter (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
@@ -236,7 +298,11 @@ function build(io: Io): Command {
       ) => {
         const g = globals(cmd);
         const like: Example[] = [
-          ...(await Promise.all((o.like ?? []).map(exampleFromFile))),
+          ...(await Promise.all(
+            (o.like ?? []).map((f) =>
+              exampleFromFile(f, g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg }),
+            ),
+          )),
           ...(o.likeId ?? []).map((id) => ({ id })),
         ];
         if (words.length === 0 && like.length === 0) {
@@ -251,7 +317,11 @@ function build(io: Io): Command {
         const index = await openSurfaceIndex(g, { readOnly: true });
         try {
           const r = await index.find(query);
-          const lines = r.hits.map((h) => `${h.rank}. ${h.id}  ${h.score.toFixed(4)}`);
+          const lines = r.hits.map((h) => {
+            const moment = momentOf(h.anchor);
+            const where = moment === undefined ? "" : `  ${h.media} ${moment}`;
+            return `${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`;
+          });
           if (!r.fresh) lines.push("note: the index is stale; run `gidx index`.");
           print(g, r, lines.join("\n"));
         } finally {
@@ -365,7 +435,11 @@ function build(io: Io): Command {
       const g = globals(cmd);
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
-        const s = await index.status();
+        const s = await folderStatus(
+          index,
+          g.folder,
+          g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg },
+        );
         print(
           g,
           s,
@@ -376,6 +450,11 @@ function build(io: Io): Command {
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
+            ...(s.decoders ?? []).map((d) =>
+              d.found
+                ? `decoder ${d.name}: ${d.path ?? "built in"}`
+                : `decoder ${d.name}: missing (every audio format but WAV is indexed by text and fields)`,
+            ),
           ].join("\n"),
         );
       } finally {
@@ -433,7 +512,9 @@ function build(io: Io): Command {
       const surface = o.public ? publicSurface(g, openShared) : undefined;
       await serveMcpStdio({
         folder: g.folder,
+        readsFiles: true,
         index: openShared,
+        ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
         ...(g.remote === undefined && { setup: () => setup(g) }),
         ...(surface !== undefined && {
           public: surface.search,

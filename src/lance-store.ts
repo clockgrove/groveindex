@@ -62,7 +62,7 @@ const byKey = (a: { key: string }, b: { key: string }): number =>
   a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 
 /** Bumped whenever the tables' columns change, so tables of another layout are never opened. */
-const LAYOUT = "2";
+const LAYOUT = "3";
 
 const safe = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
@@ -164,6 +164,8 @@ export class LanceStore implements Store {
         str("viewKind", false),
         str("viewAnchor"),
         str("text"),
+        str("provenance"),
+        str("metadata"),
         ...Object.entries(this.fields).map(([n, type]) =>
           type === "number"
             ? new Field(n, new Float64(), true)
@@ -178,6 +180,7 @@ export class LanceStore implements Store {
       return new Schema([
         str("tree", false),
         str("path", false),
+        str("origin", false),
         str("version", false),
         str("sha256", false),
         str("meta", false),
@@ -285,6 +288,8 @@ export class LanceStore implements Store {
         viewKind: r.viewKind,
         viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
         text: r.text ?? null,
+        provenance: r.provenance ? JSON.stringify(r.provenance) : null,
+        metadata: r.metadata ? JSON.stringify(r.metadata) : null,
       };
       for (const n of Object.keys(this.fields)) o[n] = r.fields[n] ?? null;
       for (const s of this.spaces) {
@@ -313,7 +318,15 @@ export class LanceStore implements Store {
     const present = (v: unknown) => v !== null && v !== undefined;
     const r: Record<string, unknown> = {};
     for (const n of FIXED_COLUMNS) {
-      if (n === "fields" || n === "viewKind" || n === "viewAnchor" || !present(o[n])) continue;
+      if (
+        n === "fields" ||
+        n === "viewKind" ||
+        n === "viewAnchor" ||
+        n === "provenance" ||
+        n === "metadata" ||
+        !present(o[n])
+      )
+        continue;
       r[n] = o[n];
     }
     const fields: Record<string, unknown> = {};
@@ -324,6 +337,8 @@ export class LanceStore implements Store {
     r.fields = fields;
     if (present(o.viewKind)) r.viewKind = o.viewKind;
     if (present(o.viewAnchor)) r.anchor = JSON.parse(o.viewAnchor as string);
+    if (present(o.provenance)) r.provenance = JSON.parse(o.provenance as string);
+    if (present(o.metadata)) r.metadata = JSON.parse(o.metadata as string);
     const vectors: Record<string, Float32Array> = {};
     for (const s of this.spaces) {
       if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
@@ -414,6 +429,7 @@ export class LanceStore implements Store {
     return (await this.select(this.sourcesName, `tree = ${sqlString(tree)}`)).map((o) => ({
       tree: o.tree as string,
       path: o.path as string,
+      origin: o.origin as string,
       version: o.version as string,
       sha256: o.sha256 as string,
       meta: o.meta as string,

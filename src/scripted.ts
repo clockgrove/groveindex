@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { decodeWav, isWav } from "./audio.ts";
 import { normalize, type Embedder } from "./embedder.ts";
 import type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 
@@ -71,7 +72,7 @@ export class ScriptedAudioEmbedder implements Embedder {
   }
 
   async embedAudio(clips: Uint8Array[]): Promise<Float32Array[]> {
-    return clips.map((b) => this.embedText(Buffer.from(b).toString("utf8")));
+    return clips.map((b) => this.embedText(heardText(b)));
   }
 }
 
@@ -85,8 +86,7 @@ export class ScriptedTranscriber implements Transcriber {
   }
 
   async transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
-    return Buffer.from(audio)
-      .toString("utf8")
+    return heardText(audio)
       .split("\n")
       .map((l) => l.trim())
       .filter((l) => l !== "")
@@ -96,4 +96,19 @@ export class ScriptedTranscriber implements Transcriber {
         text,
       }));
   }
+}
+
+/** What the scripted classes hear in a clip: a WAV's samples read as character codes (sample = code / 256), anything else as UTF-8. */
+export function heardText(clip: Uint8Array): string {
+  if (!isWav(clip)) return Buffer.from(clip).toString("utf8");
+  const { channels } = decodeWav(clip);
+  const n = channels[0]?.length ?? 0;
+  let text = "";
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    for (const c of channels) sum += c[i] as number;
+    const code = Math.round((sum / channels.length) * 256);
+    if (code > 0) text += String.fromCharCode(code);
+  }
+  return text;
 }

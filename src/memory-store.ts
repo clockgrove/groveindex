@@ -15,7 +15,12 @@ import type {
 import { FIXED_COLUMNS } from "./store.ts";
 
 const FIXED = FIXED_COLUMNS.filter(
-  (c) => c !== "fields" && c !== "viewKind" && c !== "viewAnchor",
+  (c) =>
+    c !== "fields" &&
+    c !== "viewKind" &&
+    c !== "viewAnchor" &&
+    c !== "provenance" &&
+    c !== "metadata",
 ) as readonly string[];
 
 function valueOf(row: Row, field: string): unknown {
