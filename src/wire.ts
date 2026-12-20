@@ -158,6 +158,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   model_unpinned: 500,
   download_failed: 500,
   hash_mismatch: 500,
+  decode_failed: 422,
   hash_unresolvable: 422,
   platform_unsupported: 500,
   remote_failed: 500,
