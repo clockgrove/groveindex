@@ -146,6 +146,52 @@ export function widenedRecords(
 }
 
 /**
+ * Before hosted spaces embed a query: the record widened to "provider-terms" for each of `embedding`
+ * under those terms, as an indexing run that sent data under them widens it (with no record yet,
+ * every space of `all` is recorded). The write is taken under `write.lock`; a read-only index
+ * cannot write it, so it refuses such a query as `invalid_input` before anything is sent.
+ */
+export async function recordQueryTerms(
+  store: Store,
+  all: Embedder[],
+  embedding: Embedder[],
+  write: { readOnly?: boolean; lock: () => Promise<{ release(): Promise<void> }> },
+): Promise<void> {
+  const label = (r: { id: string; revision: string }) => `${r.id}@${r.revision}`;
+  const retaining = embedding.filter((e) => hostedOf(e)?.retention === "provider-terms");
+  if (retaining.length === 0) return;
+  const keys = new Set(retaining.map(label));
+  const next = (recorded: EmbedderRecord[]): EmbedderRecord[] | undefined => {
+    if (recorded.length === 0) return all.map(embedderRecord);
+    let changed = false;
+    const out = recorded.map((r) => {
+      if (!keys.has(label(r)) || r.retention === "provider-terms") return r;
+      changed = true;
+      return { ...r, retention: "provider-terms" as const };
+    });
+    return changed ? out : undefined;
+  };
+  if (next(await store.embedders()) === undefined) return;
+  if (write.readOnly === true) {
+    throw new GroveIndexError(
+      "invalid_input",
+      'A read-only index cannot record that a query was sent under retention "provider-terms".',
+      {
+        hint: "Open it without readOnly to embed the query.",
+        details: { spaces: retaining.map((e) => e.id) },
+      },
+    );
+  }
+  const lock = await write.lock();
+  try {
+    const records = next(await store.embedders());
+    if (records !== undefined) await store.recordEmbedders(records);
+  } finally {
+    await lock.release();
+  }
+}
+
+/**
  * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
  * and the source object, so neither another index nor another request's content can answer for
  * this one; within that, keyed by the version the index already trusts, so a changed file misses.

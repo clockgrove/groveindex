@@ -595,7 +595,10 @@ function build(io: Io): Command {
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
           ...(o.embedQuery && { embedQuery: true }),
         };
-        const index = await openSurfaceIndex(g, { readOnly: true });
+        // a query sent under "provider-terms" is recorded in the index, so the index opens writable
+        const index = await openSurfaceIndex(g, {
+          readOnly: !(o.embedQuery === true && g.allowRetention === true),
+        });
         try {
           const r = await index.find(query);
           const lines = r.hits.map((h) => {
@@ -839,7 +842,6 @@ function build(io: Io): Command {
         readsFiles: true,
         index: openShared,
         ...folderOptions(g),
-        converters: [mistralOcrConverter({ keyEnv: "MISTRAL_API_KEY" })],
         ...(g.state !== undefined && { state: g.state }),
         ...(g.remote === undefined && { setup: mcpSetup(g) }),
         ...(g.models !== undefined && { models: g.models }),

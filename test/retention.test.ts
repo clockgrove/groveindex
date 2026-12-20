@@ -84,6 +84,50 @@ describe("embedder retention in the record", () => {
     });
   }
 
+  it("widens the record before a query is embedded under provider terms", async () => {
+    const dir = await scratch("ret-query");
+    const memory = new MemoryStore({});
+    const open = (retention: Retention, readOnly = false) =>
+      LocalIndex.open({
+        dir,
+        collection: "c",
+        embedder: new ScriptedEmbedder(16),
+        spaces: [space(retention)],
+        fields: {},
+        store: memory,
+        ...(readOnly && { readOnly }),
+      });
+    const id = space("zero").id;
+    const built = await open("zero");
+    try {
+      await syncSource(built, source);
+    } finally {
+      await built.close();
+    }
+    const readOnly = await open("provider-terms", true);
+    try {
+      await assert.rejects(readOnly.find({ words: "red", embedQuery: true }), {
+        code: "invalid_input",
+      });
+      // a query embedded only by local spaces sends nothing and records nothing
+      await readOnly.find({ words: "red" });
+      assert.deepEqual((await readOnly.status()).retention, [
+        { kind: "embedder", id, retention: "zero" },
+      ]);
+    } finally {
+      await readOnly.close();
+    }
+    const asking = await open("provider-terms");
+    try {
+      await asking.find({ words: "red", embedQuery: true });
+      assert.deepEqual((await asking.status()).retention, [
+        { kind: "embedder", id, retention: "provider-terms" },
+      ]);
+    } finally {
+      await asking.close();
+    }
+  });
+
   it("reports no retention for an index of local spaces", async () => {
     const index = await LocalIndex.open({
       dir: await scratch("ret"),

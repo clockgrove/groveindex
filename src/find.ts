@@ -10,6 +10,7 @@ import {
   embedderRecord,
   widenedRecords,
   pendingWork,
+  recordQueryTerms,
   refreshTree,
   type PendingWork,
   type RefreshStats,
@@ -677,6 +678,14 @@ export class SearchIndex {
     return outliers([this], ids);
   }
 
+  /** The record widened before `embedding` sends a query under "provider-terms" (see `recordQueryTerms`). */
+  private recordQueryTerms(embedding: Embedder[]): Promise<void> {
+    return recordQueryTerms(this.store, this.embedders, embedding, {
+      readOnly: this.o.readOnly === true,
+      lock: () => acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs }),
+    });
+  }
+
   private async likeVector(
     like: NonNullable<FindOptions["like"]>,
     indexes: SearchIndex[],
@@ -690,6 +699,7 @@ export class SearchIndex {
             details: { space: this.embedder.id },
           });
         }
+        await this.recordQueryTerms([this.embedder]);
         return (await this.embedder.embedImages([like.image]))[0] as Float32Array;
       }
       const stored = await storedImageVector(indexes, like.image, { allTrees });
@@ -746,6 +756,7 @@ export class SearchIndex {
     const vectors: QueryVectors = {};
     if (words !== "") {
       const free = this.embedders.filter((e) => e.paid !== true || q.embedQuery === true);
+      await this.recordQueryTerms(free);
       const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<

@@ -200,13 +200,13 @@ gidx find --like-id lamps/lantern.png --limit 2    # by an indexed document
 gidx find lamp --where folder=lamps --where 'size<16000'
 ```
 
-| Option           | What it does                                                            |
-| ---------------- | ----------------------------------------------------------------------- |
-| `--like <file>`  | An example image or audio file. Repeatable.                             |
-| `--like-id <id>` | An indexed document as an example. Repeatable.                          |
-| `--where <expr>` | A field filter. Repeatable; all must hold.                              |
-| `--limit <n>`    | The most hits to return. Default 20.                                    |
-| `--embed-query`  | Embed the query with a hosted embedder, which sends it to that service. |
+| Option           | What it does                                                                                                                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--like <file>`  | An example image or audio file. Repeatable.                                                                                                                             |
+| `--like-id <id>` | An indexed document as an example. Repeatable.                                                                                                                          |
+| `--where <expr>` | A field filter. Repeatable; all must hold.                                                                                                                              |
+| `--limit <n>`    | The most hits to return. Default 20.                                                                                                                                    |
+| `--embed-query`  | Embed the query with a hosted embedder, which sends it to that service. With `--allow-retention`, the index records the query under `provider-terms` before it is sent. |
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
@@ -253,7 +253,7 @@ retention embedder openrouter/google/gemini-embedding-2: zero
 
 There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). `--json` carries the same object that `gidx setup --json` prints, as `baseline`.
 
-There is one `retention embedder <id>: <terms>` or `retention converter <id>: <terms>` line per hosted embedder (space) and hosted converter the index used, with the terms (`zero` or `provider-terms`) that applied; once any run sent data under `provider-terms`, the record stays `provider-terms` while the index holds that embedder's vectors, a rebuild included. `--json` carries `retention: [{ kind: "embedder" | "converter", id, retention }]`, absent when the index used no hosted model.
+There is one `retention embedder <id>: <terms>` or `retention converter <id>: <terms>` line per hosted embedder (space) and hosted converter the index used, with the terms (`zero` or `provider-terms`) that applied; once any run or query (`gidx find --embed-query`) sent data under `provider-terms`, the record stays `provider-terms` while the index holds that embedder's vectors, a rebuild included. `--json` carries `retention: [{ kind: "embedder" | "converter", id, retention }]`, absent when the index used no hosted model.
 
 `gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
 

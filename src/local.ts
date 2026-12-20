@@ -64,6 +64,7 @@ import {
   modalityOf,
   pendingWork,
   refreshTree,
+  recordQueryTerms,
   staleDocuments,
   TEXT_VIEW,
   VECTOR_TAG,
@@ -663,6 +664,7 @@ export class LocalIndex implements Index {
       const bytes = fromBase64("image" in ex ? ex.image : ex.audio);
       if (space.paid === true && !embedQuery) return this.storedByHash(space, modality, bytes);
       const embed = modality === "image" ? space.embedImages : space.embedAudio;
+      if (embed !== undefined) await this.recordQueryTerms([space]);
       return ((await embed?.call(space, [bytes])) ?? [])[0] ?? null;
     }
     const field = "id" in ex ? "id" : "uri";
@@ -675,6 +677,14 @@ export class LocalIndex implements Index {
       limit: 1000,
     });
     return storedVector(found, space.id) ?? null;
+  }
+
+  /** The record widened before `embedding` sends a query under "provider-terms" (see `recordQueryTerms`). */
+  private recordQueryTerms(embedding: Embedder[]): Promise<void> {
+    return recordQueryTerms(this.store, this.spaces, embedding, {
+      readOnly: this.o.readOnly === true,
+      lock: () => acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs }),
+    });
   }
 
   async exampleVector(
@@ -728,6 +738,7 @@ export class LocalIndex implements Index {
     const vectors: QueryVectors = {};
     if (words !== "") {
       const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
+      await this.recordQueryTerms(free);
       const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
