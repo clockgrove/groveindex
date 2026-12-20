@@ -85,12 +85,6 @@ await index.put({
   id: "web/harbour-guide",
   markdown: "# Harbour guide\n\n## Moorings\n\nVisitor moorings are on the north wall.",
   fields: { topic: "travel" },
-  anchors: [
-    {
-      anchor: { section: ["Harbour guide", "Moorings"] },
-      text: "Visitor moorings are on the north wall.",
-    },
-  ],
   via: "fetch",
   sourceUri: "https://example.com/harbour",
   retrievedAt: new Date().toISOString(),
@@ -100,7 +94,7 @@ const { hits } = await index.find({ words: "where can visitors moor" });
 for (const hit of hits) console.log(hit.id, hit.view, hit.anchor, hit.provenance.sourceUri);
 ```
 
-Each anchor becomes a `text` view. When that passage is the best match, the hit's `anchor` names its section. Putting the same content again writes nothing. `index.remove("web/harbour-guide")` deletes it.
+The markdown is split at its headings into `text` views, each anchored by its heading path. When the Moorings passage is the best match, the hit's `anchor` is `{ section: ["Harbour guide", "Moorings"] }`. Putting the same content again writes nothing. `index.remove("web/harbour-guide")` deletes it.
 
 ## Serve one index to other machines
 
