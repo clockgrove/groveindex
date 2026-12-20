@@ -40,6 +40,17 @@ export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
+export { loadMoonshine } from "./moonshine.ts";
+export {
+  chooseSpeech,
+  chosenSpeech,
+  DEFAULT_SPEECH_MODEL,
+  isSpeechModel,
+  loadSpeech,
+  SPEECH_MODELS,
+  speechManifest,
+} from "./speech.ts";
+export type { SpeechModelId } from "./speech.ts";
 
 export { checkFields } from "./store.ts";
 export type {
@@ -77,7 +88,13 @@ export { modelFolder, modelIsInstalled, setupModel } from "./setup.ts";
 export type { SetupOptions } from "./setup.ts";
 export { pinnedDownload } from "./download.ts";
 export type { Download, PinnedDownload } from "./download.ts";
-export { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "./model-manifest.ts";
+export {
+  CLAP_MANIFEST,
+  MODEL_MANIFEST,
+  MOONSHINE_MANIFEST,
+  WHISPER_MANIFEST,
+  WHISPER_TURBO_MANIFEST,
+} from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 
 export { RRF_K } from "./find.ts";
