@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { encodeWav } from "../src/audio.ts";
 import { folderSource } from "../src/folder.ts";
 import { publicProviders } from "../src/public/providers.ts";
 import type { PublicCandidate, PublicProvider } from "../src/public/provider.ts";
@@ -12,6 +13,9 @@ const routes = [
   { path: "/search/photos", body: fixture("unsplash/search.json") },
   { path: "/photos/eOLpJytrbsQ/download", body: '{"url":"x"}' },
   { path: "/photo-eOLpJytrbsQ", contentType: "image/jpeg", body: "unsplash-bytes" },
+  { path: "/clip", contentType: "audio/wav", body: encodeWav(new Float32Array(160)) },
+  { path: "/poster", contentType: "image/jpeg", body: "poster-bytes" },
+  { path: "/movie", contentType: "video/mp4", body: "movie-bytes" },
   { path: "/plain/pic", contentType: "image/png; charset=binary", body: "png-bytes" },
 ];
 
@@ -138,4 +142,85 @@ test("a keyed provider without its key is credential_missing before any request"
     });
     assert.equal(server.requests.length, 0);
   }, {});
+});
+
+const licence: Pick<
+  PublicCandidate,
+  "landing" | "licence" | "licenceVersion" | "attribution" | "creator"
+> = {
+  landing: "https://example.test/l",
+  licence: "by",
+  licenceVersion: "4.0",
+  attribution: "work by someone",
+  creator: "Someone",
+};
+
+test("an audio hit saves its clip and the document carries its licence and media", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    const saved = await savePublic(
+      {
+        provider: "openverse",
+        id: "snd1",
+        title: "t",
+        url: `${server.base}/clip`,
+        ...licence,
+        media: "audio",
+      },
+      { folder, providers },
+    );
+    assert.equal(saved.id, "public/openverse/snd1.wav");
+    const [doc] = await folderSource(folder).list();
+    assert.equal(doc?.id, saved.id);
+    assert.equal(doc?.fields?.media, "audio");
+    assert.equal(doc?.fields?.licence, "by");
+    assert.equal(doc?.fields?.licenceVersion, "4.0");
+    assert.equal(doc?.fields?.attribution, licence.attribution);
+    assert.equal(doc?.fields?.landing, licence.landing);
+    assert.equal(doc?.fields?.creator, "Someone");
+  });
+});
+
+test("a video hit saves its poster, never the video", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    const saved = await savePublic(
+      {
+        provider: "openverse",
+        id: "vid1",
+        title: "t",
+        url: `${server.base}/movie`,
+        thumbnail: `${server.base}/poster`,
+        ...licence,
+        media: "video",
+      },
+      { folder, providers },
+    );
+    assert.equal(saved.id, "public/openverse/vid1.jpg");
+    assert.deepEqual(
+      server.requests.map((r) => r.path),
+      ["/poster"],
+    );
+    const [doc] = await folderSource(folder).list();
+    assert.equal(doc?.fields?.licence, "by");
+    assert.equal(doc?.fields?.attribution, licence.attribution);
+  });
+});
+
+test("a video hit without a poster is invalid_input and makes no request", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    await assert.rejects(
+      savePublic(
+        {
+          provider: "openverse",
+          id: "vid2",
+          title: "t",
+          url: `${server.base}/movie`,
+          ...licence,
+          media: "video",
+        },
+        { folder, providers },
+      ),
+      { code: "invalid_input", message: /no poster to save/ },
+    );
+    assert.equal(server.requests.length, 0);
+  });
 });

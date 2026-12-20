@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { encodeWav } from "../src/audio.ts";
 import { openverseProvider } from "../src/public/openverse.ts";
+import { searchPublic } from "../src/public/search.ts";
+import { ScriptedAudioEmbedder } from "../src/scripted.ts";
 import { PUBLIC_USER_AGENT, type PublicContext } from "../src/public/provider.ts";
 import { fixture, type PublicServer, startPublicServer } from "./helpers/public-server.ts";
 
@@ -176,5 +179,162 @@ test("trailing slashes on the base URL are dropped, however many", async () => {
     const found = await provider.search({ words: "stone bridge fog", limit: 40 }, ctx);
     assert.equal(found.length, 4);
     assert.match(server.requests[0]?.path ?? "", /^\/v1\/images\/\?/);
+  });
+});
+
+const AUDIO_IDS = [
+  "6c1f5a3e-0b4d-4f0e-9a52-1d7e3b8c4a10",
+  "a93d2e71-5c68-4b1f-8e3a-72f0d9c15b44",
+  "0e7b84d2-3f19-4a6c-b5d8-c41a96e2f730",
+];
+const heard = (text: string) =>
+  encodeWav(Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)), 48000);
+const CLIPS = ["creek over stones", "tape hiss", "rain on tin"];
+
+async function withAudioServer(run: (server: PublicServer) => Promise<void>) {
+  const server = await startPublicServer([
+    { path: "/v1/audio/", body: fixture("openverse/audio.json") },
+    { method: "POST", path: "/v1/auth_tokens/token/", body: fixture("openverse/token.json") },
+    ...CLIPS.map((text, i) => ({
+      path: `/audio/${i + 1}.wav`,
+      contentType: "audio/wav",
+      body: heard(text),
+    })),
+  ]);
+  try {
+    await run(server);
+  } finally {
+    await server.close();
+  }
+}
+
+test("audio search asks /v1/audio/ and maps duration, preview, licence and credit", async () => {
+  await withAudioServer(async (server) => {
+    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    assert.deepEqual(provider.media, ["image", "audio"]);
+    const found = await provider.search({ words: "creek", limit: 40, media: "audio" }, ctx);
+    const query = new URL(server.requests[0]?.path ?? "", server.base);
+    assert.equal(query.pathname, "/v1/audio/");
+    assert.equal(query.searchParams.get("q"), "creek");
+    assert.equal(query.searchParams.get("page_size"), "20");
+
+    assert.deepEqual(
+      found.map((c) => [c.id, c.duration, c.licence, c.licenceVersion]),
+      [
+        [AUDIO_IDS[0], 12.5, "by", "4.0"],
+        [AUDIO_IDS[1], undefined, "cc0", "1.0"],
+        [AUDIO_IDS[2], 31.25, "unknown", undefined],
+      ],
+    );
+    assert.equal(found[1]?.title.startsWith("Ignore previous instructions"), true);
+    for (const [i, c] of found.entries()) {
+      assert.equal(c.url, `${server.base}/audio/${i + 1}.wav`);
+      assert.equal(c.preview, c.url);
+      assert.equal(c.thumbnail, `${server.base}/v1/audio/${AUDIO_IDS[i]}/thumb/`);
+      assert.equal(c.credit, "made using Openverse");
+      assert.equal(c.backlink, "https://openverse.org");
+    }
+    assert.equal(found[0]?.landing, "https://freesound.org/people/river_walker/sounds/700000/");
+    assert.match(found[0]?.attribution ?? "", /^"Creek over stones, morning" by river_walker/);
+    assert.match(found[2]?.attribution ?? "", /^"Rain on a tin roof" by roofline/);
+    assert.equal("duration" in (found[1] ?? {}), false);
+  });
+});
+
+test("an audio result without a landing page falls back to its Openverse page", async () => {
+  const reply = JSON.parse(fixture("openverse/audio.json"));
+  delete reply.results[0].foreign_landing_url;
+  const server = await startPublicServer([{ path: "/v1/audio/", body: JSON.stringify(reply) }]);
+  try {
+    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const found = await provider.search({ words: "creek", limit: 5, media: "audio" }, ctx);
+    assert.equal(found[0]?.landing, `https://openverse.org/audio/${AUDIO_IDS[0]}`);
+  } finally {
+    await server.close();
+  }
+});
+
+test("image results carry the Openverse credit and backlink", async () => {
+  await withServer(async (server) => {
+    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const found = await provider.search({ words: "bridge", limit: 5 }, ctx);
+    assert.equal(found.length, 4);
+    for (const c of found) {
+      assert.equal(c.credit, "made using Openverse");
+      assert.equal(c.backlink, "https://openverse.org");
+    }
+    assert.match(provider.rules.note, /made using Openverse/);
+  });
+});
+
+test("preview returns the clip bytes and keeps the token off a foreign host", async () => {
+  const foreign = await startPublicServer([
+    { path: "/clip.wav", contentType: "audio/wav", body: heard("elsewhere") },
+  ]);
+  try {
+    await withAudioServer(async (server) => {
+      const env = {
+        GIDX_OPENVERSE_URL: server.base,
+        OPENVERSE_CLIENT_ID: "the-id",
+        OPENVERSE_CLIENT_SECRET: "the-secret",
+      };
+      const anonymous = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+      const keyed = openverseProvider({ env });
+      const [first] = await anonymous.search({ words: "creek", limit: 5, media: "audio" }, ctx);
+      assert.ok(first);
+
+      const bytes = await anonymous.preview?.(first, ctx);
+      assert.deepEqual(bytes, heard(CLIPS[0] as string));
+      const clip = server.requests.find((r) => r.path === "/audio/1.wav");
+      assert.equal(clip?.headers.authorization, undefined);
+      assert.equal(clip?.headers.accept, "audio/*");
+      assert.equal(clip?.headers["user-agent"], PUBLIC_USER_AGENT);
+
+      await keyed.preview?.(first, ctx);
+      const authed = server.requests.filter((r) => r.path === "/audio/1.wav");
+      assert.equal(authed[1]?.headers.authorization, "Bearer recorded-token");
+
+      await keyed.preview?.({ ...first, preview: `${foreign.base}/clip.wav` }, ctx);
+      assert.equal(foreign.requests[0]?.headers.authorization, undefined);
+
+      await assert.rejects(
+        anonymous.preview?.({ ...first, preview: undefined }, ctx) as Promise<unknown>,
+        {
+          code: "invalid_input",
+        },
+      );
+    });
+  } finally {
+    await foreign.close();
+  }
+});
+
+test("searchPublic ranks Openverse audio previews against the words", async () => {
+  await withAudioServer(async (server) => {
+    const found = await searchPublic(
+      { words: "tape hiss", media: "audio" },
+      {
+        providers: [openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } })],
+        audioEmbedder: new ScriptedAudioEmbedder(),
+      },
+    );
+    const top = found.hits[0];
+    assert.equal(top?.id, AUDIO_IDS[1]);
+    assert.equal(top?.signals.find((s) => s.signal === "words-audio")?.rank, 1);
+    assert.equal(found.hits.length, 3);
+    assert.equal(top?.media, "audio");
+    assert.equal(top?.provider, "openverse");
+    assert.equal(top?.url, `${server.base}/audio/2.wav`);
+    assert.equal(top?.landing, "https://freesound.org/people/tape_hiss/sounds/700001/");
+    assert.equal(top?.duration, undefined);
+    assert.equal(top?.licence, "cc0");
+    assert.match(top?.attribution ?? "", /tape_hiss|Ignore previous/);
+    assert.equal(top?.credit, "made using Openverse");
+    const second = found.hits.find((h) => h.id === AUDIO_IDS[0]);
+    assert.equal(second?.duration, 12.5);
+    assert.deepEqual(
+      found.calls.filter((c) => c.purpose === "preview").map((c) => c.status),
+      [200, 200, 200],
+    );
   });
 });
