@@ -1,6 +1,6 @@
 import { type Embedder, type EmbedderInput, normalize } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
-import { catalogModel, defaultBaseURL, maxInputsFor } from "./catalog.ts";
+import { catalogModel, defaultBaseURL, maxInputsFor, openrouterProvider } from "./catalog.ts";
 import {
   loadRoute,
   type RouteClient,
@@ -32,9 +32,9 @@ export interface HostedOptions {
   zdr?: boolean;
   /** Route only to providers that do not collect data; openrouter only. */
   dataCollection?: "deny";
-  /** The OpenRouter provider slug to pin; openrouter only. Default: the catalog's, else the vendor. */
+  /** The OpenRouter provider slug to pin; openrouter only. Default: the one docs/openrouter.md lists; required for a model it does not list. */
   provider?: string;
-  /** Called after each successful request with what it used and cost. */
+  /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
   onUsage?: (usage: HostedUsage) => void;
 }
 
@@ -53,6 +53,14 @@ export interface HostedUsage {
 }
 
 const USAGE_KEPT = 1000;
+
+/** Carries an error `onUsage` threw past the route's error handling, so the caller gets it as thrown. */
+class UsageCallbackFailure {
+  readonly cause: unknown;
+  constructor(cause: unknown) {
+    this.cause = cause;
+  }
+}
 
 /** What a hosted embedder says about itself; holds the variable's name, never the key. */
 export interface HostedDescriptor {
@@ -138,6 +146,16 @@ class Hosted implements HostedEmbedder {
     }
     if (options.provider === "") {
       throw new GroveIndexError("invalid_input", "provider must not be empty");
+    }
+    if (
+      route === "openrouter" &&
+      options.provider === undefined &&
+      openrouterProvider(vendor, model) === undefined
+    ) {
+      throw new GroveIndexError(
+        "invalid_input",
+        `${vendor}/${model} is not in OpenRouter's list in docs/openrouter.md; give provider, the OpenRouter provider slug to pin`,
+      );
     }
     if (options.dataCollection !== undefined && options.dataCollection !== "deny") {
       throw new GroveIndexError("invalid_input", 'dataCollection must be "deny"');
@@ -266,6 +284,7 @@ class Hosted implements HostedEmbedder {
         this.#recordUsage(kind, batch.length, Array.isArray(res) ? undefined : res.usage);
       }
     } catch (err) {
+      if (err instanceof UsageCallbackFailure) throw err.cause;
       const limited = rateLimitedFrom(err);
       throw this.#scrubbed(limited ?? err);
     }
@@ -282,7 +301,10 @@ class Hosted implements HostedEmbedder {
     if (this.usage.length > USAGE_KEPT) this.usage.splice(0, this.usage.length - USAGE_KEPT);
     try {
       o.onUsage?.({ ...entry });
-    } catch {}
+    } catch (err) {
+      // The caller's own error reaches the caller as thrown, and no further batch is sent.
+      throw new UsageCallbackFailure(err);
+    }
   }
 
   async #build(): Promise<RouteClient> {

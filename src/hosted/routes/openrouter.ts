@@ -1,21 +1,22 @@
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
-import { catalogModel } from "../catalog.ts";
-import { imageMime } from "../media.ts";
+import { catalogModel, openrouterProvider } from "../catalog.ts";
+import { audioMime, imageMime, videoMime } from "../media.ts";
 import { loadPeer } from "../peer.ts";
 import { HttpStatusError, type RouteFactory, type RouteUsage } from "../route.ts";
 
-/** The container of audio or video bytes from their signature, when it is one the service names. */
-function mediaFormat(b: Uint8Array): string | undefined {
-  const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
-  if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WAVE") return "wav";
-  if (ascii(0, 3) === "ID3" || (b[0] === 0xff && ((b[1] as number) & 0xe0) === 0xe0)) return "mp3";
-  if (ascii(0, 4) === "OggS") return "ogg";
-  if (ascii(0, 4) === "fLaC") return "flac";
-  if (ascii(4, 8) === "ftyp") return ascii(8, 12).startsWith("M4A") ? "m4a" : "mp4";
-  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "webm";
-  return undefined;
-}
+/** OpenRouter's `format` for each container `audioMime` and `videoMime` recognise. */
+const FORMAT: Record<string, string> = {
+  "audio/wav": "wav",
+  "audio/mpeg": "mp3",
+  "audio/aac": "aac",
+  "audio/flac": "flac",
+  "audio/ogg": "ogg",
+  "audio/mp4": "m4a",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/webm": "webm",
+};
 
 function part(kind: EmbedderInput, bytes: Uint8Array) {
   const data = Buffer.from(bytes).toString("base64");
@@ -25,8 +26,8 @@ function part(kind: EmbedderInput, bytes: Uint8Array) {
       imageUrl: { url: `data:${imageMime(bytes)};base64,${data}` },
     };
   }
-  const format = mediaFormat(bytes);
-  const media = { data, ...(format === undefined ? {} : { format }) };
+  // Unrecognised bytes are refused as unsupported_media, as on every other route.
+  const media = { data, format: FORMAT[kind === "audio" ? audioMime(bytes) : videoMime(bytes)] };
   return kind === "audio"
     ? { type: "input_audio" as const, inputAudio: media }
     : { type: "input_video" as const, inputVideo: media };
@@ -42,6 +43,10 @@ function statusError(err: unknown): unknown {
 export const openrouter: RouteFactory = (ctx) => {
   const info = catalogModel("openrouter", ctx.vendor, ctx.model);
   const resizable = (info?.allowedDims.length ?? 0) !== 1;
+  const pinned = ctx.provider ?? openrouterProvider(ctx.vendor, ctx.model);
+  if (pinned === undefined) {
+    throw new GroveIndexError("invalid_input", `give provider for ${ctx.vendor}/${ctx.model}`);
+  }
   const client = (async () => {
     const sdk = await loadPeer<typeof import("@openrouter/sdk")>("@openrouter/sdk");
     // Explicit empty globals and a silent logger keep OPENROUTER_* variables out of the request and the log.
@@ -70,7 +75,7 @@ export const openrouter: RouteFactory = (ctx) => {
             encodingFormat: "float",
             ...(resizable ? { dimensions: ctx.dimension } : {}),
             provider: {
-              only: [ctx.provider ?? info?.provider ?? ctx.vendor],
+              only: [pinned],
               allowFallbacks: false,
               ...(ctx.zdr ? { zdr: true } : {}),
               ...(ctx.dataCollection === "deny" ? { dataCollection: "deny" as const } : {}),

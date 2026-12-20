@@ -212,3 +212,34 @@ export const CATALOG: readonly CatalogModel[] = [
 export function catalogModel(route: RouteName, vendor: string, model: string) {
   return CATALOG.find((c) => c.route === route && c.vendor === vendor && c.model === model);
 }
+
+/**
+ * The provider slug that serves each OpenRouter embedding model outside the catalog, from
+ * `GET https://openrouter.ai/api/v1/models/{id}/endpoints` (docs/openrouter.md): the slug matching
+ * the model's namespace, else the first listed. A model's namespace is often not its provider's slug.
+ */
+const OPENROUTER_PROVIDERS: Record<string, string> = {
+  "google/gemini-embedding-2-preview": "google-ai-studio",
+  "mistralai/codestral-embed-2505": "mistral",
+  "mongodb/voyage-4-large": "voyageai",
+  "mongodb/voyage-4-lite": "voyageai",
+  "mongodb/voyage-code-4": "voyageai",
+  "nvidia/nemotron-3.5-embed-1b": "deepinfra",
+  "nvidia/nemotron-3.5-embed-1b:free": "nvidia",
+  "nvidia/nemotron-3.5-embed-8b:free": "nvidia",
+  "openai/text-embedding-ada-002": "openai",
+  "perplexity/pplx-embed-v1-0.6b": "perplexity",
+  "perplexity/pplx-embed-v1-4b": "perplexity",
+  "perplexity/pplx-embed-v2-context-0.6b": "perplexity",
+  "perplexity/pplx-embed-v2-context-9b": "perplexity",
+  "qwen/qwen3-embedding-4b": "deepinfra",
+  "qwen/qwen3-embedding-8b": "deepinfra",
+};
+
+/** The OpenRouter provider slug listed for a model, catalogued or not; undefined for a model OpenRouter's list did not have. */
+export function openrouterProvider(vendor: string, model: string): string | undefined {
+  return (
+    catalogModel("openrouter", vendor, model)?.provider ??
+    OPENROUTER_PROVIDERS[`${vendor}/${model}`]
+  );
+}

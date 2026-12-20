@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { openrouterProvider } from "../src/hosted/catalog.ts";
 import { type HostedOptions, type HostedUsage, hostedEmbedder } from "../src/hosted/embedder.ts";
 
 const SENTINEL = "sentinel-default-key-999";
@@ -188,6 +189,7 @@ describe("hosted embedders through the OpenRouter route", () => {
       model: "omni-embed",
       dimension: 4,
       inputs: ["text", "audio", "video"],
+      provider: "acme",
     });
     assert.equal(e.embedImages, undefined);
     await e.embedAudio?.([wav]);
@@ -203,6 +205,100 @@ describe("hosted embedders through the OpenRouter route", () => {
       e.usage.map((u) => u.input),
       ["audio", "video"],
     );
+  });
+
+  it("derives each media format from the shared signature readers and refuses unknown bytes", async () => {
+    const rec = replay((s) => {
+      const n = (s.body.input as unknown[]).length;
+      return new Response(
+        JSON.stringify({
+          object: "list",
+          model: "google/gemini-embedding-2",
+          data: Array.from({ length: n }, (_, i) => ({
+            object: "embedding",
+            index: i,
+            embedding: [1, 0, 0],
+          })),
+          usage: { prompt_tokens: n, total_tokens: n },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    });
+    const e = make(rec.fn, {
+      vendor: "google",
+      model: "gemini-embedding-2",
+      dimension: 768,
+      inputs: ["text", "audio", "video"],
+    });
+    const bytes = (...xs: (string | number)[]) =>
+      Uint8Array.from(
+        xs.flatMap((x) => (typeof x === "string" ? [...x].map((c) => c.charCodeAt(0)) : [x])),
+      );
+    const aac = bytes(0xff, 0xf1, 0x50, 0x80);
+    const mov = bytes(0, 0, 0, 20, "ftypqt  ");
+    await e.embedAudio?.([aac]).catch(() => {});
+    await e.embedVideo?.([mov]).catch(() => {});
+    const fmt = (i: number, key: string) =>
+      ((rec.seen[i] as Seen).body.input as { content: Record<string, { format: string }>[] }[])[0]
+        ?.content[0]?.[key]?.format;
+    assert.equal(fmt(0, "input_audio"), "aac");
+    assert.equal(fmt(1, "input_video"), "mov");
+    for (const call of [
+      () => e.embedAudio?.([bytes("junk")]),
+      () => e.embedVideo?.([bytes("junkjunkjunk")]),
+    ]) {
+      await assert.rejects(Promise.resolve().then(call), (err: unknown) => {
+        assert.equal((err as { code: string }).code, "unsupported_media");
+        return true;
+      });
+    }
+    assert.equal(rec.seen.length, 2);
+  });
+
+  it("pins the listed provider for a model outside the catalog and needs provider for an unlisted one", async () => {
+    const rec = fromFixture(fixture("text-batch"));
+    for (const [vendor, model, slug] of [
+      ["mongodb", "voyage-4-large", "voyageai"],
+      ["mistralai", "codestral-embed-2505", "mistral"],
+      ["qwen", "qwen3-embedding-8b", "deepinfra"],
+      ["google", "gemini-embedding-2-preview", "google-ai-studio"],
+    ] as const) {
+      await make(rec.fn, { vendor, model, dimension: 512 }).embedTexts(["alpha", "beta", "gamma"]);
+      assert.deepEqual((rec.seen.at(-1) as Seen).body.provider, {
+        only: [slug],
+        allow_fallbacks: false,
+      });
+    }
+    assert.throws(
+      () => make(rec.fn, { vendor: "acme", model: "unlisted-embed", dimension: 4 }),
+      (e: unknown) => (e as { code: string }).code === "invalid_input",
+    );
+    assert.equal(rec.seen.length, 4);
+  });
+
+  it("lists in docs/openrouter.md the provider the route pins for every model", () => {
+    const doc = readFileSync(new URL("../docs/openrouter.md", import.meta.url), "utf8");
+    const rows = doc.split("\n").filter((l) => l.startsWith("| `"));
+    assert.ok(rows.length > 40);
+    for (const row of rows) {
+      const cells = row.split("|").map((c) => c.trim().replaceAll("`", ""));
+      const id = cells[1] as string;
+      const slash = id.indexOf("/");
+      assert.equal(openrouterProvider(id.slice(0, slash), id.slice(slash + 1)), cells[4], id);
+    }
+  });
+
+  it("lets an error onUsage throws reach the caller as thrown", async () => {
+    const rec = fromFixture(fixture("text-batch"));
+    const boom = new Error("ledger full");
+    const e = make(rec.fn, {
+      onUsage: () => {
+        throw boom;
+      },
+    });
+    await assert.rejects(e.embedTexts(["alpha", "beta", "gamma"]), (err: unknown) => err === boom);
+    assert.equal(e.usage.length, 1);
+    assert.equal(rec.seen.length, 1);
   });
 
   it("pins the catalog's provider and sends no dimensions for a fixed-size model", async () => {
