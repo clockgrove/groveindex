@@ -12,7 +12,8 @@ export type GroveIndexErrorCode =
   | "embedder_changed"
   | "source_unclean"
   | "unauthorized"
-  | "remote_failed";
+  | "remote_failed"
+  | "unsupported_media";
 
 export class GroveIndexError extends Error {
   readonly code: GroveIndexErrorCode;

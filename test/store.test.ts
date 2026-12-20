@@ -169,7 +169,9 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
       const { store, close } = await open();
       try {
         await store.upsert(await rowsFor());
-        await store.putSources([{ tree: "t", path: "p", version: "1:2", sha256: "s", meta: "m" }]);
+        await store.putSources([
+          { tree: "t", path: "p", origin: "source", version: "1:2", sha256: "s", meta: "m" },
+        ]);
         await store.recordBuiltFrom("t", { head: "h", at: "now" });
         await store.recordEmbedders([{ id: "e", revision: "1", dimension: 3 }]);
         await store.cacheVectors("e@1", [
