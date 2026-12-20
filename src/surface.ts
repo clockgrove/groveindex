@@ -43,6 +43,8 @@ export interface SurfaceOptions {
   models?: string;
   /** A named local embedder, or a ready one such as a hosted embedder. */
   embedder?: "siglip2" | "scripted" | Embedder;
+  /** Further hosted spaces, after the audio ones. */
+  spaces?: Embedder[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
 }
@@ -141,16 +143,19 @@ export async function openSurfaceIndex(
   const embedder = await loadEmbedder(o);
   const audio =
     o.embedder === "scripted" ? {} : await installedAudioModels(o.models ?? defaultModelsDir());
+  const spaces = [
+    ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
+    ...(o.spaces ?? []),
+  ];
+  const { spaces: _audioSpaces, ...audioRest } = audio;
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),
     collection,
     embedder,
-    ...(o.embedder === "scripted" && {
-      spaces: [new ScriptedAudioEmbedder()],
-      transcriber: new ScriptedTranscriber(),
-    }),
-    ...audio,
+    ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
+    ...audioRest,
+    ...(spaces.length > 0 && { spaces }),
     fields: FOLDER_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
