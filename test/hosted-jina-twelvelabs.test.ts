@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import { jinaRoute } from "../src/hosted/routes/jina.ts";
@@ -133,8 +133,21 @@ describe("twelvelabs route", () => {
     globalThis.fetch = rec.fetchFn;
     return rec.seen;
   };
+  // The SDK reads process.env, not the env option: its default variables hold a sentinel here.
+  const SDK_VARS = ["TWELVE_LABS_API_KEY", "TWELVELABS_API_KEY", "TWELVELABS_BASE_URL"];
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const v of SDK_VARS) {
+      saved[v] = process.env[v];
+      process.env[v] = SENTINEL;
+    }
+  });
   afterEach(() => {
     globalThis.fetch = original;
+    for (const v of SDK_VARS) {
+      if (saved[v] === undefined) delete process.env[v];
+      else process.env[v] = saved[v];
+    }
   });
   const bodyOf = (s: Seen) => JSON.parse(s.body as string);
   const shapes = (s: Seen) => {

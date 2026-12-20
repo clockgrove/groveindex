@@ -282,6 +282,7 @@ export class LocalIndex implements Index {
             const view: LoadedView = { view: v.view, sha256: v.sha256 };
             if (v.kind !== undefined) view.kind = v.kind;
             if (v.anchor !== undefined) view.anchor = v.anchor;
+            if (v.pixels !== undefined) view.pixels = v.pixels;
             if (kind === "text") view.text = v.text ?? "";
             else {
               const bytes =
@@ -536,22 +537,26 @@ export class LocalIndex implements Index {
       fields: this.o.fields,
       tree: this.collection,
       ...(req.rebuild !== undefined && { rebuild: req.rebuild }),
+      measure: (e) => {
+        if (!hostedOf(e)) return undefined;
+        const count = (e as { countTokens?: (text: string) => number }).countTokens;
+        return count ? { tokens: count } : {};
+      },
     });
-    const spaces: PendingResult["spaces"] = work.spaces.map((w) => {
+    const spaces: PendingResult["spaces"] = work.spaces.map(({ measured, ...w }) => {
       const e = this.spaces.find((x) => x.id === w.space);
       const hosted = e && hostedOf(e);
       if (!hosted) return w;
+      // Each measure is absent when uncounted (no tokenizer, an unreadable image header, media
+      // without a time anchor), and priceOf then reports "unknown", never an estimate.
       const units: Units = {
         texts: w.texts,
         images: w.images,
-        audioSeconds: 0,
-        videoSeconds: 0,
+        audio: w.audio,
+        video: w.video,
+        ...measured,
       };
-      // Seconds are not counted here, so counted audio or video can have no honest price.
-      const price: Price =
-        w.audio > 0 || w.video > 0
-          ? "unknown"
-          : priceOf(units, pricesFor(hosted.route, hosted.vendor, hosted.model));
+      const price = priceOf(units, pricesFor(hosted.route, hosted.vendor, hosted.model));
       return { ...w, units, price };
     });
     const price: Price = spaces.some((s) => s.price === "unknown")

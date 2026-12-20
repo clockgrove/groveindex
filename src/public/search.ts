@@ -30,6 +30,8 @@ export interface PublicQuery {
   licences?: PublicLicence[];
   /** Validate and report what would be requested, without any request or embedding. */
   dryRun?: boolean;
+  /** With a paid (hosted) embedder: send the words, every thumbnail and the example image to it. Without it such an embedder is refused before any request. */
+  embedQuery?: boolean;
 }
 
 export interface PublicResult {
@@ -136,6 +138,13 @@ export async function searchPublic(
       "the embedder takes no images",
       "Public search ranks thumbnails: pass an embedder of the image-text space.",
       { space: embedder?.id ?? null },
+    );
+  }
+  if (embedder.paid === true && query.embedQuery !== true) {
+    invalid(
+      `${embedder.id} is a hosted embedder: public search would send it the words, every thumbnail and the example image`,
+      "Pass embedQuery: true (--embed-query, the find_public flag embedQuery) to send them, or use a local embedder.",
+      { space: embedder.id },
     );
   }
   const embedImages = (images: Uint8Array[]) => embedImagesOf.call(embedder, images);

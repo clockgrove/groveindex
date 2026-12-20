@@ -1,6 +1,6 @@
 import { type Embedder, type EmbedderInput, normalize } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
-import { catalogModel, maxInputsFor, ROUTES } from "./catalog.ts";
+import { catalogModel, defaultBaseURL, maxInputsFor } from "./catalog.ts";
 import {
   loadRoute,
   type RouteClient,
@@ -21,6 +21,11 @@ export interface HostedOptions {
   fetch?: typeof fetch;
   baseURL?: string;
   region?: string;
+  /**
+   * The model's own tokenizer, when the caller has one: tokens of one text. With it `pending()`
+   * counts tokens and prices text from the table; without it text has no price (`"unknown"`).
+   */
+  countTokens?: (text: string) => number;
 }
 
 /** What a hosted embedder says about itself; holds the variable's name, never the key. */
@@ -34,6 +39,8 @@ export interface HostedDescriptor {
 
 export interface HostedEmbedder extends Embedder {
   readonly hosted: HostedDescriptor;
+  /** The caller's token counter (`HostedOptions.countTokens`), if given. */
+  readonly countTokens?: (text: string) => number;
 }
 
 /** Test seam: replaces the route registry. */
@@ -50,6 +57,7 @@ class Hosted implements HostedEmbedder {
   readonly paid = true;
   readonly inputs: EmbedderInput[];
   readonly hosted: HostedDescriptor;
+  readonly countTokens?: (text: string) => number;
   embedImages?: (images: Uint8Array[]) => Promise<Float32Array[]>;
   embedAudio?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
   embedVideo?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
@@ -109,6 +117,7 @@ class Hosted implements HostedEmbedder {
     this.dimension = dimension;
     this.inputs = [...inputs];
     this.hosted = { route, vendor, model, keyEnv, inputs: [...inputs] };
+    if (options.countTokens !== undefined) this.countTokens = options.countTokens;
     const kinds = {
       embedImages: "image",
       embedAudio: "audio",
@@ -189,7 +198,7 @@ class Hosted implements HostedEmbedder {
       vendor: o.vendor,
       model: o.model,
       dimension: this.dimension,
-      baseURL: o.baseURL ?? ROUTES[o.route].baseURL,
+      baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
       fetch: o.fetch ?? globalThis.fetch,
       ...(o.region === undefined ? {} : { region: o.region }),
     });

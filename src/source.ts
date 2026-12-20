@@ -48,6 +48,8 @@ export interface LoadedView {
   audio?: Uint8Array;
   video?: Uint8Array;
   text?: string;
+  /** An image's width times height when the caller already read it; otherwise read from `image`'s header. */
+  pixels?: number;
   /** The hash of the view's image, audio or text when the caller already took it; otherwise taken of that. */
   sha256?: string;
 }

@@ -76,6 +76,7 @@ const syncDocument = z.object({
           anchor: anchor.optional(),
           sha256: z.string(),
           mediaType: z.string().optional(),
+          pixels: z.number().int().nonnegative().optional(),
           image: z.string().optional(),
           audio: z.string().optional(),
           video: z.string().optional(),

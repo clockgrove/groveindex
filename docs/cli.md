@@ -206,6 +206,7 @@ Keys come only from the environment. A named provider whose key is not set fails
 | `--licence <code>` | Keep only this licence: `cc0`, `pdm`, `by`, `by-sa`, `by-nc`, `by-nd`, `by-nc-sa`, `by-nc-nd`, the site licences `unsplash`, `pexels` and `pixabay`, or `unknown`. Repeatable. |
 | `--limit <n>`      | The most hits. Default 10.                                                                                                                                                     |
 | `--dry-run`        | Check the query and report the calls it would make, without any request or embedding. Needs no model.                                                                          |
+| `--embed-query`    | With a hosted `--embedder`, send it the words, the thumbnails and the `--like` image to rank them. Without it a hosted embedder is refused before any request.                 |
 
 Each hit prints its provider, title, licence and version, landing page, and attribution line:
 

@@ -7,7 +7,7 @@ import type { Example, FindQuery, Index } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
-import type { RouteName } from "./hosted/route.ts";
+import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
@@ -212,10 +212,13 @@ function build(io: Io): Command {
           "Use siglip2, scripted, or <route>/<vendor>/<model>.",
         );
       }
+      const [route, vendor, model] = parts as [string, string, string];
+      if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
+        throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
+      }
       if (g.embedderKeyEnv === undefined) {
         throw invalid(`The hosted embedder ${name} needs --embedder-key-env.`);
       }
-      const [route, vendor, model] = parts as [string, string, string];
       g.embedder = hostedEmbedder({
         route: route as RouteName,
         vendor,
@@ -373,6 +376,10 @@ function build(io: Io): Command {
     .option("--licence <code>", "a licence to keep (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
     .option("--dry-run", "report the requests that would be made, and make none")
+    .option(
+      "--embed-query",
+      "with a hosted embedder, send it the words, thumbnails and example image to rank them",
+    )
     .action(
       async (
         words: string[],
@@ -382,6 +389,7 @@ function build(io: Io): Command {
           licence?: string[];
           limit?: string;
           dryRun?: boolean;
+          embedQuery?: boolean;
         },
         cmd: Command,
       ) => {
@@ -397,6 +405,7 @@ function build(io: Io): Command {
           ...(o.licence !== undefined && { licences: o.licence as PublicLicence[] }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
           ...(o.dryRun && { dryRun: true }),
+          ...(o.embedQuery && { embedQuery: true }),
         };
         const r = await publicSurface(g).search(query);
         const lines: string[] = [];

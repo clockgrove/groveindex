@@ -16,7 +16,7 @@ const HOSTS: Record<RouteName, string[]> = {
   gateway: ["vercel.com"],
   openrouter: ["openrouter.ai"],
 };
-const none = { texts: 0, images: 0, audioSeconds: 0, videoSeconds: 0 };
+const none = { texts: 0, images: 0, audio: 0, video: 0 };
 
 describe("the price table", () => {
   it("has a row for every catalog model and every input it takes", () => {
@@ -79,5 +79,13 @@ describe("the price table", () => {
     assert.equal(priceOf({ ...none, audioSeconds: 1 }, rows), "unknown");
     const cohere = pricesFor("cohere", "cohere", "embed-v4.0");
     assert.equal(priceOf({ ...none, images: 1 }, cohere), "unknown");
+    const perMinute = [
+      {
+        ...pricesFor("twelvelabs", "twelvelabs", "marengo3.0").find((r) => r.input === "video")!,
+        usd: 0.05,
+      },
+    ];
+    assert.equal(priceOf({ ...none, video: 1 }, perMinute), "unknown");
+    assert.deepEqual(priceOf({ ...none, video: 1, videoSeconds: 120 }, perMinute), { usd: 0.1 });
   });
 });

@@ -5,6 +5,7 @@
  */
 import { GroveIndexError } from "./errors.ts";
 import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
+import { imagePixels } from "./hosted/media.ts";
 import {
   type Anchor,
   checkDocument,
@@ -145,6 +146,8 @@ interface Piece {
   content?: Uint8Array | string;
   /** The row's full-text column. */
   text: string;
+  /** An image's width times height, as the view says. */
+  pixels?: number;
 }
 
 /** With `counting`, a media view without bytes still counts as content to embed. */
@@ -165,6 +168,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
           : ((modality === "image" ? v.image : modality === "audio" ? v.audio : v.video) ??
             (counting ? new Uint8Array() : undefined)),
       text: modality === "text" ? (v.text ?? "") : text,
+      ...(v.pixels !== undefined && { pixels: v.pixels }),
     };
   });
   pieces.push({
@@ -189,6 +193,9 @@ interface Wanted {
   view: string;
   modality: EmbedderInput;
   content: Uint8Array | string;
+  /** The view's length in seconds, for audio or video with a time anchor. */
+  seconds?: number;
+  pixels?: number;
 }
 
 /** The distinct content one space embeds from these pieces, by cache key. */
@@ -198,11 +205,14 @@ function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
   for (const p of pieces) {
     if (!takes.includes(p.modality) || p.content === undefined) continue;
     const view = VECTOR_TAG[p.modality];
+    const seconds = secondsOf(p.anchor);
     out.set(vecKey(p.sha256, view), {
       sha256: p.sha256,
       view,
       modality: p.modality,
       content: p.content,
+      ...(seconds !== undefined && { seconds }),
+      ...(p.pixels !== undefined && { pixels: p.pixels }),
     });
   }
   return out;
@@ -302,6 +312,42 @@ export interface SpaceWork {
   texts: number;
   audio: number;
   video: number;
+  /** With `measure`: what the work measures, each total absent when any of its items cannot be measured. */
+  measured?: Measured;
+}
+
+export interface Measured {
+  tokens?: number;
+  pixels?: number;
+  audioSeconds?: number;
+  videoSeconds?: number;
+}
+
+/** How to measure one space's work: its token counter, when it has one. */
+export interface Measure {
+  tokens?: (text: string) => number;
+}
+
+function measureOf(wanted: Wanted[], m: Measure): Measured {
+  let tokens: number | undefined = 0;
+  let pixels: number | undefined = 0;
+  let audioSeconds: number | undefined = 0;
+  let videoSeconds: number | undefined = 0;
+  const plus = (sum: number | undefined, n: number | undefined) =>
+    sum === undefined || n === undefined ? undefined : sum + n;
+  for (const w of wanted) {
+    if (w.modality === "text") tokens = plus(tokens, m.tokens?.(w.content as string));
+    else if (w.modality === "image")
+      pixels = plus(pixels, w.pixels ?? imagePixels(w.content as Uint8Array));
+    else if (w.modality === "audio") audioSeconds = plus(audioSeconds, w.seconds);
+    else videoSeconds = plus(videoSeconds, w.seconds);
+  }
+  return {
+    ...(tokens !== undefined && { tokens }),
+    ...(pixels !== undefined && { pixels }),
+    ...(audioSeconds !== undefined && { audioSeconds }),
+    ...(videoSeconds !== undefined && { videoSeconds }),
+  };
 }
 
 export interface PendingWork {
@@ -334,6 +380,8 @@ export async function pendingWork(o: {
   fields: Fields;
   tree: string;
   rebuild?: boolean;
+  /** Which spaces to measure (tokens, pixels, seconds), and how; a space it returns nothing for is only counted. */
+  measure?: (space: Embedder) => Measure | undefined;
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
@@ -370,8 +418,10 @@ export async function pendingWork(o: {
   const windows = new Set<string>();
   for (const { space, wanted, cached } of await missingBy(store, o.embedders, pieces)) {
     const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0, video: 0 };
+    const todo: Wanted[] = [];
     for (const [k, w] of wanted) {
       if (cached.has(k)) continue;
+      todo.push(w);
       if (w.modality === "image") work.images++;
       else if (w.modality === "video") work.video++;
       else if (w.modality === "audio") {
@@ -379,6 +429,8 @@ export async function pendingWork(o: {
         windows.add(w.sha256);
       } else work.texts++;
     }
+    const m = o.measure?.(space);
+    if (m) work.measured = measureOf(todo, m);
     spaces.push(work);
   }
   const fingerprint = sha256Hex(

@@ -35,10 +35,16 @@ export interface Units {
   /** Tokens of all the texts; absent when not counted. */
   tokens?: number;
   images: number;
-  /** Pixels of all the images; absent when not counted. */
+  /** Pixels of all the images; absent when not measured. */
   pixels?: number;
-  audioSeconds: number;
-  videoSeconds: number;
+  /** Audio clips. */
+  audio: number;
+  /** Seconds of all the audio clips; absent when not measured. */
+  audioSeconds?: number;
+  /** Video clips. */
+  video: number;
+  /** Seconds of all the video clips; absent when not measured. */
+  videoSeconds?: number;
 }
 
 /** The price of the work, or `"unknown"` when any counted work has no stated price or cannot be measured. Never an estimate. */
@@ -70,12 +76,14 @@ export function priceOf(units: Units, rows: readonly PriceRow[]): { usd: number 
           : undefined;
     if (!add("image", measure)) return "unknown";
   }
-  if (units.audioSeconds > 0) {
+  if (units.audio > 0 || (units.audioSeconds ?? 0) > 0) {
     const s = units.audioSeconds;
+    if (s === undefined) return "unknown";
     if (!add("audio", (u) => per(s, u, "audio second", "audio minute", 60))) return "unknown";
   }
-  if (units.videoSeconds > 0) {
+  if (units.video > 0 || (units.videoSeconds ?? 0) > 0) {
     const s = units.videoSeconds;
+    if (s === undefined) return "unknown";
     if (!add("video", (u) => per(s, u, "video second", "video minute", 60))) return "unknown";
   }
   return { usd };

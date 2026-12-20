@@ -290,6 +290,23 @@ describe("hosted embedders through the AI SDK routes", () => {
     );
   });
 
+  it("bedrock sends to the caller's baseURL over the region's host", async () => {
+    const c = CASES.find((x) => x.route === "bedrock")!;
+    const rec = recorder((s) => json(c.respond(c.count(s.body), c.dim)));
+    await hostedEmbedder({
+      route: "bedrock",
+      vendor: c.vendor,
+      model: c.model,
+      dimension: c.dim,
+      region: "eu-west-1",
+      baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
+      key: { keyEnv: "TEST_KEY" },
+      env: { TEST_KEY: KEY },
+      fetch: rec.fn,
+    }).embedTexts(["a"]);
+    assert.equal(rec.seen[0]?.url.host, "bedrock-runtime.us-east-1.amazonaws.com");
+  });
+
   it("bedrock without a region is invalid_input", async () => {
     const rec = recorder(() => json({}));
     await assert.rejects(

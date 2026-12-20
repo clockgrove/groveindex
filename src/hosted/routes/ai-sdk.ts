@@ -1,7 +1,6 @@
 import { embedMany } from "ai";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
-import { ROUTES } from "../catalog.ts";
 import {
   HttpStatusError,
   type RouteClient,
@@ -115,12 +114,14 @@ export const bedrock = (ctx: RouteContext): RouteClient => {
   const region = ctx.region;
   return sdkRoute(async (c) => {
     const { createAmazonBedrock } = await import("@ai-sdk/amazon-bedrock");
-    // An explicit baseURL, region and apiKey keep the SDK from reading AWS_* variables or signing with SigV4.
-    const baseURL =
-      c.baseURL === ROUTES.bedrock.baseURL
-        ? `https://bedrock-runtime.${region}.amazonaws.com`
-        : c.baseURL;
-    const provider = createAmazonBedrock({ apiKey: c.key, region, baseURL, fetch: c.fetch });
+    // An explicit baseURL (the caller's, else the region's host), region and apiKey keep the SDK
+    // from reading AWS_* variables or signing with SigV4.
+    const provider = createAmazonBedrock({
+      apiKey: c.key,
+      region,
+      baseURL: c.baseURL,
+      fetch: c.fetch,
+    });
     return {
       model: textModel(provider, c.model),
       providerOptions: { bedrock: { dimensions: c.dimension } },

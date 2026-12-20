@@ -379,10 +379,12 @@ describe("gidx hosted embedder credentials", () => {
   });
 
   const find = (args: string[], extraEnv: Record<string, string> = {}): Promise<Run> =>
+    gidx(["find", "red", ...args], extraEnv);
+  const gidx = (args: string[], extraEnv: Record<string, string> = {}): Promise<Run> =>
     new Promise((resolve) => {
       execFile(
         process.execPath,
-        ["--import", preload, "src/cli.ts", "find", "red", ...args, "--folder", folder, "--json"],
+        ["--import", preload, "src/cli.ts", ...args, "--folder", folder, "--json"],
         { cwd: ROOT, env: { ...process.env, ...extraEnv } },
         (error, stdout, stderr) => {
           const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
@@ -410,5 +412,30 @@ describe("gidx hosted embedder credentials", () => {
     const r = await find(["--embedder", EMBEDDER]);
     assert.notEqual(r.code, 0);
     assert.match(r.stdout + r.stderr, /invalid_input/);
+  });
+
+  test("a route outside the hosted routes is invalid_input", async () => {
+    const r = await find(["--embedder", "nowhere/openai/text-embedding-3-small"]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /invalid_input/);
+    assert.match(r.stdout + r.stderr, /Unknown route/);
+  });
+
+  test("public search refuses a hosted embedder without --embed-query, before any request", async () => {
+    const r = await gidx(
+      [
+        "public",
+        "red",
+        "--embedder",
+        "cohere/cohere/embed-v4.0",
+        "--embedder-key-env",
+        "GIDX_TEST_SET_KEY",
+      ],
+      { GIDX_TEST_SET_KEY: SECRET },
+    );
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /invalid_input/);
+    assert.match(r.stdout + r.stderr, /--embed-query/);
+    assert.doesNotMatch(r.stdout + r.stderr, /network request attempted/);
   });
 });

@@ -64,6 +64,14 @@ export const ROUTES: Record<RouteName, RouteInfo> = {
   },
 };
 
+/** The route's own host when the caller names none; Bedrock's is the region's runtime host. */
+export function defaultBaseURL(route: RouteName, region?: string): string {
+  if (route === "bedrock" && region !== undefined && region !== "") {
+    return `https://bedrock-runtime.${region}.amazonaws.com`;
+  }
+  return ROUTES[route].baseURL;
+}
+
 /** A gateway or OpenRouter request goes to one upstream vendor, whose limit applies. */
 export const GATEWAY_LIMITS: Record<string, number> = {
   openai: 2048,

@@ -219,10 +219,16 @@ export function createMcpServer(ctx: McpContext): McpServer {
           licences: z.array(z.string()).optional(),
           limit: z.number().int().min(0).optional(),
           dryRun: z.boolean().optional(),
+          embedQuery: z
+            .boolean()
+            .optional()
+            .describe(
+              "with a hosted embedder, send it the words, thumbnails and example to rank them",
+            ),
         },
         outputSchema: loose,
       },
-      ({ words, example, providers, licences, limit, dryRun }) =>
+      ({ words, example, providers, licences, limit, dryRun, embedQuery }) =>
         run(async () => {
           const query: PublicQuery = {
             words,
@@ -233,6 +239,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
             ...(limit !== undefined && { limit }),
             ...(dryRun !== undefined && { dryRun }),
+            ...(embedQuery === true && { embedQuery }),
           };
           const r = await searchPublic(query);
           const savable = new Set(r.providers.filter((p) => p.rules.save).map((p) => p.id));

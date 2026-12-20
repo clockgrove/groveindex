@@ -5,6 +5,7 @@
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
+import { imagePixels } from "./hosted/media.ts";
 import type { PriceRow, Units } from "./hosted/prices.ts";
 import { poolFor, RRF_K, type SignalName } from "./find.ts";
 import {
@@ -74,6 +75,8 @@ export interface SyncView {
   anchor?: Anchor;
   sha256: string;
   mediaType?: string;
+  /** An image's width times height, read from its header, so pending work can be priced without the bytes. */
+  pixels?: number;
   image?: string;
   audio?: string;
   video?: string;
@@ -488,6 +491,8 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
 function syncView(v: LoadedView, withMedia: boolean): SyncView {
   const out: SyncView = { view: v.view, kind: viewKind(v), sha256: viewSha256(v) };
   if (v.anchor !== undefined) out.anchor = v.anchor;
+  const pixels = v.pixels ?? (v.image === undefined ? undefined : imagePixels(v.image));
+  if (pixels !== undefined) out.pixels = pixels;
   if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);

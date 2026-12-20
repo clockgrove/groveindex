@@ -88,7 +88,8 @@ describe("a hosted space embeds a query only when asked", () => {
     vendor: string,
     model: string,
     rec: ReturnType<typeof recording>,
-    inputs?: ("text" | "image")[],
+    inputs?: ("text" | "image" | "audio" | "video")[],
+    countTokens?: (text: string) => number,
   ) {
     const dir = await tempDir("embed-query");
     dirs.push(dir);
@@ -100,6 +101,7 @@ describe("a hosted space embeds a query only when asked", () => {
         key: { keyEnv: "K" },
         env: { K: KEY },
         ...(inputs && { inputs }),
+        ...(countTokens && { countTokens }),
       },
       { factory: rec.factory },
     );
@@ -193,17 +195,19 @@ describe("a hosted space embeds a query only when asked", () => {
     assert.deepEqual(space?.units, {
       texts: 3,
       images: 0,
+      audio: 0,
+      video: 0,
+      pixels: 0,
       audioSeconds: 0,
       videoSeconds: 0,
     });
-    assert.equal(space?.units?.tokens, undefined);
     assert.equal(space?.price, "unknown");
     assert.equal(text.price, "unknown");
 
     const multi = await open("cohere", "cohere", "embed-v4.0", recording());
     const images = await pendingSource(multi, imageSource(["a", "b"]));
     assert.equal(images.spaces[0]?.units?.images, 2);
-    // Every document also has a text row, and text is priced per token, which pending never counts.
+    // Every document also has a text row, priced per token, and no token counter was given.
     assert.equal(images.spaces[0]?.units?.texts, 1);
     assert.equal(images.price, "unknown");
 
@@ -220,5 +224,140 @@ describe("a hosted space embeds a query only when asked", () => {
 
     const d = await clip.describe();
     assert.equal(d.spaces[0]?.hosted?.prices[0]?.usd, "unknown");
+  });
+});
+
+/** A PNG header that says `w` by `h`. */
+function png(w: number, h: number, tag: number): Uint8Array {
+  const b = new Uint8Array(33);
+  b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const v = new DataView(b.buffer);
+  v.setUint32(16, w);
+  v.setUint32(20, h);
+  b[32] = tag;
+  return b;
+}
+
+function mediaSource(views: { id: string; view: LoadedViewLike }[]): Source {
+  return {
+    async list() {
+      return views.map(({ id }) => ({
+        id,
+        uri: `doc://${id}`,
+        path: `${id}.bin`,
+        version: "1",
+        fields: {},
+      }));
+    },
+    async load(doc) {
+      const v = views.find((x) => x.id === doc.id)?.view as LoadedViewLike;
+      return { bytes: new TextEncoder().encode(doc.id), views: [v] };
+    },
+  };
+}
+type LoadedViewLike = Awaited<ReturnType<Source["load"]>>["views"][number];
+
+describe("pending() prices hosted work from the price table", () => {
+  const dirs: string[] = [];
+  const locals: LocalIndex[] = [];
+  after(async () => {
+    for (const l of locals) await l.close();
+    for (const d of dirs) await cleanup(d);
+  });
+  async function open(o: {
+    route: RouteName;
+    vendor: string;
+    model: string;
+    countTokens?: (text: string) => number;
+  }) {
+    const dir = await tempDir("pending-price");
+    dirs.push(dir);
+    const embedder = hostedEmbedder(
+      { ...o, key: { keyEnv: "K" }, env: { K: KEY } },
+      { factory: recording().factory },
+    );
+    const index = await LocalIndex.open({ dir, collection: "c", embedder, fields: {} });
+    locals.push(index);
+    return index;
+  }
+  const words = (t: string) => t.split(" ").length;
+
+  it("prices texts per token with the model's token counter", async () => {
+    const index = await open({
+      route: "openai",
+      vendor: "openai",
+      model: "text-embedding-3-small",
+      countTokens: words,
+    });
+    const r = await pendingSource(index, textSource(TEXTS));
+    const tokens = Object.values(TEXTS).reduce((n, t) => n + words(t), 0);
+    assert.equal(r.spaces[0]?.units?.tokens, tokens);
+    // text-embedding-3-small: $0.02 per 1M tokens in src/hosted/prices.json.
+    assert.deepEqual(r.spaces[0]?.price, { usd: (tokens / 1e6) * 0.02 });
+    assert.deepEqual(r.price, { usd: (tokens / 1e6) * 0.02 });
+  });
+
+  it("prices images per pixel from their headers", async () => {
+    const index = await open({
+      route: "voyage",
+      vendor: "voyage",
+      model: "voyage-multimodal-3",
+      countTokens: words,
+    });
+    const r = await pendingSource(
+      index,
+      mediaSource([
+        { id: "a", view: { view: "", image: png(1000, 500, 1) } },
+        { id: "b", view: { view: "", image: png(1000, 1500, 2) } },
+      ]),
+    );
+    const units = r.spaces[0]?.units;
+    assert.equal(units?.images, 2);
+    assert.equal(units?.pixels, 2_000_000);
+    const price = r.spaces[0]?.price as { usd: number };
+    // voyage-multimodal-3: $0.0006 per 1M pixels and $0.12 per 1M tokens (the text rows).
+    const text = ((units?.tokens ?? 0) / 1e6) * 0.12;
+    assert.ok(Math.abs(price.usd - (2 * 0.0006 + text)) < 1e-12);
+  });
+
+  it("reports audio and video seconds, and unknown where they are unpriced or unmeasured", async () => {
+    const index = await open({ route: "twelvelabs", vendor: "twelvelabs", model: "marengo3.0" });
+    const anchored = await pendingSource(
+      index,
+      mediaSource([
+        {
+          id: "v",
+          view: {
+            view: "v",
+            kind: "video",
+            video: new Uint8Array([1]),
+            anchor: { startS: 0, endS: 30 },
+          },
+        },
+        {
+          id: "a",
+          view: {
+            view: "a",
+            kind: "audio",
+            audio: new Uint8Array([2]),
+            anchor: { startS: 5, endS: 15 },
+          },
+        },
+      ]),
+    );
+    const units = anchored.spaces[0]?.units;
+    assert.equal(units?.video, 1);
+    assert.equal(units?.videoSeconds, 30);
+    assert.equal(units?.audio, 1);
+    assert.equal(units?.audioSeconds, 10);
+    assert.equal(anchored.spaces[0]?.price, "unknown");
+
+    const bare = await pendingSource(
+      index,
+      mediaSource([{ id: "w", view: { view: "w", kind: "video", video: new Uint8Array([3]) } }]),
+    );
+    assert.equal(bare.spaces[0]?.units?.video, 1);
+    assert.equal(bare.spaces[0]?.units?.videoSeconds, undefined);
+    assert.equal(bare.price, "unknown");
   });
 });
