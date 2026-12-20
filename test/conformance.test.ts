@@ -22,6 +22,8 @@ describe("package root", () => {
     for (const name of [
       "openIndex",
       "LocalIndex",
+      "RemoteIndex",
+      "startServer",
       "findAcross",
       "syncSource",
       "pendingSource",

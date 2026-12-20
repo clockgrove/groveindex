@@ -9,7 +9,9 @@ export type GroveIndexErrorCode =
   | "platform_unsupported"
   | "store_locked"
   | "embedder_changed"
-  | "source_unclean";
+  | "source_unclean"
+  | "unauthorized"
+  | "remote_failed";
 
 export class GroveIndexError extends Error {
   readonly code: GroveIndexErrorCode;

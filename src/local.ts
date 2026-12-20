@@ -8,6 +8,8 @@ import type {
   Example,
   FindQuery,
   FindResult,
+  HeldViewsRequest,
+  HeldViewsResult,
   Index,
   IndexDescription,
 } from "./contract.ts";
@@ -23,7 +25,7 @@ import type {
   SyncRequest,
   SyncResult,
 } from "./contract.ts";
-import { fromBase64 } from "./contract.ts";
+import { fromBase64, sourceDocument } from "./contract.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -41,10 +43,16 @@ import {
   type QueryVectors,
   type SearchIndexOptions,
 } from "./find.ts";
-import { embedderKey, pendingWork, refreshTree, staleDocuments } from "./indexer.ts";
+import { embedderKey, pendingWork, TEXT_VIEW, refreshTree, staleDocuments } from "./indexer.ts";
 import { acquireWriteLock } from "./lock.ts";
 import { openStore, type StoreSpec } from "./open-store.ts";
-import { sha256Hex, type LoadedDocument, type Source, type SourceDocument } from "./source.ts";
+import {
+  documentText,
+  sha256Hex,
+  type LoadedDocument,
+  type Source,
+  type SourceDocument,
+} from "./source.ts";
 import type { Fields, Hit, Store } from "./store.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 
@@ -64,16 +72,6 @@ export interface LocalIndexOptions {
   onProgress?: (done: number, total: number) => void;
   platform?: SearchIndexOptions["platform"];
   importLance?: SearchIndexOptions["importLance"];
-}
-
-export type OpenIndexOptions = { backend: "local" } & LocalIndexOptions;
-
-export async function openIndex(o: OpenIndexOptions): Promise<Index> {
-  const backend = (o as { backend?: unknown }).backend;
-  if (backend === "local") return LocalIndex.open(o);
-  throw new GroveIndexError("invalid_input", `Unknown index backend ${JSON.stringify(backend)}.`, {
-    details: { backend },
-  });
 }
 
 const isStore = (s: StoreSpec | Store): s is Store =>
@@ -164,15 +162,7 @@ export class LocalIndex implements Index {
       if (seen.has(d.id)) throw invalid(`Document id "${d.id}" is listed twice.`, { id: d.id });
       seen.add(d.id);
     }
-    return req.documents.map((d) => ({
-      id: d.id,
-      uri: d.uri,
-      path: d.id,
-      size: d.size,
-      mtimeMs: d.mtimeMs,
-      ...(d.text !== undefined && { text: d.text }),
-      ...(d.fields !== undefined && { fields: d.fields }),
-    }));
+    return req.documents.map(sourceDocument);
   }
 
   private pushed(req: SyncRequest, docs: SourceDocument[], withImages: boolean): Source {
@@ -201,10 +191,12 @@ export class LocalIndex implements Index {
       throw invalid("This index is read-only and never writes.");
     }
     const docs = this.documents(req);
+    this.checkVectors(req);
     if (!req.rebuild) await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
       if (req.rebuild) await startOver(this.store, this.o.embedder, this.collection);
+      await this.cacheSent(req, docs);
       const known = new Map((await this.store.sources(this.collection)).map((s) => [s.path, s]));
       const stale = staleDocuments(known, docs, this.o.fields);
       const contents = new Map(req.documents.map((d) => [d.id, d.content]));
@@ -237,6 +229,81 @@ export class LocalIndex implements Index {
     } finally {
       await lock.release();
     }
+  }
+
+  private checkVectors(req: SyncRequest): void {
+    const { id, revision, dimension } = this.o.embedder;
+    const sent = req.documents.some(
+      (d) =>
+        d.content?.textVector !== undefined || d.content?.views.some((v) => v.vector !== undefined),
+    );
+    if (!sent) return;
+    if (req.vectorsBy?.id !== id || req.vectorsBy?.revision !== revision) {
+      throw new GroveIndexError(
+        "embedder_changed",
+        `The request's vectors were made by a different embedder than this index's "${id}".`,
+        { details: { expected: { id, revision }, got: req.vectorsBy ?? null } },
+      );
+    }
+    const bad = (vec: number[]) =>
+      !Array.isArray(vec) || vec.length !== dimension || !vec.every(Number.isFinite);
+    for (const d of req.documents) {
+      if (d.content?.textVector !== undefined && bad(d.content.textVector)) {
+        throw invalid(
+          `Document "${d.id}" has a text vector that is not ${dimension} finite numbers.`,
+          {
+            id: d.id,
+            view: TEXT_VIEW,
+          },
+        );
+      }
+      for (const v of d.content?.views ?? []) {
+        if (v.vector !== undefined && bad(v.vector)) {
+          throw invalid(
+            `Document "${d.id}" view "${v.view}" has a vector that is not ${dimension} finite numbers.`,
+            {
+              id: d.id,
+              view: v.view,
+            },
+          );
+        }
+      }
+    }
+  }
+
+  private async cacheSent(req: SyncRequest, docs: SourceDocument[]): Promise<void> {
+    const byId = new Map(docs.map((d) => [d.id, d]));
+    const rows: { sha256: string; view: string; vec: Float32Array }[] = [];
+    for (const d of req.documents) {
+      const doc = byId.get(d.id);
+      if (d.content === undefined || doc === undefined) continue;
+      for (const v of d.content.views) {
+        if (v.vector !== undefined) {
+          rows.push({ sha256: v.sha256, view: "", vec: Float32Array.from(v.vector) });
+        }
+      }
+      if (d.content.textVector !== undefined) {
+        rows.push({
+          sha256: sha256Hex(documentText(doc, this.o.fields)),
+          view: TEXT_VIEW,
+          vec: Float32Array.from(d.content.textVector),
+        });
+      }
+    }
+    if (rows.length > 0) await this.store.cacheVectors(embedderKey(this.o.embedder), rows);
+  }
+
+  async heldViews(req: HeldViewsRequest): Promise<HeldViewsResult> {
+    if (!req || !Array.isArray(req.views) || !req.views.every((h) => typeof h === "string")) {
+      throw invalid("heldViews needs views: an array of view content hashes.");
+    }
+    const hashes = [...new Set(req.views)];
+    const hits = await this.store.cachedVectors(
+      embedderKey(this.o.embedder),
+      hashes.map((sha256) => ({ sha256, view: "" })),
+    );
+    const held = new Set(hits.map((h) => h.sha256));
+    return { views: hashes.filter((h) => held.has(h)) };
   }
 
   private async requireVectors(
