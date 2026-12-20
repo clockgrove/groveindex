@@ -102,16 +102,6 @@ const CASES: Case[] = [
       embeddings: Array.from({ length: n }, (_, i) => ({ values: vec(dim, i) })),
     }),
   },
-  {
-    route: "mistral",
-    vendor: "mistral",
-    model: "mistral-embed",
-    dim: 1024,
-    limit: 32,
-    host: "api.mistral.ai",
-    count: inputCount,
-    respond: dataShape,
-  },
 ];
 
 function recorder(respond: (seen: Seen) => Response) {

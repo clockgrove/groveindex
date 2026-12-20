@@ -265,9 +265,3 @@ export const voyage = sdkRoute("voyage", async (ctx) => {
     },
   };
 });
-
-export const mistral = sdkRoute("mistral", async (ctx) => {
-  const { createMistral } = await import("@ai-sdk/mistral");
-  const provider = createMistral({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
-  return { model: textModel(provider, ctx.model) };
-});

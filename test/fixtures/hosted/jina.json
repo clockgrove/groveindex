@@ -1,0 +1,142 @@
+{
+  "source": "https://api.jina.ai/openapi.json (POST /v1/embeddings; request schemas EmbeddingsV4Request and ClipV2Request with TextDoc and ImageDoc inputs, response schema EmbeddingResponse with SingleEmbeddingData and EmbeddingUsage)",
+  "note": "response holds only the fields besides the vectors; the test adds one vector per input",
+  "cases": [
+    {
+      "name": "v4 text with Matryoshka dimension",
+      "route": "jina",
+      "vendor": "jina",
+      "model": "jina-embeddings-v4",
+      "dimension": 512,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "model": "jina-embeddings-v4",
+          "input": [
+            {
+              "text": "alpha"
+            },
+            {
+              "text": "beta"
+            }
+          ],
+          "embedding_type": "float",
+          "dimensions": 512,
+          "task": "text-matching"
+        }
+      },
+      "response": {
+        "model": "jina-embeddings-v4",
+        "object": "list",
+        "usage": {
+          "total_tokens": 5,
+          "prompt_tokens": 5
+        }
+      }
+    },
+    {
+      "name": "v4 image at the native dimension",
+      "route": "jina",
+      "vendor": "jina",
+      "model": "jina-embeddings-v4",
+      "dimension": 2048,
+      "kind": "image",
+      "items": [
+        {
+          "media": "png"
+        }
+      ],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "model": "jina-embeddings-v4",
+          "input": [
+            {
+              "image": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+            }
+          ],
+          "embedding_type": "float",
+          "dimensions": 2048,
+          "task": "text-matching"
+        }
+      },
+      "response": {
+        "model": "jina-embeddings-v4",
+        "object": "list",
+        "usage": {
+          "total_tokens": 28,
+          "prompt_tokens": 0,
+          "image_tokens": 28
+        }
+      }
+    },
+    {
+      "name": "clip-v2 text with Matryoshka dimension",
+      "route": "jina",
+      "vendor": "jina",
+      "model": "jina-clip-v2",
+      "dimension": 768,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "model": "jina-clip-v2",
+          "input": [
+            {
+              "text": "alpha"
+            },
+            {
+              "text": "beta"
+            }
+          ],
+          "embedding_type": "float",
+          "dimensions": 768
+        }
+      },
+      "response": {
+        "model": "jina-clip-v2",
+        "object": "list",
+        "usage": {
+          "total_tokens": 6
+        }
+      }
+    },
+    {
+      "name": "clip-v2 image with Matryoshka dimension",
+      "route": "jina",
+      "vendor": "jina",
+      "model": "jina-clip-v2",
+      "dimension": 64,
+      "kind": "image",
+      "items": [
+        {
+          "media": "png"
+        }
+      ],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "model": "jina-clip-v2",
+          "input": [
+            {
+              "image": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+            }
+          ],
+          "embedding_type": "float",
+          "dimensions": 64
+        }
+      },
+      "response": {
+        "model": "jina-clip-v2",
+        "object": "list",
+        "usage": {
+          "total_tokens": 4000,
+          "image_tokens": 4000
+        }
+      }
+    }
+  ]
+}
