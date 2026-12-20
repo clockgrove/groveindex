@@ -4,24 +4,121 @@
 
 ## Connect a client
 
-Use absolute paths. With a clone:
+Every [global option](cli.md#global-options) works with `gidx mcp`. `--public` adds `find_public` and `save_public`. With `npm install -g @clockgrove/groveindex`, `gidx` is on your PATH.
+
+### Local
+
+`gidx mcp --folder <dir>` serves the folder over stdio. Claude Desktop (`claude_desktop_config.json`), Cursor (`.cursor/mcp.json`), Windsurf and most other clients take this `mcpServers` form:
 
 ```json
 {
   "mcpServers": {
-    "GroveIndex": {
-      "command": "node",
-      "args": ["/path/to/groveindex/src/cli.ts", "mcp", "--folder", "/path/to/media"]
+    "groveindex": {
+      "command": "gidx",
+      "args": ["mcp", "--folder", "/path/to/media"]
     }
   }
 }
 ```
 
+Claude Code:
+
+```sh
+claude mcp add groveindex -- gidx mcp --folder /path/to/media
+```
+
+VS Code, in `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "groveindex": {
+      "type": "stdio",
+      "command": "gidx",
+      "args": ["mcp", "--folder", "/path/to/media"]
+    }
+  }
+}
+```
+
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.groveindex]
+command = "gidx"
+args = ["mcp", "--folder", "/path/to/media"]
+```
+
+Use absolute paths. A client that does not inherit your PATH needs the absolute path of `gidx` as the command; `which gidx` prints it.
+
+With a clone, use `"command": "node"` and `"args": ["/path/to/groveindex/src/cli.ts", "mcp", "--folder", "/path/to/media"]`.
+
 With the package installed in a project, use `"command": "/path/to/project/node_modules/.bin/gidx"` and `"args": ["mcp", "--folder", "/path/to/media"]`.
 
-Every [global option](cli.md#global-options) works here. `--remote <url>` points the tools at a GroveIndex server, and `--public` adds `find_public` and `save_public`.
+### Against a GroveIndex server
 
-Over HTTP, the endpoint is `<server>/mcp` behind the server's key: send `Authorization: Bearer <key>`. It is stateless, so each request stands alone.
+Over stdio, `--remote <url>` points the tools at a GroveIndex server. The server's API key comes from the environment variable `GROVEINDEX_API_KEY`, or the one `--key-env` names.
+
+```json
+{
+  "mcpServers": {
+    "groveindex": {
+      "command": "gidx",
+      "args": ["mcp", "--remote", "https://index.example.com"],
+      "env": { "GROVEINDEX_API_KEY": "<key>" }
+    }
+  }
+}
+```
+
+Claude Code:
+
+```sh
+claude mcp add groveindex --env GROVEINDEX_API_KEY=<key> -- gidx mcp --remote https://index.example.com
+```
+
+A client that speaks Streamable HTTP can connect to the server directly. The endpoint is `<server>/mcp` behind the server's key: send `Authorization: Bearer <key>`. It is stateless, so each request stands alone. Cursor and clients with the same form:
+
+```json
+{
+  "mcpServers": {
+    "groveindex": {
+      "url": "https://index.example.com/mcp",
+      "headers": { "Authorization": "Bearer <key>" }
+    }
+  }
+}
+```
+
+VS Code, in `.vscode/mcp.json`, asks for the key instead of storing it:
+
+```json
+{
+  "servers": {
+    "groveindex": {
+      "type": "http",
+      "url": "https://index.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${input:groveindex-key}" }
+    }
+  },
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "groveindex-key",
+      "description": "GroveIndex API key",
+      "password": true
+    }
+  ]
+}
+```
+
+Claude Code:
+
+```sh
+claude mcp add --transport http groveindex https://index.example.com/mcp --header "Authorization: Bearer <key>"
+```
+
+Over HTTP there is no `setup`, no `find_public` or `save_public`, and `index` takes no `urls` or `sitemap`; see [Tools](#tools). The server has no TLS of its own, so serve it through your own TLS terminator.
 
 ## Tools
 

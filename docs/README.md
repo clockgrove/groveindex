@@ -13,5 +13,6 @@ Start with the [README](../README.md) to install GroveIndex and run a first sear
 | [MCP server](mcp.md)                  | Connect an agent and learn each tool's input and result                                 |
 | [Errors](errors.md)                   | Find what an error code means and how to fix it                                         |
 | [OpenRouter models](openrouter.md)    | See OpenRouter's embedding models, their providers and prices                           |
+| [Hosted embedders](hosted.md)         | Name a hosted embedder, its key variable, routes, models and prices                     |
 | [What leaves the machine](privacy.md) | See every network call GroveIndex can make                                              |
 | [Search bench](bench.md)              | See how search quality and speed are measured                                           |

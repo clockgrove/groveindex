@@ -1,0 +1,92 @@
+# Hosted embedders
+
+GroveIndex can send what it indexes to a hosted embedding service, and reads the key only from the environment variable you name.
+
+```sh
+export OPENAI_API_KEY=...   # your key, read only from this variable
+gidx index ~/photos --embedder openai/openai/text-embedding-3-small --embedder-key-env OPENAI_API_KEY
+```
+
+## Choose one
+
+GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with exactly one of `--embedder-key-env <NAME>`, the variable that holds its key, and `--embedder-profile <name>`, the AWS profile for a `bedrock` embedder, and optionally `--dimension <n>` and `--region <region>` (required for `bedrock`); `gidx find --embed-query` also sends the query to it. From TypeScript:
+
+```ts
+import { hostedEmbedder } from "@clockgrove/groveindex";
+
+const embedder = hostedEmbedder({
+  route: "voyage",
+  vendor: "voyage",
+  model: "voyage-3.5",
+  key: { keyEnv: "VOYAGE_API_KEY" }, // the variable's name, never the key
+  dimension: 512, // optional, from the model's allowed dimensions
+  region: "us-east-1", // bedrock only, required there
+});
+await index.find({ words: "red lantern", embedQuery: true });
+```
+
+## Bedrock
+
+A `bedrock` embedder takes a Bedrock API key from a variable, or on `bedrock` only a profile of the AWS shared config and credentials files, signed with SigV4. The region is required:
+
+```ts
+const bedrock = hostedEmbedder({
+  route: "bedrock",
+  vendor: "amazon",
+  model: "amazon.nova-2-multimodal-embeddings-v1:0",
+  key: { profile: "work" }, // or { keyEnv: "BEDROCK_API_KEY" }
+  region: "us-east-1",
+  dimension: 1024, // 3072 by default
+});
+```
+
+The models on `bedrock` (vendor `amazon`) and their dimensions, the default first:
+
+- `amazon.titan-embed-image-v1`: text and images; 1024, 384, 256.
+- `amazon.nova-2-multimodal-embeddings-v1:0`: text, images, documents, audio and video; 3072, 1024, 384, 256.
+- `amazon.titan-embed-text-v2:0`: text; 1024, 512, 256.
+
+Any other dimension fails as `invalid_input` before any request. The client is given the region, the endpoint (the `baseURL` when given, else `bedrock-runtime.<region>.amazonaws.com`) and the retry settings explicitly, so the SDK's default credential chain, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_ACCESS_KEY_ID`, `AWS_PROFILE`, `AWS_REGION` and the endpoint variables are never used. `describe()` shows `hosted.keyEnv` or `hosted.profile`, never a credential. Nova reads images as PNG, JPEG, GIF or WebP, audio as MP3, WAV or OGG, and video as MP4, MOV, MKV, WebM, FLV, MPEG, WMV or 3GP, from the bytes; another format fails as `invalid_input`. Video is embedded with its audio and picture combined. Documents are not a view kind GroveIndex indexes on its own (they become text views); a hosted embedder whose model takes documents offers `embedDocuments(pages)` for page images, and `hosted.inputs` lists `document`. Nova 2 is priced from https://aws.amazon.com/bedrock/pricing/ (on-demand, US East): $0.135 per 1M text tokens, $0.00006 per image, $0.0006 per document page image, $0.00014 per second of audio and $0.0007 per second of video.
+
+## A hosted space beside the local one
+
+To search long text and transcripts by meaning while images stay in the local space, keep the local `embedder` and add the hosted one to `spaces`: `spaces: [hostedEmbedder({ route: "openai", vendor: "openai", model: "text-embedding-3-small", key: { keyEnv: "OPENAI_KEY" } })]`, or `--space openai/openai/text-embedding-3-small --space-key-env OPENAI_KEY`. It gets `text` and `transcript` views and each document's text; a find by words (with `embedQuery: true` or `--embed-query`) ranks them beside full text and images. `status({ checkDrift: true })` or `gidx status --check-drift` embeds a stored canary text again and reports each hosted space's cosine to the first, `null` when none is stored yet.
+
+## Ids, errors and prices
+
+Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. A variable that is unset or empty fails as `credential_missing`, and so does a key the service rejects, with `details.status` and a hint that names the variable; other failures of the service are `remote_failed`, with `details.status` when it answered; a 429 that outlasts the SDK's retries fails as `rate_limited`, with `retryAfterMs` when the service says; a vector whose length is not the declared dimension fails as `embedder_changed`. `pending()` reports the units a sync would send and their `price` in US dollars: texts, and their tokens when the embedder was given the model's tokenizer as `countTokens`; images, and their pixels read from the image headers; audio and video clips, and their seconds, from each view's time anchor, else from the WAV or MP4, MOV or M4A headers. The price is `"unknown"` where the vendor publishes none or a unit it is priced by was not counted; it is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL; `node scripts/check-prices.ts` checks them by hand against the live pages.
+
+## TwelveLabs
+
+The `twelvelabs` route needs `twelvelabs-js@1.3.8` installed beside GroveIndex, an optional peer; without it a sync fails as `dependency_missing` with the install command. Its models are `marengo3.0` (audio and video as jobs; text and images in one request) and `marengo3.5` (images, audio and video as jobs; text through multi-input). Indexing sends each job input as an embedding task and records the task id in the index before it waits. It polls every `jobs.pollIntervalMs` (default 5000) for up to `jobs.timeoutMs` (default one hour) per sync. Each segment a task returns becomes its own row of the view's kind, named `<view>#s<n>.<i>` and anchored `startS` and `endS`, offset by the view's own start; the view's own row stays. A sync that stops, or that outlasts the wait and fails as `remote_failed`, leaves the id recorded, and the next sync polls it instead of sending the media again. A task that failed fails the sync as `remote_failed` with the vendor's reason, and the next sync submits it again. Finished results are kept with the vector cache, so the same content is not sent twice.
+
+## What each route receives
+
+A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. Public search (`gidx public`, `find_public`, `searchPublic`) refuses a hosted embedder unless asked the same way, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
+
+- `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`). Every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options and pins no host, so the Gateway sends it to a host that serves the model with zero data retention, which may be another than the model's maker (such as Azure for OpenAI's models, Vertex for Google's and Bedrock for Cohere's). A model that no Gateway host serves with zero data retention is not offered on this route.
+- `openrouter`: texts, and image, audio and video bytes for the kinds the model takes, to `openrouter.ai`, with `dimensions` unless the catalog lists one fixed size. The one provider [OpenRouter embedding models](openrouter.md) lists as pinned is sent with fallbacks off; for many models it is a host other than the model's maker.
+- `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.
+- `bedrock`: texts, image bytes, and for Nova document page images, audio and video bytes to `bedrock-runtime.<region>.amazonaws.com` (or the caller's `baseURL`), with the key from the variable named or the named profile's signature. It runs on `@aws-sdk/client-bedrock-runtime`, an optional peer dependency pinned at exactly 3.1194.0 that you install to use the route (a named profile also needs `@aws-sdk/credential-provider-ini` at exactly 3.974.2). It calls `InvokeModel` once per input, at most 4 calls at once per embedder, and the SDK's retries apply.
+- `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for the multimodal models, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
+- `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`, media as embedding tasks.
+
+OpenAI, Google, Cohere and Voyage document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it.
+
+## Packages and models
+
+The `gateway`, `google`, `cohere`, `voyage` and `openai` routes go through the AI SDK (`bedrock` runs on the AWS SDK, above, and `openrouter` on OpenRouter's SDK, below). Its packages are optional peer dependencies pinned exactly: `ai` 7.1.1, `@ai-sdk/gateway` 4.0.163, `@ai-sdk/google` 4.0.146, `@ai-sdk/cohere` 4.0.101, `@ai-sdk/openai` 4.0.141 and `voyage-ai-provider` 5.0.0. Install `ai` and the one your route needs, for example `npm install ai@7.1.1 @ai-sdk/google@4.0.146`. A route whose package is missing fails as `dependency_missing`, and its details name the package, the version and the install command. The `mistral` route goes through Mistral's official SDK, `@mistralai/mistralai` 4.2.0, also an optional peer dependency, and `jina` goes over plain fetch to Jina's REST API. Models:
+
+- `google`: `gemini-embedding-2` (text, image, audio, video; 3072, or 768 or 1536) and `gemini-embedding-001` (text).
+- `cohere`: `embed-v4.0` (text, image), `embed-v5.0-pro` and `embed-v5.0-fast` (Cohere's v5.0; text, image; 2048, or 256, 512, 768, 1024 or 1536) and `embed-english-v3.0`.
+- `voyage`: `voyage-multimodal-3.5` (text, image; 1024 only), `voyage-multimodal-3`, `voyage-3.5`, `voyage-3.5-lite` and `voyage-4` (text).
+- `openai`: `text-embedding-3-small` and `text-embedding-3-large` (text).
+- `mistral`: `mistral-embed` (text; 1024) and `mistral-multimodal-embed` (text, image; 1024). Mistral's reference documents no video input for embeddings.
+- `jina`: `jina-embeddings-v4` (text, image; 2048, or 128, 256, 512 or 1024) and `jina-clip-v2` (text, image; 1024, or 64, 128, 256, 512 or 768).
+- `gateway`, text only: OpenAI `text-embedding-3-small` and `-large`, Google `gemini-embedding-001` and `gemini-embedding-2`, Mistral `mistral-embed` and Cohere `embed-v4.0`. No Gateway host serves Voyage's models with zero data retention, so they are reached through the `voyage` route. The gateway route sends text only; whether the Gateway accepts image input for `gemini-embedding-2` is not verified.
+
+Each SDK retries a 429 twice, honouring `retry-after`. `embedder.spent()` returns what the requests cost; see [the library reference](library.md).
+
+## OpenRouter
+
+The `openrouter` route runs on OpenRouter's SDK, an optional peer dependency pinned to one version: install `@openrouter/sdk@1.5.261`, or the route fails as `dependency_missing` with the install command. `zdr: true` routes only to OpenRouter's zero-data-retention endpoints, and `dataCollection: "deny"` only to providers that do not collect data; on any other route either option, and `provider`, is `invalid_input`. Its models, providers and prices are listed in [OpenRouter embedding models](openrouter.md). `provider: "<slug>"` pins another OpenRouter provider than the one listed, and is required for a model the list does not have. `embedder.usage` holds the last 1000 successful requests, oldest first, each `{ route, vendor, model, input, count, promptTokens?, cost?, isByok? }`; `onUsage(usage)` is called with each; an error it throws reaches the caller as thrown and stops the call, with that request already in `embedder.usage`. `cost` (credits, in US dollars) and `isByok` are what OpenRouter reports, never estimated, and `spent().usd` sums `cost`; other routes record `route`, `vendor`, `model`, `input` and `count`.
