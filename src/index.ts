@@ -136,6 +136,7 @@ export type {
   HostedEmbedder,
   HostedOptions,
   HostedSeam,
+  HostedSpend,
   HostedUsage,
 } from "./hosted/embedder.ts";
 export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
@@ -144,6 +145,7 @@ export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
 export type {
   RouteClient,
   RouteContext,
+  RouteCost,
   RouteFactory,
   RouteName,
   RouteUsage,

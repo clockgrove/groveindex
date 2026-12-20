@@ -38,8 +38,9 @@ export const ROUTES: Record<RouteName, RouteInfo> = {
   },
   voyage: {
     baseURL: "https://api.voyageai.com/v1",
-    maxInputs: 1000,
-    source: "https://docs.voyageai.com/reference/embeddings-api (list of at most 1000 texts)",
+    maxInputs: 128,
+    source:
+      "voyage-ai-provider's embedding models take at most 128 values per call (maxEmbeddingsPerCall)",
   },
   jina: {
     baseURL: "https://api.jina.ai/v1",
@@ -78,6 +79,7 @@ export const GATEWAY_LIMITS: Record<string, number> = {
   google: 100,
   mistral: 32,
   cohere: 96,
+  voyage: 1000,
 };
 
 export function maxInputsFor(route: RouteName, vendor: string): number {
@@ -130,12 +132,24 @@ export const CATALOG: readonly CatalogModel[] = [
   m("openai", "openai", "text-embedding-3-small", 1536, ["text"], [512]),
   m("openai", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m("google", "google", "gemini-embedding-001", 3072, ["text"], [768, 1536]),
+  m(
+    "google",
+    "google",
+    "gemini-embedding-2",
+    3072,
+    ["text", "image", "audio", "video"],
+    [768, 1536],
+  ),
   m("mistral", "mistral", "mistral-embed", 1024),
   m("cohere", "cohere", "embed-v4.0", 1536, both, [256, 512, 1024]),
+  m("cohere", "cohere", "embed-v5.0-pro", 2048, both, [256, 512, 768, 1024, 1536]),
+  m("cohere", "cohere", "embed-v5.0-fast", 2048, both, [256, 512, 768, 1024, 1536]),
   m("cohere", "cohere", "embed-english-v3.0", 1024),
   m("voyage", "voyage", "voyage-3.5", 1024, ["text"], [256, 512, 2048]),
   m("voyage", "voyage", "voyage-3.5-lite", 1024, ["text"], [256, 512, 2048]),
+  m("voyage", "voyage", "voyage-4", 1024, ["text"], [256, 512, 2048]),
   m("voyage", "voyage", "voyage-multimodal-3", 1024, both),
+  m("voyage", "voyage", "voyage-multimodal-3.5", 1024, both),
   m("jina", "jina", "jina-embeddings-v4", 2048, both, [128, 256, 512, 1024]),
   m("jina", "jina", "jina-clip-v2", 1024, both, [64, 128, 256, 512]),
   m("bedrock", "amazon", "amazon.titan-embed-text-v2:0", 1024, ["text"], [256, 512]),
@@ -143,6 +157,10 @@ export const CATALOG: readonly CatalogModel[] = [
   m("bedrock", "amazon", "amazon.titan-embed-image-v1", 1024, ["text"], [256, 384]),
   m("twelvelabs", "twelvelabs", "marengo3.0", 512, ["text", "image", "audio", "video"]),
   ...THROUGH_GATEWAY("gateway"),
+  m("gateway", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
+  m("gateway", "google", "gemini-embedding-2", 3072, ["text"], [768, 1536]),
+  m("gateway", "voyage", "voyage-3.5", 1024, ["text"], [256, 512, 2048]),
+  m("gateway", "voyage", "voyage-4", 1024, ["text"], [256, 512, 2048]),
   ...THROUGH_GATEWAY("openrouter"),
 ];
 

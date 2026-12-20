@@ -212,6 +212,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   platform_unsupported: 500,
   remote_failed: 500,
   credential_missing: 500,
+  dependency_missing: 500,
   rate_limited: 429,
   unsupported_media: 415,
 };

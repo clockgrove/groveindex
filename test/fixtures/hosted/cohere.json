@@ -1,0 +1,176 @@
+{
+  "source": "https://docs.cohere.com/reference/embed (v2 /embed: model, texts or inputs[].content[] with text and image_url parts, input_type, embedding_types, output_dimension; meta.billed_units)",
+  "note": "response holds only the fields besides the vectors; the test adds one float vector per input",
+  "cases": [
+    {
+      "name": "text with output_dimension",
+      "route": "cohere",
+      "vendor": "cohere",
+      "model": "embed-v4.0",
+      "dimension": 512,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v2/embed",
+        "body": {
+          "model": "embed-v4.0",
+          "embedding_types": ["float"],
+          "texts": ["alpha", "beta"],
+          "input_type": "search_document",
+          "output_dimension": 512
+        }
+      },
+      "response": {
+        "id": "emb-1",
+        "meta": {
+          "api_version": {
+            "version": "2"
+          },
+          "billed_units": {
+            "input_tokens": 7
+          }
+        }
+      }
+    },
+    {
+      "name": "image as a data URI content part",
+      "route": "cohere",
+      "vendor": "cohere",
+      "model": "embed-v4.0",
+      "dimension": 512,
+      "kind": "image",
+      "items": [
+        {
+          "media": "png"
+        }
+      ],
+      "request": {
+        "path": "/v2/embed",
+        "body": {
+          "model": "embed-v4.0",
+          "embedding_types": ["float"],
+          "inputs": [
+            {
+              "content": [
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+                  }
+                }
+              ]
+            }
+          ],
+          "input_type": "search_document",
+          "output_dimension": 512
+        }
+      },
+      "response": {
+        "id": "emb-2",
+        "meta": {
+          "api_version": {
+            "version": "2"
+          },
+          "billed_units": {
+            "image_tokens": 256
+          }
+        }
+      }
+    },
+    {
+      "name": "a fixed model sends no output_dimension",
+      "route": "cohere",
+      "vendor": "cohere",
+      "model": "embed-english-v3.0",
+      "dimension": 1024,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v2/embed",
+        "body": {
+          "model": "embed-english-v3.0",
+          "embedding_types": ["float"],
+          "texts": ["alpha", "beta"],
+          "input_type": "search_document"
+        }
+      },
+      "response": {
+        "id": "emb-3",
+        "meta": {
+          "billed_units": {
+            "input_tokens": 3
+          }
+        }
+      }
+    },
+    {
+      "name": "embed-v5.0-pro text with output_dimension",
+      "route": "cohere",
+      "vendor": "cohere",
+      "model": "embed-v5.0-pro",
+      "dimension": 1024,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v2/embed",
+        "body": {
+          "model": "embed-v5.0-pro",
+          "embedding_types": ["float"],
+          "texts": ["alpha", "beta"],
+          "input_type": "search_document",
+          "output_dimension": 1024
+        }
+      },
+      "response": {
+        "id": "emb-4",
+        "meta": {
+          "billed_units": {
+            "input_tokens": 7
+          }
+        }
+      }
+    },
+    {
+      "name": "embed-v5.0-fast image at the default dimension",
+      "route": "cohere",
+      "vendor": "cohere",
+      "model": "embed-v5.0-fast",
+      "dimension": 2048,
+      "kind": "image",
+      "items": [
+        {
+          "media": "png"
+        }
+      ],
+      "request": {
+        "path": "/v2/embed",
+        "body": {
+          "model": "embed-v5.0-fast",
+          "embedding_types": ["float"],
+          "inputs": [
+            {
+              "content": [
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+                  }
+                }
+              ]
+            }
+          ],
+          "input_type": "search_document",
+          "output_dimension": 2048
+        }
+      },
+      "response": {
+        "id": "emb-5",
+        "meta": {
+          "billed_units": {
+            "image_tokens": 256
+          }
+        }
+      }
+    }
+  ]
+}
