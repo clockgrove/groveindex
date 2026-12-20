@@ -1,0 +1,136 @@
+import type { EmbedderInput } from "../embedder.ts";
+import { GroveIndexError } from "../errors.ts";
+
+export type RouteName =
+  | "gateway"
+  | "openrouter"
+  | "openai"
+  | "google"
+  | "mistral"
+  | "bedrock"
+  | "cohere"
+  | "voyage"
+  | "jina"
+  | "twelvelabs";
+
+export const ROUTE_NAMES: readonly RouteName[] = [
+  "gateway",
+  "openrouter",
+  "openai",
+  "google",
+  "mistral",
+  "bedrock",
+  "cohere",
+  "voyage",
+  "jina",
+  "twelvelabs",
+];
+
+/** What a route needs to build a client; the key is handed over explicitly, never read from a default variable. */
+export interface RouteContext {
+  key: string;
+  vendor: string;
+  model: string;
+  dimension: number;
+  baseURL: string;
+  fetch: typeof fetch;
+  region?: string;
+}
+
+/** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */
+export interface RouteClient {
+  embed(kind: EmbedderInput, items: (string | Uint8Array)[]): Promise<number[][]>;
+}
+
+export type RouteFactory = (ctx: RouteContext) => RouteClient;
+
+export async function loadRoute(name: RouteName): Promise<RouteFactory> {
+  switch (name) {
+    case "gateway":
+    case "openrouter":
+    case "openai":
+    case "google":
+    case "mistral":
+    case "bedrock":
+      return (await import("./routes/ai-sdk.ts"))[name];
+    case "cohere":
+      return (await import("./routes/cohere.ts")).cohere;
+    case "voyage":
+      return (await import("./routes/voyage.ts")).voyage;
+    case "jina":
+      return (await import("./routes/jina.ts")).jina;
+    case "twelvelabs":
+      return (await import("./routes/twelvelabs.ts")).twelvelabs;
+  }
+}
+
+/** A plain-fetch route's failed response, shaped so `rateLimitedFrom` reads it. */
+export class HttpStatusError extends Error {
+  readonly status: number;
+  readonly responseHeaders: Record<string, string>;
+  constructor(status: number, headers: Headers | Record<string, string>, message?: string) {
+    super(message ?? `HTTP ${status}`);
+    this.name = "HttpStatusError";
+    this.status = status;
+    this.responseHeaders = headersRecord(headers);
+  }
+  static async from(res: Response): Promise<HttpStatusError> {
+    const body = await res.text().catch(() => "");
+    return new HttpStatusError(
+      res.status,
+      res.headers,
+      `HTTP ${res.status}${body ? `: ${body.slice(0, 200)}` : ""}`,
+    );
+  }
+}
+
+function headersRecord(h: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!h || typeof h !== "object") return out;
+  if (typeof (h as Headers).forEach === "function" && typeof (h as Headers).get === "function") {
+    (h as Headers).forEach((v, k) => {
+      out[k.toLowerCase()] = v;
+    });
+    return out;
+  }
+  for (const [k, v] of Object.entries(h)) if (typeof v === "string") out[k.toLowerCase()] = v;
+  return out;
+}
+
+function statusOf(e: Record<string, unknown>): number | undefined {
+  if (typeof e.statusCode === "number") return e.statusCode;
+  if (typeof e.status === "number") return e.status;
+  const r = e.response as { status?: unknown } | undefined;
+  return typeof r?.status === "number" ? r.status : undefined;
+}
+
+function retryAfterMs(e: Record<string, unknown>): number | undefined {
+  const r = e.response as { headers?: unknown } | undefined;
+  const h = {
+    ...headersRecord(r?.headers),
+    ...headersRecord(e.headers),
+    ...headersRecord(e.responseHeaders),
+  };
+  const ms = Number(h["retry-after-ms"]);
+  if (h["retry-after-ms"] !== undefined && Number.isFinite(ms) && ms >= 0) return Math.round(ms);
+  const ra = h["retry-after"];
+  if (ra === undefined) return undefined;
+  const s = Number(ra);
+  if (ra.trim() !== "" && Number.isFinite(s) && s >= 0) return Math.round(s * 1000);
+  const at = Date.parse(ra);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - Date.now());
+}
+
+/** A 429 (on any common SDK error shape, also under a retry wrapper) as `rate_limited`; anything else is undefined. */
+export function rateLimitedFrom(err: unknown, depth = 0): GroveIndexError | undefined {
+  if (!err || typeof err !== "object" || depth > 4) return undefined;
+  const e = err as Record<string, unknown>;
+  if (statusOf(e) === 429) {
+    const ms = retryAfterMs(e);
+    return new GroveIndexError("rate_limited", "the embedding service is rate limiting this key", {
+      hint: ms === undefined ? "retry later" : `retry after ${ms} ms`,
+      details: { retryAfterMs: ms },
+    });
+  }
+  return rateLimitedFrom(e.lastError, depth + 1) ?? rateLimitedFrom(e.cause, depth + 1);
+}

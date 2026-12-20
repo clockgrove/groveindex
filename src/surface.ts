@@ -46,7 +46,8 @@ export interface SurfaceOptions {
   /** The environment variable holding the remote's API key. */
   keyEnv?: string;
   models?: string;
-  embedder?: "siglip2" | "scripted";
+  /** A named local embedder, or a ready one such as a hosted embedder. */
+  embedder?: "siglip2" | "scripted" | Embedder;
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
   /** GroveIndex's state directory: web captures and the browser choice; `defaultStateDir()` when absent. */
@@ -68,6 +69,7 @@ export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
 export async function loadEmbedder(
   o: Pick<SurfaceOptions, "embedder" | "models">,
 ): Promise<Embedder> {
+  if (typeof o.embedder === "object") return o.embedder;
   return o.embedder === "scripted"
     ? new ScriptedEmbedder()
     : await loadSiglip2(o.models ?? defaultModelsDir());

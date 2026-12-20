@@ -14,6 +14,7 @@ import {
 } from "../src/index.ts";
 import { decodeWithFfmpeg, toMono48k } from "../src/audio.ts";
 import { heardText, ScriptedAudioEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
+import { FFMPEG_NAME, fakeFfmpeg } from "./helpers/ffmpeg.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
 type Fmt = { tag: number; bits: number; channels?: number; rate?: number; extensible?: boolean };
@@ -150,13 +151,18 @@ test("resolveFfmpeg prefers the option, then the variable, then PATH", () => {
   const a = script(dir, "a", "exit 0");
   const b = script(dir, "b", "exit 0");
   const pathDir = mkdtempSync(join(tmpdir(), "gi-path-"));
-  const onPath = script(pathDir, "ffmpeg", "exit 0");
+  const onPath = script(pathDir, FFMPEG_NAME, "exit 0");
   const env = { GROVEINDEX_FFMPEG: b, PATH: pathDir };
   assert.equal(resolveFfmpeg({ ffmpeg: a, env }), a);
   assert.equal(resolveFfmpeg({ env }), b);
   assert.equal(resolveFfmpeg({ env: { PATH: pathDir } }), onPath);
   assert.equal(resolveFfmpeg({ env: { GROVEINDEX_FFMPEG: "", PATH: pathDir } }), onPath);
   assert.equal(resolveFfmpeg({ env: { PATH: dir } }), null);
+  if (process.platform === "win32") {
+    const shellOnly = mkdtempSync(join(tmpdir(), "gi-path-"));
+    script(shellOnly, "ffmpeg", "exit 0");
+    assert.equal(resolveFfmpeg({ env: { PATH: shellOnly } }), null);
+  }
   assert.equal(resolveFfmpeg({ ffmpeg: join(dir, "missing"), env }), null);
   assert.equal(
     resolveFfmpeg({ env: { GROVEINDEX_FFMPEG: join(dir, "missing"), PATH: pathDir } }),
@@ -169,11 +175,7 @@ test("decodeWithFfmpeg runs the exact arguments and returns the decoded samples"
   const wavPath = join(dir, "out.wav");
   writeFileSync(wavPath, encodeWav(new Float32Array([0.5, -0.5])));
   const argsPath = join(dir, "args.txt");
-  const fake = script(
-    dir,
-    "ffmpeg",
-    `printf '%s\\n' "$@" > '${argsPath}'\ncat > /dev/null\ncat '${wavPath}'`,
-  );
+  const fake = await fakeFfmpeg(dir, { log: argsPath, out: wavPath });
   const decoded = await decodeAudio(new TextEncoder().encode("not a wav"), { ffmpeg: fake });
   assert.deepEqual([...decoded], [0.5, -0.5]);
   assert.deepEqual(readFileSync(argsPath, "utf8").trimEnd().split("\n"), FFMPEG_ARGS);
@@ -181,7 +183,7 @@ test("decodeWithFfmpeg runs the exact arguments and returns the decoded samples"
 
 test("a failing FFmpeg is decode_failed with its stderr", async () => {
   const dir = mkdtempSync(join(tmpdir(), "gi-fail-"));
-  const fake = script(dir, "ffmpeg", "cat > /dev/null\necho 'bad stream' >&2\nexit 1");
+  const fake = await fakeFfmpeg(dir, { stderr: "bad stream", exitCode: 1 });
   await assert.rejects(
     decodeWithFfmpeg(fake, new Uint8Array([1, 2, 3])),
     (e: { code?: string; message: string; details?: Record<string, unknown> }) =>

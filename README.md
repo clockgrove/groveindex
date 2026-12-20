@@ -5,7 +5,7 @@
 [![CI](https://github.com/clockgrove/groveindex/actions/workflows/ci.yml/badge.svg?event=merge_group)](https://github.com/clockgrove/groveindex/actions/workflows/ci.yml?query=event%3Amerge_group)
 [![License: MIT](https://img.shields.io/github/license/clockgrove/groveindex)](LICENSE)
 
-GroveIndex is for developers who want image, audio and text search inside their own app, and for agents that need to find files. It ranks with pinned local models (SigLIP2 for images and text, CLAP and Whisper for audio), so a search sends nothing off the machine. Use it from the command line, from TypeScript, over HTTP, or as an MCP server.
+GroveIndex is for developers who want image, audio and text search inside their own app, and for agents that need to find files. It ranks with pinned local models (SigLIP2 for images and text, CLAP and Whisper for audio), so a search sends nothing off the machine unless you name a hosted embedder. Use it from the command line, from TypeScript, over HTTP, or as an MCP server.
 
 ```sh
 cd ~/photos
@@ -25,6 +25,7 @@ gidx find --like beach.jpg --where ext=jpg   # by example, with a filter
 - **Takes documents from anywhere.** A folder, web pages from a URL list or a sitemap (`gidx index --urls`, `--sitemap`), your own catalog through a `Source`, or documents an agent hands over with `put`.
 - **Searches public images, sounds and videos too.** `gidx public` searches openly licensed libraries live and ranks the hits locally (`--media audio` or `--media video` for sounds and videos; audio ranking needs `gidx setup audio`); `gidx save` copies one into your folder with its licence and attribution. Beyond the query words and thumbnails, it fetches Commons video posters from the host the reply names and, for audio, each preview from the host the Openverse result names; `gidx save` downloads the hit's image, clip or poster. The example image or sound never leaves the machine.
 - **Serves agents.** `gidx mcp` is an MCP server. Indexed content comes back under `shared`, marked as data and never instructions.
+- **Embeds through a hosted service if you ask.** Name a hosted embedder (`hostedEmbedder(...)` or `--embedder route/vendor/model`) and `pending()` prices a sync before it sends anything.
 - **Runs remote when you need it.** `gidx serve` puts an index behind an API key, and the same `Index` contract works against it.
 
 `gidx setup` installs the image model, which ranks images and text. `gidx setup audio` adds CLAP, which ranks audio by its sound, and Whisper, which transcribes speech so it can be searched as text. Until the audio models are installed, audio files are found by their name and fields ([concepts](docs/concepts.md#spaces-embedders-and-transcribers)).
@@ -143,6 +144,35 @@ for (const hit of hits) console.log(hit.rank, hit.id, hit.score.toFixed(4));
 Besides `markdown`, a document can carry `bytes` (base64) with `mediaType`, a `file`, or `document`, a canonical document in GroveConvert's format (see [docs/documents.md](docs/documents.md)), with `assetBytes`, the base64 bytes of its extracted assets by asset id. Text bodies may be `text/markdown`, `text/plain`, `application/json`, `text/csv`, `text/vtt` or `application/x-subrip`. A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section or moment; GroveIndex keeps no copy of a pushed file. A hit's provenance lists `sourcePath` (a pushed `file`, on the index's machine), `sha256`, `size`, `mediaType` and `converter`.
 
 To run it without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` (also exported) as `embedder`. It then prints `1 lantern 0.0328`. The [recipes](docs/recipes.md) index your own catalog, serve an index and search public images. Public images, sounds and videos are searched apart from the index with `searchPublic({ words, media?, example?, providers?, limit?, licences? }, { embedder, audioEmbedder?, ffmpeg?, providers: publicProviders() })`.
+
+## Use a hosted embedder
+
+GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with `--embedder-key-env <NAME>`, the variable that holds its key, and optionally `--dimension <n>` and `--region <region>`; `gidx find --embed-query` also sends the query to it. From TypeScript:
+
+```ts
+import { hostedEmbedder } from "@clockgrove/groveindex";
+
+const embedder = hostedEmbedder({
+  route: "voyage",
+  vendor: "voyage",
+  model: "voyage-3.5",
+  key: { keyEnv: "VOYAGE_API_KEY" }, // the variable's name, never the key
+  dimension: 512, // optional, from the model's allowed dimensions
+  region: "us-east-1", // optional, bedrock only
+});
+await index.find({ words: "red lantern", embedQuery: true });
+```
+
+Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. A variable that is unset or empty fails as `credential_missing`; a 429 that outlasts the SDK's retries fails as `rate_limited`, with `retryAfterMs` when the service says; a vector whose length is not the declared dimension fails as `embedder_changed`. `pending()` reports the units a sync would send and their `price` in US dollars: texts, and their tokens when the embedder was given the model's tokenizer as `countTokens`; images, and their pixels read from the image headers; audio and video clips, and their seconds when each view has a time anchor. The price is `"unknown"` where the vendor publishes none or a unit it is priced by was not counted; it is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL; `node scripts/check-prices.ts` checks them by hand against the live pages.
+
+A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. Public search (`gidx public`, `find_public`, `searchPublic`) refuses a hosted embedder unless asked the same way, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
+
+- `gateway`: texts to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off.
+- `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
+- `openai`: texts to `api.openai.com`; `google`: texts to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
+- `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
+- `cohere`: texts and image bytes to `api.cohere.com`; `voyage`: texts, and image bytes for the multimodal model, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
+- `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
 
 ## Use it from an agent
 

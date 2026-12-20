@@ -6,6 +6,8 @@ import { Command, CommanderError } from "commander";
 import type { Example, FindQuery, Index } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
+import { hostedEmbedder } from "./hosted/embedder.ts";
+import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
@@ -37,6 +39,9 @@ export interface Io {
 
 interface Globals extends SurfaceOptions {
   json?: boolean;
+  embedderKeyEnv?: string;
+  dimension?: string;
+  region?: string;
 }
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
@@ -182,7 +187,14 @@ function build(io: Io): Command {
     .option("--remote <url>", "use the GroveIndex at this URL")
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
-    .option("--embedder <name>", "siglip2 or scripted", "siglip2")
+    .option(
+      "--embedder <name>",
+      "siglip2, scripted, or a hosted <route>/<vendor>/<model>",
+      "siglip2",
+    )
+    .option("--embedder-key-env <name>", "environment variable holding the hosted embedder's key")
+    .option("--dimension <n>", "the hosted embedder's vector dimension")
+    .option("--region <region>", "the hosted embedder's region")
     .option(
       "--ffmpeg <path>",
       "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
@@ -197,8 +209,30 @@ function build(io: Io): Command {
 
   const globals = (cmd: Command): Globals => {
     const g = cmd.optsWithGlobals<Globals>();
-    if (g.embedder !== undefined && g.embedder !== "siglip2" && g.embedder !== "scripted") {
-      throw invalid(`Unknown embedder "${g.embedder}".`, "Use siglip2 or scripted.");
+    const name: unknown = g.embedder;
+    if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
+      const parts = name.split("/");
+      if (parts.length !== 3 || parts.some((part) => part === "")) {
+        throw invalid(
+          `Unknown embedder "${name}".`,
+          "Use siglip2, scripted, or <route>/<vendor>/<model>.",
+        );
+      }
+      const [route, vendor, model] = parts as [string, string, string];
+      if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
+        throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
+      }
+      if (g.embedderKeyEnv === undefined) {
+        throw invalid(`The hosted embedder ${name} needs --embedder-key-env.`);
+      }
+      g.embedder = hostedEmbedder({
+        route: route as RouteName,
+        vendor,
+        model,
+        key: { keyEnv: g.embedderKeyEnv },
+        ...(g.dimension !== undefined && { dimension: parseCount("--dimension", g.dimension) }),
+        ...(g.region !== undefined && { region: g.region }),
+      });
     }
     return g;
   };
@@ -366,10 +400,17 @@ function build(io: Io): Command {
     .option("--like-id <id>", "an indexed document as an example (repeatable)", collect)
     .option("--where <expr>", "a field filter (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
+    .option("--embed-query", "embed the query with a hosted embedder (sends it to that service)")
     .action(
       async (
         words: string[],
-        o: { like?: string[]; likeId?: string[]; where?: string[]; limit?: string },
+        o: {
+          like?: string[];
+          likeId?: string[];
+          where?: string[];
+          limit?: string;
+          embedQuery?: boolean;
+        },
         cmd: Command,
       ) => {
         const g = globals(cmd);
@@ -389,6 +430,7 @@ function build(io: Io): Command {
           ...(like.length > 0 && { like }),
           ...(o.where !== undefined && { where: o.where }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+          ...(o.embedQuery && { embedQuery: true }),
         };
         const index = await openSurfaceIndex(g, { readOnly: true });
         try {
@@ -418,6 +460,10 @@ function build(io: Io): Command {
     .option("--licence <code>", "a licence to keep (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
     .option("--dry-run", "report the requests that would be made, and make none")
+    .option(
+      "--embed-query",
+      "with a hosted embedder, send it the words, thumbnails and example image to rank them",
+    )
     .action(
       async (
         words: string[],
@@ -428,6 +474,7 @@ function build(io: Io): Command {
           licence?: string[];
           limit?: string;
           dryRun?: boolean;
+          embedQuery?: boolean;
         },
         cmd: Command,
       ) => {
@@ -450,6 +497,7 @@ function build(io: Io): Command {
           ...(o.licence !== undefined && { licences: o.licence as PublicLicence[] }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
           ...(o.dryRun && { dryRun: true }),
+          ...(o.embedQuery && { embedQuery: true }),
         };
         const r = await publicSurface(g).search(query);
         const lines: string[] = [];

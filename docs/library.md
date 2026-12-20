@@ -79,13 +79,14 @@ const result = await index.find({
 });
 ```
 
-| Query key | What it is                                                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `words`   | Words to search by.                                                                                                                   |
-| `like`    | One example or a list. See the table below.                                                                                           |
-| `where`   | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
-| `filter`  | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
-| `limit`   | The most hits. Default 20.                                                                                                            |
+| Query key    | What it is                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `words`      | Words to search by.                                                                                                                   |
+| `like`       | One example or a list. See the table below.                                                                                           |
+| `where`      | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
+| `filter`     | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
+| `limit`      | The most hits. Default 20.                                                                                                            |
+| `embedQuery` | Embed the query with a paid or hosted embedder. Without it no request is made.                                                        |
 
 | Example              | Means                                             |
 | -------------------- | ------------------------------------------------- |
@@ -103,7 +104,7 @@ Each hit (`IndexHit`) has:
 | ------------------------- | ------------------------------------------------------------------------------------------ |
 | `collection`, `id`, `uri` | Which document                                                                             |
 | `rank`, `score`           | Its place and fused score                                                                  |
-| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `transcript`, `text`)               |
+| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
 | `anchor`                  | Where that view lies, when anchored                                                        |
 | `fields`                  | The document's field values                                                                |
 | `text`                    | The document's text, when it has one                                                       |
@@ -232,17 +233,18 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Embedders and transcribers
 
-| Export                                             | What it is                                                                                                                           |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                |
-| `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.   |
-| `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper base transcriber. Pass it as `transcriber`. Transcribes as `language`, default `"en"`; it detects none itself.           |
-| `assertModelFiles(modelsDir, manifest?)`           | The model folder, or `model_missing` naming the missing files                                                                        |
-| `ScriptedEmbedder(dimension?, { paid? })`          | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text. |
-| `ScriptedAudioEmbedder(dimension?, { paid? })`     | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                 |
-| `ScriptedTranscriber({ segmentS? })`               | Deterministic transcriber for tests. Each line of a clip's heard text is one segment.                                                |
-| `inputsOf(embedder)`                               | What an embedder takes: its `inputs`, else what its methods provide                                                                  |
-| `normalize(vector)`, `cosine(a, b)`                | Vector helpers                                                                                                                       |
+| Export                                             | What it is                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                                                                                                                                                                                                |
+| `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.                                                                                                                                                                                   |
+| `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper base transcriber. Pass it as `transcriber`. Transcribes as `language`, default `"en"`; it detects none itself.                                                                                                                                                                                           |
+| `assertModelFiles(modelsDir, manifest?)`           | The model folder, or `model_missing` naming the missing files                                                                                                                                                                                                                                                        |
+| `ScriptedEmbedder(dimension?, { paid? })`          | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text.                                                                                                                                                                                 |
+| `ScriptedAudioEmbedder(dimension?, { paid? })`     | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                                                                                                                                                                                                 |
+| `ScriptedTranscriber({ segmentS? })`               | Deterministic transcriber for tests. Each line of a clip's heard text is one segment.                                                                                                                                                                                                                                |
+| `hostedEmbedder(options)`                          | A paid embedder served by a hosted route: `{ route, vendor, model, key: { keyEnv }, dimension?, region?, baseURL?, countTokens? }`. Its id is `<route>/<vendor>/<model>`. Bedrock sends to `baseURL` when given, else to the region's runtime host. See [Use a hosted embedder](../README.md#use-a-hosted-embedder). |
+| `inputsOf(embedder)`                               | What an embedder takes: its `inputs`, else what its methods provide                                                                                                                                                                                                                                                  |
+| `normalize(vector)`, `cosine(a, b)`                | Vector helpers                                                                                                                                                                                                                                                                                                       |
 
 To plug in your own model, implement `Embedder`:
 
@@ -252,12 +254,15 @@ interface Embedder {
   readonly revision: string; // pinned weights revision
   readonly dimension: number;
   readonly paid?: boolean; // each call costs money
-  readonly inputs?: readonly ("image" | "text" | "audio")[];
+  readonly inputs?: readonly ("image" | "text" | "audio" | "video")[];
   embedTexts(texts: string[]): Promise<Float32Array[]>; // unit vectors
   embedImages?(images: Uint8Array[]): Promise<Float32Array[]>; // encoded image bytes
   embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded audio bytes
+  embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded video bytes
 }
 ```
+
+For a hosted space, `pending()` reports `units` and `price` per space, and a total `price`: a figure in US dollars `{ usd }`, or `"unknown"` where the price is unpublished or the work is not measured. `units` is `{ texts, tokens?, images, pixels?, audio, audioSeconds?, video, videoSeconds? }`: `tokens` only when `hostedEmbedder` was given `countTokens` (the model's tokenizer), `pixels` when every image's header gives its size, and seconds when every clip's view has a time anchor. `describe()` lists a hosted space's `hosted` route, model, key variable name and published `prices`.
 
 A `Transcriber` is `{ id, revision, paid?, leavesMachine?, transcribe(audio) }`, where `transcribe` returns `[{ startS, endS, text }]`.
 
@@ -343,7 +348,7 @@ A missing field or unset variable is `store_settings_invalid`. A store is never 
 | `PUBLIC_USER_AGENT`, `providerFetch`                                                        | For writing a provider of your own                                                                                                                                                                                                                                              |
 | `PUBLIC_MEDIA`, `mediaOf(provider)`                                                         | The media kinds (`image`, `audio`, `video`), and those a provider searches (its `media`, default `["image"]`)                                                                                                                                                                   |
 
-A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dryRun? }`. `words` is required. `media` is `image` (the default), `audio` or `video`: Openverse searches images and audio, Commons images and video, the keyed providers images only; naming a provider that does not search the kind is `invalid_input`. `example` (`{ image }`, `{ audio }` or `{ vector }`) only re-ranks; `{ audio }` fits only `audio`, `{ image }` only `image` and `video`. `limit` defaults to 10. A provider that is paid or has a key is called only when `providers` names it, and a named one whose key is not set fails with `credential_missing`. `dryRun` checks the query and fills `planned` without any request or embedding.
+A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dryRun?, embedQuery? }`. With a paid (hosted) `embedder` (or `audioEmbedder` for `audio`), `searchPublic` is `invalid_input` before any request unless `embedQuery` is set, since it would send the words, every thumbnail or preview, and the example to that embedder. `words` is required. `media` is `image` (the default), `audio` or `video`: Openverse searches images and audio, Commons images and video, the keyed providers images only; naming a provider that does not search the kind is `invalid_input`. `example` (`{ image }`, `{ audio }` or `{ vector }`) only re-ranks; `{ audio }` fits only `audio`, `{ image }` only `image` and `video`. `limit` defaults to 10. A provider that is paid or has a key is called only when `providers` names it, and a named one whose key is not set fails with `credential_missing`. `dryRun` checks the query and fills `planned` without any request or embedding.
 
 `searchPublic` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`. `calls` lists every HTTP request made, with its purpose and status. `providers` lists each called provider's `paid` flag and `rules` (`cache`, `save`, `hotlink` and a `note`). `paidCalls` counts the calls to paid providers. `planned` gives, per provider, the `search` requests and the most `thumbnails` and audio `previews` a search would fetch; `plannedCalls` is their sum. Previews, thumbnails and vectors are kept for the query only.
 

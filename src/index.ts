@@ -156,3 +156,16 @@ export {
   type SetupWebOptions,
 } from "./web/setup.ts";
 export { WEB_USER_AGENT } from "./web/robots.ts";
+export { hostedEmbedder } from "./hosted/embedder.ts";
+export type {
+  HostedDescriptor,
+  HostedEmbedder,
+  HostedOptions,
+  HostedSeam,
+} from "./hosted/embedder.ts";
+export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
+export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
+export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
+export type { RouteClient, RouteContext, RouteFactory, RouteName } from "./hosted/route.ts";
+export { PRICES, priceOf, pricesFor } from "./hosted/prices.ts";
+export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";
