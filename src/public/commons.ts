@@ -34,6 +34,7 @@ interface Page {
 
 const RULES: PublicRules = {
   cache: "query",
+  save: true,
   hotlink: true,
   note: "Wikimedia Commons files may be linked directly from upload.wikimedia.org with attribution as the licence asks; thumbnails are fetched for one query and never kept.",
 };

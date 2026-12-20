@@ -161,6 +161,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   hash_unresolvable: 422,
   platform_unsupported: 500,
   remote_failed: 500,
+  credential_missing: 400,
 };
 
 export const statusFor = (code: GroveIndexErrorCode): number => STATUS[code];

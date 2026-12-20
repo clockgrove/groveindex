@@ -75,6 +75,9 @@ export { commonsProvider } from "./public/commons.ts";
 export type { CommonsOptions } from "./public/commons.ts";
 export {
   LICENCES,
+  SITE_LICENCES,
+  credentialMissing,
+  requireCredential,
   isLicence,
   normaliseLicence,
   PUBLIC_USER_AGENT,
@@ -82,6 +85,7 @@ export {
 } from "./public/provider.ts";
 export type {
   KnownLicence,
+  SiteLicence,
   PublicLicence,
   PublicRules,
   PublicCandidate,
