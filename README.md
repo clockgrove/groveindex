@@ -39,10 +39,27 @@ gidx remove notes/1 notes/2
 
 ```sh
 gidx public red lantern --licence by --licence cc0 --limit 5
-gidx public red lantern --like photo.png --provider commons   # --provider openverse|commons
+gidx public red lantern --like photo.png --provider commons
+gidx public red lantern --provider unsplash --provider brave --dry-run
+gidx public red lantern --json > hits.json   # then: jq '.hits[0]' hits.json > hit.json
+gidx save hit.json
 ```
 
-`gidx public` searches Openverse and Wikimedia Commons live and ranks the hits here; `--like photo.png` re-ranks them and adds none. Openverse is anonymous by default; `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` from the environment raise its limits. Each hit has its provider, landing page, licence (`"unknown"` when the provider reports none it recognises) and attribution. Thumbnails and vectors are kept for the query only and nothing enters the index. The result lists every provider call, and a paid provider is called only when named.
+`gidx public` searches Openverse and Wikimedia Commons live and ranks the hits here; `--like photo.png` re-ranks them and adds none. Openverse is anonymous by default; `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` from the environment raise its limits. Each hit has its provider, landing page, licence (`"unknown"` when the provider reports none it recognises) and attribution. Thumbnails and vectors are kept for the query only and nothing enters the index. The result lists every provider call.
+
+Keyed and paid providers are called only when named with `--provider` (or `providers` in `find_public`), and their keys come only from the environment. A named provider whose key is not set fails with `credential_missing`, naming the variable.
+
+| Provider   | Key variable           | Rules                                                                             |
+| ---------- | ---------------------- | --------------------------------------------------------------------------------- |
+| `unsplash` | `UNSPLASH_ACCESS_KEY`  | may be hotlinked; saving first calls the photo's `download_location`              |
+| `pexels`   | `PEXELS_API_KEY`       | shown with a link back to Pexels                                                  |
+| `pixabay`  | `PIXABAY_API_KEY`      | its API replies are kept in memory for 24 hours, as its terms require             |
+| `brave`    | `BRAVE_SEARCH_API_KEY` | paid; licence `"unknown"`; stores nothing beyond the query, so it cannot be saved |
+| `serpapi`  | `SERPAPI_API_KEY`      | paid; licence `"unknown"`                                                         |
+
+Calls to a paid provider are counted in `paidCalls`. `--dry-run` validates the query and reports `planned` and `plannedCalls` per provider without any request or embedding of the result; the text output prints `paid calls: N` when N is above 0.
+
+`gidx save <hit>` takes one hit from `gidx public --json` (a file, or `-` for stdin) and copies its image to `<folder>/public/<provider>/<id>.<ext>`, with a hidden sidecar `.<file>.public.json` beside it, then indexes the folder. It refuses a provider whose rules keep nothing beyond the query, and `--remote`. The folder source adds the sidecar's `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing` and `creator` to the saved file's fields, so `--where licence=unsplash` finds it.
 
 ### Server
 
@@ -53,20 +70,19 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 
 `--key-env <name>` names another environment variable for the key. Every command works against `--remote`, and the server embeds.
 
-`--blob-source <uri>` gives the server a read-only, content-addressed blob source: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash, which is the only contract between the source and the server. A view sent as `{ sha256, mediaType }` with no image or vector is read from there and checked against the hash.
+`--blob-source <uri>` gives the server a read-only, content-addressed blob source: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash, which is the only contract between the source and the server. A view sent as `{ sha256, mediaType }` with no image or vector is read from there and checked against the hash. The server opens the source through [GroveStore](https://github.com/clockgrove/grovestore) (`@clockgrove/grovestore`). An `s3://` source needs `@aws-sdk/client-s3` and `@aws-sdk/lib-storage` 3.1194.0 installed beside GroveIndex; without them the server fails to start with `store_settings_invalid`.
 
-| `--blob-source`                                                                      | Credentials (`--blob-credential field=VARIABLE`, repeatable)                           |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| a folder (path or `file://`)                                                         | none                                                                                   |
-| `s3://bucket[/prefix]` (any S3-compatible store; `--blob-endpoint`, `--blob-region`) | `accessKeyId`, `secretAccessKey`, optional `sessionToken`                              |
-| `az://container[/prefix]`                                                            | `accountName`, `accountKey`                                                            |
-| `gs://bucket[/prefix]`                                                               | `serviceAccountKey`: the variable holds the service-account key JSON (read-only scope) |
+| `--blob-source`                                                                                            | Credentials (`--blob-credential field=VARIABLE`, repeatable) |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| a folder (path or `file://`)                                                                               | none                                                         |
+| `https://host[/path]` (read only; follows redirects)                                                       | none (never sends one)                                       |
+| `s3://bucket[/prefix]` (AWS, or an S3-compatible store such as R2 with `--blob-endpoint`; `--blob-region`) | `accessKeyId`, `secretAccessKey`, optional `sessionToken`    |
 
-`VARIABLE` is the name of an environment variable, never the value; a cloud source is not opened without its credentials. The server only reads one object by key: it never writes, lists or deletes. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`.
+`VARIABLE` is the name of an environment variable, never the value. `az://` and `gs://` are refused with `store_settings_invalid` for now, as is credential or option use on a folder or `https://` source. The server only reads one object by hash: it never writes, lists or deletes. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`.
 
 ### MCP
 
-`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`; `gidx mcp --public` adds `find_public`, which searches public images as `gidx public` does. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path that the stdio server reads (the Streamable HTTP endpoint reads no path). `put` takes `document` or `documents`; the client's name and version come from the MCP handshake and are recorded on the document (the stateless HTTP endpoint has none). Values from indexed files, pushed documents and public providers, with their provenance and metadata, are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
+`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`; `gidx mcp --public` adds `find_public`, which searches public images as `gidx public` does (with `dryRun`, `paidCalls` and the planned calls), and `save_public { provider, id }`, which saves a hit this server's `find_public` returned and indexes it. A hit's title, creator, attribution and description are under `shared`. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path that the stdio server reads (the Streamable HTTP endpoint reads no path). `put` takes `document` or `documents`; the client's name and version come from the MCP handshake and are recorded on the document (the stateless HTTP endpoint has none). Values from indexed files, pushed documents and public providers, with their provenance and metadata, are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
 
 ```json
 {
@@ -85,9 +101,9 @@ Local mode with the model installed sends nothing. These modes send data off the
 - `gidx setup` fetches the model from Hugging Face (`huggingface.co`), then from the mirror (GitHub releases) if that fails. It only downloads.
 - `--remote` sends the server the documents' ids and fields, the content of documents you put, the media bytes it asks for, your query words and example images.
 - `gidx serve` with a `--host` other than loopback serves indexed content, over MCP too, to anyone holding the key.
-- `gidx serve` with `--blob-source` reads media from that store (for `gs://`, also from the token endpoint named in the key), one object by hash.
+- `gidx serve` with `--blob-source` reads media from that store, one object by hash (an `https://` store follows the redirects its server sends).
 - Pushed content is embedded by the index's own embedders, a hosted one only when the caller configured it.
-- `gidx public`, `find_public` (under `gidx mcp --public`) and `searchPublic` send the query words to `api.openverse.org` and `commons.wikimedia.org` and fetch thumbnails from the provider (Commons thumbnails from the host its reply names, now `thumb.wikimedia.org`). The example image never leaves the machine.
+- `gidx public`, `find_public` (under `gidx mcp --public`) and `searchPublic` send the query words to `api.openverse.org` and `commons.wikimedia.org` and fetch thumbnails from the provider (Commons thumbnails from the host its reply names, now `thumb.wikimedia.org`). Only when named, they also call `api.unsplash.com`, `api.pexels.com`, `pixabay.com`, `api.search.brave.com` and `serpapi.com`, with keys from `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `BRAVE_SEARCH_API_KEY` and `SERPAPI_API_KEY`; a missing key is `credential_missing`. `gidx save`, `save_public` and `savePublic` download the hit's image from the host it names (and call Unsplash's `download_location`). The example image never leaves the machine.
 - `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
 
 ## Use
@@ -123,7 +139,7 @@ The content-addressed blob store lives in its own project, [GroveStore](https://
 
 Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
 
-Public images are searched apart from the index: `searchPublic({ words, example?, providers?, limit?, licences? }, { embedder, providers: publicProviders() })` returns `{ hits, calls, providers }`, and `fusePublic(indexHits, publicHits)` gives one fused list.
+Public images are searched apart from the index: `searchPublic({ words, example?, providers?, limit?, licences? }, { embedder, providers: publicProviders() })` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`, and `fusePublic(indexHits, publicHits)` gives one fused list. `publicProviders({ env? })` returns all seven providers; keyed and paid ones are called only when named. `savePublic(hit, { folder, providers })` copies a hit into the folder as `gidx save` does and returns `{ id, path, fields, calls }`.
 
 ### Agent push
 
@@ -159,7 +175,7 @@ await remote.find({ words: "red lantern" });
 
 A sync has two modes. By default the server embeds: the caller sends only the view images whose content hash the server does not already hold (`heldViews`). The caller's `heldViews` asks per kind (`image` or `audio`). Given an `embedder` (and `spaces`) with the server's spaces by id and revision, the caller embeds and sends vectors by space (`vectors: { [space]: number[] }` on each view, `textVectors` for the document's text, and `vectorsBy`, the `{ id, revision }` of each space), fields and text, never media; the server then transcribes nothing. An unchanged document sends no content in either mode.
 
-`startServer` also takes `blobSource: { uri, options?: { endpoint, region }, credentialsEnv?, env? }`, a read-only content-addressed source with the layout `<root>/sha256/<64 hex>` (raw bytes). `uri` is a folder (path or `file://`), `s3://bucket[/prefix]`, `az://container[/prefix]` or `gs://bucket[/prefix]`; `credentialsEnv` maps the credential fields (`accessKeyId`, `secretAccessKey`, `sessionToken`; `accountName`, `accountKey`; `serviceAccountKey`) to the names of environment variables read from `env` (default `process.env`), never values. The server only reads one object by key; it never writes, lists or deletes. A sync view sent as `{ view, sha256, mediaType }` with no image or vector is read from the source and its bytes are checked against the hash: a mismatch is `hash_mismatch` and nothing is indexed; a hash the source lacks or refuses is `hash_unresolvable` (HTTP 422) with `details.reason` `"missing"` or `"refused"`. A view whose hash the index already holds is not read. `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`.
+`startServer` also takes `blobSource: { uri, options?: { endpoint, region }, credentialsEnv?, env?, adapters?, fetch? }`, a read-only content-addressed source with the layout `<root>/sha256/<64 hex>` (raw bytes), opened through GroveStore. `uri` is a folder (path or `file://`), `https://base[/path]` or `s3://bucket[/prefix]`; `az://`, `gs://` and any other scheme are `store_settings_invalid`. `credentialsEnv` applies to `s3://` only and maps `accessKeyId`, `secretAccessKey` and optional `sessionToken` to the names of environment variables read from `env` (default `process.env`), never values. `adapters` (GroveStore `StoreAdapter[]`) replace the built-in adapter of the same scheme; `fetch` serves `https://`. The server only reads one object by hash; it never writes, lists or deletes. A sync view sent as `{ view, sha256, mediaType }` with no image or vector is read from the source and its bytes are checked against the hash: a mismatch is `hash_mismatch` and nothing is indexed; a hash the source lacks or refuses is `hash_unresolvable` (HTTP 422) with `details.reason` `"missing"` or `"refused"`. A view whose hash the index already holds is not read. `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`.
 
 The server serves `put` and `remove` too. It reads no path a request names: the remote backend reads a `file` on the caller's side and sends its bytes, and a body over `bodyLimit` is refused with 413 naming the limit.
 

@@ -13,6 +13,7 @@ export type GroveIndexErrorCode =
   | "source_unclean"
   | "unauthorized"
   | "remote_failed"
+  | "credential_missing"
   | "unsupported_media"
   | "decode_failed";
 

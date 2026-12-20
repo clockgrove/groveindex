@@ -10,7 +10,7 @@ import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob
 import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
-import { sha256Hex, type ViewKind } from "./source.ts";
+import type { ViewKind } from "./source.ts";
 import {
   CAPABILITIES_PATH,
   type Capabilities,
@@ -82,6 +82,13 @@ async function resolveViews(
     const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
     if (held.has(mine) || blobs.has(p.sha256)) continue;
     const read = await source.read(p.sha256);
+    if (!read.found && read.reason === "mismatch") {
+      throw new GroveIndexError(
+        "hash_mismatch",
+        `The blob source's bytes for ${p.sha256} differ.`,
+        { details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view } },
+      );
+    }
     if (!read.found) {
       throw new GroveIndexError(
         "hash_unresolvable",
@@ -89,16 +96,6 @@ async function resolveViews(
         {
           hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
           details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
-        },
-      );
-    }
-    const actual = sha256Hex(read.bytes);
-    if (actual !== p.sha256) {
-      throw new GroveIndexError(
-        "hash_mismatch",
-        `The blob source's bytes for ${p.sha256} differ.`,
-        {
-          details: { sha256: p.sha256, actual, id: p.id, view: p.view },
         },
       );
     }
@@ -144,7 +141,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       details: { keyVariable: variable },
     });
   }
-  const blobs = o.blobSource === undefined ? undefined : openBlobSource(o.blobSource);
+  const blobs = o.blobSource === undefined ? undefined : await openBlobSource(o.blobSource);
   const indexes = new Map<string, Index>();
   for (const index of o.indexes) {
     const { collection } = await index.describe();

@@ -21,12 +21,18 @@ interface Item {
   thumb404?: boolean;
 }
 
-const rules = { cache: "query", hotlink: false, note: "test" } as const;
+const rules = { cache: "query", save: true, hotlink: false, note: "test" } as const;
 
-function provider(id: string, base: string, paid = false): PublicProvider {
+function provider(
+  id: string,
+  base: string,
+  paid = false,
+  extra: Partial<PublicProvider> = {},
+): PublicProvider {
   return {
     id,
     paid,
+    ...extra,
     rules,
     async search(request, ctx) {
       const url = `${base}/${id}/search?q=${encodeURIComponent(request.words)}&n=${request.limit}`;
@@ -294,6 +300,97 @@ describe("searchPublic", () => {
         e.code === "invalid_input" &&
         (e.details.known as string[]).join() === "alpha,beta,gamma",
     );
+  });
+
+  it("does not call a keyed or a paid provider unless named", async () => {
+    const { server, embedder } = await setup();
+    const providers = [
+      provider("alpha", server.base),
+      provider("beta", server.base, false, { credential: { variable: "BETA_KEY", present: true } }),
+      provider("gamma", server.base, true),
+    ];
+    const r = await searchPublic({ words: "blue sea" }, { embedder, providers });
+    assert.deepEqual(
+      r.providers.map((p) => p.id),
+      ["alpha"],
+    );
+    assert.ok(!server.requests.some((x) => /^\/(beta|gamma)/.test(x.path)));
+  });
+
+  it("throws credential_missing for a named keyed provider without its key, before any request", async () => {
+    const { server, embedder } = await setup();
+    const providers = [
+      provider("alpha", server.base),
+      provider("beta", server.base, false, {
+        credential: { variable: "BETA_KEY", present: false },
+      }),
+    ];
+    await assert.rejects(
+      searchPublic({ words: "blue sea", providers: ["alpha", "beta"] }, { embedder, providers }),
+      (e) =>
+        e instanceof GroveIndexError &&
+        e.code === "credential_missing" &&
+        !!e.hint?.includes("BETA_KEY") &&
+        e.details.variable === "BETA_KEY",
+    );
+    assert.equal(server.requests.length, 0);
+  });
+
+  it("counts the calls of a named paid provider and not the unpaid ones", async () => {
+    const { server, providers, embedder } = await setup();
+    const r = await searchPublic(
+      { words: "blue sea", providers: ["alpha", "gamma"] },
+      { embedder, providers },
+    );
+    const gamma = r.calls.filter((c) => c.provider === "gamma").length;
+    assert.ok(gamma > 0 && r.calls.length > gamma);
+    assert.equal(r.paidCalls, gamma);
+    assert.equal(server.requests.filter((x) => x.path.startsWith("/gamma")).length, gamma);
+    const unpaid = await searchPublic(
+      { words: "blue sea", providers: ["alpha"] },
+      { embedder, providers },
+    );
+    assert.equal(unpaid.paidCalls, 0);
+  });
+
+  it("a dry run reports the planned calls and makes no request and no embedding", async () => {
+    const { server, providers } = await setup();
+    let embeds = 0;
+    const scripted = new ScriptedEmbedder();
+    const embedder = {
+      id: scripted.id,
+      revision: scripted.revision,
+      dimension: scripted.dimension,
+      embedTexts: (t: string[]) => {
+        embeds++;
+        return scripted.embedTexts(t);
+      },
+      embedImages: (i: Uint8Array[]) => {
+        embeds++;
+        return scripted.embedImages(i);
+      },
+    };
+    const r = await searchPublic(
+      { words: "blue sea", providers: ["alpha", "gamma"], limit: 3, dryRun: true },
+      { embedder, providers },
+    );
+    assert.equal(r.dryRun, true);
+    assert.deepEqual([r.hits, r.calls, r.paidCalls], [[], [], 0]);
+    assert.deepEqual(r.planned, [
+      { provider: "alpha", paid: false, search: 1, thumbnails: 6 },
+      { provider: "gamma", paid: true, search: 1, thumbnails: 6 },
+    ]);
+    assert.equal(r.plannedCalls, 14);
+    assert.equal(server.requests.length, 0);
+    assert.equal(embeds, 0);
+  });
+
+  it("plans the requests a provider reports, 0 when a cached reply answers", async () => {
+    const { server, embedder } = await setup();
+    const providers = [provider("alpha", server.base, false, { plan: () => 0 })];
+    const r = await searchPublic({ words: "blue sea", dryRun: true }, { embedder, providers });
+    assert.equal(r.planned[0]?.search, 0);
+    assert.equal(r.planned[0]?.thumbnails, 20);
   });
 
   it("filters by licence and keeps unknown only when listed", async () => {
