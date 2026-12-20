@@ -147,7 +147,7 @@ To run it without the model, drop the `setupModel` line and pass `new ScriptedEm
 
 ## Use a hosted embedder
 
-GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with `--embedder-key-env <NAME>`, the variable that holds its key, and optionally `--dimension <n>` and `--region <region>`; `gidx find --embed-query` also sends the query to it. From TypeScript:
+GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with exactly one of `--embedder-key-env <NAME>`, the variable that holds its key, and `--embedder-profile <name>`, the AWS profile for a `bedrock` embedder, and optionally `--dimension <n>` and `--region <region>` (required for `bedrock`); `gidx find --embed-query` also sends the query to it. From TypeScript:
 
 ```ts
 import { hostedEmbedder } from "@clockgrove/groveindex";
@@ -158,10 +158,31 @@ const embedder = hostedEmbedder({
   model: "voyage-3.5",
   key: { keyEnv: "VOYAGE_API_KEY" }, // the variable's name, never the key
   dimension: 512, // optional, from the model's allowed dimensions
-  region: "us-east-1", // optional, bedrock only
+  region: "us-east-1", // bedrock only, required there
 });
 await index.find({ words: "red lantern", embedQuery: true });
 ```
+
+A `bedrock` embedder takes a Bedrock API key from a variable, or on `bedrock` only a profile of the AWS shared config and credentials files, signed with SigV4. The region is required:
+
+```ts
+const bedrock = hostedEmbedder({
+  route: "bedrock",
+  vendor: "amazon",
+  model: "amazon.nova-2-multimodal-embeddings-v1:0",
+  key: { profile: "work" }, // or { keyEnv: "BEDROCK_API_KEY" }
+  region: "us-east-1",
+  dimension: 1024, // 3072 by default
+});
+```
+
+The models on `bedrock` (vendor `amazon`) and their dimensions, the default first:
+
+- `amazon.titan-embed-image-v1`: text and images; 1024, 384, 256.
+- `amazon.nova-2-multimodal-embeddings-v1:0`: text, images, documents, audio and video; 3072, 1024, 384, 256.
+- `amazon.titan-embed-text-v2:0`: text; 1024, 512, 256.
+
+Any other dimension fails as `invalid_input` before any request. The client is given the region, the endpoint (the `baseURL` when given, else `bedrock-runtime.<region>.amazonaws.com`) and the retry settings explicitly, so the SDK's default credential chain, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_ACCESS_KEY_ID`, `AWS_PROFILE`, `AWS_REGION` and the endpoint variables are never used. `describe()` shows `hosted.keyEnv` or `hosted.profile`, never a credential. Nova reads images as PNG, JPEG, GIF or WebP, audio as MP3, WAV or OGG, and video as MP4, MOV, MKV, WebM, FLV, MPEG, WMV or 3GP, from the bytes; another format fails as `invalid_input`. Video is embedded with its audio and picture combined. Documents are not a view kind GroveIndex indexes on its own (they become text views); a hosted embedder whose model takes documents offers `embedDocuments(pages)` for page images, and `hosted.inputs` lists `document`. The Nova 2 prices are `"unknown"` for now.
 
 Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. A variable that is unset or empty fails as `credential_missing`; a 429 that outlasts the SDK's retries fails as `rate_limited`, with `retryAfterMs` when the service says; a vector whose length is not the declared dimension fails as `embedder_changed`. `pending()` reports the units a sync would send and their `price` in US dollars: texts, and their tokens when the embedder was given the model's tokenizer as `countTokens`; images, and their pixels read from the image headers; audio and video clips, and their seconds when each view has a time anchor. The price is `"unknown"` where the vendor publishes none or a unit it is priced by was not counted; it is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL; `node scripts/check-prices.ts` checks them by hand against the live pages.
 
@@ -170,7 +191,7 @@ A hosted embedder sends its route the key from the variable named and the inputs
 - `gateway`: texts to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off.
 - `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
 - `openai`: texts to `api.openai.com`; `google`: texts to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
-- `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
+- `bedrock`: texts, image bytes, and for Nova document page images, audio and video bytes to `bedrock-runtime.<region>.amazonaws.com` (or the caller's `baseURL`), with the key from the variable named or the named profile's signature. It runs on `@aws-sdk/client-bedrock-runtime`, an optional peer dependency pinned at exactly 3.1194.0 that you install to use the route (a named profile also needs `@aws-sdk/credential-provider-ini` at exactly 3.974.2). It calls `InvokeModel` once per input, at most 4 calls at once per embedder, and the SDK's retries apply.
 - `cohere`: texts and image bytes to `api.cohere.com`; `voyage`: texts, and image bytes for the multimodal model, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
 
