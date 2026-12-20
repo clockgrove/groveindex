@@ -19,12 +19,12 @@ Every document `put` into an index is a canonical document, as GroveConvert defi
 - `document`: canonical JSON. It is checked against the schema and its cross-references: segment offsets lie inside the markdown and the anchor ids exist. A failure is `invalid_input` naming the path.
 - `markdown`, `bytes` with `mediaType`, or `file`: converted by GroveIndex's own converters.
 
-| Media type                                        | Converter                  | Result                                                                                                                                                                                                                |
-| ------------------------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `text/markdown`, `text/plain`, `application/json` | `markdown`, `text`, `json` | The text as markdown.                                                                                                                                                                                                 |
-| `text/vtt`                                        | `vtt`                      | One time anchor and segment per cue.                                                                                                                                                                                  |
-| `application/x-subrip`                            | `srt`                      | One time anchor and segment per cue.                                                                                                                                                                                  |
-| `text/csv`                                        | `csv`                      | The first row is the header; each later row is a record of `header: value` lines anchored `{ sheet, range }`. The sheet is the file's name without extension, else the id; the range is in A1 notation, like `A2:D2`. |
+| Media type                                        | Converter                  | Result                                                                                                                                                                                                                         |
+| ------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `text/markdown`, `text/plain`, `application/json` | `markdown`, `text`, `json` | The text as markdown.                                                                                                                                                                                                          |
+| `text/vtt`                                        | `vtt`                      | One time anchor and segment per cue.                                                                                                                                                                                           |
+| `application/x-subrip`                            | `srt`                      | One time anchor and segment per cue.                                                                                                                                                                                           |
+| `text/csv`                                        | `csv`                      | The first row is the header; each later row is a record of `header: value` lines anchored `{ sheet, range }`. The sheet is the document's id; a blank line is a row with no record; the range is in A1 notation, like `A2:D2`. |
 
 The producer of a converted document is `{ name: "groveindex", version, converter }`. Image and audio bodies are indexed as the media itself. The bytes of extracted assets ride in `assetBytes` (`{ [assetId]: base64 }`).
 
@@ -34,7 +34,7 @@ The markdown is split into `text` views at headings, at anchor changes and at pa
 
 - Segments anchored in time become `transcript` views.
 - Segments anchored to a sheet become record `text` views.
-- Image assets become `image` views, anchored where the markdown first names the asset. They carry bytes, or only the `sha256`, which reuses a vector already embedded for that image.
+- Image assets become `image` views, anchored where the markdown first names the asset. They carry bytes, or only the `sha256`: such a view takes the vector already embedded for an image with that hash, in each space that has one, and has none until that image is embedded.
 
 The whole markdown stays the document's full text.
 

@@ -218,7 +218,7 @@ export function canonicalize(
 
   let canonical: CanonicalDocument | undefined;
   if (doc.document !== undefined) canonical = checkCanonical(doc.id, doc.document);
-  else if (kind === "text") canonical = convert(doc.id, body, bare(mediaType), sourcePath);
+  else if (kind === "text") canonical = convert(doc.id, body, bare(mediaType));
   if (doc.assetBytes !== undefined) {
     const known = new Set((canonical?.assets ?? []).map((a) => a.id));
     const stray = Object.keys(assets).filter((k) => !known.has(k));

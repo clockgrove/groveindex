@@ -9,8 +9,23 @@ import { type Anchor, type LoadedView, sha256Hex } from "./source.ts";
 export const MAX_CHUNK = 2000;
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-const HEADING = /^ {0,3}(#{1,6})(?:\s+(.*?))?\s*$/;
+const ATX = /^ {0,3}(#{1,6})(?:[ \t](.*))?$/;
+const SETEXT = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+/** A line that starts another block: it ends an open paragraph and begins none. */
+const BLOCK_START = /^ {0,3}(?:[>*+-][ \t]|[>*+-]$|\d{1,9}[.)](?:[ \t]|$)|<|\|)/;
+/** Indented code: it continues an open paragraph but begins none. */
+const INDENTED = /^(?: {4}|\t)/;
+
+/** An ATX heading's text: trimmed, without its closing run of `#`. */
+const atxText = (rest: string): string => {
+  const t = rest.trim();
+  let j = t.length;
+  while (j > 0 && t[j - 1] === "#") j--;
+  if (j === 0) return "";
+  if (j === t.length || t[j - 1] === " " || t[j - 1] === "\t") return t.slice(0, j).trim();
+  return t;
+};
 
 export const viewAnchor = (a: CanonicalAnchor): Anchor => {
   if (a.page !== undefined) return a.bbox ? { page: a.page, bbox: a.bbox } : { page: a.page };
@@ -27,21 +42,39 @@ interface Heading {
   text: string;
 }
 
+/** ATX and setext headings outside fenced code, each at the offset of its first line. */
 const headingsOf = (markdown: string): Heading[] => {
   const found: Heading[] = [];
   let fence: string | undefined;
   let offset = 0;
+  /** The open paragraph a setext underline would make a heading of. */
+  let paragraph: { start: number; lines: string[] } | undefined;
   for (const line of markdown.split("\n")) {
     const opening = FENCE.exec(line)?.[1];
     if (fence !== undefined) {
       if (opening && opening[0] === fence[0] && opening.length >= fence.length) fence = undefined;
     } else if (opening) {
       fence = opening;
+      paragraph = undefined;
+    } else if (paragraph && SETEXT.test(line)) {
+      const text = paragraph.lines.map((l) => l.trim()).join(" ");
+      found.push({ start: paragraph.start, level: line.trim()[0] === "=" ? 1 : 2, text });
+      paragraph = undefined;
     } else {
-      const m = HEADING.exec(line);
-      if (m) {
-        const text = (m[2] ?? "").replace(/(^|\s+)#+$/, "").trim();
-        found.push({ start: offset, level: m[1]?.length ?? 1, text });
+      const atx = ATX.exec(line);
+      if (atx) {
+        found.push({ start: offset, level: atx[1]?.length ?? 1, text: atxText(atx[2] ?? "") });
+        paragraph = undefined;
+      } else if (
+        line.trim() === "" ||
+        BLOCK_START.test(line) ||
+        (!paragraph && INDENTED.test(line))
+      ) {
+        paragraph = undefined;
+      } else if (paragraph) {
+        paragraph.lines.push(line);
+      } else {
+        paragraph = { start: offset, lines: [line] };
       }
     }
     offset += line.length + 1;

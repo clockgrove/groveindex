@@ -7,17 +7,6 @@ import { parse } from "csv-parse/sync";
 import { GroveIndexError } from "./errors.ts";
 import { packageVersion } from "./version.ts";
 
-/** Media types `convert` turns into canonical documents. */
-export const CONVERTED_MEDIA = [
-  "text/markdown",
-  "text/plain",
-  "application/json",
-  "text/vtt",
-  "application/x-subrip",
-  "text/srt",
-  "text/csv",
-] as const;
-
 let validator: ValidateFunction | undefined;
 
 function schemaValidator(): ValidateFunction {
@@ -129,6 +118,25 @@ function seconds(stamp: string): number {
   return parts.reduce((total, part) => total * 60 + part, 0);
 }
 
+/** WebVTT's cue markup: class, italic, bold, underline, ruby, voice and language spans, and timestamps. */
+const VTT_TAG =
+  /<\/(?:c|i|b|u|ruby|rt|v|lang)>|<(?:c|i|b|u|ruby|rt|v|lang)(?:\.[\w.-]*)?(?:[ \t][^<>]*)?>|<(?:\d+:)?\d{2}:\d{2}\.\d{3}>/g;
+const VTT_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&nbsp;": "\u00a0",
+  "&lrm;": "\u200e",
+  "&rlm;": "\u200f",
+};
+
+/** A VTT cue line's text: its cue tags removed and its character references decoded, in one pass. */
+function vttText(line: string): string {
+  return line
+    .replace(VTT_TAG, "")
+    .replace(/&(?:amp|lt|gt|nbsp|lrm|rlm);/g, (e) => VTT_ENTITIES[e] ?? e);
+}
+
 function convertCues(text: string, mediaType: string, converter: string): CanonicalDocument {
   const entries: { text: string; anchor: Anchor }[] = [];
   const blocks = text
@@ -143,7 +151,7 @@ function convertCues(text: string, mediaType: string, converter: string): Canoni
     if (match === null) continue;
     const cueText = lines
       .slice(at + 1)
-      .map((line) => line.replace(/<[^>]*>/g, "").trim())
+      .map((line) => (converter === "vtt" ? vttText(line) : line).trim())
       .filter((line) => line !== "")
       .join(" ");
     entries.push({
@@ -169,24 +177,22 @@ function columnLetters(count: number): string {
   return letters || "A";
 }
 
-function convertCsv(id: string, text: string, name: string | undefined): CanonicalDocument {
+function convertCsv(id: string, text: string): CanonicalDocument {
   let rows: string[][];
   try {
-    rows = parse(text, { relax_column_count: true, skip_empty_lines: true, bom: true });
+    // Blank lines stay rows, so every record's range is its row in the sheet.
+    rows = parse(text, { relax_column_count: true, bom: true });
   } catch (cause) {
     throw new GroveIndexError("invalid_input", `Document "${id}" is not valid CSV.`, {
       details: { id },
       cause,
     });
   }
-  const sheet = (name === undefined ? id : (name.split(/[\\/]/).pop() ?? name)).replace(
-    /\.[^.]*$/,
-    "",
-  );
   const header = rows[0] ?? [];
   const entries: { text: string; anchor: Anchor }[] = [];
   rows.slice(1).forEach((row, i) => {
     const rowNumber = i + 2;
+    if (row.every((value) => value === "")) return;
     const lines: string[] = [];
     row.forEach((value, column) => {
       if (value === "") return;
@@ -197,7 +203,7 @@ function convertCsv(id: string, text: string, name: string | undefined): Canonic
       text: lines.join("\n"),
       anchor: {
         id: `r${rowNumber}`,
-        sheet: sheet === "" ? id : sheet,
+        sheet: id,
         range: `A${rowNumber}:${columnLetters(row.length)}${rowNumber}`,
       },
     });
@@ -206,12 +212,7 @@ function convertCsv(id: string, text: string, name: string | undefined): Canonic
 }
 
 /** Convert a document's bytes to a canonical document by its bare media type. */
-export function convert(
-  id: string,
-  body: Uint8Array,
-  mediaType: string,
-  name?: string,
-): CanonicalDocument {
+export function convert(id: string, body: Uint8Array, mediaType: string): CanonicalDocument {
   const text = () => new TextDecoder().decode(body);
   let result: CanonicalDocument;
   switch (mediaType) {
@@ -232,7 +233,7 @@ export function convert(
       result = convertCues(text(), mediaType, "srt");
       break;
     case "text/csv":
-      result = convertCsv(id, text(), name);
+      result = convertCsv(id, text());
       break;
     default:
       throw new GroveIndexError(
