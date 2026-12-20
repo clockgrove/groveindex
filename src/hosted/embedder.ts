@@ -1,4 +1,10 @@
-import { type Embedder, type EmbedderInput, normalize } from "../embedder.ts";
+import {
+  type Embedder,
+  type EmbedderInput,
+  type JobEmbedding,
+  type JobStatus,
+  normalize,
+} from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
 import { catalogModel, defaultBaseURL, maxInputsFor, ROUTES } from "./catalog.ts";
 import {
@@ -31,6 +37,8 @@ export interface HostedOptions {
    * counts tokens and prices text from the table; without it text has no price (`"unknown"`).
    */
   countTokens?: (text: string) => number;
+  /** Polling for the inputs the model embeds as jobs (video, audio, some images). */
+  jobs?: { pollIntervalMs?: number; timeoutMs?: number };
 }
 
 /** What a hosted embedder says about itself; holds the variable's name, never the key. */
@@ -79,6 +87,7 @@ class Hosted implements HostedEmbedder {
   readonly inputs: EmbedderInput[];
   readonly hosted: HostedDescriptor;
   readonly countTokens?: (text: string) => number;
+  readonly jobs?: JobEmbedding;
   embedImages?: (images: Uint8Array[]) => Promise<Float32Array[]>;
   embedAudio?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
   embedVideo?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
@@ -167,6 +176,36 @@ class Hosted implements HostedEmbedder {
       inputs: [...inputs],
     };
     if (options.countTokens !== undefined) this.countTokens = options.countTokens;
+    const pollIntervalMs = options.jobs?.pollIntervalMs ?? 5000;
+    const timeoutMs = options.jobs?.timeoutMs ?? 3_600_000;
+    for (const [name, v] of [
+      ["pollIntervalMs", pollIntervalMs],
+      ["timeoutMs", timeoutMs],
+    ] as const) {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0) {
+        throw new GroveIndexError("invalid_input", `jobs.${name} must be a non-negative number`);
+      }
+    }
+    const jobInputs = this.inputs.filter((i) => known?.jobInputs?.includes(i));
+    if (jobInputs.length > 0) {
+      this.jobs = {
+        inputs: jobInputs,
+        pollIntervalMs,
+        timeoutMs,
+        submit: (kind, media) => this.#job((jobs) => jobs.submit(kind, media)),
+        poll: async (job): Promise<JobStatus> => {
+          const r = await this.#job((jobs) => jobs.poll(job));
+          if (r.status !== "ready") return r;
+          return {
+            status: "ready",
+            segments: r.segments.map((s) => {
+              this.#checkDimension(s.vector.length);
+              return { ...s, vector: normalize(Float32Array.from(s.vector)) };
+            }),
+          };
+        },
+      };
+    }
     const kinds = {
       embedImages: "image",
       embedAudio: "audio",
@@ -224,6 +263,31 @@ class Hosted implements HostedEmbedder {
     );
   }
 
+  #checkDimension(got: number): void {
+    if (got !== this.dimension) {
+      throw new GroveIndexError(
+        "embedder_changed",
+        `${this.id} returned ${got} dimensions, expected ${this.dimension}`,
+        {
+          details: { expected: this.dimension, got },
+          hint: "the hosted model changed or the configured dimension is wrong",
+        },
+      );
+    }
+  }
+
+  async #job<T>(run: (jobs: NonNullable<RouteClient["jobs"]>) => Promise<T>): Promise<T> {
+    try {
+      const jobs = (await this.#connect()).jobs;
+      if (jobs === undefined) {
+        throw new GroveIndexError("remote_failed", `${this.id} has no job route`);
+      }
+      return await run(jobs);
+    } catch (err) {
+      throw this.#scrubbed(rateLimitedFrom(err) ?? err);
+    }
+  }
+
   async #embed(kind: HostedInput, items: (string | Uint8Array)[]): Promise<Float32Array[]> {
     const batches: (string | Uint8Array)[][] = [];
     for (let i = 0; i < items.length; i += this.#limit)
@@ -253,14 +317,7 @@ class Hosted implements HostedEmbedder {
   }
 
   async #one(kind: HostedInput, batch: (string | Uint8Array)[]): Promise<Float32Array[]> {
-    const building = (this.#client ??= this.#build());
-    let client: RouteClient;
-    try {
-      client = await building;
-    } catch (err) {
-      if (this.#client === building) this.#client = undefined;
-      throw err;
-    }
+    const client = await this.#connect();
     const raw = await client.embed(kind, batch);
     this.#requests++;
     if (raw.length !== batch.length) {
@@ -270,18 +327,19 @@ class Hosted implements HostedEmbedder {
       );
     }
     return raw.map((v) => {
-      if (v.length !== this.dimension) {
-        throw new GroveIndexError(
-          "embedder_changed",
-          `${this.id} returned ${v.length} dimensions, expected ${this.dimension}`,
-          {
-            details: { expected: this.dimension, got: v.length },
-            hint: "the hosted model changed or the configured dimension is wrong",
-          },
-        );
-      }
+      this.#checkDimension(v.length);
       return normalize(Float32Array.from(v));
     });
+  }
+
+  async #connect(): Promise<RouteClient> {
+    const building = (this.#client ??= this.#build());
+    try {
+      return await building;
+    } catch (err) {
+      if (this.#client === building) this.#client = undefined;
+      throw err;
+    }
   }
 
   async #build(): Promise<RouteClient> {

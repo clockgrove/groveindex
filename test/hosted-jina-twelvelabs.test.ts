@@ -224,4 +224,60 @@ describe("twelvelabs route", () => {
     }
     assert.ok(seen.length > 1, "the SDK retried");
   });
+
+  it("sends a marengo3.5 text query as multi_input", async () => {
+    const seen = stub(() => json({ data: [{ embedding: vec(512, 2) }] }));
+    const e = hostedEmbedder({ ...opts, model: "marengo3.5", fetch: original });
+    await e.embedTexts(["hello"]);
+    const b = bodyOf(seen[0]!);
+    assert.equal(b.model_name, "marengo3.5");
+    assert.equal(b.input_type, "multi_input");
+    assert.equal(b.multi_input.input_text, "hello");
+  });
+
+  it("offers jobs for the inputs the catalog lists", () => {
+    assert.deepEqual(hostedEmbedder(opts).jobs?.inputs, ["audio", "video"]);
+    assert.deepEqual(hostedEmbedder({ ...opts, model: "marengo3.5" }).jobs?.inputs, [
+      "image",
+      "audio",
+      "video",
+    ]);
+    assert.equal(hostedEmbedder({ ...opts, inputs: ["text"] }).jobs, undefined);
+    assert.equal(hostedEmbedder(opts).jobs?.pollIntervalMs, 5000);
+    assert.equal(hostedEmbedder(opts).jobs?.timeoutMs, 3_600_000);
+  });
+
+  it("submits and polls an embed task at the documented paths", async () => {
+    const seen = stub((s) =>
+      s.url.endsWith("/embed-v2/tasks")
+        ? json({ _id: "task1", status: "processing" })
+        : json({
+            _id: "task1",
+            status: "ready",
+            data: [
+              { embedding: vec(512, 2), start_sec: 6, end_sec: 12 },
+              { embedding: vec(512, 1), start_sec: 0, end_sec: 6 },
+            ],
+          }),
+    );
+    const e = hostedEmbedder({ ...opts, fetch: original });
+    assert.ok(e.jobs);
+    assert.equal(await e.jobs.submit("video", new Uint8Array([3, 3])), "task1");
+    assert.equal(seen[0]!.url, "https://api.twelvelabs.io/v1.3/embed-v2/tasks");
+    assert.equal(seen[0]!.headers.get("x-api-key"), KEY);
+    assert.equal(bodyOf(seen[0]!).video.media_source.base64_string, "AwM=");
+    const r = await e.jobs.poll("task1");
+    assert.equal(seen[1]!.url, "https://api.twelvelabs.io/v1.3/embed-v2/tasks/task1");
+    assert.equal(r.status, "ready");
+    if (r.status === "ready") {
+      assert.deepEqual(
+        r.segments.map((x) => [x.startS, x.endS]),
+        [
+          [0, 6],
+          [6, 12],
+        ],
+      );
+      assert.ok(Math.abs(norm(r.segments[0]!.vector) - 1) < 1e-5);
+    }
+  });
 });

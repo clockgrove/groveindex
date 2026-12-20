@@ -186,7 +186,9 @@ Any other dimension fails as `invalid_input` before any request. The client is g
 
 To search long text and transcripts by meaning while images stay in the local space, keep the local `embedder` and add the hosted one to `spaces`: `spaces: [hostedEmbedder({ route: "openai", vendor: "openai", model: "text-embedding-3-small", key: { keyEnv: "OPENAI_KEY" } })]`, or `--space openai/openai/text-embedding-3-small --space-key-env OPENAI_KEY`. It gets `text` and `transcript` views and each document's text; a find by words (with `embedQuery: true` or `--embed-query`) ranks them beside full text and images. `status({ checkDrift: true })` or `gidx status --check-drift` embeds a stored canary text again and reports each hosted space's cosine to the first, `null` when none is stored yet.
 
-Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. A variable that is unset or empty fails as `credential_missing`; a 429 that outlasts the SDK's retries fails as `rate_limited`, with `retryAfterMs` when the service says; a vector whose length is not the declared dimension fails as `embedder_changed`. `pending()` reports the units a sync would send and their `price` in US dollars: texts, and their tokens when the embedder was given the model's tokenizer as `countTokens`; images, and their pixels read from the image headers; audio and video clips, and their seconds when each view has a time anchor. The price is `"unknown"` where the vendor publishes none or a unit it is priced by was not counted; it is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL; `node scripts/check-prices.ts` checks them by hand against the live pages.
+Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. A variable that is unset or empty fails as `credential_missing`; a 429 that outlasts the SDK's retries fails as `rate_limited`, with `retryAfterMs` when the service says; a vector whose length is not the declared dimension fails as `embedder_changed`. `pending()` reports the units a sync would send and their `price` in US dollars: texts, and their tokens when the embedder was given the model's tokenizer as `countTokens`; images, and their pixels read from the image headers; audio and video clips, and their seconds, from each view's time anchor, else from the WAV or MP4, MOV or M4A headers. The price is `"unknown"` where the vendor publishes none or a unit it is priced by was not counted; it is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL; `node scripts/check-prices.ts` checks them by hand against the live pages.
+
+The `twelvelabs` route needs `twelvelabs-js@1.3.8` installed beside GroveIndex, an optional peer; without it a sync fails as `invalid_input` with that hint. Its models are `marengo3.0` (audio and video as jobs; text and images in one request) and `marengo3.5` (images, audio and video as jobs; text through multi-input). Indexing sends each job input as an embedding task and records the task id in the index before it waits. It polls every `jobs.pollIntervalMs` (default 5000) for up to `jobs.timeoutMs` (default one hour) per sync. Each segment a task returns becomes its own row of the view's kind, named `<view>#s<n>.<i>` and anchored `startS` and `endS`, offset by the view's own start; the view's own row stays. A sync that stops, or that outlasts the wait and fails as `remote_failed`, leaves the id recorded, and the next sync polls it instead of sending the media again. A task that failed fails the sync as `remote_failed` with the vendor's reason, and the next sync submits it again. Finished results are kept with the vector cache, so the same content is not sent twice.
 
 A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. Public search (`gidx public`, `find_public`, `searchPublic`) refuses a hosted embedder unless asked the same way, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
 
@@ -195,7 +197,7 @@ A hosted embedder sends its route the key from the variable named and the inputs
 - `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
 - `bedrock`: texts, image bytes, and for Nova document page images, audio and video bytes to `bedrock-runtime.<region>.amazonaws.com` (or the caller's `baseURL`), with the key from the variable named or the named profile's signature. It runs on `@aws-sdk/client-bedrock-runtime`, an optional peer dependency pinned at exactly 3.1194.0 that you install to use the route (a named profile also needs `@aws-sdk/credential-provider-ini` at exactly 3.974.2). It calls `InvokeModel` once per input, at most 4 calls at once per embedder, and the SDK's retries apply.
 - `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for the multimodal models, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
-- `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
+- `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`, media as embedding tasks.
 
 OpenAI, Google, Cohere and Voyage document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it.
 
@@ -228,18 +230,19 @@ The agent gets the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `
 
 ## Documentation
 
-| Guide                                      | What it covers                                                      |
-| ------------------------------------------ | ------------------------------------------------------------------- |
-| [Concepts](docs/concepts.md)               | Documents, views, fields, collections, spaces, freshness, origins   |
-| [Command line](docs/cli.md)                | Every `gidx` command, option, environment variable and output       |
-| [Library reference](docs/library.md)       | Every export, the `Index` contract, queries, hits and filters       |
-| [Documents](docs/documents.md)             | The canonical document format, text media types, anchors and assets |
-| [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, object stores, public images |
-| [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source      |
-| [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                             |
-| [Errors](docs/errors.md)                   | Every error code, its HTTP status and the fix                       |
-| [What leaves the machine](docs/privacy.md) | Every network call GroveIndex can make, and when                    |
-| [Search bench](docs/bench.md)              | How search quality and speed are measured, and the bars they meet   |
+| Guide                                      | What it covers                                                          |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| [Concepts](docs/concepts.md)               | Documents, views, fields, collections, spaces, freshness, origins       |
+| [Command line](docs/cli.md)                | Every `gidx` command, option, environment variable and output           |
+| [Library reference](docs/library.md)       | Every export, the `Index` contract, queries, hits and filters           |
+| [Documents](docs/documents.md)             | The canonical document format, text media types, anchors and assets     |
+| [Agent push](docs/agents.md)               | Put scrape, crawl, retrieve and blob results, or a saved result by path |
+| [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, object stores, public images     |
+| [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source          |
+| [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                                 |
+| [Errors](docs/errors.md)                   | Every error code, its HTTP status and the fix                           |
+| [What leaves the machine](docs/privacy.md) | Every network call GroveIndex can make, and when                        |
+| [Search bench](docs/bench.md)              | How search quality and speed are measured, and the bars they meet       |
 
 ## Get help
 

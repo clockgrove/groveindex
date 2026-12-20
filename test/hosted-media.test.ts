@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { audioFormat, imageMime, imagePixels, videoFormat } from "../src/hosted/media.ts";
+import {
+  audioFormat,
+  imageMime,
+  imagePixels,
+  mediaSeconds,
+  videoFormat,
+} from "../src/hosted/media.ts";
 
 const bytes = (...parts: (number[] | string)[]) =>
   Uint8Array.from(
@@ -80,5 +86,85 @@ describe("audio and video containers", () => {
     assert.equal(videoFormat(bytes([0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11])), "wmv");
     assert.throws(() => videoFormat(bytes([0, 0, 1, 0xb5])), /Bedrock accepts/);
     assert.throws(() => videoFormat(bytes("RIFF", [0, 0, 0, 0], "AVI ")), /Bedrock accepts/);
+  });
+});
+
+const u32 = (n: number) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+const le32 = (n: number) => u32(n).reverse();
+const box = (type: string, ...body: (number[] | string)[]) => {
+  const inner = bytes(...body);
+  return bytes(u32(8 + inner.length), type, [...inner]);
+};
+const wav = (dataSize: number, present: number) =>
+  bytes(
+    "RIFF",
+    le32(36 + dataSize),
+    "WAVE",
+    "fmt ",
+    le32(16),
+    [1, 0, 1, 0],
+    le32(48000),
+    le32(96000),
+    [2, 0, 16, 0],
+    "data",
+    le32(dataSize),
+    new Array(present).fill(0),
+  );
+const mvhd0 = box(
+  "mvhd",
+  [0, 0, 0, 0],
+  u32(0),
+  u32(0),
+  u32(1000),
+  u32(12500),
+  new Array(80).fill(0),
+);
+const mvhd1 = box(
+  "mvhd",
+  [1, 0, 0, 0],
+  new Array(16).fill(0),
+  u32(600),
+  [0, 0, 0, 0],
+  u32(6000),
+  new Array(80).fill(0),
+);
+const FTYP = box("ftyp", "isom", u32(0));
+
+describe("media length", () => {
+  it("reads a WAV's data size over its byte rate", () => {
+    assert.equal(mediaSeconds(wav(48000, 48000)), 0.5);
+    assert.equal(mediaSeconds(wav(96000, 10)), 1);
+    assert.equal(mediaSeconds(wav(0xffffffff, 10)), undefined);
+  });
+
+  it("reads an MP4's movie header, wherever the moov sits", () => {
+    assert.equal(mediaSeconds(bytes([...FTYP], [...box("moov", [...mvhd0])])), 12.5);
+    assert.equal(mediaSeconds(bytes([...FTYP], [...box("moov", [...mvhd1])])), 10);
+    assert.equal(
+      mediaSeconds(bytes([...FTYP], [...box("mdat", "abcdefgh")], [...box("moov", [...mvhd0])])),
+      12.5,
+    );
+  });
+
+  it("measures nothing it cannot read", () => {
+    assert.equal(mediaSeconds(new Uint8Array()), undefined);
+    assert.equal(mediaSeconds(bytes("not a media file at all")), undefined);
+    const whole = bytes([...FTYP], [...box("moov", [...mvhd0])]);
+    assert.equal(mediaSeconds(whole.subarray(0, whole.length - 10)), undefined);
+    assert.equal(mediaSeconds(bytes([...FTYP], [...box("moov")])), undefined);
+    assert.equal(mediaSeconds(wav(48000, 0).subarray(0, 30)), undefined);
+  });
+
+  it("leaves a fragmented MP4, whose movie header says 0, unmeasured", () => {
+    const fragmented = box(
+      "mvhd",
+      [0, 0, 0, 0],
+      u32(0),
+      u32(0),
+      u32(1000),
+      u32(0),
+      new Array(80).fill(0),
+    );
+    assert.equal(mediaSeconds(bytes([...FTYP], [...box("moov", [...fragmented])])), undefined);
   });
 });

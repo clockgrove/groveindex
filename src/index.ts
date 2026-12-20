@@ -10,6 +10,8 @@ export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
 export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
+export { FORMAT_FIELDS, PUT_FORMATS, fetchPublicImage, fromFormat } from "./formats.ts";
+export type { PutFormat } from "./formats.ts";
 export { sha256Hex } from "./source.ts";
 export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
 export type {
@@ -23,7 +25,13 @@ export type {
 } from "./source.ts";
 
 export { cosine, inputsOf, normalize } from "./embedder.ts";
-export type { Embedder, EmbedderInput } from "./embedder.ts";
+export type {
+  Embedder,
+  EmbedderInput,
+  JobEmbedding,
+  JobSegment,
+  JobStatus,
+} from "./embedder.ts";
 export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 export {
   AUDIO_EXTENSIONS,
@@ -53,6 +61,7 @@ export type {
   FilterOp,
   FilterTerm,
   Hit,
+  JobRecord,
   Provenance,
   Row,
   Scalar,

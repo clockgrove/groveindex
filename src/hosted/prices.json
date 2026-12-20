@@ -342,6 +342,42 @@
     "source": "https://www.twelvelabs.io/pricing"
   },
   {
+    "route": "twelvelabs",
+    "vendor": "twelvelabs",
+    "model": "marengo3.5",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://www.twelvelabs.io/pricing"
+  },
+  {
+    "route": "twelvelabs",
+    "vendor": "twelvelabs",
+    "model": "marengo3.5",
+    "input": "image",
+    "unit": "image",
+    "usd": "unknown",
+    "source": "https://www.twelvelabs.io/pricing"
+  },
+  {
+    "route": "twelvelabs",
+    "vendor": "twelvelabs",
+    "model": "marengo3.5",
+    "input": "audio",
+    "unit": "audio minute",
+    "usd": "unknown",
+    "source": "https://www.twelvelabs.io/pricing"
+  },
+  {
+    "route": "twelvelabs",
+    "vendor": "twelvelabs",
+    "model": "marengo3.5",
+    "input": "video",
+    "unit": "video minute",
+    "usd": "unknown",
+    "source": "https://www.twelvelabs.io/pricing"
+  },
+  {
     "route": "gateway",
     "vendor": "openai",
     "model": "text-embedding-3-small",

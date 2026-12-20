@@ -3,9 +3,10 @@ import { readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
-import type { Example, FindQuery, Index } from "./contract.ts";
+import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
+import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
@@ -110,13 +111,20 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
  * The MCP endpoint is served at /mcp over the same index, behind the same key.
  */
 export async function serveCommand(
-  o: Globals & { host?: string; port?: string } & BlobFlags,
+  o: Globals & { host?: string; port?: string; allowRoot?: string[] } & BlobFlags,
   io: Io,
 ): Promise<void> {
   if (o.remote !== undefined) {
     throw invalid("serve runs the local index of the folder.", "Drop --remote.");
   }
   const blobSource = blobSourceOptions(o);
+  const allowedRoots = (o.allowRoot ?? []).map((dir) => {
+    try {
+      return realpathSync(dir);
+    } catch {
+      throw invalid(`The allowed root "${dir}" does not exist.`);
+    }
+  });
   const index = await openSurfaceIndex(o);
   let server: Awaited<ReturnType<typeof startServer>>;
   try {
@@ -128,6 +136,7 @@ export async function serveCommand(
       mcp: mcpHttpHandler(() => ({
         folder: o.folder,
         index: async () => index,
+        ...(allowedRoots.length > 0 && { allowedRoots }),
         ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
       })),
       ...(blobSource !== undefined && { blobSource }),
@@ -325,10 +334,24 @@ function build(io: Io): Command {
     .description("index documents by id: markdown with frontmatter, JSON, or JSONL")
     .argument("[file]", "the file to read; standard input when absent or -")
     .option("--id <id>", "the id of a markdown document")
+    .option("--format <name>", `map a tool result: ${PUT_FORMATS.join(", ")}`)
     .option("--transcriber <id>", "a paid or off-machine transcriber allowed to run on the audio")
     .action(
-      async (file: string | undefined, o: { id?: string; transcriber?: string }, cmd: Command) => {
+      async (
+        file: string | undefined,
+        o: { id?: string; format?: string; transcriber?: string },
+        cmd: Command,
+      ) => {
         const g = globals(cmd);
+        if (o.format !== undefined) {
+          if (!(PUT_FORMATS as readonly string[]).includes(o.format)) {
+            throw invalid(
+              `Unknown format "${o.format}".`,
+              `Choose one of: ${PUT_FORMATS.join(", ")}.`,
+            );
+          }
+          if (o.id !== undefined) throw invalid("--id does not go with --format.");
+        }
         let body: string;
         if (file === undefined || file === "-") {
           body = await (io.stdin ?? readStdin)();
@@ -339,7 +362,18 @@ function build(io: Io): Command {
             throw invalid(`Cannot read "${file}".`, (e as NodeJS.ErrnoException).code);
           }
         }
-        const documents = parsePutBody(body, o.id);
+        let documents: PutDocument[];
+        if (o.format === undefined) {
+          documents = parsePutBody(body, o.id);
+        } else {
+          let json: unknown;
+          try {
+            json = JSON.parse(body);
+          } catch {
+            throw invalid("The body is not valid JSON.");
+          }
+          documents = await fromFormat(o.format as PutFormat, json);
+        }
         const index = await openSurfaceIndex(g);
         try {
           const r = await index.put(
@@ -592,17 +626,23 @@ function build(io: Io): Command {
     )
     .option("--blob-region <name>", "the blob source's region")
     .option(
+      "--allow-root <dir>",
+      "a folder the MCP put tool may read files from over HTTP; repeatable",
+      collect,
+    )
+    .option(
       "--blob-credential <field=VARIABLE>",
       "a credential field read from this environment variable; repeatable",
       (v: string, all: string[]) => [...all, v],
       [] as string[],
     )
-    .action((o: BlobFlags & { host: string; port: string }, cmd: Command) =>
+    .action((o: BlobFlags & { host: string; port: string; allowRoot?: string[] }, cmd: Command) =>
       serveCommand(
         {
           ...globals(cmd),
           host: o.host,
           port: o.port,
+          ...(o.allowRoot !== undefined && { allowRoot: o.allowRoot }),
           ...(o.blobSource !== undefined && { blobSource: o.blobSource }),
           ...(o.blobEndpoint !== undefined && { blobEndpoint: o.blobEndpoint }),
           ...(o.blobRegion !== undefined && { blobRegion: o.blobRegion }),
