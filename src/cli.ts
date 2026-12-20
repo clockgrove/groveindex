@@ -2,8 +2,9 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
-import type { Example, FindQuery } from "./contract.ts";
+import type { Example, FindQuery, Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import { startServer } from "./server.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import {
@@ -19,8 +20,6 @@ export interface Io {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
 }
-
-type McpHandler = (request: Request) => Promise<Response>;
 
 interface Globals extends SurfaceOptions {
   json?: boolean;
@@ -40,12 +39,11 @@ function parseCount(name: string, text: string): number {
 
 /**
  * `gidx serve`: the local index of the folder over HTTP until SIGINT or SIGTERM.
- * `mcp` is the spot for the MCP endpoint, served at /mcp behind the same key.
+ * The MCP endpoint is served at /mcp over the same index, behind the same key.
  */
 export async function serveCommand(
   o: Globals & { host?: string; port?: string },
   io: Io,
-  mcp?: McpHandler,
 ): Promise<void> {
   if (o.remote !== undefined) {
     throw invalid("serve runs the local index of the folder.", "Drop --remote.");
@@ -58,7 +56,7 @@ export async function serveCommand(
       keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
       host: o.host ?? "127.0.0.1",
       port: o.port === undefined ? 7700 : parseCount("--port", o.port),
-      ...(mcp !== undefined && { mcp }),
+      mcp: mcpHttpHandler(() => ({ folder: o.folder, index: async () => index })),
     });
   } catch (e) {
     await closeIndex(index);
@@ -75,7 +73,7 @@ export async function serveCommand(
   await closeIndex(index);
 }
 
-function build(io: Io, mcp?: McpHandler): Command {
+function build(io: Io): Command {
   const version = (
     JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
       version: string;
@@ -216,8 +214,25 @@ function build(io: Io, mcp?: McpHandler): Command {
     .option("--host <host>", "the address to listen on", "127.0.0.1")
     .option("--port <n>", "the port; 0 picks any free one", "7700")
     .action((o: { host: string; port: string }, cmd: Command) =>
-      serveCommand({ ...globals(cmd), host: o.host, port: o.port }, io, mcp),
+      serveCommand({ ...globals(cmd), host: o.host, port: o.port }, io),
     );
+
+  sub("mcp")
+    .description("run the MCP server over stdio")
+    .action(async (_o, cmd: Command) => {
+      const g = globals(cmd);
+      let opened: Index | undefined;
+      await serveMcpStdio({
+        folder: g.folder,
+        index: async () => {
+          opened ??= await openSurfaceIndex(g);
+          return opened;
+        },
+        ...(g.remote === undefined && { setup: () => setup(g) }),
+      });
+      await new Promise<void>((resolve) => process.stdin.once("close", resolve));
+      if (opened !== undefined) await closeIndex(opened);
+    });
 
   return program;
 }
@@ -228,11 +243,10 @@ export async function main(
     stdout: (t) => process.stdout.write(t),
     stderr: (t) => process.stderr.write(t),
   },
-  mcp?: McpHandler,
 ): Promise<number> {
   const json = argv.includes("--json");
   try {
-    await build(io, mcp).parseAsync(argv, { from: "user" });
+    await build(io).parseAsync(argv, { from: "user" });
     return 0;
   } catch (e) {
     if (e instanceof CommanderError && e.exitCode === 0) return 0;
