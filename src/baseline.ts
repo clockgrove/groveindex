@@ -19,24 +19,9 @@ import { assertSupportedPlatform } from "./platform.ts";
 import { modelFolder, setupModel, sha256File } from "./setup.ts";
 import { chooseSpeech, DEFAULT_SPEECH_MODEL, speechManifest } from "./speech.ts";
 import { playwrightInstaller } from "./web/setup.ts";
+import { BASELINE_PIECES, BASELINE_TITLES, FFMPEG_RELEASE, ffmpegPathFor } from "./pieces.ts";
 
-export const BASELINE_PIECES: BaselinePieceName[] = [
-  "siglip2",
-  "clap",
-  "whisper",
-  "ocr",
-  "ffmpeg",
-  "browser",
-];
-
-export const BASELINE_TITLES: Record<BaselinePieceName, string> = {
-  siglip2: "SigLIP 2 image and text model",
-  clap: "CLAP audio and text model",
-  whisper: "Whisper large-v3-turbo speech model",
-  ocr: "OCR engine with English data",
-  ffmpeg: "FFmpeg build",
-  browser: "Chromium headless shell for web pages",
-};
+export { BASELINE_PIECES, BASELINE_TITLES, missingPiece } from "./pieces.ts";
 
 export interface FfmpegBuild {
   /** sha256 and size of the downloaded .gz. */
@@ -98,7 +83,7 @@ export const BASELINE_PINS: BaselinePins = {
     bytes: 15400601,
   },
   ffmpeg: {
-    release: "b6.1.1",
+    release: FFMPEG_RELEASE,
     base: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1",
     builds: {
       "linux-x64": {
@@ -180,8 +165,7 @@ export function installedFfmpegPath(
   platform?: Platform,
   pins: BaselinePins = BASELINE_PINS,
 ): string {
-  const win = (platform ?? { platform: process.platform }).platform === "win32";
-  return join(modelsDir, "ffmpeg", pins.ffmpeg.release, win ? "ffmpeg.exe" : "ffmpeg");
+  return ffmpegPathFor(modelsDir, pins.ffmpeg.release, platform);
 }
 
 export function browserExecutable(
@@ -405,15 +389,4 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
     options.installBrowser ?? playwrightInstaller((m) => say(`browser: ${m}`)),
   );
   return baselineReadiness(modelsDir, options);
-}
-
-/** What an error caused by a missing baseline piece carries: the fix in its message, and the piece and the fix in its `details`. */
-export function missingPiece(piece: BaselinePieceName): {
-  fix: string;
-  details: { piece: BaselinePieceName; title: string; setup: string; mcpTool: string };
-} {
-  return {
-    fix: `Run \`gidx setup\` (or the MCP \`setup\` tool) to install ${BASELINE_TITLES[piece]} (${piece}).`,
-    details: { piece, title: BASELINE_TITLES[piece], setup: "gidx setup", mcpTool: "setup" },
-  };
 }

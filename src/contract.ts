@@ -183,6 +183,8 @@ export interface ConversionWarning {
   code: string;
   message: string;
   converter?: string;
+  /** Structured facts about the warning, e.g. the baseline piece a fix needs. */
+  details?: Record<string, unknown>;
 }
 
 /** A kept conversion made by an older revision of its converter. */

@@ -44,6 +44,8 @@ export interface FeedSourceOptions {
   /** Fetch only public https URLs. */
   publicOnly?: boolean;
   ffmpeg?: string;
+  /** Where `gidx setup` installed FFmpeg; the default models folder when absent. */
+  modelsDir?: string;
   env?: NodeJS.ProcessEnv;
   /** As the folder source's: FFmpeg's scene-change threshold for a video enclosure's frames. */
   sceneThreshold?: number;
@@ -263,6 +265,7 @@ export function feedSource(o: FeedSourceOptions): Source {
   const decodeOptions = {
     ...(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg }),
     ...(o.env === undefined ? {} : { env: o.env }),
+    ...(o.modelsDir === undefined ? {} : { modelsDir: o.modelsDir }),
   };
 
   async function episodes(feedUrl: string, ffmpeg: () => string | null): Promise<SourceDocument[]> {

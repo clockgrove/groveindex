@@ -146,10 +146,10 @@ const exampleInput = z.union([
 
 async function toExample(ctx: McpContext, e: z.infer<typeof exampleInput>): Promise<Example> {
   if ("file" in e) {
-    return exampleFromFile(
-      resolveInside(ctx.folder, e.file),
-      ctx.ffmpeg === undefined ? {} : { ffmpeg: ctx.ffmpeg },
-    );
+    return exampleFromFile(resolveInside(ctx.folder, e.file), {
+      ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+      ...(ctx.models !== undefined && { models: ctx.models }),
+    });
   }
   return e;
 }
@@ -269,6 +269,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
               ...(rebuild && { rebuild: true }),
               ...(ignoreRobots && { ignoreRobots: true }),
               ...(web.state !== undefined && { state: web.state }),
+              ...(ctx.models !== undefined && { models: ctx.models }),
               ...(web.capture !== undefined && { capture: web.capture }),
             })),
           };
@@ -278,6 +279,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
             ...(await indexFolder(await index(), ctx.folder, {
               ...(rebuild && { rebuild: true }),
               ...(ctx.state !== undefined && { state: ctx.state }),
+              ...(ctx.models !== undefined && { models: ctx.models }),
               ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
               ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
               ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
@@ -288,6 +290,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ...(await indexFeeds(await index(), {
             ...(rebuild && { rebuild: true }),
             ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+            ...(ctx.models !== undefined && { models: ctx.models }),
             ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
             ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
             ...(feeds !== undefined && { feeds }),

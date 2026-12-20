@@ -243,7 +243,7 @@ describe("the shipped manifest", () => {
 });
 
 describe("offline loading", () => {
-  it("fails with an error naming setupModel and makes no network call", async () => {
+  it("fails with an error naming the piece and gidx setup, and makes no network call", async () => {
     const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
     const real = globalThis.fetch;
     let calls = 0;
@@ -260,7 +260,10 @@ describe("offline loading", () => {
       await assert.rejects(loadSiglip2(dir), (e: unknown) => {
         assert.ok(e instanceof GroveIndexError);
         assert.equal(e.code, "model_missing");
-        assert.match(e.message, /setupModel/);
+        assert.match(e.message, /siglip2/);
+        assert.match(e.message, /gidx setup/);
+        assert.match(e.hint ?? "", /setupModel/);
+        assert.equal(e.details.piece, "siglip2");
         return true;
       });
     } finally {

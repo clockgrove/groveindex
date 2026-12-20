@@ -209,7 +209,7 @@ describe("playwrightCapture (fake chromium)", () => {
         e instanceof GroveIndexError &&
         e.code === "browser_missing" &&
         e.message.includes("Chromium headless shell") &&
-        (e.hint ?? "").includes("gidx setup web"),
+        (e.hint ?? "").includes("gidx setup"),
     );
     const remote = fakeChromium(new Error("refused"));
     await assert.rejects(

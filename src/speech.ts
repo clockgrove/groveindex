@@ -75,7 +75,7 @@ const unusableChoice = (file: string, reason: string, cause?: unknown): GroveInd
     "invalid_input",
     `The speech choice in "${file}" cannot be used (${reason}).`,
     {
-      hint: `Record one again with \`gidx setup audio --speech <${SPEECH_MODELS.join("|")}>\`.`,
+      hint: `Record the speech model again with \`gidx setup\`.`,
       details: { file, reason },
       ...(cause !== undefined && { cause }),
     },

@@ -54,7 +54,7 @@ export interface SetupWebOptions extends BrowserChoice {
 }
 
 const RETRY_HINT =
-  "Retry `gidx setup web`, or use an installed Chrome with `gidx setup web --channel chrome`.";
+  "Retry `gidx setup`, or use an installed Chrome with `gidx setup --channel chrome`.";
 
 export function playwrightInstaller(
   onProgress?: (message: string) => void,

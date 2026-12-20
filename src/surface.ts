@@ -39,7 +39,13 @@ import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
 import { ScriptedCapture } from "./web/scripted-capture.ts";
 import { type BrowserChoice, readBrowserChoice, recordBrowserChoice } from "./web/setup.ts";
-import { type SetupBaselineOptions, baselineReadiness, setupBaseline } from "./baseline.ts";
+import {
+  type SetupBaselineOptions,
+  baselineReadiness,
+  browserExecutable,
+  missingPiece,
+  setupBaseline,
+} from "./baseline.ts";
 import { WEB_FIELDS, webSource } from "./web/source.ts";
 
 export interface SurfaceOptions {
@@ -89,6 +95,7 @@ const folderSourceFor = (folder: string, o: FolderOptions) =>
     ...(o.converters !== undefined && { converters: o.converters }),
     ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+    modelsDir: o.models ?? defaultModelsDir(),
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
     ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
   });
@@ -110,8 +117,10 @@ async function loadAudioSpace(g: SurfaceOptions): Promise<Embedder> {
   if (g.embedder === "scripted") return new ScriptedAudioEmbedder();
   const space = (await installedAudioModels(g.models ?? defaultModelsDir())).spaces?.[0];
   if (space === undefined) {
-    throw new GroveIndexError("model_missing", "The audio model is not installed.", {
-      hint: "Run gidx setup",
+    const piece = missingPiece("clap");
+    throw new GroveIndexError("model_missing", `The audio model is not installed. ${piece.fix}`, {
+      hint: piece.fix,
+      details: piece.details,
     });
   }
   return space;
@@ -141,6 +150,7 @@ export function publicSurface(
         return searchPublic(query, {
           audioEmbedder: await (audio ??= loadAudioSpace(g)),
           ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          modelsDir: g.models ?? defaultModelsDir(),
           providers,
         });
       }
@@ -281,6 +291,7 @@ export function indexFeeds(
     opml,
     state,
     ffmpeg,
+    models,
     publicOnly,
     rebuild,
     sceneThreshold,
@@ -292,6 +303,7 @@ export function indexFeeds(
     opml?: string;
     state?: string;
     ffmpeg?: string;
+    models?: string;
     publicOnly?: boolean;
     rebuild?: boolean;
   },
@@ -302,6 +314,7 @@ export function indexFeeds(
     cacheDir: join(state ?? defaultStateDir(), "feeds"),
     ...(publicOnly !== undefined && { publicOnly }),
     ...(ffmpeg !== undefined && { ffmpeg }),
+    modelsDir: models ?? defaultModelsDir(),
     ...(sceneThreshold !== undefined && { sceneThreshold }),
     ...(frameEveryS !== undefined && { frameEveryS }),
   });
@@ -318,6 +331,8 @@ export interface WebIndexOptions {
   /** Index pages robots.txt disallows. */
   ignoreRobots?: boolean;
   state?: string;
+  /** The models folder holding the browser `gidx setup` installed. */
+  models?: string;
   /** Renders changed pages; the recorded browser choice when absent. */
   capture?: () => Capture | Promise<Capture>;
 }
@@ -337,7 +352,17 @@ export async function indexWeb(
     robots: o.ignoreRobots !== true,
     force: o.rebuild === true,
     onSkip: (url, reason) => skipped.push({ url, reason }),
-    capture: o.capture ?? (async () => playwrightCapture(await readBrowserChoice(stateDir))),
+    capture:
+      o.capture ??
+      (async () => {
+        const choice = await readBrowserChoice(stateDir);
+        const own = Object.keys(choice).length === 0;
+        const executablePath = own ? browserExecutable(o.models ?? defaultModelsDir()) : undefined;
+        return playwrightCapture({
+          ...choice,
+          ...(executablePath !== undefined && { executablePath }),
+        });
+      }),
   });
   const result = await syncSource(index, source, o.rebuild === true ? { rebuild: true } : {});
   return { ...result, skipped };
@@ -382,7 +407,7 @@ export async function folderStatus(
  */
 export async function exampleFromFile(
   path: string,
-  { ffmpeg }: { ffmpeg?: string } = {},
+  { ffmpeg, models }: { ffmpeg?: string; models?: string } = {},
 ): Promise<Example> {
   let bytes: Buffer;
   try {
@@ -399,7 +424,12 @@ export async function exampleFromFile(
     return { image: bytes.toString("base64") };
   }
   const data = new Uint8Array(bytes);
-  const found = isWav(data) ? null : resolveFfmpeg(ffmpeg === undefined ? {} : { ffmpeg });
+  const found = isWav(data)
+    ? null
+    : resolveFfmpeg({
+        ...(ffmpeg === undefined ? {} : { ffmpeg }),
+        modelsDir: models ?? defaultModelsDir(),
+      });
   return { audio: toBase64(encodeWav(await decodeAudio(data, { ffmpeg: found }))) };
 }
 

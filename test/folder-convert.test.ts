@@ -364,12 +364,12 @@ describe("what a folder's conversions report", () => {
     }
   });
 
-  it("lists a missing converter with its install command and a broken file's warning", async () => {
+  it("does not list the wasm alternative as missing while native liteparse is available, and keeps a broken file's warning", async () => {
     const index = await openSurfaceIndex({ folder, index: indexDir, state, embedder: "scripted" });
     try {
       const status = await folderStatus(index, folder, { state });
       const missing = status.conversion?.missing.find((m) => m.converter === "liteparse-wasm");
-      assert.match(missing?.install ?? "", /^npm install /);
+      assert.equal(missing, undefined);
       const warning = status.conversion?.warnings.find((w) => w.id === "broken.pdf");
       assert.ok(warning?.code);
     } finally {
@@ -395,7 +395,7 @@ describe("what a folder's conversions report", () => {
       { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) },
     );
     assert.equal(code, 0, stderr);
-    assert.match(stdout, /^converter liteparse-wasm: missing .*\(install: npm install .*\)$/m);
+    assert.doesNotMatch(stdout, /^converter liteparse-wasm: missing/m);
     assert.match(stdout, /^warning broken\.pdf: \S+: /m);
   });
 

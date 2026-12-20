@@ -422,6 +422,7 @@ function build(io: Io): Command {
               ...(o.rebuild && { rebuild: true }),
               ...(o.ignoreRobots && { ignoreRobots: true }),
               ...(g.state !== undefined && { state: g.state }),
+              ...(g.models !== undefined && { models: g.models }),
               ...(capture !== undefined && { capture }),
             });
             print(
@@ -552,11 +553,7 @@ function build(io: Io): Command {
       ) => {
         const g = globals(cmd);
         const like: Example[] = [
-          ...(await Promise.all(
-            (o.like ?? []).map((f) =>
-              exampleFromFile(f, g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg }),
-            ),
-          )),
+          ...(await Promise.all((o.like ?? []).map((f) => exampleFromFile(f, folderOptions(g))))),
           ...(o.likeId ?? []).map((id) => ({ id })),
         ];
         if (words.length === 0 && like.length === 0) {
@@ -623,9 +620,7 @@ function build(io: Io): Command {
           throw invalid(`--media is ${o.media}.`, "Use image, audio or video.");
         }
         const example =
-          o.like === undefined
-            ? undefined
-            : await exampleFromFile(o.like, g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg });
+          o.like === undefined ? undefined : await exampleFromFile(o.like, folderOptions(g));
         const query: PublicQuery = {
           words: words.join(" "),
           media: o.media,

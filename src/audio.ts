@@ -2,7 +2,9 @@ import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, extname, join } from "node:path";
 import type { DecoderStatus } from "./contract.ts";
+import { ffmpegPathFor, missingPiece } from "./pieces.ts";
 import { GroveIndexError } from "./errors.ts";
+import { defaultModelsDir } from "./paths.ts";
 
 export const AUDIO_RATE = 48000;
 export const WINDOW_S = 10;
@@ -202,7 +204,10 @@ const isExecutable = (path: string): boolean => {
   }
 };
 
-export function resolveFfmpeg(o: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = {}): string | null {
+/** An FFmpeg: the named one, else the first on PATH, else the build `gidx setup` installed in the models folder. */
+export function resolveFfmpeg(
+  o: { ffmpeg?: string; env?: NodeJS.ProcessEnv; modelsDir?: string } = {},
+): string | null {
   const env = o.env ?? process.env;
   const named = o.ffmpeg ?? (env.GROVEINDEX_FFMPEG ? env.GROVEINDEX_FFMPEG : undefined);
   if (named !== undefined) return isExecutable(named) ? named : null;
@@ -213,12 +218,13 @@ export function resolveFfmpeg(o: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = 
     const candidate = join(dir, name);
     if (isExecutable(candidate)) return candidate;
   }
-  return null;
+  const installed = ffmpegPathFor(o.modelsDir ?? defaultModelsDir(env));
+  return isExecutable(installed) ? installed : null;
 }
 
 /** The audio decoders this FFmpeg lookup finds: WAV, built in, and FFmpeg, found or not. */
 export function audioDecoders(
-  o: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = {},
+  o: { ffmpeg?: string; env?: NodeJS.ProcessEnv; modelsDir?: string } = {},
 ): DecoderStatus[] {
   const ffmpeg = resolveFfmpeg(o);
   return [
@@ -318,9 +324,10 @@ export async function decodeAudio(
 ): Promise<Float32Array> {
   if (isWav(bytes)) return toMono48k(decodeWav(bytes));
   if (o.ffmpeg === null) {
-    throw fail("This audio is not a WAV file and no FFmpeg is available to decode it.", {
-      hint: "Install FFmpeg on PATH or set GROVEINDEX_FFMPEG to its executable.",
-      details: { reason: "decoder_missing", decoder: "ffmpeg" },
+    const piece = missingPiece("ffmpeg");
+    throw fail(`This audio is not a WAV file and FFmpeg is not installed. ${piece.fix}`, {
+      hint: `${piece.fix} Or put FFmpeg on PATH or set GROVEINDEX_FFMPEG to its executable.`,
+      details: { reason: "decoder_missing", decoder: "ffmpeg", ...piece.details },
     });
   }
   return toMono48k(decodeWav(await decodeWithFfmpeg(o.ffmpeg, bytes)));
