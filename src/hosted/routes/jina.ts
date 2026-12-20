@@ -1,20 +1,6 @@
 import { GroveIndexError } from "../../errors.ts";
 import { HttpStatusError, type RouteContext, type RouteFactory } from "../route.ts";
-
-const MAX_RETRIES = 2;
-const MAX_WAIT_MS = 30_000;
-const DEFAULT_WAIT_MS = 1_000;
-
-export type Sleep = (ms: number) => Promise<void>;
-const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function waitMs(res: Response): number {
-  const s = Number(res.headers.get("retry-after"));
-  if (res.headers.get("retry-after") === null || !Number.isFinite(s) || s < 0) {
-    return DEFAULT_WAIT_MS;
-  }
-  return Math.min(Math.round(s * 1000), MAX_WAIT_MS);
-}
+import { MAX_RETRIES, realSleep, type Sleep, waitMs } from "./retry.ts";
 
 async function post(ctx: RouteContext, body: unknown, sleep: Sleep): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
@@ -25,7 +11,7 @@ async function post(ctx: RouteContext, body: unknown, sleep: Sleep): Promise<Res
     });
     if (res.ok) return res;
     if (res.status === 429 && attempt < MAX_RETRIES) {
-      const wait = waitMs(res);
+      const wait = waitMs(res.headers);
       await res.text().catch(() => "");
       await sleep(wait);
       continue;

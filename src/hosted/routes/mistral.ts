@@ -1,20 +1,7 @@
 import { GroveIndexError } from "../../errors.ts";
 import { imageMime } from "../media.ts";
 import { HttpStatusError, type RouteFactory } from "../route.ts";
-import type { Sleep } from "./jina.ts";
-
-const MAX_RETRIES = 2;
-const MAX_WAIT_MS = 30_000;
-const DEFAULT_WAIT_MS = 1_000;
-
-const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function waitMs(headers: Headers | undefined): number {
-  const raw = headers?.get("retry-after") ?? null;
-  const s = Number(raw);
-  if (raw === null || !Number.isFinite(s) || s < 0) return DEFAULT_WAIT_MS;
-  return Math.min(Math.round(s * 1000), MAX_WAIT_MS);
-}
+import { MAX_RETRIES, realSleep, type Sleep, waitMs } from "./retry.ts";
 
 interface SdkError {
   statusCode?: number;
