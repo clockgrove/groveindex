@@ -93,3 +93,13 @@ export async function exists(path: string): Promise<boolean> {
     () => false,
   );
 }
+
+/** `setupModel` for each manifest in turn: exactly those manifests' files, no others. */
+export async function setupModels(
+  options: Omit<SetupOptions, "manifest"> & { manifests: ModelManifest[] },
+): Promise<{ dirs: string[] }> {
+  const { manifests, ...each } = options;
+  const dirs: string[] = [];
+  for (const manifest of manifests) dirs.push((await setupModel({ ...each, manifest })).dir);
+  return { dirs };
+}

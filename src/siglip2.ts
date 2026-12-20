@@ -29,6 +29,17 @@ export async function assertModelFiles(
   return dir;
 }
 
+/** The vector size of an embedding model's manifest; a manifest without one is not an embedder. */
+export function requireDimension(manifest: ModelManifest): number {
+  if (manifest.dimension === undefined) {
+    throw new GroveIndexError(
+      "invalid_input",
+      `The ${manifest.id} manifest has no dimension, so it cannot load as an embedder.`,
+    );
+  }
+  return manifest.dimension;
+}
+
 // Transformers.js is loaded on demand: it is large, and its types are loose across modules.
 // biome-ignore lint/suspicious/noExplicitAny: Transformers.js is loaded untyped
 type Tjs = Record<string, any>;
@@ -44,6 +55,7 @@ export async function loadSiglip2(
   options: { platform?: { platform: string; arch: string } } = {},
 ): Promise<Embedder> {
   assertSupportedPlatform(options.platform);
+  const dimension = requireDimension(manifest);
   await assertModelFiles(modelsDir, manifest);
   const tjs: Tjs = await import("@huggingface/transformers");
   tjs.env.allowRemoteModels = false;
@@ -66,7 +78,7 @@ export async function loadSiglip2(
   return {
     id: manifest.id,
     revision: manifest.revision,
-    dimension: manifest.dimension,
+    dimension,
     async embedTexts(texts) {
       const inputs = tokenizer(texts, {
         padding: "max_length",

@@ -324,6 +324,14 @@ describe("gidx serve blob source flags", () => {
     assert.equal(blobSourceOptions({}), undefined);
   });
 
+  test("an unknown setup target is invalid_input naming image and audio", async () => {
+    const r = await gidx(["setup", "video", "--json"]);
+    assert.equal(r.code, 1);
+    const e = JSON.parse(r.stderr).error;
+    assert.equal(e.code, "invalid_input");
+    assert.match(e.hint, /image.*audio/);
+  });
+
   test("an unknown field, a missing = and flags without a source are invalid_input", () => {
     for (const o of [
       { blobSource: "s3://b", blobCredential: ["password=X"] },
