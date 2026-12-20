@@ -1,19 +1,19 @@
 /**
- * Set outliers (design section 7.5, #366): every member of a set gets its mean cosine distance to
- * every other member, and the whole set comes back ranked most distant first, uncut. The distance
- * is a free ranking, never a verdict: it tracks subject and pose as much as style, so core asks a
- * decision call which of the most distant members are drawn in a different style. Free.
+ * Set outliers: every member of a set gets its mean cosine distance to every other member, and
+ * the whole set comes back ranked most distant first, uncut. The distance is a free ranking,
+ * never a verdict: it tracks subject and pose as much as style, so a caller decides which of the
+ * most distant members are really different.
  */
 /** A set smaller than this has no spread to rank. */
 const MIN_MEMBERS = 3;
 
 export interface Member {
-  address: string;
+  id: string;
   vector: Float32Array;
 }
 
 export interface RankedMember {
-  address: string;
+  id: string;
   /** Mean cosine distance to every other member of the set. */
   distance: number;
 }
@@ -35,7 +35,7 @@ function distance(a: Float32Array, b: Float32Array): number {
 }
 
 /**
- * Every member's mean distance to the rest of the set, most distant first (ties by address), with
+ * Every member's mean distance to the rest of the set, most distant first (ties by id), with
  * no cut. A set under three members has no spread and ranks nothing.
  */
 export function findOutliers(members: readonly Member[]): RankedMember[] {
@@ -48,6 +48,6 @@ export function findOutliers(members: readonly Member[]): RankedMember[] {
       sums[j] = (sums[j] as number) + d;
     }
   return members
-    .map((m, i) => ({ address: m.address, distance: (sums[i] as number) / (members.length - 1) }))
-    .sort((a, b) => b.distance - a.distance || (a.address < b.address ? -1 : 1));
+    .map((m, i) => ({ id: m.id, distance: (sums[i] as number) / (members.length - 1) }))
+    .sort((a, b) => b.distance - a.distance || (a.id < b.id ? -1 : 1));
 }

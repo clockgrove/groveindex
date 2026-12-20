@@ -1,0 +1,261 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, describe, it } from "node:test";
+import { type PinnedDownload, pinnedDownload } from "../src/download.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
+import { loadSiglip2 } from "../src/siglip2.ts";
+import { modelFolder, setupModel } from "../src/setup.ts";
+
+const REV = "a".repeat(40);
+const contents: Record<string, string> = {
+  "config.json": '{"a":1}',
+  "onnx/vision_model.onnx": "vision-bytes",
+  "onnx/text_model_int8.onnx": "text-bytes",
+};
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+function serve(
+  handler: (path: string) => string | undefined,
+): Promise<{ server: Server; base: string; hits: string[] }> {
+  const hits: string[] = [];
+  const server = createServer((req, res) => {
+    hits.push(req.url ?? "");
+    const body = handler(req.url ?? "");
+    if (body === undefined) {
+      res.statusCode = 503;
+      res.end();
+    } else res.end(body);
+  });
+  return new Promise((resolve) =>
+    server.listen(0, "127.0.0.1", () =>
+      resolve({ server, base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits }),
+    ),
+  );
+}
+
+const servers: Server[] = [];
+after(() => servers.forEach((s) => s.close()));
+
+async function fixture(
+  primary: (p: string) => string | undefined,
+  mirror: (p: string) => string | undefined,
+) {
+  const p = await serve(primary);
+  const m = await serve(mirror);
+  servers.push(p.server, m.server);
+  const manifest: ModelManifest = {
+    id: "fixture",
+    repo: "org/model",
+    revision: REV,
+    dimension: 768,
+    primaryBase: p.base,
+    mirrorBase: m.base,
+    files: Object.entries(contents).map(([path, c]) => ({
+      path,
+      sha256: sha(c),
+      bytes: c.length,
+    })),
+  };
+  const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
+  return { manifest, dir, p, m };
+}
+
+const fromPrimary = (url: string) => contents[url.split(`/resolve/${REV}/`)[1] ?? ""];
+const fromMirror = (url: string) => contents[url.slice(1).replaceAll("__", "/")];
+const present = (path: string) =>
+  stat(path).then(
+    () => true,
+    () => false,
+  );
+
+function request(manifest: ModelManifest, path: string): PinnedDownload {
+  const file = manifest.files.find((f) => f.path === path) as ModelManifest["files"][number];
+  return {
+    urls: [
+      `${manifest.primaryBase}/${manifest.repo}/resolve/${REV}/${path}`,
+      `${manifest.mirrorBase}/${path.replaceAll("/", "__")}`,
+    ],
+    version: REV,
+    sha256: file.sha256,
+    path: `fixture/${path}`,
+  };
+}
+
+describe("model setup", () => {
+  it("hands each missing file to the download function, pinned, and skips an installed one", async () => {
+    const { manifest, dir, p, m } = await fixture(fromPrimary, fromMirror);
+    const installed = manifest.files[0] as ModelManifest["files"][number];
+    await mkdir(dirname(join(dir, "fixture", installed.path)), { recursive: true });
+    await writeFile(join(dir, "fixture", installed.path), contents[installed.path] as string);
+    const calls: PinnedDownload[] = [];
+    const result = await setupModel({
+      modelsDir: dir,
+      manifest,
+      download: async (file) => {
+        calls.push(file);
+        return join(dir, file.path);
+      },
+    });
+    assert.equal(result.dir, modelFolder(dir, manifest));
+    assert.deepEqual(
+      calls.map((c) => c.path),
+      manifest.files.slice(1).map((f) => `fixture/${f.path}`),
+    );
+    for (const [i, call] of calls.entries()) {
+      const file = manifest.files[i + 1] as ModelManifest["files"][number];
+      assert.equal(call.version, REV);
+      assert.equal(call.sha256, file.sha256);
+      assert.equal(call.urls.length, 2);
+      assert.ok(call.urls[0]?.startsWith(p.base));
+      assert.ok(call.urls[1]?.startsWith(m.base));
+    }
+    assert.deepEqual([p.hits, m.hits], [[], []], "setup fetched nothing itself");
+    await rm(dir, { recursive: true });
+  });
+
+  it("the default downloader checks the pinned hash", async () => {
+    const { manifest, dir, p, m } = await fixture(() => "wrong bytes", fromMirror);
+    await assert.rejects(
+      pinnedDownload(dir)(request(manifest, "config.json")),
+      (e: unknown) => e instanceof GroveIndexError && e.code === "hash_mismatch",
+    );
+    assert.equal(await present(join(dir, "fixture", "config.json")), false);
+    assert.equal(p.hits.length, 1);
+    assert.deepEqual(m.hits, [], "a mismatch does not try the mirror");
+    await rm(dir, { recursive: true });
+  });
+
+  it("the default downloader falls back to the mirror when the primary host fails", async () => {
+    const { manifest, dir, p, m } = await fixture(() => undefined, fromMirror);
+    const landed = await pinnedDownload(dir)(request(manifest, "onnx/vision_model.onnx"));
+    assert.equal(landed, join(dir, "fixture", "onnx/vision_model.onnx"));
+    assert.equal(await readFile(landed, "utf8"), contents["onnx/vision_model.onnx"]);
+    assert.equal(p.hits.length, 1);
+    assert.equal(m.hits.length, 1);
+    await rm(dir, { recursive: true });
+  });
+
+  it("the default downloader fails with download_failed when every host fails", async () => {
+    const { manifest, dir } = await fixture(
+      () => undefined,
+      () => undefined,
+    );
+    const file = request(manifest, "config.json");
+    await assert.rejects(pinnedDownload(dir)(file), (e: unknown) => {
+      assert.ok(e instanceof GroveIndexError);
+      assert.equal(e.code, "download_failed");
+      assert.deepEqual(e.details, { path: file.path, urls: file.urls });
+      return true;
+    });
+    await rm(dir, { recursive: true });
+  });
+
+  it("the default downloader skips a file already present with its pinned hash", async () => {
+    const { manifest, dir, p, m } = await fixture(fromPrimary, fromMirror);
+    const target = join(dir, "fixture", "config.json");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, contents["config.json"] as string);
+    assert.equal(await pinnedDownload(dir)(request(manifest, "config.json")), target);
+    assert.deepEqual([p.hits, m.hits], [[], []]);
+    await rm(dir, { recursive: true });
+  });
+
+  it("setupModel without a download function installs every file through the default", async () => {
+    const { manifest, dir } = await fixture(fromPrimary, fromMirror);
+    await setupModel({ modelsDir: dir, manifest });
+    for (const [path, c] of Object.entries(contents)) {
+      assert.equal(await readFile(join(dir, "fixture", path), "utf8"), c);
+    }
+    await rm(dir, { recursive: true });
+  });
+
+  it("refuses darwin-x64 before any download", async () => {
+    const intelMac = { platform: "darwin", arch: "x64" };
+    await assert.rejects(
+      setupModel({
+        modelsDir: tmpdir(),
+        platform: intelMac,
+        download: () => Promise.reject(new Error("nothing is downloaded")),
+      }),
+      (e: unknown) => e instanceof GroveIndexError && e.code === "platform_unsupported",
+    );
+    await assert.rejects(
+      loadSiglip2(tmpdir(), MODEL_MANIFEST, { platform: intelMac }),
+      (e: unknown) => e instanceof GroveIndexError && e.code === "platform_unsupported",
+    );
+  });
+});
+
+describe("the shipped manifest", () => {
+  it("declares dimension 768 and a file list", () => {
+    assert.equal(MODEL_MANIFEST.dimension, 768);
+    assert.ok(MODEL_MANIFEST.files.some((f) => f.path === "onnx/text_model_int8.onnx"));
+    assert.ok(MODEL_MANIFEST.files.some((f) => f.path === "onnx/vision_model.onnx"));
+  });
+
+  it("pins a commit and ships a sha256 for every file", () => {
+    assert.equal(isPinned(MODEL_MANIFEST), true);
+  });
+
+  it("declares each file's size in bytes and the README states their total", async () => {
+    for (const f of MODEL_MANIFEST.files) {
+      assert.ok(Number.isSafeInteger(f.bytes) && f.bytes > 0, f.path);
+    }
+    const total = MODEL_MANIFEST.files.reduce((sum, f) => sum + f.bytes, 0).toLocaleString("en-US");
+    const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+    assert.ok(readme.includes(`${total} bytes`), `README states ${total} bytes`);
+  });
+
+  it("uses GroveIndex's own release as the mirror", () => {
+    assert.equal(
+      MODEL_MANIFEST.mirrorBase,
+      "https://github.com/clockgrove/groveindex/releases/download/models-siglip2-base",
+    );
+  });
+
+  it("refuses to set up an unpinned manifest", async () => {
+    await assert.rejects(
+      setupModel({
+        modelsDir: tmpdir(),
+        manifest: { ...MODEL_MANIFEST, revision: "" },
+        download: () => Promise.reject(new Error("nothing is downloaded")),
+      }),
+      (e: unknown) => e instanceof GroveIndexError && e.code === "model_unpinned",
+    );
+  });
+});
+
+describe("offline loading", () => {
+  it("fails with an error naming setupModel and makes no network call", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const real = globalThis.fetch;
+    let calls = 0;
+    globalThis.fetch = (() => {
+      calls++;
+      throw new Error("network");
+    }) as typeof fetch;
+    try {
+      const folder = modelFolder(dir);
+      for (const f of MODEL_MANIFEST.files.slice(1)) {
+        await mkdir(dirname(join(folder, f.path)), { recursive: true });
+        await writeFile(join(folder, f.path), "x");
+      }
+      await assert.rejects(loadSiglip2(dir), (e: unknown) => {
+        assert.ok(e instanceof GroveIndexError);
+        assert.equal(e.code, "model_missing");
+        assert.match(e.message, /setupModel/);
+        return true;
+      });
+    } finally {
+      globalThis.fetch = real;
+    }
+    assert.equal(calls, 0);
+    await rm(dir, { recursive: true });
+  });
+});

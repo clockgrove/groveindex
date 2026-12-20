@@ -1,48 +1,63 @@
 /** The store interface: one place for the vector database vendor. */
+import { GroveIndexError } from "./errors.ts";
 
 export type Scalar = string | number | boolean;
 
-/** One row per image view. Vector columns are `imageVec` and `textVec`. */
+/** The type of one declared field. `version` is a string whose `<` and `>` order as versions. */
+export type FieldType = "string" | "number" | "strings" | "version";
+
+/** A collection's declaration: its field names and their types. */
+export type Fields = Readonly<Record<string, FieldType>>;
+
+export type FieldValue = string | number | string[];
+
+/** The columns every row has; a declared field never takes one of these names. */
+export const FIXED_COLUMNS = [
+  "key",
+  "tree",
+  "id",
+  "uri",
+  "path",
+  "sha256",
+  "view",
+  "text",
+  "imageVec",
+  "textVec",
+  "fields",
+] as const;
+
+const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
+const FIELD_TYPES: readonly string[] = ["string", "number", "strings", "version"];
+
+/** Returns the declaration when every name and type is valid; otherwise throws `invalid_input`. */
+export function checkFields(fields: Fields): Fields {
+  for (const [name, type] of Object.entries(fields)) {
+    const why = !FIELD_NAME.test(name)
+      ? `Field name "${name}" must match ${FIELD_NAME.source}.`
+      : (FIXED_COLUMNS as readonly string[]).includes(name)
+        ? `Field name "${name}" is a fixed column.`
+        : !FIELD_TYPES.includes(type)
+          ? `Field "${name}" has unknown type "${String(type)}"; use ${FIELD_TYPES.join(", ")}.`
+          : undefined;
+    if (why) throw new GroveIndexError("invalid_input", why, { details: { field: name } });
+  }
+  return fields;
+}
+
+/** One row per view of a document. Vector columns are `imageVec` and `textVec`. */
 export interface Row {
   /** Unique key within a table. */
   key: string;
   tree: string;
   id: string;
-  address: string;
-  source: "pick" | "reference" | "candidate" | "folder";
-  kind?: string;
-  subject?: string;
-  tags?: string[];
-  state?: string;
-  bible?: string;
-  license?: string;
-  origin?: string;
-  declaredOrigin?: string;
-  originEvidence?: string;
-  originSource?: string;
-  originLicense?: string;
-  digitalSourceType?: string;
-  /** The game id, kept for display. */
-  game?: string;
-  title?: string;
-  description?: string;
-  width?: number;
-  height?: number;
-  /** An audio file's length, in seconds. */
-  durationS?: number;
-  /** A music card's form: `track` or `cue`. */
-  form?: string;
-  /** A music card's requested tempo, in beats per minute. */
-  tempo?: number;
-  mediaType?: string;
-  mediaSha256?: string;
-  mediaStatus?: "available" | "unavailable";
-  mediaReason?: string;
-  /** Full-text searched. */
-  text?: string;
+  uri: string;
   path: string;
   sha256: string;
-  view?: string;
+  view: string;
+  /** Full-text searched. */
+  text?: string;
+  /** The values of the collection's declared fields. */
+  fields: Record<string, FieldValue>;
   imageVec?: Float32Array;
   textVec?: Float32Array;
 }
@@ -75,16 +90,16 @@ export interface BuiltFrom {
   at: string;
 }
 
-/** What a tree's row set was built from: one per indexable file (design section 7.3, `sources`). */
+/** What a tree's row set was built from: one per indexable file. */
 export interface SourceRow {
   tree: string;
-  /** The file's path inside the work tree, `/`-separated. */
+  /** The media's path inside the source, `/`-separated. */
   path: string;
   size: number;
   mtimeMs: number;
   /** sha256 of the file's bytes. */
   sha256: string;
-  /** sha256 of the item's card fields and text, so a card edit alone re-embeds only its text. */
+  /** sha256 of the document's id, uri, text and fields, so a field edit alone re-embeds only its text. */
   meta: string;
 }
 
@@ -119,6 +134,16 @@ export interface Store {
   sources(tree: string): Promise<SourceRow[]>;
   putSources(rows: SourceRow[]): Promise<void>;
   removeSources(tree: string, paths: string[]): Promise<void>;
+  /**
+   * Drops every row, source, built-from and the embedder record, and the vector cache unless
+   * `keepVectors`. The caller holds the write lock.
+   */
+  reset(o: { keepVectors: boolean }): Promise<void>;
+  /**
+   * Drops one tree's rows, sources and built-from, and the vector cache unless `keepVectors`;
+   * other trees and the embedder record stay. The caller holds the write lock.
+   */
+  resetTree(tree: string, o: { keepVectors: boolean }): Promise<void>;
   /** Cached vectors of one embedder (`<id>@<revision>`), by `sha256` and `view`. */
   cachedVectors(
     embedder: string,

@@ -18,8 +18,10 @@ export class ScriptedEmbedder implements Embedder {
   readonly id = "scripted";
   readonly revision = "1";
   readonly dimension: number;
-  constructor(dimension = 768) {
+  readonly paid?: boolean;
+  constructor(dimension = 768, options: { paid?: boolean } = {}) {
     this.dimension = dimension;
+    if (options.paid !== undefined) this.paid = options.paid;
   }
 
   private embedText(text: string): Float32Array {

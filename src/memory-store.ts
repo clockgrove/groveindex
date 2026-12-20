@@ -1,9 +1,9 @@
 import { cosine } from "./embedder.ts";
-import { NUMERIC_FILTER_FIELDS } from "./where.ts";
 import type {
   BuiltFrom,
   CachedVector,
   EmbedderRecord,
+  Fields,
   FilterTerm,
   Hit,
   Row,
@@ -12,12 +12,21 @@ import type {
   Store,
   StoreQuery,
 } from "./store.ts";
+import { FIXED_COLUMNS } from "./store.ts";
 
-function matches(row: Row, t: FilterTerm): boolean {
-  if (t.op === "has") return (row.tags ?? []).includes(String(t.value));
-  const v = (row as unknown as Record<string, unknown>)[t.field];
+const FIXED = FIXED_COLUMNS.filter((c) => c !== "fields") as readonly string[];
+
+function valueOf(row: Row, field: string): unknown {
+  return FIXED.includes(field)
+    ? (row as unknown as Record<string, unknown>)[field]
+    : row.fields[field];
+}
+
+function matches(row: Row, t: FilterTerm, fields: Fields): boolean {
+  const v = valueOf(row, t.field);
+  if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
   if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
-  if (NUMERIC_FILTER_FIELDS.some((n) => n === t.field) && v === undefined) return false;
+  if (fields[t.field] === "number" && v === undefined) return false;
   switch (t.op) {
     case "=":
       return v === t.value;
@@ -36,13 +45,18 @@ function matches(row: Row, t: FilterTerm): boolean {
 
 const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
-/** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny libraries. */
+/** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny collections. */
 export class MemoryStore implements Store {
   private rows = new Map<string, Row>();
   private built = new Map<string, BuiltFrom>();
   private sourceRows = new Map<string, SourceRow>();
   private vectors = new Map<string, Float32Array>();
   private record: EmbedderRecord | undefined;
+  private readonly fields: Fields;
+
+  constructor(fields: Fields = {}) {
+    this.fields = fields;
+  }
 
   async embedder(): Promise<EmbedderRecord | undefined> {
     return this.record && { ...this.record };
@@ -67,7 +81,7 @@ export class MemoryStore implements Store {
 
   async query(q: StoreQuery): Promise<Hit[]> {
     const rows = [...this.rows.values()]
-      .filter((r) => (q.filter ?? []).every((t) => matches(r, t)))
+      .filter((r) => (q.filter ?? []).every((t) => matches(r, t, this.fields)))
       .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     let hits: Hit[];
     if (q.vector) {
@@ -124,6 +138,21 @@ export class MemoryStore implements Store {
 
   async cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void> {
     for (const v of vectors) this.vectors.set(`${embedder}\0${v.sha256}\0${v.view}`, v.vec);
+  }
+
+  async reset(o: { keepVectors: boolean }): Promise<void> {
+    this.rows.clear();
+    this.built.clear();
+    this.sourceRows.clear();
+    this.record = undefined;
+    if (!o.keepVectors) this.vectors.clear();
+  }
+
+  async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
+    for (const [k, r] of this.rows) if (r.tree === tree) this.rows.delete(k);
+    for (const [k, r] of this.sourceRows) if (r.tree === tree) this.sourceRows.delete(k);
+    this.built.delete(tree);
+    if (!o.keepVectors) this.vectors.clear();
   }
 
   async optimize(): Promise<void> {}

@@ -1,7 +1,8 @@
 /**
- * The LanceDB store (design section 7.3): one rows table per embedder and revision, with its own
+ * The LanceDB store: one rows table per embedder, revision and field declaration, with its own
  * `sources` table for freshness and `built` table recording what each tree's rows were built
- * from, and one `vectors` table caching vectors by content and embedder. LanceDB is pinned
+ * from, and one `vectors` table caching vectors by content and embedder. A changed declaration
+ * means fresh tables, rebuilt from the source. LanceDB is pinned
  * exactly and imported only after the platform check.
  *
  * The store takes no lock itself: a writer holds the package's write lock (`lock.ts`) around
@@ -12,11 +13,14 @@ import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import { assertSupportedPlatform } from "./platform.ts";
+import { sha256Hex } from "./source.ts";
+import { checkFields, FIXED_COLUMNS } from "./store.ts";
 import { compileFilter } from "./where.ts";
 import type {
   BuiltFrom,
   CachedVector,
   EmbedderRecord,
+  Fields,
   Hit,
   Row,
   SourceRow,
@@ -32,6 +36,8 @@ export interface LanceModules {
 export interface LanceStoreOptions {
   /** The embedder whose vectors the rows table holds. */
   embedder: { id: string; revision: string; dimension: number };
+  /** The collection's field declaration; one column each. */
+  fields: Fields;
   /** For tests: the platform to check instead of this process's. */
   platform?: { platform: string; arch: string };
   /** For tests: how LanceDB is imported. */
@@ -47,78 +53,39 @@ const importLanceDefault = async (): Promise<LanceModules> => ({
   arrow: await import("apache-arrow"),
 });
 
-const ROW_STRINGS = [
-  "key",
-  "tree",
-  "game",
-  "id",
-  "address",
-  "source",
-  "kind",
-  "subject",
-  "form",
-  "state",
-  "bible",
-  "license",
-  "origin",
-  "declaredOrigin",
-  "originEvidence",
-  "originSource",
-  "originLicense",
-  "digitalSourceType",
-  "title",
-  "description",
-  "text",
-  "path",
-  "sha256",
-  "view",
-  "mediaType",
-  "mediaSha256",
-  "mediaStatus",
-  "mediaReason",
-] as const;
-const ORIGIN_COLUMNS = [
-  "origin",
-  "declaredOrigin",
-  "originEvidence",
-  "originSource",
-  "originLicense",
-  "digitalSourceType",
-];
-const REQUIRED = new Set(["key", "tree", "id", "address", "source", "path", "sha256"]);
-/** Scalar indexes of design section 7.3; `tree` has many values, the others few. */
-const SCALAR_INDEXES = [
-  ["tree", "btree"],
-  ["source", "bitmap"],
-  ["kind", "bitmap"],
-  ["state", "bitmap"],
-] as const;
+/** Scalar indexes: `tree` has many values; the rest is full-text searched. */
+const SCALAR_INDEXES = [["tree", "btree"]] as const;
 
 const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
 const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
 const byKey = (a: { key: string }, b: { key: string }): number =>
   a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 
-const tableSuffix = (embedder: { id: string; revision: string }): string => {
+const tableSuffix = (embedder: { id: string; revision: string }, fields: Fields): string => {
   const safe = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_");
-  return `${safe(embedder.id)}_${safe(embedder.revision)}`;
+  const hash = sha256Hex(
+    JSON.stringify(Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : 1))),
+  );
+  return `${safe(embedder.id)}_${safe(embedder.revision)}_${hash.slice(0, 12)}`;
 };
 
-/** `rows_<id>_<revision>` made safe for a table name. */
-export function rowsTableName(embedder: { id: string; revision: string }): string {
-  return `rows_v3_${tableSuffix(embedder)}`;
+type TableKey = { id: string; revision: string };
+
+/** `rows_<id>_<revision>_<fieldsHash>` made safe for a table name. */
+export function rowsTableName(embedder: TableKey, fields: Fields): string {
+  return `rows_${tableSuffix(embedder, fields)}`;
 }
 
 /**
- * `sources_<id>_<revision>` and `built_<id>_<revision>`: freshness and built-from belong to one
- * rows table, so one embedder's index is never judged by what another indexed.
+ * `sources_…` and `built_…`: freshness and built-from belong to one rows table, so one
+ * embedder's index is never judged by what another indexed.
  */
-export function sourcesTableName(embedder: { id: string; revision: string }): string {
-  return `sources_v3_${tableSuffix(embedder)}`;
+export function sourcesTableName(embedder: TableKey, fields: Fields): string {
+  return `sources_${tableSuffix(embedder, fields)}`;
 }
 
-export function builtTableName(embedder: { id: string; revision: string }): string {
-  return `built_v3_${tableSuffix(embedder)}`;
+export function builtTableName(embedder: TableKey, fields: Fields): string {
+  return `built_${tableSuffix(embedder, fields)}`;
 }
 
 /** The one-row table recording which embedder made the store's vectors. */
@@ -130,6 +97,7 @@ export class LanceStore implements Store {
   readonly dir: string;
   private readonly m: LanceModules;
   private readonly dimension: number;
+  private readonly fields: Fields;
   private readonly storageOptions: Record<string, string> | undefined;
   private readonly remote: boolean;
   private readonly rowsName: string;
@@ -142,19 +110,21 @@ export class LanceStore implements Store {
     this.dir = dir;
     this.m = m;
     this.dimension = options.embedder.dimension;
+    this.fields = options.fields;
     this.storageOptions = options.storageOptions;
     this.remote = options.remote ?? false;
-    this.rowsName = rowsTableName(options.embedder);
-    this.sourcesName = sourcesTableName(options.embedder);
-    this.builtName = builtTableName(options.embedder);
+    this.rowsName = rowsTableName(options.embedder, options.fields);
+    this.sourcesName = sourcesTableName(options.embedder, options.fields);
+    this.builtName = builtTableName(options.embedder, options.fields);
   }
 
   /**
    * Opens the store at `dir` without writing. On darwin-x64 it refuses with
-   * `extension_unavailable` (reason `platform`) before LanceDB is imported.
+   * `platform_unsupported` before LanceDB is imported.
    */
   static async open(dir: string, options: LanceStoreOptions): Promise<LanceStore> {
     assertSupportedPlatform(options.platform);
+    checkFields(options.fields);
     const m = await (options.importLance ?? importLanceDefault)();
     return new LanceStore(dir, m, options);
   }
@@ -167,12 +137,21 @@ export class LanceStore implements Store {
       new Field(n, new FixedSizeList(this.dimension, new Field("item", new Float32(), true)), true);
     if (name === this.rowsName) {
       return new Schema([
-        ...ROW_STRINGS.map((n) => str(n, !REQUIRED.has(n))),
-        new Field("width", new Float64(), true),
-        new Field("height", new Float64(), true),
-        new Field("durationS", new Float64(), true),
-        new Field("tempo", new Float64(), true),
-        new Field("tags", new List(new Field("item", new Utf8(), true)), true),
+        str("key", false),
+        str("tree", false),
+        str("id", false),
+        str("uri", false),
+        str("path", false),
+        str("sha256", false),
+        str("view"),
+        str("text"),
+        ...Object.entries(this.fields).map(([n, type]) =>
+          type === "number"
+            ? new Field(n, new Float64(), true)
+            : type === "strings"
+              ? new Field(n, new List(new Field("item", new Utf8(), true)), true)
+              : str(n),
+        ),
         vec("imageVec"),
         vec("textVec"),
       ]);
@@ -262,20 +241,6 @@ export class LanceStore implements Store {
   ): Promise<void> {
     if (records.length === 0) return;
     const t = (await this.table(name, "write")) as Lance.Table;
-    if (name === this.rowsName) {
-      const existing = new Set((await t.schema()).fields.map((field) => field.name));
-      const missing = this.schemas(name).fields.filter(
-        (field) => ORIGIN_COLUMNS.includes(field.name) && !existing.has(field.name),
-      );
-      if (missing.length)
-        await t.addColumns(
-          missing.map((field) => ({
-            name: field.name,
-            valueSql:
-              field.name === "origin" ? "CAST('unknown' AS STRING)" : "CAST(NULL AS STRING)",
-          })),
-        );
-    }
     const data = this.m.lancedb.makeArrowTable(records, { schema: this.schemas(name) });
     await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
   }
@@ -293,14 +258,17 @@ export class LanceStore implements Store {
 
   async upsert(rows: Row[]): Promise<void> {
     const records = rows.map((r) => {
-      const o: Record<string, unknown> = {};
-      for (const n of ROW_STRINGS) o[n] = r[n] ?? null;
-      o.origin = r.origin ?? "unknown";
-      o.width = r.width ?? null;
-      o.height = r.height ?? null;
-      o.durationS = r.durationS ?? null;
-      o.tempo = r.tempo ?? null;
-      o.tags = r.tags ?? null;
+      const o: Record<string, unknown> = {
+        key: r.key,
+        tree: r.tree,
+        id: r.id,
+        uri: r.uri,
+        path: r.path,
+        sha256: r.sha256,
+        view: r.view,
+        text: r.text ?? null,
+      };
+      for (const n of Object.keys(this.fields)) o[n] = r.fields[n] ?? null;
       o.imageVec = r.imageVec ? Array.from(r.imageVec) : null;
       o.textVec = r.textVec ? Array.from(r.textVec) : null;
       return o;
@@ -321,53 +289,32 @@ export class LanceStore implements Store {
   }
 
   private toRow(o: Record<string, unknown>): Row {
-    const r: Record<string, unknown> = {};
-    for (const n of ROW_STRINGS) if (o[n] !== null && o[n] !== undefined) r[n] = o[n];
-    for (const n of ["width", "height", "durationS", "tempo"])
-      if (typeof o[n] === "number") r[n] = o[n];
     const list = (v: unknown) => (v as { toArray(): ArrayLike<unknown> }).toArray();
-    if (o.tags !== null && o.tags !== undefined) r.tags = Array.from(list(o.tags)) as string[];
-    for (const n of ["imageVec", "textVec"]) {
-      if (o[n] !== null && o[n] !== undefined) r[n] = Float32Array.from(list(o[n]) as number[]);
+    const present = (v: unknown) => v !== null && v !== undefined;
+    const r: Record<string, unknown> = {};
+    for (const n of FIXED_COLUMNS) {
+      if (n === "fields" || n === "imageVec" || n === "textVec" || !present(o[n])) continue;
+      r[n] = o[n];
     }
-    r.origin ??= "unknown";
+    const fields: Record<string, unknown> = {};
+    for (const [n, type] of Object.entries(this.fields)) {
+      if (!present(o[n])) continue;
+      fields[n] = type === "strings" ? Array.from(list(o[n])) : o[n];
+    }
+    r.fields = fields;
+    for (const n of ["imageVec", "textVec"]) {
+      if (present(o[n])) r[n] = Float32Array.from(list(o[n]) as number[]);
+    }
     return r as unknown as Row;
   }
 
   async query(q: StoreQuery): Promise<Hit[]> {
     const t = await this.table(this.rowsName, "read");
     if (!t) return [];
-    const fields = new Set((await t.schema()).fields.map((field) => field.name));
-    const filters = [];
-    for (const term of q.filter ?? []) {
-      if (fields.has(term.field)) {
-        filters.push(term);
-        continue;
-      }
-      if (!ORIGIN_COLUMNS.includes(term.field)) {
-        filters.push(term);
-        continue;
-      }
-      const value = term.field === "origin" ? "unknown" : undefined;
-      const matches =
-        term.op === "in"
-          ? value !== undefined && term.value.includes(value)
-          : term.op === "!="
-            ? value === undefined || value !== term.value
-            : value !== undefined &&
-              (term.op === "="
-                ? value === term.value
-                : term.op === "<"
-                  ? value < String(term.value)
-                  : term.op === ">"
-                    ? value > String(term.value)
-                    : false);
-      if (!matches) return [];
-    }
-    const where = compileFilter(filters);
+    const where = compileFilter(q.filter ?? [], this.fields);
     let hits: Hit[];
     if (q.vector) {
-      // Exact, flat search: no vector index is ever built (design section 7.3).
+      // Exact, flat search: no vector index is ever built .
       let vq = t
         .vectorSearch(Array.from(q.vector.value))
         .column(q.vector.column)
@@ -505,12 +452,8 @@ export class LanceStore implements Store {
     if (rows && (await rows.countRows()) > 0) {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
       const { Index } = this.m.lancedb;
-      for (const [column, kind] of SCALAR_INDEXES) {
-        if (!have.has(column)) {
-          await rows.createIndex(column, {
-            config: kind === "btree" ? Index.btree() : Index.bitmap(),
-          });
-        }
+      for (const [column] of SCALAR_INDEXES) {
+        if (!have.has(column)) await rows.createIndex(column, { config: Index.btree() });
       }
       if (!have.has("text")) await rows.createIndex("text", { config: Index.fts() });
     }
@@ -518,6 +461,41 @@ export class LanceStore implements Store {
       const t = await this.table(name, "read");
       if (t) await t.optimize();
     }
+  }
+
+  async reset(o: { keepVectors: boolean }): Promise<void> {
+    const names = [
+      this.rowsName,
+      this.sourcesName,
+      this.builtName,
+      EMBEDDER_TABLE,
+      ...(o.keepVectors ? [] : ["vectors"]),
+    ];
+    for (const name of names) {
+      this.tables.get(name)?.close();
+      this.tables.delete(name);
+      const folder = join(this.dir, `${name}.lance`);
+      if (this.remote) {
+        const db = await this.connection();
+        if ((await db.tableNames()).includes(name)) await db.dropTable(name);
+      } else if (
+        await stat(folder).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        await (await this.connection()).dropTable(name).catch(() => undefined);
+        await rm(folder, { recursive: true, force: true });
+      }
+    }
+  }
+
+  async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
+    const where = `tree = ${sqlString(tree)}`;
+    for (const name of [this.rowsName, this.sourcesName, this.builtName]) {
+      await this.deleteFrom(name, where);
+    }
+    if (!o.keepVectors) await this.deleteFrom("vectors", "sha256 IS NOT NULL");
   }
 
   /** Closes the open tables and the connection. */

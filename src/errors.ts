@@ -1,26 +1,27 @@
-/** A structured failure of the search package. `code` is stable; `hint` names the fix. */
-export type SearchErrorCode =
+/** A structured failure of GroveIndex. `code` is stable; `hint` names the fix. */
+export type GroveIndexErrorCode =
   | "model_missing"
   | "model_unpinned"
-  | "setup_failed"
+  | "download_failed"
   | "hash_mismatch"
   | "invalid_input"
-  | "settings_invalid"
-  | "extension_unavailable"
+  | "store_settings_invalid"
+  | "platform_unsupported"
   | "store_locked"
-  | "embedder_changed";
+  | "embedder_changed"
+  | "source_unclean";
 
-export class SearchError extends Error {
-  readonly code: SearchErrorCode;
+export class GroveIndexError extends Error {
+  readonly code: GroveIndexErrorCode;
   readonly hint: string | undefined;
   readonly details: Record<string, unknown>;
   constructor(
-    code: SearchErrorCode,
+    code: GroveIndexErrorCode,
     message: string,
     options: { hint?: string; details?: Record<string, unknown>; cause?: unknown } = {},
   ) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause });
-    this.name = "SearchError";
+    this.name = "GroveIndexError";
     this.code = code;
     this.hint = options.hint;
     this.details = options.details ?? {};

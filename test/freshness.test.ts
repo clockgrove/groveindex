@@ -6,25 +6,25 @@ import { promisify } from "node:util";
 import { describe, it } from "node:test";
 import { SearchIndex } from "../src/find.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
-import { SearchError } from "../src/errors.ts";
-import { treeKey } from "../src/library.ts";
+import { GroveIndexError } from "../src/errors.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { treeKey } from "../src/source.ts";
 import {
   cleanup,
   fixtureRepo,
   git,
-  LIBRARY,
+  COLLECTION,
   openIndex,
   snapshot,
   tempDir,
   writeFixture,
 } from "./helpers/fixture.ts";
-import { CountingEmbedder, folderLibrary } from "./helpers/library.ts";
+import { CountingEmbedder, FIELDS, folderSource } from "./helpers/source.ts";
 
 const run = promisify(execFile);
-const N = Object.keys(LIBRARY).length;
-const addresses = async (index: SearchIndex, q: Parameters<SearchIndex["find"]>[0] = {}) =>
-  (await index.find({ limit: 100, ...q })).hits.map((h) => h.address).sort();
+const N = Object.keys(COLLECTION).length;
+const uris = async (index: SearchIndex, q: Parameters<SearchIndex["find"]>[0] = {}) =>
+  (await index.find({ limit: 100, ...q })).hits.map((h) => h.uri).sort();
 
 describe("freshness", () => {
   it("reads and hashes each stale file once across the plan and the index that follows", async () => {
@@ -33,14 +33,14 @@ describe("freshness", () => {
     const { index, embedder } = await openIndex(store, repo);
     try {
       await index.find({});
-      const base = folderLibrary(repo);
+      const base = folderSource(repo);
       let loads = 0;
-      const library = { ...base, load: (item: never) => (loads++, base.load(item)) };
+      const source = { ...base, load: (item: never) => (loads++, base.load(item)) };
       await writeFile(join(repo, "tiles/stone-bridge.png"), "a new bridge");
       await appendFile(join(repo, "sprites/quoted.png"), "");
       const touched = new Date(Date.now() + 5000);
       await utimes(join(repo, "sprites/quoted.png"), touched, touched);
-      const o = { store: index.store, embedder, library, tree: index.tree };
+      const o = { store: index.store, embedder, source, fields: FIELDS, tree: index.tree };
       await pendingWork(o);
       assert.equal(loads, 2, "the plan loads both stale files");
       await refreshTree(o);
@@ -80,7 +80,7 @@ describe("freshness", () => {
         vector: { column: "imageVec", value: canyon! },
         limit: 1,
       });
-      assert.equal(byLook[0]?.row.address, "asset://g/tiles/stone-bridge");
+      assert.equal(byLook[0]?.row.uri, "doc://tiles/stone-bridge");
 
       // Touched, same bytes: nothing embedded.
       embedder.reset();
@@ -95,7 +95,7 @@ describe("freshness", () => {
       });
       const hits = (await index.find({ words: "iron anvil", limit: 1 })).hits;
       assert.deepEqual([embedder.images, embedder.texts], [1, 2]);
-      assert.equal(hits[0]?.address, "asset://g/sprites/anvil");
+      assert.equal(hits[0]?.uri, "doc://sprites/anvil");
 
       // A card edit alone re-embeds only its text.
       embedder.reset();
@@ -110,10 +110,10 @@ describe("freshness", () => {
       embedder.reset();
       await unlink(join(repo, "sprites/anvil.png"));
       await unlink(join(repo, "models/lantern-turntable.png"));
-      const left = await addresses(index);
+      const left = await uris(index);
       assert.equal(left.length, N - 1);
-      assert.ok(!left.includes("asset://g/sprites/anvil"));
-      assert.ok(!left.includes("asset://g/models/lantern-turntable"));
+      assert.ok(!left.includes("doc://sprites/anvil"));
+      assert.ok(!left.includes("doc://models/lantern-turntable"));
       assert.equal(embedder.images + embedder.texts, 0);
       const raw = await index.store.query({
         filter: [{ field: "path", op: "=", value: "models/lantern-turntable.png" }],
@@ -142,23 +142,23 @@ describe("freshness", () => {
       git(repo, "add", "-A");
       git(repo, "commit", "-q", "-m", "feature");
       embedder.reset();
-      const onFeature = await addresses(index);
+      const onFeature = await uris(index);
       assert.ok(embedder.images > 0, "the feature branch has new content");
-      assert.ok(onFeature.includes("asset://g/sprites/well"));
-      assert.ok(!onFeature.includes("asset://g/tiles/stone-bridge"));
+      assert.ok(onFeature.includes("doc://sprites/well"));
+      assert.ok(!onFeature.includes("doc://tiles/stone-bridge"));
 
       embedder.reset();
       git(repo, "checkout", "-q", "main");
-      const onMain = await addresses(index);
+      const onMain = await uris(index);
       assert.deepEqual([embedder.images, embedder.texts], [0, 0]);
-      assert.ok(onMain.includes("asset://g/tiles/stone-bridge"));
-      assert.ok(!onMain.includes("asset://g/sprites/well"));
+      assert.ok(onMain.includes("doc://tiles/stone-bridge"));
+      assert.ok(!onMain.includes("doc://sprites/well"));
       const main = await index.find({});
       assert.equal(main.builtFrom?.head, git(repo, "rev-parse", "HEAD").trim());
 
       embedder.reset();
       git(repo, "checkout", "-q", "feature");
-      assert.deepEqual(await addresses(index), onFeature);
+      assert.deepEqual(await uris(index), onFeature);
       assert.deepEqual([embedder.images, embedder.texts], [0, 0]);
     } finally {
       index.close();
@@ -180,20 +180,16 @@ describe("freshness", () => {
     try {
       assert.notEqual(a.index.tree, b.index.tree);
       assert.equal(a.index.tree, treeKey(repo));
-      const inA = await addresses(a.index);
-      const inB = await addresses(b.index);
-      assert.ok(
-        inA.includes("asset://g/sprites/quoted") && !inA.includes("asset://g/sprites/well"),
-      );
-      assert.ok(
-        inB.includes("asset://g/sprites/well") && !inB.includes("asset://g/sprites/quoted"),
-      );
+      const inA = await uris(a.index);
+      const inB = await uris(b.index);
+      assert.ok(inA.includes("doc://sprites/quoted") && !inA.includes("doc://sprites/well"));
+      assert.ok(inB.includes("doc://sprites/well") && !inB.includes("doc://sprites/quoted"));
       // The second tree's shared files came from the content cache.
       assert.equal(b.embedder.images, 1);
       // Removing a file in one tree leaves the other's row.
       await unlink(join(second, "tiles/stone-bridge.png"));
-      assert.ok(!(await addresses(b.index)).includes("asset://g/tiles/stone-bridge"));
-      assert.ok((await addresses(a.index)).includes("asset://g/tiles/stone-bridge"));
+      assert.ok(!(await uris(b.index)).includes("doc://tiles/stone-bridge"));
+      assert.ok((await uris(a.index)).includes("doc://tiles/stone-bridge"));
       // Every tree in the store.
       const everywhere = await a.index.find({ allTrees: true, limit: 100 });
       assert.equal(everywhere.hits.length, N + (N - 1)); // one tree lost quoted, gained well, lost bridge
@@ -232,7 +228,7 @@ describe("freshness", () => {
         vector: { column: "imageVec", value: canyon! },
         limit: 1,
       });
-      assert.equal(byLook[0]?.row.address, "asset://g/tiles/stone-bridge");
+      assert.equal(byLook[0]?.row.uri, "doc://tiles/stone-bridge");
       assert.ok((byLook[0]?.score ?? 0) > 0.99);
     } finally {
       again.index.close();
@@ -270,13 +266,14 @@ describe("the write lock", () => {
       const waiting = await SearchIndex.open({
         dir: store,
         embedder,
-        library: folderLibrary(repo),
-        worktree: repo,
+        source: folderSource(repo),
+        fields: FIELDS,
+        tree: treeKey(repo),
         lockTimeoutMs: 200,
       });
       await assert.rejects(
         waiting.index(),
-        (e) => e instanceof SearchError && e.code === "store_locked",
+        (e) => e instanceof GroveIndexError && e.code === "store_locked",
       );
       waiting.close();
 
@@ -334,14 +331,16 @@ describe("the write lock", () => {
       const a = await SearchIndex.open({
         dir: store,
         embedder: new ScriptedEmbedder(),
-        library: folderLibrary(one),
-        worktree: one,
+        source: folderSource(one),
+        fields: FIELDS,
+        tree: treeKey(one),
       });
       const b = await SearchIndex.open({
         dir: store,
         embedder: new ScriptedEmbedder(),
-        library: folderLibrary(two),
-        worktree: two,
+        source: folderSource(two),
+        fields: FIELDS,
+        tree: treeKey(two),
       });
       assert.equal(
         (await a.store.query({ filter: [{ field: "tree", op: "=", value: a.tree }], limit: 100 }))
@@ -368,8 +367,9 @@ describe("the write lock", () => {
       const index = await SearchIndex.open({
         dir: store,
         embedder: new ScriptedEmbedder(),
-        library: folderLibrary(one),
-        worktree: one,
+        source: folderSource(one),
+        fields: FIELDS,
+        tree: treeKey(one),
       });
       let held = false;
       let rows = -1;
@@ -399,8 +399,8 @@ describe("rebuild and platform", () => {
         { words: "red lantern" },
         { words: "stone bridge river", where: "state=approved" },
         { words: "crystal" },
-        { where: ["kind=sprite", "tag=light"] },
-        { where: "bible!=caves" },
+        { where: ["kind=sprite", "tags=light"] },
+        { where: "release!=caves" },
       ];
       const first = [];
       for (const q of queries) first.push((await index.find(q)).hits);
@@ -409,8 +409,9 @@ describe("rebuild and platform", () => {
       const rebuilt = await SearchIndex.open({
         dir: store,
         embedder: new ScriptedEmbedder(),
-        library: folderLibrary(repo),
-        worktree: repo,
+        source: folderSource(repo),
+        fields: FIELDS,
+        tree: treeKey(repo),
         onProgress: (done) => progress.push(done),
       });
       // The open index and a newly opened one both see the rebuilt store.
@@ -435,24 +436,22 @@ describe("rebuild and platform", () => {
     }
   });
 
-  it("refuses on darwin-x64 with extension_unavailable, reason platform, before importing LanceDB", async () => {
+  it("refuses on darwin-x64 with platform_unsupported, before importing LanceDB", async () => {
     let imported = false;
     await assert.rejects(
       SearchIndex.open({
         dir: "/nonexistent",
         embedder: new ScriptedEmbedder(),
-        library: folderLibrary("."),
-        worktree: ".",
+        source: folderSource("."),
+        fields: FIELDS,
+        tree: treeKey("."),
         platform: { platform: "darwin", arch: "x64" },
         importLance: async () => {
           imported = true;
           throw new Error("imported");
         },
       }),
-      (e) =>
-        e instanceof SearchError &&
-        e.code === "extension_unavailable" &&
-        e.details.reason === "platform",
+      (e) => e instanceof GroveIndexError && e.code === "platform_unsupported",
     );
     assert.equal(imported, false);
   });

@@ -4,6 +4,8 @@ export interface ModelFile {
   path: string;
   /** Lower-case hex sha256; pinned. */
   sha256: string;
+  /** Size in bytes; pinned with the hash. */
+  bytes: number;
 }
 
 export interface ModelManifest {
@@ -23,7 +25,9 @@ export function isPinned(m: ModelManifest): boolean {
   return (
     /^[0-9a-f]{40}$/.test(m.revision) &&
     m.files.length > 0 &&
-    m.files.every((f) => /^[0-9a-f]{64}$/.test(f.sha256))
+    m.files.every(
+      (f) => /^[0-9a-f]{64}$/.test(f.sha256) && Number.isSafeInteger(f.bytes) && f.bytes > 0,
+    )
   );
 }
 
