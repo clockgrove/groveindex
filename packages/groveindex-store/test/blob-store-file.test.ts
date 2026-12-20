@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { sha256Hex as sha } from "../src/source.ts";
+import { sha256Hex as sha } from "../src/hash.ts";
 import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { fileAdapter } from "../src/blob-store-file.ts";
 import { type BlobStore, StoreError, StoreRegistry } from "../src/blob-store.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, tempDir } from "./temp.ts";
 
 const dirs: string[] = [];
 after(() => cleanup(...dirs));

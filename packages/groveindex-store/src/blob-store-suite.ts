@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { sha256Hex as sha256 } from "./source.ts";
+import { sha256Hex as sha256 } from "./hash.ts";
 import {
   type BlobStore,
   type CredentialSource,

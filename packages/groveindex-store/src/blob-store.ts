@@ -1,5 +1,5 @@
 import { fileAdapter } from "./blob-store-file.ts";
-import { sha256Hex as sha256 } from "./source.ts";
+import { sha256Hex as sha256 } from "./hash.ts";
 import { httpsAdapter } from "./blob-store-https.ts";
 
 export const STORE_OPERATIONS = ["put", "get", "has", "list", "remove", "share"] as const;

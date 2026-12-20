@@ -13,7 +13,7 @@ import {
 import { fileAdapter } from "../src/blob-store-file.ts";
 import { httpsAdapter } from "../src/blob-store-https.ts";
 import { runStoreSuite, type StoreSuiteReport, withStoreFaults } from "../src/blob-store-suite.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, tempDir } from "./temp.ts";
 
 const describeReport = (report: StoreSuiteReport) =>
   report.checks.map((c) => `${c.name}: ${c.status}${c.error ? ` (${c.error})` : ""}`).join("\n");

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { sha256Hex as sha } from "../src/source.ts";
+import { sha256Hex as sha } from "../src/hash.ts";
 import { describe, it } from "node:test";
 import {
   type CredentialAnswer,

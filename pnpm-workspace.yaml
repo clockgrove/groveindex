@@ -1,6 +1,7 @@
-# Makes this folder its own pnpm root: the root install never reaches it.
+# The workspace: the root package (groveindex) and the packages under packages/. Its own pnpm root: no parent install reaches it.
 autoInstallPeers: false
-packages: []
+packages:
+  - "packages/*"
 # LanceDB lists its own embedding helpers (a second Transformers.js with its onnxruntime-node, and
 # the OpenAI client) as optional dependencies; the package embeds through its own pinned copy.
 ignoredOptionalDependencies:
