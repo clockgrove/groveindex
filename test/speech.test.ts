@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -40,12 +40,22 @@ describe("speech choices", () => {
       }
     }));
 
-  it("falls back on an unknown, malformed or unreadable record", () =>
+  it("refuses an unknown or malformed record rather than fall back", () =>
     withDir(async (dir) => {
       for (const body of ['{"model":"nope"}', "not json", "[]", "null", '{"model":3}']) {
         await writeFile(join(dir, "speech.json"), body);
-        assert.equal(await chosenSpeech(dir), DEFAULT_SPEECH_MODEL, body);
+        await assert.rejects(chosenSpeech(dir), { code: "invalid_input" }, body);
       }
+    }));
+
+  it("refuses a record it cannot read rather than fall back", () =>
+    withDir(async (dir) => {
+      await mkdir(join(dir, "speech.json"));
+      await assert.rejects(chosenSpeech(dir), (e: GroveIndexError) => {
+        assert.equal(e.code, "invalid_input");
+        assert.ok(e.message.includes("speech.json"));
+        return true;
+      });
     }));
 
   it("refuses to record an unknown choice", () =>

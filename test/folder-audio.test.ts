@@ -198,6 +198,19 @@ describe("audio files in a folder source", () => {
     assert.equal(loaded.views[0]?.kind, undefined);
   });
 
+  it("decodes a video example file's audio track through FFmpeg, never as an image", async () => {
+    const root = await dir("fa-like-video");
+    const bin = await dir("fa-bin-video");
+    const log = join(bin, "log.txt");
+    const ffmpeg = await standIn(bin, log);
+    for (const name of ["clip.webm", "clip.mp4"]) {
+      await writeFile(join(root, name), "container bytes");
+      const example = await exampleFromFile(join(root, name), { ffmpeg });
+      assert.ok("audio" in example, name);
+      assert.equal(decodeWav(Buffer.from(example.audio, "base64")).sampleRate, 48000);
+    }
+  });
+
   it("decodes an audio example file as the folder does, through FFmpeg", async () => {
     const root = await dir("fa-like");
     const bin = await dir("fa-bin");

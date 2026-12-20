@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
 import { AUDIO_EXTENSIONS } from "../audio.ts";
+import { VIDEO_EXTENSIONS } from "../video.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
   PUBLIC_USER_AGENT,
@@ -62,7 +63,8 @@ function extensionOf(contentType: string | null, url: string, audio: boolean): s
   try {
     const m = /\.([A-Za-z0-9]{1,5})$/.exec(new URL(url).pathname);
     const ext = m?.[1]?.toLowerCase();
-    if (ext !== undefined && (!audio || AUDIO_EXTENSIONS.has(ext))) return ext;
+    if (ext !== undefined && (!audio || AUDIO_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext)))
+      return ext;
   } catch {
     // not a URL: fall through
   }
@@ -74,8 +76,7 @@ function extensionOf(contentType: string | null, url: string, audio: boolean): s
  * (provider, licence, licence version and URL, attribution, landing page, creator), after the
  * provider's own save step. An image saves its file, an audio hit its clip, and a video hit its
  * poster image, which the folder source indexes as a still: its sidecar carries `media: video`
- * and the video's own URL as `mediaUrl`, beside the licence and attribution. The folder source
- * would read a `.webm` video as audio alone, and an `.ogv` not at all, so the poster is what
+ * and the video's own URL as `mediaUrl`, beside the licence and attribution. The poster is what
  * ranks the video in the image space, as it does in search.
  */
 export async function savePublic(

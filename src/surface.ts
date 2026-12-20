@@ -12,6 +12,7 @@ import {
   toBase64,
 } from "./contract.ts";
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
+import { VIDEO_EXTENSIONS } from "./video.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Embedder } from "./embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
@@ -281,8 +282,8 @@ export async function folderStatus(
 
 /**
  * Reads an example file; a file that cannot be read is `invalid_input` naming the path. An audio
- * file is decoded as the folder source decodes it (FFmpeg for all but WAV) and sent as a 48 kHz
- * mono 16-bit WAV, the form every indexed window has.
+ * file, or a video file's audio track, is decoded as the folder source decodes it (FFmpeg for all
+ * but WAV) and sent as a 48 kHz mono 16-bit WAV, the form every indexed window has.
  */
 export async function exampleFromFile(
   path: string,
@@ -298,7 +299,8 @@ export async function exampleFromFile(
       cause: e,
     });
   }
-  if (!AUDIO_EXTENSIONS.has(extname(path).slice(1).toLowerCase())) {
+  const ext = extname(path).slice(1).toLowerCase();
+  if (!AUDIO_EXTENSIONS.has(ext) && !VIDEO_EXTENSIONS.has(ext)) {
     return { image: bytes.toString("base64") };
   }
   const data = new Uint8Array(bytes);

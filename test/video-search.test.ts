@@ -110,11 +110,7 @@ describe("video search over a folder", () => {
       const { hits } = await local.find({ words: "the harbour bell rings twice", limit: 10 });
       assert.equal(hits[0]?.id, "clip.mp4");
       assert.equal(hits[0]?.media, "transcript");
-      const a = hits[0]?.anchor as { startS: number; endS: number };
-      assert.ok(a.startS >= 10 && a.endS <= 20 && a.endS > a.startS);
-      for (const h of hits.filter((x) => x.media === "audio")) {
-        assert.deepEqual(h.anchor, { startS: 10, endS: 20 });
-      }
+      assert.deepEqual(hits[0]?.anchor, { startS: 10, endS: 12 });
     });
   });
 

@@ -57,11 +57,36 @@ export async function chooseSpeech(modelsDir: string, id: string): Promise<void>
   await writeFile(join(modelsDir, CHOICE_FILE), `${JSON.stringify({ model: id })}\n`);
 }
 
-/** The recorded choice; the default when none is recorded or the record is unusable. */
+/**
+ * The recorded choice; the default when none is recorded. A record that cannot be read or names no
+ * speech model is an `invalid_input` error naming the file, never a silent default.
+ */
 export async function chosenSpeech(modelsDir: string): Promise<SpeechModelId> {
+  const file = join(modelsDir, CHOICE_FILE);
+  let text: string;
   try {
-    const { model } = JSON.parse(await readFile(join(modelsDir, CHOICE_FILE), "utf8"));
-    if (isSpeechModel(model)) return model;
-  } catch {}
-  return DEFAULT_SPEECH_MODEL;
+    text = await readFile(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_SPEECH_MODEL;
+    throw unusableChoice(file, (e as NodeJS.ErrnoException).code ?? String(e), e);
+  }
+  let model: unknown;
+  try {
+    model = (JSON.parse(text) as { model?: unknown } | null)?.model;
+  } catch (e) {
+    throw unusableChoice(file, "not JSON", e);
+  }
+  if (isSpeechModel(model)) return model;
+  throw unusableChoice(file, "names no speech model");
 }
+
+const unusableChoice = (file: string, reason: string, cause?: unknown): GroveIndexError =>
+  new GroveIndexError(
+    "invalid_input",
+    `The speech choice in "${file}" cannot be used (${reason}).`,
+    {
+      hint: `Record one again with \`gidx setup audio --speech <${SPEECH_MODELS.join("|")}>\`.`,
+      details: { file, reason },
+      ...(cause !== undefined && { cause }),
+    },
+  );

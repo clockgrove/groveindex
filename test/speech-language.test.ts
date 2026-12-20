@@ -140,3 +140,14 @@ describe("speech language", () => {
     );
   });
 });
+
+describe("ScriptedTranscriber.detectLanguage", () => {
+  it("reads the marker, and scans many unclosed markers in linear time", async () => {
+    const t = new ScriptedTranscriber();
+    assert.equal(await t.detectLanguage(Buffer.from("x [lang:de] guten tag")), "de");
+    const bad = Buffer.from(`${"[lang:!".repeat(50_000)} [lang:fr]`);
+    const started = performance.now();
+    assert.equal(await t.detectLanguage(bad), "fr");
+    assert.ok(performance.now() - started < 1000, "took over a second");
+  });
+});
