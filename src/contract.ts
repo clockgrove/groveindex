@@ -67,6 +67,7 @@ export interface SyncView {
   mediaType?: string;
   image?: string;
   audio?: string;
+  video?: string;
   text?: string;
   vectors?: Record<string, number[]>;
 }
@@ -103,7 +104,7 @@ export interface SyncRequest {
 export interface HeldViewsRequest {
   views: string[];
   /** Whose vectors are asked after: `image` when absent. */
-  kind?: "image" | "audio";
+  kind?: "image" | "audio" | "video";
 }
 
 /** The requested hashes whose vectors the index already holds in every space taking the kind, in request order. */
@@ -119,6 +120,7 @@ export interface SyncResult {
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
+  embeddedVideo: number;
   transcribedSeconds: number;
 }
 
@@ -128,7 +130,8 @@ export interface PendingResult {
   images: number;
   texts: number;
   audio: number;
-  spaces: { space: string; images: number; texts: number; audio: number }[];
+  video: number;
+  spaces: { space: string; images: number; texts: number; audio: number; video: number }[];
   audioWindows: number;
   transcribeSeconds: number;
   fingerprint: string;
@@ -401,6 +404,7 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (v.anchor !== undefined) out.anchor = v.anchor;
   if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
+  if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
   return out;
 }
@@ -463,6 +467,7 @@ export async function syncSource(
     total.embeddedImages += result.embeddedImages;
     total.embeddedTexts += result.embeddedTexts;
     total.embeddedAudio += result.embeddedAudio;
+    total.embeddedVideo += result.embeddedVideo;
     total.transcribedSeconds += result.transcribedSeconds;
     if (ids.every((id) => result.needed.includes(id))) {
       throw new GroveIndexError(

@@ -61,12 +61,13 @@ const syncDocument = z.object({
       views: z.array(
         z.object({
           view: z.string(),
-          kind: z.enum(["image", "audio", "transcript", "text"]).optional(),
+          kind: z.enum(["image", "audio", "video", "transcript", "text"]).optional(),
           anchor: anchor.optional(),
           sha256: z.string(),
           mediaType: z.string().optional(),
           image: z.string().optional(),
           audio: z.string().optional(),
+          video: z.string().optional(),
           text: z.string().optional(),
           vectors: vectorsBySpace.optional(),
         }),
@@ -111,7 +112,7 @@ const findQuery = z.object({
 const empty = z.object({});
 const heldViews = z.object({
   views: z.array(z.string()),
-  kind: z.enum(["image", "audio"]).optional(),
+  kind: z.enum(["image", "audio", "video"]).optional(),
 });
 const exampleVector = z.object({ example, space: z.string().optional() });
 const rank = z.object({ ids: z.array(z.string()) });
@@ -161,6 +162,8 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   hash_unresolvable: 422,
   platform_unsupported: 500,
   remote_failed: 500,
+  credential_missing: 500,
+  rate_limited: 429,
 };
 
 export const statusFor = (code: GroveIndexErrorCode): number => STATUS[code];

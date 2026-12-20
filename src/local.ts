@@ -183,6 +183,7 @@ export class LocalIndex implements Index {
     const media: IndexDescription["media"] = [];
     if (spaces.some((x) => x.inputs.includes("image"))) media.push("image");
     if (spaces.some((x) => x.inputs.includes("audio")) || t !== undefined) media.push("audio");
+    if (spaces.some((x) => x.inputs.includes("video"))) media.push("video");
     media.push("text");
     return {
       backend: "local",
@@ -274,6 +275,7 @@ export class LocalIndex implements Index {
         embeddedImages: stats.embeddedImages,
         embeddedTexts: stats.embeddedTexts,
         embeddedAudio: stats.embeddedAudio,
+        embeddedVideo: stats.embeddedVideo,
         transcribedSeconds: stats.transcribedSeconds,
       };
     } finally {
@@ -361,8 +363,10 @@ export class LocalIndex implements Index {
       throw invalid("heldViews needs views: an array of view content hashes.");
     }
     const kind = req.kind ?? "image";
-    if (kind !== "image" && kind !== "audio") {
-      throw invalid(`heldViews asks after "image" or "audio", not ${JSON.stringify(kind)}.`);
+    if (kind !== "image" && kind !== "audio" && kind !== "video") {
+      throw invalid(
+        `heldViews asks after "image", "audio" or "video", not ${JSON.stringify(kind)}.`,
+      );
     }
     const hashes = [...new Set(req.views)];
     const taking = this.spaces.filter((e) => inputsOf(e).includes(kind));
@@ -425,7 +429,14 @@ export class LocalIndex implements Index {
         images: 0,
         texts: 0,
         audio: 0,
-        spaces: this.spaces.map((e) => ({ space: e.id, images: 0, texts: 0, audio: 0 })),
+        video: 0,
+        spaces: this.spaces.map((e) => ({
+          space: e.id,
+          images: 0,
+          texts: 0,
+          audio: 0,
+          video: 0,
+        })),
         audioWindows: 0,
         transcribeSeconds: 0,
         fingerprint: "",
