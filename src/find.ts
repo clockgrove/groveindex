@@ -17,7 +17,7 @@ import {
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
 import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
 import { sha256Hex, type Anchor, type Source, type ViewKind } from "./source.ts";
-import type { Transcriber } from "./transcriber.ts";
+import { gated, type Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
 import type {
   BuiltFrom,
@@ -657,9 +657,10 @@ export class SearchIndex {
     if (o.also?.length) for (const ix of indexes) await ix.assertSameEmbedder();
     else await this.assertSameEmbedder({ sameTablesOnly: true });
     const paid = this.embedders.some((e) => e.paid === true);
+    const gate = this.o.transcriber !== undefined && gated(this.o.transcriber);
     const stores: FindResult["stores"] = [];
     for (const ix of indexes) {
-      const fresh = ix.o.readOnly || !paid ? (await ix.refresh()).fresh : false;
+      const fresh = ix.o.readOnly || !(paid || gate) ? (await ix.refresh()).fresh : false;
       stores.push({ tree: ix.tree, fresh, builtFrom: (await ix.store.builtFrom(ix.tree)) ?? null });
     }
 

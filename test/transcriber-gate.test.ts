@@ -1,0 +1,195 @@
+import assert from "node:assert/strict";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { type Index, type IndexHit, pendingSource, syncSource } from "../src/contract.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { folderSource } from "../src/folder.ts";
+import { LocalIndex } from "../src/local.ts";
+import { MemoryStore } from "../src/memory-store.ts";
+import { RemoteIndex } from "../src/remote-index.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
+import { type GroveIndexServer, startServer } from "../src/server.ts";
+import type { Source } from "../src/source.ts";
+import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { MEDIA_FIELDS, mediaSource } from "./helpers/media.ts";
+
+const TEST_KEY = "gate-test-key";
+const KEY_VARIABLE = "GROVEINDEX_GATE_TEST_KEY";
+process.env[KEY_VARIABLE] = TEST_KEY;
+
+class Marked implements Transcriber {
+  readonly id = "marked-transcriber";
+  readonly revision = "1";
+  readonly paid?: boolean;
+  readonly leavesMachine?: boolean;
+  calls = 0;
+  private readonly inner = new ScriptedTranscriber();
+  constructor(marks: { paid?: boolean; leavesMachine?: boolean }) {
+    if (marks.paid !== undefined) this.paid = marks.paid;
+    if (marks.leavesMachine !== undefined) this.leavesMachine = marks.leavesMachine;
+  }
+  transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
+    this.calls++;
+    return this.inner.transcribe(audio);
+  }
+}
+
+describe("a gated transcriber", () => {
+  const dirs: string[] = [];
+  const locals: LocalIndex[] = [];
+  const servers: GroveIndexServer[] = [];
+  after(async () => {
+    for (const s of servers) await s.close();
+    for (const l of locals) l.close();
+    await cleanup(...dirs);
+  });
+
+  async function open(transcriber: Transcriber, extra: { source?: Source } = {}) {
+    const dir = await tempDir("gate");
+    dirs.push(dir);
+    const store = new MemoryStore(MEDIA_FIELDS);
+    const local = await LocalIndex.open({
+      dir,
+      embedder: new ScriptedEmbedder(768),
+      spaces: [new ScriptedAudioEmbedder(512)],
+      transcriber,
+      fields: MEDIA_FIELDS,
+      store,
+      ...extra,
+    });
+    locals.push(local);
+    return { local, store };
+  }
+
+  for (const marks of [{ paid: true }, { leavesMachine: true }]) {
+    const label = Object.keys(marks)[0];
+    describe(`marked ${label}`, () => {
+      it("reports seconds in pending, and refuses an unnamed sync", async () => {
+        const t = new Marked(marks);
+        const { local, store } = await open(t);
+        const media = mediaSource();
+        const p = await pendingSource(local, media.source);
+        assert.ok(p.transcribeSeconds > 0);
+        assert.equal(t.calls, 0);
+        await assert.rejects(
+          () => syncSource(local, media.source),
+          (e: unknown) =>
+            e instanceof GroveIndexError &&
+            (e.details as { reason?: string } | undefined)?.reason === "transcriber_not_named",
+        );
+        assert.equal(t.calls, 0);
+        assert.equal((await store.sources("media")).length, 0);
+        assert.equal((await local.status()).documents, 0);
+      });
+
+      it("refuses an unnamed rebuild before emptying the collection", async () => {
+        const t = new Marked(marks);
+        const { local } = await open(t);
+        await syncSource(local, mediaSource().source, { transcriber: t.id });
+        const before = (await local.status()).documents;
+        assert.ok(before > 0);
+        const calls = t.calls;
+        await assert.rejects(
+          () => syncSource(local, mediaSource().source, { rebuild: true }),
+          (e: unknown) => (e as GroveIndexError).details?.reason === "transcriber_not_named",
+        );
+        assert.equal(t.calls, calls);
+        assert.equal((await local.status()).documents, before);
+      });
+
+      it("runs when the sync names it, and anchors the transcript", async () => {
+        const t = new Marked(marks);
+        const { local } = await open(t);
+        await syncSource(local, mediaSource().source, { transcriber: t.id });
+        assert.ok(t.calls > 0);
+        const found = await local.find({ words: "ships wait outside the bay", limit: 5 });
+        const hit = found.hits.find((h) => h.id === "talk/interview") as IndexHit;
+        assert.equal(hit.media, "transcript");
+        assert.deepEqual(hit.anchor, { startS: 5, endS: 10 });
+      });
+
+      it("does not run for another name", async () => {
+        const t = new Marked(marks);
+        const { local } = await open(t);
+        await assert.rejects(() => syncSource(local, mediaSource().source, { transcriber: "x" }));
+        assert.equal(t.calls, 0);
+      });
+
+      it("is named across the wire", async () => {
+        const t = new Marked(marks);
+        const { local } = await open(t);
+        const server = await startServer({ indexes: [local], key: TEST_KEY, host: "127.0.0.1" });
+        servers.push(server);
+        const remote = (await RemoteIndex.open({
+          url: server.url,
+          keyVariable: KEY_VARIABLE,
+          collection: "default",
+        })) as Index;
+        await assert.rejects(() => syncSource(remote, mediaSource().source));
+        assert.equal(t.calls, 0);
+        await syncSource(remote, mediaSource().source, { transcriber: t.id });
+        assert.ok(t.calls > 0);
+      });
+
+      it("shows its marks in describe", async () => {
+        const { local } = await open(new Marked(marks));
+        assert.deepEqual((await local.describe()).transcriber, {
+          id: "marked-transcriber",
+          revision: "1",
+          ...marks,
+        });
+      });
+    });
+  }
+
+  it("runs unnamed when not gated, and describes no marks", async () => {
+    const t = new Marked({});
+    const { local } = await open(t);
+    await syncSource(local, mediaSource().source);
+    assert.ok(t.calls > 0);
+    assert.deepEqual((await local.describe()).transcriber, { id: t.id, revision: "1" });
+  });
+
+  it("names in status the FFmpeg decoder its source decodes with", async () => {
+    const empty = await tempDir("gate-path");
+    dirs.push(empty);
+    const env = { PATH: empty };
+    const missing = await open(new Marked({}), { source: folderSource(empty, { env }) });
+    const absent = (await missing.local.status()).decoders;
+    assert.deepEqual(absent, [
+      { name: "wav", found: true, formats: "WAV" },
+      { name: "ffmpeg", found: false, formats: "every audio format but WAV" },
+    ]);
+    const bin = join(empty, "bin");
+    await mkdir(bin);
+    const stand = join(bin, "ffmpeg");
+    await writeFile(stand, "#!/bin/sh\n");
+    await chmod(stand, 0o755);
+    const source = folderSource(empty, { ffmpeg: stand, env });
+    const present = await open(new Marked({}), { source });
+    const ffmpeg = (await present.local.status()).decoders?.find((d) => d.name === "ffmpeg");
+    assert.deepEqual(ffmpeg, {
+      name: "ffmpeg",
+      found: true,
+      path: stand,
+      formats: "every audio format but WAV",
+    });
+    const sourceless = await open(new Marked({}));
+    assert.equal((await sourceless.local.status()).decoders, undefined);
+  });
+
+  it("lists no decoders for an image-only index", async () => {
+    const dir = await tempDir("gate-image");
+    dirs.push(dir);
+    const local = await LocalIndex.open({
+      dir,
+      embedder: new ScriptedEmbedder(768),
+      fields: MEDIA_FIELDS,
+      store: new MemoryStore(MEDIA_FIELDS),
+    });
+    locals.push(local);
+    assert.equal((await local.status()).decoders, undefined);
+  });
+});

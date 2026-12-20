@@ -17,6 +17,7 @@ import {
   viewSha256,
 } from "./source.ts";
 import type { BuiltFrom, FieldValue, Fields, FilterTerm } from "./store.ts";
+import { transcriberNotNamed } from "./transcriber.ts";
 
 /** Which embedder built the vectors. */
 export interface EmbedderIdentity {
@@ -39,7 +40,7 @@ export interface IndexDescription {
   embedder: EmbedderIdentity;
   spaces: SpaceDescription[];
   media: MediaKind[];
-  transcriber?: { id: string; revision: string };
+  transcriber?: { id: string; revision: string; paid?: true; leavesMachine?: true };
   fields: Fields;
 }
 
@@ -97,6 +98,8 @@ export interface SyncRequest {
   rebuild?: boolean;
   /** The embedder of each space whose vectors the request carries. */
   vectorsBy?: { id: string; revision: string }[];
+  /** The id of a paid or off-machine transcriber the caller allows to run in this request. */
+  transcriber?: string;
 }
 
 /** View content hashes of one kind. */
@@ -191,6 +194,14 @@ export interface RankResult {
   ranking: { id: string; distance: number }[];
 }
 
+/** One way the index can decode audio, and whether it is available. */
+export interface DecoderStatus {
+  name: "wav" | "ffmpeg";
+  found: boolean;
+  path?: string;
+  formats: string;
+}
+
 export interface IndexStatus {
   collection: string;
   backend: string;
@@ -199,6 +210,8 @@ export interface IndexStatus {
   documents: number;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
+  /** The audio decoders, when the index takes audio. */
+  decoders?: DecoderStatus[];
 }
 
 export interface Index {
@@ -409,7 +422,7 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
 export async function syncSource(
   index: Index,
   source: Source,
-  o: { rebuild?: boolean; batch?: number } = {},
+  o: { rebuild?: boolean; batch?: number; transcriber?: string } = {},
 ): Promise<SyncResult> {
   if ((await source.clean?.()) === false) {
     throw new GroveIndexError(
@@ -417,6 +430,17 @@ export async function syncSource(
       "The source has uncommitted changes, so an index built from it would not match any commit.",
       { hint: "Commit or stash the changes, then index again." },
     );
+  }
+  // The first request carries no content, so a gated transcriber's refusal could come only after
+  // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
+  const t = (await index.describe()).transcriber;
+  if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
+    const work = await pendingSource(
+      index,
+      source,
+      o.rebuild === undefined ? {} : { rebuild: o.rebuild },
+    );
+    if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
   }
   const docs = await source.list();
   const head = await source.head?.();
@@ -427,6 +451,7 @@ export async function syncSource(
   const first: SyncRequest = { documents };
   if (head !== undefined) first.head = head;
   if (o.rebuild !== undefined) first.rebuild = o.rebuild;
+  if (o.transcriber !== undefined) first.transcriber = o.transcriber;
   let result = await index.sync(first);
   const total: SyncResult = { ...result };
 
@@ -457,6 +482,7 @@ export async function syncSource(
       }),
     };
     if (head !== undefined) request.head = head;
+    if (o.transcriber !== undefined) request.transcriber = o.transcriber;
     result = await index.sync(request);
     total.written += result.written;
     total.removed += result.removed;
