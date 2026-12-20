@@ -196,11 +196,31 @@ describe("a hosted embedder", () => {
     assert.ok(!inspect(e2, { depth: 9 }).includes(KEY));
   });
 
-  it("loads the placeholder routes lazily", async () => {
-    const e = hostedEmbedder({ ...base, route: "voyage", vendor: "voyage", model: "voyage-3.5" });
-    const err = await rejection(e.embedTexts(["a"]));
-    assert.equal(err.code, "invalid_input");
-    assert.equal(err.message, "route not implemented");
+  it("loads a real route lazily, sending only through the injected fetch", async () => {
+    const seen: string[] = [];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const req = new Request(input, init);
+      seen.push(req.url);
+      return new Response(
+        JSON.stringify({
+          object: "list",
+          data: [{ object: "embedding", embedding: Array.from({ length: 1024 }, () => 1), index: 0 }],
+          model: "voyage-3.5",
+          usage: { total_tokens: 1 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const e = hostedEmbedder({
+      ...base,
+      route: "voyage",
+      vendor: "voyage",
+      model: "voyage-3.5",
+      fetch: fetchFn,
+    });
+    assert.equal(seen.length, 0);
+    await e.embedTexts(["a"]);
+    assert.equal(seen.length, 1);
   });
 });
 
