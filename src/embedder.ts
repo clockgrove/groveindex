@@ -1,4 +1,7 @@
-/** An embedder turns images and text into vectors of one space. */
+/** What an embedder takes in. */
+export type EmbedderInput = "image" | "text" | "audio";
+
+/** An embedder turns images, text and audio into vectors of one space. */
 export interface Embedder {
   /** Stable name, e.g. `siglip2-base`. */
   readonly id: string;
@@ -7,10 +10,24 @@ export interface Embedder {
   readonly dimension: number;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
+  /** What the embedder takes; when absent, the inputs whose methods it has. */
+  readonly inputs?: readonly EmbedderInput[];
   /** Each image is encoded file bytes (any format the decoder reads). Returns unit vectors. */
-  embedImages(images: Uint8Array[]): Promise<Float32Array[]>;
+  embedImages?(images: Uint8Array[]): Promise<Float32Array[]>;
   /** Returns unit vectors. */
   embedTexts(texts: string[]): Promise<Float32Array[]>;
+  /** Each clip is encoded audio bytes. Returns unit vectors. */
+  embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>;
+}
+
+/** The inputs an embedder takes: its `inputs`, else those its methods provide, in the order image, text, audio. */
+export function inputsOf(e: Embedder): EmbedderInput[] {
+  if (e.inputs) return [...e.inputs];
+  const out: EmbedderInput[] = [];
+  if (e.embedImages) out.push("image");
+  out.push("text");
+  if (e.embedAudio) out.push("audio");
+  return out;
 }
 
 /** Normalise to unit length in place-safe fashion (zero vectors stay zero). */

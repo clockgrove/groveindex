@@ -10,11 +10,20 @@ export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
 export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
 export { sha256Hex } from "./source.ts";
-export type { LoadedDocument, Source, SourceDocument } from "./source.ts";
+export type {
+  Anchor,
+  LoadedDocument,
+  LoadedView,
+  MediaKind,
+  Source,
+  SourceDocument,
+  ViewKind,
+} from "./source.ts";
 
-export { cosine, normalize } from "./embedder.ts";
-export type { Embedder } from "./embedder.ts";
-export { ScriptedEmbedder } from "./scripted.ts";
+export { cosine, inputsOf, normalize } from "./embedder.ts";
+export type { Embedder, EmbedderInput } from "./embedder.ts";
+export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
+export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 
 export { checkFields } from "./store.ts";

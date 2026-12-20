@@ -14,7 +14,9 @@ import type {
 } from "./store.ts";
 import { FIXED_COLUMNS } from "./store.ts";
 
-const FIXED = FIXED_COLUMNS.filter((c) => c !== "fields") as readonly string[];
+const FIXED = FIXED_COLUMNS.filter(
+  (c) => c !== "fields" && c !== "viewKind" && c !== "viewAnchor",
+) as readonly string[];
 
 function valueOf(row: Row, field: string): unknown {
   return FIXED.includes(field)
@@ -51,19 +53,19 @@ export class MemoryStore implements Store {
   private built = new Map<string, BuiltFrom>();
   private sourceRows = new Map<string, SourceRow>();
   private vectors = new Map<string, Float32Array>();
-  private record: EmbedderRecord | undefined;
+  private records: EmbedderRecord[] = [];
   private readonly fields: Fields;
 
   constructor(fields: Fields = {}) {
     this.fields = fields;
   }
 
-  async embedder(): Promise<EmbedderRecord | undefined> {
-    return this.record && { ...this.record };
+  async embedders(): Promise<EmbedderRecord[]> {
+    return this.records.map((r) => ({ ...r }));
   }
 
-  async recordEmbedder(record: EmbedderRecord): Promise<void> {
-    this.record = { ...record };
+  async recordEmbedders(records: EmbedderRecord[]): Promise<void> {
+    this.records = records.map((r) => ({ ...r }));
   }
 
   async upsert(rows: Row[]): Promise<void> {
@@ -81,13 +83,14 @@ export class MemoryStore implements Store {
 
   async query(q: StoreQuery): Promise<Hit[]> {
     const rows = [...this.rows.values()]
+      .filter((r) => !q.kinds || q.kinds.includes(r.kind))
       .filter((r) => (q.filter ?? []).every((t) => matches(r, t, this.fields)))
       .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     let hits: Hit[];
     if (q.vector) {
-      const { column, value } = q.vector;
+      const { space, value } = q.vector;
       hits = rows.flatMap((row) => {
-        const v = row[column];
+        const v = row.vectors[space];
         return v ? [{ row, score: cosine(v, value) }] : [];
       });
     } else if (q.text !== undefined) {
@@ -144,7 +147,7 @@ export class MemoryStore implements Store {
     this.rows.clear();
     this.built.clear();
     this.sourceRows.clear();
-    this.record = undefined;
+    this.records = [];
     if (!o.keepVectors) this.vectors.clear();
   }
 

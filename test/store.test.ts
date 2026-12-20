@@ -3,12 +3,13 @@ import { describe, it } from "node:test";
 import { PNG } from "pngjs";
 import { flattenPng } from "../src/flatten.ts";
 import { MemoryStore } from "../src/memory-store.ts";
-import { ScriptedEmbedder } from "../src/scripted.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { checkFields, type Fields, type FilterTerm, type Row, type Store } from "../src/store.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const emb = new ScriptedEmbedder();
+const audio = new ScriptedAudioEmbedder();
 const FIELDS = {
   kind: "string",
   state: "string",
@@ -25,7 +26,6 @@ async function rowsFor(): Promise<Row[]> {
   const rows: Row[] = [];
   for (const [caption, f] of Object.entries(captions)) {
     const [imageVec] = await emb.embedImages([Buffer.from(caption)]);
-    const [textVec] = await emb.embedTexts([caption]);
     rows.push({
       key: caption,
       tree: "t",
@@ -34,9 +34,9 @@ async function rowsFor(): Promise<Row[]> {
       path: `${caption}.png`,
       sha256: "x",
       view: "",
+      kind: "image",
       text: caption,
-      imageVec,
-      textVec,
+      vectors: { scripted: imageVec as Float32Array },
       fields: { ...f, ...(widths[caption] !== undefined && { widthPx: widths[caption] }) },
     });
   }
@@ -68,11 +68,12 @@ describe("memory store", () => {
   it("answers vector queries exactly", async () => {
     const store = await filled();
     const [q] = await emb.embedTexts(["red lantern"]);
-    for (const column of ["imageVec", "textVec"] as const) {
-      const hits = await store.query({ vector: { column, value: q as Float32Array }, limit: 2 });
-      assert.equal(hits[0]?.row.id, "red lantern on a porch");
-      assert.equal(hits.length, 2);
-    }
+    const hits = await store.query({
+      vector: { space: "scripted", value: q as Float32Array },
+      limit: 2,
+    });
+    assert.equal(hits[0]?.row.id, "red lantern on a porch");
+    assert.equal(hits.length, 2);
   });
 
   it("answers full-text queries", async () => {
@@ -103,7 +104,7 @@ describe("memory store", () => {
     );
     const [q] = await emb.embedTexts(["lantern"]);
     const c = await store.query({
-      vector: { column: "textVec", value: q as Float32Array },
+      vector: { space: "scripted", value: q as Float32Array },
       filter: [{ field: "state", op: "!=", value: "approved" }],
       limit: 10,
     });
@@ -168,11 +169,9 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
       const { store, close } = await open();
       try {
         await store.upsert(await rowsFor());
-        await store.putSources([
-          { tree: "t", path: "p", size: 1, mtimeMs: 2, sha256: "s", meta: "m" },
-        ]);
+        await store.putSources([{ tree: "t", path: "p", version: "1:2", sha256: "s", meta: "m" }]);
         await store.recordBuiltFrom("t", { head: "h", at: "now" });
-        await store.recordEmbedder({ id: "e", revision: "1", dimension: 3 });
+        await store.recordEmbedders([{ id: "e", revision: "1", dimension: 3 }]);
         await store.cacheVectors("e@1", [
           { sha256: "s", view: "", vec: new Float32Array([1, 2, 3]) },
         ]);
@@ -181,7 +180,7 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
         assert.deepEqual(await store.query({ limit: 10 }), []);
         assert.deepEqual(await store.sources("t"), []);
         assert.equal(await store.builtFrom("t"), undefined);
-        assert.equal(await store.embedder(), undefined);
+        assert.deepEqual(await store.embedders(), []);
         assert.equal((await cached()).length, 1);
         await store.reset({ keepVectors: false });
         assert.equal((await cached()).length, 0);
@@ -192,6 +191,136 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
   });
 }
 
+/** Two spaces of different dimensions in one rows table. */
+function spacesSuite(
+  name: string,
+  open: () => Promise<{ store: Store; close: () => Promise<void> }>,
+) {
+  describe(name, () => {
+    const row = (
+      key: string,
+      kind: Row["kind"],
+      vectors: Row["vectors"],
+      extra: Partial<Row> = {},
+    ): Row => ({
+      key,
+      tree: "t",
+      id: key,
+      uri: `doc://${key}`,
+      path: key,
+      sha256: key,
+      view: "",
+      kind,
+      fields: {},
+      vectors,
+      ...extra,
+    });
+
+    async function fill(store: Store) {
+      const [img] = await emb.embedImages([Buffer.from("red lantern")]);
+      const [txt] = await emb.embedTexts(["red lantern"]);
+      const [clip] = await audio.embedAudio([Buffer.from("red lantern")]);
+      const [aTxt] = await audio.embedTexts(["red lantern"]);
+      await store.upsert([
+        row("image", "image", { scripted: img as Float32Array }),
+        row("text", "text", {
+          scripted: txt as Float32Array,
+          "scripted-audio": aTxt as Float32Array,
+        }),
+        row(
+          "clip",
+          "audio",
+          { "scripted-audio": clip as Float32Array },
+          { anchor: { startS: 5, endS: 10 }, text: "red lantern" },
+        ),
+        row("bare", "transcript", {}),
+      ]);
+      await store.optimize();
+    }
+
+    it("queries each space, skips rows without its vector and narrows by kind", async () => {
+      const { store, close } = await open();
+      try {
+        await fill(store);
+        const [q] = await emb.embedTexts(["red lantern"]);
+        const [qa] = await audio.embedTexts(["red lantern"]);
+        const keys = async (query: Parameters<Store["query"]>[0]) =>
+          (await store.query(query)).map((h) => h.row.key);
+        const scripted = { space: "scripted", value: q as Float32Array };
+        const scriptedAudio = { space: "scripted-audio", value: qa as Float32Array };
+        assert.deepEqual((await keys({ vector: scripted, limit: 10 })).sort(), ["image", "text"]);
+        assert.deepEqual((await keys({ vector: scriptedAudio, limit: 10 })).sort(), [
+          "clip",
+          "text",
+        ]);
+        assert.deepEqual(await keys({ vector: scriptedAudio, kinds: ["audio"], limit: 10 }), [
+          "clip",
+        ]);
+        assert.deepEqual(await keys({ kinds: ["audio", "transcript"], limit: 10 }), [
+          "bare",
+          "clip",
+        ]);
+        assert.deepEqual(await keys({ text: "lantern", kinds: ["audio"], limit: 10 }), ["clip"]);
+        assert.deepEqual(await keys({ kinds: [], limit: 10 }), []);
+      } finally {
+        await close();
+      }
+    });
+
+    it("returns each row's vectors, kind and anchor as stored", async () => {
+      const { store, close } = await open();
+      try {
+        await fill(store);
+        const hits = await store.query({ kinds: ["audio", "image"], limit: 10 });
+        const clip = hits.find((h) => h.row.key === "clip")?.row;
+        assert.deepEqual(clip?.anchor, { startS: 5, endS: 10 });
+        assert.deepEqual(Object.keys(clip?.vectors ?? {}), ["scripted-audio"]);
+        assert.equal(clip?.vectors["scripted-audio"]?.length, 512);
+        const image = hits.find((h) => h.row.key === "image")?.row;
+        assert.equal(image?.anchor, undefined);
+        assert.equal(image?.vectors.scripted?.length, 768);
+      } finally {
+        await close();
+      }
+    });
+
+    it("lists the recorded embedders in order, one per space", async () => {
+      const { store, close } = await open();
+      try {
+        assert.deepEqual(await store.embedders(), []);
+        const records = [emb, audio].map((e) => ({
+          id: e.id,
+          revision: e.revision,
+          dimension: e.dimension,
+        }));
+        await store.recordEmbedders(records);
+        assert.deepEqual(await store.embedders(), records);
+        await store.recordEmbedders(records.slice().reverse());
+        assert.deepEqual(await store.embedders(), records.slice().reverse());
+      } finally {
+        await close();
+      }
+    });
+  });
+}
+
+spacesSuite("memory store, two spaces", async () => ({
+  store: new MemoryStore(),
+  close: async () => {},
+}));
+
+spacesSuite("LanceDB store, two spaces", async () => {
+  const dir = await tempDir("lance");
+  const store = await LanceStore.open(dir, { embedders: [emb, audio], fields: {} });
+  return {
+    store,
+    close: async () => {
+      store.close();
+      await cleanup(dir);
+    },
+  };
+});
+
 suite("memory store, declared fields", async () => ({
   store: new MemoryStore(FIELDS),
   close: async () => {},
@@ -199,7 +328,7 @@ suite("memory store, declared fields", async () => ({
 
 suite("LanceDB store, declared fields", async () => {
   const dir = await tempDir("lance");
-  const store = await LanceStore.open(dir, { embedder: emb, fields: FIELDS });
+  const store = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
   return {
     store,
     close: async () => {
@@ -212,9 +341,9 @@ suite("LanceDB store, declared fields", async () => {
 describe("LanceDB store tables", () => {
   it("keeps two declarations in different tables, so a changed declaration starts empty", async () => {
     const dir = await tempDir("lance");
-    const a = await LanceStore.open(dir, { embedder: emb, fields: FIELDS });
+    const a = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
     const b = await LanceStore.open(dir, {
-      embedder: emb,
+      embedders: [emb],
       fields: { ...FIELDS, extra: "string" },
     });
     try {
@@ -237,6 +366,8 @@ describe("field declarations", () => {
     assert.deepEqual(checkFields(FIELDS), FIELDS);
     for (const bad of [
       { text: "string" },
+      { viewKind: "string" },
+      { vec_scripted: "string" },
       { fields: "string" },
       { "1x": "string" },
       { "a-b": "string" },
