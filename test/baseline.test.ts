@@ -62,7 +62,7 @@ async function pins(base: string, browserPinned = true): Promise<BaselinePins> {
     models: {
       siglip2: model("siglip2", base),
       clap: model("clap", base),
-      whisper: model("whisper", base),
+      speech: [model("whisper", base)],
     },
     ffmpeg: {
       release: "b6.1.1",

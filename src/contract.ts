@@ -360,7 +360,7 @@ export interface StatusOptions {
   checkDrift?: boolean;
 }
 
-export type BaselinePieceName = "siglip2" | "clap" | "whisper" | "ffmpeg" | "browser";
+export type BaselinePieceName = "siglip2" | "clap" | "speech" | "ffmpeg" | "browser";
 
 export interface BaselinePiece {
   /** Present with its pinned size; not hashed. */

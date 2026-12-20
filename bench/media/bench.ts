@@ -6,6 +6,7 @@ import { type IndexHit, syncSource, type SyncResult } from "../../src/contract.t
 import type { Embedder } from "../../src/embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "../../src/folder.ts";
 import { openIndex } from "../../src/open-index.ts";
+import { type Source, sha256Hex } from "../../src/source.ts";
 import type { Transcriber } from "../../src/transcriber.ts";
 import { type Bar, passes } from "../bars.ts";
 import { MEDIA_KINDS, type MediaKind, type MediaManifest } from "./manifest.ts";
@@ -35,8 +36,20 @@ export interface QueryRow {
   momentsFound: number;
 }
 
+export interface SpeechMeasures {
+  /** Wall seconds spent inside the transcriber. */
+  transcribeSeconds: number;
+  audioMinutes: number;
+  secondsPerAudioMinute: number;
+  peakRssBytes: number;
+  /** Transcript segments the transcriber emitted on the `sound` clips. */
+  soundSegments: number;
+  segmentsByKind: Record<MediaKind, number>;
+}
+
 export interface MediaReport {
   sync: SyncResult;
+  speech: SpeechMeasures;
   lines: MeasureLine[];
   queries: QueryRow[];
 }
@@ -65,17 +78,58 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
         );
 
   const work = await mkdtemp(join(tmpdir(), "groveindex-media-bench-"));
-  const source = folderSource(o.dir, {
+  const folder = folderSource(o.dir, {
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     ...(o.env !== undefined && { env: o.env }),
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
   });
+  const kinds = new Map(o.manifest.clips.map((c) => [c.file, c.kind]));
+  // The index receives each clip re-decoded from the sync wire, so a clip is recognised by its hash.
+  const owner = new Map<string, MediaKind>();
+  const source: Source = {
+    ...folder,
+    async load(item) {
+      const loaded = await folder.load(item);
+      const kind = kinds.get(item.id);
+      if (kind !== undefined)
+        for (const v of loaded.views) if (v.audio) owner.set(sha256Hex(v.audio), kind);
+      return loaded;
+    },
+  };
+  const segmentsByKind = Object.fromEntries(MEDIA_KINDS.map((k) => [k, 0])) as Record<
+    MediaKind,
+    number
+  >;
+  let transcribeMs = 0;
+  const { detectLanguage } = o.transcriber;
+  const transcriber: Transcriber = {
+    id: o.transcriber.id,
+    revision: o.transcriber.revision,
+    ...(o.transcriber.paid !== undefined && { paid: o.transcriber.paid }),
+    ...(o.transcriber.leavesMachine !== undefined && {
+      leavesMachine: o.transcriber.leavesMachine,
+    }),
+    ...(detectLanguage !== undefined && {
+      detectLanguage: (audio: Uint8Array) => detectLanguage.call(o.transcriber, audio),
+    }),
+    async transcribe(audio, options) {
+      const kind = owner.get(sha256Hex(audio));
+      const t0 = performance.now();
+      try {
+        const segments = await o.transcriber.transcribe(audio, options);
+        if (kind !== undefined) segmentsByKind[kind] += segments.length;
+        return segments;
+      } finally {
+        transcribeMs += performance.now() - t0;
+      }
+    },
+  };
   const index = await openIndex({
     backend: "local",
     dir: work,
     embedder: o.embedder,
     spaces: [o.audio],
-    transcriber: o.transcriber,
+    transcriber,
     fields: FOLDER_FIELDS,
     source,
   });
@@ -135,7 +189,17 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
         lines.push({ id, kind, measure, value, count, bar, status });
       }
     }
-    return { sync, lines, queries: rows };
+    const audioMinutes = sync.transcribedSeconds / 60;
+    const transcribeSeconds = transcribeMs / 1000;
+    const speech: SpeechMeasures = {
+      transcribeSeconds,
+      audioMinutes,
+      secondsPerAudioMinute: audioMinutes > 0 ? transcribeSeconds / audioMinutes : 0,
+      peakRssBytes: process.resourceUsage().maxRSS * 1024,
+      soundSegments: segmentsByKind.sound,
+      segmentsByKind,
+    };
+    return { sync, speech, lines, queries: rows };
   } finally {
     (index as { close?: () => void }).close?.();
     await rm(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -149,6 +213,15 @@ export function formatMediaReport(r: MediaReport): string[] {
   const out = [
     `synced ${s.written} written, ${s.removed} removed; embedded ${s.embeddedImages} images, ${s.embeddedAudio} audio, ${s.embeddedVideo} video, ${s.embeddedTexts} texts; transcribed ${s.transcribedSeconds} s`,
   ];
+  const p = r.speech;
+  const by = MEDIA_KINDS.filter((k) => k !== "sound")
+    .map((k) => `${k} ${p.segmentsByKind[k]}`)
+    .join(", ");
+  out.push(
+    `transcription ${p.transcribeSeconds.toFixed(1)} s for ${p.audioMinutes.toFixed(1)} audio min: ${p.secondsPerAudioMinute.toFixed(2)} s per audio minute`,
+    `peak resident memory ${Math.round(p.peakRssBytes / 1048576)} MB`,
+    `transcript segments on sound clips: ${p.soundSegments} (${by})`,
+  );
   for (const l of r.lines) {
     const what = l.measure === "moment" ? `${l.count} clips found` : `${l.count} queries`;
     const bar = l.bar ? `bar ${barText(l.bar)}  ${l.status}` : l.status;

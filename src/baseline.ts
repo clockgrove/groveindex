@@ -8,15 +8,10 @@ import { createGunzip } from "node:zlib";
 import type { BaselinePiece, BaselinePieceName, BaselineReadiness } from "./contract.ts";
 import { type Download, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
-import {
-  CLAP_MANIFEST,
-  MODEL_MANIFEST,
-  type ModelManifest,
-  WHISPER_MANIFEST,
-} from "./model-manifest.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { modelFolder, setupModel, sha256File } from "./setup.ts";
-import { chooseSpeech, DEFAULT_SPEECH_MODEL, speechManifest } from "./speech.ts";
+import { chosenSpeech, SPEECH_TITLES, speechManifests } from "./speech.ts";
 import { playwrightInstaller } from "./web/setup.ts";
 import { BASELINE_PIECES, BASELINE_TITLES, FFMPEG_RELEASE, ffmpegPathFor } from "./pieces.ts";
 
@@ -42,7 +37,7 @@ export interface BrowserBuild {
 }
 
 export interface BaselinePins {
-  models: { siglip2: ModelManifest; clap: ModelManifest; whisper: ModelManifest };
+  models: { siglip2: ModelManifest; clap: ModelManifest; speech?: ModelManifest[] };
   ffmpeg: { release: string; base: string; builds: Record<string, FfmpegBuild> };
   browser: { version: string; builds: Record<string, BrowserBuild> };
 }
@@ -66,7 +61,6 @@ export const BASELINE_PINS: BaselinePins = {
   models: {
     siglip2: MODEL_MANIFEST,
     clap: CLAP_MANIFEST,
-    whisper: speechManifest(DEFAULT_SPEECH_MODEL),
   },
   ffmpeg: {
     release: FFMPEG_RELEASE,
@@ -126,6 +120,8 @@ type Platform = { platform: string; arch: string };
 
 export interface BaselineReadinessOptions {
   platform?: Platform;
+  /** The speech model to report instead of the recorded choice. */
+  speech?: string;
   pins?: Partial<BaselinePins>;
 }
 
@@ -173,6 +169,19 @@ function manifestBytes(m: ModelManifest): number {
   return m.files.reduce((n, f) => n + f.bytes, 0);
 }
 
+/** The speech piece's manifests, and its title: the pinned ones, else the chosen model's. */
+async function speechPin(
+  modelsDir: string,
+  pins: BaselinePins,
+  override: string | undefined,
+): Promise<{ manifests: ModelManifest[]; title: string }> {
+  if (pins.models.speech !== undefined) {
+    return { manifests: pins.models.speech, title: BASELINE_TITLES.speech };
+  }
+  const id = override ?? (await chosenSpeech(modelsDir));
+  return { manifests: speechManifests(id), title: SPEECH_TITLES[id as keyof typeof SPEECH_TITLES] };
+}
+
 async function manifestPresent(dir: string, m: ModelManifest): Promise<boolean> {
   for (const f of m.files) if ((await sizeOf(join(dir, f.path))) !== f.bytes) return false;
   return true;
@@ -186,7 +195,7 @@ export async function baselineReadiness(
   const key = platformKey(options.platform);
   const pieces = {} as Record<BaselinePieceName, BaselinePiece>;
   const hf = ["huggingface.co", "github.com"];
-  for (const name of ["siglip2", "clap", "whisper"] as const) {
+  for (const name of ["siglip2", "clap"] as const) {
     const m = pins.models[name];
     const dir = modelFolder(modelsDir, m);
     pieces[name] = {
@@ -198,6 +207,20 @@ export async function baselineReadiness(
       path: dir,
     };
   }
+  const speech = await speechPin(modelsDir, pins, options.speech);
+  const first = speech.manifests[0] as ModelManifest;
+  let speechInstalled = true;
+  for (const m of speech.manifests) {
+    if (!(await manifestPresent(modelFolder(modelsDir, m), m))) speechInstalled = false;
+  }
+  pieces.speech = {
+    installed: speechInstalled,
+    version: first.revision,
+    bytes: speech.manifests.reduce((n, m) => n + manifestBytes(m), 0),
+    title: speech.title,
+    hosts: hf,
+    path: modelFolder(modelsDir, first),
+  };
   const ff = pins.ffmpeg.builds[key];
   const ffPath = installedFfmpegPath(modelsDir, options.platform, pins);
   pieces.ffmpeg = {
@@ -320,16 +343,23 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
   const pins = resolvePins(options.pins);
   const say = options.onProgress ?? (() => {});
   const download = options.download ?? pinnedDownload(modelsDir);
-  for (const name of ["siglip2", "clap", "whisper"] as const) {
-    say(`${name}: ${BASELINE_TITLES[name]}`);
-    await setupModel({
-      modelsDir,
-      manifest: pins.models[name],
-      download,
-      onProgress: (m) => say(`${name}: ${m}`),
-      ...(options.platform === undefined ? {} : { platform: options.platform }),
-    });
-    if (name === "whisper") await chooseSpeech(modelsDir, DEFAULT_SPEECH_MODEL);
+  const speech = await speechPin(modelsDir, pins, options.speech);
+  const models: [string, string, ModelManifest[]][] = [
+    ["siglip2", BASELINE_TITLES.siglip2, [pins.models.siglip2]],
+    ["clap", BASELINE_TITLES.clap, [pins.models.clap]],
+    ["speech", speech.title, speech.manifests],
+  ];
+  for (const [name, title, manifests] of models) {
+    say(`${name}: ${title}`);
+    for (const manifest of manifests) {
+      await setupModel({
+        modelsDir,
+        manifest,
+        download,
+        onProgress: (m) => say(`${name}: ${m}`),
+        ...(options.platform === undefined ? {} : { platform: options.platform }),
+      });
+    }
   }
   say(`ffmpeg: ${BASELINE_TITLES.ffmpeg}`);
   await setupFfmpeg(modelsDir, pins, download, options.platform);

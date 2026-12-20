@@ -9,6 +9,8 @@ import {
   CLAP_MANIFEST,
   isPinned,
   type ModelManifest,
+  PARAKEET_MANIFEST,
+  SILERO_VAD_MANIFEST,
   WHISPER_MANIFEST,
 } from "../src/model-manifest.ts";
 import { loadWhisper } from "../src/whisper.ts";
@@ -27,6 +29,8 @@ describe("embedder and transcriber manifests", () => {
   for (const [name, m] of [
     ["clap", CLAP_MANIFEST],
     ["whisper", WHISPER_MANIFEST],
+    ["parakeet", PARAKEET_MANIFEST],
+    ["silero-vad", SILERO_VAD_MANIFEST],
   ] as const) {
     it(`pins ${name}: repository, revision, mirror, sha256 and bytes per file`, () => {
       assert.ok(m.repo);

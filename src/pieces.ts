@@ -5,7 +5,7 @@ import type { BaselinePieceName } from "./contract.ts";
 export const BASELINE_PIECES: BaselinePieceName[] = [
   "siglip2",
   "clap",
-  "whisper",
+  "speech",
   "ffmpeg",
   "browser",
 ];
@@ -13,7 +13,7 @@ export const BASELINE_PIECES: BaselinePieceName[] = [
 export const BASELINE_TITLES: Record<BaselinePieceName, string> = {
   siglip2: "SigLIP 2 image and text model",
   clap: "CLAP audio and text model",
-  whisper: "Whisper large-v3-turbo speech model",
+  speech: "the chosen speech model",
   ffmpeg: "FFmpeg build",
   browser: "Chromium headless shell for web pages",
 };

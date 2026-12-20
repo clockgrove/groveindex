@@ -12,7 +12,9 @@ import {
   isSpeechModel,
   loadSpeech,
   SPEECH_MODELS,
+  SPEECH_TITLES,
   speechManifest,
+  speechManifests,
 } from "../src/speech.ts";
 
 async function withDir(fn: (dir: string) => Promise<void>) {
@@ -77,6 +79,21 @@ describe("speech choices", () => {
       assert.ok(isPinned(speechManifest(id)), id);
     }
     assert.equal(isSpeechModel("nope"), false);
+  });
+
+  it("lists every manifest a choice needs, all pinned", () => {
+    assert.deepEqual(
+      speechManifests("whisper-large-v3-turbo").map((m) => m.id),
+      ["whisper-large-v3-turbo"],
+    );
+    assert.deepEqual(
+      speechManifests("parakeet-tdt-0.6b-v2").map((m) => m.id),
+      ["parakeet-tdt-0.6b-v2", "silero-vad"],
+    );
+    for (const id of SPEECH_MODELS) {
+      assert.ok(SPEECH_TITLES[id], id);
+      for (const m of speechManifests(id)) assert.ok(isPinned(m), m.id);
+    }
   });
 
   it("loads each choice only after naming the missing files", () =>
