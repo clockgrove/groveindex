@@ -52,9 +52,8 @@ const vec = (n: number, v: number) => Array.from({ length: n }, () => v);
 const cohereReply = (dim: number) => (b: any) =>
   json({
     id: "abc",
-    embeddings: { float: (b.texts ?? b.images).map(() => vec(dim, 3)) },
-    texts: b.texts ?? [],
-    meta: { api_version: { version: "2" } },
+    embeddings: { float: (b.texts ?? b.inputs).map(() => vec(dim, 3)) },
+    meta: { api_version: { version: "2" }, billed_units: { input_tokens: 1 } },
   });
 const voyageReply = (dim: number) => (b: any) =>
   json({
@@ -128,10 +127,18 @@ describe("cohere route", () => {
     const e = make("cohere", "embed-v4.0", fetchFn);
     assert.ok(e.embedImages);
     await e.embedImages([PNG]);
-    assert.equal(at(seen, 0).body.input_type, "image");
-    assert.deepEqual(at(seen, 0).body.images, [
-      `data:image/png;base64,${Buffer.from(PNG).toString("base64")}`,
+    assert.equal(at(seen, 0).body.input_type, "search_document");
+    assert.deepEqual(at(seen, 0).body.inputs, [
+      {
+        content: [
+          {
+            type: "image_url",
+            image_url: { url: `data:image/png;base64,${Buffer.from(PNG).toString("base64")}` },
+          },
+        ],
+      },
     ]);
+    assert.equal(at(seen, 0).auth, "Bearer secret-xyz");
 
     const fixed = recorder(cohereReply(1024));
     await make("cohere", "embed-english-v3.0", fixed.fetchFn).embedTexts(["a"]);
@@ -170,12 +177,12 @@ describe("voyage route", () => {
     const { seen, fetchFn } = recorder(voyageReply(256));
     const e = make("voyage", "voyage-3.5", fetchFn, 256);
     assert.equal(e.embedImages, undefined);
-    const out = await e.embedTexts(Array.from({ length: 1001 }, (_, i) => `t${i}`));
-    assert.equal(out.length, 1001);
+    const out = await e.embedTexts(Array.from({ length: 129 }, (_, i) => `t${i}`));
+    assert.equal(out.length, 129);
     assert.ok(Math.abs(Math.hypot(...at(out, 0)) - 1) < 1e-5);
     assert.deepEqual(
       seen.map((s) => s.body.input.length),
-      [1000, 1],
+      [128, 1],
     );
     assert.ok(at(seen, 0).url.startsWith("https://api.voyageai.com/v1/embeddings"));
     assert.equal(at(seen, 0).auth, "Bearer secret-xyz");

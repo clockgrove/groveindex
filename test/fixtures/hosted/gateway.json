@@ -1,0 +1,69 @@
+{
+  "source": "https://vercel.com/docs/ai-gateway/sdks-and-apis (embedding-model endpoint: values, dimensions, providerOptions.gateway.{only,order,zeroDataRetention,disallowPromptTraining}); https://vercel.com/docs/ai-gateway/models-and-providers/provider-options",
+  "note": "response holds only the fields besides the vectors; the test adds one vector per input",
+  "cases": [
+    {
+      "name": "text with a resizable model",
+      "route": "gateway",
+      "vendor": "google",
+      "model": "gemini-embedding-001",
+      "dimension": 768,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v3/ai/embedding-model",
+        "body": {
+          "values": ["alpha", "beta"],
+          "dimensions": 768,
+          "providerOptions": {
+            "gateway": {
+              "only": ["google"],
+              "order": ["google"],
+              "zeroDataRetention": true,
+              "disallowPromptTraining": true
+            }
+          }
+        }
+      },
+      "response": {
+        "usage": {
+          "tokens": 4
+        },
+        "providerMetadata": {
+          "gateway": {
+            "cost": "0.000012",
+            "marketCost": "0.000012"
+          }
+        }
+      }
+    },
+    {
+      "name": "text with a fixed-dimension model sends no dimensions",
+      "route": "gateway",
+      "vendor": "mistral",
+      "model": "mistral-embed",
+      "dimension": 1024,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v3/ai/embedding-model",
+        "body": {
+          "values": ["alpha", "beta"],
+          "providerOptions": {
+            "gateway": {
+              "only": ["mistral"],
+              "order": ["mistral"],
+              "zeroDataRetention": true,
+              "disallowPromptTraining": true
+            }
+          }
+        }
+      },
+      "response": {
+        "usage": {
+          "tokens": 4
+        }
+      }
+    }
+  ]
+}

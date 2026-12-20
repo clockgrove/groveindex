@@ -1,0 +1,106 @@
+{
+  "source": "https://docs.voyageai.com/reference/embeddings-api (input, model, input_type, output_dimension) and https://docs.voyageai.com/reference/multimodal-embeddings-api (inputs[].content[] with text and image_base64 parts)",
+  "note": "response holds only the fields besides the vectors; the test adds one vector per input",
+  "cases": [
+    {
+      "name": "text with output_dimension",
+      "route": "voyage",
+      "vendor": "voyage",
+      "model": "voyage-3.5",
+      "dimension": 256,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "input": ["alpha", "beta"],
+          "model": "voyage-3.5",
+          "input_type": "document",
+          "output_dimension": 256
+        }
+      },
+      "response": {
+        "model": "voyage-3.5",
+        "usage": {
+          "total_tokens": 5
+        }
+      }
+    },
+    {
+      "name": "multimodal text",
+      "route": "voyage",
+      "vendor": "voyage",
+      "model": "voyage-multimodal-3.5",
+      "dimension": 1024,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/multimodalembeddings",
+        "body": {
+          "inputs": [
+            {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "alpha"
+                }
+              ]
+            },
+            {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "beta"
+                }
+              ]
+            }
+          ],
+          "model": "voyage-multimodal-3.5",
+          "input_type": "document"
+        }
+      },
+      "response": {
+        "model": "voyage-multimodal-3.5",
+        "usage": {
+          "total_tokens": 5
+        }
+      }
+    },
+    {
+      "name": "multimodal image as base64 content part",
+      "route": "voyage",
+      "vendor": "voyage",
+      "model": "voyage-multimodal-3.5",
+      "dimension": 1024,
+      "kind": "image",
+      "items": [
+        {
+          "media": "png"
+        }
+      ],
+      "request": {
+        "path": "/v1/multimodalembeddings",
+        "body": {
+          "inputs": [
+            {
+              "content": [
+                {
+                  "type": "image_base64",
+                  "image_base64": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+                }
+              ]
+            }
+          ],
+          "model": "voyage-multimodal-3.5",
+          "input_type": "document"
+        }
+      },
+      "response": {
+        "model": "voyage-multimodal-3.5",
+        "usage": {
+          "total_tokens": 5
+        }
+      }
+    }
+  ]
+}
