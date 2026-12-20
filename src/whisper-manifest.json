@@ -1,0 +1,44 @@
+{
+  "id": "whisper-base",
+  "repo": "onnx-community/whisper-base",
+  "revision": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c",
+  "primaryBase": "https://huggingface.co",
+  "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-whisper-base",
+  "files": [
+    {
+      "path": "config.json",
+      "sha256": "f4d0608f7d918166da7edb3e188de5ef1bfe70d9802e785d271fd88111e9cf4b",
+      "bytes": 2243
+    },
+    {
+      "path": "generation_config.json",
+      "sha256": "61070cf8de25b1e9256e8e102ded49d8d24a8369ed36ef84fdf21549e68125a0",
+      "bytes": 3832
+    },
+    {
+      "path": "preprocessor_config.json",
+      "sha256": "a6a76d28c93edb273669eb9e0b0636a2bddbb1272c3261e47b7ca6dfdbac1b8d",
+      "bytes": 339
+    },
+    {
+      "path": "tokenizer.json",
+      "sha256": "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566",
+      "bytes": 2480466
+    },
+    {
+      "path": "tokenizer_config.json",
+      "sha256": "2e036e4dbacfdeb7242c7d4ec4149f4a16e86026048f94d1637e3a8ee9c6a573",
+      "bytes": 282682
+    },
+    {
+      "path": "onnx/encoder_model.onnx",
+      "sha256": "a9f3b752833b49e880dec91ee5b6d936112be7c3ea07c221024ba493439f46fe",
+      "bytes": 82468078
+    },
+    {
+      "path": "onnx/decoder_model_merged_quantized.onnx",
+      "sha256": "fa3ef9902734ce5ae6f9ef2bdb2ba9a6c4b5785b09f4f420ce036573dc9d090b",
+      "bytes": 53693315
+    }
+  ]
+}

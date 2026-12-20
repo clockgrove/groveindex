@@ -10,7 +10,9 @@ import { type PinnedDownload, pinnedDownload } from "../src/download.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
 import { loadSiglip2 } from "../src/siglip2.ts";
-import { modelFolder, setupModel } from "../src/setup.ts";
+import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
+import { installedAudioModels } from "../src/surface.ts";
+import { CLAP_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
 
 const REV = "a".repeat(40);
 const contents: Record<string, string> = {
@@ -257,5 +259,55 @@ describe("offline loading", () => {
     }
     assert.equal(calls, 0);
     await rm(dir, { recursive: true });
+  });
+});
+
+describe("audio setup", () => {
+  it("requests exactly the CLAP and Whisper manifests' files", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const paths: string[] = [];
+    const result = await setupModels({
+      modelsDir: dir,
+      manifests: [CLAP_MANIFEST, WHISPER_MANIFEST],
+      download: async (d) => {
+        paths.push(d.path);
+        return d.path;
+      },
+    });
+    const expected = [CLAP_MANIFEST, WHISPER_MANIFEST].flatMap((m) =>
+      m.files.map((f) => `${m.id}/${f.path}`),
+    );
+    assert.deepEqual(paths, expected);
+    assert.equal(
+      paths.some((p) => p.startsWith(`${MODEL_MANIFEST.id}/`)),
+      false,
+    );
+    assert.deepEqual(
+      result.dirs,
+      [dir, dir].map((_, i) => modelFolder(dir, [CLAP_MANIFEST, WHISPER_MANIFEST][i]!)),
+    );
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("opens the CLAP space and the transcriber only when each one's files are present", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const clap = { id: "clap" } as never;
+    const whisper = { id: "whisper" } as never;
+    const loaders = { clap: async () => clap, whisper: async () => whisper };
+    assert.deepEqual(await installedAudioModels(dir, loaders), {});
+    const place = async (m: ModelManifest) => {
+      for (const f of m.files) {
+        await mkdir(dirname(join(modelFolder(dir, m), f.path)), { recursive: true });
+        await writeFile(join(modelFolder(dir, m), f.path), "");
+      }
+    };
+    await place(WHISPER_MANIFEST);
+    assert.deepEqual(await installedAudioModels(dir, loaders), { transcriber: whisper });
+    await place(CLAP_MANIFEST);
+    assert.deepEqual(await installedAudioModels(dir, loaders), {
+      spaces: [clap],
+      transcriber: whisper,
+    });
+    await rm(dir, { recursive: true, force: true });
   });
 });
