@@ -4,7 +4,8 @@
  * documents that are gone. The caller holds the write lock.
  */
 import { GroveIndexError } from "./errors.ts";
-import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
+import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
+import { type Embedder, type EmbedderInput, embedderKey, inputsOf } from "./embedder.ts";
 import { imagePixels } from "./hosted/media.ts";
 import {
   type Anchor,
@@ -97,7 +98,7 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   dimension: e.dimension,
 });
 
-export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
+export { embedderKey } from "./embedder.ts";
 
 /**
  * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
@@ -306,6 +307,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   if ((await store.embedders()).length === 0) {
     await store.recordEmbedders(o.embedders.map(embedderRecord));
   }
+  await storeCanaries(store, o.embedders);
   return stats;
 }
 
@@ -431,6 +433,15 @@ export async function pendingWork(o: {
         work.audio++;
         windows.add(w.sha256);
       } else work.texts++;
+    }
+    if (isHosted(space) && !(await storedCanary(store, space))) {
+      work.texts++;
+      todo.push({
+        sha256: sha256Hex(CANARY_TEXT),
+        view: CANARY_VIEW,
+        modality: "text",
+        content: CANARY_TEXT,
+      });
     }
     const m = o.measure?.(space);
     if (m) work.measured = measureOf(todo, m);
