@@ -43,6 +43,8 @@ export interface SurfaceOptions {
   models?: string;
   /** A named local embedder, or a ready one such as a hosted embedder. */
   embedder?: "siglip2" | "scripted" | Embedder;
+  /** Further hosted spaces, after the audio ones. */
+  spaces?: Embedder[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
 }
@@ -141,16 +143,19 @@ export async function openSurfaceIndex(
   const embedder = await loadEmbedder(o);
   const audio =
     o.embedder === "scripted" ? {} : await installedAudioModels(o.models ?? defaultModelsDir());
+  const spaces = [
+    ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
+    ...(o.spaces ?? []),
+  ];
+  const { spaces: _audioSpaces, ...audioRest } = audio;
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),
     collection,
     embedder,
-    ...(o.embedder === "scripted" && {
-      spaces: [new ScriptedAudioEmbedder()],
-      transcriber: new ScriptedTranscriber(),
-    }),
-    ...audio,
+    ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
+    ...audioRest,
+    ...(spaces.length > 0 && { spaces }),
     fields: FOLDER_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
@@ -226,9 +231,11 @@ export function indexFolder(
 export async function folderStatus(
   index: Index,
   folder: string,
-  { ffmpeg }: { ffmpeg?: string } = {},
+  { ffmpeg, checkDrift }: { ffmpeg?: string; checkDrift?: boolean } = {},
 ): Promise<IndexStatus> {
-  const { decoders: _theirs, ...status } = await index.status();
+  const { decoders: _theirs, ...status } = await index.status(
+    checkDrift === true ? { checkDrift } : {},
+  );
   if (!(await index.describe()).media.includes("audio")) return status;
   const decoders = folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }).decoders?.();
   return { ...status, ...(decoders !== undefined && { decoders }) };
