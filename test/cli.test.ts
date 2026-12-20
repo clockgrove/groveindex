@@ -327,6 +327,8 @@ describe("gidx serve blob source flags", () => {
   test("an unknown field, a missing = and flags without a source are invalid_input", () => {
     for (const o of [
       { blobSource: "s3://b", blobCredential: ["password=X"] },
+      { blobSource: "s3://b", blobCredential: ["accountName=X"] },
+      { blobSource: "s3://b", blobCredential: ["serviceAccountKey=X"] },
       { blobSource: "s3://b", blobCredential: ["accessKeyId"] },
       { blobSource: "s3://b", blobCredential: ["accessKeyId="] },
       { blobEndpoint: "http://x" },
@@ -346,5 +348,7 @@ describe("gidx serve blob source flags", () => {
     assert.equal(await main(["serve", "--help"], io), 0);
     assert.match(out, /--blob-source/);
     assert.match(out, /sha256\/<hex>/);
+    assert.match(out, /https:\/\//);
+    assert.match(out, /s3:\/\//);
   });
 });

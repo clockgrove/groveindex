@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import { type StoreAdapter, StoreError } from "@clockgrove/grovestore";
 import type { FindResult, SyncRequest, SyncResult } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -33,15 +32,10 @@ describe("a GroveIndex server with a blob source", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
   const servers: GroveIndexServer[] = [];
-  const stubs: Server[] = [];
 
   after(async () => {
     for (const s of servers) await s.close();
     for (const l of locals) l.close();
-    for (const s of stubs) {
-      s.close();
-      s.closeAllConnections();
-    }
     await cleanup(...dirs);
   });
 
@@ -98,25 +92,36 @@ describe("a GroveIndex server with a blob source", () => {
   const words = async (server: GroveIndexServer) =>
     ((await post(server, "find", { words: CAPTION })).json as FindResult).hits.map((h) => h.id);
 
-  async function s3Stub() {
-    const seen: { method: string; path: string }[] = [];
-    const server = createServer((req, res) => {
-      const path = new URL(req.url ?? "/", "http://stub").pathname;
-      seen.push({ method: req.method ?? "", path });
-      if (path === `/bucket/sha256/${HASH}`) return void res.writeHead(200).end(BYTES);
-      if (path === `/bucket/sha256/${REFUSED}`) return void res.writeHead(403).end();
-      res.writeHead(404).end();
-    });
-    stubs.push(server);
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const endpoint = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  /** A stub s3 adapter recording every backend call; HASH is present, REFUSED forbidden. */
+  function s3Stub(options?: { endpoint?: string; region?: string }) {
+    const seen: { call: string; hash: string }[] = [];
+    const adapter: StoreAdapter = {
+      scheme: "s3",
+      open: () => ({
+        describe: async () => {
+          seen.push({ call: "describe", hash: "" });
+          return { identity: "stub", auth: "key" as const };
+        },
+        get: async (hash: string) => {
+          seen.push({ call: "get", hash });
+          if (hash === HASH) return new Uint8Array(BYTES);
+          if (hash === REFUSED) throw new StoreError("forbidden", "refused");
+          throw new StoreError("not_found", "absent");
+        },
+        has: async (hash: string) => {
+          seen.push({ call: "has", hash });
+          return hash === HASH;
+        },
+      }),
+    };
     return {
       seen,
       settings: {
         uri: "s3://bucket",
-        options: { endpoint, region: "us-east-1" },
+        options: options ?? { region: "us-east-1" },
         credentialsEnv: { accessKeyId: "ID", secretAccessKey: "SECRET" },
         env: CREDS,
+        adapters: [adapter],
       },
     };
   }
@@ -153,7 +158,7 @@ describe("a GroveIndex server with a blob source", () => {
     assert.equal(embedder.images, 0);
   });
 
-  it("answers a missing or refused hash as unresolvable, reading only by GET", async () => {
+  it("answers a missing or refused hash as unresolvable, reading only by get", async () => {
     const { seen, settings } = await s3Stub();
     const embedder = new CountingEmbedder();
     const server = await serve(await local(embedder), settings);
@@ -171,10 +176,7 @@ describe("a GroveIndex server with a blob source", () => {
     assert.equal(((await post(server, "status", {})).json as { documents: number }).documents, 0);
     assert.equal(embedder.images, 0);
     assert.ok(seen.length >= 2);
-    for (const r of seen) {
-      assert.equal(r.method, "GET");
-      assert.match(r.path, /^\/bucket\/sha256\/[0-9a-f]{64}$/);
-    }
+    for (const r of seen) assert.equal(r.call, "get");
   });
 
   it("does not read a view hash the index already holds", async () => {
@@ -187,6 +189,36 @@ describe("a GroveIndex server with a blob source", () => {
     const again = await post(server, "sync", { documents: [doc(view, true)] });
     assert.equal(again.status, 200);
     assert.equal(seen.length, reads);
+  });
+
+  it("indexes a view by hash from an https source", async () => {
+    const urls: string[] = [];
+    const stubFetch = (async (input: unknown) => {
+      urls.push(String(input));
+      return String(input).endsWith(HASH)
+        ? new Response(BYTES)
+        : new Response(null, { status: 404 });
+    }) as typeof fetch;
+    const server = await serve(await local(), {
+      uri: "https://blobs.example/base",
+      fetch: stubFetch,
+    });
+    const done = await syncView(server, { view: "v", sha256: HASH, mediaType: "image/png" });
+    assert.equal(done.status, 200);
+    assert.deepEqual(await words(server), ["porch"]);
+    assert.ok(urls.includes(`https://blobs.example/base/sha256/${HASH}`));
+  });
+
+  it("indexes a view by hash from an s3 source at an R2 endpoint", async () => {
+    const { seen, settings } = s3Stub({
+      endpoint: "https://acct.r2.cloudflarestorage.com",
+      region: "auto",
+    });
+    const server = await serve(await local(), settings);
+    const done = await syncView(server, { view: "v", sha256: HASH, mediaType: "image/png" });
+    assert.equal(done.status, 200);
+    assert.deepEqual(await words(server), ["porch"]);
+    assert.ok(seen.some((r) => r.call === "get" && r.hash === HASH));
   });
 
   it("answers its capabilities to a caller holding the key", async () => {
@@ -203,13 +235,15 @@ describe("a GroveIndex server with a blob source", () => {
   });
 
   it("fails to start on bad blob settings", async () => {
-    await assert.rejects(
-      startServer({
-        indexes: [await local()],
-        key: KEY,
-        blobSource: { uri: "s3://bucket", env: {} },
-      }),
-      (e: unknown) => e instanceof GroveIndexError && e.code === "store_settings_invalid",
-    );
+    for (const blobSource of [
+      { uri: "s3://bucket", env: {} },
+      { uri: "az://c" },
+      { uri: "gs://b" },
+    ]) {
+      await assert.rejects(
+        startServer({ indexes: [await local()], key: KEY, blobSource }),
+        (e: unknown) => e instanceof GroveIndexError && e.code === "store_settings_invalid",
+      );
+    }
   });
 });

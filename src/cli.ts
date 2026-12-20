@@ -49,14 +49,7 @@ function parseCount(name: string, text: string): number {
   return n;
 }
 
-const CREDENTIAL_FIELDS = [
-  "accessKeyId",
-  "secretAccessKey",
-  "sessionToken",
-  "accountName",
-  "accountKey",
-  "serviceAccountKey",
-] as const;
+const CREDENTIAL_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
 
 export interface BlobFlags {
   blobSource?: string;
@@ -391,11 +384,11 @@ function build(io: Io): Command {
     .option("--port <n>", "the port; 0 picks any free one", "7700")
     .option(
       "--blob-source <uri>",
-      "read byte-less views by hash from this content-addressed source: <root>/sha256/<hex> (a folder, s3://, az:// or gs://)",
+      "read byte-less views by hash from this content-addressed source: <root>/sha256/<hex> (a folder, file://, https:// or s3://)",
     )
     .option(
       "--blob-endpoint <url>",
-      "the blob source's endpoint: an S3-compatible, Azure Blob or GCS endpoint",
+      "the s3:// source's endpoint: an S3-compatible store such as R2",
     )
     .option("--blob-region <name>", "the blob source's region")
     .option(
