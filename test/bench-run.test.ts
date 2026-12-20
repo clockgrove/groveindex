@@ -24,6 +24,7 @@ import { join } from "node:path";
 import type { Embedder } from "../src/embedder.ts";
 import { SearchIndex } from "../src/find.ts";
 import { LanceStore } from "../src/lance-store.ts";
+import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -121,6 +122,51 @@ describe("bench on the 20-image fixture", () => {
       run((m) => delete m.writtenQueries[2]!.pooledBy),
       /wq-3 was pooled by an unrecorded embedder/,
     );
+  });
+
+  it("times freshness-2000 as the find's freshness check alone, and fails on what that check wrote", async () => {
+    const refresh = SearchIndex.prototype.refresh;
+    const find = LocalIndex.prototype.find;
+    const queryless: number[] = [];
+    let filesChecks = 0;
+    let fakeWrite = false;
+    LocalIndex.prototype.find = async function (this: LocalIndex, q) {
+      if (q.words === undefined && q.like === undefined) queryless.push(q.limit ?? 0);
+      return find.call(this, q);
+    };
+    SearchIndex.prototype.refresh = async function (this: SearchIndex) {
+      const r = await refresh.call(this);
+      if (this.tree !== "bench-files") return r;
+      filesChecks++;
+      assert.deepEqual(
+        { fresh: r.fresh, written: r.stats?.written, removed: r.stats?.removed },
+        { fresh: true, written: 0, removed: 0 },
+      );
+      return fakeWrite && r.stats ? { ...r, stats: { ...r.stats, written: 1 } } : r;
+    };
+    const run = async () =>
+      runBench({
+        manifest: await readManifest(fixtureUrl),
+        source: fixtureSource(),
+        embedder: new ScriptedEmbedder(),
+        bars: await readBars(),
+        padTo: 0,
+        timedQueries: 1,
+        freshnessFiles: 5,
+        scriptedJudgements: true,
+      });
+    try {
+      const report = await run();
+      // Timed: the engine's refresh of the unchanged files, once, with no find reading rows after it.
+      assert.equal(filesChecks, 1);
+      assert.deepEqual(queryless, []);
+      assert.equal(report.entries.find((e) => e.bar === "freshness-2000")?.n, 5);
+      fakeWrite = true;
+      await assert.rejects(run(), /the freshness check saw changes in an unchanged folder/);
+    } finally {
+      SearchIndex.prototype.refresh = refresh;
+      LocalIndex.prototype.find = find;
+    }
   });
 
   it("refuses scripted judgements outside the offline fixture run", async () => {

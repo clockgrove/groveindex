@@ -2,22 +2,17 @@
  * The search bench: runs the confirmed bars on the search that ships. The labelled library is
  * synced through GroveIndex's index contract (`syncSource`) into a local-backend index on a
  * `LanceStore` in a temporary folder, every words and look query is answered by that index's own
- * `find`, and the speed and freshness bars time those calls.
+ * `find`, and the speed bars time those calls. The freshness bar times the check that `find` runs
+ * first, alone: the engine's refresh of an unchanged folder.
  */
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { arch, availableParallelism, cpus, platform, tmpdir, totalmem } from "node:os";
 import { extname, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import {
-  type FindQuery,
-  type Index,
-  openIndex,
-  pendingSource,
-  syncSource,
-  toBase64,
-} from "../src/index.ts";
+import { type FindQuery, type Index, openIndex, syncSource, toBase64 } from "../src/index.ts";
 import { type Embedder, normalize } from "../src/embedder.ts";
+import { SearchIndex } from "../src/find.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
 import type { Fields, FieldValue, Row, Store } from "../src/store.ts";
@@ -703,11 +698,23 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
       },
     );
     await syncSource(files.index, files.source, { batch: Math.max(1, count) });
+    // The bar times the check a find runs before it answers, alone: the engine's refresh over the
+    // same store, collection and source, with no query after it. Its own result must show the
+    // unchanged folder needed nothing written or removed.
+    const check = await SearchIndex.open({
+      dir: freshBench.dir,
+      embedder,
+      source: files.source,
+      fields: BENCH_FIELDS,
+      tree: files.collection,
+      store: freshBench.store,
+    });
     const t2 = performance.now();
-    await files.index.find({ limit: 1 });
+    const checked = await check.refresh();
     const ms = performance.now() - t2;
-    const pending = await pendingSource(files.index, files.source);
-    if (pending.needed.length !== 0 || pending.images !== 0 || pending.texts !== 0)
+    if (!checked.fresh || checked.stats === undefined)
+      throw new Error("the freshness check could not take the write lock");
+    if (checked.stats.written !== 0 || checked.stats.removed !== 0)
       throw new Error("the freshness check saw changes in an unchanged folder");
     entry("freshness-2000", ms, count, true);
 

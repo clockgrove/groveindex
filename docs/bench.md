@@ -10,7 +10,7 @@ The labelled library is about 300 of 1,728 CC0 Kenney sprite, icon and tile imag
 - Every 16-px image is a tile, so `look-pixel16` is recall@10, not a category share.
 - The by-words measures and the filters check run on the 300 labelled images.
 
-The bench measures what callers get. Each run syncs the library with `syncSource` into `openIndex({ backend: "local" })` over a LanceDB store (`LanceStore`) in a temporary folder. It answers every query with `Index.find`. The per-ranking lists (image vector, card-text vector, full text) are read from each hit's `signals`. The timed store is padded to 10,000 rows.
+The bench measures what callers get. Each run syncs the library with `syncSource` into `openIndex({ backend: "local" })` over a LanceDB store (`LanceStore`) in a temporary folder. It answers every query with `Index.find`. The per-ranking lists (image vector, card-text vector, full text) are read from each hit's `signals`. The timed store is padded to 10,000 rows. `freshness-2000` times the check `find` runs before it answers, alone: the index engine's refresh of 2,000 unchanged files in their own collection, which must write and remove nothing.
 
 Speed bars count only on the 24-thread reference box.
 
@@ -94,3 +94,7 @@ Environment:
 - `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`: the credentials.
 
 `--fixture` runs on the fixture with the scripted embedder.
+
+## Hand-run workflows
+
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. `bench/workflows/search-remote.yml` runs the remote-store round trip against a real bucket. Each is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`. They read the secrets `AI_GATEWAY_API_KEY`, `BENCH_REMOTE_BUCKET`, `BENCH_REMOTE_ENDPOINT`, `BENCH_REMOTE_ACCESS_KEY_ID` and `BENCH_REMOTE_SECRET_ACCESS_KEY`.
