@@ -1,6 +1,12 @@
 export * from "./contract.ts";
-export { LocalIndex, openIndex } from "./local.ts";
-export type { LocalIndexOptions, OpenIndexOptions } from "./local.ts";
+export { LocalIndex } from "./local.ts";
+export type { LocalIndexOptions } from "./local.ts";
+export { openIndex } from "./open-index.ts";
+export type { OpenIndexOptions } from "./open-index.ts";
+export { RemoteIndex } from "./remote-index.ts";
+export type { RemoteIndexOptions } from "./remote-index.ts";
+export { startServer } from "./server.ts";
+export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
 export { sha256Hex } from "./source.ts";
 export type { LoadedDocument, Source, SourceDocument } from "./source.ts";

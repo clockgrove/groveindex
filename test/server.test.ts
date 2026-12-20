@@ -1,0 +1,424 @@
+import assert from "node:assert/strict";
+import { after, describe, it } from "node:test";
+import { findAcross, type Index, type SyncRequest, syncSource } from "../src/contract.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { LocalIndex } from "../src/local.ts";
+import { RemoteIndex } from "../src/remote-index.ts";
+import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type Source, type SourceDocument, sha256Hex } from "../src/source.ts";
+import { cleanup, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
+import { CountingEmbedder, FIELDS, viewSource, withHead } from "./helpers/source.ts";
+
+const TEST_KEY = "server-test-key";
+const KEY_VARIABLE = "GROVEINDEX_SERVER_TEST_KEY";
+const WRONG_KEY_VARIABLE = "GROVEINDEX_SERVER_TEST_WRONG_KEY";
+process.env[KEY_VARIABLE] = TEST_KEY;
+process.env[WRONG_KEY_VARIABLE] = "not-the-key";
+
+const LANTERN = "red lantern glowing on a wooden porch";
+const COUNT = Object.keys(PROJECT).length;
+
+class OtherRevisionEmbedder extends CountingEmbedder {
+  override readonly revision = "other-revision" as "1";
+}
+
+interface Recorded {
+  op: string;
+  body: SyncRequest & { views?: string[] };
+}
+
+function recordingFetch() {
+  const requests: Recorded[] = [];
+  const fetcher: typeof fetch = (input, init) => {
+    requests.push({
+      op: String(input).split("/").pop() as string,
+      body: JSON.parse(String(init?.body)),
+    });
+    return globalThis.fetch(input, init);
+  };
+  return { requests, fetcher };
+}
+
+/** A document's views of one sync body, whatever documents carry content. */
+const contentViews = (r: Recorded) =>
+  r.body.documents.flatMap((d) => (d.content ? d.content.views : []));
+
+describe("a GroveIndex server over loopback HTTP", () => {
+  const dirs: string[] = [];
+  const locals: LocalIndex[] = [];
+  const servers: GroveIndexServer[] = [];
+
+  after(async () => {
+    for (const s of servers) await s.close();
+    for (const l of locals) l.close();
+    await cleanup(...dirs);
+  });
+
+  async function local(
+    collection: string,
+    embedder = new CountingEmbedder(),
+    lockTimeoutMs?: number,
+  ) {
+    const dir = await tempDir("server-store");
+    dirs.push(dir);
+    const index = await LocalIndex.open({
+      dir,
+      collection,
+      embedder,
+      fields: FIELDS,
+      ...(lockTimeoutMs !== undefined && { lockTimeoutMs }),
+    });
+    locals.push(index);
+    return index;
+  }
+
+  async function serve(index: Index) {
+    const server = await startServer({ indexes: [index], key: TEST_KEY, host: "127.0.0.1" });
+    servers.push(server);
+    return server;
+  }
+
+  async function project() {
+    const root = await projectRoot();
+    dirs.push(root);
+    return withHead(root);
+  }
+
+  it("refuses a missing or wrong key with unauthorized before any work", async () => {
+    const inner = await local("project");
+    const calls: string[] = [];
+    const spy = Object.fromEntries(
+      ["describe", "status", "sync", "pending", "heldViews", "find", "exampleVector", "rank"].map(
+        (m) => [
+          m,
+          (...args: unknown[]) => {
+            calls.push(m);
+            return (inner as unknown as Record<string, (...a: unknown[]) => unknown>)[m]?.(...args);
+          },
+        ],
+      ),
+    ) as unknown as Index;
+    const { url } = await serve(spy);
+    calls.length = 0;
+
+    for (const op of ["describe", "sync"]) {
+      for (const headers of [
+        {},
+        { authorization: "Bearer not-the-key" },
+        { authorization: TEST_KEY },
+      ]) {
+        const response = await fetch(`${url}/v1/indexes/project/${op}`, {
+          method: "POST",
+          headers,
+          body: op === "sync" ? "{not json" : "{}",
+        });
+        assert.equal(response.status, 401);
+        const body = (await response.json()) as { error: { code: string } };
+        assert.equal(body.error.code, "unauthorized");
+      }
+    }
+    assert.deepEqual(calls, []);
+
+    const accepted = await fetch(`${url}/v1/indexes/project/describe`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${TEST_KEY}` },
+      body: "{}",
+    });
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(calls, ["describe"]);
+
+    const remote = await RemoteIndex.open({
+      url,
+      keyVariable: WRONG_KEY_VARIABLE,
+      collection: "project",
+    });
+    await assert.rejects(remote.find({ words: LANTERN }), (e: unknown) => {
+      assert.ok(e instanceof GroveIndexError);
+      assert.equal(e.code, "unauthorized");
+      return true;
+    });
+  });
+
+  it("refuses to start without an API key", async () => {
+    const inner = await local("project");
+    await assert.rejects(
+      startServer({ indexes: [inner], keyVariable: "GROVEINDEX_SERVER_TEST_UNSET" }),
+      (e: unknown) => {
+        assert.ok(e instanceof GroveIndexError);
+        assert.equal(e.code, "invalid_input");
+        return true;
+      },
+    );
+  });
+
+  it("carries errors across intact: code, message, hint and details", async () => {
+    const embedder = new CountingEmbedder();
+    const inner = await local("project", embedder);
+    await syncSource(inner, await project());
+    const { url } = await serve(inner);
+    const remote = await RemoteIndex.open({
+      url,
+      keyVariable: KEY_VARIABLE,
+      collection: "project",
+    });
+
+    const sync: SyncRequest = {
+      documents: [
+        {
+          id: "x/doc",
+          uri: "doc://x/doc",
+          size: 1,
+          mtimeMs: 1,
+          content: {
+            sha256: "abc",
+            views: [{ view: "", sha256: "abc" }],
+            textVector: new Array(embedder.dimension).fill(0.1),
+          },
+        },
+      ],
+      vectorsBy: { id: "scripted", revision: "other-revision" },
+    };
+    const calls: [string, (i: Index) => Promise<unknown>][] = [
+      ["unknown field", (i) => i.find({ where: "nosuchfield = 1" })],
+      ["unknown id example", (i) => i.find({ like: { id: "no/such" } })],
+      ["foreign embedder", (i) => i.sync(sync)],
+    ];
+    const codes = new Set<string>();
+    for (const [name, call] of calls) {
+      const viaLocal = await call(inner).then(
+        () => assert.fail(`${name} did not fail locally`),
+        (e: unknown) => e as GroveIndexError,
+      );
+      const viaRemote = await call(remote).then(
+        () => assert.fail(`${name} did not fail remotely`),
+        (e: unknown) => e as GroveIndexError,
+      );
+      assert.ok(viaLocal instanceof GroveIndexError, name);
+      assert.ok(viaRemote instanceof GroveIndexError, name);
+      assert.equal(viaRemote.code, viaLocal.code, name);
+      assert.equal(viaRemote.message, viaLocal.message, name);
+      assert.equal(viaRemote.hint, viaLocal.hint, name);
+      assert.deepEqual(viaRemote.details, viaLocal.details, name);
+      codes.add(viaRemote.code);
+    }
+    assert.deepEqual([...codes].sort(), ["embedder_changed", "invalid_input"]);
+  });
+
+  it("rejects a caller whose embedder is not the server's before sending anything", async () => {
+    const inner = await local("project");
+    const { url } = await serve(inner);
+    const { requests, fetcher } = recordingFetch();
+    const remote = await RemoteIndex.open({
+      url,
+      keyVariable: KEY_VARIABLE,
+      collection: "project",
+      embedder: new OtherRevisionEmbedder(),
+      fetch: fetcher,
+    });
+    await assert.rejects(syncSource(remote, await project()), (e: unknown) => {
+      assert.ok(e instanceof GroveIndexError);
+      assert.equal(e.code, "embedder_changed");
+      return true;
+    });
+    assert.equal((await inner.status()).documents, 0);
+    assert.equal(
+      requests.some((r) => r.op === "sync" && r.body.documents.some((d) => d.content)),
+      false,
+    );
+  });
+
+  it("lets the caller embed: vectors, fields and text cross, no media, and unchanged sends nothing", async () => {
+    const serverEmbedder = new CountingEmbedder();
+    const callerEmbedder = new CountingEmbedder();
+    assert.equal(callerEmbedder.id, serverEmbedder.id);
+    assert.equal(callerEmbedder.revision, serverEmbedder.revision);
+    const inner = await local("project", serverEmbedder);
+    const { url } = await serve(inner);
+    const { requests, fetcher } = recordingFetch();
+    const remote = await RemoteIndex.open({
+      url,
+      keyVariable: KEY_VARIABLE,
+      collection: "project",
+      embedder: callerEmbedder,
+      fetch: fetcher,
+    });
+    const source = await project();
+
+    const first = await syncSource(remote, source);
+    assert.equal(first.written, COUNT);
+    assert.equal(serverEmbedder.images, 0);
+    assert.equal(serverEmbedder.texts, 0);
+    assert.ok(callerEmbedder.images > 0);
+    assert.ok(callerEmbedder.texts > 0);
+
+    const syncs = requests.filter((r) => r.op === "sync");
+    const withContent = syncs.filter((r) => r.body.documents.some((d) => d.content));
+    assert.ok(withContent.length > 0);
+    for (const r of syncs) {
+      for (const view of contentViews(r)) assert.equal("image" in view, false);
+    }
+    for (const r of withContent) {
+      assert.deepEqual(r.body.vectorsBy, {
+        id: callerEmbedder.id,
+        revision: callerEmbedder.revision,
+      });
+      for (const d of r.body.documents.filter((x) => x.content)) {
+        assert.equal(d.content?.textVector?.length, callerEmbedder.dimension);
+        assert.ok(d.content?.views.length);
+        for (const v of d.content?.views ?? []) {
+          assert.equal(v.vector?.length, callerEmbedder.dimension);
+        }
+      }
+    }
+
+    const reference = await local("reference");
+    await syncSource(reference, source);
+    const wanted = await reference.find({ words: LANTERN });
+    const found = await remote.find({ words: LANTERN });
+    assert.equal(found.hits[0]?.id, "pick/lantern");
+    assert.deepEqual(
+      found.hits.map((h) => h.id),
+      wanted.hits.map((h) => h.id),
+    );
+
+    requests.length = 0;
+    serverEmbedder.reset();
+    callerEmbedder.reset();
+    const again = await syncSource(remote, source);
+    assert.equal(again.written, 0);
+    const resent = requests.filter((r) => r.op === "sync");
+    assert.ok(resent.length > 0);
+    for (const r of resent)
+      assert.equal(
+        r.body.documents.some((d) => d.content),
+        false,
+      );
+    assert.equal(
+      requests.some((r) => r.op === "held-views"),
+      false,
+    );
+    assert.equal(serverEmbedder.images + serverEmbedder.texts, 0);
+    assert.equal(callerEmbedder.images + callerEmbedder.texts, 0);
+  });
+
+  it("lets the server embed: only media views it does not hold are sent, and unchanged sends nothing", async () => {
+    const serverEmbedder = new CountingEmbedder();
+    const inner = await local("project", serverEmbedder);
+    const { url } = await serve(inner);
+    const { requests, fetcher } = recordingFetch();
+    const remote = await RemoteIndex.open({
+      url,
+      keyVariable: KEY_VARIABLE,
+      collection: "project",
+      fetch: fetcher,
+    });
+
+    const first = await syncSource(remote, await project());
+    assert.equal(first.written, COUNT);
+    assert.ok(requests.some((r) => r.op === "sync" && contentViews(r).some((v) => v.image)));
+    assert.ok(serverEmbedder.images > 0);
+
+    const views = { current: { front: "turntable front", side: "turntable side" } };
+    const mtime = { current: 1 };
+    const turntable = viewSource(views, mtime);
+    assert.equal((await syncSource(remote, turntable)).embeddedImages, 2);
+
+    views.current = { ...views.current, back: "turntable back" } as typeof views.current;
+    mtime.current = 2;
+    requests.length = 0;
+    serverEmbedder.reset();
+    const changed = await syncSource(remote, turntable);
+    assert.equal(changed.written, 1);
+    assert.equal(serverEmbedder.images, 1);
+
+    const contentRound = requests.filter((r) => r.op === "sync" && contentViews(r).length > 0);
+    assert.equal(contentRound.length, 1);
+    const sent = contentViews(contentRound[0] as Recorded);
+    assert.deepEqual(sent.map((v) => v.view).sort(), ["back", "front", "side"]);
+    for (const v of sent) {
+      assert.equal(v.sha256, sha256Hex(Buffer.from(`turntable ${v.view}`)));
+      assert.equal("image" in v, v.view === "back");
+    }
+    const asked = requests.filter((r) => r.op === "held-views");
+    assert.equal(asked.length, 1);
+    assert.deepEqual([...(asked[0]?.body.views ?? [])].sort(), sent.map((v) => v.sha256).sort());
+
+    requests.length = 0;
+    serverEmbedder.reset();
+    const again = await syncSource(remote, turntable);
+    assert.equal(again.written, 0);
+    for (const r of requests.filter((x) => x.op === "sync")) {
+      assert.equal(
+        r.body.documents.some((d) => d.content),
+        false,
+      );
+    }
+    assert.equal(
+      requests.some((r) => r.op === "held-views"),
+      false,
+    );
+    assert.equal(serverEmbedder.images + serverEmbedder.texts, 0);
+  });
+
+  it("lets two callers sync at once: both succeed and no document is lost", async () => {
+    const inner = await local("project", new CountingEmbedder(), 0);
+    const { url } = await serve(inner);
+    const open = () => RemoteIndex.open({ url, keyVariable: KEY_VARIABLE, collection: "project" });
+    const [a, b] = await Promise.all([open(), open()]);
+    const [sourceA, sourceB] = [await project(), await project()];
+
+    const results = await Promise.all([syncSource(a, sourceA), syncSource(b, sourceB)]);
+    assert.equal(results.length, 2);
+    assert.equal((await a.status()).documents, COUNT);
+    assert.equal((await b.find({ words: LANTERN })).hits[0]?.id, "pick/lantern");
+  });
+
+  it("coordinates two callers syncing two collections of one store at once", async () => {
+    const dir = await tempDir("server-store");
+    dirs.push(dir);
+    const open = async (collection: string) => {
+      const index = await LocalIndex.open({
+        dir,
+        collection,
+        embedder: new CountingEmbedder(),
+        fields: FIELDS,
+        lockTimeoutMs: 0,
+      });
+      locals.push(index);
+      return index;
+    };
+    const server = await startServer({
+      indexes: [await open("a"), await open("b")],
+      key: TEST_KEY,
+      host: "127.0.0.1",
+    });
+    servers.push(server);
+    const remote = (collection: string) =>
+      RemoteIndex.open({ url: server.url, keyVariable: KEY_VARIABLE, collection });
+    const [a, b] = await Promise.all([remote("a"), remote("b")]);
+
+    await Promise.all([syncSource(a, await project()), syncSource(b, await project())]);
+    assert.equal((await a.status()).documents, COUNT);
+    assert.equal((await b.status()).documents, COUNT);
+  });
+
+  it("answers one query across a local and a remote index", async () => {
+    const a = await local("a");
+    const b = await local("b");
+    const { url } = await serve(b);
+    const remote = await RemoteIndex.open({ url, keyVariable: KEY_VARIABLE, collection: "b" });
+    await syncSource(a, await project());
+    await syncSource(remote, await project());
+
+    const found = await findAcross([a, remote], { words: LANTERN });
+    assert.deepEqual([...new Set(found.hits.map((h) => h.collection))].sort(), ["a", "b"]);
+    assert.deepEqual(found.indexes.map((i) => [i.collection, i.backend]).sort(), [
+      ["a", "local"],
+      ["b", "remote"],
+    ]);
+
+    const byExample = await findAcross([a, remote], { like: { id: "pick/lantern" } });
+    assert.equal(byExample.hits[0]?.id, "pick/lantern");
+    assert.deepEqual([...new Set(byExample.hits.map((h) => h.collection))].sort(), ["a", "b"]);
+  });
+});
