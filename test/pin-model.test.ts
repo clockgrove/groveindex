@@ -5,9 +5,7 @@ import { pin } from "../scripts/pin-model.ts";
 import {
   CLAP_MANIFEST,
   MODEL_MANIFEST,
-  MOONSHINE_MANIFEST,
   WHISPER_MANIFEST,
-  WHISPER_TURBO_MANIFEST,
   type ModelManifest,
 } from "../src/model-manifest.ts";
 
@@ -16,8 +14,6 @@ describe("pin-model", () => {
     ["siglip2", MODEL_MANIFEST],
     ["clap", CLAP_MANIFEST],
     ["whisper", WHISPER_MANIFEST],
-    ["whisper-large-v3-turbo", WHISPER_TURBO_MANIFEST],
-    ["moonshine-base", MOONSHINE_MANIFEST],
   ] as [string, ModelManifest][]) {
     it(`${name}: resolves the new revision and records each file's sha256 and byte length`, async () => {
       const sha = "b".repeat(40);

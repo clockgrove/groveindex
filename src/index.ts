@@ -50,7 +50,6 @@ export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
-export { loadMoonshine } from "./moonshine.ts";
 export {
   chooseSpeech,
   chosenSpeech,
@@ -102,9 +101,7 @@ export type { Download, PinnedDownload } from "./download.ts";
 export {
   CLAP_MANIFEST,
   MODEL_MANIFEST,
-  MOONSHINE_MANIFEST,
   WHISPER_MANIFEST,
-  WHISPER_TURBO_MANIFEST,
 } from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 

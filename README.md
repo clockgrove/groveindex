@@ -402,13 +402,13 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 
 ## Models and platforms
 
-| Model         | For             | Size              | Licence    |
-| ------------- | --------------- | ----------------- | ---------- |
-| SigLIP 2 base | images and text | 689,657,771 bytes | Apache 2.0 |
-| CLAP          | sound           | 246,243,365 bytes | Apache 2.0 |
-| Whisper base  | speech          | 138,930,955 bytes | Apache 2.0 |
+| Model                  | For             | Size                | Licence    |
+| ---------------------- | --------------- | ------------------- | ---------- |
+| SigLIP 2 base          | images and text | 689,657,771 bytes   | Apache 2.0 |
+| CLAP                   | sound           | 246,243,365 bytes   | Apache 2.0 |
+| Whisper large-v3-turbo | speech          | 2,991,020,839 bytes | MIT        |
 
-SigLIP 2 is about 690 MB. Whisper base is the default speech model; `--speech whisper-large-v3-turbo` or `--speech moonshine-base` chooses another. Every file is pinned by commit and sha256, and checked on setup.
+SigLIP 2 is about 690 MB and Whisper large-v3-turbo about 3 GB. Every file is pinned by commit and sha256, and checked on setup.
 
 - Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - Optional: [FFmpeg](https://ffmpeg.org) on `PATH`, for audio other than WAV and for video.

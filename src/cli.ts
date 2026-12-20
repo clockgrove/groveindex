@@ -344,7 +344,7 @@ function build(io: Io): Command {
       "[target]",
       "image (SigLIP2, the default), audio (CLAP and a speech model) or web (the Chromium headless shell)",
     )
-    .option("--speech <model>", "whisper-base (default), whisper-large-v3-turbo or moonshine-base")
+    .option("--speech <model>", "whisper-large-v3-turbo (the default and only model)")
     .option("--channel <name>", "web: capture with an installed browser channel, e.g. chrome")
     .option("--connect <ws-endpoint>", "web: capture with a remote Playwright browser server")
     .option("--cdp <url>", "web: capture with a browser at this DevTools endpoint")
