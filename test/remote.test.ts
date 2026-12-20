@@ -265,4 +265,33 @@ describe("a shared remote store (a local folder URI)", () => {
     assert.equal((await other.status()).builtFrom, null);
     assert.equal((await other.store.sources("shared-2")).length, 0);
   });
+
+  it("a rebuild of one tree leaves the other trees of the shared store as they were", async () => {
+    const a = await shared(head1, { tree: "tree-a" });
+    const b = await shared(head1, { tree: "tree-b" });
+    await a.index();
+    await b.index();
+    const rowsOf = async (tree: string) =>
+      (await a.store.query({ filter: [{ field: "tree", op: "=", value: tree }], limit: 100 }))
+        .length;
+    const aRows = await rowsOf("tree-a");
+    assert.ok(aRows > 0);
+    await b.index({ rebuild: true });
+    assert.equal(await rowsOf("tree-a"), aRows, "tree A keeps its rows");
+    assert.equal((await a.status()).builtFrom?.head, "head-1");
+    assert.equal((await a.store.sources("tree-a")).length, (await a.status()).files);
+    assert.equal(await rowsOf("tree-b"), aRows, "tree B is built again");
+  });
+
+  it("an index at a new head records it even when no document changed", async () => {
+    const w1 = await shared(head1, { tree: "tree-head" });
+    await w1.index();
+    const head2: SourceState = { head: "head-2", clean: true };
+    const w2 = await shared(head2, { tree: "tree-head" });
+    const stats = await w2.index();
+    assert.equal(stats.written + stats.removed, 0, "nothing the source lists changed");
+    assert.equal((await w2.status()).builtFrom?.head, "head-2");
+    const reader = await shared(head2, { tree: "tree-head", readOnly: true });
+    assert.equal((await reader.status()).fresh, true);
+  });
 });

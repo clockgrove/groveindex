@@ -324,9 +324,11 @@ export class SearchIndex {
     return new SearchIndex(o, store);
   }
 
+  /** `recordHead`: record the source's head as built-from even when nothing changed (`index`). */
   private async refreshUnder(
     lock: WriteLock,
     before?: (store: Store) => Promise<void>,
+    recordHead = false,
   ): Promise<RefreshStats> {
     try {
       if (before) await before(this.store);
@@ -338,6 +340,10 @@ export class SearchIndex {
         tree: this.tree,
         onProgress: this.o.onProgress,
       });
+      if (recordHead) {
+        const head = (await this.o.source.head?.()) ?? "";
+        await this.store.recordBuiltFrom(this.tree, { head, at: new Date().toISOString() });
+      }
       // One optimize per batch, under the lock.
       if (stats.written + stats.removed > 0) await this.store.optimize();
       return stats;
@@ -394,20 +400,37 @@ export class SearchIndex {
       rebuild || before
         ? async (store) => {
             if (rebuild) {
-              await store.reset({ keepVectors: this.embedder.paid === true });
-              await store.recordEmbedder(embedderRecord(this.embedder));
+              // A store holds one embedder's vectors: a rebuild by another embedder starts the
+              // whole store over; by the same one it starts over only this tree, so other trees
+              // sharing the store keep their rows.
+              const keepVectors = this.embedder.paid === true;
+              const built = await store.embedder();
+              const current = embedderRecord(this.embedder);
+              if (built && !sameEmbedder(built, current)) await store.reset({ keepVectors });
+              else await store.resetTree(this.tree, { keepVectors });
+              await store.recordEmbedder(current);
             }
             await before?.(store);
           }
         : undefined,
+      true,
     );
   }
 
-  /** One embedder per index: a store built by another embedder is rebuilt, never mixed. */
-  async assertSameEmbedder(): Promise<void> {
+  /**
+   * One embedder per index: a store built by another embedder is rebuilt, never mixed. With
+   * `sameTablesOnly`, a LanceDB store whose recorded embedder has another `id@revision` passes,
+   * as that revision ranks in tables of its own; a route or model change on the same tables, or
+   * any change on a store without per-revision tables, still refuses.
+   */
+  async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<void> {
     const built = await this.store.embedder();
     const current = embedderRecord(this.embedder);
     if (!built || sameEmbedder(built, current)) return;
+    const ownTables =
+      this.store instanceof LanceStore &&
+      (built.id !== current.id || built.revision !== current.revision);
+    if (o.sameTablesOnly && ownTables) return;
     throw new GroveIndexError(
       "embedder_changed",
       `The index at ${this.dir} was built by ${embedderLabel(built)} and this request uses ${embedderLabel(current)}.`,
@@ -505,8 +528,10 @@ export class SearchIndex {
       ...checkTerms(q.filter ?? [], this.o.fields),
     ];
     const limit = q.limit ?? 20;
-    // A lone index keeps a table per embedder revision, so only indexes ranked together are checked.
+    // A lone LanceDB index keeps tables per embedder revision, so it refuses only a mismatch that
+    // would rank in the same tables; indexes ranked together must all match.
     if (o.also?.length) for (const ix of indexes) await ix.assertSameEmbedder();
+    else await this.assertSameEmbedder({ sameTablesOnly: true });
     const paid = this.embedder.paid === true;
     const stores: FindResult["stores"] = [];
     for (const ix of indexes) {

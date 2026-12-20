@@ -148,5 +148,12 @@ export class MemoryStore implements Store {
     if (!o.keepVectors) this.vectors.clear();
   }
 
+  async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
+    for (const [k, r] of this.rows) if (r.tree === tree) this.rows.delete(k);
+    for (const [k, r] of this.sourceRows) if (r.tree === tree) this.sourceRows.delete(k);
+    this.built.delete(tree);
+    if (!o.keepVectors) this.vectors.clear();
+  }
+
   async optimize(): Promise<void> {}
 }

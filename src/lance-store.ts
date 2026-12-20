@@ -490,6 +490,14 @@ export class LanceStore implements Store {
     }
   }
 
+  async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
+    const where = `tree = ${sqlString(tree)}`;
+    for (const name of [this.rowsName, this.sourcesName, this.builtName]) {
+      await this.deleteFrom(name, where);
+    }
+    if (!o.keepVectors) await this.deleteFrom("vectors", "sha256 IS NOT NULL");
+  }
+
   /** Closes the open tables and the connection. */
   close(): void {
     for (const t of this.tables.values()) t.close();

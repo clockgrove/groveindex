@@ -105,6 +105,29 @@ describe("the search index", () => {
     await index.index({ rebuild: true });
   });
 
+  it("a lone find refuses another route or model on the same tables", async () => {
+    await index.index();
+    const inner = new ScriptedEmbedder();
+    const routed: Embedder = {
+      id: "scripted",
+      revision: "1",
+      route: "elsewhere",
+      model: "other-model",
+      dimension: inner.dimension,
+      embedImages: (images) => inner.embedImages(images),
+      embedTexts: (texts) => inner.embedTexts(texts),
+    };
+    const changed = await openProject({ root, dir, embedder: routed });
+    try {
+      await assert.rejects(
+        changed.find({ words: "lantern" }),
+        (e: unknown) => e instanceof GroveIndexError && e.code === "embedder_changed",
+      );
+    } finally {
+      changed.close();
+    }
+  });
+
   it("a rebuild with a source that lists fewer documents leaves only those", async () => {
     const fewer = await openProject({ root, dir, include: (s) => s !== "candidate" });
     try {

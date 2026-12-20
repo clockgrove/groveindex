@@ -139,6 +139,11 @@ export interface Store {
    * `keepVectors`. The caller holds the write lock.
    */
   reset(o: { keepVectors: boolean }): Promise<void>;
+  /**
+   * Drops one tree's rows, sources and built-from, and the vector cache unless `keepVectors`;
+   * other trees and the embedder record stay. The caller holds the write lock.
+   */
+  resetTree(tree: string, o: { keepVectors: boolean }): Promise<void>;
   /** Cached vectors of one embedder (`<id>@<revision>`), by `sha256` and `view`. */
   cachedVectors(
     embedder: string,
