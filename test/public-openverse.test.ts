@@ -4,7 +4,11 @@ import { encodeWav } from "../src/audio.ts";
 import { openverseProvider } from "../src/public/openverse.ts";
 import { searchPublic } from "../src/public/search.ts";
 import { ScriptedAudioEmbedder } from "../src/scripted.ts";
-import { PUBLIC_USER_AGENT, type PublicContext } from "../src/public/provider.ts";
+import {
+  PREVIEW_MAX_BYTES,
+  PUBLIC_USER_AGENT,
+  type PublicContext,
+} from "../src/public/provider.ts";
 import { fixture, type PublicServer, startPublicServer } from "./helpers/public-server.ts";
 
 const ctx: PublicContext = { fetch: (_p, url, init) => fetch(url, init) };
@@ -337,4 +341,29 @@ test("searchPublic ranks Openverse audio previews against the words", async () =
       [200, 200, 200],
     );
   });
+});
+
+test("an audio preview reads at most PREVIEW_MAX_BYTES of a long recording", async () => {
+  const long = new Uint8Array(PREVIEW_MAX_BYTES + 1024 * 1024).fill(7);
+  const server = await startPublicServer([
+    { path: "/long.mp3", contentType: "audio/mpeg", body: long },
+  ]);
+  try {
+    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const bytes = await provider.preview?.(
+      {
+        id: "x",
+        title: "t",
+        url: `${server.base}/long.mp3`,
+        preview: `${server.base}/long.mp3`,
+        landing: "https://example.test/x",
+        licence: "cc0",
+        attribution: "a",
+      },
+      ctx,
+    );
+    assert.equal(bytes?.length, PREVIEW_MAX_BYTES);
+  } finally {
+    await server.close();
+  }
 });

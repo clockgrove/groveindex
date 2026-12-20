@@ -2,12 +2,14 @@ import { GroveIndexError } from "../errors.ts";
 import {
   type KnownLicence,
   normaliseLicence,
+  PREVIEW_MAX_BYTES,
   PUBLIC_USER_AGENT,
   type PublicCandidate,
   type PublicContext,
   type PublicProvider,
   type PublicSearchRequest,
   providerFetch,
+  readCapped,
 } from "./provider.ts";
 
 export interface OpenverseOptions {
@@ -187,7 +189,8 @@ export function openverseProvider(o: OpenverseOptions = {}): PublicProvider {
       const res = await providerFetch(ctx, "preview", candidate.preview, {
         headers: { "User-Agent": PUBLIC_USER_AGENT, Accept: "audio/*", ...auth },
       });
-      return new Uint8Array(await res.arrayBuffer());
+      // the preview is the start of the file: a long recording is never downloaded whole
+      return readCapped(res, PREVIEW_MAX_BYTES);
     },
   };
 }

@@ -146,7 +146,10 @@ export interface PublicProvider {
   search(request: PublicSearchRequest, ctx: PublicContext): Promise<PublicCandidate[]>;
   /** The thumbnail's encoded bytes. */
   thumbnail(candidate: PublicCandidate, ctx: PublicContext): Promise<Uint8Array>;
-  /** The encoded bytes of an audio candidate's preview clip; needed by a provider that lists "audio". */
+  /**
+   * The encoded bytes of an audio candidate's preview clip, at most PREVIEW_MAX_BYTES (readCapped);
+   * needed by a provider that lists "audio". Search embeds its first PREVIEW_MAX_SECONDS.
+   */
   preview?(candidate: PublicCandidate, ctx: PublicContext): Promise<Uint8Array>;
 }
 
@@ -217,6 +220,43 @@ export async function providerFetch(
     );
   }
   return response;
+}
+
+/** The most bytes of an audio preview read for ranking; the rest of the file is never fetched. */
+export const PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
+
+/** The seconds of an audio preview that are embedded; a longer clip is cut to its start. */
+export const PREVIEW_MAX_SECONDS = 30;
+
+/**
+ * Reads at most `max` bytes of a response body and cancels the rest, so a preview of a long
+ * recording costs a bounded download and bounded memory.
+ */
+export async function readCapped(response: Response, max: number): Promise<Uint8Array> {
+  const body = response.body;
+  if (body === null) return new Uint8Array(0);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < max) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const take = value.subarray(0, max - total);
+      chunks.push(take);
+      total += take.length;
+    }
+  } finally {
+    if (total >= max) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }
 
 /** The error for a named provider whose API key is not set. */

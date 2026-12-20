@@ -1,4 +1,4 @@
-import { decodeAudio, encodeWav, isWav, resolveFfmpeg } from "../audio.ts";
+import { AUDIO_RATE, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "../audio.ts";
 import type { IndexHit } from "../contract.ts";
 import { cosine, type Embedder } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
@@ -6,6 +6,8 @@ import { RRF_K } from "../find.ts";
 import {
   isLicence,
   mediaOf,
+  PREVIEW_MAX_BYTES,
+  PREVIEW_MAX_SECONDS,
   PUBLIC_MEDIA,
   type PublicMedia,
   redactUrl,
@@ -200,10 +202,14 @@ export async function searchPublic(
   const clipUrl = (c: Candidate) => (audio ? c.candidate.preview : c.candidate.thumbnail);
 
   let ffmpeg: string | null | undefined;
-  const clipWav = async (bytes: Uint8Array): Promise<Uint8Array> => {
-    if (isWav(bytes)) return bytes;
-    ffmpeg ??= resolveFfmpeg(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg });
-    return encodeWav(await decodeAudio(bytes, { ffmpeg }));
+  // a preview is cut to its first PREVIEW_MAX_SECONDS; the caller's own example is kept whole
+  const clipWav = async (bytes: Uint8Array, maxSeconds?: number): Promise<Uint8Array> => {
+    const wav = isWav(bytes);
+    if (!wav) ffmpeg ??= resolveFfmpeg(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg });
+    const samples = await decodeAudio(bytes, { ffmpeg: ffmpeg ?? null });
+    const max = maxSeconds === undefined ? Infinity : maxSeconds * AUDIO_RATE;
+    if (samples.length > max) return encodeWav(samples.subarray(0, max));
+    return wav ? bytes : encodeWav(samples);
   };
 
   const doFetch = o.fetch ?? globalThis.fetch;
@@ -288,7 +294,7 @@ export async function searchPublic(
               return;
             }
             try {
-              c.bytes = await clipWav(raw);
+              c.bytes = await clipWav(raw.subarray(0, PREVIEW_MAX_BYTES), PREVIEW_MAX_SECONDS);
             } catch (e) {
               // a clip that cannot be decoded is ranked by the provider's order only
               recordFailure(p.id, "preview", url, e);

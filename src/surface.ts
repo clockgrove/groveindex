@@ -103,9 +103,9 @@ export function publicSurface(
         });
       }
       embedder ??= loadEmbedder(g);
+      // image and video rank stills and text: no audio is decoded, so no FFmpeg is passed
       return searchPublic(query, {
         embedder: await embedder,
-        ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
         providers,
       });
     },

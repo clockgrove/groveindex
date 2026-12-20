@@ -4,6 +4,7 @@ import type { IndexHit } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { RRF_K } from "../src/find.ts";
 import {
+  PREVIEW_MAX_SECONDS,
   type PublicCandidate,
   type PublicHit,
   type PublicLicence,
@@ -573,6 +574,27 @@ describe("searchPublic media", () => {
         ?.rank,
       1,
     );
+  });
+
+  it("embeds at most PREVIEW_MAX_SECONDS of a long preview", async () => {
+    const long = (text: string) => {
+      const samples = new Float32Array((PREVIEW_MAX_SECONDS + 15) * 48000);
+      samples.set([...text].map((c) => c.charCodeAt(0) / 256));
+      return encodeWav(samples, 48000);
+    };
+    server = await startPublicServer(mediaRoutes("snd", SOUNDS, long));
+    const providers = [mediaProvider("snd", server.base, ["audio"])];
+    const audioEmbedder = new ScriptedAudioEmbedder();
+    const seen: number[] = [];
+    const embedAudio = audioEmbedder.embedAudio.bind(audioEmbedder);
+    audioEmbedder.embedAudio = async (clips) => {
+      for (const c of clips) seen.push(c.length);
+      return embedAudio(clips);
+    };
+    await searchPublic({ words: "ocean waves", media: "audio" }, { audioEmbedder, providers });
+    assert.equal(seen.length, 3);
+    // each clip is a 16-bit mono WAV of exactly PREVIEW_MAX_SECONDS, header included
+    assert.deepEqual(seen, Array(3).fill(44 + PREVIEW_MAX_SECONDS * 48000 * 2));
   });
 
   it("ranks video posters by the words and the title and description by their text", async () => {

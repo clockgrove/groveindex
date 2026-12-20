@@ -177,6 +177,7 @@ test("an audio hit saves its clip and the document carries its licence and media
     assert.equal(doc?.fields?.attribution, licence.attribution);
     assert.equal(doc?.fields?.landing, licence.landing);
     assert.equal(doc?.fields?.creator, "Someone");
+    assert.equal(doc?.fields?.mediaUrl, `${server.base}/clip`);
   });
 });
 
@@ -202,6 +203,9 @@ test("a video hit saves its poster, never the video", async () => {
     const [doc] = await folderSource(folder).list();
     assert.equal(doc?.fields?.licence, "by");
     assert.equal(doc?.fields?.attribution, licence.attribution);
+    assert.equal(doc?.fields?.media, "video");
+    assert.equal(doc?.fields?.mediaUrl, `${server.base}/movie`);
+    assert.equal(doc?.fields?.landing, licence.landing);
   });
 });
 

@@ -73,7 +73,10 @@ function extensionOf(contentType: string | null, url: string, audio: boolean): s
  * Copies a public hit into `<folder>/public/<provider>/` with a hidden sidecar of its provenance
  * (provider, licence, licence version and URL, attribution, landing page, creator), after the
  * provider's own save step. An image saves its file, an audio hit its clip, and a video hit its
- * poster image, since the folder source indexes images and audio but not video.
+ * poster image, which the folder source indexes as a still: its sidecar carries `media: video`
+ * and the video's own URL as `mediaUrl`, beside the licence and attribution. The folder source
+ * would read a `.webm` video as audio alone, and an `.ogv` not at all, so the poster is what
+ * ranks the video in the image space, as it does in search.
  */
 export async function savePublic(
   hit: PublicCandidate & { provider: string; media?: PublicMedia },
@@ -152,6 +155,9 @@ export async function savePublic(
     attribution: hit.attribution,
     landing: hit.landing,
     ...(hit.creator !== undefined && { creator: hit.creator }),
+    // a video is saved as its poster: the document says it is a video and where the video is
+    ...(media === "video" && { media: "video" }),
+    ...(hit.url !== undefined && { mediaUrl: hit.url }),
   };
   await writeFile(path, bytes);
   await writeFile(join(dir, `.${name}.public.json`), `${JSON.stringify(fields, null, 2)}\n`);
