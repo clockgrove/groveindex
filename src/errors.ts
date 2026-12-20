@@ -15,7 +15,8 @@ export type GroveIndexErrorCode =
   | "remote_failed"
   | "credential_missing"
   | "unsupported_media"
-  | "decode_failed";
+  | "decode_failed"
+  | "browser_missing";
 
 export class GroveIndexError extends Error {
   readonly code: GroveIndexErrorCode;
