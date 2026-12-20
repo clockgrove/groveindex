@@ -56,14 +56,19 @@ export interface SetupWebOptions extends BrowserChoice {
 const RETRY_HINT =
   "Retry `gidx setup web`, or use an installed Chrome with `gidx setup web --channel chrome`.";
 
-function playwrightInstaller(onProgress?: (message: string) => void) {
-  return (args: string[]): Promise<void> => {
+export function playwrightInstaller(
+  onProgress?: (message: string) => void,
+): (args: string[], env?: NodeJS.ProcessEnv) => Promise<void> {
+  return (args, env) => {
     const cli = join(
       dirname(createRequire(import.meta.url).resolve("playwright-core/package.json")),
       "cli.js",
     );
     return new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [cli, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(process.execPath, [cli, ...args], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: env === undefined ? process.env : { ...process.env, ...env },
+      });
       const forward = (chunk: Buffer) => {
         const text = chunk.toString().trim();
         if (text) onProgress?.(text);

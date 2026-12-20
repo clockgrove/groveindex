@@ -31,7 +31,7 @@ export function modelFolder(modelsDir: string, manifest: ModelManifest = MODEL_M
   return join(modelsDir, manifest.id);
 }
 
-async function sha256File(path: string): Promise<string | undefined> {
+export async function sha256File(path: string): Promise<string | undefined> {
   try {
     // Streamed: a model file can pass 2 GiB, more than one read or one hash update takes.
     const hash = createHash("sha256");

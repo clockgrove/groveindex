@@ -1,6 +1,5 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { extname, join } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import {
@@ -21,6 +20,7 @@ import type { Embedder } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
+import { defaultModelsDir, defaultStateDir } from "./paths.ts";
 import { publicProviders } from "./public/providers.ts";
 import { type SavedPublic, savePublic } from "./public/save.ts";
 import type { PublicHit } from "./public/provider.ts";
@@ -75,16 +75,7 @@ export interface SurfaceOptions {
   convertWith?: string[];
 }
 
-function userCacheDir(env: NodeJS.ProcessEnv): string {
-  if (env.XDG_CACHE_HOME) return join(env.XDG_CACHE_HOME, "groveindex");
-  if (process.platform === "win32" && env.LOCALAPPDATA) return join(env.LOCALAPPDATA, "groveindex");
-  return join(homedir(), ".cache", "groveindex");
-}
-
-/** GroveIndex's state directory: GIDX_STATE, else the user cache folder's `groveindex`. */
-export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.GIDX_STATE ? env.GIDX_STATE : userCacheDir(env);
-}
+export { defaultModelsDir, defaultStateDir };
 
 type FolderOptions = Pick<SurfaceOptions, "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state"> & {
   /** Converters besides the built-in ones, such as a hosted one; each runs only when named by `convertWith`. */
@@ -105,11 +96,6 @@ const folderSourceFor = (folder: string, o: FolderOptions) =>
 
 /** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
 export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...FEED_FIELDS, ...WEB_FIELDS };
-
-export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.GIDX_MODELS) return env.GIDX_MODELS;
-  return join(defaultStateDir(env), "models");
-}
 
 export async function loadEmbedder(
   o: Pick<SurfaceOptions, "embedder" | "models">,
