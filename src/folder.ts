@@ -1,9 +1,25 @@
-/** A plain folder as a source: each file is a document whose id is its path relative to the folder. */
+/**
+ * A plain folder as a source: each file is a document whose id is its path relative to the folder.
+ * An image file is one image view. An audio file (by extension) has media `audio` and is cut into
+ * 10-second mono 48 kHz windows, one `audio` view each with its start and end. WAV decodes in
+ * GroveIndex's own code; any other format decodes through FFmpeg, and without FFmpeg it yields no
+ * views and is indexed by its text and fields alone. Such a file's version says so, so it is loaded
+ * again once FFmpeg is found.
+ */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  AUDIO_EXTENSIONS,
+  audioDecoders,
+  audioWindows,
+  decodeAudio,
+  encodeWav,
+  isWav,
+  resolveFfmpeg,
+} from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { LoadedDocument, Source, SourceDocument } from "./source.ts";
+import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
 import type { Fields } from "./store.ts";
 
 export const FOLDER_FIELDS: Fields = {
@@ -11,6 +27,7 @@ export const FOLDER_FIELDS: Fields = {
   name: "string",
   ext: "string",
   size: "number",
+  media: "string",
 };
 
 /** `file` resolved against `dir`; throws `invalid_input` when the result is outside `dir`. */
@@ -27,29 +44,41 @@ export function resolveInside(dir: string, file: string): string {
   return abs;
 }
 
-export function folderSource(dir: string): Source {
+export function folderSource(
+  dir: string,
+  options: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = {},
+): Source {
   const root = resolve(dir);
 
-  async function walk(rel: string, out: SourceDocument[]): Promise<void> {
+  async function walk(
+    rel: string,
+    out: SourceDocument[],
+    ffmpeg: () => string | null,
+  ): Promise<void> {
     const entries = await readdir(join(root, rel), { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
       if (e.name.startsWith(".")) continue;
       const relPath = rel === "" ? e.name : `${rel}/${e.name}`;
-      if (e.isDirectory()) await walk(relPath, out);
+      if (e.isDirectory()) await walk(relPath, out, ffmpeg);
       else if (e.isFile()) {
         const abs = join(root, relPath);
+        const ext = extname(e.name).slice(1).toLowerCase();
         const s = await stat(abs);
+        // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
+        // records that, so the file is stale, and decoded, once FFmpeg appears.
+        const undecoded = AUDIO_EXTENSIONS.has(ext) && ext !== "wav" && ffmpeg() === null;
         out.push({
           id: relPath,
           path: relPath,
           uri: pathToFileURL(abs).href,
-          version: `${s.size}:${s.mtimeMs}`,
+          version: `${s.size}:${s.mtimeMs}${undecoded ? ":no-ffmpeg" : ""}`,
           fields: {
             folder: rel,
             name: basename(e.name),
-            ext: extname(e.name).slice(1).toLowerCase(),
+            ext,
             size: s.size,
+            media: AUDIO_EXTENSIONS.has(ext) ? "audio" : "image",
           },
         });
       }
@@ -70,12 +99,32 @@ export function folderSource(dir: string): Source {
         });
       }
       const out: SourceDocument[] = [];
-      await walk("", out);
+      let found: string | null | undefined;
+      await walk("", out, () => {
+        if (found === undefined) found = resolveFfmpeg(options);
+        return found;
+      });
       return out;
     },
     async load(doc: SourceDocument): Promise<LoadedDocument> {
       const bytes = new Uint8Array(await readFile(resolveInside(root, doc.path)));
-      return { bytes, views: [{ view: "", image: bytes }] };
+      if (!AUDIO_EXTENSIONS.has(extname(doc.path).slice(1).toLowerCase())) {
+        return { bytes, views: [{ view: "", image: bytes }] };
+      }
+      const ffmpeg = isWav(bytes) ? null : resolveFfmpeg(options);
+      if (ffmpeg === null && !isWav(bytes)) {
+        // Its hash differs from the decoded file's, so the views are written once FFmpeg appears.
+        return { bytes, sha256: sha256Hex(`no-ffmpeg:${sha256Hex(bytes)}`), views: [] };
+      }
+      const samples = await decodeAudio(bytes, { ffmpeg });
+      const views = audioWindows(samples).map((w, i) => ({
+        view: `w${i}`,
+        kind: "audio" as const,
+        anchor: { startS: w.startS, endS: w.endS },
+        audio: encodeWav(w.samples),
+      }));
+      return { bytes, views };
     },
+    decoders: () => audioDecoders(options),
   };
 }

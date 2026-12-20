@@ -3,6 +3,7 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
+import { GroveIndexError } from "./errors.ts";
 import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
 import {
   type Anchor,
@@ -20,7 +21,7 @@ import {
 } from "./source.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { CachedVector, EmbedderRecord, Fields, Row, SourceRow, Store } from "./store.ts";
-import type { Transcriber } from "./transcriber.ts";
+import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 
 /** The `view` under which a text's vector is cached, and the key suffix of a document's own text row. */
 export const TEXT_VIEW = "#text";
@@ -63,6 +64,8 @@ export interface RefreshOptions {
   /** The spaces, one embedder each; the first is the image-text space. */
   embedders: Embedder[];
   transcriber?: Transcriber;
+  /** Whether the caller named the transcriber, which a paid or off-machine one needs to run. */
+  transcriberNamed?: boolean;
   source: Source;
   fields: Fields;
   tree: string;
@@ -398,6 +401,7 @@ async function refreshBatch(
   const toWrite: { item: SourceDocument; sha256: string; pieces: Piece[] }[] = [];
 
   const hashed = memoFor(store, source);
+  const gate = o.transcriber;
   for (const item of batch) {
     checkDocument(item, fields);
     const key = hashKey(tree, item);
@@ -419,6 +423,9 @@ async function refreshBatch(
     if (o.transcriber) {
       for (const v of loaded.views) {
         if (viewKind(v) !== "audio" || !v.audio?.length) continue;
+        if (gate && gated(gate) && !o.transcriberNamed) {
+          throw transcriberNotNamed(gate);
+        }
         const segments = await o.transcriber.transcribe(v.audio);
         const base = startOf(v.anchor);
         segments.forEach((seg, i) => {

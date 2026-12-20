@@ -20,6 +20,7 @@ import type {
 } from "./contract.ts";
 import type {
   IndexHit,
+  DecoderStatus,
   IndexStatus,
   PendingResult,
   RankRequest,
@@ -75,7 +76,7 @@ import {
   type ViewKind,
 } from "./source.ts";
 import type { Fields, Hit, SourceRow, Store } from "./store.ts";
-import type { Transcriber } from "./transcriber.ts";
+import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 
 export interface LocalIndexOptions {
@@ -181,6 +182,10 @@ export class LocalIndex implements Index {
     return { id: e.id, revision: e.revision, dimension: e.dimension, paid: e.paid === true };
   }
 
+  private gatedTranscriber(): boolean {
+    return this.o.transcriber !== undefined && gated(this.o.transcriber);
+  }
+
   private anyPaid(): boolean {
     return this.spaces.some((e) => e.paid === true);
   }
@@ -201,7 +206,14 @@ export class LocalIndex implements Index {
       embedder: this.identity(),
       spaces,
       media,
-      ...(t && { transcriber: { id: t.id, revision: t.revision } }),
+      ...(t && {
+        transcriber: {
+          id: t.id,
+          revision: t.revision,
+          ...(t.paid === true && { paid: true as const }),
+          ...(t.leavesMachine === true && { leavesMachine: true as const }),
+        },
+      }),
       fields: { ...this.o.fields },
     };
   }
@@ -275,6 +287,7 @@ export class LocalIndex implements Index {
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
       await this.heldElsewhere(docs, origin);
+      await this.checkTranscriberNamed(req, docs);
       if (req.rebuild) await startOver(this.store, this.spaces, this.collection, origin);
       await this.cacheSent(req, docs);
       const known = await this.knownOf(origin);
@@ -285,7 +298,10 @@ export class LocalIndex implements Index {
       const stats = await refreshTree({
         store: this.store,
         embedders: this.spaces,
-        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+        ...(this.o.transcriber && {
+          transcriber: this.o.transcriber,
+          transcriberNamed: req.transcriber === this.o.transcriber.id,
+        }),
         source: this.pushed(req, docs, true),
         fields: this.o.fields,
         tree: this.collection,
@@ -312,6 +328,24 @@ export class LocalIndex implements Index {
     } finally {
       await lock.release();
     }
+  }
+
+  /**
+   * Refuses, before anything is written, a sync that would run a gated transcriber it did not
+   * name: one whose stale documents send audio. (`syncSource` asks `pending()` before its first,
+   * content-less request.)
+   */
+  private async checkTranscriberNamed(req: SyncRequest, docs: SourceDocument[]): Promise<void> {
+    const t = this.o.transcriber;
+    if (t === undefined || !gated(t) || req.transcriber === t.id) return;
+    const known = req.rebuild
+      ? new Map<string, SourceRow>()
+      : await this.knownOf(this.originOf(req));
+    const contents = new Map(req.documents.map((d) => [d.id, d.content]));
+    const audible = staleDocuments(known, docs, this.o.fields).some((d) =>
+      contents.get(d.id)?.views.some((v) => v.kind === "audio" && (v.audio ?? "").length > 0),
+    );
+    if (audible) throw transcriberNotNamed(t);
   }
 
   private checkVectors(req: SyncRequest): void {
@@ -480,7 +514,7 @@ export class LocalIndex implements Index {
     if (this.o.source === undefined) {
       return (await this.store.builtFrom(this.collection)) !== undefined;
     }
-    if (this.anyPaid() && !this.o.readOnly) return false;
+    if ((this.anyPaid() || this.gatedTranscriber()) && !this.o.readOnly) return false;
     return (await this.engine.refresh()).fresh;
   }
 
@@ -776,6 +810,10 @@ export class LocalIndex implements Index {
   async status(): Promise<IndexStatus> {
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
+    // The decoders are the source's: it decodes, so the report describes what runs.
+    const decoders = (await this.describe()).media.includes("audio")
+      ? this.o.source?.decoders?.()
+      : undefined;
     return {
       collection: this.collection,
       backend: "local",
@@ -787,6 +825,7 @@ export class LocalIndex implements Index {
       documents: engine.files,
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
+      ...(decoders !== undefined && { decoders }),
     };
   }
 

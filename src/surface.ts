@@ -1,23 +1,27 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import {
   type Example,
   type Index,
+  type IndexStatus,
   type PutDocument,
   type SyncResult,
   syncSource,
+  toBase64,
 } from "./contract.ts";
+import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Embedder } from "./embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
 import { publicProviders } from "./public/providers.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
-import { ScriptedEmbedder } from "./scripted.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
 import { setupModel } from "./setup.ts";
+import type { Anchor } from "./source.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 
 export interface SurfaceOptions {
@@ -32,6 +36,8 @@ export interface SurfaceOptions {
   keyEnv?: string;
   models?: string;
   embedder?: "siglip2" | "scripted";
+  /** The FFmpeg binary for audio other than WAV. */
+  ffmpeg?: string;
 }
 
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -82,6 +88,10 @@ export async function openSurfaceIndex(
     dir: o.index ?? join(o.folder, ".gidx"),
     collection,
     embedder,
+    ...(o.embedder === "scripted" && {
+      spaces: [new ScriptedAudioEmbedder()],
+      transcriber: new ScriptedTranscriber(),
+    }),
     fields: FOLDER_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
@@ -100,24 +110,51 @@ export function setup(
 export function indexFolder(
   index: Index,
   folder: string,
-  o: { rebuild?: boolean } = {},
+  { ffmpeg, ...o }: { rebuild?: boolean; ffmpeg?: string } = {},
 ): Promise<SyncResult> {
-  return syncSource(index, folderSource(folder), o);
+  return syncSource(index, folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }), o);
 }
 
-/** Reads an example file; a file that cannot be read is `invalid_input` naming the path. */
-export async function exampleFromFile(path: string): Promise<Example> {
+/**
+ * The index's status, with the audio decoders of the folder source `indexFolder` decodes with:
+ * here, on this machine, also when the index is remote.
+ */
+export async function folderStatus(
+  index: Index,
+  folder: string,
+  { ffmpeg }: { ffmpeg?: string } = {},
+): Promise<IndexStatus> {
+  const { decoders: _theirs, ...status } = await index.status();
+  if (!(await index.describe()).media.includes("audio")) return status;
+  const decoders = folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }).decoders?.();
+  return { ...status, ...(decoders !== undefined && { decoders }) };
+}
+
+/**
+ * Reads an example file; a file that cannot be read is `invalid_input` naming the path. An audio
+ * file is decoded as the folder source decodes it (FFmpeg for all but WAV) and sent as a 48 kHz
+ * mono 16-bit WAV, the form every indexed window has.
+ */
+export async function exampleFromFile(
+  path: string,
+  { ffmpeg }: { ffmpeg?: string } = {},
+): Promise<Example> {
   let bytes: Buffer;
   try {
     bytes = await readFile(path);
   } catch (e) {
     throw new GroveIndexError("invalid_input", `Cannot read the example file "${path}".`, {
-      hint: "Give the path of a readable image file.",
+      hint: "Give the path of a readable image or audio file.",
       details: { file: path, reason: (e as NodeJS.ErrnoException).code ?? String(e) },
       cause: e,
     });
   }
-  return { image: bytes.toString("base64") };
+  if (!AUDIO_EXTENSIONS.has(extname(path).slice(1).toLowerCase())) {
+    return { image: bytes.toString("base64") };
+  }
+  const data = new Uint8Array(bytes);
+  const found = isWav(data) ? null : resolveFfmpeg(ffmpeg === undefined ? {} : { ffmpeg });
+  return { audio: toBase64(encodeWav(await decodeAudio(data, { ffmpeg: found }))) };
 }
 
 export async function closeIndex(index: Index): Promise<void> {
@@ -197,4 +234,23 @@ export async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
   return Buffer.concat(chunks).toString("utf8");
+}
+
+function clock(seconds: number): string {
+  const tenths = Math.floor(seconds * 10 + 1e-6);
+  const h = Math.floor(tenths / 36000);
+  const m = Math.floor((tenths % 36000) / 600);
+  const sec = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+/** Where in its document a hit lies, as a person reads it: a time span, a page, a slide, a sheet range, a section or a fragment. */
+export function momentOf(anchor?: Anchor): string | undefined {
+  if (anchor === undefined) return undefined;
+  if ("startS" in anchor) return `${clock(anchor.startS)}–${clock(anchor.endS)}`;
+  if ("page" in anchor) return `page ${anchor.page}`;
+  if ("slide" in anchor) return `slide ${anchor.slide}`;
+  if ("sheet" in anchor) return `${anchor.sheet}!${anchor.range}`;
+  if ("section" in anchor) return anchor.section.join(" > ");
+  return `#${anchor.fragment}`;
 }

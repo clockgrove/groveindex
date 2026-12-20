@@ -8,7 +8,7 @@ import { GroveIndexError } from "./errors.ts";
 import { resolveInside } from "./folder.ts";
 import type { PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
-import { exampleFromFile, indexFolder } from "./surface.ts";
+import { exampleFromFile, folderStatus, indexFolder, momentOf } from "./surface.ts";
 import { packageVersion } from "./version.ts";
 import { putDocument as wirePutDocument } from "./wire.ts";
 
@@ -21,6 +21,8 @@ export interface McpContext {
   setup?: () => Promise<{ dir: string }>;
   /** Whether `put` may read a path the request names; only a server running as the agent's own user may. */
   readsFiles?: boolean;
+  /** The FFmpeg binary for audio other than WAV. */
+  ffmpeg?: string;
   /** Searches public image libraries; the `find_public` tool exists only with it. */
   public?: (query: PublicQuery) => Promise<PublicResult>;
 }
@@ -54,8 +56,13 @@ const exampleInput = z.union([
   z.object({ file: z.string() }).strict(),
 ]);
 
-async function toExample(folder: string, e: z.infer<typeof exampleInput>): Promise<Example> {
-  if ("file" in e) return exampleFromFile(resolveInside(folder, e.file));
+async function toExample(ctx: McpContext, e: z.infer<typeof exampleInput>): Promise<Example> {
+  if ("file" in e) {
+    return exampleFromFile(
+      resolveInside(ctx.folder, e.file),
+      ctx.ffmpeg === undefined ? {} : { ffmpeg: ctx.ffmpeg },
+    );
+  }
   return e;
 }
 
@@ -120,7 +127,10 @@ export function createMcpServer(ctx: McpContext): McpServer {
     },
     ({ rebuild }) =>
       run(async () => ({
-        ...(await indexFolder(await index(), ctx.folder, rebuild ? { rebuild: true } : {})),
+        ...(await indexFolder(await index(), ctx.folder, {
+          ...(rebuild && { rebuild: true }),
+          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+        })),
       })),
   );
 
@@ -146,7 +156,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
         }
-        const like = await Promise.all((examples ?? []).map((e) => toExample(ctx.folder, e)));
+        const like = await Promise.all((examples ?? []).map((e) => toExample(ctx, e)));
         const query: FindQuery = {
           ...(words !== undefined && { words }),
           ...(like.length > 0 && { like }),
@@ -162,7 +172,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
             score: h.score,
             view: h.view,
             media: h.media,
-            ...(h.anchor !== undefined && h.provenance.origin !== "push" && { anchor: h.anchor }),
+            ...(h.anchor !== undefined &&
+              h.provenance.origin !== "push" && { anchor: h.anchor, moment: momentOf(h.anchor) }),
             signals: h.signals,
             shared: {
               id: h.id,
@@ -202,7 +213,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
           const query: PublicQuery = {
             words,
             ...(example !== undefined && {
-              example: (await toExample(ctx.folder, example)) as { image: string },
+              example: (await toExample(ctx, example)) as { image: string },
             }),
             ...(providers !== undefined && { providers }),
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
@@ -301,7 +312,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
   server.registerTool(
     "status",
     { description: "Show the index's state.", inputSchema: {}, outputSchema: loose },
-    () => run(async () => ({ ...(await (await index()).status()) })),
+    () =>
+      run(async () => ({
+        ...(await folderStatus(
+          await index(),
+          ctx.folder,
+          ctx.ffmpeg === undefined ? {} : { ffmpeg: ctx.ffmpeg },
+        )),
+      })),
   );
 
   return server;

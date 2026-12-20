@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { spokenWav } from "./helpers/wav.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_TEST_KEY";
@@ -106,6 +107,49 @@ describe("the MCP server over stdio", () => {
     const ranked = await t.call("rank", { ids: Object.keys(FILES) });
     assert.equal(ranked.data.members, 5);
     assert.equal(ranked.data.ranking[0].shared.id, "outlier.png");
+  });
+});
+
+describe("the MCP server over stdio with audio", () => {
+  let folder: string;
+  let client: Client;
+  before(async () => {
+    folder = await makeFolder();
+    await writeFile(
+      join(folder, "talk.wav"),
+      spokenWav("birdsong chirp\nhello grove", { leadS: 12 }),
+    );
+    client = new Client({ name: "test", version: "0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["src/cli.ts", "mcp", "--embedder", "scripted", "--folder", folder],
+        cwd: ROOT,
+        env: process.env as Record<string, string>,
+        stderr: "ignore",
+      }),
+    );
+  });
+  after(async () => {
+    await client?.close();
+    await cleanup(folder);
+  });
+
+  test("hits carry the anchor and the moment, and an audio file is an example", async () => {
+    const indexed = await call(client, "index");
+    assert.equal(indexed.isError, false, JSON.stringify(indexed.data));
+
+    const found = await call(client, "find", { words: "hello grove" });
+    const hit = found.data.hits.find((h: Data) => h.shared.id === "talk.wav");
+    assert.equal(typeof hit.anchor.startS, "number");
+    assert.match(hit.moment, /^\d+:\d\d\.\d–\d+:\d\d\.\d$/);
+
+    const like = await call(client, "find", { examples: [{ file: "talk.wav" }] });
+    assert.equal(like.isError, false, JSON.stringify(like.data));
+    const first = like.data.hits[0];
+    assert.equal(first.shared.id, "talk.wav");
+    assert.equal(typeof first.anchor.startS, "number");
+    assert.equal(typeof first.moment, "string");
   });
 });
 

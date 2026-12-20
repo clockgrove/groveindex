@@ -24,6 +24,18 @@ export type {
 export { cosine, inputsOf, normalize } from "./embedder.ts";
 export type { Embedder, EmbedderInput } from "./embedder.ts";
 export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
+export {
+  AUDIO_EXTENSIONS,
+  AUDIO_RATE,
+  FFMPEG_ARGS,
+  WINDOW_S,
+  audioWindows,
+  decodeAudio,
+  decodeWav,
+  encodeWav,
+  isWav,
+  resolveFfmpeg,
+} from "./audio.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 
