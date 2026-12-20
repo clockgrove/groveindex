@@ -58,7 +58,6 @@
     "@modelcontextprotocol/sdk": "1.32.3",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
-    "@openrouter/ai-sdk-provider": "3.1.0",
     "ai": "7.1.1",
     "apache-arrow": "21.2.0",
     "cohere-ai": "8.3.1",
@@ -71,8 +70,17 @@
     "voyageai": "0.6.1",
     "zod": "4.6.7"
   },
+  "peerDependencies": {
+    "@openrouter/sdk": "1.5.261"
+  },
+  "peerDependenciesMeta": {
+    "@openrouter/sdk": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
+    "@openrouter/sdk": "1.5.261",
     "@types/node": "24.19.5",
     "@types/pngjs": "6.0.5",
     "typescript": "7.0.2"
