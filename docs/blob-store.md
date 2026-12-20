@@ -31,7 +31,7 @@ console.log(description.identity, description.auth, description.operations.put);
 
 `openBlobStore(uri)` picks the adapter by the URI's scheme. Two adapters are built in.
 
-**`file://`** is a folder: `<root>/sha256/<hex>` holds each blob's raw bytes. It supports `put`, `get`, `has`, `list` and `remove`; `share` is unsupported. `put` writes a temporary file and renames it, and putting bytes already stored changes nothing. The identity is the OS user name, `auth` is `local`, and `describe()` probes the folder (read access for `get`, `has` and `list`, write access for `put` and `remove`), so a read only folder reports `put` as `denied`.
+**`file://`** is a folder: `<root>/sha256/<hex>` holds each blob's raw bytes. It supports `put`, `get`, `has`, `list` and `remove`; `share` is unsupported. `put` writes a temporary file and renames it, and putting bytes already stored changes nothing. The identity is the OS user name, `auth` is `local`, and `describe()` probes `<root>/sha256`, or the nearest existing folder above it when it does not exist yet (read access for `get`, `has` and `list`, write access for `put` and `remove`), so a read only folder reports `put` as `denied`, and so does a root that is not a folder. A `file` URI that names no local path, such as one with a host other than `localhost`, is refused with `invalid_input`.
 
 **`https://`** reads `<base>/sha256/<hex>`: `get` is a GET and `has` is a HEAD. It never sends a credential, so it reads only what the server gives anyone: the identity is `anonymous`, `auth` is `none`, `get` and `has` are `allowed` and every other operation is `unsupported`. A URI with a username, password, query or fragment is refused with `invalid_input`. A 404 or 410 is `not_found` (`has` answers `false`), 401 is `unauthenticated`, 403 is `forbidden`, any other status or a network failure is `unavailable`.
 
@@ -266,3 +266,5 @@ test("a caller sees an injected fault", async () => {
 ## Versioning
 
 The store API is part of the package's public API and follows its semver `version`. While the version is 0.x, a minor release may break it and a patch release does not. Version 1.0 fixes it.
+
+The package is published as `pnpm pack` builds it: `prepack` runs `pnpm build`, which compiles `src/` to JavaScript and type declarations in `dist/`, and the published `exports` and `bin` point there, because Node does not run TypeScript from `node_modules`. Inside the checkout, `exports` points to `src/` and needs no build.

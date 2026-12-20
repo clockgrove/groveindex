@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sha256Hex as sha256 } from "./source.ts";
 import {
   type BlobStore,
   type CredentialSource,
@@ -119,8 +120,6 @@ export interface StoreSuiteReport {
 }
 
 class Skip extends Error {}
-
-const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 function dataFor(name: string, length: number): Uint8Array {
   const out = new Uint8Array(length);

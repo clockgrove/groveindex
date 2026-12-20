@@ -7,6 +7,7 @@ Local-first search for any media library, by words or by example, for people and
 - `corepack pnpm install --frozen-lockfile`
 - `corepack pnpm check`: Biome lint and format check, then `tsc --noEmit`.
 - `corepack pnpm test`: the Node test runner over `test/**/*.test.ts`.
+- `corepack pnpm build`: compiles `src/` to `dist/`, the JavaScript `pnpm pack` publishes; `prepack` runs it.
 
 ## Rules
 

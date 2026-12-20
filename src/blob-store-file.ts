@@ -53,11 +53,13 @@ function identity(): string {
   }
 }
 
-async function probe(root: string, mode: number): Promise<"allowed" | "denied"> {
-  let dir = root;
+/** Whether the folder at `path`, or the nearest existing folder above it that would hold it, grants
+ * `mode`. Anything other than a folder there (a regular file, say) is denied. */
+async function probe(path: string, mode: number): Promise<"allowed" | "denied"> {
+  let dir = path;
   for (;;) {
     try {
-      await stat(dir);
+      if (!(await stat(dir)).isDirectory()) return "denied";
       break;
     } catch {
       const parent = dirname(dir);
@@ -77,8 +79,8 @@ function openRoot(root: string): StoreBackend {
   const dir = join(root, "sha256");
   return {
     async describe() {
-      const read = await probe(root, constants.R_OK);
-      const write = await probe(root, constants.W_OK);
+      const read = await probe(dir, constants.R_OK | constants.X_OK);
+      const write = await probe(dir, constants.W_OK | constants.X_OK);
       const report = (state: "allowed" | "denied"): OperationReport => ({
         state,
         learnedBy: "probe",
@@ -122,6 +124,14 @@ function openRoot(root: string): StoreBackend {
         await rename(temp, target);
       } catch (error) {
         await rm(temp, { force: true }).catch(() => {});
+        const code = codeOf(error);
+        if (code === "ENOENT" || code === "ENOTDIR") {
+          // A missing blob is no failure of a write: the folder itself cannot hold one.
+          throw new StoreError("unavailable", "The store folder could not be used", {
+            details: { hash, path: dir, code },
+            cause: error,
+          });
+        }
         throw mapError(error, { hash, path: dir });
       }
     },
@@ -153,6 +163,15 @@ function openRoot(root: string): StoreBackend {
 export const fileAdapter: StoreAdapter = {
   scheme: "file",
   open(uri) {
-    return openRoot(fileURLToPath(uri));
+    let root: string;
+    try {
+      root = fileURLToPath(uri);
+    } catch (error) {
+      throw new StoreError("invalid_input", "This file URI names no local folder", {
+        details: { uri: uri.href },
+        cause: error,
+      });
+    }
+    return openRoot(root);
   },
 };

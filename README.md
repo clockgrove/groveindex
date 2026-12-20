@@ -10,7 +10,7 @@ GroveIndex is in development and not yet published.
 
 ## Command line
 
-Any app can use GroveIndex through its library; `gidx` is the command line over a plain folder. Node 24 or later is required, because the package runs its TypeScript sources directly. It is not published, so install from a clone:
+Any app can use GroveIndex through its library; `gidx` is the command line over a plain folder. Node 24 or later is required. Inside a checkout the package runs its TypeScript sources directly; `pnpm pack` builds the JavaScript it publishes into `dist/` first. It is not published, so install from a clone:
 
 ```sh
 corepack pnpm install

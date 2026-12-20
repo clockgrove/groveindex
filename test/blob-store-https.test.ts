@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { sha256Hex as sha } from "../src/source.ts";
 import { describe, it } from "node:test";
 import { StoreError, StoreRegistry } from "../src/blob-store.ts";
 import { httpsAdapter } from "../src/blob-store-https.ts";
 
-const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 const bytes = new TextEncoder().encode("hello blob");
 const hash = sha(bytes);
 

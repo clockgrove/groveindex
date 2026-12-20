@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { sha256Hex as sha } from "../src/source.ts";
 import { chmod, mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -11,7 +11,6 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 const dirs: string[] = [];
 after(() => cleanup(...dirs));
 
-const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const enc = (text: string) => new TextEncoder().encode(text);
 
 async function open(dir: string): Promise<BlobStore> {
@@ -118,5 +117,38 @@ describe("file blob store", () => {
       await chmod(dir, 0o700);
       await chmod(join(dir, "sha256"), 0o700);
     }
+  });
+
+  it("probes the sha256 folder, not only the root", { skip: !canTestPermissions }, async () => {
+    const dir = await fresh();
+    const store = await open(dir);
+    await mkdir(join(dir, "sha256"));
+    await chmod(join(dir, "sha256"), 0o500);
+    try {
+      const d = await store.describe();
+      assert.deepEqual(d.operations.put, { state: "denied", learnedBy: "probe" });
+      assert.equal(d.operations.remove.state, "denied");
+      await assert.rejects(store.put(enc("more")), kindOf("forbidden"));
+    } finally {
+      await chmod(join(dir, "sha256"), 0o700);
+    }
+  });
+
+  it("a root that is a regular file: describe denies, put is unavailable", async () => {
+    const dir = await fresh();
+    const root = join(dir, "plain-file");
+    await writeFile(root, "not a folder");
+    const store = await open(root);
+    const d = await store.describe();
+    assert.equal(d.operations.put.state, "denied");
+    assert.equal(d.operations.get.state, "denied");
+    await assert.rejects(store.put(enc("more")), kindOf("unavailable"));
+  });
+
+  it("refuses a file URI that names no local folder as invalid_input", {
+    skip: process.platform === "win32",
+  }, async () => {
+    const registry = new StoreRegistry({ builtIns: false }).registerAdapter(fileAdapter);
+    await assert.rejects(registry.open("file://server/share/x"), kindOf("invalid_input"));
   });
 });

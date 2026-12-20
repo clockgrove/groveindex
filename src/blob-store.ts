@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import { fileAdapter } from "./blob-store-file.ts";
+import { sha256Hex as sha256 } from "./source.ts";
 import { httpsAdapter } from "./blob-store-https.ts";
 
 export const STORE_OPERATIONS = ["put", "get", "has", "list", "remove", "share"] as const;
@@ -139,8 +139,6 @@ export interface OpenBlobStoreOptions {
 }
 
 const HASH = /^[0-9a-f]{64}$/;
-
-const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 function checkHash(hash: unknown): string {
   if (typeof hash !== "string" || !HASH.test(hash)) {
