@@ -20,7 +20,11 @@ import { publicProviders } from "./public/providers.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
-import { setupModel } from "./setup.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "./model-manifest.ts";
+import { loadClap } from "./clap.ts";
+import { loadWhisper } from "./whisper.ts";
+import type { Transcriber } from "./transcriber.ts";
+import { exists, modelFolder, setupModel, setupModels } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 
@@ -83,6 +87,8 @@ export async function openSurfaceIndex(
     });
   }
   const embedder = await loadEmbedder(o);
+  const audio =
+    o.embedder === "scripted" ? {} : await installedAudioModels(o.models ?? defaultModelsDir());
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),
@@ -92,18 +98,64 @@ export async function openSurfaceIndex(
       spaces: [new ScriptedAudioEmbedder()],
       transcriber: new ScriptedTranscriber(),
     }),
+    ...audio,
     fields: FOLDER_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
 }
 
+/** The CLAP space and the Whisper transcriber, each only when all of its files are in the models folder. */
+export async function installedAudioModels(
+  modelsDir: string,
+  loaders: {
+    clap?: typeof loadClap;
+    whisper?: typeof loadWhisper;
+  } = {},
+): Promise<{ spaces?: Embedder[]; transcriber?: Transcriber }> {
+  const present = async (m: typeof CLAP_MANIFEST): Promise<boolean> => {
+    for (const f of m.files) {
+      if (!(await exists(join(modelFolder(modelsDir, m), f.path)))) return false;
+    }
+    return true;
+  };
+  const clap = (await present(CLAP_MANIFEST))
+    ? await (loaders.clap ?? loadClap)(modelsDir)
+    : undefined;
+  const whisper = (await present(WHISPER_MANIFEST))
+    ? await (loaders.whisper ?? loadWhisper)(modelsDir)
+    : undefined;
+  return {
+    ...(clap !== undefined && { spaces: [clap] }),
+    ...(whisper !== undefined && { transcriber: whisper }),
+  };
+}
+
+/** The image model (no target or `image`) or the audio models (`audio`). */
 export function setup(
   o: Pick<SurfaceOptions, "models">,
   onProgress?: (message: string) => void,
-): Promise<{ dir: string }> {
-  return setupModel({
-    modelsDir: o.models ?? defaultModelsDir(),
-    ...(onProgress !== undefined && { onProgress }),
+  target?: "image",
+): Promise<{ dir: string }>;
+export function setup(
+  o: Pick<SurfaceOptions, "models">,
+  onProgress?: (message: string) => void,
+  target?: string,
+): Promise<{ dir: string } | { dirs: string[] }>;
+export async function setup(
+  o: Pick<SurfaceOptions, "models">,
+  onProgress?: (message: string) => void,
+  target?: string,
+): Promise<{ dir: string } | { dirs: string[] }> {
+  const modelsDir = o.models ?? defaultModelsDir();
+  const progress = onProgress !== undefined && { onProgress };
+  if (target === undefined || target === "image") {
+    return setupModel({ modelsDir, manifest: MODEL_MANIFEST, ...progress });
+  }
+  if (target === "audio") {
+    return setupModels({ modelsDir, manifests: [CLAP_MANIFEST, WHISPER_MANIFEST], ...progress });
+  }
+  throw new GroveIndexError("invalid_input", `Unknown setup target "${target}".`, {
+    hint: "Use image or audio.",
   });
 }
 

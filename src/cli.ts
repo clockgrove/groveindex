@@ -174,11 +174,12 @@ function build(io: Io): Command {
   const sub = (name: string): Command => program.command(name).exitOverride();
 
   sub("setup")
-    .description("download and verify the pinned model")
-    .action(async (_o, cmd: Command) => {
+    .description("download and verify the pinned models: image (default) or audio")
+    .argument("[target]", "image (SigLIP2, the default) or audio (CLAP and Whisper)")
+    .action(async (target: string | undefined, _o, cmd: Command) => {
       const g = globals(cmd);
-      const done = await setup(g, g.json ? undefined : (m) => io.stderr(`${m}\n`));
-      print(g, { dir: done.dir }, done.dir);
+      const done = await setup(g, g.json ? undefined : (m) => io.stderr(`${m}\n`), target);
+      print(g, done, "dirs" in done ? done.dirs.join("\n") : done.dir);
     });
 
   sub("index")
