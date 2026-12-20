@@ -1,0 +1,674 @@
+{
+  "format": "groveindex-media-bench/1",
+  "clips": [
+    {
+      "id": "thunder",
+      "kind": "sound",
+      "file": "thunder.ogg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/9/93/Thunder.ogg",
+      "sha256": "c66da284f376957f337230533671c004e08364b87b73959f067986cbfa8504dd",
+      "bytes": 143493,
+      "durationS": 18.416,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "creator": "Bidgee",
+      "title": "Thunder",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=3770387",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "church-bells-astoria",
+      "kind": "sound",
+      "file": "church-bells-astoria.ogg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/5/50/Church_bells_playing_in_Astoria%2C_Queens%2C_New_York_City.ogg",
+      "sha256": "14ff8f969cfb001d033070b4dc61db59452b87fad584584cbb2ee283e54d55ab",
+      "bytes": 1457820,
+      "durationS": 107.093,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "creator": "Glaneur de sons",
+      "title": "Church bells playing in Astoria, Queens, New York City",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=31894987",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "church-bells-muelheim",
+      "kind": "sound",
+      "file": "church-bells-muelheim.ogg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/7/7a/MuelheimMoselGlocken2und3.ogg",
+      "sha256": "1abca522f47112742a3b3e4553051809e18f4d4bab4ceaf9f6b602b32f3a6d51",
+      "bytes": 1377428,
+      "durationS": 42.442,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "creator": "Helge Klaus Rieder",
+      "title": "MuelheimMoselGlocken2und3",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=40208725",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "thunderstorm-long",
+      "kind": "sound",
+      "file": "thunderstorm-long.ogg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/a/ab/Rhumphries_-_rbh-thunder-storm.ogg",
+      "sha256": "40df6d0abe5fd270fd036091817077076c0b42458b8afb3780b24de4799f12d7",
+      "bytes": 3130366,
+      "durationS": 210.009,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "creator": "RHumphries",
+      "title": "Rhumphries - rbh-thunder-storm",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=16901095",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "church-clock-witikon",
+      "kind": "sound",
+      "file": "church-clock-witikon.ogg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/f/f3/Alte_Kirche_Witikon_Uhrschlag_17.00_Uhr.ogg",
+      "sha256": "6be09654dd529a1cf72e0084601404209d315ace1aaf7977b98e3fc2c15e77ba",
+      "bytes": 575799,
+      "durationS": 28.97,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "PT Official",
+      "title": "Alte Kirche Witikon Uhrschlag 17.00 Uhr",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=146120817",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "applause",
+      "kind": "sound",
+      "file": "applause.wav",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/6/6d/277021_sandermotions_applause-2.wav",
+      "sha256": "81d52260cee58e0f284a0236c9d4a0e40463df182ea869ee14da70bfa6258b5e",
+      "bytes": 1213484,
+      "durationS": 6.32,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Sandermotions",
+      "title": "277021 sandermotions applause-2",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=117971683",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "race-crowd-air-horns",
+      "kind": "sound",
+      "file": "race-crowd-air-horns.wav",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/9/94/F1-Race-Crowd-Applause-Air-Horns.wav?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "a2edd08fd11fb6b77352bf695f1db3f9a76941f4aedd9c90e0413b840b750580",
+      "bytes": 5381232,
+      "durationS": 28,
+      "license": "CC BY",
+      "licenseVersion": "4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "creator": "WebbFilmsUK",
+      "title": "F1-Race-Crowd-Applause-Air-Horns",
+      "landingUrl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/166556390",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "sea-waves-rocky-beach",
+      "kind": "sound",
+      "file": "sea-waves-rocky-beach.opus",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/b/b9/Small_sea_waves_at_rocky_beach.opus",
+      "sha256": "c8beddf8558b77e6f71af39c473b72e232f1e2e32d26ef1a1ec3164a9d08adf9",
+      "bytes": 18817,
+      "durationS": 9.953,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+      "creator": "mnalis",
+      "title": "Small sea waves at rocky beach",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=132731782",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "bird-song-rainforest",
+      "kind": "sound",
+      "file": "bird-song-rainforest.ogg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/1/1b/Singing-in-the-Rain-Forest-How-a-Tropical-Bird-Song-Transfers-Information-pone.0001580.s007.ogg",
+      "sha256": "24fad2e9f44ae0285309d3ab6e237f6115cfd64ca65b09e2e8ac0a33401be75e",
+      "bytes": 138501,
+      "durationS": 23.227,
+      "license": "CC BY",
+      "licenseVersion": "2.5",
+      "licenseUrl": "https://creativecommons.org/licenses/by/2.5/",
+      "creator": "Mathevon N, Aubin T, Vielliard J, da Silva M, Sebe F, Boscolo D",
+      "title": "Singing-in-the-Rain-Forest-How-a-Tropical-Bird-Song-Transfers-Information-pone.0001580.s007",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=22240259",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "underground-train-arriving",
+      "kind": "sound",
+      "file": "underground-train-arriving.ogg",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/a/a3/London_Underground_1996_Stock_train_arriving_in_a_station.ogg",
+      "sha256": "cdb32b510e0214e1d9c4a0b79794c2c190dff7b202df9d1d8a6bd0b2a8827fb6",
+      "bytes": 335083,
+      "durationS": 9.561,
+      "license": "CC BY",
+      "licenseVersion": "4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "creator": "Philt3r",
+      "title": "London Underground 1996 Stock train arriving in a station",
+      "landingUrl": "https://commons.wikimedia.org/w/index.php?curid=176142703",
+      "foundVia": "openverse"
+    },
+    {
+      "id": "roy-writing-and-activism",
+      "kind": "speech",
+      "file": "roy-writing-and-activism.flac",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/5/5c/Arundhati_Roy_BBC_Radio4_Bookclub_2_Oct_2011_b015brn8.flac?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "45fda0eeff7f73439f7c594a1f76a905e0beef9ee27b31763ac469bbd4c35032",
+      "bytes": 3110829,
+      "durationS": 39.489,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "creator": "BBC",
+      "title": "Arundhati Roy BBC Radio4 Bookclub 2 Oct 2011 b015brn8",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Arundhati_Roy_BBC_Radio4_Bookclub_2_Oct_2011_b015brn8.flac",
+      "foundVia": "commons"
+    },
+    {
+      "id": "rush-acting-career",
+      "kind": "speech",
+      "file": "rush-acting-career.flac",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/8/8b/Geoffrey_Rush_bbc_radio4_front_row_01_05_2013.flac?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "f79505d6a5e76d63a83b29553bcf4d2ed86715b6a2105c690340ba92958ce524",
+      "bytes": 5697735,
+      "durationS": 34.187,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "creator": "BBC",
+      "title": "Geoffrey Rush bbc radio4 front row 01 05 2013",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Geoffrey_Rush_bbc_radio4_front_row_01_05_2013.flac",
+      "foundVia": "commons"
+    },
+    {
+      "id": "pinker-teaching",
+      "kind": "speech",
+      "file": "pinker-teaching.flac",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/1/12/Steven_Pinker_BBC_Radio4_Desert_Island_Discs_30_June_2013_b0366xsb.flac?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "fe5bf244390879d871211a01d3484a61a4601f7edbd61c0d73eb5c9b3601e9a2",
+      "bytes": 2055004,
+      "durationS": 27.414,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "creator": "BBC",
+      "title": "Steven Pinker BBC Radio4 Desert Island Discs 30 June 2013 b0366xsb",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Steven_Pinker_BBC_Radio4_Desert_Island_Discs_30_June_2013_b0366xsb.flac",
+      "foundVia": "commons"
+    },
+    {
+      "id": "hosseini-kite-fighting",
+      "kind": "speech",
+      "file": "hosseini-kite-fighting.flac",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/1/1f/Khaled_Hosseini_BBC_Radio4_Bookclub_2_Feb_2014_b03srddf.flac?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "625c688c88160b72e64e4de1856511818f4724d42804c3703dd83cca6a75419b",
+      "bytes": 1911221,
+      "durationS": 27.875,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "creator": "BBC",
+      "title": "Khaled Hosseini BBC Radio4 Bookclub 2 Feb 2014 b03srddf",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Khaled_Hosseini_BBC_Radio4_Bookclub_2_Feb_2014_b03srddf.flac",
+      "foundVia": "commons"
+    },
+    {
+      "id": "catton-writing-a-novel",
+      "kind": "speech",
+      "file": "catton-writing-a-novel.flac",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/6/6d/Eleanor_catton_bbc_radio4_womans_hour_09_09_2013.flac?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "c35b8586453e8e7bb05fa2051fb585ec41ff83793c48a55feb0bbfaba0dd757f",
+      "bytes": 3184960,
+      "durationS": 18.888,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "creator": "BBC",
+      "title": "Eleanor catton bbc radio4 womans hour 09 09 2013",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Eleanor_catton_bbc_radio4_womans_hour_09_09_2013.flac",
+      "foundVia": "commons"
+    },
+    {
+      "id": "zephaniah-music-and-age",
+      "kind": "speech",
+      "file": "zephaniah-music-and-age.mp3",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/7/79/Benjamin_Zephaniah_on_music.mp3?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "fbb30127c3d8737965e59686acd970f417a1438b60a5a248c14e50bccfe5cb41",
+      "bytes": 186459,
+      "durationS": 20.062,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "creator": "British Library",
+      "title": "Benjamin Zephaniah on music",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Benjamin_Zephaniah_on_music.mp3",
+      "foundVia": "commons"
+    },
+    {
+      "id": "cat-and-pigeon",
+      "kind": "video",
+      "file": "cat-and-pigeon.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/2/28/Cat_chasing_a_pigeon.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "4de963d7fd72c9069d4c8ef56ad627e61d4035167d14f4f4269f712a18ce3f57",
+      "bytes": 18199515,
+      "durationS": 29.808,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Jeromi Mikhael",
+      "title": "Cat chasing a pigeon",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Cat_chasing_a_pigeon.webm",
+      "foundVia": "commons"
+    },
+    {
+      "id": "pork-belly-biscuit-sandwich",
+      "kind": "video",
+      "file": "pork-belly-biscuit-sandwich.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/1/12/Test_Kitchen-_Pork_Belly_Sandwich.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "a48eb1f9cef95e16f2c3e798a9ef14ca78d9b060269ab2b12a3cc4018fe5aa79",
+      "bytes": 6633584,
+      "durationS": 42.101,
+      "license": "CC BY",
+      "licenseVersion": "3.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/3.0",
+      "creator": "Chef's Roll",
+      "title": "Test Kitchen- Pork Belly Sandwich",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Test_Kitchen-_Pork_Belly_Sandwich.webm",
+      "foundVia": "commons"
+    },
+    {
+      "id": "saddler-interview",
+      "kind": "video",
+      "file": "saddler-interview.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/b/b2/Tangraig_Evans_the_Saddler.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "2e2e93b3127d91446a88a71fefb27dba074b517196bb02b241e3eabf61f6be0d",
+      "bytes": 5684643,
+      "durationS": 79.027,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "Rupertmaesglas",
+      "title": "Tangraig Evans the Saddler",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Tangraig_Evans_the_Saddler.webm",
+      "foundVia": "commons"
+    },
+    {
+      "id": "street-musician-double-neck-guitar",
+      "kind": "video",
+      "file": "street-musician-double-neck-guitar.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/7/78/Street_musicians_in_new_arbat.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "50022c9ac556cedfa90f395ee7ac145769cad99b68333d2d2621ea3bc815e4de",
+      "bytes": 17381289,
+      "durationS": 86.489,
+      "license": "CC BY",
+      "licenseVersion": "4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+      "creator": "Predatorsamsung",
+      "title": "Street musicians in new arbat",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Street_musicians_in_new_arbat.webm",
+      "foundVia": "commons"
+    },
+    {
+      "id": "train-at-level-crossing",
+      "kind": "video",
+      "file": "train-at-level-crossing.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/8/86/Passengers_on_the_roof_of_a_train_in_Bangladesh.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "7d4963d40c127e132e510e6d99de01db7a040848df48cfd254b97e1195819c1a",
+      "bytes": 10533223,
+      "durationS": 24.124,
+      "license": "CC BY",
+      "licenseVersion": "4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0",
+      "creator": "Виктор Пинчук",
+      "title": "Passengers on the roof of a train in Bangladesh",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Passengers_on_the_roof_of_a_train_in_Bangladesh.webm",
+      "foundVia": "commons"
+    },
+    {
+      "id": "tram-in-snow",
+      "kind": "video",
+      "file": "tram-in-snow.webm",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/9/93/Dublin_snow_benburb_st.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+      "sha256": "fcabe73695c188164e7efcdf71cfc64d1f773e2c87ab8b3c139b5a6afb04315e",
+      "bytes": 17808925,
+      "durationS": 16.803,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "MdeVicente",
+      "title": "Dublin snow benburb st",
+      "landingUrl": "https://commons.wikimedia.org/wiki/File:Dublin_snow_benburb_st.webm",
+      "foundVia": "commons"
+    }
+  ],
+  "queries": [
+    {
+      "id": "sound-thunder",
+      "kind": "sound",
+      "words": "thunder rumbling during a storm",
+      "matches": [
+        {
+          "clip": "thunder",
+          "startS": 0,
+          "endS": 18
+        },
+        {
+          "clip": "thunderstorm-long",
+          "startS": 0,
+          "endS": 209
+        }
+      ]
+    },
+    {
+      "id": "sound-church-bells",
+      "kind": "sound",
+      "words": "church bells ringing",
+      "matches": [
+        {
+          "clip": "church-bells-astoria",
+          "startS": 0,
+          "endS": 107
+        },
+        {
+          "clip": "church-bells-muelheim",
+          "startS": 0,
+          "endS": 42
+        }
+      ]
+    },
+    {
+      "id": "sound-church-clock",
+      "kind": "sound",
+      "words": "a church clock striking the hour",
+      "matches": [
+        {
+          "clip": "church-clock-witikon",
+          "startS": 0,
+          "endS": 28.9
+        }
+      ]
+    },
+    {
+      "id": "sound-applause",
+      "kind": "sound",
+      "words": "an audience clapping their hands",
+      "matches": [
+        {
+          "clip": "applause",
+          "startS": 0,
+          "endS": 6.3
+        },
+        {
+          "clip": "race-crowd-air-horns",
+          "startS": 0,
+          "endS": 28
+        }
+      ]
+    },
+    {
+      "id": "sound-sea-waves",
+      "kind": "sound",
+      "words": "small waves lapping on a rocky shore",
+      "matches": [
+        {
+          "clip": "sea-waves-rocky-beach",
+          "startS": 0,
+          "endS": 9.9
+        }
+      ]
+    },
+    {
+      "id": "sound-bird-song",
+      "kind": "sound",
+      "words": "a bird singing in a tropical forest",
+      "matches": [
+        {
+          "clip": "bird-song-rainforest",
+          "startS": 0,
+          "endS": 23
+        }
+      ]
+    },
+    {
+      "id": "sound-underground-train",
+      "kind": "sound",
+      "words": "a metro train pulling into a station",
+      "matches": [
+        {
+          "clip": "underground-train-arriving",
+          "startS": 0,
+          "endS": 9.5
+        }
+      ]
+    },
+    {
+      "id": "sound-air-horns",
+      "kind": "sound",
+      "words": "air horns and a cheering crowd at a motor race",
+      "matches": [
+        {
+          "clip": "race-crowd-air-horns",
+          "startS": 0,
+          "endS": 28
+        }
+      ]
+    },
+    {
+      "id": "speech-roy-one-kind-of-thing",
+      "kind": "speech",
+      "words": "a novelist says she never felt tied professionally to a single kind of work",
+      "matches": [
+        {
+          "clip": "roy-writing-and-activism",
+          "startS": 0,
+          "endS": 7
+        }
+      ]
+    },
+    {
+      "id": "speech-roy-nuclear-tests",
+      "kind": "speech",
+      "words": "after her novel came out she wrote about nuclear tests and the rise of fundamentalism in India",
+      "matches": [
+        {
+          "clip": "roy-writing-and-activism",
+          "startS": 11,
+          "endS": 39
+        }
+      ]
+    },
+    {
+      "id": "speech-rush-expatriate-actors",
+      "kind": "speech",
+      "words": "an actor recalls starting out in the early seventies among colleagues who had moved to Britain",
+      "matches": [
+        {
+          "clip": "rush-acting-career",
+          "startS": 8,
+          "endS": 33.5
+        }
+      ]
+    },
+    {
+      "id": "speech-pinker-psychology",
+      "kind": "speech",
+      "words": "he realised in his first year at college that psychology was the subject for him",
+      "matches": [
+        {
+          "clip": "pinker-teaching",
+          "startS": 0,
+          "endS": 5.5
+        }
+      ]
+    },
+    {
+      "id": "speech-pinker-tutoring",
+      "kind": "speech",
+      "words": "earning money as a student by tutoring school kids and teaching Sunday school",
+      "matches": [
+        {
+          "clip": "pinker-teaching",
+          "startS": 5.5,
+          "endS": 20
+        }
+      ]
+    },
+    {
+      "id": "speech-hosseini-kite",
+      "kind": "speech",
+      "words": "how kite fighting works, cutting an opponent's string so the loose kite is chased by others",
+      "matches": [
+        {
+          "clip": "hosseini-kite-fighting",
+          "startS": 1,
+          "endS": 16.4
+        }
+      ]
+    },
+    {
+      "id": "speech-catton-dark",
+      "kind": "speech",
+      "words": "writing a novel is like feeling your way blindly in the dark",
+      "matches": [
+        {
+          "clip": "catton-writing-a-novel",
+          "startS": 0,
+          "endS": 8
+        }
+      ]
+    },
+    {
+      "id": "speech-zephaniah-old-music",
+      "kind": "speech",
+      "words": "young people should be reminded that their music and gadgets will look old to their children",
+      "matches": [
+        {
+          "clip": "zephaniah-music-and-age",
+          "startS": 8.3,
+          "endS": 19.5
+        }
+      ]
+    },
+    {
+      "id": "video-cat-street",
+      "kind": "video",
+      "words": "a cat crossing a paved street with a pigeon nearby",
+      "matches": [
+        {
+          "clip": "cat-and-pigeon",
+          "startS": 0,
+          "endS": 29
+        }
+      ]
+    },
+    {
+      "id": "video-pork-belly-scoring",
+      "kind": "video",
+      "words": "hands scoring and salting a slab of pork belly on a wire rack",
+      "matches": [
+        {
+          "clip": "pork-belly-biscuit-sandwich",
+          "startS": 0,
+          "endS": 6
+        }
+      ]
+    },
+    {
+      "id": "video-pouring-beer",
+      "kind": "video",
+      "words": "pouring a dark liquid from a bottle into a pot of chopped vegetables",
+      "matches": [
+        {
+          "clip": "pork-belly-biscuit-sandwich",
+          "startS": 15,
+          "endS": 21
+        }
+      ]
+    },
+    {
+      "id": "video-egg-sandwich",
+      "kind": "video",
+      "words": "a biscuit sandwich with a runny fried egg yolk",
+      "matches": [
+        {
+          "clip": "pork-belly-biscuit-sandwich",
+          "startS": 38,
+          "endS": 41
+        }
+      ]
+    },
+    {
+      "id": "video-guitarist",
+      "kind": "video",
+      "words": "a street musician playing a double-necked guitar on a pedestrian street",
+      "matches": [
+        {
+          "clip": "street-musician-double-neck-guitar",
+          "startS": 0,
+          "endS": 80
+        }
+      ]
+    },
+    {
+      "id": "video-old-map",
+      "kind": "video",
+      "words": "a printed map showing a farm named Tan-y-graig",
+      "matches": [
+        {
+          "clip": "saddler-interview",
+          "startS": 0,
+          "endS": 8
+        }
+      ]
+    },
+    {
+      "id": "video-elderly-man",
+      "kind": "video",
+      "words": "an elderly grey-haired man talking to the camera in a room",
+      "matches": [
+        {
+          "clip": "saddler-interview",
+          "startS": 45,
+          "endS": 75
+        }
+      ]
+    },
+    {
+      "id": "video-green-train",
+      "kind": "video",
+      "words": "a green passenger train passing people waiting at a level crossing",
+      "matches": [
+        {
+          "clip": "train-at-level-crossing",
+          "startS": 0,
+          "endS": 23
+        }
+      ]
+    },
+    {
+      "id": "video-snow-tram",
+      "kind": "video",
+      "words": "a tram running along a snowy street",
+      "matches": [
+        {
+          "clip": "tram-in-snow",
+          "startS": 0,
+          "endS": 16
+        }
+      ]
+    }
+  ]
+}

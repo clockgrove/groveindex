@@ -89,11 +89,23 @@ The media bench measures GroveIndex search on sounds, speech and short videos. E
 
 ### Set
 
-The set is CC0 or CC BY clips from Openverse and Wikimedia Commons. The bench reads it from `bench/media/manifest.json`, format `groveindex-media-bench/1`, which holds the clips and the written queries; `bench/media/manifest.ts` checks it and refuses any other licence. `bench/media/ATTRIBUTION.md` credits each clip. The manifest and the attribution file are not committed yet, so only the fixture runs.
+The set holds 22 clips, all CC0 or CC BY, about 106 MB in all:
+
+- 10 sounds, found through Openverse's Wikimedia Commons source;
+- 6 speech clips, all spoken in English, and 6 short videos, found through the Commons API.
+
+It also holds 25 written queries, all in English: 8 sound, 8 speech and 9 video.
+
+The bench reads the set from `bench/media/manifest.json`, format `groveindex-media-bench/1`, which holds the clips and the written queries. `bench/media/manifest.ts` checks it and refuses any other licence. `bench/media/ATTRIBUTION.md` credits each clip.
+
+`bench/media/sources.json` holds the picks (an Openverse id or a Commons file title per clip) and the written queries. `node bench/media/build-manifest.ts` resolves each pick, refuses any licence other than CC0 or CC BY, downloads each file to pin its sha256 and byte count, and writes `bench/media/manifest.json` and `bench/media/ATTRIBUTION.md`. The manifest is never edited by hand. The flags `--sources`, `--manifest`, `--attribution` and `--clips` change the files it reads and writes. `node bench/media/build-manifest.ts --find <sound|speech|video> <words>` lists candidates.
 
 - Each clip has its kind, url, sha256, byte count, duration, licence, creator, title and landing page.
 - Clips are fetched on demand into `bench/.cache/media/`, each checked against its byte count and sha256, and never committed.
 - Each written query names a kind. It judges each relevant clip with the moment, in the clip's own timeline, that a hit should land on.
+- Speech moments are the cue spans of the clip's English subtitles on Commons.
+- Video moments are the spans where the described thing is seen in frames sampled from the video.
+- Sound moments span the whole clip.
 
 ### Method
 

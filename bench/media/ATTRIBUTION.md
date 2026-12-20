@@ -1,0 +1,26 @@
+# Attribution
+
+Clips of the media bench and their licences.
+
+- "Thunder" by Bidgee, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), https://commons.wikimedia.org/w/index.php?curid=3770387 (sound, thunder.ogg)
+- "Church bells playing in Astoria, Queens, New York City" by Glaneur de sons, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), https://commons.wikimedia.org/w/index.php?curid=31894987 (sound, church-bells-astoria.ogg)
+- "MuelheimMoselGlocken2und3" by Helge Klaus Rieder, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), https://commons.wikimedia.org/w/index.php?curid=40208725 (sound, church-bells-muelheim.ogg)
+- "Rhumphries - rbh-thunder-storm" by RHumphries, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), https://commons.wikimedia.org/w/index.php?curid=16901095 (sound, thunderstorm-long.ogg)
+- "Alte Kirche Witikon Uhrschlag 17.00 Uhr" by PT Official, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/w/index.php?curid=146120817 (sound, church-clock-witikon.ogg)
+- "277021 sandermotions applause-2" by Sandermotions, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/w/index.php?curid=117971683 (sound, applause.wav)
+- "F1-Race-Crowd-Applause-Air-Horns" by WebbFilmsUK, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/wiki/Special:Redirect/page/166556390 (sound, race-crowd-air-horns.wav)
+- "Small sea waves at rocky beach" by mnalis, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), https://commons.wikimedia.org/w/index.php?curid=132731782 (sound, sea-waves-rocky-beach.opus)
+- "Singing-in-the-Rain-Forest-How-a-Tropical-Bird-Song-Transfers-Information-pone.0001580.s007" by Mathevon N, Aubin T, Vielliard J, da Silva M, Sebe F, Boscolo D, [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/), https://commons.wikimedia.org/w/index.php?curid=22240259 (sound, bird-song-rainforest.ogg)
+- "London Underground 1996 Stock train arriving in a station" by Philt3r, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), https://commons.wikimedia.org/w/index.php?curid=176142703 (sound, underground-train-arriving.ogg)
+- "Arundhati Roy BBC Radio4 Bookclub 2 Oct 2011 b015brn8" by BBC, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), https://commons.wikimedia.org/wiki/File:Arundhati_Roy_BBC_Radio4_Bookclub_2_Oct_2011_b015brn8.flac (speech, roy-writing-and-activism.flac)
+- "Geoffrey Rush bbc radio4 front row 01 05 2013" by BBC, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), https://commons.wikimedia.org/wiki/File:Geoffrey_Rush_bbc_radio4_front_row_01_05_2013.flac (speech, rush-acting-career.flac)
+- "Steven Pinker BBC Radio4 Desert Island Discs 30 June 2013 b0366xsb" by BBC, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), https://commons.wikimedia.org/wiki/File:Steven_Pinker_BBC_Radio4_Desert_Island_Discs_30_June_2013_b0366xsb.flac (speech, pinker-teaching.flac)
+- "Khaled Hosseini BBC Radio4 Bookclub 2 Feb 2014 b03srddf" by BBC, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), https://commons.wikimedia.org/wiki/File:Khaled_Hosseini_BBC_Radio4_Bookclub_2_Feb_2014_b03srddf.flac (speech, hosseini-kite-fighting.flac)
+- "Eleanor catton bbc radio4 womans hour 09 09 2013" by BBC, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), https://commons.wikimedia.org/wiki/File:Eleanor_catton_bbc_radio4_womans_hour_09_09_2013.flac (speech, catton-writing-a-novel.flac)
+- "Benjamin Zephaniah on music" by British Library, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), https://commons.wikimedia.org/wiki/File:Benjamin_Zephaniah_on_music.mp3 (speech, zephaniah-music-and-age.mp3)
+- "Cat chasing a pigeon" by Jeromi Mikhael, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Cat_chasing_a_pigeon.webm (video, cat-and-pigeon.webm)
+- "Test Kitchen- Pork Belly Sandwich" by Chef's Roll, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0), https://commons.wikimedia.org/wiki/File:Test_Kitchen-_Pork_Belly_Sandwich.webm (video, pork-belly-biscuit-sandwich.webm)
+- "Tangraig Evans the Saddler" by Rupertmaesglas, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Tangraig_Evans_the_Saddler.webm (video, saddler-interview.webm)
+- "Street musicians in new arbat" by Predatorsamsung, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0), https://commons.wikimedia.org/wiki/File:Street_musicians_in_new_arbat.webm (video, street-musician-double-neck-guitar.webm)
+- "Passengers on the roof of a train in Bangladesh" by Виктор Пинчук, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0), https://commons.wikimedia.org/wiki/File:Passengers_on_the_roof_of_a_train_in_Bangladesh.webm (video, train-at-level-crossing.webm)
+- "Dublin snow benburb st" by MdeVicente, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), https://commons.wikimedia.org/wiki/File:Dublin_snow_benburb_st.webm (video, tram-in-snow.webm)

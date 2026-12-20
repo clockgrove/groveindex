@@ -6,6 +6,7 @@
       "**",
       "!pnpm-lock.yaml",
       "!bench/manifest.json",
+      "!bench/media/ATTRIBUTION.md",
       "!!**/node_modules",
       "!!**/dist",
 
