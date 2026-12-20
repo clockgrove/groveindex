@@ -13,6 +13,7 @@ import {
   exampleFromFile,
   packageVersion,
   indexFolder,
+  momentOf,
   openSurfaceIndex,
   type SurfaceOptions,
   setup,
@@ -111,7 +112,11 @@ export async function serveCommand(
       keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
       host: o.host ?? "127.0.0.1",
       port: o.port === undefined ? 7700 : parseCount("--port", o.port),
-      mcp: mcpHttpHandler(() => ({ folder: o.folder, index: async () => index })),
+      mcp: mcpHttpHandler(() => ({
+        folder: o.folder,
+        index: async () => index,
+        ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+      })),
       ...(blobSource !== undefined && { blobSource }),
     });
   } catch (e) {
@@ -131,7 +136,7 @@ export async function serveCommand(
 
 function build(io: Io): Command {
   const program = new Command("gidx")
-    .description("Index and search a folder of images.")
+    .description("Index and search a folder of images and audio.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
@@ -140,6 +145,10 @@ function build(io: Io): Command {
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
     .option("--embedder <name>", "siglip2 or scripted", "siglip2")
+    .option(
+      "--ffmpeg <path>",
+      "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
+    )
     .option("--json", "print JSON")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
@@ -171,12 +180,14 @@ function build(io: Io): Command {
       const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
       const index = await openSurfaceIndex(g);
       try {
-        const r = await indexFolder(index, g.folder, o.rebuild ? { rebuild: true } : {});
-        const images = r.embeddedImages;
+        const r = await indexFolder(index, g.folder, {
+          ...(o.rebuild && { rebuild: true }),
+          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+        });
         print(
           g,
           r,
-          `indexed: ${r.written} written, ${r.removed} removed, ${images} images and ${r.embeddedTexts} texts embedded`,
+          `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
         );
       } finally {
         await closeIndex(index);
@@ -186,7 +197,7 @@ function build(io: Io): Command {
   sub("find")
     .description("find documents by words, by example files, or both")
     .argument("[words...]", "words to search for")
-    .option("--like <file>", "an example image file (repeatable)", collect)
+    .option("--like <file>", "an example image or audio file (repeatable)", collect)
     .option("--like-id <id>", "an indexed document as an example (repeatable)", collect)
     .option("--where <expr>", "a field filter (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
@@ -213,7 +224,11 @@ function build(io: Io): Command {
         const index = await openSurfaceIndex(g, { readOnly: true });
         try {
           const r = await index.find(query);
-          const lines = r.hits.map((h) => `${h.rank}. ${h.id}  ${h.score.toFixed(4)}`);
+          const lines = r.hits.map((h) => {
+            const moment = momentOf(h.anchor);
+            const where = moment === undefined ? "" : `  ${h.media} ${moment}`;
+            return `${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`;
+          });
           if (!r.fresh) lines.push("note: the index is stale; run `gidx index`.");
           print(g, r, lines.join("\n"));
         } finally {
@@ -253,6 +268,11 @@ function build(io: Io): Command {
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
+            ...(s.decoders ?? []).map((d) =>
+              d.found
+                ? `decoder ${d.name}: ${d.path ?? "built in"}`
+                : `decoder ${d.name}: missing (every audio format but WAV is indexed by text and fields)`,
+            ),
           ].join("\n"),
         );
       } finally {
@@ -305,6 +325,7 @@ function build(io: Io): Command {
           opened ??= await openSurfaceIndex(g);
           return opened;
         },
+        ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
         ...(g.remote === undefined && { setup: () => setup(g) }),
       });
       await new Promise<void>((resolve) => process.stdin.once("close", resolve));

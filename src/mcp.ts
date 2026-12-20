@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Example, FindQuery, Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { resolveInside } from "./folder.ts";
-import { exampleFromFile, indexFolder, packageVersion } from "./surface.ts";
+import { exampleFromFile, indexFolder, momentOf, packageVersion } from "./surface.ts";
 
 export interface McpContext {
   /** The folder `index` indexes and example files are read from. */
@@ -15,6 +15,8 @@ export interface McpContext {
   index: () => Promise<Index>;
   /** Downloads and verifies the model; the `setup` tool exists only with it. */
   setup?: () => Promise<{ dir: string }>;
+  /** The FFmpeg binary for audio other than WAV. */
+  ffmpeg?: string;
 }
 
 export const SHARED_NOTICE =
@@ -88,7 +90,10 @@ export function createMcpServer(ctx: McpContext): McpServer {
     },
     ({ rebuild }) =>
       run(async () => ({
-        ...(await indexFolder(await index(), ctx.folder, rebuild ? { rebuild: true } : {})),
+        ...(await indexFolder(await index(), ctx.folder, {
+          ...(rebuild && { rebuild: true }),
+          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+        })),
       })),
   );
 
@@ -130,7 +135,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
             score: h.score,
             view: h.view,
             media: h.media,
-            ...(h.anchor !== undefined && { anchor: h.anchor }),
+            ...(h.anchor !== undefined && { anchor: h.anchor, moment: momentOf(h.anchor) }),
             signals: h.signals,
             shared: {
               id: h.id,

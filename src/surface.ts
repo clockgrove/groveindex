@@ -2,13 +2,15 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { type Example, type Index, type SyncResult, syncSource } from "./contract.ts";
+import { AUDIO_EXTENSIONS } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
-import { ScriptedEmbedder } from "./scripted.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { setupModel } from "./setup.ts";
+import type { Anchor } from "./source.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 
 export interface SurfaceOptions {
@@ -23,6 +25,8 @@ export interface SurfaceOptions {
   keyEnv?: string;
   models?: string;
   embedder?: "siglip2" | "scripted";
+  /** The FFmpeg binary for audio other than WAV. */
+  ffmpeg?: string;
 }
 
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -56,6 +60,11 @@ export async function openSurfaceIndex(
     dir: o.index ?? join(o.folder, ".gidx"),
     collection,
     embedder,
+    ...(o.embedder === "scripted" && {
+      spaces: [new ScriptedAudioEmbedder()],
+      transcriber: new ScriptedTranscriber(),
+    }),
+    ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     fields: FOLDER_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
@@ -74,9 +83,9 @@ export function setup(
 export function indexFolder(
   index: Index,
   folder: string,
-  o: { rebuild?: boolean } = {},
+  { ffmpeg, ...o }: { rebuild?: boolean; ffmpeg?: string } = {},
 ): Promise<SyncResult> {
-  return syncSource(index, folderSource(folder), o);
+  return syncSource(index, folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }), o);
 }
 
 /** The package's version, from its package.json. */
@@ -93,15 +102,37 @@ export async function exampleFromFile(path: string): Promise<Example> {
     bytes = await readFile(path);
   } catch (e) {
     throw new GroveIndexError("invalid_input", `Cannot read the example file "${path}".`, {
-      hint: "Give the path of a readable image file.",
+      hint: "Give the path of a readable image or audio file.",
       details: { file: path, reason: (e as NodeJS.ErrnoException).code ?? String(e) },
       cause: e,
     });
   }
-  return { image: bytes.toString("base64") };
+  const data = bytes.toString("base64");
+  return AUDIO_EXTENSIONS.has(extname(path).slice(1).toLowerCase())
+    ? { audio: data }
+    : { image: data };
 }
 
 export async function closeIndex(index: Index): Promise<void> {
   const closable = index as { close?: () => unknown };
   if (typeof closable.close === "function") await closable.close();
+}
+
+function clock(seconds: number): string {
+  const tenths = Math.floor(seconds * 10 + 1e-6);
+  const h = Math.floor(tenths / 36000);
+  const m = Math.floor((tenths % 36000) / 600);
+  const sec = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+/** Where in its document a hit lies, as a person reads it: a time span, a page, a slide, a sheet range, a section or a fragment. */
+export function momentOf(anchor?: Anchor): string | undefined {
+  if (anchor === undefined) return undefined;
+  if ("startS" in anchor) return `${clock(anchor.startS)}–${clock(anchor.endS)}`;
+  if ("page" in anchor) return `page ${anchor.page}`;
+  if ("slide" in anchor) return `slide ${anchor.slide}`;
+  if ("sheet" in anchor) return `${anchor.sheet}!${anchor.range}`;
+  if ("section" in anchor) return anchor.section.join(" > ");
+  return `#${anchor.fragment}`;
 }
