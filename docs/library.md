@@ -1,0 +1,325 @@
+# Library reference
+
+Everything here is exported from `@clockgrove/groveindex`. [Concepts](concepts.md) explains the ideas behind the names. Types are in `src/contract.ts`, `src/source.ts` and `src/store.ts`.
+
+## Open an index
+
+```ts
+import { openIndex, loadSiglip2 } from "@clockgrove/groveindex";
+
+const index = await openIndex({
+  backend: "local",
+  dir: ".index",
+  collection: "photos",
+  embedder: await loadSiglip2(".models"),
+  fields: { kind: "string", widthPx: "number", tags: "strings", release: "version" },
+});
+```
+
+`openIndex(options)` returns an `Index`. `backend` is `"local"` or `"remote"`; anything else is `invalid_input`.
+
+### Local options
+
+| Option          | Required | What it is                                                                                                  |
+| --------------- | -------- | ----------------------------------------------------------------------------------------------------------- |
+| `dir`           | yes      | The backend's folder. It holds the write lock, and the LanceDB store unless `store` says otherwise.         |
+| `embedder`      | yes      | The first space. It takes images and text.                                                                  |
+| `fields`        | yes      | The collection's declared fields, `{ name: type }`.                                                         |
+| `collection`    |          | The collection's name. Default `"default"`.                                                                 |
+| `spaces`        |          | More embedders, one space each, with distinct ids.                                                          |
+| `transcriber`   |          | Turns the audio of changed documents into `transcript` views.                                               |
+| `store`         |          | `{ memory: true }`, `{ dir }`, an object-store spec for `openStore`, or an open `Store`. Default `{ dir }`. |
+| `source`        |          | When given, `find` refreshes from it first and never waits for another writer.                              |
+| `readOnly`      |          | Never write. `find` reports whether the store is fresh for the source.                                      |
+| `bodyLimit`     |          | The most bytes a pushed document's body may have. Default 256 MiB (`DEFAULT_BODY_LIMIT`).                   |
+| `lockTimeoutMs` |          | How long a writer waits for the lock before `store_locked`. Default 60,000.                                 |
+| `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                |
+
+`LocalIndex.open(options)` does the same without `backend`. A `LocalIndex` also has `localPaths(ids)`, which maps ids to the source's paths, and `close()`.
+
+### Remote options
+
+| Option        | Required | What it is                                                                                   |
+| ------------- | -------- | -------------------------------------------------------------------------------------------- |
+| `url`         | yes      | The server's base URL.                                                                       |
+| `collection`  |          | The served collection. Default `"default"`.                                                  |
+| `keyVariable` |          | The environment variable holding the API key. Default `GROVEINDEX_API_KEY`.                  |
+| `embedder`    |          | When given, this process embeds and sends vectors, never media. Otherwise the server embeds. |
+| `spaces`      |          | More spaces after `embedder`. With `embedder`, they must match the server's.                 |
+| `fetch`       |          | A `fetch` to use instead of the global one.                                                  |
+
+`RemoteIndex.open(options)` does the same without `backend`. A remote index rethrows the server's errors as the same `GroveIndexError`. A transport failure is `remote_failed`.
+
+## The Index contract
+
+Every backend implements these methods. Everything they take and return survives a JSON round trip.
+
+| Method                           | Returns            | What it does                                                                                                                                                       |
+| -------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `find(query)`                    | `FindResult`       | Ranks documents by words, examples or both, narrowed by filters                                                                                                    |
+| `put(documents, options?)`       | `PutResult`        | Indexes documents you hand over, by id                                                                                                                             |
+| `remove(ids)`                    | `{ removed }`      | Removes pushed documents. Unknown ids are skipped; another origin's documents are refused.                                                                         |
+| `rank({ ids })`                  | `RankResult`       | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty. |
+| `status({ checkDrift? })`        | `IndexStatus`      | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift`                                        |
+| `describe()`                     | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields                                                                           |
+| `sync(request)`                  | `SyncResult`       | One step of a sync. `syncSource` drives it.                                                                                                                        |
+| `pending(request)`               | `PendingResult`    | Counts what a sync would embed, per space, without embedding                                                                                                       |
+| `heldViews({ views, kind? })`    | `{ views }`        | Which view hashes of one kind (`image` default, or `audio`) already have vectors                                                                                   |
+| `exampleVector(example, space?)` | `number[] \| null` | The vector an example ranks by in one space, or `null` when there is none                                                                                          |
+
+### find
+
+```ts
+const result = await index.find({
+  words: "red lantern",
+  like: [{ id: "lamps/lantern.png" }, { image: toBase64(bytes) }],
+  where: ["widthPx>=64", "tags=night"],
+  filter: [{ field: "kind", op: "in", value: ["lamp", "torch"] }],
+  limit: 10,
+});
+```
+
+| Query key    | What it is                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `words`      | Words to search by.                                                                                                                   |
+| `like`       | One example or a list. See the table below.                                                                                           |
+| `where`      | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
+| `filter`     | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
+| `limit`      | The most hits. Default 20.                                                                                                            |
+| `embedQuery` | Embed the query with a paid or hosted embedder. Without it no request is made.                                                        |
+
+| Example              | Means                                             |
+| -------------------- | ------------------------------------------------- |
+| `{ id }`             | An indexed document with an image or audio view   |
+| `{ uri }`            | The same, by its URI                              |
+| `{ image }`          | Encoded image bytes, base64                       |
+| `{ audio }`          | Encoded audio bytes, base64                       |
+| `{ vector, space? }` | A vector in a space (the first space when absent) |
+
+A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown note, is `invalid_input`. All `where` and `filter` terms must hold. `FindResult` is `{ hits, fresh, indexes }`, where `indexes` gives each index's `collection`, `backend`, `fresh` and `builtFrom`.
+
+Each hit (`IndexHit`) has:
+
+| Key                       | What it is                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| `collection`, `id`, `uri` | Which document                                                                             |
+| `rank`, `score`           | Its place and fused score                                                                  |
+| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
+| `anchor`                  | Where that view lies, when anchored                                                        |
+| `fields`                  | The document's field values                                                                |
+| `text`                    | The document's text, when it has one                                                       |
+| `provenance`              | `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client` |
+| `metadata`                | What a pushed document or source attached                                                  |
+| `signals`                 | Each ranking that placed it: `{ signal, space?, example?, rank, score }`                   |
+
+### put and remove
+
+```ts
+await index.put({
+  id: "notes/1",
+  markdown: "# Harbour at dawn",
+  via: "fetch",
+  sourceUri: "https://example.com/a",
+});
+await index.put([{ id: "img/1", bytes: toBase64(png), mediaType: "image/png" }]);
+await index.remove(["notes/1"]);
+```
+
+A `PutDocument` has an `id` and exactly one body:
+
+| Body                    | What it is                                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `markdown`              | The text, as markdown                                                                                          |
+| `bytes` and `mediaType` | File bytes, base64, and their media type                                                                       |
+| `file`                  | A path the calling process reads. A server never reads a path a request names.                                 |
+| `document`              | A canonical document in GroveConvert's format, checked against its JSON Schema (see [Documents](documents.md)) |
+
+Optional keys: `uri` (defaults to `sourceUri`, then `id`), `fields` (declared ones only), `metadata`, `assetBytes` (with `document`: the base64 bytes of its extracted assets, by asset id), `screenshot` (a base64 image, indexed as an extra view), `collection` (must match the index's), `via`, `sourceUri` and `retrievedAt`. Any other key is `invalid_input`.
+
+Readable media types (`READABLE_MEDIA`):
+
+| Kind  | Media types                                                                                                   |
+| ----- | ------------------------------------------------------------------------------------------------------------- |
+| text  | `text/markdown`, `text/plain`, `application/json`, `text/csv`, `text/vtt`, `application/x-subrip`, `text/srt` |
+| image | `image/png`, `image/jpeg`, `image/webp`, `image/gif`                                                          |
+| audio | `audio/wav`, `audio/x-wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`                                           |
+
+A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)); GroveIndex keeps no copy of a pushed file. Another media type is `unsupported_media`. A body over `bodyLimit` is `invalid_input`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, taking the media type from the extension.
+
+`put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is `{ written, unchanged, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`, with `written` and `unchanged` as id lists. Re-sending unchanged content writes nothing. Provenance does not count as content.
+
+## Sync from a source
+
+| Export                                   | What it does                                                                                                                                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `syncSource(index, source, options?)`    | Lists the source, then loads and sends only what the index asks for. Options: `rebuild`, `batch` (documents per request, default 64), `transcriber`.                                            |
+| `pendingSource(index, source, options?)` | Counts what `syncSource` would embed, sending hashes and text, never media bytes. Option: `rebuild`.                                                                                            |
+| `folderSource(dir, { ffmpeg?, env? })`   | A plain folder as a `Source`, as `gidx index` reads it                                                                                                                                          |
+| `FOLDER_FIELDS`                          | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` |
+| `resolveInside(dir, file)`               | `file` resolved inside `dir`, or `invalid_input` when it would leave it                                                                                                                         |
+| `sha256Hex(data)`                        | The lower-case hex sha256 of bytes or a string                                                                                                                                                  |
+| `sourceDocument(syncDocument)`           | The `SourceDocument` a sync entry describes                                                                                                                                                     |
+
+A `Source` has:
+
+| Member                 | Required | What it does                                                                                            |
+| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------- |
+| `list()`               | yes      | Every document, cheaply: `id`, `uri`, `path`, `version`, `text?`, `fields?`, `provenance?`, `metadata?` |
+| `load(doc)`            | yes      | One document's `bytes` and `views`, read only when the index asks                                       |
+| `origin`               |          | The origin its documents carry. Default `"source"`. `"push"` is reserved.                               |
+| `head()`               |          | The commit the source is on, recorded as `builtFrom.head`                                               |
+| `changedSince(commit)` |          | Whether anything it covers changed since that commit                                                    |
+| `clean()`              |          | `false` when it has uncommitted changes; a sync then fails with `source_unclean`                        |
+| `decoders()`           |          | The audio decoders `load` uses, for `status()`                                                          |
+
+A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, sha256? }`. `kind` defaults to `image`. The [recipes](recipes.md#index-your-own-catalog) show a full source.
+
+`SyncResult` is `{ needed, written, removed, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`. `PendingResult` adds per-space counts (`spaces`), `audioWindows`, `transcribeSeconds` and a `fingerprint`.
+
+## Search across indexes
+
+| Export                       | What it does                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findAcross(indexes, query)` | One query over several indexes, local or remote, fused per signal. They must describe the same spaces, or it fails with `embedder_changed`. |
+| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                             |
+| `RRF_K`                      | The fusion constant, 60                                                                                                                     |
+
+## Embedders and transcribers
+
+| Export                                             | What it is                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                                                                                                                                                                                                                                                                    |
+| `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.                                                                                                                                                                                                                                                       |
+| `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper base transcriber. Pass it as `transcriber`. Transcribes as `language`, default `"en"`; it detects none itself.                                                                                                                                                                                                                                                               |
+| `assertModelFiles(modelsDir, manifest?)`           | The model folder, or `model_missing` naming the missing files                                                                                                                                                                                                                                                                                                                            |
+| `ScriptedEmbedder(dimension?, { paid? })`          | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text.                                                                                                                                                                                                                                                     |
+| `ScriptedAudioEmbedder(dimension?, { paid? })`     | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                                                                                                                                                                                                                                                                     |
+| `ScriptedTranscriber({ segmentS? })`               | Deterministic transcriber for tests. Each line of a clip's heard text is one segment.                                                                                                                                                                                                                                                                                                    |
+| `hostedEmbedder(options)`                          | A paid embedder served by a hosted route: `{ route, vendor, model, key: { keyEnv }, dimension?, region?, baseURL?, countTokens? }`. Its id is `<route>/<vendor>/<model>`. Bedrock sends to `baseURL` when given, else to the region's runtime host. See [Use a hosted embedder](../README.md#use-a-hosted-embedder).                                                                     |
+| `hostedEmbedder(...).spent()`                      | What its requests cost: `{ requests, usd, billedUnits }`. `requests` counts the requests that returned. `usd` sums the cost the Gateway reports in each response (`providerMetadata.gateway.cost`) and is `"unknown"` when any request reported none, as on every route but `gateway`. `billedUnits` sums the units Cohere reports (`inputTokens`, `imageTokens`). Nothing is estimated. |
+| `inputsOf(embedder)`                               | What an embedder takes: its `inputs`, else what its methods provide                                                                                                                                                                                                                                                                                                                      |
+| `normalize(vector)`, `cosine(a, b)`                | Vector helpers                                                                                                                                                                                                                                                                                                                                                                           |
+
+To plug in your own model, implement `Embedder`:
+
+```ts
+interface Embedder {
+  readonly id: string; // stable name
+  readonly revision: string; // pinned weights revision
+  readonly dimension: number;
+  readonly paid?: boolean; // each call costs money
+  readonly inputs?: readonly ("image" | "text" | "audio" | "video")[];
+  embedTexts(texts: string[]): Promise<Float32Array[]>; // unit vectors
+  embedImages?(images: Uint8Array[]): Promise<Float32Array[]>; // encoded image bytes
+  embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded audio bytes
+  embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded video bytes
+}
+```
+
+For a hosted space, `pending()` reports `units` and `price` per space, and a total `price`: a figure in US dollars `{ usd }`, or `"unknown"` where the price is unpublished or the work is not measured. `units` is `{ texts, tokens?, images, pixels?, audio, audioSeconds?, video, videoSeconds? }`: `tokens` only when `hostedEmbedder` was given `countTokens` (the model's tokenizer), `pixels` when every image's header gives its size, and seconds when every clip's view has a time anchor. The first write with a hosted space embeds `CANARY_TEXT` (exported) in it and stores the vector in the vector cache, which a rebuild keeps. `pending()` counts that text, and its tokens, in the space while it is missing, and the sync that embeds it counts it in `embeddedTexts`. `status({ checkDrift: true })` embeds the canary again in each hosted space and returns `drift: [{ space, cosine }]`, the cosine of the stored and fresh vectors as a number, or `null` when no canary is stored yet (nothing is sent then). Without `checkDrift` nothing is embedded and `drift` is absent. `describe()` lists a hosted space's `hosted` route, model, key variable name and published `prices`.
+
+A `Transcriber` is `{ id, revision, paid?, leavesMachine?, transcribe(audio) }`, where `transcribe` returns `[{ startS, endS, text }]`.
+
+## Model setup
+
+| Export                                                         | What it does                                                                                                              |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `setupModel({ modelsDir, manifest?, download?, onProgress? })` | Downloads each missing file of one model into `<modelsDir>/<manifest id>`, checking its pinned sha256. Returns `{ dir }`. |
+| `modelIsInstalled(modelsDir, manifest?)`                       | `true` when every file is present with its pinned hash                                                                    |
+| `modelFolder(modelsDir, manifest?)`                            | `<modelsDir>/<manifest id>`, such as `<modelsDir>/siglip2-base`                                                           |
+| `pinnedDownload(modelsDir, { fetch? })`                        | The default downloader. Tries each URL in order, stops on a hash mismatch, skips a file already present.                  |
+| `MODEL_MANIFEST`, `CLAP_MANIFEST`, `WHISPER_MANIFEST`          | Each model's pinned repository, revision, files, sizes and hashes. `manifest` defaults to `MODEL_MANIFEST` (SigLIP2).     |
+
+To install the audio models, call `setupModel` once with `manifest: CLAP_MANIFEST` and once with `manifest: WHISPER_MANIFEST`:
+
+```ts
+import {
+  CLAP_MANIFEST,
+  WHISPER_MANIFEST,
+  loadClap,
+  loadSiglip2,
+  loadWhisper,
+  openIndex,
+  setupModel,
+} from "@clockgrove/groveindex";
+
+const modelsDir = ".models";
+for (const manifest of [undefined, CLAP_MANIFEST, WHISPER_MANIFEST]) {
+  await setupModel({ modelsDir, ...(manifest && { manifest }) });
+}
+const index = await openIndex({
+  backend: "local",
+  dir: ".index",
+  collection: "media",
+  embedder: await loadSiglip2(modelsDir),
+  spaces: [await loadClap(modelsDir)],
+  transcriber: await loadWhisper(modelsDir),
+  fields: {},
+});
+```
+
+Pass your own `download` (a `Download`: `(file: PinnedDownload) => Promise<string>`) to fetch through a proxy or cache.
+
+## Stores
+
+| Export                                           | What it does                                                                                |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `openStore(spec, { embedder, spaces?, fields })` | Opens a store: `{ memory: true }`, `{ dir }`, or `{ uri, options?, credentialsEnv?, env? }` |
+| `MemoryStore`                                    | An exact in-memory store, for tests and tiny collections                                    |
+| `checkFields(fields)`                            | Returns the declaration, or `invalid_input` for a bad name or type                          |
+
+An object-store `uri` is `s3://bucket/prefix`, `gs://bucket/prefix`, `az://container/prefix` or `file://`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field to the name of an environment variable, never a value:
+
+| Scheme  | Fields                                                    |
+| ------- | --------------------------------------------------------- |
+| `s3://` | `accessKeyId`, `secretAccessKey`, optional `sessionToken` |
+| `gs://` | `serviceAccountKey` (the variable holds the key JSON)     |
+| `az://` | `accountName`, `accountKey`                               |
+
+A missing field or unset variable is `store_settings_invalid`. A store is never opened with credentials it finds on the machine by itself.
+
+## Server and blob source
+
+| Export                     | What it does                                                                                                                                                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, close() }`. See [HTTP server](server.md).                                                                                                                                                                                       |
+| `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
+| `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
+
+## Public image, audio and video search
+
+| Export                                                                                      | What it does                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `searchPublic(query, { embedder?, audioEmbedder?, ffmpeg?, providers, fetch? })`            | Searches providers by words and ranks the hits here: images and video posters with `embedder`, audio previews with `audioEmbedder` (an embedder of the audio–text space). The one the media kind needs is required unless `dryRun`. `ffmpeg` decodes previews that are not WAV. |
+| `fusePublic(indexHits, publicHits, limit?)`                                                 | One list of index and public hits by Reciprocal Rank Fusion, each tagged `source: "index"` or `"public"`                                                                                                                                                                        |
+| `publicProviders({ env? })`                                                                 | All seven providers: Openverse, Wikimedia Commons, Unsplash, Pexels, Pixabay, Brave and SerpApi                                                                                                                                                                                 |
+| `openverseProvider({ env?, baseUrl? })`, `commonsProvider({ env?, apiUrl? })`               | One provider each                                                                                                                                                                                                                                                               |
+| `unsplashProvider`, `pexelsProvider`, `pixabayProvider`, `braveProvider`, `serpapiProvider` | One keyed provider each, taking `{ env?, baseUrl? }`. The key is read from `env` (default `process.env`).                                                                                                                                                                       |
+| `savePublic(hit, { folder, providers, fetch? })`                                            | Copies a hit into `<folder>/public/<provider>/` with its sidecar, as `gidx save` does (an image hit's image, an audio hit's clip, a video hit's poster), and returns `{ id, path, fields, calls }`. It does not index.                                                          |
+| `LICENCES`, `SITE_LICENCES`, `isLicence`, `normaliseLicence`                                | The Creative Commons codes, the site licences (`unsplash`, `pexels`, `pixabay`) and the parser                                                                                                                                                                                  |
+| `requireCredential(provider)`, `credentialMissing(provider, variable)`                      | Throw, or build, the `credential_missing` error for a keyed provider whose key is not set                                                                                                                                                                                       |
+| `PUBLIC_POOL_MAX`                                                                           | The most candidates asked of each provider, 20                                                                                                                                                                                                                                  |
+| `PUBLIC_USER_AGENT`, `providerFetch`                                                        | For writing a provider of your own                                                                                                                                                                                                                                              |
+| `PUBLIC_MEDIA`, `mediaOf(provider)`                                                         | The media kinds (`image`, `audio`, `video`), and those a provider searches (its `media`, default `["image"]`)                                                                                                                                                                   |
+
+A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dryRun?, embedQuery? }`. With a paid (hosted) `embedder` (or `audioEmbedder` for `audio`), `searchPublic` is `invalid_input` before any request unless `embedQuery` is set, since it would send the words, every thumbnail or preview, and the example to that embedder. `words` is required. `media` is `image` (the default), `audio` or `video`: Openverse searches images and audio, Commons images and video, the keyed providers images only; naming a provider that does not search the kind is `invalid_input`. `example` (`{ image }`, `{ audio }` or `{ vector }`) only re-ranks; `{ audio }` fits only `audio`, `{ image }` only `image` and `video`. `limit` defaults to 10. A provider that is paid or has a key is called only when `providers` names it, and a named one whose key is not set fails with `credential_missing`. `dryRun` checks the query and fills `planned` without any request or embedding.
+
+`searchPublic` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`. `calls` lists every HTTP request made, with its purpose and status. `providers` lists each called provider's `paid` flag and `rules` (`cache`, `save`, `hotlink` and a `note`). `paidCalls` counts the calls to paid providers. `planned` gives, per provider, the `search` requests and the most `thumbnails` and audio `previews` a search would fetch; `plannedCalls` is their sum. Previews, thumbnails and vectors are kept for the query only.
+
+A `PublicHit` has `provider`, `media`, `id`, `title`, `landing`, `licence` (`"unknown"` when the provider reports none it recognises), `licenceVersion?`, `licenceUrl?`, `creator?`, `attribution`, `description?`, `backlink?`, `url?` (the image, audio or video file), `thumbnail?` (for video, its poster), `preview?` (an audio hit's clip), `duration?` (seconds), `credit?` (Openverse's `made using Openverse`), `rank`, `score` and `signals`. Titles, attribution and descriptions are the provider's text: `find_public` returns them under `shared`, as data.
+
+## Audio helpers
+
+| Export                                   | What it is                                                                                          |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `AUDIO_EXTENSIONS`                       | The extensions a folder treats as audio                                                             |
+| `AUDIO_RATE`, `WINDOW_S`                 | 48,000 Hz and 10 seconds: how a folder's audio is cut                                               |
+| `decodeAudio(bytes, { ffmpeg })`         | Mono 48 kHz samples. WAV decodes built in; other formats need an FFmpeg path, else `decode_failed`. |
+| `resolveFfmpeg({ ffmpeg?, env? })`       | The FFmpeg path: the option, `GROVEINDEX_FFMPEG`, then `PATH`; `null` when none                     |
+| `decodeWav`, `encodeWav`, `isWav`        | WAV helpers                                                                                         |
+| `audioWindows(samples, rate?, windowS?)` | Cuts samples into `{ startS, endS, samples }` windows                                               |
+| `FFMPEG_ARGS`                            | The fixed arguments FFmpeg runs with                                                                |
+
+## Errors and helpers
+
+`GroveIndexError` has a stable `code`, a `message`, a `hint` that names the fix, and `details`. [Errors](errors.md) lists every code. `toBase64(bytes)` and `fromBase64(text)` convert media for examples and `put`.

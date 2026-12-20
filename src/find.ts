@@ -56,6 +56,8 @@ export interface FindOptions {
   /** Search every tree in the store, not only this one. */
   allTrees?: boolean;
   limit?: number;
+  /** Embed the query with a paid embedder too, which sends it to that service. */
+  embedQuery?: boolean;
 }
 
 export interface FindHit {
@@ -106,14 +108,26 @@ export async function hitRow(stores: Store[], row: Row): Promise<Row> {
   return row;
 }
 
-/** Keeps each document's first row, in the order given: its best view in that ranking. */
+/**
+ * Keeps each document's first row, in the order given: its best view in that ranking. When that
+ * row is the document's own text row, a later view of the document scoring the same takes its
+ * place, since it names where the text matched.
+ */
 export function bestViewPerDocument(hits: Hit[]): Hit[] {
-  const seen = new Set<string>();
-  return hits.filter((h) => {
+  const kept = new Map<string, Hit>();
+  for (const h of hits) {
     const doc = documentOf(h);
-    if (seen.has(doc)) return false;
+    const had = kept.get(doc);
+    if (!had) kept.set(doc, h);
+    else if (isDocumentTextRow(had.row) && !isDocumentTextRow(h.row) && h.score === had.score)
+      kept.set(doc, h);
+  }
+  const seen = new Set<string>();
+  return hits.flatMap((h) => {
+    const doc = documentOf(h);
+    if (seen.has(doc)) return [];
     seen.add(doc);
-    return true;
+    return [kept.get(doc) as Hit];
   });
 }
 
@@ -125,23 +139,35 @@ export const fullTextAt = (rankings: { signal: string }[]): number =>
  * Reciprocal Rank Fusion over documents: each list is first cut to one row per document, its
  * best view there, and a document scores Σ 1 / (k + rank), rank from 1. A document keeps the
  * view of its best rank, earlier lists winning ties, so with the image-vector list first a
- * multi-view document answers at the view that looks most like the words; but where the words
- * occur literally in one of its views (a transcript segment, a section, a page), the list at
- * index `fullText` names that view, since it locates the moment.
+ * multi-view document answers at the view that looks most like the words. On a tie of rank a
+ * text or transcript view replaces an image view, and any real view replaces the document's own
+ * text row, so a hit names the page, section or moment that matched; and where the words occur
+ * literally in one of its views (a transcript segment, a section, a page), the list at index
+ * `fullText` names that view, since it locates the moment.
  */
 export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
   const fused = new Map<string, { row: Row; score: number; best: number; exact: boolean }>();
   lists.forEach((list, at) => {
     bestViewPerDocument(list).forEach((h, i) => {
-      const exact = at === fullText && !isDocumentTextRow(h.row);
+      const exact =
+        at === fullText &&
+        !isDocumentTextRow(h.row) &&
+        (h.row.viewKind === "text" || h.row.viewKind === "transcript");
       const doc = documentOf(h);
       const had = fused.get(doc);
       const add = 1 / (k + i + 1);
       if (!had) fused.set(doc, { row: h.row, score: add, best: i, exact });
       else {
         had.score += add;
+        const better =
+          i < had.best ||
+          (i === had.best &&
+            !isDocumentTextRow(h.row) &&
+            ((had.row.viewKind === "image" &&
+              (h.row.viewKind === "text" || h.row.viewKind === "transcript")) ||
+              isDocumentTextRow(had.row)));
         if (exact) Object.assign(had, { row: h.row, exact: true });
-        else if (!had.exact && i < had.best) Object.assign(had, { row: h.row, best: i });
+        else if (!had.exact && better) Object.assign(had, { row: h.row, best: i });
       }
     });
   });
@@ -649,9 +675,10 @@ export class SearchIndex {
     like: NonNullable<FindOptions["like"]>,
     indexes: SearchIndex[],
     allTrees: boolean,
+    embedQuery: boolean,
   ): Promise<Float32Array> {
     if ("image" in like) {
-      if (this.embedder.paid !== true) {
+      if (this.embedder.paid !== true || embedQuery) {
         if (!this.embedder.embedImages) {
           throw new GroveIndexError("invalid_input", "The image-text space takes no images.", {
             details: { space: this.embedder.id },
@@ -712,7 +739,7 @@ export class SearchIndex {
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
     if (words !== "") {
-      const free = this.embedders.filter((e) => e.paid !== true);
+      const free = this.embedders.filter((e) => e.paid !== true || q.embedQuery === true);
       const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
@@ -725,7 +752,7 @@ export class SearchIndex {
       vectors.examples = [
         {
           space: this.embedder.id,
-          value: await this.likeVector(q.like, indexes, q.allTrees === true),
+          value: await this.likeVector(q.like, indexes, q.allTrees === true, q.embedQuery === true),
         },
       ];
     }

@@ -1,0 +1,168 @@
+name: Release
+
+# Builds @clockgrove/groveindex to JavaScript with type declarations, packs one tarball, attests it, and verifies on
+# Linux, macOS and Windows that it installs and runs (`pnpm check` and `pnpm test`, whose test/package.test.ts installs
+# that very tarball into a fresh project). A pushed `v*` tag matching package.json's version, which must be 0.x, then
+# publishes it to npm with provenance through npm trusted publishing (OIDC, no npm token), only after the owner approves
+# in the `npm-release` environment. A run by hand packs, attests and verifies, and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" # Corepack fetches package.json's pnpm without asking
+
+jobs:
+  pack:
+    name: build, pack and attest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Refuse a version that is not 0.x
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if ! [[ "$version" =~ ^0\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::package.json version $version is not 0.x"; exit 1
+          fi
+
+      - name: Match the tag to package.json's version
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "$TAG" != "v$version" ]; then echo "::error::tag $TAG is not v$version"; exit 1; fi
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Build and pack one tarball
+        id: pack
+        run: |
+          mkdir "$RUNNER_TEMP/pack"
+          corepack pnpm pack --pack-destination "$RUNNER_TEMP/pack"
+          count=$(find "$RUNNER_TEMP/pack" -name '*.tgz' | wc -l)
+          if [ "$count" -ne 1 ]; then echo "::error::expected one tarball, found $count"; exit 1; fi
+          tarball=$(basename "$(find "$RUNNER_TEMP/pack" -name '*.tgz')")
+          listing=$(tar -tzf "$RUNNER_TEMP/pack/$tarball")
+          for file in package/dist/index.d.ts package/dist/cli.js; do
+            if ! printf '%s\n' "$listing" | grep -qx "$file"; then echo "::error::$tarball does not contain $file"; exit 1; fi
+          done
+          (cd "$RUNNER_TEMP/pack" && sha256sum "$tarball" > "$tarball.sha256")
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the tarball
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/pack/${{ steps.pack.outputs.tarball }}
+
+      - name: Upload the tarball and its sha256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball
+          path: |
+            ${{ runner.temp }}/pack/${{ steps.pack.outputs.tarball }}
+            ${{ runner.temp }}/pack/${{ steps.pack.outputs.tarball }}.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    name: verify the tarball (${{ matrix.os }})
+    needs: pack
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Download the tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/tarball
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Lint and type-check
+        run: corepack pnpm check
+
+      - name: Test, installing the downloaded tarball
+        env:
+          GROVEINDEX_TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
+        run: corepack pnpm test
+
+  publish:
+    name: publish to npm
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [pack, verify]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing and provenance; no npm token
+    steps:
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+
+      - name: Download the verified tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/tarball
+
+      # Trusted publishing: the package on npmjs.com trusts this repository's release.yml in the
+      # npm-release environment, so npm takes the run's OIDC token (npm 11.5.1 or later) and adds
+      # provenance. No npm token is stored.
+      - name: Publish with provenance
+        env:
+          TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
+        run: |
+          (cd "$(dirname "$TARBALL")" && sha256sum -c "$(basename "$TARBALL").sha256")
+          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) { console.error(`npm ${process.argv[1]} is older than 11.5.1, which trusted publishing needs`); process.exit(1); }' "$(npm --version)"
+          npm publish "$TARBALL" --provenance --access public --tag latest

@@ -5,7 +5,9 @@
  */
 import { AUDIO_RATE, decodeWav, encodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
-import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
+import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
+import { type Embedder, type EmbedderInput, embedderKey, inputsOf } from "./embedder.ts";
+import { imagePixels } from "./hosted/media.ts";
 import {
   type Anchor,
   checkDocument,
@@ -45,6 +47,8 @@ const rowKey = (tree: string, path: string, view: string): string =>
   `${keyPart(tree)}:${keyPart(path)}#${view}`;
 /** The `view` under which an audio clip's vector is cached. */
 export const AUDIO_VIEW = "#audio";
+/** The `view` under which a video clip's vector is cached. */
+export const VIDEO_VIEW = "#video";
 const BATCH = 64;
 
 export interface RefreshStats {
@@ -55,6 +59,7 @@ export interface RefreshStats {
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
+  embeddedVideo: number;
   /** Seconds of audio the transcriber was given. */
   transcribedSeconds: number;
 }
@@ -96,7 +101,7 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   dimension: e.dimension,
 });
 
-export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
+export { embedderKey } from "./embedder.ts";
 
 /**
  * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
@@ -120,11 +125,16 @@ const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
 export const VECTOR_TAG: Record<EmbedderInput, string> = {
   image: "",
   audio: AUDIO_VIEW,
+  video: VIDEO_VIEW,
   text: TEXT_VIEW,
 };
 /** The input a view of this kind is embedded as; a view without a kind is an image. */
 export const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
-  kind === "audio" ? "audio" : kind === undefined || kind === "image" ? "image" : "text";
+  kind === "audio" || kind === "video"
+    ? kind
+    : kind === undefined || kind === "image"
+      ? "image"
+      : "text";
 
 /** One row to write: a view, a transcript segment or the document's text, with what its vectors are made of. */
 interface Piece {
@@ -140,6 +150,8 @@ interface Piece {
   content?: Uint8Array | string;
   /** The row's full-text column. */
   text: string;
+  /** An image's width times height, as the view says. */
+  pixels?: number;
 }
 
 /** With `counting`, a media view without bytes still counts as content to embed. */
@@ -157,9 +169,10 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
       content:
         modality === "text"
           ? (v.text ?? "")
-          : ((modality === "image" ? v.image : v.audio) ??
+          : ((modality === "image" ? v.image : modality === "audio" ? v.audio : v.video) ??
             (counting ? new Uint8Array() : undefined)),
       text: modality === "text" ? (v.text ?? "") : text,
+      ...(v.pixels !== undefined && { pixels: v.pixels }),
     };
   });
   pieces.push({
@@ -183,21 +196,30 @@ interface Wanted {
   sha256: string;
   view: string;
   modality: EmbedderInput;
-  content: Uint8Array | string;
+  /** None for a view that names only its hash: its vector comes from the cache or not at all. */
+  content?: Uint8Array | string;
+  /** The view's length in seconds, for audio or video with a time anchor. */
+  seconds?: number;
+  pixels?: number;
 }
 
-/** The distinct content one space embeds from these pieces, by cache key. */
+/** The distinct content one space embeds or reads from its cache for these pieces, by cache key. */
 function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
   const takes = inputsOf(space);
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
-    if (!takes.includes(p.modality) || p.content === undefined) continue;
+    if (!takes.includes(p.modality)) continue;
     const view = VECTOR_TAG[p.modality];
-    out.set(vecKey(p.sha256, view), {
+    const key = vecKey(p.sha256, view);
+    if (p.content === undefined && out.has(key)) continue;
+    const seconds = secondsOf(p.anchor);
+    out.set(key, {
       sha256: p.sha256,
       view,
       modality: p.modality,
-      content: p.content,
+      ...(p.content !== undefined && { content: p.content }),
+      ...(seconds !== undefined && { seconds }),
+      ...(p.pixels !== undefined && { pixels: p.pixels }),
     });
   }
   return out;
@@ -253,6 +275,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     embeddedImages: 0,
     embeddedTexts: 0,
     embeddedAudio: 0,
+    embeddedVideo: 0,
     transcribedSeconds: 0,
   };
   const skip = o.skip ?? new Set<string>();
@@ -287,6 +310,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   if ((await store.embedders()).length === 0) {
     await store.recordEmbedders(o.embedders.map(embedderRecord));
   }
+  stats.embeddedTexts += await storeCanaries(store, o.embedders);
   return stats;
 }
 
@@ -295,6 +319,43 @@ export interface SpaceWork {
   images: number;
   texts: number;
   audio: number;
+  video: number;
+  /** With `measure`: what the work measures, each total absent when any of its items cannot be measured. */
+  measured?: Measured;
+}
+
+export interface Measured {
+  tokens?: number;
+  pixels?: number;
+  audioSeconds?: number;
+  videoSeconds?: number;
+}
+
+/** How to measure one space's work: its token counter, when it has one. */
+export interface Measure {
+  tokens?: (text: string) => number;
+}
+
+function measureOf(wanted: Wanted[], m: Measure): Measured {
+  let tokens: number | undefined = 0;
+  let pixels: number | undefined = 0;
+  let audioSeconds: number | undefined = 0;
+  let videoSeconds: number | undefined = 0;
+  const plus = (sum: number | undefined, n: number | undefined) =>
+    sum === undefined || n === undefined ? undefined : sum + n;
+  for (const w of wanted) {
+    if (w.modality === "text") tokens = plus(tokens, m.tokens?.(w.content as string));
+    else if (w.modality === "image")
+      pixels = plus(pixels, w.pixels ?? imagePixels(w.content as Uint8Array));
+    else if (w.modality === "audio") audioSeconds = plus(audioSeconds, w.seconds);
+    else videoSeconds = plus(videoSeconds, w.seconds);
+  }
+  return {
+    ...(tokens !== undefined && { tokens }),
+    ...(pixels !== undefined && { pixels }),
+    ...(audioSeconds !== undefined && { audioSeconds }),
+    ...(videoSeconds !== undefined && { videoSeconds }),
+  };
 }
 
 export interface PendingWork {
@@ -302,6 +363,7 @@ export interface PendingWork {
   images: number;
   texts: number;
   audio: number;
+  video: number;
   spaces: SpaceWork[];
   /** Distinct audio views still to embed in at least one space. */
   audioWindows: number;
@@ -326,6 +388,8 @@ export async function pendingWork(o: {
   fields: Fields;
   tree: string;
   rebuild?: boolean;
+  /** Which spaces to measure (tokens, pixels, seconds), and how; a space it returns nothing for is only counted. */
+  measure?: (space: Embedder) => Measure | undefined;
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
@@ -361,15 +425,29 @@ export async function pendingWork(o: {
   const spaces: SpaceWork[] = [];
   const windows = new Set<string>();
   for (const { space, wanted, cached } of await missingBy(store, o.embedders, pieces)) {
-    const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0 };
+    const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0, video: 0 };
+    const todo: Wanted[] = [];
     for (const [k, w] of wanted) {
-      if (cached.has(k)) continue;
+      if (cached.has(k) || w.content === undefined) continue;
+      todo.push(w);
       if (w.modality === "image") work.images++;
+      else if (w.modality === "video") work.video++;
       else if (w.modality === "audio") {
         work.audio++;
         windows.add(w.sha256);
       } else work.texts++;
     }
+    if (isHosted(space) && !(await storedCanary(store, space))) {
+      work.texts++;
+      todo.push({
+        sha256: sha256Hex(CANARY_TEXT),
+        view: CANARY_VIEW,
+        modality: "text",
+        content: CANARY_TEXT,
+      });
+    }
+    const m = o.measure?.(space);
+    if (m) work.measured = measureOf(todo, m);
     spaces.push(work);
   }
   const fingerprint = sha256Hex(
@@ -384,6 +462,7 @@ export async function pendingWork(o: {
     images: spaces.reduce((n, s) => n + s.images, 0),
     texts: spaces.reduce((n, s) => n + s.texts, 0),
     audio: spaces.reduce((n, s) => n + s.audio, 0),
+    video: spaces.reduce((n, s) => n + s.video, 0),
     spaces,
     audioWindows: windows.size,
     transcribeSeconds,
@@ -486,8 +565,10 @@ async function refreshBatch(
   );
   const calls = asked.flatMap(({ space, wanted, cached }) => {
     bySpace.set(space.id, cached);
-    const missing = [...wanted.entries()].filter(([k]) => !cached.has(k)).map(([, w]) => w);
-    return (["image", "text", "audio"] as const).flatMap((modality) => {
+    const missing = [...wanted.entries()]
+      .filter(([k, w]) => !cached.has(k) && w.content !== undefined)
+      .map(([, w]) => w);
+    return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
       const todo = missing.filter((w) => w.modality === modality);
       if (todo.length === 0) return [];
       const run =
@@ -495,7 +576,9 @@ async function refreshBatch(
           ? () => space.embedImages!(todo.map((w) => w.content as Uint8Array))
           : modality === "audio"
             ? () => space.embedAudio!(todo.map((w) => w.content as Uint8Array))
-            : () => space.embedTexts(todo.map((w) => w.content as string));
+            : modality === "video"
+              ? () => space.embedVideo!(todo.map((w) => w.content as Uint8Array))
+              : () => space.embedTexts(todo.map((w) => w.content as string));
       return [{ space, modality, todo, result: run() }];
     });
   });
@@ -512,6 +595,7 @@ async function refreshBatch(
     });
     fresh.set(embedderKey(c.space), mine);
     if (c.modality === "image") stats.embeddedImages += c.todo.length;
+    else if (c.modality === "video") stats.embeddedVideo += c.todo.length;
     else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
     else stats.embeddedTexts += c.todo.length;
   });
@@ -521,7 +605,7 @@ async function refreshBatch(
     pieces.map((p) => {
       const vectors: Row["vectors"] = {};
       for (const space of embedders) {
-        if (p.content === undefined || !inputsOf(space).includes(p.modality)) continue;
+        if (!inputsOf(space).includes(p.modality)) continue;
         const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
         if (vec) vectors[space.id] = vec;
       }

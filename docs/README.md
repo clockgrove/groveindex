@@ -1,0 +1,15 @@
+# GroveIndex docs
+
+Start with the [README](../README.md) to install GroveIndex and run a first search.
+
+| Guide                                 | Read it to                                                                              |
+| ------------------------------------- | --------------------------------------------------------------------------------------- |
+| [Concepts](concepts.md)               | Understand documents, views, fields, collections, spaces, freshness and origins         |
+| [Command line](cli.md)                | Look up a `gidx` command, option, environment variable or output format                 |
+| [Library reference](library.md)       | Look up an export, the `Index` contract, a query, a hit or a filter                     |
+| [Recipes](recipes.md)                 | Index your own catalog, push agent content, serve, store remotely, search public images |
+| [HTTP server](server.md)              | Call the server, choose a sync mode, read media by hash                                 |
+| [MCP server](mcp.md)                  | Connect an agent and learn each tool's input and result                                 |
+| [Errors](errors.md)                   | Find what an error code means and how to fix it                                         |
+| [What leaves the machine](privacy.md) | See every network call GroveIndex can make                                              |
+| [Search bench](bench.md)              | See how search quality and speed are measured                                           |

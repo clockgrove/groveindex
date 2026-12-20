@@ -1,0 +1,169 @@
+import type { EmbedderInput } from "../embedder.ts";
+import type { RouteName } from "./route.ts";
+
+export interface RouteInfo {
+  baseURL: string;
+  /** Published most inputs one request may carry (see `source`). */
+  maxInputs: number;
+  source: string;
+}
+
+export const ROUTES: Record<RouteName, RouteInfo> = {
+  openai: {
+    baseURL: "https://api.openai.com/v1",
+    maxInputs: 2048,
+    source:
+      "https://platform.openai.com/docs/api-reference/embeddings/create (array of at most 2048)",
+  },
+  google: {
+    baseURL: "https://generativelanguage.googleapis.com/v1beta",
+    maxInputs: 100,
+    source: "https://ai.google.dev/api/embeddings (batchEmbedContents takes at most 100 requests)",
+  },
+  mistral: {
+    baseURL: "https://api.mistral.ai/v1",
+    maxInputs: 32,
+    source: "the @ai-sdk/mistral embedding model's maxEmbeddingsPerCall is 32",
+  },
+  bedrock: {
+    baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    maxInputs: 1,
+    source:
+      "https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-titan-embed-text.html (one inputText per InvokeModel)",
+  },
+  cohere: {
+    baseURL: "https://api.cohere.com",
+    maxInputs: 96,
+    source: "https://docs.cohere.com/reference/embed (texts: at most 96 per call)",
+  },
+  voyage: {
+    baseURL: "https://api.voyageai.com/v1",
+    maxInputs: 128,
+    source:
+      "voyage-ai-provider's embedding models take at most 128 values per call (maxEmbeddingsPerCall)",
+  },
+  jina: {
+    baseURL: "https://api.jina.ai/v1",
+    maxInputs: 2048,
+    source: "https://jina.ai/embeddings (up to 2048 sentences per request)",
+  },
+  twelvelabs: {
+    baseURL: "https://api.twelvelabs.io/v1.3",
+    maxInputs: 1,
+    source: "https://docs.twelvelabs.io/ (each embed task takes one input)",
+  },
+  gateway: {
+    baseURL: "https://ai-gateway.vercel.sh/v3/ai",
+    maxInputs: 32,
+    source: "https://vercel.com/docs/ai-gateway (the upstream vendor's limit, see GATEWAY_LIMITS)",
+  },
+  openrouter: {
+    baseURL: "https://openrouter.ai/api/v1",
+    maxInputs: 32,
+    source:
+      "https://openrouter.ai/docs/api-reference/embeddings (the upstream vendor's limit, see GATEWAY_LIMITS)",
+  },
+};
+
+/** The route's own host when the caller names none; Bedrock's is the region's runtime host. */
+export function defaultBaseURL(route: RouteName, region?: string): string {
+  if (route === "bedrock" && region !== undefined && region !== "") {
+    return `https://bedrock-runtime.${region}.amazonaws.com`;
+  }
+  return ROUTES[route].baseURL;
+}
+
+/** A gateway or OpenRouter request goes to one upstream vendor, whose limit applies. */
+export const GATEWAY_LIMITS: Record<string, number> = {
+  openai: 2048,
+  google: 100,
+  mistral: 32,
+  cohere: 96,
+  voyage: 1000,
+};
+
+export function maxInputsFor(route: RouteName, vendor: string): number {
+  if (route === "gateway" || route === "openrouter") {
+    return GATEWAY_LIMITS[vendor] ?? ROUTES[route].maxInputs;
+  }
+  return ROUTES[route].maxInputs;
+}
+
+export interface CatalogModel {
+  route: RouteName;
+  vendor: string;
+  model: string;
+  /** The model's version, or its name when the vendor publishes no separate version. */
+  version: string;
+  inputs: EmbedderInput[];
+  dims: number;
+  /** Other dimensions the model can be asked for. */
+  allowedDims: number[];
+  dtype: "float32";
+}
+
+const m = (
+  route: RouteName,
+  vendor: string,
+  model: string,
+  dims: number,
+  inputs: EmbedderInput[] = ["text"],
+  allowedDims: number[] = [],
+): CatalogModel => ({
+  route,
+  vendor,
+  model,
+  version: model,
+  inputs,
+  dims,
+  allowedDims: [dims, ...allowedDims],
+  dtype: "float32",
+});
+
+const both: EmbedderInput[] = ["text", "image"];
+const THROUGH_GATEWAY = (route: "gateway" | "openrouter"): CatalogModel[] => [
+  m(route, "openai", "text-embedding-3-small", 1536, ["text"], [512]),
+  m(route, "google", "gemini-embedding-001", 3072, ["text"], [768, 1536]),
+  m(route, "mistral", "mistral-embed", 1024),
+  m(route, "cohere", "embed-v4.0", 1536, ["text"], [256, 512, 1024]),
+];
+
+export const CATALOG: readonly CatalogModel[] = [
+  m("openai", "openai", "text-embedding-3-small", 1536, ["text"], [512]),
+  m("openai", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
+  m("google", "google", "gemini-embedding-001", 3072, ["text"], [768, 1536]),
+  m(
+    "google",
+    "google",
+    "gemini-embedding-2",
+    3072,
+    ["text", "image", "audio", "video"],
+    [768, 1536],
+  ),
+  m("mistral", "mistral", "mistral-embed", 1024),
+  m("cohere", "cohere", "embed-v4.0", 1536, both, [256, 512, 1024]),
+  m("cohere", "cohere", "embed-v5.0-pro", 2048, both, [256, 512, 768, 1024, 1536]),
+  m("cohere", "cohere", "embed-v5.0-fast", 2048, both, [256, 512, 768, 1024, 1536]),
+  m("cohere", "cohere", "embed-english-v3.0", 1024),
+  m("voyage", "voyage", "voyage-3.5", 1024, ["text"], [256, 512, 2048]),
+  m("voyage", "voyage", "voyage-3.5-lite", 1024, ["text"], [256, 512, 2048]),
+  m("voyage", "voyage", "voyage-4", 1024, ["text"], [256, 512, 2048]),
+  m("voyage", "voyage", "voyage-multimodal-3", 1024, both),
+  m("voyage", "voyage", "voyage-multimodal-3.5", 1024, both),
+  m("jina", "jina", "jina-embeddings-v4", 2048, both, [128, 256, 512, 1024]),
+  m("jina", "jina", "jina-clip-v2", 1024, both, [64, 128, 256, 512]),
+  m("bedrock", "amazon", "amazon.titan-embed-text-v2:0", 1024, ["text"], [256, 512]),
+  // The AI SDK's Bedrock provider embeds text only, so this route offers the image model's text side.
+  m("bedrock", "amazon", "amazon.titan-embed-image-v1", 1024, ["text"], [256, 384]),
+  m("twelvelabs", "twelvelabs", "marengo3.0", 512, ["text", "image", "audio", "video"]),
+  ...THROUGH_GATEWAY("gateway"),
+  m("gateway", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
+  m("gateway", "google", "gemini-embedding-2", 3072, ["text"], [768, 1536]),
+  m("gateway", "voyage", "voyage-3.5", 1024, ["text"], [256, 512, 2048]),
+  m("gateway", "voyage", "voyage-4", 1024, ["text"], [256, 512, 2048]),
+  ...THROUGH_GATEWAY("openrouter"),
+];
+
+export function catalogModel(route: RouteName, vendor: string, model: string) {
+  return CATALOG.find((c) => c.route === route && c.vendor === vendor && c.model === model);
+}

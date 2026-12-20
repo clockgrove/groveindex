@@ -62,6 +62,14 @@ export interface Provenance {
   pushedAt?: string;
   /** The MCP client, as read from the handshake. */
   client?: { name: string; version: string };
+  /** The path of a pushed `file` on the index's machine; the file itself is not kept. */
+  sourcePath?: string;
+  /** The sha256 and size of the pushed body (for a canonical `document`, of its JSON). */
+  sha256?: string;
+  size?: number;
+  mediaType?: string;
+  /** What made the canonical document from the body; image and audio bodies have none. */
+  converter?: { id: string; revision: string };
 }
 
 /** One row per view of a document, with one vector per space (an embedder's id) that embeds it. */

@@ -5,7 +5,9 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
+import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { PutDocument, PutOptions } from "./contract.ts";
+import { checkCanonical, convert } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   checkDocument,
@@ -14,13 +16,22 @@ import {
   sha256Hex,
   type SourceDocument,
 } from "./source.ts";
+import { viewsOf } from "./views.ts";
 import type { Fields, Provenance } from "./store.ts";
 
 export const DEFAULT_BODY_LIMIT = 256 * 1024 * 1024;
 
 /** The media types GroveIndex reads, by the kind of body they are. */
 export const READABLE_MEDIA = {
-  text: ["text/markdown", "text/plain", "application/json"],
+  text: [
+    "text/markdown",
+    "text/plain",
+    "application/json",
+    "text/csv",
+    "text/vtt",
+    "application/x-subrip",
+    "text/srt",
+  ],
   image: ["image/png", "image/jpeg", "image/webp", "image/gif"],
   audio: ["audio/wav", "audio/x-wav", "audio/mpeg", "audio/flac", "audio/ogg"],
 } as const;
@@ -30,6 +41,9 @@ const EXTENSIONS: Record<string, string> = {
   ".markdown": "text/markdown",
   ".txt": "text/plain",
   ".json": "application/json",
+  ".csv": "text/csv",
+  ".vtt": "text/vtt",
+  ".srt": "application/x-subrip",
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -76,7 +90,8 @@ const PUT_KEYS = [
   "uri",
   "fields",
   "metadata",
-  "anchors",
+  "document",
+  "assetBytes",
   "screenshot",
   "collection",
   "via",
@@ -98,9 +113,16 @@ function checkShape(doc: PutDocument): void {
       keys: unknown,
     });
   }
-  const bodies = [doc.markdown, doc.bytes, doc.file].filter((b) => b !== undefined).length;
+  const bodies = [doc.markdown, doc.bytes, doc.file, doc.document].filter(
+    (b) => b !== undefined,
+  ).length;
   if (bodies !== 1) {
-    throw invalid(`Document "${doc.id}" needs exactly one of markdown, bytes and file.`, {
+    throw invalid(`Document "${doc.id}" needs exactly one of markdown, bytes, file and document.`, {
+      id: doc.id,
+    });
+  }
+  if (doc.document !== undefined && doc.mediaType !== undefined) {
+    throw invalid(`Document "${doc.id}" has a document, whose metadata names its media type.`, {
       id: doc.id,
     });
   }
@@ -109,14 +131,14 @@ function checkShape(doc: PutDocument): void {
   }
 }
 
-/** Turns a document given as a `file` into one given as `bytes` and `mediaType`; any other document is returned as is. */
-export async function readPutFile(
+/** Turns a document given as a `file` into one given as `bytes` and `mediaType`, and says the path it read; any other document is returned as is. */
+export async function readPut(
   doc: PutDocument,
   limit: number = DEFAULT_BODY_LIMIT,
-): Promise<PutDocument> {
+): Promise<{ doc: PutDocument; sourcePath?: string }> {
   checkShape(doc);
   const path = doc.file;
-  if (path === undefined) return doc;
+  if (path === undefined) return { doc };
   const mediaType =
     doc.mediaType ?? EXTENSIONS[extname(path).toLowerCase()] ?? "application/octet-stream";
   bodyKind(doc.id, mediaType);
@@ -133,7 +155,15 @@ export async function readPutFile(
   }
   checkSize(doc.id, bytes.length, limit);
   const { file: _file, ...rest } = doc;
-  return { ...rest, bytes: bytes.toString("base64"), mediaType };
+  return { doc: { ...rest, bytes: bytes.toString("base64"), mediaType }, sourcePath: path };
+}
+
+/** As `readPut`, for a caller that needs only the document. */
+export async function readPutFile(
+  doc: PutDocument,
+  limit: number = DEFAULT_BODY_LIMIT,
+): Promise<PutDocument> {
+  return (await readPut(doc, limit)).doc;
 }
 
 const sorted = (value: unknown): unknown =>
@@ -150,35 +180,60 @@ const sorted = (value: unknown): unknown =>
 
 const sha = (data: Uint8Array | string): string => createHash("sha256").update(data).digest("hex");
 
+const decode = (base64: string): Uint8Array => new Uint8Array(Buffer.from(base64, "base64"));
+
 /** The source document and loaded content of a pushed document (its file already read). */
 export function canonicalize(
   doc: PutDocument,
   fields: Fields,
   options: PutOptions = {},
   limit: number = DEFAULT_BODY_LIMIT,
+  sourcePath?: string,
 ): { source: SourceDocument; loaded: LoadedDocument } {
   checkShape(doc);
   if (doc.file !== undefined) throw invalid(`Document "${doc.id}" still names a file.`);
   const mediaType =
-    doc.markdown !== undefined ? (doc.mediaType ?? "text/markdown") : (doc.mediaType as string);
-  const kind = bodyKind(doc.id, mediaType);
+    doc.document !== undefined
+      ? "application/json"
+      : doc.markdown !== undefined
+        ? (doc.mediaType ?? "text/markdown")
+        : (doc.mediaType as string);
+  const kind = doc.document !== undefined ? "text" : bodyKind(doc.id, mediaType);
   const body =
-    doc.markdown !== undefined
-      ? new Uint8Array(Buffer.from(doc.markdown, "utf8"))
-      : new Uint8Array(Buffer.from(doc.bytes as string, "base64"));
+    doc.document !== undefined
+      ? new Uint8Array(Buffer.from(JSON.stringify(doc.document), "utf8"))
+      : doc.markdown !== undefined
+        ? new Uint8Array(Buffer.from(doc.markdown, "utf8"))
+        : decode(doc.bytes as string);
   checkSize(doc.id, body.length, limit);
-  const screenshot =
-    doc.screenshot === undefined
-      ? undefined
-      : new Uint8Array(Buffer.from(doc.screenshot, "base64"));
+  const screenshot = doc.screenshot === undefined ? undefined : decode(doc.screenshot);
   if (screenshot !== undefined) checkSize(doc.id, screenshot.length, limit);
+  const assets: Record<string, Uint8Array> = {};
+  let assetTotal = 0;
+  for (const [assetId, data] of Object.entries(doc.assetBytes ?? {})) {
+    assets[assetId] = decode(data);
+    assetTotal += assets[assetId].length;
+  }
+  checkSize(doc.id, assetTotal, limit);
+
+  let canonical: CanonicalDocument | undefined;
+  if (doc.document !== undefined) canonical = checkCanonical(doc.id, doc.document);
+  else if (kind === "text") canonical = convert(doc.id, body, bare(mediaType));
+  if (doc.assetBytes !== undefined) {
+    const known = new Set((canonical?.assets ?? []).map((a) => a.id));
+    const stray = Object.keys(assets).filter((k) => !known.has(k));
+    if (stray.length > 0) {
+      throw invalid(`Document "${doc.id}" has bytes for unknown assets: ${stray.join(", ")}.`, {
+        id: doc.id,
+        assets: stray,
+      });
+    }
+  }
 
   const views: LoadedView[] = [];
   if (kind === "image") views.push({ view: "", kind: "image", image: body });
   if (kind === "audio") views.push({ view: "", kind: "audio", audio: body });
-  (doc.anchors ?? []).forEach((a, i) =>
-    views.push({ view: `a${i}`, kind: "text", anchor: a.anchor, text: a.text }),
-  );
+  if (canonical !== undefined) views.push(...viewsOf(canonical, assets, doc.id));
   if (screenshot !== undefined)
     views.push({ view: "screenshot", kind: "image", image: screenshot });
 
@@ -189,10 +244,14 @@ export function canonicalize(
         id: doc.id,
         uri,
         mediaType: bare(mediaType),
-        body: sha(body),
+        body: canonical === undefined ? sha(body) : undefined,
+        canonical,
+        assets:
+          doc.assetBytes === undefined
+            ? undefined
+            : Object.fromEntries(Object.entries(assets).map(([k, v]) => [k, sha(v)])),
         fields: doc.fields,
         metadata: doc.metadata,
-        anchors: doc.anchors,
         screenshot: screenshot === undefined ? undefined : sha(screenshot),
       }),
     ),
@@ -204,13 +263,23 @@ export function canonicalize(
     ...(doc.retrievedAt !== undefined && { retrievedAt: doc.retrievedAt }),
     pushedAt: new Date().toISOString(),
     ...(options.client !== undefined && { client: options.client }),
+    ...(sourcePath !== undefined && { sourcePath }),
+    sha256: sha(body),
+    size: body.length,
+    mediaType: bare(mediaType),
+    ...(canonical !== undefined && {
+      converter: {
+        id: `${canonical.producer.name}/${canonical.producer.converter}`,
+        revision: canonical.producer.version,
+      },
+    }),
   };
   const source: SourceDocument = {
     id: doc.id,
     uri,
     path: doc.id,
     version,
-    ...(kind === "text" && { text: Buffer.from(body).toString("utf8") }),
+    ...(canonical !== undefined && { text: canonical.markdown }),
     ...(doc.fields !== undefined && { fields: doc.fields }),
     provenance,
     ...(doc.metadata !== undefined && { metadata: doc.metadata }),

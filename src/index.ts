@@ -1,4 +1,5 @@
 export * from "./contract.ts";
+export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
 export { openIndex } from "./open-index.ts";
@@ -127,6 +128,8 @@ export {
   normaliseLicence,
   PUBLIC_USER_AGENT,
   providerFetch,
+  PUBLIC_MEDIA,
+  mediaOf,
 } from "./public/provider.ts";
 export type {
   KnownLicence,
@@ -142,4 +145,26 @@ export type {
   PublicSignal,
   PublicSignalName,
   PublicHit,
+  PublicMedia,
 } from "./public/provider.ts";
+
+export { hostedEmbedder } from "./hosted/embedder.ts";
+export type {
+  HostedDescriptor,
+  HostedEmbedder,
+  HostedOptions,
+  HostedSeam,
+  HostedSpend,
+} from "./hosted/embedder.ts";
+export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
+export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
+export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
+export type {
+  RouteClient,
+  RouteContext,
+  RouteCost,
+  RouteFactory,
+  RouteName,
+} from "./hosted/route.ts";
+export { PRICES, priceOf, pricesFor } from "./hosted/prices.ts";
+export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";

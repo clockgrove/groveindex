@@ -206,13 +206,12 @@ export function resolveFfmpeg(o: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = 
   const env = o.env ?? process.env;
   const named = o.ffmpeg ?? (env.GROVEINDEX_FFMPEG ? env.GROVEINDEX_FFMPEG : undefined);
   if (named !== undefined) return isExecutable(named) ? named : null;
-  const names = process.platform === "win32" ? ["ffmpeg", "ffmpeg.exe"] : ["ffmpeg"];
+  // Windows starts only a real executable, so an extensionless `ffmpeg` (a shell script) is not one.
+  const name = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (dir === "") continue;
-    for (const name of names) {
-      const candidate = join(dir, name);
-      if (isExecutable(candidate)) return candidate;
-    }
+    const candidate = join(dir, name);
+    if (isExecutable(candidate)) return candidate;
   }
   return null;
 }

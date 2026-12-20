@@ -65,16 +65,26 @@ export interface PublicRules {
   note: string;
 }
 
+/** The kinds of media a provider can search. */
+export const PUBLIC_MEDIA = ["image", "audio", "video"] as const;
+export type PublicMedia = (typeof PUBLIC_MEDIA)[number];
+
 /** One result as a provider returns it, before local ranking. */
 export interface PublicCandidate {
-  /** The provider's own id of the image. */
+  /** The provider's own id of the work. */
   id: string;
   title: string;
-  /** The image file's URL, when reported. */
+  /** The media file's URL (image, audio or video), when reported. */
   url?: string;
-  /** A small preview to embed; absent when the provider gives none. */
+  /** A small picture to embed (for video, its poster); absent when the provider gives none. */
   thumbnail?: string;
-  /** The page describing the image at its source. */
+  /** Length in seconds, when reported. */
+  duration?: number;
+  /** URL of the clip embedded to rank an audio hit. */
+  preview?: string;
+  /** A credit the provider's terms ask be shown with the hit. */
+  credit?: string;
+  /** The page describing the work at its source. */
   landing: string;
   licence: PublicLicence;
   licenceVersion?: string;
@@ -91,7 +101,7 @@ export interface PublicCandidate {
 }
 
 /** "download" fetches the full image when saving; "track" is a call the provider asks for when a hit is saved. */
-export type PublicCallPurpose = "token" | "search" | "thumbnail" | "download" | "track";
+export type PublicCallPurpose = "token" | "search" | "thumbnail" | "preview" | "download" | "track";
 
 /** One HTTP request made to a provider. `status` is null when no response came; `error` then says why. */
 export interface PublicCall {
@@ -114,6 +124,8 @@ export interface PublicSearchRequest {
   limit: number;
   /** When given, only these licences are wanted (a provider may filter server-side; searchPublic filters again). */
   licences?: PublicLicence[];
+  /** The kind of media wanted, default "image"; searchPublic always sets it. */
+  media?: PublicMedia;
 }
 
 /** A public image library, queried live. Each provider is one file; any key it uses comes only from the environment. */
@@ -124,6 +136,8 @@ export interface PublicProvider {
   /** The environment variable holding its key and whether it is set; a provider with a credential is keyed. */
   readonly credential?: { variable: string; present: boolean };
   readonly rules: PublicRules;
+  /** The kinds of media it searches; absent means ["image"]. */
+  readonly media?: readonly PublicMedia[];
   /** The requests its search would make now (default 1); 0 when a cached reply would answer. */
   plan?(request: PublicSearchRequest): number;
   /** What the provider's rules ask when a hit is saved, before the image is downloaded. */
@@ -132,9 +146,22 @@ export interface PublicProvider {
   search(request: PublicSearchRequest, ctx: PublicContext): Promise<PublicCandidate[]>;
   /** The thumbnail's encoded bytes. */
   thumbnail(candidate: PublicCandidate, ctx: PublicContext): Promise<Uint8Array>;
+  /**
+   * The encoded bytes of an audio candidate's preview clip, at most PREVIEW_MAX_BYTES (readCapped);
+   * needed by a provider that lists "audio". Search embeds its first PREVIEW_MAX_SECONDS.
+   */
+  preview?(candidate: PublicCandidate, ctx: PublicContext): Promise<Uint8Array>;
 }
 
-export type PublicSignalName = "provider" | "words-image" | "example";
+/** The kinds of media a provider searches. */
+export const mediaOf = (p: PublicProvider): readonly PublicMedia[] => p.media ?? ["image"];
+
+export type PublicSignalName =
+  | "provider"
+  | "words-image"
+  | "words-audio"
+  | "words-text"
+  | "example";
 export interface PublicSignal {
   signal: PublicSignalName;
   rank: number;
@@ -144,13 +171,14 @@ export interface PublicSignal {
 /** A ranked public hit: always carries its provider, landing page, licence and attribution. */
 export interface PublicHit extends PublicCandidate {
   provider: string;
+  media: PublicMedia;
   rank: number;
   score: number;
   signals: PublicSignal[];
 }
 
 /** The User-Agent every provider request sends: names GroveIndex, its version and where to reach it. */
-export const PUBLIC_USER_AGENT = `GroveIndex/${packageVersion} (https://github.com/clockgrove/groveindex; public image search)`;
+export const PUBLIC_USER_AGENT = `GroveIndex/${packageVersion} (https://github.com/clockgrove/groveindex; public media search)`;
 
 /** Fetches with a 15 s timeout through ctx and throws GroveIndexError("remote_failed") on a non-2xx status. */
 /** Query parameters that carry an API key, removed from every URL GroveIndex records or reports. */
@@ -192,6 +220,43 @@ export async function providerFetch(
     );
   }
   return response;
+}
+
+/** The most bytes of an audio preview read for ranking; the rest of the file is never fetched. */
+export const PREVIEW_MAX_BYTES = 4 * 1024 * 1024;
+
+/** The seconds of an audio preview that are embedded; a longer clip is cut to its start. */
+export const PREVIEW_MAX_SECONDS = 30;
+
+/**
+ * Reads at most `max` bytes of a response body and cancels the rest, so a preview of a long
+ * recording costs a bounded download and bounded memory.
+ */
+export async function readCapped(response: Response, max: number): Promise<Uint8Array> {
+  const body = response.body;
+  if (body === null) return new Uint8Array(0);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < max) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const take = value.subarray(0, max - total);
+      chunks.push(take);
+      total += take.length;
+    }
+  } finally {
+    if (total >= max) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
 }
 
 /** The error for a named provider whose API key is not set. */

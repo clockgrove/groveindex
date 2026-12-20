@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { RRF_K } from "../src/find.ts";
+import { bestViewPerDocument, RRF_K, rrf } from "../src/find.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import type { Hit, Row } from "../src/store.ts";
 import { compareVersions } from "../src/where.ts";
@@ -252,5 +252,42 @@ describe("SearchIndex.find orders version fields as versions", () => {
     // "n-10.png" sorts before "n-2.png" as a string.
     const { hits } = await opened.index.find({ where: "path<n-2.png", limit: 50 });
     assert.deepEqual(hits.map((h) => h.path).sort(), ["n-1.png", "n-10.png"]);
+  });
+});
+
+describe("one view per document", () => {
+  const view = (name: string, viewKind: Row["viewKind"], anchor?: Row["anchor"]): Row => ({
+    key: `t:doc.md#${name}`,
+    tree: "t",
+    id: "doc",
+    uri: "file:///doc.md",
+    path: "doc.md",
+    sha256: "0",
+    view: name,
+    viewKind,
+    ...(anchor ? { anchor } : {}),
+    fields: {},
+    vectors: {},
+  });
+  const hit = (row: Row, score = 1): Hit => ({ row, score });
+  const image = view("i0", "image", { page: 2 });
+  const page = view("m2", "text", { page: 3 });
+
+  it("answers at a text view that ties an image view's rank", () => {
+    const [fused] = rrf([[hit(image)], [hit(page)]]);
+    assert.equal(fused?.row.view, "m2");
+  });
+
+  it("keeps an image view that outranks the text view", () => {
+    const other = { ...view("m0", "text", { page: 1 }), id: "other", key: "t:o.md#m0" };
+    const [fused] = rrf([[hit(image)], [hit(other), hit(page)]]);
+    assert.equal(fused?.row.view, "i0");
+  });
+
+  it("answers at the record view over the document's text row at equal score", () => {
+    const text = view("#text", "text");
+    const record = view("r0", "text", { fragment: "r0" });
+    assert.equal(bestViewPerDocument([hit(text), hit(record)])[0]?.row.view, "r0");
+    assert.equal(bestViewPerDocument([hit(text, 2), hit(record, 1)])[0]?.row.view, "#text");
   });
 });

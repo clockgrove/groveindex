@@ -1,0 +1,135 @@
+# HTTP server
+
+A GroveIndex server puts one or more indexes behind an API key. The remote backend (`openIndex({ backend: "remote" })`) and `gidx --remote` talk to it, and any HTTP client can.
+
+## Start it
+
+From the command line, over a folder:
+
+```sh
+export GROVEINDEX_API_KEY=change-me
+gidx serve --folder ~/photos --port 7700
+```
+
+From code, over any indexes:
+
+```ts
+import { startServer } from "@clockgrove/groveindex";
+
+const server = await startServer({ indexes: [photos, notes], port: 7700 });
+console.log(server.url); // http://127.0.0.1:7700
+// later: await server.close();
+```
+
+| Option        | Default              | What it is                                                                                                 |
+| ------------- | -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `indexes`     | required             | The indexes to serve. Each is served under its collection name, which must be unique.                      |
+| `key`         | none                 | The API key. When absent, read from the variable `keyVariable` names.                                      |
+| `keyVariable` | `GROVEINDEX_API_KEY` | The environment variable holding the key.                                                                  |
+| `host`        | `127.0.0.1`          | The address to listen on.                                                                                  |
+| `port`        | `0` (any free port)  | The port.                                                                                                  |
+| `bodyLimit`   | 256 MiB              | The largest request body, in bytes.                                                                        |
+| `blobSource`  | none                 | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                  |
+| `mcp`         | none                 | A web-standard request handler served at `/mcp` behind the same key. `gidx serve` passes the MCP server's. |
+
+A server without a key fails to start with `invalid_input`. There are no accounts, quotas or TLS. Put the server behind your own TLS terminator before it leaves the machine.
+
+## Call it
+
+Every request needs `Authorization: Bearer <key>`. A missing or wrong key gets 401 with code `unauthorized` before any work.
+
+```sh
+curl -s http://127.0.0.1:7700/v1/indexes/default/find \
+  -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"words": "red lantern", "limit": 5}'
+```
+
+The answer is the `FindResult` the library returns: `{ "hits": [...], "fresh": true, "indexes": [...] }`.
+
+## Routes
+
+Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
+
+| Operation        | Body                                   | Answer             |
+| ---------------- | -------------------------------------- | ------------------ |
+| `find`           | a `FindQuery`                          | `FindResult`       |
+| `put`            | `{ documents, client?, transcriber? }` | `PutResult`        |
+| `remove`         | `{ ids }`                              | `{ removed }`      |
+| `rank`           | `{ ids }`                              | `RankResult`       |
+| `status`         | `{ checkDrift? }`                      | `IndexStatus`      |
+| `describe`       | `{}`                                   | `IndexDescription` |
+| `sync`           | a `SyncRequest`                        | `SyncResult`       |
+| `pending`        | a `SyncRequest`                        | `PendingResult`    |
+| `held-views`     | `{ views, kind? }`                     | `{ views }`        |
+| `example-vector` | `{ example, space? }`                  | `{ vector }`       |
+
+`GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`: whether the server has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
+
+An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413, naming the limit.
+
+Writes (`sync`, `put`, `remove`) run one at a time across the whole server. Reads run alongside them.
+
+## Errors
+
+An error crosses as:
+
+```json
+{ "error": { "code": "invalid_input", "message": "...", "hint": "...", "details": {} } }
+```
+
+The remote backend rethrows it as the same `GroveIndexError`. [Errors](errors.md) lists each code with its HTTP status.
+
+## Sync modes
+
+A client syncs its documents in one of two ways.
+
+- **The server embeds** (default). The client asks `held-views` which media hashes the server already has vectors for, and sends only the other images and audio.
+- **The client embeds.** Open the remote index with an `embedder` (and `spaces`) that match the server's by id and revision. The client then sends vectors by space (`vectors` on each view, `textVectors` for the document's text, and `vectorsBy` naming each space's `{ id, revision }`), with fields and text, never media. The server transcribes nothing in this mode. A mismatch is `embedder_changed`.
+
+In both modes, an unchanged document sends no content.
+
+## Put and files
+
+The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes.
+
+## Read media by hash
+
+With a blob source, a client can send a view as its hash and media type alone, `{ view, sha256, mediaType }`, and the server reads the bytes itself. The source is read-only and content-addressed: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash. That layout is the only contract between the source and the server. The server opens the source through [GroveStore](https://github.com/clockgrove/grovestore) (`@clockgrove/grovestore`, a dependency of GroveIndex).
+
+```sh
+gidx serve --folder ~/photos \
+  --blob-source s3://media-bucket/blobs --blob-endpoint https://s3.example.com --blob-region auto \
+  --blob-credential accessKeyId=BLOB_KEY_ID --blob-credential secretAccessKey=BLOB_SECRET
+```
+
+```ts
+await startServer({
+  indexes: [photos],
+  blobSource: {
+    uri: "s3://media-bucket/blobs",
+    options: { endpoint: "https://s3.example.com", region: "auto" },
+    credentialsEnv: { accessKeyId: "BLOB_KEY_ID", secretAccessKey: "BLOB_SECRET" },
+  },
+});
+```
+
+| `uri`                      | Credential fields                                         | Notes                                                                                      |
+| -------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| a folder path or `file://` | none                                                      |                                                                                            |
+| `https://host[/path]`      | none; it never sends one                                  | Read only. Follows redirects. `fetch` in `blobSource` replaces the global fetch.           |
+| `s3://bucket[/prefix]`     | `accessKeyId`, `secretAccessKey`, optional `sessionToken` | AWS, or any S3-compatible store (such as R2) through `endpoint`. Needs the AWS SDK, below. |
+
+`credentialsEnv` and `--blob-credential` name environment variables, never values, and apply to `s3://` only. Credentials or options on a folder or `https://` source are `store_settings_invalid`, as are `az://`, `gs://` and any other scheme. `adapters` (GroveStore `StoreAdapter`s) replace the built-in adapter of the same scheme.
+
+An `s3://` source needs GroveStore's optional peers, `@aws-sdk/client-s3` and `@aws-sdk/lib-storage` 3.1194.0, installed beside GroveIndex. Without them the server fails to start with `store_settings_invalid`:
+
+```sh
+pnpm add @aws-sdk/client-s3@3.1194.0 @aws-sdk/lib-storage@3.1194.0
+```
+
+The server only reads one object by hash. It never writes, lists or deletes. For each view:
+
+- A hash the index already holds is not read.
+- Bytes that do not match the hash are `hash_mismatch`, and nothing is indexed.
+- A hash the source lacks or refuses is `hash_unresolvable` (HTTP 422), with `details.reason` `"missing"` or `"refused"`.

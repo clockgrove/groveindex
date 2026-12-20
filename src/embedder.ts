@@ -1,7 +1,9 @@
-/** What an embedder takes in. */
-export type EmbedderInput = "image" | "text" | "audio";
+import type { HostedDescriptor } from "./hosted/embedder.ts";
 
-/** An embedder turns images, text and audio into vectors of one space. */
+/** What an embedder takes in. */
+export type EmbedderInput = "image" | "text" | "audio" | "video";
+
+/** An embedder turns images, text, audio and video into vectors of one space. */
 export interface Embedder {
   /** Stable name, e.g. `siglip2-base`. */
   readonly id: string;
@@ -18,15 +20,18 @@ export interface Embedder {
   embedTexts(texts: string[]): Promise<Float32Array[]>;
   /** Each clip is encoded audio bytes. Returns unit vectors. */
   embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>;
+  /** Each clip is encoded video bytes. Returns unit vectors. */
+  embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>;
 }
 
-/** The inputs an embedder takes: its `inputs`, else those its methods provide, in the order image, text, audio. */
+/** The inputs an embedder takes: its `inputs`, else those its methods provide, in the order image, text, audio, video. */
 export function inputsOf(e: Embedder): EmbedderInput[] {
   if (e.inputs) return [...e.inputs];
   const out: EmbedderInput[] = [];
   if (e.embedImages) out.push("image");
   out.push("text");
   if (e.embedAudio) out.push("audio");
+  if (e.embedVideo) out.push("video");
   return out;
 }
 
@@ -51,3 +56,10 @@ export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
   }
   return na === 0 || nb === 0 ? 0 : d / Math.sqrt(na * nb);
 }
+
+/** The key a space is stored and cached under: its id and revision. */
+export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
+
+/** The `hosted` descriptor a hosted embedder carries; undefined for any other embedder. */
+export const hostedOf = (e: Embedder): HostedDescriptor | undefined =>
+  (e as { hosted?: HostedDescriptor }).hosted;

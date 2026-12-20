@@ -16,6 +16,10 @@ Search the existing issues first. Each issue has a native type (`Feature`, `Task
 - Report the commands you ran and their results.
 - Never include credentials, secrets, personal data or private source in an issue, a pull request or a commit.
 
+## Releases
+
+Versions stay 0.x until the owner decides otherwise. To release, bump the version in `package.json` in a pull request, then push the tag `v<version>`. The Release workflow packs one tarball, attests it, verifies it on Linux, macOS and Windows, and publishes it only after the owner approves in the `npm-release` environment, through npm trusted publishing (no npm token). A manual run of the workflow packs, attests and verifies without publishing.
+
 ## Security
 
 Report a suspected vulnerability privately, as [SECURITY.md](SECURITY.md) describes, never in a public issue or pull request.

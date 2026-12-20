@@ -1,4 +1,5 @@
 /** The HTTP wire of the index contract: operation names, request schemas, and how errors cross. */
+import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { z } from "zod";
 import type {
   Example,
@@ -7,6 +8,7 @@ import type {
   PutDocument,
   PutOptions,
   RankRequest,
+  StatusOptions,
   SyncRequest,
 } from "./contract.ts";
 import type { GroveIndexErrorCode } from "./errors.ts";
@@ -72,12 +74,14 @@ const syncDocument = z.object({
       views: z.array(
         z.object({
           view: z.string(),
-          kind: z.enum(["image", "audio", "transcript", "text"]).optional(),
+          kind: z.enum(["image", "audio", "video", "transcript", "text"]).optional(),
           anchor: anchor.optional(),
           sha256: z.string(),
           mediaType: z.string().optional(),
+          pixels: z.number().int().nonnegative().optional(),
           image: z.string().optional(),
           audio: z.string().optional(),
+          video: z.string().optional(),
           text: z.string().optional(),
           vectors: vectorsBySpace.optional(),
         }),
@@ -119,12 +123,14 @@ const findQuery = z.object({
   where: z.union([z.string(), z.array(z.string())]).optional(),
   filter: z.array(filterTerm).optional(),
   limit: z.number().optional(),
+  embedQuery: z.boolean().optional(),
 });
 
 const empty = z.object({});
+const statusOptions = z.object({ checkDrift: z.boolean().optional() });
 const heldViews = z.object({
   views: z.array(z.string()),
-  kind: z.enum(["image", "audio"]).optional(),
+  kind: z.enum(["image", "audio", "video"]).optional(),
 });
 const exampleVector = z.object({ example, space: z.string().optional() });
 const rank = z.object({ ids: z.array(z.string()) });
@@ -139,7 +145,10 @@ export const putDocument = z
     uri: z.string().optional(),
     fields: z.record(z.string(), fieldValue).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
-    anchors: z.array(z.object({ anchor, text: z.string() })).optional(),
+    document: z.record(z.string(), z.unknown()).optional() as unknown as z.ZodOptional<
+      z.ZodType<CanonicalDocument>
+    >,
+    assetBytes: z.record(z.string(), z.string()).optional(),
     screenshot: z.string().optional(),
     collection: z.string().optional(),
     via: z.string().optional(),
@@ -156,7 +165,7 @@ const remove = z.object({ ids: z.union([z.string(), z.array(z.string())]) });
 
 export interface RequestBodies {
   describe: Record<string, never>;
-  status: Record<string, never>;
+  status: StatusOptions;
   sync: SyncRequest;
   pending: SyncRequest;
   "held-views": HeldViewsRequest;
@@ -169,7 +178,7 @@ export interface RequestBodies {
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
   describe: empty,
-  status: empty,
+  status: statusOptions,
   sync: syncRequest,
   pending: syncRequest,
   "held-views": heldViews,
@@ -204,7 +213,9 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   hash_unresolvable: 422,
   platform_unsupported: 500,
   remote_failed: 500,
-  credential_missing: 400,
+  credential_missing: 500,
+  dependency_missing: 500,
+  rate_limited: 429,
   unsupported_media: 415,
 };
 
