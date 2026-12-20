@@ -20,6 +20,7 @@ function run(env: Record<string, string>, ...args: string[]) {
     "BENCH_REMOTE_BUCKET",
     "BENCH_REMOTE_ENDPOINT",
     "BENCH_REMOTE_REGION",
+    "BENCH_REMOTE_PREFIX",
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
   ]) {
@@ -56,6 +57,22 @@ describe("bench remote round trip", () => {
       assert.equal(r.status, 0, r.stderr);
       assert.match(r.stdout, /\(dropped\)/);
       assert.deepEqual(await readdir(join(dir, "groveindex-bench")).catch(() => []), []);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+
+  it("writes under BENCH_REMOTE_PREFIX when it is set", async () => {
+    const dir = await tempDir("bucket");
+    try {
+      const env = { BENCH_REMOTE_BUCKET: pathToFileURL(dir).href, BENCH_REMOTE_PREFIX: "ci/7-1" };
+      const r = run(env, "--fixture", "--keep");
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /remote prefix ci\/7-1 /);
+      assert.ok((await readdir(join(dir, "ci", "7-1"))).length > 0);
+      const bad = run({ ...env, BENCH_REMOTE_PREFIX: "../out" }, "--fixture");
+      assert.notEqual(bad.status, 0);
+      assert.match(bad.stderr, /BENCH_REMOTE_PREFIX/);
     } finally {
       await cleanup(dir);
     }
