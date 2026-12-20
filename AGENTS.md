@@ -1,17 +1,18 @@
 # GroveIndex
 
-Local-first search for any media library, by words or by example, for people and agents.
+Local-first search for any media library, by words or by example, for people and agents. A TypeScript package with a CLI (`gidx`), an HTTP server and an MCP server. User docs: [README.md](README.md) and [docs/](docs/README.md).
 
 ## Commands
 
 - `corepack pnpm install --frozen-lockfile`
-- `corepack pnpm check`: Biome lint and format check, then `tsc --noEmit`.
+- `corepack pnpm check`: Biome lint and format check (Markdown included), then `tsc --noEmit`.
 - `corepack pnpm test`: the Node test runner over `test/**/*.test.ts`.
-- `corepack pnpm build`: compiles `src/` to `dist/`, the JavaScript `pnpm pack` publishes; `prepack` runs the same `tsc` command.
+- `corepack pnpm build`: compiles `src/` to `dist/`, which `pnpm pack` publishes; `prepack` runs it.
+- `node src/cli.ts <command>`: the CLI from source. `--embedder scripted` runs it offline, with no model.
 
 ## Rules
 
-- GroveIndex serves any app. Code and tests never name a consumer; docs may name Assetgrove as a reference consumer.
+- GroveIndex serves any app. Code, tests and docs never name a consumer.
 - Its vocabulary is documents, fields, collections, embedders and stores, with no domain words.
 - Every issue goes through `pendulum file-issue` with a native type and one priority label; every pull request closes one (`Fixes #N`).
 - Docs state what holds now.
