@@ -9,6 +9,7 @@ import {
   attribution,
   checkMediaManifest,
   MEDIA_FORMAT,
+  MEDIA_KINDS,
   type MediaManifest,
   readMediaManifest,
 } from "../bench/media/manifest.ts";
@@ -210,5 +211,44 @@ describe("fetchClips", () => {
     } finally {
       await cleanup(dir);
     }
+  });
+});
+
+describe("the committed media bench set", () => {
+  const dir = join(import.meta.dirname, "..", "bench", "media");
+  const committed = () => readMediaManifest(join(dir, "manifest.json"));
+  const sources = async (): Promise<{ clips: { id: string }[]; queries: unknown[] }> =>
+    JSON.parse(await readFile(join(dir, "sources.json"), "utf8"));
+
+  it("passes the manifest checks and holds clips and queries of every kind", async () => {
+    const m = await committed();
+    for (const kind of MEDIA_KINDS) {
+      assert.ok(
+        m.clips.some((c) => c.kind === kind),
+        `no ${kind} clip`,
+      );
+      assert.ok(
+        m.queries.some((q) => q.kind === kind),
+        `no ${kind} query`,
+      );
+    }
+  });
+
+  it("holds only CC0 and CC BY clips found through Openverse or Commons", async () => {
+    for (const c of (await committed()).clips) {
+      assert.ok(["CC0", "CC BY"].includes(c.license), `${c.id}: ${c.license}`);
+      assert.ok(["openverse", "commons"].includes(c.foundVia), `${c.id}: ${c.foundVia}`);
+    }
+  });
+
+  it("matches sources.json and its attribution file", async () => {
+    const m = await committed();
+    const s = await sources();
+    assert.deepEqual(
+      m.clips.map((c) => c.id),
+      s.clips.map((c) => c.id),
+    );
+    assert.deepEqual(m.queries, s.queries);
+    assert.equal(await readFile(join(dir, "ATTRIBUTION.md"), "utf8"), attribution(m));
   });
 });

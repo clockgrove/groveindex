@@ -1,0 +1,448 @@
+{
+  "clips": [
+    {
+      "id": "thunder",
+      "kind": "sound",
+      "openverse": "7a5eac0d-ff10-45ed-adf5-cbcbb2b369b9"
+    },
+    {
+      "id": "church-bells-astoria",
+      "kind": "sound",
+      "openverse": "7f1d789c-f3de-4bbd-bc31-16a596df2ae1"
+    },
+    {
+      "id": "church-bells-muelheim",
+      "kind": "sound",
+      "openverse": "1dec0324-2764-4346-a3db-95b4204e8054"
+    },
+    {
+      "id": "thunderstorm-long",
+      "kind": "sound",
+      "openverse": "deba2f0e-2a49-4826-95f0-1007a7af8c31"
+    },
+    {
+      "id": "church-clock-witikon",
+      "kind": "sound",
+      "openverse": "29857551-9355-48db-9e5e-76b6f053a991"
+    },
+    {
+      "id": "applause",
+      "kind": "sound",
+      "openverse": "97845661-38f5-4ff7-ba10-2a8df238a9a7"
+    },
+    {
+      "id": "race-crowd-air-horns",
+      "kind": "sound",
+      "openverse": "0fb40f6a-61ca-4da2-8033-efe7f1a42b04"
+    },
+    {
+      "id": "sea-waves-rocky-beach",
+      "kind": "sound",
+      "openverse": "f1c1a537-f899-4907-8ae0-204a58dd4c76"
+    },
+    {
+      "id": "bird-song-rainforest",
+      "kind": "sound",
+      "openverse": "c6061828-45fa-4ed2-b43e-8544f7c97052"
+    },
+    {
+      "id": "underground-train-arriving",
+      "kind": "sound",
+      "openverse": "083503a0-6a4d-4177-a29b-81785c71acc5"
+    },
+    {
+      "id": "roy-writing-and-activism",
+      "kind": "speech",
+      "commons": "File:Arundhati Roy BBC Radio4 Bookclub 2 Oct 2011 b015brn8.flac"
+    },
+    {
+      "id": "rush-acting-career",
+      "kind": "speech",
+      "commons": "File:Geoffrey Rush bbc radio4 front row 01 05 2013.flac"
+    },
+    {
+      "id": "pinker-teaching",
+      "kind": "speech",
+      "commons": "File:Steven Pinker BBC Radio4 Desert Island Discs 30 June 2013 b0366xsb.flac"
+    },
+    {
+      "id": "hosseini-kite-fighting",
+      "kind": "speech",
+      "commons": "File:Khaled Hosseini BBC Radio4 Bookclub 2 Feb 2014 b03srddf.flac"
+    },
+    {
+      "id": "catton-writing-a-novel",
+      "kind": "speech",
+      "commons": "File:Eleanor catton bbc radio4 womans hour 09 09 2013.flac"
+    },
+    {
+      "id": "zephaniah-music-and-age",
+      "kind": "speech",
+      "commons": "File:Benjamin Zephaniah on music.mp3"
+    },
+    {
+      "id": "paes-city-events",
+      "kind": "speech",
+      "commons": "File:Voice of Eduardo Paes, September 2016.mp3"
+    },
+    {
+      "id": "cat-and-pigeon",
+      "kind": "video",
+      "commons": "File:Cat chasing a pigeon.webm"
+    },
+    {
+      "id": "pork-belly-biscuit-sandwich",
+      "kind": "video",
+      "commons": "File:Test Kitchen- Pork Belly Sandwich.webm"
+    },
+    {
+      "id": "saddler-interview",
+      "kind": "video",
+      "commons": "File:Tangraig Evans the Saddler.webm"
+    },
+    {
+      "id": "street-musician-double-neck-guitar",
+      "kind": "video",
+      "commons": "File:Street musicians in new arbat.webm"
+    },
+    {
+      "id": "train-at-level-crossing",
+      "kind": "video",
+      "commons": "File:Passengers on the roof of a train in Bangladesh.webm"
+    },
+    {
+      "id": "tram-in-snow",
+      "kind": "video",
+      "commons": "File:Dublin snow benburb st.webm"
+    }
+  ],
+  "queries": [
+    {
+      "id": "sound-thunder",
+      "kind": "sound",
+      "words": "thunder rumbling during a storm",
+      "matches": [
+        {
+          "clip": "thunder",
+          "startS": 0,
+          "endS": 18
+        },
+        {
+          "clip": "thunderstorm-long",
+          "startS": 0,
+          "endS": 209
+        }
+      ]
+    },
+    {
+      "id": "sound-church-bells",
+      "kind": "sound",
+      "words": "church bells ringing",
+      "matches": [
+        {
+          "clip": "church-bells-astoria",
+          "startS": 0,
+          "endS": 107
+        },
+        {
+          "clip": "church-bells-muelheim",
+          "startS": 0,
+          "endS": 42
+        }
+      ]
+    },
+    {
+      "id": "sound-church-clock",
+      "kind": "sound",
+      "words": "a church clock striking the hour",
+      "matches": [
+        {
+          "clip": "church-clock-witikon",
+          "startS": 0,
+          "endS": 28.9
+        }
+      ]
+    },
+    {
+      "id": "sound-applause",
+      "kind": "sound",
+      "words": "an audience clapping their hands",
+      "matches": [
+        {
+          "clip": "applause",
+          "startS": 0,
+          "endS": 6.3
+        },
+        {
+          "clip": "race-crowd-air-horns",
+          "startS": 0,
+          "endS": 28
+        }
+      ]
+    },
+    {
+      "id": "sound-sea-waves",
+      "kind": "sound",
+      "words": "small waves lapping on a rocky shore",
+      "matches": [
+        {
+          "clip": "sea-waves-rocky-beach",
+          "startS": 0,
+          "endS": 9.9
+        }
+      ]
+    },
+    {
+      "id": "sound-bird-song",
+      "kind": "sound",
+      "words": "a bird singing in a tropical forest",
+      "matches": [
+        {
+          "clip": "bird-song-rainforest",
+          "startS": 0,
+          "endS": 23
+        }
+      ]
+    },
+    {
+      "id": "sound-underground-train",
+      "kind": "sound",
+      "words": "a metro train pulling into a station",
+      "matches": [
+        {
+          "clip": "underground-train-arriving",
+          "startS": 0,
+          "endS": 9.5
+        }
+      ]
+    },
+    {
+      "id": "sound-air-horns",
+      "kind": "sound",
+      "words": "air horns and a cheering crowd at a motor race",
+      "matches": [
+        {
+          "clip": "race-crowd-air-horns",
+          "startS": 0,
+          "endS": 28
+        }
+      ]
+    },
+    {
+      "id": "speech-roy-one-kind-of-thing",
+      "kind": "speech",
+      "words": "a novelist says she never felt tied professionally to a single kind of work",
+      "matches": [
+        {
+          "clip": "roy-writing-and-activism",
+          "startS": 0,
+          "endS": 7
+        }
+      ]
+    },
+    {
+      "id": "speech-roy-nuclear-tests",
+      "kind": "speech",
+      "words": "after her novel came out she wrote about nuclear tests and the rise of fundamentalism in India",
+      "matches": [
+        {
+          "clip": "roy-writing-and-activism",
+          "startS": 11,
+          "endS": 39
+        }
+      ]
+    },
+    {
+      "id": "speech-rush-expatriate-actors",
+      "kind": "speech",
+      "words": "an actor recalls starting out in the early seventies among colleagues who had moved to Britain",
+      "matches": [
+        {
+          "clip": "rush-acting-career",
+          "startS": 8,
+          "endS": 33.5
+        }
+      ]
+    },
+    {
+      "id": "speech-pinker-psychology",
+      "kind": "speech",
+      "words": "he realised in his first year at college that psychology was the subject for him",
+      "matches": [
+        {
+          "clip": "pinker-teaching",
+          "startS": 0,
+          "endS": 5.5
+        }
+      ]
+    },
+    {
+      "id": "speech-pinker-tutoring",
+      "kind": "speech",
+      "words": "earning money as a student by tutoring school kids and teaching Sunday school",
+      "matches": [
+        {
+          "clip": "pinker-teaching",
+          "startS": 5.5,
+          "endS": 20
+        }
+      ]
+    },
+    {
+      "id": "speech-hosseini-kite",
+      "kind": "speech",
+      "words": "how kite fighting works, cutting an opponent's string so the loose kite is chased by others",
+      "matches": [
+        {
+          "clip": "hosseini-kite-fighting",
+          "startS": 1,
+          "endS": 16.4
+        }
+      ]
+    },
+    {
+      "id": "speech-catton-dark",
+      "kind": "speech",
+      "words": "writing a novel is like feeling your way blindly in the dark",
+      "matches": [
+        {
+          "clip": "catton-writing-a-novel",
+          "startS": 0,
+          "endS": 8
+        }
+      ]
+    },
+    {
+      "id": "speech-zephaniah-old-music",
+      "kind": "speech",
+      "words": "young people should be reminded that their music and gadgets will look old to their children",
+      "matches": [
+        {
+          "clip": "zephaniah-music-and-age",
+          "startS": 8.3,
+          "endS": 19.5
+        }
+      ]
+    },
+    {
+      "id": "speech-paes-architects",
+      "kind": "speech",
+      "words": "the city draws new business, with a huge architecture conference of thousands of architects",
+      "matches": [
+        {
+          "clip": "paes-city-events",
+          "startS": 13.28,
+          "endS": 30.32
+        }
+      ]
+    },
+    {
+      "id": "video-cat-street",
+      "kind": "video",
+      "words": "a cat crossing a paved street with a pigeon nearby",
+      "matches": [
+        {
+          "clip": "cat-and-pigeon",
+          "startS": 0,
+          "endS": 29
+        }
+      ]
+    },
+    {
+      "id": "video-pork-belly-scoring",
+      "kind": "video",
+      "words": "hands scoring and salting a slab of pork belly on a wire rack",
+      "matches": [
+        {
+          "clip": "pork-belly-biscuit-sandwich",
+          "startS": 0,
+          "endS": 6
+        }
+      ]
+    },
+    {
+      "id": "video-pouring-beer",
+      "kind": "video",
+      "words": "pouring a dark liquid from a bottle into a pot of chopped vegetables",
+      "matches": [
+        {
+          "clip": "pork-belly-biscuit-sandwich",
+          "startS": 15,
+          "endS": 21
+        }
+      ]
+    },
+    {
+      "id": "video-egg-sandwich",
+      "kind": "video",
+      "words": "a biscuit sandwich with a runny fried egg yolk",
+      "matches": [
+        {
+          "clip": "pork-belly-biscuit-sandwich",
+          "startS": 38,
+          "endS": 41
+        }
+      ]
+    },
+    {
+      "id": "video-guitarist",
+      "kind": "video",
+      "words": "a street musician playing a double-necked guitar on a pedestrian street",
+      "matches": [
+        {
+          "clip": "street-musician-double-neck-guitar",
+          "startS": 0,
+          "endS": 80
+        }
+      ]
+    },
+    {
+      "id": "video-old-map",
+      "kind": "video",
+      "words": "a printed map showing a farm named Tan-y-graig",
+      "matches": [
+        {
+          "clip": "saddler-interview",
+          "startS": 0,
+          "endS": 8
+        }
+      ]
+    },
+    {
+      "id": "video-elderly-man",
+      "kind": "video",
+      "words": "an elderly grey-haired man talking to the camera in a room",
+      "matches": [
+        {
+          "clip": "saddler-interview",
+          "startS": 45,
+          "endS": 75
+        }
+      ]
+    },
+    {
+      "id": "video-green-train",
+      "kind": "video",
+      "words": "a green passenger train passing people waiting at a level crossing",
+      "matches": [
+        {
+          "clip": "train-at-level-crossing",
+          "startS": 0,
+          "endS": 23
+        }
+      ]
+    },
+    {
+      "id": "video-snow-tram",
+      "kind": "video",
+      "words": "a tram running along a snowy street",
+      "matches": [
+        {
+          "clip": "tram-in-snow",
+          "startS": 0,
+          "endS": 16
+        }
+      ]
+    }
+  ]
+}
