@@ -147,7 +147,8 @@ function fakeChromium(failWith?: Error) {
   return { chromium, calls, events, viewport: () => contextViewport };
 }
 
-describe("playwrightCapture", () => {
+// Fake-only: these drive playwrightCapture through a stand-in chromium; no real browser runs here.
+describe("playwrightCapture (fake chromium)", () => {
   it("launches the headless shell by default, once", async () => {
     const f = fakeChromium();
     const capture = playwrightCapture({ chromium: f.chromium, timeoutMs: 5000 });
@@ -240,7 +241,8 @@ describe("playwrightCapture", () => {
   });
 });
 
-describe("setupWeb", () => {
+// Fake-only: the installer is a stand-in, so no browser is downloaded.
+describe("setupWeb (fake installer)", () => {
   it("installs the headless shell by default and records {}", async () => {
     const dir = await tempDir("web-setup");
     try {
