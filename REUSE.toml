@@ -5,3 +5,9 @@ path = "**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Clockgrove"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "test/fixtures/speech/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2025 k2-fsa sherpa-onnx project (csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8, test_wavs/0.wav)"
+SPDX-License-Identifier = "CC-BY-4.0"

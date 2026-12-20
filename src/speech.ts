@@ -1,16 +1,28 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GroveIndexError } from "./errors.ts";
-import { type ModelManifest, WHISPER_MANIFEST } from "./model-manifest.ts";
+import {
+  type ModelManifest,
+  PARAKEET_MANIFEST,
+  SILERO_VAD_MANIFEST,
+  WHISPER_MANIFEST,
+} from "./model-manifest.ts";
+import { loadParakeet } from "./sherpa.ts";
 import type { Transcriber } from "./transcriber.ts";
 import { loadWhisper } from "./whisper.ts";
 
-export const SPEECH_MODELS = ["whisper-large-v3-turbo"] as const;
+export const SPEECH_MODELS = ["whisper-large-v3-turbo", "parakeet-tdt-0.6b-v2"] as const;
 export type SpeechModelId = (typeof SPEECH_MODELS)[number];
 export const DEFAULT_SPEECH_MODEL: SpeechModelId = "whisper-large-v3-turbo";
 
 const MANIFESTS: Record<SpeechModelId, ModelManifest> = {
   "whisper-large-v3-turbo": WHISPER_MANIFEST,
+  "parakeet-tdt-0.6b-v2": PARAKEET_MANIFEST,
+};
+
+export const SPEECH_TITLES: Record<SpeechModelId, string> = {
+  "whisper-large-v3-turbo": "Whisper large-v3-turbo speech model",
+  "parakeet-tdt-0.6b-v2": "Parakeet TDT 0.6B v2 speech model (English)",
 };
 
 export function isSpeechModel(x: unknown): x is SpeechModelId {
@@ -30,12 +42,21 @@ export function speechManifest(id: string): ModelManifest {
   return MANIFESTS[id];
 }
 
+/** Every manifest the model needs to run. */
+export function speechManifests(id: string): ModelManifest[] {
+  assertSpeechModel(id);
+  return id === "parakeet-tdt-0.6b-v2" ? [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST] : [MANIFESTS[id]];
+}
+
 export async function loadSpeech(
   id: string,
   modelsDir: string,
   options: { platform?: { platform: string; arch: string }; language?: string } = {},
 ): Promise<Transcriber> {
   assertSpeechModel(id);
+  if (id === "parakeet-tdt-0.6b-v2") {
+    return loadParakeet(modelsDir, PARAKEET_MANIFEST, { platform: options.platform });
+  }
   return loadWhisper(modelsDir, MANIFESTS[id], options);
 }
 
