@@ -111,4 +111,17 @@ describe("media length", () => {
     assert.equal(mediaSeconds(bytes([...FTYP], [...box("moov")])), undefined);
     assert.equal(mediaSeconds(wav(48000, 0).subarray(0, 30)), undefined);
   });
+
+  it("leaves a fragmented MP4, whose movie header says 0, unmeasured", () => {
+    const fragmented = box(
+      "mvhd",
+      [0, 0, 0, 0],
+      u32(0),
+      u32(0),
+      u32(1000),
+      u32(0),
+      new Array(80).fill(0),
+    );
+    assert.equal(mediaSeconds(bytes([...FTYP], [...box("moov", [...fragmented])])), undefined);
+  });
 });

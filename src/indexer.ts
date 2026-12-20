@@ -243,6 +243,8 @@ async function missingBy(
     wanted: Map<string, Wanted>;
     cached: Map<string, Float32Array>;
     segmented: Map<string, JobSegment[]>;
+    /** Content with a recorded job still running: already sent, so a sync only polls it. */
+    submitted: Set<string>;
   }[]
 > {
   return Promise.all(
@@ -250,6 +252,7 @@ async function missingBy(
       const wanted = wantedBy(space, pieces);
       const cached = new Map<string, Float32Array>();
       const segmented = new Map<string, JobSegment[]>();
+      const submitted = new Set<string>();
       const ek = embedderKey(space);
       if (wanted.size > 0) {
         for (const c of await store.cachedVectors(ek, [...wanted.values()])) {
@@ -280,7 +283,10 @@ async function missingBy(
           }
         }
         for (const r of records) {
-          if (!r.segments) continue;
+          if (!r.segments) {
+            submitted.add(vecKey(r.sha256, r.view));
+            continue;
+          }
           const list: JobSegment[] = [];
           r.segments.forEach((span, i) => {
             const vector = vectors.get(vecKey(r.sha256, `${r.view}#s${i}`));
@@ -289,7 +295,7 @@ async function missingBy(
           if (list.length === r.segments.length) segmented.set(vecKey(r.sha256, r.view), list);
         }
       }
-      return { space, wanted, cached, segmented };
+      return { space, wanted, cached, segmented, submitted };
     }),
   );
 }
@@ -476,11 +482,18 @@ export async function pendingWork(o: {
   }
   const spaces: SpaceWork[] = [];
   const windows = new Set<string>();
-  for (const { space, wanted, cached, segmented } of await missingBy(store, o.embedders, pieces)) {
+  for (const { space, wanted, cached, segmented, submitted } of await missingBy(
+    store,
+    o.embedders,
+    pieces,
+  )) {
     const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0, video: 0 };
     const todo: Wanted[] = [];
     for (const [k, w] of wanted) {
-      if (cached.has(k) || segmented.has(k) || w.content === undefined) continue;
+      // A submitted job is only polled: nothing of it is sent again, so nothing of it is counted.
+      if (cached.has(k) || segmented.has(k) || submitted.has(k) || w.content === undefined) {
+        continue;
+      }
       todo.push(w);
       if (w.modality === "image") work.images++;
       else if (w.modality === "video") work.video++;
@@ -578,6 +591,9 @@ async function refreshBatch(
     toWrite.flatMap((w) => w.pieces),
   );
   const segmentedBy = asked.map((a) => a.segmented);
+  // Job runs of one batch poll side by side, but the store takes no lock of its own (a Lance
+  // store creating its `jobs` table twice at once fails), so their reads and writes go one at a time.
+  const serial = serialQueue();
   const calls = asked.flatMap(({ space, wanted, cached, segmented }) => {
     bySpace.set(space.id, cached);
     const missing = [...wanted.entries()]
@@ -589,7 +605,7 @@ async function refreshBatch(
       const run: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
         modality,
       )
-        ? () => runJobs(store, space, modality, todo)
+        ? () => runJobs(store, serial, space, modality, todo)
         : modality === "image"
           ? () => space.embedImages!(todo.map((w) => w.content as Uint8Array))
           : modality === "audio"
@@ -696,6 +712,7 @@ async function refreshBatch(
  */
 async function runJobs(
   store: Store,
+  serial: <T>(f: () => Promise<T>) => Promise<T>,
   space: Embedder,
   modality: EmbedderInput,
   todo: Wanted[],
@@ -703,7 +720,7 @@ async function runJobs(
   const jobs = space.jobs!;
   const ek = embedderKey(space);
   const recorded = new Map(
-    (await store.jobs(ek, todo))
+    (await serial(() => store.jobs(ek, todo)))
       .filter((r) => !r.segments)
       .map((r) => [vecKey(r.sha256, r.view), r.job]),
   );
@@ -712,8 +729,9 @@ async function runJobs(
     const key = vecKey(w.sha256, w.view);
     let id = recorded.get(key);
     if (id === undefined) {
-      id = await jobs.submit(modality, w.content as Uint8Array);
-      await store.recordJobs(ek, [{ sha256: w.sha256, view: w.view, job: id }]);
+      const job = await jobs.submit(modality, w.content as Uint8Array);
+      await serial(() => store.recordJobs(ek, [{ sha256: w.sha256, view: w.view, job }]));
+      id = job;
     }
     ids.set(key, id);
   }
@@ -731,7 +749,7 @@ async function runJobs(
         continue;
       }
       const failed = async (reason: string): Promise<never> => {
-        await store.removeJobs(ek, [key]);
+        await serial(() => store.removeJobs(ek, [key]));
         throw new GroveIndexError("remote_failed", `${space.id} job ${job} failed: ${reason}`, {
           details: { job, reason },
           hint: "sync again to submit it again",
@@ -742,14 +760,16 @@ async function runJobs(
       if (segs.length === 0) return failed("the job returned no embeddings");
       const only = segs[0] as (typeof segs)[number];
       if (segs.length === 1 && only.startS === undefined && only.endS === undefined) {
-        await store.cacheVectors(ek, [{ ...key, vec: only.vector }]);
-        await store.removeJobs(ek, [key]);
+        await serial(() => store.cacheVectors(ek, [{ ...key, vec: only.vector }]));
+        await serial(() => store.removeJobs(ek, [key]));
         out.set(vecKey(w.sha256, w.view), only.vector);
         continue;
       }
-      await store.cacheVectors(
-        ek,
-        segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
+      await serial(() =>
+        store.cacheVectors(
+          ek,
+          segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
+        ),
       );
       const record: JobRecord = {
         ...key,
@@ -759,7 +779,7 @@ async function runJobs(
           ...(s.endS !== undefined && { endS: s.endS }),
         })),
       };
-      await store.recordJobs(ek, [record]);
+      await serial(() => store.recordJobs(ek, [record]));
       out.set(
         vecKey(w.sha256, w.view),
         segs.map((s) => ({
@@ -784,4 +804,14 @@ async function runJobs(
     await new Promise((r) => setTimeout(r, jobs.pollIntervalMs));
   }
   return todo.map((w) => out.get(vecKey(w.sha256, w.view)) as Float32Array | JobSegment[]);
+}
+
+/** Runs each function it is given after the one before it has settled, failed or not. */
+function serialQueue(): <T>(f: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(f: () => Promise<T>) => {
+    const run = tail.then(f, f);
+    tail = run.catch(() => undefined);
+    return run;
+  };
 }

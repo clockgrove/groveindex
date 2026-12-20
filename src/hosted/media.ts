@@ -139,5 +139,6 @@ function isoSeconds(bytes: Uint8Array, view: DataView): number | undefined {
     if (d === 0xffffffffffffffffn) return undefined;
     duration = Number(d);
   } else return undefined;
-  return timescale > 0 ? duration / timescale : undefined;
+  // A fragmented MP4 leaves `mvhd` at 0 and keeps its length in `mehd` or the fragments: unmeasured.
+  return timescale > 0 && duration > 0 ? duration / timescale : undefined;
 }

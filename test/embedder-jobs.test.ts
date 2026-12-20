@@ -3,6 +3,10 @@ import { describe, it } from "node:test";
 import type { Embedder, EmbedderInput, JobStatus } from "../src/embedder.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LanceStore } from "../src/lance-store.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import type { LoadedView, Source, SourceDocument } from "../src/source.ts";
 
@@ -153,6 +157,47 @@ describe("embedder jobs", () => {
     assert.equal(script.submitted.length, 1, "nothing is submitted again");
     assert.deepEqual(script.polled, ["job1", "job1"]);
     assert.equal((await rowsOf(store)).length, 2);
+  });
+
+  it("counts nothing for a job a stopped sync left running, since only its id is polled", async () => {
+    const store = new MemoryStore();
+    const script = newScript((_, n) => (n < 2 ? { status: "processing" } : ready()));
+    const source = sourceOf({ a: [clip("film")] });
+    const o = { store, source, fields: {}, tree: "t", measure: () => ({}) };
+    await assert.rejects(run(store, jobEmbedder(0, script), source));
+    const left = await pendingWork({ ...o, embedders: [jobEmbedder(0, script)], rebuild: true });
+    assert.equal(left.video, 0);
+    assert.equal(left.spaces[0]?.measured?.videoSeconds ?? 0, 0);
+    await run(store, jobEmbedder(0, script), source);
+    assert.equal(script.submitted.length, 1);
+  });
+
+  it("records an audio and a video job of one batch on a new Lance store, each submitted once", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "jobs-lance-"));
+    try {
+      const script = newScript();
+      const embedder = jobEmbedder(1000, script);
+      const source = sourceOf({
+        a: [clip("film"), { view: "voice", kind: "audio", audio: wav(7) }],
+      });
+      for (let i = 0; i < 2; i++) {
+        const store = await LanceStore.open(dir, { embedders: [embedder], fields: {} });
+        try {
+          await refreshTree({
+            store,
+            embedders: [embedder],
+            source,
+            fields: {},
+            tree: "t",
+          });
+        } finally {
+          store.close();
+        }
+      }
+      assert.deepEqual(script.submitted.map((s) => s.kind).sort(), ["audio", "video"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("fails with the reason, forgets the job, and submits again next time", async () => {
