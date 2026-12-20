@@ -4,17 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
-  type FieldValue,
+  cosine,
   type Fields,
-  findOutliers,
-  type Hit,
-  rankingQueries,
-  rrf,
+  type FieldValue,
+  fuseHits,
+  type Index,
+  LocalIndex,
+  openIndex,
   ScriptedEmbedder,
-  SearchIndex,
   type Source,
   type SourceDocument,
-  treeKey,
+  syncSource,
+  toBase64,
 } from "groveindex";
 
 const FIELDS = {
@@ -49,7 +50,7 @@ const IMAGES: Record<string, { caption: string; fields: Record<string, FieldValu
 
 let folder: string;
 let storeDir: string;
-let index: SearchIndex;
+let index: Index;
 
 function folderSource(root: string): Source {
   return {
@@ -80,9 +81,9 @@ function folderSource(root: string): Source {
   };
 }
 
-const ids = async (q: Parameters<SearchIndex["find"]>[0]) =>
+const ids = async (q: Parameters<Index["find"]>[0]) =>
   (await index.find({ limit: 20, ...q })).hits.map((h) => h.id);
-const sorted = async (q: Parameters<SearchIndex["find"]>[0]) => (await ids(q)).sort();
+const sorted = async (q: Parameters<Index["find"]>[0]) => (await ids(q)).sort();
 
 describe("a program that imports only groveindex", () => {
   before(async () => {
@@ -96,19 +97,19 @@ describe("a program that imports only groveindex", () => {
       sidecar[id] = fields;
     }
     await writeFile(join(folder, "fields.json"), JSON.stringify(sidecar));
-    index = await SearchIndex.open({
+    index = await openIndex({
+      backend: "local",
       dir: storeDir,
+      collection: "images",
       embedder: new ScriptedEmbedder(),
-      source: folderSource(folder),
       fields: FIELDS,
-      tree: treeKey(folder),
     });
-    const stats = await index.index();
-    assert.equal(stats.written, 5);
+    const result = await syncSource(index, folderSource(folder));
+    assert.equal(result.written, 5);
   });
 
   after(async () => {
-    (index?.store as { close?: () => void } | undefined)?.close?.();
+    if (index instanceof LocalIndex) index.close();
     await rm(join(folder, ".."), { recursive: true, force: true });
   });
 
@@ -123,14 +124,14 @@ describe("a program that imports only groveindex", () => {
 
   it("finds by raw image bytes", async () => {
     const image = Buffer.from("green fern growing in a forest");
-    assert.equal((await ids({ like: { image } }))[0], "fern");
+    assert.equal((await ids({ like: { image: toBase64(image) } }))[0], "fern");
   });
 
   it("fuses words and an image, and the image list lifts", async () => {
     const wordsOnly = await ids({ words: "red" });
     const fused = await ids({
       words: "red",
-      like: { image: Buffer.from("blue lantern hanging in a garden") },
+      like: { image: toBase64(Buffer.from("blue lantern hanging in a garden")) },
     });
     assert.deepEqual(wordsOnly, ["lantern", "rose", "bridge", "fern", "garden"]);
     assert.deepEqual(fused, ["lantern", "rose", "garden", "bridge", "fern"]);
@@ -176,26 +177,34 @@ describe("a program that imports only groveindex", () => {
   });
 
   it("ranks a set by distance, the odd one out first", async () => {
-    const { ranking } = await index.outliers(["lantern", "garden", "rose", "bridge"]);
+    const members = ["lantern", "garden", "rose", "bridge"];
+    const { ranking } = await index.rank({ ids: members });
     assert.equal(ranking[0]?.id, "bridge");
     const embedder = new ScriptedEmbedder();
-    const captions = ["lantern", "garden", "rose", "bridge"].map((id) => IMAGES[id]!.caption);
-    const vectors = await embedder.embedImages(captions.map((c) => Buffer.from(c)));
-    const direct = findOutliers(
-      vectors.map((vector, i) => ({ id: ["lantern", "garden", "rose", "bridge"][i]!, vector })),
+    const vectors = await embedder.embedImages(
+      members.map((id) => Buffer.from(IMAGES[id]!.caption)),
     );
+    const mean = (i: number) =>
+      vectors.reduce((sum, v, j) => (j === i ? sum : sum + 1 - cosine(vectors[i]!, v)), 0) /
+      (vectors.length - 1);
+    const direct = members.map((id, i) => ({ id, distance: mean(i) }));
+    direct.sort((a, b) => b.distance - a.distance);
     assert.equal(direct[0]?.id, "bridge");
   });
 
-  it("composes its own ranking with the exported rrf", async () => {
-    const vector = (await new ScriptedEmbedder().embedTexts(["red lantern"]))[0]!;
-    const [imageQuery, , fullText] = rankingQueries("red lantern", { words: vector }, 5);
-    const lists: Hit[][] = [
-      await index.store.query(imageQuery!),
-      await index.store.query(fullText!),
+  it("composes its own ranking with the exported fuseHits", async () => {
+    const lists = [
+      (await index.find({ words: "red lantern", limit: 5 })).hits,
+      (await index.find({ like: { id: "lantern" }, limit: 5 })).hits,
     ];
-    const fused = rrf(lists);
-    assert.equal(fused[0]?.row.id, "lantern");
+    const fused = fuseHits(lists);
+    assert.equal(fused[0]?.id, "lantern");
     assert.ok(fused.length >= lists[0]!.length);
+  });
+
+  it("returns hits without a source path", async () => {
+    const { hits } = await index.find({ words: "red", limit: 5 });
+    assert.ok(hits.length > 0);
+    for (const h of hits) assert.equal("path" in h, false);
   });
 });

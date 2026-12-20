@@ -13,24 +13,29 @@ GroveIndex is in development and not yet published.
 An app declares its collection's fields (`string`, `number`, `strings` for a string list, `version` for a string whose `<` and `>` order as versions), and hands GroveIndex its documents through its own `Source`: each with an id, a URI, the media's path, size and modification time, text, and field values.
 
 ```ts
-import { SearchIndex, ScriptedEmbedder, treeKey } from "groveindex";
+import { openIndex, syncSource, toBase64, ScriptedEmbedder } from "groveindex";
 
-const index = await SearchIndex.open({
-  dir: ".index", // the store folder; it holds the write lock
+const index = await openIndex({
+  backend: "local",
+  dir: ".index", // the backend's folder; it holds the write lock and the store
+  collection: "images", // the caller's key; "default" when absent
   embedder: new ScriptedEmbedder(), // or loadSiglip2(modelsDir) after setupModel({ modelsDir })
-  source, // { list(), load(doc), head?(), changedSince?(commit), clean?() }
   fields: { kind: "string", widthPx: "number", tags: "strings", release: "version" },
-  tree: treeKey(folder),
+  source, // optional: { list(), load(doc), head?(), changedSince?(commit), clean?() }
 });
-await index.index();
+await syncSource(index, source);
 await index.find({ words: "red lantern", where: ["widthPx>=64", "tags=night"], limit: 10 });
 await index.find({
-  like: { image: bytes },
+  like: [{ image: toBase64(bytes) }, { id: "lantern" }],
   filter: [{ field: "kind", op: "in", value: ["lamp"] }],
 });
 ```
 
-`find` ranks by words, by an example (`like` a stored document's `id` or `uri`, or raw image bytes) or both fused by Reciprocal Rank Fusion (`rrf`, exported for an app's own rankings). With `{ also: [otherIndex] }` one query ranks across several stores (`openStore` opens one in memory, in a folder, or at an `s3://`, `gs://` or `az://` URI with credentials read from named environment variables). Under a paid embedder (`embedder.paid`), a query embeds nothing: words rank by full text and an example image's vector is found by its content hash. `status()`, `pending()` (what an index would embed, counted without embedding) and `outliers(ids)` (a set ranked by distance) complete the index. A changed field declaration starts a fresh index rebuilt from the source; older layouts are never read.
+`openIndex` returns an `Index`, a contract whose every value is plain JSON. `find` ranks by words, by examples (`{ id }`, `{ uri }`, `{ image: base64 }`, `{ vector }`, one or several) or both, narrowed by `where` and `filter`. Each hit carries its `signals`, the rankings that placed it; hits carry no source path, and `localPaths(ids)` on the local backend is the one place a path appears. `rank({ ids })` orders a set by distance, most distant first. `status()` reports the collection and its freshness, `describe()` its backend, collection, embedder and fields, and `pending(request)` or `pendingSource(index, source)` counts what a sync would embed, without embedding. `findAcross([a, b], query)` ranks across several indexes and `fuseHits(lists)` fuses hit lists by Reciprocal Rank Fusion, for an app's own rankings. Under a paid embedder (`embedder.paid`), a query embeds nothing: words rank by full text and an example image's vector is found by its content hash. A changed field declaration starts a fresh index rebuilt from the source; older layouts are never read.
+
+The collection key is the caller's and means the same on every machine; its default never depends on file paths. The backend coordinates writers: one writes at a time, and a find that refreshes from the source never waits for another writer.
+
+`openStore` opens a store in memory, in a folder, or at an `s3://`, `gs://` or `az://` URI with credentials read from named environment variables; pass it as `store` to `openIndex`.
 
 Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
 
