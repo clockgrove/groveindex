@@ -1,0 +1,107 @@
+{
+  "batchcomplete": true,
+  "continue": {
+    "gsroffset": 20,
+    "continue": "gsroffset||"
+  },
+  "query": {
+    "pages": [
+      {
+        "pageid": 32927749,
+        "ns": 6,
+        "title": "File:The Red Lantern.jpg",
+        "index": 2,
+        "imagerepository": "local",
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/wikipedia/commons/thumb/9/95/The_Red_Lantern.jpg/330px-The_Red_Lantern.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+            "thumbwidth": 320,
+            "thumbheight": 421,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/9/95/The_Red_Lantern.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:The_Red_Lantern.jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/32927749",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "The Red Lantern",
+                "source": "mediawiki-metadata"
+              },
+              "Credit": {
+                "value": "<a rel=\"nofollow\" class=\"external text\" href=\"http://library.duke.edu/rubenstein/scriptorium/sheetmusic/a/a37/a3737/\">Rare Book, Manuscript, and Special Collections Library, Duke University</a>",
+                "source": "commons-desc-page"
+              },
+              "Artist": {
+                "value": "McCarthy &amp; Fisher Inc., New York. OCLC # 815323783",
+                "source": "commons-desc-page"
+              },
+              "LicenseShortName": {
+                "value": "Public domain",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "AttributionRequired": {
+                "value": "false",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "License": {
+                "value": "pd",
+                "source": "commons-templates",
+                "hidden": ""
+              }
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 112194661,
+        "ns": 6,
+        "title": "File:Jiufen at night lantern glow.jpg",
+        "index": 3,
+        "imagerepository": "local",
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/wikipedia/commons/thumb/a/a7/Jiufen_at_night_lantern_glow.jpg/330px-Jiufen_at_night_lantern_glow.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+            "thumbwidth": 320,
+            "thumbheight": 240,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/a/a7/Jiufen_at_night_lantern_glow.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Jiufen_at_night_lantern_glow.jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/112194661",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "Jiufen at night lantern glow",
+                "source": "mediawiki-metadata"
+              },
+              "Credit": {
+                "value": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+                "source": "commons-desc-page"
+              },
+              "Artist": {
+                "value": "<a href=\"//commons.wikimedia.org/w/index.php?title=User:Sunkenbean&amp;action=edit&amp;redlink=1\" class=\"new\" title=\"User:Sunkenbean (page does not exist)\">Sunkenbean</a>",
+                "source": "commons-desc-page"
+              },
+              "LicenseShortName": {
+                "value": "CC BY-SA 4.0",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "AttributionRequired": {
+                "value": "true",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "LicenseUrl": {
+                "value": "https://creativecommons.org/licenses/by-sa/4.0",
+                "source": "commons-desc-page"
+              },
+              "License": {
+                "value": "cc-by-sa-4.0",
+                "source": "commons-templates",
+                "hidden": ""
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

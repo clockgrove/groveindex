@@ -1,5 +1,4 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
-import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
@@ -13,8 +12,11 @@ import {
 } from "./contract.ts";
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { Embedder } from "./embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
+import { publicProviders } from "./public/providers.ts";
+import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { setupModel } from "./setup.ts";
 import type { Anchor } from "./source.ts";
@@ -45,6 +47,26 @@ export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(homedir(), ".cache", "groveindex", "models");
 }
 
+export async function loadEmbedder(
+  o: Pick<SurfaceOptions, "embedder" | "models">,
+): Promise<Embedder> {
+  return o.embedder === "scripted"
+    ? new ScriptedEmbedder()
+    : await loadSiglip2(o.models ?? defaultModelsDir());
+}
+
+/** Searches public image libraries; the embedder loads on the first query and is kept. */
+export function publicSearch(
+  o: Pick<SurfaceOptions, "embedder" | "models">,
+): (query: PublicQuery) => Promise<PublicResult> {
+  let embedder: Promise<Embedder> | undefined;
+  const providers = publicProviders();
+  return async (query) => {
+    embedder ??= loadEmbedder(o);
+    return searchPublic(query, { embedder: await embedder, providers });
+  };
+}
+
 export async function openSurfaceIndex(
   o: SurfaceOptions,
   { readOnly }: { readOnly?: boolean } = {},
@@ -58,10 +80,7 @@ export async function openSurfaceIndex(
       collection,
     });
   }
-  const embedder =
-    o.embedder === "scripted"
-      ? new ScriptedEmbedder()
-      : await loadSiglip2(o.models ?? defaultModelsDir());
+  const embedder = await loadEmbedder(o);
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),
@@ -108,13 +127,6 @@ export async function folderStatus(
   const decoders = folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }).decoders?.();
   return { ...status, ...(decoders !== undefined && { decoders }) };
 }
-
-/** The package's version, from its package.json. */
-export const packageVersion = (
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-    version: string;
-  }
-).version;
 
 /**
  * Reads an example file; a file that cannot be read is `invalid_input` naming the path. An audio

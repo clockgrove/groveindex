@@ -1,0 +1,202 @@
+{
+  "batchcomplete": true,
+  "continue": {
+    "gsroffset": 20,
+    "continue": "gsroffset||"
+  },
+  "query": {
+    "pages": [
+      {
+        "pageid": 874043,
+        "ns": 6,
+        "title": "File:Kitzingen von oben.JPG",
+        "index": 13,
+        "imagerepository": "local",
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/wikipedia/commons/thumb/a/ad/Kitzingen_von_oben.JPG/330px-Kitzingen_von_oben.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+            "thumbwidth": 320,
+            "thumbheight": 240,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/a/ad/Kitzingen_von_oben.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Kitzingen_von_oben.JPG",
+            "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/874043",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "Kitzingen von oben",
+                "source": "mediawiki-metadata"
+              },
+              "Credit": {
+                "value": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+                "source": "commons-desc-page"
+              },
+              "Artist": {
+                "value": "Reinhard Brunsch",
+                "source": "commons-desc-page"
+              },
+              "LicenseShortName": {
+                "value": "Public domain",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "AttributionRequired": {
+                "value": "false",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "License": {
+                "value": "pd",
+                "source": "commons-templates",
+                "hidden": ""
+              }
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 12066819,
+        "ns": 6,
+        "title": "File:Wheelhouse at Hudsons Barn, Burn Bridge 016c.jpg",
+        "index": 9,
+        "imagerepository": "local",
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/wikipedia/commons/thumb/c/c9/Wheelhouse_at_Hudsons_Barn%2C_Burn_Bridge_016c.jpg/330px-Wheelhouse_at_Hudsons_Barn%2C_Burn_Bridge_016c.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+            "thumbwidth": 320,
+            "thumbheight": 240,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/c/c9/Wheelhouse_at_Hudsons_Barn%2C_Burn_Bridge_016c.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Wheelhouse_at_Hudsons_Barn,_Burn_Bridge_016c.jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/12066819",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "Wheelhouse at Hudsons Barn, Burn Bridge 016c",
+                "source": "mediawiki-metadata"
+              },
+              "Credit": {
+                "value": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+                "source": "commons-desc-page"
+              },
+              "Artist": {
+                "value": "Linda Spashett, <a href=\"//commons.wikimedia.org/wiki/User:Storye_book\" title=\"User:Storye book\">Storye book</a>",
+                "source": "commons-desc-page"
+              },
+              "LicenseShortName": {
+                "value": "CC BY 3.0",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "AttributionRequired": {
+                "value": "true",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "LicenseUrl": {
+                "value": "https://creativecommons.org/licenses/by/3.0",
+                "source": "commons-desc-page"
+              },
+              "License": {
+                "value": "cc-by-3.0",
+                "source": "commons-templates",
+                "hidden": ""
+              }
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 25000905,
+        "ns": 6,
+        "title": "File:St Paul-Mississippi.jpg",
+        "index": 6,
+        "imagerepository": "local",
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/wikipedia/commons/thumb/f/ff/St_Paul-Mississippi.jpg/330px-St_Paul-Mississippi.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+            "thumbwidth": 320,
+            "thumbheight": 108,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/f/ff/St_Paul-Mississippi.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:St_Paul-Mississippi.jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/25000905",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "St Paul-Mississippi",
+                "source": "mediawiki-metadata"
+              },
+              "Credit": {
+                "value": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+                "source": "commons-desc-page"
+              },
+              "Artist": {
+                "value": "WikiDeaPi",
+                "source": "commons-desc-page"
+              },
+              "LicenseShortName": {
+                "value": "CC BY-SA 3.0 de",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "AttributionRequired": {
+                "value": "true",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "LicenseUrl": {
+                "value": "https://creativecommons.org/licenses/by-sa/3.0/de/deed.en",
+                "source": "commons-desc-page"
+              },
+              "License": {
+                "value": "cc-by-sa-3.0-de",
+                "source": "commons-templates",
+                "hidden": ""
+              }
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 42106264,
+        "ns": 6,
+        "title": "File:Triumphs and wonders of the 19th century, the true mirror of a phenomenal era, a volume of original, entertaining and instructive historic and descriptive writings, showing the many and marvellous (14803464853).jpg",
+        "index": 18,
+        "imagerepository": "local",
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/wikipedia/commons/thumb/d/d9/Triumphs_and_wonders_of_the_19th_century%2C_the_true_mirror_of_a_phenomenal_era%2C_a_volume_of_original%2C_entertaining_and_instructive_historic_and_descriptive_writings%2C_showing_the_many_and_marvellous_%2814803464853%29.jpg/330px-thumbnail.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+            "thumbwidth": 320,
+            "thumbheight": 172,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/d/d9/Triumphs_and_wonders_of_the_19th_century%2C_the_true_mirror_of_a_phenomenal_era%2C_a_volume_of_original%2C_entertaining_and_instructive_historic_and_descriptive_writings%2C_showing_the_many_and_marvellous_%2814803464853%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Triumphs_and_wonders_of_the_19th_century,_the_true_mirror_of_a_phenomenal_era,_a_volume_of_original,_entertaining_and_instructive_historic_and_descriptive_writings,_showing_the_many_and_marvellous_(14803464853).jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/42106264",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "Triumphs and wonders of the 19th century, the true mirror of a phenomenal era, a volume of original, entertaining and instructive historic and descriptive writings, showing the many and marvellous (14803464853)",
+                "source": "mediawiki-metadata"
+              },
+              "Credit": {
+                "value": "<p><a rel=\"nofollow\" class=\"external free\" href=\"https://www.flickr.com/photos/internetarchivebookimages/14803464853/\">https://www.flickr.com/photos/internetarchivebookimages/14803464853/</a>\n</p>\n<ul><li>Source book page: <a rel=\"nofollow\" class=\"external free\" href=\"https://archive.org/stream/triumphswonderso01boyd/triumphswonderso01boyd#page/n368/mode/1up\">https://archive.org/stream/triumphswonderso01boyd/triumphswonderso01boyd#page/n368/mode/1up</a></li></ul>",
+                "source": "commons-desc-page"
+              },
+              "Artist": {
+                "value": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/people/126377022@N07\">Internet Archive Book Images</a>",
+                "source": "commons-desc-page"
+              },
+              "LicenseShortName": {
+                "value": "No restrictions",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "AttributionRequired": {
+                "value": "false",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "LicenseUrl": {
+                "value": "https://www.flickr.com/commons/usage/",
+                "source": "commons-desc-page"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

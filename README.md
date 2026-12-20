@@ -31,6 +31,15 @@ gidx status --folder ~/media
 
 `--folder <dir>` defaults to the current directory, `--models <dir>` says where the model is kept, and `--json` prints JSON. A failure prints `error <code>: ...` and exits 1; with `--json` the error is JSON on stderr. `--embedder scripted` is a deterministic offline embedder for tests, with a scripted audio space and transcriber; the default is `siglip2`. The folder's audio files (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `webm`, `mka`, `caf`) carry the field `media` = `audio` and are cut into 10-second mono windows at 48 kHz, each an `audio` view with its start and end. WAV decodes in GroveIndex's own code; every other format decodes through FFmpeg: the binary `--ffmpeg <path>` or `GROVEINDEX_FFMPEG` names, else `ffmpeg` on `PATH`, run as a child process with fixed arguments (`-i pipe:0`, 48 kHz mono 16-bit WAV on `pipe:1`). Without FFmpeg such audio is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found. When the index takes audio (with `--embedder scripted`; the default `siglip2` takes none), `gidx status` lists the decoders this machine decodes the folder with, also under `--remote`, and names a missing FFmpeg. `gidx find` prints each hit's moment (`transcript 0:10.0–0:15.0`), and `--like` takes an audio file as an `{ audio }` example, decoded as the folder's audio is.
 
+### Public images
+
+```sh
+gidx public red lantern --licence by --licence cc0 --limit 5
+gidx public red lantern --like photo.png --provider commons   # --provider openverse|commons
+```
+
+`gidx public` searches Openverse and Wikimedia Commons live and ranks the hits here; `--like photo.png` re-ranks them and adds none. Openverse is anonymous by default; `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` from the environment raise its limits. Each hit has its provider, landing page, licence (`"unknown"` when the provider reports none it recognises) and attribution. Thumbnails and vectors are kept for the query only and nothing enters the index. The result lists every provider call, and a paid provider is called only when named.
+
 ### Server
 
 ```sh
@@ -53,7 +62,7 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 
 ### MCP
 
-`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank` and `status`. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path inside the served folder that the server reads. Values from indexed files are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
+`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank` and `status`; `gidx mcp --public` adds `find_public`, which searches public images as `gidx public` does. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path inside the served folder that the server reads. Values from indexed files are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
 
 ```json
 {
@@ -73,6 +82,7 @@ Local mode with the model installed sends nothing. These modes send data off the
 - `--remote` sends the server the documents' ids and fields, the media bytes it asks for, your query words and example images.
 - `gidx serve` with a `--host` other than loopback serves indexed content, over MCP too, to anyone holding the key.
 - `gidx serve` with `--blob-source` reads media from that store (for `gs://`, also from the token endpoint named in the key), one object by hash.
+- `gidx public`, `find_public` (under `gidx mcp --public`) and `searchPublic` send the query words to `api.openverse.org` and `commons.wikimedia.org` and fetch thumbnails from the provider (Commons thumbnails from the host its reply names, now `thumb.wikimedia.org`). The example image never leaves the machine.
 - `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
 
 ## Use
@@ -107,6 +117,8 @@ The collection key is the caller's and means the same on every machine; its defa
 The content-addressed blob store lives in its own project, [GroveStore](https://github.com/clockgrove/grovestore).
 
 Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
+
+Public images are searched apart from the index: `searchPublic({ words, example?, providers?, limit?, licences? }, { embedder, providers: publicProviders() })` returns `{ hits, calls, providers }`, and `fusePublic(indexHits, publicHits)` gives one fused list.
 
 ## Serve
 

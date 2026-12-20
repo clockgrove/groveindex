@@ -6,16 +6,19 @@ import type { Example, FindQuery, Index } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
+import type { PublicLicence } from "./public/provider.ts";
+import type { PublicQuery } from "./public/search.ts";
 import { startServer } from "./server.ts";
+import { packageVersion } from "./version.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import {
   closeIndex,
   exampleFromFile,
   folderStatus,
-  packageVersion,
   indexFolder,
   momentOf,
   openSurfaceIndex,
+  publicSearch,
   type SurfaceOptions,
   setup,
 } from "./surface.ts";
@@ -242,6 +245,48 @@ function build(io: Io): Command {
       },
     );
 
+  sub("public")
+    .description(
+      "search public image libraries (Openverse, Wikimedia Commons) by words, ranked here",
+    )
+    .argument("<words...>", "words to search for")
+    .option("--like <file>", "an example image file; it only re-ranks")
+    .option("--provider <id>", "a provider to call (repeatable)", collect)
+    .option("--licence <code>", "a licence to keep (repeatable)", collect)
+    .option("--limit <n>", "the most hits to return")
+    .action(
+      async (
+        words: string[],
+        o: { like?: string; provider?: string[]; licence?: string[]; limit?: string },
+        cmd: Command,
+      ) => {
+        const g = globals(cmd);
+        if (g.remote !== undefined) {
+          throw invalid("public search runs on this machine.", "Drop --remote.");
+        }
+        const example = o.like === undefined ? undefined : await exampleFromFile(o.like);
+        const query: PublicQuery = {
+          words: words.join(" "),
+          ...(example !== undefined && { example: example as { image: string } }),
+          ...(o.provider !== undefined && { providers: o.provider }),
+          ...(o.licence !== undefined && { licences: o.licence as PublicLicence[] }),
+          ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+        };
+        const r = await publicSearch(g)(query);
+        const lines = r.hits.flatMap((h) => [
+          `${h.rank}. [${h.provider}] ${h.title}  ${h.licence}${h.licenceVersion ? ` ${h.licenceVersion}` : ""}  ${h.landing}`,
+          `   ${h.attribution}`,
+        ]);
+        for (const c of r.calls) {
+          if (c.error !== undefined || c.status === null || c.status < 200 || c.status > 299) {
+            const what = [c.status ?? undefined, c.error].filter((x) => x !== undefined).join(" ");
+            lines.push(`note: ${c.provider} ${c.purpose} ${what}`);
+          }
+        }
+        print(g, r, lines.join("\n"));
+      },
+    );
+
   sub("rank")
     .description("rank documents by distance from the rest, most distant first")
     .argument("<ids...>", "document ids")
@@ -325,7 +370,11 @@ function build(io: Io): Command {
 
   sub("mcp")
     .description("run the MCP server over stdio")
-    .action(async (_o, cmd: Command) => {
+    .option(
+      "--public",
+      "also offer find_public, which queries public image libraries over the network",
+    )
+    .action(async (o: { public?: boolean }, cmd: Command) => {
       const g = globals(cmd);
       let opened: Index | undefined;
       await serveMcpStdio({
@@ -336,6 +385,7 @@ function build(io: Io): Command {
         },
         ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
         ...(g.remote === undefined && { setup: () => setup(g) }),
+        ...(o.public && { public: publicSearch(g) }),
       });
       await new Promise<void>((resolve) => process.stdin.once("close", resolve));
       if (opened !== undefined) await closeIndex(opened);
