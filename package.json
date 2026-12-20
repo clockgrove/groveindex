@@ -46,6 +46,7 @@
     "pin-model": "node scripts/pin-model.ts"
   },
   "dependencies": {
+    "@clockgrove/grovestore": "~0.1.0",
     "@hono/node-server": "2.1.13",
     "@huggingface/transformers": "4.3.2",
     "@lancedb/lancedb": "0.42.1",

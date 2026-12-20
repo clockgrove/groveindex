@@ -166,6 +166,9 @@ importers:
 
   .:
     dependencies:
+      '@clockgrove/grovestore':
+        specifier: ~0.1.0
+        version: 0.1.0
       '@hono/node-server':
         specifier: 2.1.13
         version: 2.1.13(hono@5.0.3)
@@ -296,6 +299,18 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
+
+  '@clockgrove/grovestore@0.1.0':
+    resolution: {integrity: sha512-n4oe8sw5hNNcgA7+UyqKqBnPo1q7Ziu7wImRX6Ixx43Im3pFFCgJEbGMJnZRsvT10diKWVyN0Tkw3HS71UpWJg==}
+    engines: {node: '>=24'}
+    peerDependencies:
+      '@aws-sdk/client-s3': 3.1194.0
+      '@aws-sdk/lib-storage': 3.1194.0
+    peerDependenciesMeta:
+      '@aws-sdk/client-s3':
+        optional: true
+      '@aws-sdk/lib-storage':
+        optional: true
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
@@ -1269,6 +1284,8 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.10':
     optional: true
+
+  '@clockgrove/grovestore@0.1.0': {}
 
   '@emnapi/runtime@1.11.3':
     dependencies:
