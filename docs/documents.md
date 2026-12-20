@@ -4,15 +4,15 @@ Every document `put` into an index is a canonical document, as GroveConvert defi
 
 ## Fields
 
-| Field      | Holds                                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------------------------- |
-| `markdown` | The document's full text.                                                                                |
-| `metadata` | Facts about the source, such as `mediaType` and `pageCount`.                                             |
+| Field      | Holds                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------- |
+| `markdown` | The document's full text.                                                                                           |
+| `metadata` | Facts about the source, such as `mediaType` and `pageCount`.                                                        |
 | `anchors`  | Places in the source, each with an `id`: a page, a section, a time range, a sheet and range, a slide or a fragment. |
-| `segments` | Spans of the markdown (offsets) tied to an anchor id.                                                    |
-| `assets`   | Images and other files pulled out of the source, each with an id and a `sha256`.                         |
-| `warnings` | What the converter could not carry over.                                                                 |
-| `producer` | What made the document: `{ name, version, converter }`.                                                  |
+| `segments` | Spans of the markdown (offsets) tied to an anchor id.                                                               |
+| `assets`   | Images and other files pulled out of the source, each with an id and a `sha256`.                                    |
+| `warnings` | What the converter could not carry over.                                                                            |
+| `producer` | What made the document: `{ name, version, converter }`.                                                             |
 
 ## How a document arrives
 
