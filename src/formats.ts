@@ -105,13 +105,24 @@ async function firecrawl(input: unknown, options: FromFormatOptions): Promise<Pu
     ((url: string) =>
       fetchPublicImage(url, options.limit === undefined ? {} : { limit: options.limit }));
   const docs: PutDocument[] = [];
+  const used = new Set<string>();
   for (const [i, page] of pages.entries()) {
     if (!isObj(page) || !isPage(page)) throw invalid(`firecrawl page ${i} is not a page object.`);
     const meta: Obj = isObj(page.metadata) ? page.metadata : {};
-    const uri = firstString(meta.canonicalUrl, meta.url, meta.sourceURL);
-    if (uri === undefined) {
+    // canonicalUrl, else url, else sourceURL; a page whose address an earlier page of the same
+    // result already took (two pages with one canonicalUrl) takes its next one, so every page
+    // stays its own document.
+    const candidates = [meta.canonicalUrl, meta.url, meta.sourceURL]
+      .map((v) => str(v))
+      .filter((v): v is string => v !== undefined);
+    const first = candidates[0];
+    if (first === undefined) {
       throw invalid(`firecrawl page ${i} has no metadata.canonicalUrl, url or sourceURL.`);
     }
+    const uri = candidates.find((c) => !used.has(c)) ?? first;
+    let id = uri;
+    for (let n = 2; used.has(id); n++) id = `${uri}#page-${n}`;
+    used.add(id);
     const fields: FieldMap = {};
     for (const key of ["title", "description", "language", "etag", "contentType"]) {
       const s = str(meta[key]);
@@ -129,7 +140,7 @@ async function firecrawl(input: unknown, options: FromFormatOptions): Promise<Pu
     }
     if (Object.keys(nested).length > 0) metadata.page = nested;
     const doc: PutDocument = {
-      id: uri,
+      id,
       uri,
       markdown: typeof page.markdown === "string" ? page.markdown : "",
       fields,
@@ -163,9 +174,13 @@ const LIST_KEYS = ["retrievalHits", "results", "value", "items", "documents"];
 
 function workiq(input: unknown): PutDocument[] {
   const top = Array.isArray(input) ? input : [input];
-  const items: { item: Obj; retrieval?: Obj }[] = [];
+  const items: { item: Obj; retrieval?: Obj; toolMeta?: Obj }[] = [];
   for (const entry of top) {
     const v = unwrapMcp(entry);
+    // The tool result's own `_meta` (its `sensitivityLabel` among others) sits beside
+    // `structuredContent`, so it is read here, before unwrapping drops it.
+    const toolMeta = isObj(entry) && isObj(entry._meta) ? entry._meta : undefined;
+    const extra = toolMeta === undefined ? {} : { toolMeta };
     const list = Array.isArray(v) ? v : [v];
     for (const one of list) {
       if (!isObj(one)) throw invalid("Unrecognized workiq result.");
@@ -176,16 +191,25 @@ function workiq(input: unknown): PutDocument[] {
         const retrieval = Object.keys(wrapper).length > 0 ? wrapper : undefined;
         for (const item of nested as unknown[]) {
           if (!isObj(item)) throw invalid("A workiq result item is not an object.");
-          items.push(retrieval === undefined ? { item } : { item, retrieval });
+          items.push(retrieval === undefined ? { item, ...extra } : { item, retrieval, ...extra });
         }
-      } else items.push({ item: one });
+      } else items.push({ item: one, ...extra });
     }
   }
   if (items.length === 0) throw invalid("The workiq result holds no documents.");
-  return items.map(({ item, retrieval }, i) => {
+  return items.map(({ item, retrieval, toolMeta }, i) => {
     const doc = typeof item.base64Content === "string" ? blob(item, i) : retrieved(item, i);
     if (retrieval !== undefined) {
       doc.metadata = { ...doc.metadata, [key(doc.metadata, "retrieval")]: retrieval };
+    }
+    if (toolMeta !== undefined) {
+      doc.metadata = { ...doc.metadata, [key(doc.metadata, "_meta")]: toolMeta };
+    }
+    // A hit's own label wins; else the result's `_meta.sensitivityLabel`, else the wrapper's.
+    if (doc.fields?.sensitivityLabel === undefined) {
+      const wrapperMeta = isObj(retrieval?._meta) ? retrieval._meta : undefined;
+      const sensitivity = label(toolMeta?.sensitivityLabel) ?? label(wrapperMeta?.sensitivityLabel);
+      if (sensitivity !== undefined) doc.fields = { ...doc.fields, sensitivityLabel: sensitivity };
     }
     return doc;
   });
@@ -260,12 +284,17 @@ function retrieved(item: Obj, i: number): PutDocument {
   return doc;
 }
 
-function v4Public(a: number, b: number): boolean {
-  if (a === 0 || a === 10 || a === 127 || a >= 224) return false;
-  if (a === 100 && b >= 64 && b <= 127) return false;
-  if (a === 169 && b === 254) return false;
-  if (a === 172 && b >= 16 && b <= 31) return false;
-  if (a === 192 && b === 168) return false;
+/** IANA's special-purpose IPv4 ranges that are not globally reachable, refused. */
+function v4Public(a: number, b: number, c: number): boolean {
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false; // this net, private, loopback, multicast, reserved
+  if (a === 100 && b >= 64 && b <= 127) return false; // shared address space
+  if (a === 169 && b === 254) return false; // link-local
+  if (a === 172 && b >= 16 && b <= 31) return false; // private
+  if (a === 192 && b === 168) return false; // private
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return false; // IETF assignments, TEST-NET-1
+  if (a === 198 && (b === 18 || b === 19)) return false; // benchmarking
+  if (a === 198 && b === 51 && c === 100) return false; // TEST-NET-2
+  if (a === 203 && b === 0 && c === 113) return false; // TEST-NET-3
   return true;
 }
 
@@ -290,8 +319,8 @@ function v6Groups(ip: string): number[] | undefined {
 export function isPublicAddress(ip: string): boolean {
   const kind = isIP(ip);
   if (kind === 4) {
-    const [a, b] = ip.split(".").map(Number) as [number, number];
-    return v4Public(a, b);
+    const [a, b, c] = ip.split(".").map(Number) as [number, number, number];
+    return v4Public(a, b, c);
   }
   if (kind !== 6) return false;
   const g = v6Groups(ip);
@@ -306,13 +335,20 @@ export function isPublicAddress(ip: string): boolean {
     number,
   ];
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
-    return v4Public(g6 >> 8, g6 & 0xff);
+    return v4Public(g6 >> 8, g6 & 0xff, (g[7] as number) >> 8);
   }
   if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
     return false; // :: and ::1, and the deprecated IPv4-compatible form
   }
   if ((g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xff00) === 0xff00)
-    return false;
+    return false; // unique local, link-local, multicast
+  if ((g0 & 0xffc0) === 0xfec0) return false; // site-local (deprecated)
+  // NAT64 (64:ff9b::/96 and the local-use 64:ff9b:1::/48) and 6to4 (2002::/16) reach an IPv4
+  // address that a gateway translates, a private one included; refused whatever it embeds.
+  if (g0 === 0x64 && g1 === 0xff9b) return false;
+  if (g0 === 0x2002) return false;
+  if (g0 === 0x2001 && (g1 === 0 || g1 === 0xdb8)) return false; // Teredo, documentation
+  if (g0 === 0x100 && g1 === 0 && g2 === 0 && g3 === 0) return false; // discard-only
   return true;
 }
 

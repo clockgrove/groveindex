@@ -110,6 +110,36 @@ describe("firecrawl", () => {
     assert.equal(d?.metadata?.title, "inner");
   });
 
+  it("keeps every page of a crawl whose pages share one canonicalUrl, each its own document", async () => {
+    const page = (n: number, url: string, sourceURL: string) => ({
+      markdown: `Ferry page ${n} lists sailing ${n}.`,
+      metadata: { canonicalUrl: "https://example.com/ferry", url, sourceURL, title: `Ferry ${n}` },
+    });
+    const docs = await fromFormat("firecrawl", {
+      status: "completed",
+      data: [
+        page(1, "https://example.com/ferry", "https://example.com/ferry"),
+        page(2, "https://example.com/ferry?page=2", "https://example.com/ferry?page=2&utm=1"),
+        page(3, "https://example.com/ferry", "https://example.com/ferry?utm=1"),
+        page(4, "https://example.com/ferry", "https://example.com/ferry"),
+      ],
+    });
+    assert.deepEqual(
+      docs.map((d) => [d.id, d.uri]),
+      [
+        ["https://example.com/ferry", "https://example.com/ferry"],
+        ["https://example.com/ferry?page=2", "https://example.com/ferry?page=2"],
+        ["https://example.com/ferry?utm=1", "https://example.com/ferry?utm=1"],
+        ["https://example.com/ferry#page-2", "https://example.com/ferry"],
+      ],
+    );
+    const index = await open();
+    const result = await index.put(docs);
+    assert.equal(result.written.length, 4);
+    const hits = await index.find({ words: "ferry sailing", limit: 10 });
+    assert.equal(new Set(hits.hits.map((h) => h.id)).size, 4);
+  });
+
   it("puts the documents into an index, found by words, with fields and a screenshot view", async () => {
     const index = await open();
     const docs = [
@@ -183,6 +213,10 @@ describe("workiq", () => {
     assert.equal(docs[1]?.markdown, "The night shift roster rotates every fortnight.");
     assert.equal(docs[1]?.metadata?.content, "Roster summary: nights rotate.");
     assert.equal(docs[1]?.metadata?.markdown, undefined);
+    // The first hit carries no label of its own; the tool result's `_meta.sensitivityLabel` is
+    // its field, and the tool result's `_meta` is kept.
+    assert.deepEqual(docs[0]?.metadata?._meta, { sensitivityLabel: "General" });
+    assert.equal(docs[0]?.metadata?.sensitivityLabel, undefined);
     assert.deepEqual(docs[0]?.metadata?.retrieval, {
       markdown: "Two documents match: the budget plan [1] and the staff roster [2].",
       resultCount: 2,
@@ -269,7 +303,16 @@ describe("fetchPublicImage", () => {
   });
 
   it("classifies addresses", () => {
-    for (const ip of ["8.8.8.8", "2606:4700::1111", "::ffff:8.8.8.8"]) {
+    for (const ip of [
+      "8.8.8.8",
+      "2606:4700::1111",
+      "::ffff:8.8.8.8",
+      "192.0.1.1",
+      "198.20.0.1",
+      "198.51.101.1",
+      "203.0.114.1",
+      "2001:4860::8888",
+    ]) {
       assert.equal(isPublicAddress(ip), true, ip);
     }
     for (const ip of [
@@ -287,6 +330,21 @@ describe("fetchPublicImage", () => {
       "::1",
       "fc00::1",
       "fd12::1",
+      "192.0.0.1",
+      "192.0.2.1",
+      "198.18.0.1",
+      "198.19.255.1",
+      "198.51.100.1",
+      "203.0.113.1",
+      "::ffff:198.51.100.1",
+      "64:ff9b::a00:1",
+      "64:ff9b::808:808",
+      "64:ff9b:1::1",
+      "2002:a00:1::1",
+      "2001:db8::1",
+      "2001:0:4136:e378::1",
+      "100::1",
+      "fec0::1",
       "fe80::1",
       "ff02::1",
       "::ffff:10.0.0.1",

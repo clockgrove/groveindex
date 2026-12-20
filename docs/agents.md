@@ -49,7 +49,6 @@ A hit names the page by its URL, and carries its fields and where it came from:
   "rank": 1,
   "view": "",
   "media": "text",
-  "anchor": { "section": ["Harbour at dawn"] },
   "shared": {
     "id": "https://example.com/harbour",
     "uri": "https://example.com/harbour",
@@ -59,7 +58,8 @@ A hit names the page by its URL, and carries its fields and where it came from:
       "origin": "push",
       "via": "firecrawl",
       "sourceUri": "https://example.com/harbour"
-    }
+    },
+    "anchor": { "section": ["Harbour at dawn"] }
   }
 }
 ```
@@ -72,7 +72,7 @@ Filter with `where`, such as `"language=en"` or `"statusCode=200"`; the [express
 
 | Source                                                                  | Document                                                                             |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `metadata.canonicalUrl`, else `metadata.url`, else `sourceURL`          | `id` and `uri`; also `sourceUri`                                                     |
+| `metadata.canonicalUrl`, else `metadata.url`, else `sourceURL`          | `id` and `uri`; also `sourceUri` (see below for pages that share one)                |
 | `markdown`                                                              | the text                                                                             |
 | `metadata.title`, `description`, `language`, `etag`, `contentType`      | fields of the same name (an array gives its first string)                            |
 | `metadata.statusCode`                                                   | field `statusCode`, a number                                                         |
@@ -80,7 +80,9 @@ Filter with `where`, such as `"language=en"` or `"statusCode=200"`; the [express
 | all of `metadata`, and every other key of the page (`links`, `html`, …) | `metadata`. A page key that collides with a metadata key goes under `metadata.page`. |
 | the format                                                              | `via: "firecrawl"`                                                                   |
 
-A screenshot that is a `data:` URL or base64 is used as it is. An `https` URL is downloaded, only when its host resolves to public addresses alone; the download is pinned to the checked address, follows no redirects, and stops 30 seconds after it starts, however slowly bytes arrive, or at the body limit. An `http` URL or a private or loopback address is `invalid_input`, a failed download is `download_failed`, and a body over the limit is `payload_too_large`.
+Pages of one result that share a `canonicalUrl` (a paginated page, a query-string variant) each stay their own document: a page whose address an earlier page already took uses its next one (`url`, then `sourceURL`), and when all three are taken, its id is that address with `#page-2`, `#page-3` and so on.
+
+A screenshot that is a `data:` URL or base64 is used as it is. An `https` URL is downloaded, only when its host resolves to public addresses alone; the download is pinned to the checked address, follows no redirects, and stops 30 seconds after it starts, however slowly bytes arrive, or at the body limit. An `http` URL, or an address that is not globally reachable (private, loopback, link-local, shared, benchmarking and documentation ranges, and the NAT64, 6to4 and Teredo prefixes that carry an IPv4 address) is `invalid_input`, a failed download is `download_failed`, and a body over the limit is `payload_too_large`.
 
 ## A retrieve and a blob fetch
 
@@ -140,7 +142,7 @@ Search, keeping documents with one label:
 
 ### How a result is mapped
 
-The result is an MCP tool result (its `structuredContent`, else its JSON text content), that object itself, or an array of them.
+The result is an MCP tool result (its `structuredContent`, else its JSON text content), that object itself, or an array of them. The tool result's own `_meta` is kept on each of its documents as `metadata._meta`, and its `_meta.sensitivityLabel` is the field `sensitivityLabel` of each document whose item carries no label of its own.
 
 A retrieve is one item, or a list of hits under `retrievalHits`, `results`, `value`, `items` or `documents`. The wrapper's other keys (its own `markdown`, `resultCount`, `stoppedReason` and so on) are kept on each hit's document as `metadata.retrieval`. Each item:
 

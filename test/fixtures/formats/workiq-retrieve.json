@@ -5,6 +5,9 @@
       "text": "2 results"
     }
   ],
+  "_meta": {
+    "sensitivityLabel": "General"
+  },
   "structuredContent": {
     "markdown": "Two documents match: the budget plan [1] and the staff roster [2].",
     "retrievalHits": [
@@ -13,7 +16,6 @@
         "sourceUrl": "https://contoso.example.com/sites/ops/plan.docx",
         "title": "Budget plan",
         "markdown": "The ferry timetable budget covers two extra sailings.",
-        "sensitivityLabel": "General",
         "lastModifiedDateTime": "2026-01-05T09:30:00Z"
       },
       {
