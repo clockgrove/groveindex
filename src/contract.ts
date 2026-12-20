@@ -205,7 +205,7 @@ export interface Index {
   describe(): Promise<IndexDescription>;
   sync(request: SyncRequest): Promise<SyncResult>;
   pending(request: SyncRequest): Promise<PendingResult>;
-  /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent. */
+  /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   find(query: FindQuery): Promise<FindResult>;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). */

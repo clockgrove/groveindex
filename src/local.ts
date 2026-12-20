@@ -369,7 +369,10 @@ export class LocalIndex implements Index {
     }
     const hashes = [...new Set(req.views)];
     const taking = this.spaces.filter((e) => inputsOf(e).includes(kind));
-    if (taking.length === 0) return { views: [] };
+    // A transcriber needs an audio view's bytes whenever its document is rewritten.
+    if (taking.length === 0 || (kind === "audio" && this.o.transcriber !== undefined)) {
+      return { views: [] };
+    }
     let held = new Set(hashes);
     for (const space of taking) {
       const hits = await this.store.cachedVectors(
