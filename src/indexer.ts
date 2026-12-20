@@ -192,25 +192,28 @@ interface Wanted {
   sha256: string;
   view: string;
   modality: EmbedderInput;
-  content: Uint8Array | string;
+  /** None for a view that names only its hash: its vector comes from the cache or not at all. */
+  content?: Uint8Array | string;
   /** The view's length in seconds, for audio or video with a time anchor. */
   seconds?: number;
   pixels?: number;
 }
 
-/** The distinct content one space embeds from these pieces, by cache key. */
+/** The distinct content one space embeds or reads from its cache for these pieces, by cache key. */
 function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
   const takes = inputsOf(space);
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
-    if (!takes.includes(p.modality) || p.content === undefined) continue;
+    if (!takes.includes(p.modality)) continue;
     const view = VECTOR_TAG[p.modality];
+    const key = vecKey(p.sha256, view);
+    if (p.content === undefined && out.has(key)) continue;
     const seconds = secondsOf(p.anchor);
-    out.set(vecKey(p.sha256, view), {
+    out.set(key, {
       sha256: p.sha256,
       view,
       modality: p.modality,
-      content: p.content,
+      ...(p.content !== undefined && { content: p.content }),
       ...(seconds !== undefined && { seconds }),
       ...(p.pixels !== undefined && { pixels: p.pixels }),
     });
@@ -420,7 +423,7 @@ export async function pendingWork(o: {
     const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0, video: 0 };
     const todo: Wanted[] = [];
     for (const [k, w] of wanted) {
-      if (cached.has(k)) continue;
+      if (cached.has(k) || w.content === undefined) continue;
       todo.push(w);
       if (w.modality === "image") work.images++;
       else if (w.modality === "video") work.video++;
@@ -519,7 +522,9 @@ async function refreshBatch(
   );
   const calls = asked.flatMap(({ space, wanted, cached }) => {
     bySpace.set(space.id, cached);
-    const missing = [...wanted.entries()].filter(([k]) => !cached.has(k)).map(([, w]) => w);
+    const missing = [...wanted.entries()]
+      .filter(([k, w]) => !cached.has(k) && w.content !== undefined)
+      .map(([, w]) => w);
     return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
       const todo = missing.filter((w) => w.modality === modality);
       if (todo.length === 0) return [];
@@ -557,7 +562,7 @@ async function refreshBatch(
     pieces.map((p) => {
       const vectors: Row["vectors"] = {};
       for (const space of embedders) {
-        if (p.content === undefined || !inputsOf(space).includes(p.modality)) continue;
+        if (!inputsOf(space).includes(p.modality)) continue;
         const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
         if (vec) vectors[space.id] = vec;
       }

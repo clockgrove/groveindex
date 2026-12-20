@@ -12,14 +12,16 @@ export interface RecordedRequest {
   end: number;
 }
 
+type Body = string | Uint8Array;
+
 export interface Route {
   method?: string;
   /** Matched against the pathname. */
   path: string;
   status?: number;
   contentType?: string;
-  /** A string body; every "{{base}}" is replaced by the server's base URL. */
-  body: string | ((req: RecordedRequest) => string);
+  /** A string body, in which every "{{base}}" is replaced by the server's base URL; or bytes, sent as they are. */
+  body: Body | ((req: RecordedRequest) => Body);
   delayMs?: number;
 }
 
@@ -56,15 +58,15 @@ export async function startPublicServer(routes: Route[]): Promise<PublicServer> 
       const route = routes.find(
         (r) => r.path === url.pathname && (r.method === undefined || r.method === req.method),
       );
-      const finish = (status: number, type: string, body: string) => {
+      const finish = (status: number, type: string, body: Body) => {
         res.writeHead(status, { "content-type": type });
         res.end(body, () => {
           record.end = performance.now();
         });
       };
       if (!route) return finish(404, "text/plain", "not found");
-      const text = typeof route.body === "function" ? route.body(record) : route.body;
-      const body = text.replaceAll("{{base}}", base);
+      const raw = typeof route.body === "function" ? route.body(record) : route.body;
+      const body = typeof raw === "string" ? raw.replaceAll("{{base}}", base) : raw;
       const send = () => finish(route.status ?? 200, route.contentType ?? "application/json", body);
       if (route.delayMs) setTimeout(send, route.delayMs);
       else send();

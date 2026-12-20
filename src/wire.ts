@@ -1,4 +1,5 @@
 /** The HTTP wire of the index contract: operation names, request schemas, and how errors cross. */
+import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { z } from "zod";
 import type {
   Example,
@@ -142,7 +143,10 @@ export const putDocument = z
     uri: z.string().optional(),
     fields: z.record(z.string(), fieldValue).optional(),
     metadata: z.record(z.string(), z.unknown()).optional(),
-    anchors: z.array(z.object({ anchor, text: z.string() })).optional(),
+    document: z.record(z.string(), z.unknown()).optional() as unknown as z.ZodOptional<
+      z.ZodType<CanonicalDocument>
+    >,
+    assetBytes: z.record(z.string(), z.string()).optional(),
     screenshot: z.string().optional(),
     collection: z.string().optional(),
     via: z.string().optional(),

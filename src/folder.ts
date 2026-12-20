@@ -35,6 +35,7 @@ export const FOLDER_FIELDS: Fields = {
   attribution: "string",
   landing: "string",
   creator: "string",
+  mediaUrl: "string",
 };
 
 const SIDECAR_KEYS = [
@@ -45,9 +46,11 @@ const SIDECAR_KEYS = [
   "attribution",
   "landing",
   "creator",
+  "media",
+  "mediaUrl",
 ] as const;
 
-/** The provenance a saved public image keeps in its hidden sidecar `.<name>.public.json`; nothing when absent. A sidecar that cannot be read or parsed throws. */
+/** The provenance a saved public hit (an image, an audio clip, a video's poster with `media: video`) keeps in its hidden sidecar `.<name>.public.json`; nothing when absent. A sidecar that cannot be read or parsed throws. */
 async function readSidecar(
   abs: string,
 ): Promise<{ fields: Record<string, string>; stamp: string } | undefined> {

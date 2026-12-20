@@ -2,6 +2,7 @@
  * The one index contract every caller codes against. A backend implements `Index`; everything
  * it takes and returns is plain data that survives a JSON round trip.
  */
+import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
@@ -187,7 +188,7 @@ export interface Signal {
   score: number;
 }
 
-/** A document an agent hands over: exactly one of `markdown`, `bytes` (with `mediaType`) and `file`. */
+/** A document an agent hands over: exactly one of `markdown`, `bytes` (with `mediaType`), `file` and `document`. */
 export interface PutDocument {
   id: string;
   markdown?: string;
@@ -199,7 +200,10 @@ export interface PutDocument {
   uri?: string;
   fields?: Record<string, FieldValue>;
   metadata?: Record<string, unknown>;
-  anchors?: { anchor: Anchor; text: string }[];
+  /** A canonical document (GroveConvert's format), indexed as given. */
+  document?: CanonicalDocument;
+  /** The bytes of the `document`'s extracted assets, base64, by asset id. */
+  assetBytes?: Record<string, string>;
   /** base64 image */
   screenshot?: string;
   collection?: string;

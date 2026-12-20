@@ -4,6 +4,7 @@ import type { IndexHit } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { RRF_K } from "../src/find.ts";
 import {
+  PREVIEW_MAX_SECONDS,
   type PublicCandidate,
   type PublicHit,
   type PublicLicence,
@@ -11,7 +12,8 @@ import {
   providerFetch,
 } from "../src/public/provider.ts";
 import { fusePublic, searchPublic } from "../src/public/search.ts";
-import { ScriptedEmbedder } from "../src/scripted.ts";
+import { encodeWav } from "../src/audio.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { type PublicServer, type Route, startPublicServer } from "./helpers/public-server.ts";
 
 interface Item {
@@ -421,8 +423,8 @@ describe("searchPublic", () => {
     assert.equal(r.dryRun, true);
     assert.deepEqual([r.hits, r.calls, r.paidCalls], [[], [], 0]);
     assert.deepEqual(r.planned, [
-      { provider: "alpha", paid: false, search: 1, thumbnails: 6 },
-      { provider: "gamma", paid: true, search: 1, thumbnails: 6 },
+      { provider: "alpha", paid: false, search: 1, thumbnails: 6, previews: 0 },
+      { provider: "gamma", paid: true, search: 1, thumbnails: 6, previews: 0 },
     ]);
     assert.equal(r.plannedCalls, 14);
     assert.equal(server.requests.length, 0);
@@ -500,5 +502,254 @@ describe("fusePublic", () => {
       ],
     );
     assert.equal(fusePublic([idx("i1")], [pub("p1")], 1).length, 1);
+  });
+});
+
+const wavSaying = (text: string) =>
+  encodeWav(Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)), 48000);
+
+interface Work {
+  id: string;
+  title: string;
+  description?: string;
+  /** What the preview clip or the poster shows. */
+  shows?: string;
+  duration?: number;
+}
+
+function mediaProvider(
+  id: string,
+  base: string,
+  media: PublicProvider["media"],
+  extra: Partial<PublicProvider> = {},
+): PublicProvider {
+  return {
+    ...provider(id, base),
+    media,
+    async preview(candidate, ctx) {
+      const response = await providerFetch(ctx, "preview", candidate.preview as string);
+      return new Uint8Array(await response.arrayBuffer());
+    },
+    ...extra,
+  };
+}
+
+function mediaRoutes(id: string, works: Work[], clip: (text: string) => Uint8Array): Route[] {
+  const list = works.map((w) => ({
+    id: w.id,
+    title: w.title,
+    ...(w.description ? { description: w.description } : {}),
+    ...(w.duration ? { duration: w.duration } : {}),
+    ...(w.shows === undefined
+      ? {}
+      : { preview: `{{base}}/${id}/clip/${w.id}`, thumbnail: `{{base}}/${id}/poster/${w.id}` }),
+    url: `https://example.test/${id}/${w.id}.file`,
+    landing: `https://example.test/${id}/${w.id}`,
+    licence: "by",
+    attribution: `${w.title} by someone`,
+  }));
+  return [
+    { path: `/${id}/search`, body: JSON.stringify(list) },
+    ...works.flatMap((w): Route[] =>
+      w.shows === undefined
+        ? []
+        : [
+            { path: `/${id}/clip/${w.id}`, contentType: "audio/wav", body: clip(w.shows) },
+            { path: `/${id}/poster/${w.id}`, contentType: "image/jpeg", body: w.shows },
+          ],
+    ),
+  ];
+}
+
+const SOUNDS: Work[] = [
+  { id: "s1", title: "city", shows: "city traffic", duration: 12 },
+  { id: "s2", title: "sea", shows: "ocean waves", duration: 30 },
+  { id: "s3", title: "birds", shows: "morning birds", duration: 8 },
+];
+
+describe("searchPublic media", () => {
+  it("defaults to image and marks each hit with its media", async () => {
+    const { providers, embedder } = await setup();
+    const r = await searchPublic(
+      { words: "blue sea", providers: ["alpha"] },
+      { embedder, providers },
+    );
+    assert.ok(r.hits.length > 0);
+    assert.ok(r.hits.every((h) => h.media === "image"));
+  });
+
+  it("ranks audio previews by the words in the audio-text space and by an audio example", async () => {
+    server = await startPublicServer(mediaRoutes("snd", SOUNDS, wavSaying));
+    const providers = [mediaProvider("snd", server.base, ["audio"])];
+    const audioEmbedder = new ScriptedAudioEmbedder();
+    const q = { words: "ocean waves", media: "audio" as const };
+    const r = await searchPublic(q, { audioEmbedder, providers });
+    const top = r.hits.find((h) => h.id === "s2") as PublicHit;
+    assert.deepEqual(
+      top.signals.map((s) => s.signal),
+      ["provider", "words-audio"],
+    );
+    assert.equal(top.signals[1]?.rank, 1);
+    assert.equal(top.media, "audio");
+    assert.equal(top.duration, 30);
+    assert.equal(top.preview, `${server.base}/snd/clip/s2`);
+    assert.equal(top.url, "https://example.test/snd/s2.file");
+    assert.equal(top.licence, "by");
+    assert.equal(top.attribution, "sea by someone");
+    assert.deepEqual(r.calls.map((c) => c.purpose).sort(), [
+      "preview",
+      "preview",
+      "preview",
+      "search",
+    ]);
+    assert.equal(
+      r.calls.some((c) => c.purpose === "thumbnail"),
+      false,
+    );
+
+    const example = Buffer.from(wavSaying("city traffic")).toString("base64");
+    const withExample = await searchPublic(
+      { ...q, example: { audio: example } },
+      { audioEmbedder, providers },
+    );
+    assert.ok(withExample.hits.every((h) => h.signals.some((s) => s.signal === "example")));
+    assert.equal(
+      withExample.hits.find((h) => h.id === "s1")?.signals.find((s) => s.signal === "example")
+        ?.rank,
+      1,
+    );
+  });
+
+  it("embeds at most PREVIEW_MAX_SECONDS of a long preview", async () => {
+    const long = (text: string) => {
+      const samples = new Float32Array((PREVIEW_MAX_SECONDS + 15) * 48000);
+      samples.set([...text].map((c) => c.charCodeAt(0) / 256));
+      return encodeWav(samples, 48000);
+    };
+    server = await startPublicServer(mediaRoutes("snd", SOUNDS, long));
+    const providers = [mediaProvider("snd", server.base, ["audio"])];
+    const audioEmbedder = new ScriptedAudioEmbedder();
+    const seen: number[] = [];
+    const embedAudio = audioEmbedder.embedAudio.bind(audioEmbedder);
+    audioEmbedder.embedAudio = async (clips) => {
+      for (const c of clips) seen.push(c.length);
+      return embedAudio(clips);
+    };
+    await searchPublic({ words: "ocean waves", media: "audio" }, { audioEmbedder, providers });
+    assert.equal(seen.length, 3);
+    // each clip is a 16-bit mono WAV of exactly PREVIEW_MAX_SECONDS, header included
+    assert.deepEqual(seen, Array(3).fill(44 + PREVIEW_MAX_SECONDS * 48000 * 2));
+  });
+
+  it("ranks video posters by the words and the title and description by their text", async () => {
+    const works: Work[] = [
+      { id: "v1", title: "harbour", shows: "grey sky" },
+      { id: "v2", title: "calm", description: "red fox in snow", shows: "red fox" },
+      { id: "v3", title: "red fox cub" },
+    ];
+    server = await startPublicServer(mediaRoutes("vid", works, wavSaying));
+    const providers = [mediaProvider("vid", server.base, ["video"])];
+    const embedder = new ScriptedEmbedder();
+    const r = await searchPublic({ words: "red fox", media: "video" }, { embedder, providers });
+    const byId = (id: string) => r.hits.find((h) => h.id === id) as PublicHit;
+    assert.ok(r.hits.every((h) => h.media === "video"));
+    assert.equal(byId("v2").signals.find((s) => s.signal === "words-image")?.rank, 1);
+    assert.equal(
+      byId("v3").signals.some((s) => s.signal === "words-image"),
+      false,
+    );
+    assert.ok(byId("v3").signals.some((s) => s.signal === "words-text"));
+    assert.equal(byId("v3").signals.find((s) => s.signal === "words-text")?.rank, 1);
+    assert.equal(byId("v2").signals.find((s) => s.signal === "words-text")?.rank, 2);
+    assert.equal(
+      r.calls.some((c) => c.purpose === "preview"),
+      false,
+    );
+  });
+
+  it("rejects what does not fit the media kind before any request", async () => {
+    server = await startPublicServer(mediaRoutes("snd", SOUNDS, wavSaying));
+    const providers = [mediaProvider("snd", server.base, ["audio"]), provider("pic", server.base)];
+    const embedder = new ScriptedEmbedder();
+    const audioEmbedder = new ScriptedAudioEmbedder();
+    const o = { embedder, audioEmbedder, providers };
+    const b64 = Buffer.from("x").toString("base64");
+    await rejects(searchPublic({ words: "w", media: "music" as never }, o));
+    await rejects(searchPublic({ words: "w", media: "image", example: { audio: b64 } }, o));
+    await rejects(searchPublic({ words: "w", media: "audio", example: { image: b64 } }, o));
+    await rejects(searchPublic({ words: "w", media: "audio" }, { providers }));
+    await assert.rejects(
+      searchPublic({ words: "w", media: "audio", providers: ["pic"] }, o),
+      (e) =>
+        e instanceof GroveIndexError &&
+        e.code === "invalid_input" &&
+        e.message === "pic does not search audio" &&
+        String(e.hint).includes("snd") &&
+        (e.details as { provider: string; media: string }).media === "audio",
+    );
+    assert.equal(server.requests.length, 0);
+  });
+
+  it("selects by default only providers serving the kind, and a dry run plans previews", async () => {
+    server = await startPublicServer(mediaRoutes("snd", SOUNDS, wavSaying));
+    const providers = [
+      mediaProvider("snd", server.base, ["audio"]),
+      provider("pic", server.base),
+      mediaProvider("both", server.base, ["image", "video"]),
+    ];
+    const dry = await searchPublic({ words: "w", media: "audio", dryRun: true }, { providers });
+    assert.deepEqual(
+      dry.providers.map((p) => p.id),
+      ["snd"],
+    );
+    assert.deepEqual(dry.planned, [
+      { provider: "snd", paid: false, search: 1, thumbnails: 0, previews: 20 },
+    ]);
+    assert.equal(dry.plannedCalls, 21);
+    const video = await searchPublic({ words: "w", media: "video", dryRun: true }, { providers });
+    assert.deepEqual(
+      video.planned.map((x) => [x.provider, x.thumbnails, x.previews]),
+      [["both", 20, 0]],
+    );
+    const image = await searchPublic({ words: "w", dryRun: true }, { providers });
+    assert.deepEqual(
+      image.providers.map((p) => p.id),
+      ["pic", "both"],
+    );
+    assert.equal(server.requests.length, 0);
+  });
+
+  it("keeps previews for the query only: the same query fetches them again", async () => {
+    server = await startPublicServer(mediaRoutes("snd", SOUNDS, wavSaying));
+    const providers = [mediaProvider("snd", server.base, ["audio"])];
+    const audioEmbedder = new ScriptedAudioEmbedder();
+    const q = { words: "ocean waves", media: "audio" as const };
+    const first = await searchPublic(q, { audioEmbedder, providers });
+    const second = await searchPublic(q, { audioEmbedder, providers });
+    for (const r of [first, second]) {
+      assert.equal(r.calls.filter((c) => c.purpose === "preview").length, 3);
+    }
+    assert.equal(server.requests.filter((x) => x.path.includes("/clip/")).length, 6);
+  });
+
+  it("ranks a clip that cannot be decoded by provider order and records the failure", async () => {
+    const clip = (text: string) =>
+      text === "ocean waves" ? Buffer.from("not audio") : wavSaying(text);
+    server = await startPublicServer(mediaRoutes("snd", SOUNDS, clip));
+    const providers = [mediaProvider("snd", server.base, ["audio"])];
+    const audioEmbedder = new ScriptedAudioEmbedder();
+    const r = await searchPublic(
+      { words: "ocean waves", media: "audio" },
+      { audioEmbedder, providers, ffmpeg: "/nonexistent/ffmpeg" },
+    );
+    const sea = r.hits.find((h) => h.id === "s2") as PublicHit;
+    assert.deepEqual(
+      sea.signals.map((s) => s.signal),
+      ["provider"],
+    );
+    const call = r.calls.find((c) => c.url === `${server?.base}/snd/clip/s2`);
+    assert.equal(call?.purpose, "preview");
+    assert.match(call?.error ?? "", /FFmpeg/);
+    assert.equal(r.hits.length, 3);
   });
 });

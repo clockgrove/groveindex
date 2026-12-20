@@ -178,6 +178,9 @@ importers:
       '@ai-sdk/openai':
         specifier: 4.0.141
         version: 4.0.141(zod@4.6.7)
+      '@clockgrove/groveconvert':
+        specifier: 0.1.0
+        version: 0.1.0
       '@clockgrove/grovestore':
         specifier: ~0.1.0
         version: 0.1.0
@@ -199,6 +202,12 @@ importers:
       ai:
         specifier: 7.1.1
         version: 7.1.1(zod@4.6.7)
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
+      ajv-formats:
+        specifier: 3.0.1
+        version: 3.0.1(ajv@8.20.0)
       apache-arrow:
         specifier: 21.2.0
         version: 21.2.0
@@ -208,6 +217,9 @@ importers:
       commander:
         specifier: 15.1.0
         version: 15.1.0
+      csv-parse:
+        specifier: 7.0.2
+        version: 7.0.2
       hono:
         specifier: 5.0.3
         version: 5.0.3
@@ -370,6 +382,10 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
+
+  '@clockgrove/groveconvert@0.1.0':
+    resolution: {integrity: sha512-Onf1xeNRZHR1N+a6rwXX0nzN8zlnpResv7YezQMmMHQ7LZIRLtpF7+kcdKC2ifsy7AJUrpKqM593IFX31UvQcw==}
+    engines: {node: '>=24'}
 
   '@clockgrove/grovestore@0.1.0':
     resolution: {integrity: sha512-n4oe8sw5hNNcgA7+UyqKqBnPo1q7Ziu7wImRX6Ixx43Im3pFFCgJEbGMJnZRsvT10diKWVyN0Tkw3HS71UpWJg==}
@@ -939,6 +955,9 @@ packages:
   cross-spawn@7.1.2:
     resolution: {integrity: sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==}
     engines: {node: '>= 8'}
+
+  csv-parse@7.0.2:
+    resolution: {integrity: sha512-uKZghv9UmPkMVLYy//KZ9HFAIJsl7wkhoEdIL0+rhuSY9pZQlhaeGEDPIe+/w7eh81MOql8Q/9+inAGWG6ZHYA==}
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -1565,6 +1584,8 @@ snapshots:
   '@biomejs/cli-win32-x64@2.6.10':
     optional: true
 
+  '@clockgrove/groveconvert@0.1.0': {}
+
   '@clockgrove/grovestore@0.1.0': {}
 
   '@emnapi/runtime@1.11.3':
@@ -1740,7 +1761,7 @@ snapshots:
     dependencies:
       '@hono/node-server': 2.1.13(hono@4.13.27)
       ajv: 8.20.0
-      ajv-formats: 3.0.1
+      ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
       cors: 2.8.6
       cross-spawn: 7.1.2
@@ -1900,8 +1921,8 @@ snapshots:
       '@ai-sdk/provider-utils': 5.0.88(zod@4.6.7)
       zod: 4.6.7
 
-  ajv-formats@3.0.1:
-    dependencies:
+  ajv-formats@3.0.1(ajv@8.20.0):
+    optionalDependencies:
       ajv: 8.20.0
 
   ajv@8.20.0:
@@ -1988,6 +2009,8 @@ snapshots:
       path-key: 3.1.1
       shebang-command: 2.0.0
       which: 2.0.2
+
+  csv-parse@7.0.2: {}
 
   debug@4.4.3:
     dependencies:
