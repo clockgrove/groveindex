@@ -4,7 +4,7 @@ Local-first search for any media library, by words or by example, for people and
 
 GroveIndex indexes a collection of media files and ranks them by words, by an example image, or both. It runs on your machine with a pinned local model, and any app can use it. [Assetgrove](https://github.com/clockgrove/assetgrove) is a reference consumer.
 
-Setup downloads the pinned SigLIP2 model once: 689,657,771 bytes.
+Setup downloads the pinned SigLIP2 image model once: 689,657,771 bytes. `gidx setup audio` downloads the pinned CLAP htsat-unfused audio model (246,243,365 bytes) and Whisper base transcriber (138,930,955 bytes), and nothing else.
 
 GroveIndex is in development and not yet published.
 
@@ -20,25 +20,47 @@ pnpm link --global   # puts gidx on your PATH; or run `node src/cli.ts` or `npx 
 Each non-hidden file in the folder is a document whose id is its `/`-separated path relative to the folder, with the fields `folder`, `name`, `ext` and `size`; there is nothing to configure. The local index lives in `<folder>/.gidx` (`--index <dir>` moves it). `--collection <name>` names the collection, `"default"` when absent and the same on every machine.
 
 ```sh
-gidx setup                                   # downloads the model once
+gidx setup                                   # downloads the image model once (also `gidx setup image`)
+gidx setup audio                             # downloads the CLAP and Whisper models once
 gidx index ~/media                           # --rebuild embeds everything again
 gidx find red lantern --folder ~/media       # by words
 gidx find --like photo.png --where ext=png --limit 5 --folder ~/media
 gidx find --like-id sub/lantern.png --folder ~/media
 gidx rank a.png b.png --folder ~/media       # most distant first
 gidx status --folder ~/media
+gidx put note.md --id notes/1                # markdown, with optional YAML frontmatter for fields
+gidx put doc.json                            # a canonical document, a JSON array or JSONL
+cat docs.jsonl | gidx put                    # standard input when no file is given
+gidx remove notes/1 notes/2
 ```
 
-`--folder <dir>` defaults to the current directory, `--models <dir>` says where the model is kept, and `--json` prints JSON. A failure prints `error <code>: ...` and exits 1; with `--json` the error is JSON on stderr. `--embedder scripted` is a deterministic offline embedder for tests; the default is `siglip2`. A hosted embedder is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with `--embedder-key-env <NAME>`, the variable that holds its key, and optionally `--dimension <n>` and `--region <region>`; `gidx find --embed-query` also sends the query to it.
+`--folder <dir>` defaults to the current directory, `--models <dir>` says where the model is kept, and `--json` prints JSON. A failure prints `error <code>: ...` and exits 1; with `--json` the error is JSON on stderr. `--embedder scripted` is a deterministic offline embedder for tests, with a scripted audio space and transcriber; the default is `siglip2`. The folder's audio files (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `webm`, `mka`, `caf`) carry the field `media` = `audio` and are cut into 10-second mono windows at 48 kHz, each an `audio` view with its start and end. WAV decodes in GroveIndex's own code; every other format decodes through FFmpeg: the binary `--ffmpeg <path>` or `GROVEINDEX_FFMPEG` names, else `ffmpeg` on `PATH`, run as a child process with fixed arguments (`-i pipe:0`, 48 kHz mono 16-bit WAV on `pipe:1`). Without FFmpeg such audio is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found. With the default `siglip2`, gidx adds the CLAP audio space and the Whisper transcriber, each once all of its files are in the models folder (`gidx setup audio`); an index built before they were installed needs `--rebuild`. Whisper transcribes speech as English: Transformers.js detects no language, and `loadWhisper(modelsDir, manifest, { language })` names another. When the index takes audio (CLAP installed, or `--embedder scripted`), `gidx status` lists the decoders this machine decodes the folder with, also under `--remote`, and names a missing FFmpeg. `gidx find` prints each hit's moment (`transcript 0:10.0–0:15.0`), and `--like` takes an audio file as an `{ audio }` example, decoded as the folder's audio is. A hosted embedder is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with `--embedder-key-env <NAME>`, the variable that holds its key, and optionally `--dimension <n>` and `--region <region>`; `gidx find --embed-query` also sends the query to it.
 
 ### Public images
 
 ```sh
 gidx public red lantern --licence by --licence cc0 --limit 5
-gidx public red lantern --like photo.png --provider commons   # --provider openverse|commons
+gidx public red lantern --like photo.png --provider commons
+gidx public red lantern --provider unsplash --provider brave --dry-run
+gidx public red lantern --json > hits.json   # then: jq '.hits[0]' hits.json > hit.json
+gidx save hit.json
 ```
 
-`gidx public` searches Openverse and Wikimedia Commons live and ranks the hits here; `--like photo.png` re-ranks them and adds none. Openverse is anonymous by default; `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` from the environment raise its limits. Each hit has its provider, landing page, licence (`"unknown"` when the provider reports none it recognises) and attribution. Thumbnails and vectors are kept for the query only and nothing enters the index. The result lists every provider call, and a paid provider is called only when named.
+`gidx public` searches Openverse and Wikimedia Commons live and ranks the hits here; `--like photo.png` re-ranks them and adds none. Openverse is anonymous by default; `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` from the environment raise its limits. Each hit has its provider, landing page, licence (`"unknown"` when the provider reports none it recognises) and attribution. Thumbnails and vectors are kept for the query only and nothing enters the index. The result lists every provider call.
+
+Keyed and paid providers are called only when named with `--provider` (or `providers` in `find_public`), and their keys come only from the environment. A named provider whose key is not set fails with `credential_missing`, naming the variable.
+
+| Provider   | Key variable           | Rules                                                                             |
+| ---------- | ---------------------- | --------------------------------------------------------------------------------- |
+| `unsplash` | `UNSPLASH_ACCESS_KEY`  | may be hotlinked; saving first calls the photo's `download_location`              |
+| `pexels`   | `PEXELS_API_KEY`       | shown with a link back to Pexels                                                  |
+| `pixabay`  | `PIXABAY_API_KEY`      | its API replies are kept in memory for 24 hours, as its terms require             |
+| `brave`    | `BRAVE_SEARCH_API_KEY` | paid; licence `"unknown"`; stores nothing beyond the query, so it cannot be saved |
+| `serpapi`  | `SERPAPI_API_KEY`      | paid; licence `"unknown"`                                                         |
+
+Calls to a paid provider are counted in `paidCalls`. `--dry-run` validates the query and reports `planned` and `plannedCalls` per provider without any request or embedding of the result; the text output prints `paid calls: N` when N is above 0.
+
+`gidx save <hit>` takes one hit from `gidx public --json` (a file, or `-` for stdin) and copies its image to `<folder>/public/<provider>/<id>.<ext>`, with a hidden sidecar `.<file>.public.json` beside it, then indexes the folder. It refuses a provider whose rules keep nothing beyond the query, and `--remote`. The folder source adds the sidecar's `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing` and `creator` to the saved file's fields, so `--where licence=unsplash` finds it.
 
 ### Server
 
@@ -49,20 +71,19 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 
 `--key-env <name>` names another environment variable for the key. Every command works against `--remote`, and the server embeds.
 
-`--blob-source <uri>` gives the server a read-only, content-addressed blob source: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash, which is the only contract between the source and the server. A view sent as `{ sha256, mediaType }` with no image or vector is read from there and checked against the hash.
+`--blob-source <uri>` gives the server a read-only, content-addressed blob source: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash, which is the only contract between the source and the server. A view sent as `{ sha256, mediaType }` with no image or vector is read from there and checked against the hash. The server opens the source through [GroveStore](https://github.com/clockgrove/grovestore) (`@clockgrove/grovestore`). An `s3://` source needs `@aws-sdk/client-s3` and `@aws-sdk/lib-storage` 3.1194.0 installed beside GroveIndex; without them the server fails to start with `store_settings_invalid`.
 
-| `--blob-source`                                                                      | Credentials (`--blob-credential field=VARIABLE`, repeatable)                           |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| a folder (path or `file://`)                                                         | none                                                                                   |
-| `s3://bucket[/prefix]` (any S3-compatible store; `--blob-endpoint`, `--blob-region`) | `accessKeyId`, `secretAccessKey`, optional `sessionToken`                              |
-| `az://container[/prefix]`                                                            | `accountName`, `accountKey`                                                            |
-| `gs://bucket[/prefix]`                                                               | `serviceAccountKey`: the variable holds the service-account key JSON (read-only scope) |
+| `--blob-source`                                                                                            | Credentials (`--blob-credential field=VARIABLE`, repeatable) |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| a folder (path or `file://`)                                                                               | none                                                         |
+| `https://host[/path]` (read only; follows redirects)                                                       | none (never sends one)                                       |
+| `s3://bucket[/prefix]` (AWS, or an S3-compatible store such as R2 with `--blob-endpoint`; `--blob-region`) | `accessKeyId`, `secretAccessKey`, optional `sessionToken`    |
 
-`VARIABLE` is the name of an environment variable, never the value; a cloud source is not opened without its credentials. The server only reads one object by key: it never writes, lists or deletes. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`.
+`VARIABLE` is the name of an environment variable, never the value. `az://` and `gs://` are refused with `store_settings_invalid` for now, as is credential or option use on a folder or `https://` source. The server only reads one object by hash: it never writes, lists or deletes. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`.
 
 ### MCP
 
-`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank` and `status`; `gidx mcp --public` adds `find_public`, which searches public images as `gidx public` does. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path inside the served folder that the server reads. Values from indexed files are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
+`gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`; `gidx mcp --public` adds `find_public`, which searches public images as `gidx public` does (with `dryRun`, `paidCalls` and the planned calls), and `save_public { provider, id }`, which saves a hit this server's `find_public` returned and indexes it. A hit's title, creator, attribution and description are under `shared`. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path that the stdio server reads (the Streamable HTTP endpoint reads no path). `put` takes `document` or `documents`; the client's name and version come from the MCP handshake and are recorded on the document (the stateless HTTP endpoint has none). Values from indexed files, pushed documents and public providers, with their provenance and metadata, are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
 
 ```json
 {
@@ -78,11 +99,12 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 
 Local mode with the model installed sends nothing. These modes send data off the machine:
 
-- `gidx setup` fetches the model from Hugging Face (`huggingface.co`), then from the mirror (GitHub releases) if that fails. It only downloads.
-- `--remote` sends the server the documents' ids and fields, the media bytes it asks for, your query words and example images.
+- `gidx setup` and `gidx setup audio` fetch the models from Hugging Face (`huggingface.co`), then from the mirror (GitHub releases) if that fails. They only download.
+- `--remote` sends the server the documents' ids and fields, the content of documents you put, the media bytes it asks for, your query words and example images.
 - `gidx serve` with a `--host` other than loopback serves indexed content, over MCP too, to anyone holding the key.
-- `gidx serve` with `--blob-source` reads media from that store (for `gs://`, also from the token endpoint named in the key), one object by hash.
-- `gidx public`, `find_public` (under `gidx mcp --public`) and `searchPublic` send the query words to `api.openverse.org` and `commons.wikimedia.org` and fetch thumbnails from the provider (Commons thumbnails from the host its reply names, now `thumb.wikimedia.org`). The example image never leaves the machine.
+- `gidx serve` with `--blob-source` reads media from that store, one object by hash (an `https://` store follows the redirects its server sends).
+- Pushed content is embedded by the index's own embedders, a hosted one only when the caller configured it.
+- `gidx public`, `find_public` (under `gidx mcp --public`) and `searchPublic` send the query words to `api.openverse.org` and `commons.wikimedia.org` and fetch thumbnails from the provider (Commons thumbnails from the host its reply names, now `thumb.wikimedia.org`). Only when named, they also call `api.unsplash.com`, `api.pexels.com`, `pixabay.com`, `api.search.brave.com` and `serpapi.com`, with keys from `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `BRAVE_SEARCH_API_KEY` and `SERPAPI_API_KEY`; a missing key is `credential_missing`. `gidx save`, `save_public` and `savePublic` download the hit's image from the host it names (and call Unsplash's `download_location`). The example image never leaves the machine.
 - A hosted embedder, which only a caller names (`hostedEmbedder(...)` or `--embedder route/vendor/model`), sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes. A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. `pending()` sends nothing. Per route:
   - `gateway`: texts to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off.
   - `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
@@ -115,7 +137,7 @@ await index.find({
 });
 ```
 
-`openIndex` returns an `Index`, a contract whose every value is plain JSON. `find` ranks by words, by examples (`{ id }`, `{ uri }`, `{ image: base64 }`, `{ audio: base64 }`, `{ vector, space? }`, one or several) or both, narrowed by `where` and `filter`. Each hit carries its `signals`, the rankings that placed it (`words-image`, `words-audio`, `words-text`, `words-fulltext`, `example`; a vector signal names its `space`), the `media` kind of its best view and that view's `anchor`; hits carry no source path, and `localPaths(ids)` on the local backend is the one place a path appears. `rank({ ids })` orders a set by distance, most distant first. `status()` reports the collection and its freshness, `describe()` its backend, collection, embedder, `spaces`, `media`, `transcriber` and fields, and `pending(request)` or `pendingSource(index, source)` counts what a sync would embed per space, with `audioWindows` and `transcribeSeconds`, without embedding. `findAcross([a, b], query)` ranks across several indexes that describe the same spaces and `fuseHits(lists)` fuses hit lists by Reciprocal Rank Fusion, for an app's own rankings. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. An index has one or more vector spaces, one embedder each: `embedder` is the first (it takes images and text), `spaces: [...]` adds more, and each ranks the words and the views whose modality it takes. A `transcriber` (`{ id, revision, transcribe(audio) }`) turns each audio view of a changed document into `transcript` views anchored in time. `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic offline stand-ins; no audio model ships. A changed field declaration starts a fresh index rebuilt from the source; older layouts are never read.
+`openIndex` returns an `Index`, a contract whose every value is plain JSON. `find` ranks by words, by examples (`{ id }`, `{ uri }`, `{ image: base64 }`, `{ audio: base64 }`, `{ vector, space? }`, one or several) or both, narrowed by `where` and `filter`. Each hit carries its `signals`, the rankings that placed it (`words-image`, `words-audio`, `words-text`, `words-fulltext`, `example`; a vector signal names its `space`), the `media` kind of its best view and that view's `anchor`; hits carry no source path, and `localPaths(ids)` on the local backend is the one place a path appears. `rank({ ids })` orders a set by distance, most distant first. `status()` reports the collection and its freshness, `describe()` its backend, collection, embedder, `spaces`, `media`, `transcriber` and fields, and `pending(request)` or `pendingSource(index, source)` counts what a sync would embed per space, with `audioWindows` and `transcribeSeconds`, without embedding. `findAcross([a, b], query)` ranks across several indexes that describe the same spaces and `fuseHits(lists)` fuses hit lists by Reciprocal Rank Fusion, for an app's own rankings. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. An index has one or more vector spaces, one embedder each: `embedder` is the first (it takes images and text), `spaces: [...]` adds more, and each ranks the words and the views whose modality it takes. A `transcriber` (`{ id, revision, transcribe(audio) }`) turns each audio view of a changed document into `transcript` views anchored in time. A transcriber marked `paid` or `leavesMachine` runs only when the sync names it (`transcriber: "<id>"` on the request, `syncSource(index, source, { transcriber })`); `pending()` reports its `transcribeSeconds` first, and an unnamed sync that would run it fails with `invalid_input` (`details.reason: "transcriber_not_named"`). When the index takes audio and has a `source` that reports its decoders (`folderSource` does), `status()` lists them (`wav`, built in, and `ffmpeg`, `found` or not); the source decodes, so the report describes what runs. `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic offline stand-ins that hear a WAV's samples as character codes. A changed field declaration starts a fresh index rebuilt from the source; older layouts are never read.
 
 A hosted embedder is a paid one, named by the caller:
 
@@ -141,9 +163,27 @@ The collection key is the caller's and means the same on every machine; its defa
 
 The content-addressed blob store lives in its own project, [GroveStore](https://github.com/clockgrove/grovestore).
 
-Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
+Model setup (`setupModel`, with `manifest: CLAP_MANIFEST` or `WHISPER_MANIFEST` for the audio models; `setupModels` takes several) downloads a pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. Each model is pinned in its own manifest (`src/model-manifest.json`, `src/clap-manifest.json`, `src/whisper-manifest.json`): repository, revision, sha256 and bytes per file, and a mirror. `node scripts/pin-model.ts [siglip2|clap|whisper]` re-pins that manifest's revision, sha256 values and byte sizes. `loadClap(modelsDir)` opens the CLAP audio–text space (pass it in `spaces`) and `loadWhisper(modelsDir)` the Whisper transcriber (pass it as `transcriber`).
 
-Public images are searched apart from the index: `searchPublic({ words, example?, providers?, limit?, licences? }, { embedder, providers: publicProviders() })` returns `{ hits, calls, providers }`, and `fusePublic(indexHits, publicHits)` gives one fused list.
+Public images are searched apart from the index: `searchPublic({ words, example?, providers?, limit?, licences? }, { embedder, providers: publicProviders() })` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`, and `fusePublic(indexHits, publicHits)` gives one fused list. `publicProviders({ env? })` returns all seven providers; keyed and paid ones are called only when named. `savePublic(hit, { folder, providers })` copies a hit into the folder as `gidx save` does and returns `{ id, path, fields, calls }`.
+
+### Agent push
+
+`put` hands an index documents directly, without a `Source`; `remove` deletes them by id.
+
+```ts
+await index.put({
+  id: "notes/1",
+  markdown: "# ...",
+  via: "fetch",
+  sourceUri: "https://example.com/a",
+});
+await index.remove("notes/1");
+```
+
+A document has an `id` and one of `markdown`, `bytes` (base64) with `mediaType`, or `file` (a path the caller's own process reads: the library, `gidx put` or the stdio MCP server). Optional: `uri`, `fields` (declared ones), `metadata`, `anchors` (`[{ anchor, text }]`), `screenshot` (base64 image), `collection`, `via`, `sourceUri` and `retrievedAt`. Readable media types are `text/markdown`, `text/plain`, `application/json`; `image/png`, `image/jpeg`, `image/webp`, `image/gif`; `audio/wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`. Others are `unsupported_media`. A body over the limit (256 MiB; `bodyLimit` on `LocalIndex` and on `startServer`) is refused, naming the limit. On an index whose transcriber is `paid` or `leavesMachine`, a `put` of audio names it (`put(docs, { transcriber: "<id>" })`, `transcriber` on the MCP `put` tool, `gidx put --transcriber <id>`), or the whole `put` is refused before anything is written with `invalid_input` (`details.reason: "transcriber_not_named"`). `put` returns `written`, `unchanged` and what it embedded; `remove` returns `{ removed }`. Re-sending unchanged canonical content writes nothing (provenance is not canonical content); a change replaces the document.
+
+Each document records an origin: `"push"` for `put`, `"folder"` for `gidx`'s folder, a `Source`'s own `origin`, else `"source"`. A sync of one origin never removes another origin's documents, and an id another origin holds is `invalid_input`. A rebuild keeps other origins' documents unless the embedders changed. Hits carry `provenance` (`origin`, `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client`) and `metadata`.
 
 ## Serve
 
@@ -161,7 +201,9 @@ await remote.find({ words: "red lantern" });
 
 A sync has two modes. By default the server embeds: the caller sends only the view images whose content hash the server does not already hold (`heldViews`). The caller's `heldViews` asks per kind (`image` or `audio`). Given an `embedder` (and `spaces`) with the server's spaces by id and revision, the caller embeds and sends vectors by space (`vectors: { [space]: number[] }` on each view, `textVectors` for the document's text, and `vectorsBy`, the `{ id, revision }` of each space), fields and text, never media; the server then transcribes nothing. An unchanged document sends no content in either mode.
 
-`startServer` also takes `blobSource: { uri, options?: { endpoint, region }, credentialsEnv?, env? }`, a read-only content-addressed source with the layout `<root>/sha256/<64 hex>` (raw bytes). `uri` is a folder (path or `file://`), `s3://bucket[/prefix]`, `az://container[/prefix]` or `gs://bucket[/prefix]`; `credentialsEnv` maps the credential fields (`accessKeyId`, `secretAccessKey`, `sessionToken`; `accountName`, `accountKey`; `serviceAccountKey`) to the names of environment variables read from `env` (default `process.env`), never values. The server only reads one object by key; it never writes, lists or deletes. A sync view sent as `{ view, sha256, mediaType }` with no image or vector is read from the source and its bytes are checked against the hash: a mismatch is `hash_mismatch` and nothing is indexed; a hash the source lacks or refuses is `hash_unresolvable` (HTTP 422) with `details.reason` `"missing"` or `"refused"`. A view whose hash the index already holds is not read. `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`.
+`startServer` also takes `blobSource: { uri, options?: { endpoint, region }, credentialsEnv?, env?, adapters?, fetch? }`, a read-only content-addressed source with the layout `<root>/sha256/<64 hex>` (raw bytes), opened through GroveStore. `uri` is a folder (path or `file://`), `https://base[/path]` or `s3://bucket[/prefix]`; `az://`, `gs://` and any other scheme are `store_settings_invalid`. `credentialsEnv` applies to `s3://` only and maps `accessKeyId`, `secretAccessKey` and optional `sessionToken` to the names of environment variables read from `env` (default `process.env`), never values. `adapters` (GroveStore `StoreAdapter[]`) replace the built-in adapter of the same scheme; `fetch` serves `https://`. The server only reads one object by hash; it never writes, lists or deletes. A sync view sent as `{ view, sha256, mediaType }` with no image or vector is read from the source and its bytes are checked against the hash: a mismatch is `hash_mismatch` and nothing is indexed; a hash the source lacks or refuses is `hash_unresolvable` (HTTP 422) with `details.reason` `"missing"` or `"refused"`. A view whose hash the index already holds is not read. `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`.
+
+The server serves `put` and `remove` too. It reads no path a request names: the remote backend reads a `file` on the caller's side and sends its bytes, and a body over `bodyLimit` is refused with 413 naming the limit.
 
 There are no accounts, quotas or TLS. Put the server behind your own TLS terminator when it leaves the machine.
 

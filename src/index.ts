@@ -10,6 +10,7 @@ export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
 export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
 export { sha256Hex } from "./source.ts";
+export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
 export type {
   Anchor,
   LoadedDocument,
@@ -23,8 +24,22 @@ export type {
 export { cosine, inputsOf, normalize } from "./embedder.ts";
 export type { Embedder, EmbedderInput } from "./embedder.ts";
 export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
+export {
+  AUDIO_EXTENSIONS,
+  AUDIO_RATE,
+  FFMPEG_ARGS,
+  WINDOW_S,
+  audioWindows,
+  decodeAudio,
+  decodeWav,
+  encodeWav,
+  isWav,
+  resolveFfmpeg,
+} from "./audio.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
+export { loadClap } from "./clap.ts";
+export { loadWhisper } from "./whisper.ts";
 
 export { checkFields } from "./store.ts";
 export type {
@@ -37,6 +52,7 @@ export type {
   FilterOp,
   FilterTerm,
   Hit,
+  Provenance,
   Row,
   Scalar,
   Store,
@@ -61,7 +77,7 @@ export { modelFolder, modelIsInstalled, setupModel } from "./setup.ts";
 export type { SetupOptions } from "./setup.ts";
 export { pinnedDownload } from "./download.ts";
 export type { Download, PinnedDownload } from "./download.ts";
-export { MODEL_MANIFEST } from "./model-manifest.ts";
+export { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 
 export { RRF_K } from "./find.ts";
@@ -73,8 +89,23 @@ export { openverseProvider } from "./public/openverse.ts";
 export type { OpenverseOptions } from "./public/openverse.ts";
 export { commonsProvider } from "./public/commons.ts";
 export type { CommonsOptions } from "./public/commons.ts";
+export { unsplashProvider } from "./public/unsplash.ts";
+export type { UnsplashOptions } from "./public/unsplash.ts";
+export { pexelsProvider } from "./public/pexels.ts";
+export type { PexelsOptions } from "./public/pexels.ts";
+export { pixabayProvider } from "./public/pixabay.ts";
+export type { PixabayOptions } from "./public/pixabay.ts";
+export { braveProvider } from "./public/brave.ts";
+export type { BraveOptions } from "./public/brave.ts";
+export { serpapiProvider } from "./public/serpapi.ts";
+export type { SerpApiOptions } from "./public/serpapi.ts";
+export { savePublic } from "./public/save.ts";
+export type { SavedPublic, SavePublicOptions } from "./public/save.ts";
 export {
   LICENCES,
+  SITE_LICENCES,
+  credentialMissing,
+  requireCredential,
   isLicence,
   normaliseLicence,
   PUBLIC_USER_AGENT,
@@ -82,6 +113,7 @@ export {
 } from "./public/provider.ts";
 export type {
   KnownLicence,
+  SiteLicence,
   PublicLicence,
   PublicRules,
   PublicCandidate,

@@ -1,10 +1,10 @@
 import { GroveIndexError } from "../errors.ts";
 import {
+  type KnownLicence,
   normaliseLicence,
   PUBLIC_USER_AGENT,
   type PublicCandidate,
   type PublicContext,
-  type PublicLicence,
   type PublicProvider,
   type PublicSearchRequest,
   providerFetch,
@@ -30,7 +30,7 @@ interface OpenverseItem {
   attribution?: string | null;
 }
 
-const LICENCE_NAMES: Record<Exclude<PublicLicence, "unknown">, string> = {
+const LICENCE_NAMES: Record<KnownLicence, string> = {
   cc0: "CC0",
   pdm: "Public Domain Mark",
   by: "CC BY",
@@ -126,6 +126,7 @@ export function openverseProvider(o: OpenverseOptions = {}): PublicProvider {
     paid: false,
     rules: {
       cache: "query",
+      save: true,
       hotlink: false,
       note: "Openverse thumbnails are previews served through its API: fetched for one query and never kept. Link the landing page and credit the work; do not hotlink.",
     },

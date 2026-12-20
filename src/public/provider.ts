@@ -12,19 +12,24 @@ export const LICENCES = [
   "by-nc-nd",
 ] as const;
 export type KnownLicence = (typeof LICENCES)[number];
+/** Licences that are a provider site's own terms, not a Creative Commons code. */
+export const SITE_LICENCES = ["unsplash", "pexels", "pixabay"] as const;
+export type SiteLicence = (typeof SITE_LICENCES)[number];
 /** A licence code; "unknown" when the provider did not report one we recognise. Never a guess. */
-export type PublicLicence = KnownLicence | "unknown";
+export type PublicLicence = KnownLicence | SiteLicence | "unknown";
 
-/** True for a known licence code or "unknown". */
+/** True for a known licence code, a site licence or "unknown". */
 export const isLicence = (s: string): s is PublicLicence =>
-  s === "unknown" || (LICENCES as readonly string[]).includes(s);
+  s === "unknown" ||
+  (LICENCES as readonly string[]).includes(s) ||
+  (SITE_LICENCES as readonly string[]).includes(s);
 
 const BY_CODES = ["by", "by-sa", "by-nc", "by-nd", "by-nc-sa", "by-nc-nd"] as const;
 const VERSION = /^\d+(\.\d+)?$/;
 
 /** Normalises a provider's licence text ("CC BY-SA 4.0", "cc-by-sa-4.0", "by-sa", "CC0", "cc0-1.0", "pd", "pdm", "Public domain") to { licence, version? }; anything unrecognised is { licence: "unknown" }. */
 export function normaliseLicence(text: string | undefined | null): {
-  licence: PublicLicence;
+  licence: KnownLicence | "unknown";
   version?: string;
 } {
   const unknown = { licence: "unknown" as const };
@@ -50,8 +55,10 @@ export function normaliseLicence(text: string | undefined | null): {
 
 /** How a provider lets its results be kept and linked. */
 export interface PublicRules {
-  /** "query": thumbnails and vectors live for one query only; nothing is stored. */
-  cache: "query";
+  /** "query": thumbnails, vectors and replies live for one query only; { seconds }: the provider's API replies are kept in memory that long, as its terms require. */
+  cache: "query" | { seconds: number };
+  /** Whether a hit may be copied into a collection. */
+  save: boolean;
   /** Whether a caller may embed the provider's image URLs directly in its own pages. */
   hotlink: boolean;
   /** The provider's rule in words. */
@@ -75,9 +82,16 @@ export interface PublicCandidate {
   creator?: string;
   /** Text crediting the work as its licence asks, built only from what the provider reported. */
   attribution: string;
+  /** The provider's description text. */
+  description?: string;
+  /** The link back to the provider that its rules require be shown with the hit. */
+  backlink?: string;
+  /** An endpoint the provider asks to be called when the hit is saved or downloaded. */
+  downloadLocation?: string;
 }
 
-export type PublicCallPurpose = "token" | "search" | "thumbnail";
+/** "download" fetches the full image when saving; "track" is a call the provider asks for when a hit is saved. */
+export type PublicCallPurpose = "token" | "search" | "thumbnail" | "download" | "track";
 
 /** One HTTP request made to a provider. `status` is null when no response came; `error` then says why. */
 export interface PublicCall {
@@ -105,9 +119,15 @@ export interface PublicSearchRequest {
 /** A public image library, queried live. Each provider is one file; any key it uses comes only from the environment. */
 export interface PublicProvider {
   readonly id: string;
-  /** True when each call costs money; such a provider is called only when named. */
+  /** True when each call costs money. A provider with `paid` or a `credential` is called only when the caller names it. */
   readonly paid: boolean;
+  /** The environment variable holding its key and whether it is set; a provider with a credential is keyed. */
+  readonly credential?: { variable: string; present: boolean };
   readonly rules: PublicRules;
+  /** The requests its search would make now (default 1); 0 when a cached reply would answer. */
+  plan?(request: PublicSearchRequest): number;
+  /** What the provider's rules ask when a hit is saved, before the image is downloaded. */
+  save?(hit: PublicCandidate, ctx: PublicContext): Promise<void>;
   /** Candidates in the provider's own order, best first. */
   search(request: PublicSearchRequest, ctx: PublicContext): Promise<PublicCandidate[]>;
   /** The thumbnail's encoded bytes. */
@@ -133,6 +153,27 @@ export interface PublicHit extends PublicCandidate {
 export const PUBLIC_USER_AGENT = `GroveIndex/${packageVersion} (https://github.com/clockgrove/groveindex; public image search)`;
 
 /** Fetches with a 15 s timeout through ctx and throws GroveIndexError("remote_failed") on a non-2xx status. */
+/** Query parameters that carry an API key, removed from every URL GroveIndex records or reports. */
+const SECRET_PARAMS = ["key", "api_key", "client_id", "access_key"];
+
+/** `url` without the query parameters that carry an API key. */
+export function redactUrl(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  let changed = false;
+  for (const name of SECRET_PARAMS) {
+    if (u.searchParams.has(name)) {
+      u.searchParams.delete(name);
+      changed = true;
+    }
+  }
+  return changed ? u.toString() : url;
+}
+
 export async function providerFetch(
   ctx: PublicContext,
   purpose: PublicCallPurpose,
@@ -147,8 +188,21 @@ export async function providerFetch(
     throw new GroveIndexError(
       "remote_failed",
       `${purpose} request failed with HTTP ${response.status}`,
-      { details: { url, status: response.status } },
+      { details: { url: redactUrl(url), status: response.status } },
     );
   }
   return response;
+}
+
+/** The error for a named provider whose API key is not set. */
+export function credentialMissing(provider: string, variable: string): GroveIndexError {
+  return new GroveIndexError("credential_missing", `${provider} needs an API key`, {
+    hint: `Set ${variable} in the environment to the ${provider} API key.`,
+    details: { provider, variable },
+  });
+}
+
+/** Throws credentialMissing when the provider is keyed and its key is absent. */
+export function requireCredential(p: PublicProvider): void {
+  if (p.credential && !p.credential.present) throw credentialMissing(p.id, p.credential.variable);
 }

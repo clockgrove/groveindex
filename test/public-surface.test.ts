@@ -32,7 +32,24 @@ const THUMBS: Record<string, string> = {
   [commonsThumb(42106264)]: "Triumphs and wonders of the 19th century",
 };
 
-const { OPENVERSE_CLIENT_ID: _a, OPENVERSE_CLIENT_SECRET: _b, ...baseEnv } = process.env;
+const {
+  OPENVERSE_CLIENT_ID: _a,
+  OPENVERSE_CLIENT_SECRET: _b,
+  UNSPLASH_ACCESS_KEY: _c,
+  PEXELS_API_KEY: _d,
+  PIXABAY_API_KEY: _e,
+  BRAVE_SEARCH_API_KEY: _f,
+  SERPAPI_API_KEY: _g,
+  ...baseEnv
+} = process.env;
+
+const KEYS = {
+  UNSPLASH_ACCESS_KEY: "u-key",
+  PEXELS_API_KEY: "p-key",
+  PIXABAY_API_KEY: "x-key",
+  BRAVE_SEARCH_API_KEY: "b-key",
+  SERPAPI_API_KEY: "s-key",
+};
 
 let server: PublicServer;
 let childEnv: Record<string, string | undefined>;
@@ -41,6 +58,26 @@ before(async () => {
   server = await startPublicServer([
     { path: "/v1/images/", body: fixture("openverse/search.json") },
     { path: "/w/api.php", body: fixture("commons/search.json") },
+    { path: "/search/photos", body: fixture("unsplash/search.json") },
+    { path: "/photos/eOLpJytrbsQ/download", body: '{"url":"x"}' },
+    { path: "/photos/Mv9hjnEUHR4/download", body: '{"url":"x"}' },
+    { path: "/v1/search", body: fixture("pexels/search.json") },
+    { path: "/api/", body: fixture("pixabay/search.json") },
+    { path: "/res/v1/images/search", body: fixture("brave/search.json") },
+    { path: "/search.json", body: fixture("serpapi/search.json") },
+    ...[
+      "/photo-eOLpJytrbsQ",
+      "/photo-Mv9hjnEUHR4",
+      "/get/g95893_150.jpg",
+      "/get/g73424_150.jpg",
+    ].map((path) => ({ path, contentType: "image/jpeg", body: "coffee mug" })),
+    ...[1, 2, 3].flatMap((n) =>
+      ["brave", "serpapi"].map((v) => ({
+        path: `/thumbs/${v}-${n}.jpg`,
+        contentType: "image/jpeg",
+        body: "old stone bridge",
+      })),
+    ),
     ...Object.entries(THUMBS).map(([path, body]) => ({
       path,
       contentType: "image/jpeg",
@@ -51,6 +88,11 @@ before(async () => {
     ...baseEnv,
     GIDX_OPENVERSE_URL: server.base,
     GIDX_COMMONS_URL: `${server.base}/w/api.php`,
+    GIDX_UNSPLASH_URL: server.base,
+    GIDX_PEXELS_URL: server.base,
+    GIDX_PIXABAY_URL: server.base,
+    GIDX_BRAVE_URL: server.base,
+    GIDX_SERPAPI_URL: server.base,
   };
 });
 after(() => server.close());
@@ -200,8 +242,143 @@ describe("gidx public", () => {
   });
 });
 
+describe("keyed and paid providers from the command line", () => {
+  test("a named keyed provider without its key is credential_missing naming the variable", async () => {
+    const before = server.requests.length;
+    const r = await gidx([
+      "public",
+      "coffee",
+      "--provider",
+      "unsplash",
+      "--embedder",
+      "scripted",
+      "--json",
+    ]);
+    assert.equal(r.code, 1);
+    const err = (JSON.parse(r.stderr) as { error: { code: string; hint: string } }).error;
+    assert.equal(err.code, "credential_missing");
+    assert.match(err.hint, /UNSPLASH_ACCESS_KEY/);
+    assert.equal(server.requests.length, before);
+  });
+
+  test("--dry-run reports the planned calls and makes none", async () => {
+    const before = server.requests.length;
+    const env = { ...childEnv, ...KEYS };
+    const r = await gidx(
+      [
+        "public",
+        "coffee",
+        "--provider",
+        "brave",
+        "--provider",
+        "unsplash",
+        "--dry-run",
+        "--json",
+        "--embedder",
+        "scripted",
+      ],
+      env,
+    );
+    assert.equal(r.code, 0, r.stderr);
+    const out = JSON.parse(r.stdout) as {
+      dryRun: boolean;
+      plannedCalls: number;
+      paidCalls: number;
+      planned: { provider: string; paid: boolean }[];
+      hits: unknown[];
+    };
+    assert.equal(out.dryRun, true);
+    assert.deepEqual(out.planned.map((p) => p.provider).sort(), ["brave", "unsplash"]);
+    assert.ok(out.plannedCalls > 0);
+    assert.equal(out.paidCalls, 0);
+    assert.deepEqual(out.hits, []);
+    assert.equal(server.requests.length, before);
+
+    // no model is loaded: the models folder is empty and the default embedder is asked for
+    const text = await gidx(["public", "coffee", "--provider", "brave", "--dry-run"], {
+      ...env,
+      GIDX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
+    });
+    assert.equal(text.code, 0, text.stderr);
+    assert.match(text.stdout, /^planned calls: \d+$/m);
+  });
+
+  test("a default search never reaches keyed or paid routes, and a paid one prints its count", async () => {
+    const dir = await tempDir("public-cli");
+    try {
+      const env = { ...childEnv, ...KEYS };
+      const before = server.requests.length;
+      const r = await gidx(
+        ["public", "stone", "bridge", "--embedder", "scripted", "--json", "--folder", dir],
+        env,
+      );
+      assert.equal(r.code, 0, r.stderr);
+      const paths = server.requests.slice(before).map((q) => q.path);
+      for (const keyed of ["/search/photos", "/v1/search", "/api/", "/res/v1", "/search.json"]) {
+        assert.equal(
+          paths.some((p) => p.startsWith(keyed)),
+          false,
+          keyed,
+        );
+      }
+      const paid = await gidx(
+        ["public", "stone", "bridge", "--provider", "brave", "--embedder", "scripted"],
+        env,
+      );
+      assert.equal(paid.code, 0, paid.stderr);
+      assert.match(paid.stdout, /^paid calls: [1-9]\d*$/m);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+});
+
+describe("gidx save", () => {
+  test("copies an Openverse hit into the folder and indexes it", async () => {
+    const dir = await tempDir("public-cli");
+    try {
+      const out = await publicJson(dir, "stone", "bridge", "--provider", "openverse");
+      const { url: _url, ...hit } = out.hits[0] as Hit & { url?: string };
+      await writeFile(join(dir, "hit.json"), JSON.stringify(hit));
+      const flags = ["--embedder", "scripted", "--folder", dir];
+      const r = await gidx(["save", join(dir, "hit.json"), "--json", ...flags]);
+      assert.equal(r.code, 0, r.stderr);
+      const saved = (JSON.parse(r.stdout) as { saved: { id: string; fields: { licence: string } } })
+        .saved;
+      assert.match(saved.id, /^public\/openverse\/.+\.jpg$/);
+      assert.equal(existsSync(join(dir, saved.id)), true);
+      assert.equal(saved.fields.licence, hit.licence);
+
+      const found = await gidx([
+        "find",
+        "bridge",
+        "--where",
+        "provider=openverse",
+        "--json",
+        ...flags,
+      ]);
+      assert.equal(found.code, 0, found.stderr);
+      const hits = (JSON.parse(found.stdout) as { hits: { id: string }[] }).hits;
+      assert.deepEqual(
+        hits.map((h) => h.id),
+        [saved.id],
+      );
+
+      const bad = await gidx(["save", join(dir, "nope.json"), "--json", ...flags]);
+      assert.equal(bad.code, 1);
+      assert.match(bad.stderr, /invalid_input/);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+});
+
 describe("find_public", () => {
-  async function withClient(args: string[], run: (c: Client) => Promise<void>) {
+  async function withClient(
+    args: string[],
+    run: (c: Client, dir: string) => Promise<void>,
+    env = childEnv,
+  ) {
     const dir = await tempDir("public-mcp");
     const client = new Client({ name: "test", version: "0" });
     try {
@@ -210,10 +387,10 @@ describe("find_public", () => {
           command: process.execPath,
           args: ["src/cli.ts", "mcp", "--embedder", "scripted", ...args, "--folder", dir],
           cwd: ROOT,
-          env: childEnv as Record<string, string>,
+          env: env as Record<string, string>,
         }),
       );
-      await run(client);
+      await run(client, dir);
     } finally {
       await client.close();
       await cleanup(dir);
@@ -241,5 +418,129 @@ describe("find_public", () => {
       const names = (await client.listTools()).tools.map((t) => t.name);
       assert.equal(names.includes("find_public"), false);
     });
+  });
+
+  test("keeps every provider's text under shared and counts paid calls", async () => {
+    await withClient(
+      ["--public"],
+      async (client) => {
+        const r = await client.callTool({
+          name: "find_public",
+          arguments: {
+            words: "stone bridge coffee",
+            providers: [
+              "openverse",
+              "commons",
+              "unsplash",
+              "pexels",
+              "pixabay",
+              "brave",
+              "serpapi",
+            ],
+            limit: 50,
+          },
+        });
+        assert.notEqual(r.isError, true, JSON.stringify(r.content));
+        const data = r.structuredContent as {
+          paidCalls: number;
+          hits: { provider: string; shared: Record<string, string> }[];
+        };
+        assert.deepEqual([...new Set(data.hits.map((h) => h.provider))].sort(), [
+          "brave",
+          "commons",
+          "openverse",
+          "pexels",
+          "pixabay",
+          "serpapi",
+          "unsplash",
+        ]);
+        assert.ok(data.paidCalls > 0);
+        for (const h of data.hits) {
+          const { shared, ...outside } = h;
+          assert.ok(shared.title && shared.attribution, JSON.stringify(h));
+          const text = new Set(
+            [shared.title, shared.attribution, shared.description, shared.creator].filter(
+              (t): t is string => typeof t === "string",
+            ),
+          );
+          for (const v of Object.values(outside)) {
+            if (typeof v === "string") assert.equal(text.has(v), false, v);
+          }
+        }
+        assert.ok(data.hits.some((h) => h.shared.description !== undefined));
+      },
+      { ...childEnv, ...KEYS },
+    );
+  });
+
+  test("dryRun makes no request, and save_public only saves a hit it returned", async () => {
+    await withClient(
+      ["--public"],
+      async (client, dir) => {
+        const names = (await client.listTools()).tools.map((t) => t.name);
+        assert.ok(names.includes("save_public"));
+        const before = server.requests.length;
+        const dry = await client.callTool({
+          name: "find_public",
+          arguments: { words: "coffee", providers: ["unsplash"], dryRun: true },
+        });
+        const plan = dry.structuredContent as { dryRun: boolean; plannedCalls: number };
+        assert.equal(plan.dryRun, true);
+        assert.ok(plan.plannedCalls > 0);
+        assert.equal(server.requests.length, before);
+
+        const unknown = await client.callTool({
+          name: "save_public",
+          arguments: { provider: "unsplash", id: "eOLpJytrbsQ" },
+        });
+        assert.equal(unknown.isError, true);
+        assert.match(JSON.stringify(unknown.content), /find_public first/);
+
+        await client.callTool({
+          name: "find_public",
+          arguments: { words: "coffee", providers: ["unsplash"] },
+        });
+        const mark = server.requests.length;
+        const saved = await client.callTool({
+          name: "save_public",
+          arguments: { provider: "unsplash", id: "eOLpJytrbsQ" },
+        });
+        assert.notEqual(saved.isError, true, JSON.stringify(saved.content));
+        const data = saved.structuredContent as {
+          notice: string;
+          id: string;
+          shared: { fields: { licence: string; attribution: string } };
+        };
+        assert.ok(data.notice.length > 0);
+        assert.equal(data.shared.fields.licence, "unsplash");
+        assert.match(server.requests[mark]?.path ?? "", /^\/photos\/eOLpJytrbsQ\/download\?ixid=/);
+        assert.equal(existsSync(join(dir, data.id)), true);
+
+        const found = await client.callTool({
+          name: "find",
+          arguments: { words: "coffee", where: ["licence=unsplash"] },
+        });
+        const hits = (found.structuredContent as { hits: { shared: { id: string } }[] }).hits;
+        assert.deepEqual(
+          hits.map((h) => h.shared.id),
+          [data.id],
+        );
+
+        const braveFound = await client.callTool({
+          name: "find_public",
+          arguments: { words: "stone bridge fog", providers: ["brave"] },
+        });
+        const braveHits = (braveFound.structuredContent as { hits: { shared: { id: string } }[] })
+          .hits;
+        assert.ok(braveHits.length > 0);
+        const braveSave = await client.callTool({
+          name: "save_public",
+          arguments: { provider: "brave", id: braveHits[0]?.shared.id },
+        });
+        assert.equal(braveSave.isError, true);
+        assert.match(JSON.stringify(braveSave.content), /find_public first/);
+      },
+      { ...childEnv, ...KEYS },
+    );
   });
 });

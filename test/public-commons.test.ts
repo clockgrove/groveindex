@@ -181,6 +181,26 @@ test("a failed thumbnail rejects as remote_failed and the chain continues", asyn
   }
 });
 
+test("ImageDescription becomes plain-text description, omitted when absent", async () => {
+  const pages = structuredClone(PAGES) as unknown as {
+    imageinfo: { extmetadata: Record<string, { value: string }> }[];
+  }[];
+  (pages[0] as (typeof pages)[0]).imageinfo[0]!.extmetadata.ImageDescription = {
+    value: "<p>A <b>stone</b> bridge</p>",
+  };
+  const server = await startPublicServer([
+    { path: "/w/api.php", body: JSON.stringify({ query: { pages } }) },
+  ]);
+  try {
+    const found = await providerFor(server.base).search({ words: "x", limit: 10 }, ctx);
+    const described = found.filter((c) => c.description !== undefined);
+    assert.equal(described.length, 1);
+    assert.equal(described[0]?.description, "A stone bridge");
+  } finally {
+    await server.close();
+  }
+});
+
 test("numeric and named character references in metadata are decoded", async () => {
   const server = await startPublicServer([
     { path: "/w/api.php", body: fixture("commons/entities.json") },

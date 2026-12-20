@@ -1,0 +1,71 @@
+import { decodeWav, isWav, toMono48k } from "./audio.ts";
+import type { Embedder } from "./embedder.ts";
+import { normalize } from "./embedder.ts";
+import { GroveIndexError } from "./errors.ts";
+import { CLAP_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import { assertSupportedPlatform } from "./platform.ts";
+import { assertModelFiles, requireDimension } from "./siglip2.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: Transformers.js is loaded untyped
+type Tjs = Record<string, any>;
+
+/** CLAP htsat-unfused: audio part fp32, text part int8, remote models off. */
+export async function loadClap(
+  modelsDir: string,
+  manifest: ModelManifest = CLAP_MANIFEST,
+  options: { platform?: { platform: string; arch: string } } = {},
+): Promise<Embedder> {
+  assertSupportedPlatform(options.platform);
+  const dimension = requireDimension(manifest);
+  await assertModelFiles(modelsDir, manifest);
+  const tjs: Tjs = await import("@huggingface/transformers");
+  tjs.env.allowRemoteModels = false;
+  tjs.env.allowLocalModels = true;
+  tjs.env.localModelPath = modelsDir;
+  tjs.env.useBrowserCache = false;
+  const name = manifest.id;
+  const opts = { local_files_only: true };
+  const tokenizer = await tjs.AutoTokenizer.from_pretrained(name, opts);
+  const processor = await tjs.AutoProcessor.from_pretrained(name, opts);
+  const textModel = await tjs.ClapTextModelWithProjection.from_pretrained(name, {
+    ...opts,
+    dtype: "q8",
+  });
+  const audioModel = await tjs.ClapAudioModelWithProjection.from_pretrained(name, {
+    ...opts,
+    dtype: "fp32",
+  });
+
+  const rows = (t: { data: Float32Array; dims: number[] }): Float32Array[] => {
+    const dim = t.dims[t.dims.length - 1] as number;
+    const n = t.dims[0] as number;
+    return Array.from({ length: n }, (_, i) => normalize(t.data.slice(i * dim, (i + 1) * dim)));
+  };
+
+  return {
+    id: manifest.id,
+    revision: manifest.revision,
+    dimension,
+    inputs: ["text", "audio"],
+    async embedTexts(texts) {
+      const inputs = tokenizer(texts, { padding: true, truncation: true });
+      const out = await textModel(inputs);
+      return rows(out.text_embeds);
+    },
+    async embedAudio(clips) {
+      const out: Float32Array[] = [];
+      for (const bytes of clips) {
+        if (!isWav(bytes)) {
+          throw new GroveIndexError("invalid_input", "CLAP embeds WAV audio only.", {
+            hint: "Decode the clip to WAV first.",
+          });
+        }
+        const samples = toMono48k(decodeWav(bytes));
+        const inputs = await processor(samples);
+        const res = await audioModel(inputs);
+        out.push(...rows(res.audio_embeds));
+      }
+      return out;
+    },
+  };
+}

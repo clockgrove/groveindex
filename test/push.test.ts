@@ -1,0 +1,292 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { type PutDocument, syncSource } from "../src/contract.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
+import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
+import { MemoryStore } from "../src/memory-store.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
+import type { Store } from "../src/store.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const dirs: string[] = [];
+const locals: LocalIndex[] = [];
+after(async () => {
+  for (const l of locals) l.close();
+  await cleanup(...dirs);
+});
+
+async function open(extra: Partial<LocalIndexOptions> = {}) {
+  const dir = await tempDir("push");
+  dirs.push(dir);
+  const memory = new MemoryStore();
+  const counts = { upsert: 0, putSources: 0 };
+  const store = new Proxy(memory, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target);
+      if (prop !== "upsert" && prop !== "putSources") return value;
+      return (...args: unknown[]) => {
+        counts[prop]++;
+        return (value as (...a: unknown[]) => unknown).apply(target, args);
+      };
+    },
+  }) as Store;
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: FOLDER_FIELDS,
+    store,
+    ...extra,
+  });
+  locals.push(index);
+  return { index, dir, counts };
+}
+
+const code = (c: string, text?: string) => (e: unknown) => {
+  assert.ok(e instanceof GroveIndexError, String(e));
+  assert.equal(e.code, c);
+  if (text !== undefined) assert.ok(e.message.includes(text), e.message);
+  return true;
+};
+
+const client = { name: "agent", version: "1.2" };
+
+describe("put and remove", () => {
+  it("indexes markdown, bytes and files, found by words, with provenance and metadata", async () => {
+    const { index, dir } = await open();
+    const files = await tempDir("push-files");
+    dirs.push(files);
+    await writeFile(join(files, "note.md"), "# Harbour\nfishing boats at the harbour");
+    await writeFile(join(files, "plain.txt"), "granite quarry above the valley");
+    const one = await index.put(
+      {
+        id: "a",
+        markdown: "lantern glowing on a wooden porch",
+        via: "fetch",
+        sourceUri: "https://example.test/a",
+        retrievedAt: "2026-01-01T00:00:00Z",
+        metadata: { rank: 3, nested: { ok: true } },
+      },
+      { client },
+    );
+    assert.deepEqual(one.written, ["a"]);
+    const hit = (await index.find({ words: "lantern porch" })).hits[0];
+    assert.equal(hit?.id, "a");
+    assert.equal(hit.provenance.origin, "push");
+    assert.equal(hit.provenance.via, "fetch");
+    assert.equal(hit.provenance.sourceUri, "https://example.test/a");
+    assert.equal(hit.provenance.retrievedAt, "2026-01-01T00:00:00Z");
+    assert.ok(hit.provenance.pushedAt);
+    assert.deepEqual(hit.provenance.client, client);
+    assert.deepEqual(hit.metadata, { rank: 3, nested: { ok: true } });
+
+    const batch: PutDocument[] = [
+      { id: "img", bytes: Buffer.from("crystal cave").toString("base64"), mediaType: "image/png" },
+      {
+        id: "txt",
+        bytes: Buffer.from("river delta wetlands").toString("base64"),
+        mediaType: "text/plain; charset=utf-8",
+      },
+      { id: "md", file: join(files, "note.md") },
+      { id: "plain", file: join(files, "plain.txt") },
+    ];
+    const result = await index.put(batch);
+    assert.deepEqual(result.written, ["img", "txt", "md", "plain"]);
+    for (const [words, id] of [
+      ["crystal cave", "img"],
+      ["river delta", "txt"],
+      ["harbour boats", "md"],
+      ["granite quarry", "plain"],
+    ] as const) {
+      assert.equal((await index.find({ words })).hits[0]?.id, id);
+    }
+    assert.equal((await index.status()).documents, 5);
+    await assert.rejects(
+      index.put({ id: "gone", file: join(dir, "missing.md") }),
+      code("invalid_input", "missing.md"),
+    );
+  });
+
+  it("writes nothing for unchanged content, even with another retrievedAt", async () => {
+    const { index, counts } = await open();
+    const doc = { id: "a", markdown: "lantern porch", retrievedAt: "2026-01-01T00:00:00Z" };
+    await index.put(doc, { client });
+    const pushedAt = (await index.find({ words: "lantern" })).hits[0]?.provenance.pushedAt;
+    const before = { ...counts };
+    const again = await index.put({ ...doc, retrievedAt: "2026-02-02T00:00:00Z" }, { client });
+    assert.deepEqual(again, {
+      written: [],
+      unchanged: ["a"],
+      embeddedImages: 0,
+      embeddedTexts: 0,
+      embeddedAudio: 0,
+      transcribedSeconds: 0,
+    });
+    assert.deepEqual(counts, before);
+    assert.equal((await index.find({ words: "lantern" })).hits[0]?.provenance.pushedAt, pushedAt);
+  });
+
+  it("replaces a document whose markdown or metadata changed", async () => {
+    const { index } = await open();
+    await index.put({ id: "a", markdown: "lantern porch", metadata: { v: 1 } });
+    assert.deepEqual(
+      (await index.put({ id: "a", markdown: "lantern porch", metadata: { v: 2 } })).written,
+      ["a"],
+    );
+    assert.deepEqual((await index.find({ words: "lantern" })).hits[0]?.metadata, { v: 2 });
+    await index.put({ id: "a", markdown: "crystal cave" });
+    assert.equal((await index.find({ words: "crystal" })).hits[0]?.id, "a");
+    assert.equal(
+      (await index.find({ words: "lantern" })).hits.filter((h) => h.id === "a").length,
+      1,
+    );
+    assert.ok(
+      !(await index.find({ words: "lantern" })).hits.some((h) => h.text?.includes("lantern")),
+    );
+    assert.equal((await index.status()).documents, 1);
+  });
+
+  it("removes a document and skips an unknown id", async () => {
+    const { index } = await open();
+    await index.put([
+      { id: "a", markdown: "lantern porch" },
+      { id: "b", markdown: "crystal cave" },
+    ]);
+    assert.deepEqual(await index.remove("a"), { removed: 1 });
+    assert.equal((await index.status()).documents, 1);
+    assert.ok(!(await index.find({ words: "lantern" })).hits.some((h) => h.id === "a"));
+    assert.deepEqual(await index.remove(["nope", "zip"]), { removed: 0 });
+  });
+
+  it("refuses a media type it cannot read and accepts image and audio", async () => {
+    const zip = {
+      id: "z",
+      bytes: Buffer.from("x").toString("base64"),
+      mediaType: "application/zip",
+    };
+    const { index } = await open();
+    await assert.rejects(index.put(zip), code("unsupported_media", "application/zip"));
+    await index.put({
+      id: "i",
+      bytes: Buffer.from("x").toString("base64"),
+      mediaType: "IMAGE/PNG",
+    });
+    const audio = await open({ spaces: [new ScriptedAudioEmbedder()] });
+    const r = await audio.index.put({
+      id: "w",
+      bytes: Buffer.from("a tone").toString("base64"),
+      mediaType: "audio/wav",
+    });
+    assert.deepEqual(r.written, ["w"]);
+    assert.ok(r.embeddedAudio > 0);
+    const files = await tempDir("push-files");
+    dirs.push(files);
+    await writeFile(join(files, "x.bin"), "x");
+    await assert.rejects(
+      index.put({ id: "f", file: join(files, "x.bin") }),
+      code("unsupported_media", "application/octet-stream"),
+    );
+  });
+
+  it("refuses a body over the limit, in bytes or in a file", async () => {
+    const { index } = await open({ bodyLimit: 16 });
+    await assert.rejects(
+      index.put({ id: "m", markdown: "x".repeat(17) }),
+      code("invalid_input", "16"),
+    );
+    await assert.rejects(
+      index.put({
+        id: "b",
+        bytes: Buffer.from("x".repeat(17)).toString("base64"),
+        mediaType: "text/plain",
+      }),
+      code("invalid_input", "16"),
+    );
+    const files = await tempDir("push-files");
+    dirs.push(files);
+    await writeFile(join(files, "big.txt"), "x".repeat(17));
+    await assert.rejects(
+      index.put({ id: "f", file: join(files, "big.txt") }),
+      code("invalid_input", "16"),
+    );
+    await index.put({ id: "ok", markdown: "x".repeat(16) });
+  });
+
+  it("keeps origins apart", async () => {
+    const { index } = await open();
+    const root = await tempDir("push-folder");
+    dirs.push(root);
+    await mkdir(join(root, "sub"), { recursive: true });
+    await writeFile(join(root, "kept.md"), "folder kept words");
+    await writeFile(join(root, "sub", "other.md"), "folder other words");
+    const folder = folderSource(root);
+    await syncSource(index, folder);
+    const folderIds = (await index.find({ words: "folder", limit: 10 })).hits.map((h) => h.id);
+    assert.ok(folderIds.length >= 2);
+    await index.put({ id: "pushed", markdown: "lantern porch" });
+
+    await writeFile(join(root, "kept.md"), "folder changed words");
+    await syncSource(index, folder);
+    await syncSource(index, folder, { rebuild: true });
+    const lantern = (await index.find({ words: "lantern", limit: 10 })).hits;
+    assert.equal(lantern.find((h) => h.id === "pushed")?.provenance.origin, "push");
+    const changed = (await index.find({ words: "changed", limit: 10 })).hits;
+    assert.equal(changed.find((h) => h.id === folderIds[0])?.provenance.origin, "folder");
+
+    const held = folderIds[0] as string;
+    await assert.rejects(
+      index.put({ id: held, markdown: "mine" }),
+      code("invalid_input", "folder"),
+    );
+    await assert.rejects(index.remove(held), code("invalid_input", "folder"));
+    await assert.rejects(
+      index.sync({ documents: [{ id: "pushed", uri: "u", version: "1" }] }),
+      code("invalid_input", "push"),
+    );
+    await assert.rejects(index.sync({ origin: "push", documents: [] }), code("invalid_input"));
+    assert.equal((await index.status()).documents, folderIds.length + 1);
+  });
+
+  it("refuses a wrong collection, a missing body, two bodies, and a repeated id", async () => {
+    const { index } = await open({ collection: "mine" });
+    await assert.rejects(
+      index.put({ id: "a", markdown: "x", collection: "other" }),
+      code("invalid_input", "other"),
+    );
+    await assert.rejects(index.put({ id: "a" }), code("invalid_input"));
+    await assert.rejects(
+      index.put({ id: "a", markdown: "x", file: "/x.md" }),
+      code("invalid_input"),
+    );
+    await assert.rejects(index.put({ id: "", markdown: "x" }), code("invalid_input"));
+    await assert.rejects(
+      index.put({ id: "a", markdown: "x", title: "T" } as PutDocument),
+      code("invalid_input", "title"),
+    );
+    await assert.rejects(
+      index.put([
+        { id: "a", markdown: "x" },
+        { id: "a", markdown: "y" },
+      ]),
+      code("invalid_input"),
+    );
+    await index.put({ id: "a", markdown: "x", collection: "mine" });
+  });
+
+  it("makes anchored hits of anchors", async () => {
+    const { index } = await open();
+    await index.put({
+      id: "doc",
+      markdown: "a long report about many things",
+      anchors: [
+        { anchor: { page: 1 }, text: "introduction overview" },
+        { anchor: { page: 7 }, text: "volcano eruption ash cloud" },
+      ],
+    });
+    const hit = (await index.find({ words: "volcano eruption" })).hits[0];
+    assert.equal(hit?.id, "doc");
+    assert.deepEqual(hit.anchor, { page: 7 });
+  });
+});

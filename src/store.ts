@@ -25,6 +25,8 @@ export const FIXED_COLUMNS = [
   "viewAnchor",
   "text",
   "fields",
+  "provenance",
+  "metadata",
 ] as const;
 
 /** Every vector column of a rows table starts with this; a declared field never does. */
@@ -50,6 +52,18 @@ export function checkFields(fields: Fields): Fields {
   return fields;
 }
 
+/** Where a document came from. */
+export interface Provenance {
+  /** `"push"` for a document an agent pushed, `"folder"` for a folder, else a source's own origin. */
+  origin: string;
+  via?: string;
+  sourceUri?: string;
+  retrievedAt?: string;
+  pushedAt?: string;
+  /** The MCP client, as read from the handshake. */
+  client?: { name: string; version: string };
+}
+
 /** One row per view of a document, with one vector per space (an embedder's id) that embeds it. */
 export interface Row {
   /** Unique key within a table. */
@@ -68,6 +82,8 @@ export interface Row {
   text?: string;
   /** The values of the collection's declared fields. */
   fields: Record<string, FieldValue>;
+  provenance?: Provenance;
+  metadata?: Record<string, unknown>;
   /** The row's vectors by space; a row has none in a space that does not embed its view. */
   vectors: Record<string, Float32Array>;
 }
@@ -107,6 +123,8 @@ export interface SourceRow {
   tree: string;
   /** The media's path inside the source, `/`-separated. */
   path: string;
+  /** The origin that holds this document; a sync of one origin never touches another's. */
+  origin: string;
   /** The source document's `version`. */
   version: string;
   /** sha256 of the file's bytes. */

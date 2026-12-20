@@ -1,16 +1,33 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { type Example, type Index, type SyncResult, syncSource } from "./contract.ts";
+import { extname, join } from "node:path";
+import {
+  type Example,
+  type Index,
+  type IndexStatus,
+  type PutDocument,
+  type SyncResult,
+  syncSource,
+  toBase64,
+} from "./contract.ts";
+import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Embedder } from "./embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
 import { publicProviders } from "./public/providers.ts";
+import { type SavedPublic, savePublic } from "./public/save.ts";
+import type { PublicHit } from "./public/provider.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
-import { ScriptedEmbedder } from "./scripted.ts";
-import { setupModel } from "./setup.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
+import { parse as parseYaml } from "yaml";
+import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "./model-manifest.ts";
+import { loadClap } from "./clap.ts";
+import { loadWhisper } from "./whisper.ts";
+import type { Transcriber } from "./transcriber.ts";
+import { exists, modelFolder, setupModel, setupModels } from "./setup.ts";
+import type { Anchor } from "./source.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 
 export interface SurfaceOptions {
@@ -26,6 +43,8 @@ export interface SurfaceOptions {
   models?: string;
   /** A named local embedder, or a ready one such as a hosted embedder. */
   embedder?: "siglip2" | "scripted" | Embedder;
+  /** The FFmpeg binary for audio other than WAV. */
+  ffmpeg?: string;
 }
 
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -46,15 +65,38 @@ export async function loadEmbedder(
     : await loadSiglip2(o.models ?? defaultModelsDir());
 }
 
-/** Searches public image libraries; the embedder loads on the first query and is kept. */
-export function publicSearch(
-  o: Pick<SurfaceOptions, "embedder" | "models">,
-): (query: PublicQuery) => Promise<PublicResult> {
+export interface PublicSurface {
+  search: (query: PublicQuery) => Promise<PublicResult>;
+  /** Copies a hit into the folder, then indexes the folder. */
+  save: (hit: PublicHit) => Promise<{ saved: SavedPublic; indexed: SyncResult }>;
+}
+
+/** Searching and saving public images over one set of providers; the embedder loads on the first query and is kept. */
+export function publicSurface(
+  g: SurfaceOptions,
+  /** The index to sync after a save, left open; a new one is opened and closed when absent. */
+  shared?: () => Promise<Index>,
+): PublicSurface {
   let embedder: Promise<Embedder> | undefined;
   const providers = publicProviders();
-  return async (query) => {
-    embedder ??= loadEmbedder(o);
-    return searchPublic(query, { embedder: await embedder, providers });
+  return {
+    search: async (query) => {
+      // a dry run makes no request and embeds nothing: it needs no model
+      if (query.dryRun === true) return searchPublic(query, { providers });
+      embedder ??= loadEmbedder(g);
+      return searchPublic(query, { embedder: await embedder, providers });
+    },
+    save: async (hit) => {
+      const saved = await savePublic(hit, { folder: g.folder, providers });
+      if (shared !== undefined)
+        return { saved, indexed: await indexFolder(await shared(), g.folder) };
+      const index = await openSurfaceIndex(g);
+      try {
+        return { saved, indexed: await indexFolder(index, g.folder) };
+      } finally {
+        await closeIndex(index);
+      }
+    },
   };
 }
 
@@ -72,50 +114,222 @@ export async function openSurfaceIndex(
     });
   }
   const embedder = await loadEmbedder(o);
+  const audio =
+    o.embedder === "scripted" ? {} : await installedAudioModels(o.models ?? defaultModelsDir());
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),
     collection,
     embedder,
+    ...(o.embedder === "scripted" && {
+      spaces: [new ScriptedAudioEmbedder()],
+      transcriber: new ScriptedTranscriber(),
+    }),
+    ...audio,
     fields: FOLDER_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
 }
 
+/** The CLAP space and the Whisper transcriber, each only when all of its files are in the models folder. */
+export async function installedAudioModels(
+  modelsDir: string,
+  loaders: {
+    clap?: typeof loadClap;
+    whisper?: typeof loadWhisper;
+  } = {},
+): Promise<{ spaces?: Embedder[]; transcriber?: Transcriber }> {
+  const present = async (m: typeof CLAP_MANIFEST): Promise<boolean> => {
+    for (const f of m.files) {
+      if (!(await exists(join(modelFolder(modelsDir, m), f.path)))) return false;
+    }
+    return true;
+  };
+  const clap = (await present(CLAP_MANIFEST))
+    ? await (loaders.clap ?? loadClap)(modelsDir)
+    : undefined;
+  const whisper = (await present(WHISPER_MANIFEST))
+    ? await (loaders.whisper ?? loadWhisper)(modelsDir)
+    : undefined;
+  return {
+    ...(clap !== undefined && { spaces: [clap] }),
+    ...(whisper !== undefined && { transcriber: whisper }),
+  };
+}
+
+/** The image model (no target or `image`) or the audio models (`audio`). */
 export function setup(
   o: Pick<SurfaceOptions, "models">,
   onProgress?: (message: string) => void,
-): Promise<{ dir: string }> {
-  return setupModel({
-    modelsDir: o.models ?? defaultModelsDir(),
-    ...(onProgress !== undefined && { onProgress }),
+  target?: "image",
+): Promise<{ dir: string }>;
+export function setup(
+  o: Pick<SurfaceOptions, "models">,
+  onProgress?: (message: string) => void,
+  target?: string,
+): Promise<{ dir: string } | { dirs: string[] }>;
+export async function setup(
+  o: Pick<SurfaceOptions, "models">,
+  onProgress?: (message: string) => void,
+  target?: string,
+): Promise<{ dir: string } | { dirs: string[] }> {
+  const modelsDir = o.models ?? defaultModelsDir();
+  const progress = onProgress !== undefined && { onProgress };
+  if (target === undefined || target === "image") {
+    return setupModel({ modelsDir, manifest: MODEL_MANIFEST, ...progress });
+  }
+  if (target === "audio") {
+    return setupModels({ modelsDir, manifests: [CLAP_MANIFEST, WHISPER_MANIFEST], ...progress });
+  }
+  throw new GroveIndexError("invalid_input", `Unknown setup target "${target}".`, {
+    hint: "Use image or audio.",
   });
 }
 
 export function indexFolder(
   index: Index,
   folder: string,
-  o: { rebuild?: boolean } = {},
+  { ffmpeg, ...o }: { rebuild?: boolean; ffmpeg?: string } = {},
 ): Promise<SyncResult> {
-  return syncSource(index, folderSource(folder), o);
+  return syncSource(index, folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }), o);
 }
 
-/** Reads an example file; a file that cannot be read is `invalid_input` naming the path. */
-export async function exampleFromFile(path: string): Promise<Example> {
+/**
+ * The index's status, with the audio decoders of the folder source `indexFolder` decodes with:
+ * here, on this machine, also when the index is remote.
+ */
+export async function folderStatus(
+  index: Index,
+  folder: string,
+  { ffmpeg }: { ffmpeg?: string } = {},
+): Promise<IndexStatus> {
+  const { decoders: _theirs, ...status } = await index.status();
+  if (!(await index.describe()).media.includes("audio")) return status;
+  const decoders = folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }).decoders?.();
+  return { ...status, ...(decoders !== undefined && { decoders }) };
+}
+
+/**
+ * Reads an example file; a file that cannot be read is `invalid_input` naming the path. An audio
+ * file is decoded as the folder source decodes it (FFmpeg for all but WAV) and sent as a 48 kHz
+ * mono 16-bit WAV, the form every indexed window has.
+ */
+export async function exampleFromFile(
+  path: string,
+  { ffmpeg }: { ffmpeg?: string } = {},
+): Promise<Example> {
   let bytes: Buffer;
   try {
     bytes = await readFile(path);
   } catch (e) {
     throw new GroveIndexError("invalid_input", `Cannot read the example file "${path}".`, {
-      hint: "Give the path of a readable image file.",
+      hint: "Give the path of a readable image or audio file.",
       details: { file: path, reason: (e as NodeJS.ErrnoException).code ?? String(e) },
       cause: e,
     });
   }
-  return { image: bytes.toString("base64") };
+  if (!AUDIO_EXTENSIONS.has(extname(path).slice(1).toLowerCase())) {
+    return { image: bytes.toString("base64") };
+  }
+  const data = new Uint8Array(bytes);
+  const found = isWav(data) ? null : resolveFfmpeg(ffmpeg === undefined ? {} : { ffmpeg });
+  return { audio: toBase64(encodeWav(await decodeAudio(data, { ffmpeg: found }))) };
 }
 
 export async function closeIndex(index: Index): Promise<void> {
   const closable = index as { close?: () => unknown };
   if (typeof closable.close === "function") await closable.close();
+}
+
+const FRONTMATTER = /^\s*---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/;
+
+const badInput = (message: string, hint?: string): GroveIndexError =>
+  new GroveIndexError("invalid_input", message, hint === undefined ? {} : { hint });
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The documents a body of markdown with frontmatter, a JSON document, a JSON array or JSONL holds. */
+export function parsePutBody(raw: string, id?: string): PutDocument[] {
+  const text = raw.replace(/^\uFEFF/, "");
+  const trimmed = text.trim();
+  if (trimmed.startsWith("---")) {
+    const m = FRONTMATTER.exec(text.replace(/^\s+/, ""));
+    if (m === null) throw badInput("The frontmatter is not closed with a line of ---.");
+    let meta: unknown;
+    try {
+      meta = parseYaml(m[1] ?? "") ?? {};
+    } catch (e) {
+      throw badInput(`The frontmatter is not valid YAML: ${(e as Error).message}`);
+    }
+    if (!isObject(meta)) throw badInput("The frontmatter must be a mapping of document fields.");
+    for (const key of ["markdown", "bytes", "file"]) {
+      if (key in meta)
+        throw badInput(`The frontmatter cannot set ${key}; the body is the markdown.`);
+    }
+    const doc = { ...meta, ...(id !== undefined && { id }), markdown: m[2] ?? "" };
+    if (typeof doc.id !== "string" || doc.id === "") {
+      throw badInput("give --id or an id in the frontmatter");
+    }
+    return [doc as unknown as PutDocument];
+  }
+  // --id says the body is one markdown document, whatever its first character.
+  if (id !== undefined) return [{ id, markdown: text }];
+  const json = (source: string, where: string): unknown => {
+    try {
+      return JSON.parse(source);
+    } catch (e) {
+      throw badInput(`${where} is not valid JSON: ${(e as Error).message}`);
+    }
+  };
+  const checked = (v: unknown, where: string): PutDocument => {
+    if (!isObject(v)) throw badInput(`${where} is not a JSON object.`);
+    return v as unknown as PutDocument;
+  };
+  if (trimmed.startsWith("[")) {
+    const list = json(trimmed, "The body");
+    if (!Array.isArray(list)) throw badInput("The body is not a JSON array.");
+    return list.map((v, i) => checked(v, `Document ${i + 1}`));
+  }
+  try {
+    const one = JSON.parse(trimmed);
+    if (isObject(one)) return [one as unknown as PutDocument];
+  } catch {
+    // not one JSON document: JSONL, or plain markdown
+  }
+  if (trimmed.startsWith("{")) {
+    const lines = text.split(/\r?\n/);
+    const docs: PutDocument[] = [];
+    lines.forEach((line, i) => {
+      if (line.trim() === "") return;
+      docs.push(checked(json(line, `Line ${i + 1}`), `Line ${i + 1}`));
+    });
+    return docs;
+  }
+  throw badInput("give --id or an id in the frontmatter");
+}
+
+export async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function clock(seconds: number): string {
+  const tenths = Math.floor(seconds * 10 + 1e-6);
+  const h = Math.floor(tenths / 36000);
+  const m = Math.floor((tenths % 36000) / 600);
+  const sec = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}
+
+/** Where in its document a hit lies, as a person reads it: a time span, a page, a slide, a sheet range, a section or a fragment. */
+export function momentOf(anchor?: Anchor): string | undefined {
+  if (anchor === undefined) return undefined;
+  if ("startS" in anchor) return `${clock(anchor.startS)}–${clock(anchor.endS)}`;
+  if ("page" in anchor) return `page ${anchor.page}`;
+  if ("slide" in anchor) return `slide ${anchor.slide}`;
+  if ("sheet" in anchor) return `${anchor.sheet}!${anchor.range}`;
+  if ("section" in anchor) return anchor.section.join(" > ");
+  return `#${anchor.fragment}`;
 }

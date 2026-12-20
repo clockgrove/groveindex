@@ -9,3 +9,7 @@ ignoredOptionalDependencies:
 allowBuilds:
   onnxruntime-node: false
   protobufjs: false
+# Our own packages are trusted the moment they publish: pnpm's minimumReleaseAge waits a day on
+# everything else, which would hold a fresh @clockgrove release out of every repo that depends on it.
+minimumReleaseAgeExclude:
+  - "@clockgrove/*"

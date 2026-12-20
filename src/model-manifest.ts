@@ -1,4 +1,6 @@
+import clapJson from "./clap-manifest.json" with { type: "json" };
 import manifestJson from "./model-manifest.json" with { type: "json" };
+import whisperJson from "./whisper-manifest.json" with { type: "json" };
 
 export interface ModelFile {
   path: string;
@@ -13,13 +15,16 @@ export interface ModelManifest {
   repo: string;
   /** The Hugging Face commit the weights are pinned to; empty while not pinned. */
   revision: string;
-  dimension: number;
+  /** Vector size; absent for a model that makes text, not vectors. */
+  dimension?: number;
   primaryBase: string;
   mirrorBase: string;
   files: ModelFile[];
 }
 
 export const MODEL_MANIFEST: ModelManifest = manifestJson;
+export const CLAP_MANIFEST: ModelManifest = clapJson;
+export const WHISPER_MANIFEST: ModelManifest = whisperJson;
 
 export function isPinned(m: ModelManifest): boolean {
   return (

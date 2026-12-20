@@ -44,9 +44,22 @@ describe("a plain folder as a source", () => {
       name: "red-lantern.PNG",
       ext: "png",
       size: 19,
+      media: "image",
     });
-    assert.deepEqual(docs[0]?.fields, { folder: "lamps/deep", name: "noext", ext: "", size: 1 });
-    assert.deepEqual(docs[2]?.fields, { folder: "", name: "top.txt", ext: "txt", size: 5 });
+    assert.deepEqual(docs[0]?.fields, {
+      folder: "lamps/deep",
+      name: "noext",
+      ext: "",
+      size: 1,
+      media: "image",
+    });
+    assert.deepEqual(docs[2]?.fields, {
+      folder: "",
+      name: "top.txt",
+      ext: "txt",
+      size: 5,
+      media: "image",
+    });
   });
 
   it("skips hidden files and folders, including the index folder", async () => {
@@ -63,6 +76,55 @@ describe("a plain folder as a source", () => {
       docs.map((d) => d.id),
       ["a.png"],
     );
+  });
+
+  it("adds a saved public image's sidecar to its fields and version", async () => {
+    const sidecar = JSON.stringify({
+      provider: "unsplash",
+      licence: "unsplash",
+      attribution: "Photo by A",
+      landing: "https://example.test/p",
+      other: "dropped",
+      creator: 5,
+    });
+    const root = await folder({
+      "public/unsplash/a.jpg": "pixels",
+      "public/unsplash/.a.jpg.public.json": sidecar,
+      "public/unsplash/b.jpg": "pixels",
+    });
+    const before = await folderSource(root).list();
+    assert.deepEqual(
+      before.map((d) => d.id),
+      ["public/unsplash/a.jpg", "public/unsplash/b.jpg"],
+    );
+    assert.deepEqual(before[0]?.fields, {
+      folder: "public/unsplash",
+      name: "a.jpg",
+      ext: "jpg",
+      size: 6,
+      media: "image",
+      provider: "unsplash",
+      licence: "unsplash",
+      attribution: "Photo by A",
+      landing: "https://example.test/p",
+    });
+    assert.equal(before[1]?.fields?.licence, undefined);
+    await writeFile(join(root, "public/unsplash/.a.jpg.public.json"), `${sidecar} `);
+    const after = await folderSource(root).list();
+    assert.notEqual(after[0]?.version, before[0]?.version);
+    assert.equal(after[1]?.version, before[1]?.version);
+  });
+
+  it("throws on a public sidecar that is not JSON", async () => {
+    const root = await folder({
+      "public/unsplash/b.jpg": "pixels",
+      "public/unsplash/.b.jpg.public.json": "{not json",
+    });
+    await assert.rejects(folderSource(root).list(), (e: GroveIndexError) => {
+      assert.equal(e.code, "invalid_input");
+      assert.match(e.message, /\.b\.jpg\.public\.json/);
+      return true;
+    });
   });
 
   it("loads a file's bytes as its one view", async () => {

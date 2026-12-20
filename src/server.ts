@@ -10,7 +10,7 @@ import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob
 import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
-import { sha256Hex, type ViewKind } from "./source.ts";
+import type { ViewKind } from "./source.ts";
 import {
   CAPABILITIES_PATH,
   type Capabilities,
@@ -18,6 +18,7 @@ import {
   type ErrorBody,
   isOperation,
   REQUEST_SCHEMAS,
+  type RequestBodies,
   statusFor,
 } from "./wire.ts";
 
@@ -81,6 +82,13 @@ async function resolveViews(
     const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
     if (held.has(mine) || blobs.has(p.sha256)) continue;
     const read = await source.read(p.sha256);
+    if (!read.found && read.reason === "mismatch") {
+      throw new GroveIndexError(
+        "hash_mismatch",
+        `The blob source's bytes for ${p.sha256} differ.`,
+        { details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view } },
+      );
+    }
     if (!read.found) {
       throw new GroveIndexError(
         "hash_unresolvable",
@@ -88,16 +96,6 @@ async function resolveViews(
         {
           hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
           details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
-        },
-      );
-    }
-    const actual = sha256Hex(read.bytes);
-    if (actual !== p.sha256) {
-      throw new GroveIndexError(
-        "hash_mismatch",
-        `The blob source's bytes for ${p.sha256} differ.`,
-        {
-          details: { sha256: p.sha256, actual, id: p.id, view: p.view },
         },
       );
     }
@@ -143,7 +141,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       details: { keyVariable: variable },
     });
   }
-  const blobs = o.blobSource === undefined ? undefined : openBlobSource(o.blobSource);
+  const blobs = o.blobSource === undefined ? undefined : await openBlobSource(o.blobSource);
   const indexes = new Map<string, Index>();
   for (const index of o.indexes) {
     const { collection } = await index.describe();
@@ -188,9 +186,14 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     bodyLimit({
       maxSize: o.bodyLimit ?? 256 * 1024 * 1024,
       onError: () =>
-        fail("invalid_input", "The request body is too large.", 413, {
-          limit: o.bodyLimit ?? 256 * 1024 * 1024,
-        }),
+        fail(
+          "invalid_input",
+          `The request body is over the limit of ${o.bodyLimit ?? 256 * 1024 * 1024} bytes.`,
+          413,
+          {
+            limit: o.bodyLimit ?? 256 * 1024 * 1024,
+          },
+        ),
     }),
   );
   app.get(CAPABILITIES_PATH, (c) =>
@@ -216,6 +219,19 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       return fail("invalid_input", "The request body is not valid JSON.", 400, {
         reason: (e as Error).message,
       });
+    }
+    if (op === "put" && typeof json === "object" && json !== null) {
+      const sent = (json as { documents?: unknown }).documents;
+      for (const d of Array.isArray(sent) ? sent : [sent]) {
+        if (typeof d === "object" && d !== null && "file" in d) {
+          return fail(
+            "invalid_input",
+            "The server reads no path a request names; send the file's bytes or markdown.",
+            400,
+            { id: (d as { id?: unknown }).id },
+          );
+        }
+      }
     }
     const parsed = REQUEST_SCHEMAS[op].safeParse(json);
     if (!parsed.success) {
@@ -249,6 +265,16 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         });
       case "rank":
         return c.json(await index.rank(body));
+      case "put": {
+        const { documents, client, transcriber } = body as RequestBodies["put"];
+        const options = {
+          ...(client && { client }),
+          ...(transcriber !== undefined && { transcriber }),
+        };
+        return c.json(await queued(() => index.put(documents, options)));
+      }
+      case "remove":
+        return c.json(await queued(() => index.remove((body as RequestBodies["remove"]).ids)));
     }
   });
   const mcp = o.mcp;
