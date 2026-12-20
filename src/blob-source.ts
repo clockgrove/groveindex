@@ -1,10 +1,11 @@
 /** A read-only, content-addressed blob source: `<root>/sha256/<64 hex>` holds the raw bytes. */
-import { createHash, createHmac, createSign } from "node:crypto";
+import { createHmac, createSign } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { GroveIndexError } from "./errors.ts";
-import type { CredentialsEnv } from "./open-store.ts";
+import { type CredentialsEnv, credentialValues, settingsInvalid as invalid } from "./open-store.ts";
+import { sha256Hex as sha256 } from "./source.ts";
 
 export interface BlobSourceSettings {
   /** file:///root or a plain path, s3://bucket[/prefix], az://container[/prefix], gs://bucket[/prefix] */
@@ -28,24 +29,25 @@ export interface BlobSource {
 
 export const blobKey = (sha256: string): string => `sha256/${sha256}`;
 
-type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
 
 const HEX = /^[0-9a-f]{64}$/;
-const EMPTY_SHA256 = createHash("sha256").update("").digest("hex");
+const EMPTY_SHA256 = sha256("");
 const AZURE_VERSION = "2021-08-06";
 const GCS_SCOPE = "https://www.googleapis.com/auth/devstorage.read_only";
 const GCS_TOKEN_URI = "https://oauth2.googleapis.com/token";
 
-const sha256 = (data: string): string => createHash("sha256").update(data).digest("hex");
 const hmac = (key: string | Buffer, data: string): Buffer =>
   createHmac("sha256", key).update(data).digest();
 
-const invalid = (message: string, details: Record<string, unknown>): GroveIndexError =>
-  new GroveIndexError("store_settings_invalid", message, {
-    details,
-    hint: "Set the variables credentialsEnv names.",
-  });
+/** `s` without leading and trailing slashes; a scan, not a regular expression, so linear in `s`. */
+function trimSlashes(s: string, leading = true): string {
+  let start = 0;
+  let end = s.length;
+  while (leading && start < end && s[start] === "/") start++;
+  while (end > start && s[end - 1] === "/") end--;
+  return s.slice(start, end);
+}
 
 const encodeSegment = (s: string): string =>
   encodeURIComponent(s).replace(
@@ -115,32 +117,8 @@ export function signAzureGet(s: AzureGetSigning): string {
   return `SharedKey ${s.account}:${signature}`;
 }
 
-function credentials(
-  settings: BlobSourceSettings,
-  scheme: string,
-  fields: { field: keyof CredentialsEnv; optional?: true }[],
-): Record<string, string> {
-  const env: Env = settings.env ?? process.env;
-  const names = settings.credentialsEnv ?? {};
-  const out: Record<string, string> = {};
-  for (const { field, optional } of fields) {
-    const name = names[field];
-    if (name === undefined) {
-      if (optional) continue;
-      throw invalid(
-        `credentialsEnv names no ${field} variable; a ${scheme}:// source is never opened without explicit credentials.`,
-        { field },
-      );
-    }
-    const value = env[name];
-    if (value === undefined || value === "") {
-      throw invalid(`The source credential variable ${name} is not set in the environment.`, {
-        variable: name,
-      });
-    }
-    out[field] = value;
-  }
-  return out;
+function credentials(settings: BlobSourceSettings, scheme: string) {
+  return credentialValues(scheme, settings.credentialsEnv, settings.env ?? process.env, "source");
 }
 
 const failed = (message: string, details: Record<string, unknown>, cause?: unknown) =>
@@ -176,7 +154,7 @@ function splitUri(uri: string, scheme: string): { bucket: string; prefix: string
   const bucket = slash < 0 ? rest : rest.slice(0, slash);
   if (bucket === "")
     throw invalid(`The ${scheme}:// source names no bucket or container.`, { scheme });
-  const prefix = slash < 0 ? "" : rest.slice(slash + 1).replace(/^\/+|\/+$/g, "");
+  const prefix = slash < 0 ? "" : trimSlashes(rest.slice(slash + 1));
   return { bucket, prefix };
 }
 
@@ -210,13 +188,12 @@ function folderSource(root: string, uri: string): BlobSource {
 
 function s3Source(settings: BlobSourceSettings, doFetch: Fetch, now: () => Date): BlobSource {
   const { bucket, prefix } = splitUri(settings.uri, "s3");
-  const creds = credentials(settings, "s3", [
-    { field: "accessKeyId" },
-    { field: "secretAccessKey" },
-    { field: "sessionToken", optional: true },
-  ]);
+  const creds = credentials(settings, "s3");
   const region = settings.options?.region ?? "us-east-1";
-  const endpoint = settings.options?.endpoint?.replace(/\/+$/, "");
+  const endpoint =
+    settings.options?.endpoint === undefined
+      ? undefined
+      : trimSlashes(settings.options.endpoint, false);
   return {
     uri: settings.uri,
     async read(hex) {
@@ -249,9 +226,12 @@ function s3Source(settings: BlobSourceSettings, doFetch: Fetch, now: () => Date)
 
 function azureSource(settings: BlobSourceSettings, doFetch: Fetch, now: () => Date): BlobSource {
   const { bucket: container, prefix } = splitUri(settings.uri, "az");
-  const creds = credentials(settings, "az", [{ field: "accountName" }, { field: "accountKey" }]);
+  const creds = credentials(settings, "az");
   const account = creds.accountName as string;
-  const endpoint = settings.options?.endpoint?.replace(/\/+$/, "");
+  const endpoint =
+    settings.options?.endpoint === undefined
+      ? undefined
+      : trimSlashes(settings.options.endpoint, false);
   return {
     uri: settings.uri,
     async read(hex) {
@@ -282,7 +262,7 @@ const b64url = (data: string | Buffer): string => Buffer.from(data).toString("ba
 
 function gcsSource(settings: BlobSourceSettings, doFetch: Fetch, now: () => Date): BlobSource {
   const { bucket, prefix } = splitUri(settings.uri, "gs");
-  const creds = credentials(settings, "gs", [{ field: "serviceAccountKey" }]);
+  const creds = credentials(settings, "gs");
   let account: { client_email: string; private_key: string; token_uri?: string };
   try {
     account = JSON.parse(creds.serviceAccountKey as string);
@@ -294,9 +274,9 @@ function gcsSource(settings: BlobSourceSettings, doFetch: Fetch, now: () => Date
       field: "serviceAccountKey",
     });
   }
-  const endpoint = (settings.options?.endpoint ?? "https://storage.googleapis.com").replace(
-    /\/+$/,
-    "",
+  const endpoint = trimSlashes(
+    settings.options?.endpoint ?? "https://storage.googleapis.com",
+    false,
   );
   const tokenUri = account.token_uri ?? GCS_TOKEN_URI;
   let token: { value: string; expires: number } | undefined;

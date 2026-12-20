@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
-import { createHash, createVerify, generateKeyPairSync } from "node:crypto";
+import { createHash, createHmac, createVerify, generateKeyPairSync } from "node:crypto";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import {
-  type BlobSourceSettings,
-  blobKey,
-  openBlobSource,
-  signAzureGet,
-  signS3Get,
-} from "../src/blob-source.ts";
+import { type BlobSourceSettings, blobKey, openBlobSource, signS3Get } from "../src/blob-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -228,13 +222,33 @@ describe("Azure source", () => {
   it("reads by Shared Key GET only", async () => {
     const key = Buffer.from("azure-account-key").toString("base64");
     const { seen, base } = await stub("/devstoreaccount1/box/", (req, url) => {
-      const expected = signAzureGet({
-        url: new URL(url.pathname, base),
-        account: "acct",
-        accountKey: key,
-        date: String(req.headers["x-ms-date"]),
-        version: String(req.headers["x-ms-version"]),
-      });
+      // The Shared Key string-to-sign as Azure documents it for a GET with no body: the verb, the 11
+      // standard headers (Content-Encoding, Content-Language, Content-Length, Content-MD5,
+      // Content-Type, Date, If-Modified-Since, If-Match, If-None-Match, If-Unmodified-Since, Range),
+      // here all empty, the x-ms- headers, then /<account><path>.
+      const date = String(req.headers["x-ms-date"]);
+      const version = String(req.headers["x-ms-version"]);
+      const stringToSign = [
+        "GET",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        `x-ms-date:${date}`,
+        `x-ms-version:${version}`,
+        `/acct${url.pathname}`,
+      ].join("\n");
+      const signature = createHmac("sha256", Buffer.from(key, "base64"))
+        .update(stringToSign)
+        .digest("base64");
+      const expected = `SharedKey acct:${signature}`;
       return req.headers.authorization === expected && req.headers["x-ms-version"] !== undefined;
     });
     await exercise(
