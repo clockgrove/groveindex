@@ -103,16 +103,6 @@ const CASES: Case[] = [
     }),
   },
   {
-    route: "mistral",
-    vendor: "mistral",
-    model: "mistral-embed",
-    dim: 1024,
-    limit: 32,
-    host: "api.mistral.ai",
-    count: inputCount,
-    respond: dataShape,
-  },
-  {
     route: "bedrock",
     vendor: "amazon",
     model: "amazon.titan-embed-text-v2:0",

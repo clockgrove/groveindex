@@ -169,9 +169,6 @@ importers:
       '@ai-sdk/amazon-bedrock':
         specifier: 5.0.168
         version: 5.0.168(zod@4.6.7)
-      '@ai-sdk/mistral':
-        specifier: 4.0.104
-        version: 4.0.104(zod@4.6.7)
       '@clockgrove/groveconvert':
         specifier: 0.1.0
         version: 0.1.0
@@ -187,6 +184,9 @@ importers:
       '@lancedb/lancedb':
         specifier: 0.42.1
         version: 0.42.1(@types/node@24.19.5)(apache-arrow@21.2.0)
+      '@mistralai/mistralai':
+        specifier: 4.2.0
+        version: 4.2.0(@opentelemetry/api@1.10.0)
       '@modelcontextprotocol/sdk':
         specifier: 1.32.3
         version: 1.32.3(zod@4.6.7)
@@ -286,16 +286,6 @@ packages:
     engines: {node: '>=22'}
     peerDependencies:
       zod: ^3.25.76 || ^4.1.8
-
-  '@ai-sdk/mistral@4.0.104':
-    resolution: {integrity: sha512-4UDvDiEj7QpxsN9iAysUx7tKjgP8EeOCrPhX8xaKqUlOxwrewfA30Jm7aLpvog7P8uTfYMDd3gM4HKLksSf/VA==}
-    engines: {node: '>=22'}
-    peerDependencies:
-      livekit-client: ^2.23.0
-      zod: ^3.25.76 || ^4.1.8
-    peerDependenciesMeta:
-      livekit-client:
-        optional: true
 
   '@ai-sdk/openai@4.0.141':
     resolution: {integrity: sha512-Oh/jFnxa+fnmUE31w4chXuFZdPXYjMWFRHiWMIem4ZGPdGcvXJhZ8j0T8SWH7piUiZgfogQltXr2zl0G4AOXiw==}
@@ -647,6 +637,47 @@ packages:
       '@types/node':
         optional: true
 
+  '@mistralai/mistralai@4.2.0':
+    resolution: {integrity: sha512-AMboaHsQfCQQ/rAdWqCLAs9NEYJCp+E5NXQ0Y7DFaS6NB+5Gq1Lhh7i5wq3Sf3Is/4Ld39uhxCkMOdpjSfCz7w==}
+    peerDependencies:
+      '@aws-sdk/client-s3': ^3.300.0
+      '@azure/identity': ^4.0.0
+      '@azure/storage-blob': ^12.24.0
+      '@google-cloud/storage': ^7.0.0 || ^8.0.0
+      '@hpcc-js/wasm-zstd': ^1.16.0
+      '@livekit/rtc-node': ^0.13.28
+      '@msgpack/msgpack': ^3.0.0
+      '@opentelemetry/api': ^1.9.0
+      '@opentelemetry/exporter-trace-otlp-http': ^0.220.0
+      '@opentelemetry/resources': ^2.9.0
+      '@opentelemetry/sdk-trace-base': ^2.9.0
+      livekit-client: ^2.19.0
+    peerDependenciesMeta:
+      '@aws-sdk/client-s3':
+        optional: true
+      '@azure/identity':
+        optional: true
+      '@azure/storage-blob':
+        optional: true
+      '@google-cloud/storage':
+        optional: true
+      '@hpcc-js/wasm-zstd':
+        optional: true
+      '@livekit/rtc-node':
+        optional: true
+      '@msgpack/msgpack':
+        optional: true
+      '@opentelemetry/api':
+        optional: true
+      '@opentelemetry/exporter-trace-otlp-http':
+        optional: true
+      '@opentelemetry/resources':
+        optional: true
+      '@opentelemetry/sdk-trace-base':
+        optional: true
+      livekit-client:
+        optional: true
+
   '@modelcontextprotocol/sdk@1.32.3':
     resolution: {integrity: sha512-S6tReHTa9RR8WYYnofFPnLG4nqKWAQV6Oso4565HRMaPf0UwwMnfjM1SM+7wwVWhnleXTxuf0C1C6CAqUjE90w==}
     engines: {node: '>=18'}
@@ -667,6 +698,10 @@ packages:
   '@opentelemetry/api@1.10.0':
     resolution: {integrity: sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ==}
     engines: {node: '>=8.0.0'}
+
+  '@opentelemetry/semantic-conventions@1.45.0':
+    resolution: {integrity: sha512-aOP45mbcOKbQVvFWfQmgoOPT8R2iwbbbgl83k4CujGV9BrJhFr3qG55MFpwFs4YLabpuW3HhzUY9eQxPlDqaZw==}
+    engines: {node: '>=14'}
 
   '@protobufjs/aspromise@1.1.2':
     resolution: {integrity: sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ==}
@@ -1441,6 +1476,18 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   yaml@2.9.1:
     resolution: {integrity: sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==}
     engines: {node: '>= 14.6'}
@@ -1491,12 +1538,6 @@ snapshots:
       zod: 4.6.7
 
   '@ai-sdk/google@4.0.146(zod@4.6.7)':
-    dependencies:
-      '@ai-sdk/provider': 4.0.43
-      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
-      zod: 4.6.7
-
-  '@ai-sdk/mistral@4.0.104(zod@4.6.7)':
     dependencies:
       '@ai-sdk/provider': 4.0.43
       '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
@@ -1748,6 +1789,21 @@ snapshots:
       '@lancedb/lancedb-win32-x64-msvc': 0.42.1
       '@types/node': 24.19.5
 
+  '@mistralai/mistralai@4.2.0(@opentelemetry/api@1.10.0)':
+    dependencies:
+      '@modelcontextprotocol/sdk': 1.32.3(zod@4.6.7)
+      '@opentelemetry/semantic-conventions': 1.45.0
+      ws: 8.23.4
+      zod: 4.6.7
+      zod-to-json-schema: 3.25.2(zod@4.6.7)
+    optionalDependencies:
+      '@opentelemetry/api': 1.10.0
+    transitivePeerDependencies:
+      - '@cfworker/json-schema'
+      - bufferutil
+      - supports-color
+      - utf-8-validate
+
   '@modelcontextprotocol/sdk@1.32.3(zod@4.6.7)':
     dependencies:
       '@hono/node-server': 2.1.13(hono@4.13.27)
@@ -1776,6 +1832,8 @@ snapshots:
       zod: 4.6.7
 
   '@opentelemetry/api@1.10.0': {}
+
+  '@opentelemetry/semantic-conventions@1.45.0': {}
 
   '@protobufjs/aspromise@1.1.2': {}
 
@@ -2543,6 +2601,8 @@ snapshots:
       isexe: 2.0.0
 
   wrappy@1.0.2: {}
+
+  ws@8.23.4: {}
 
   yaml@2.9.1: {}
 
