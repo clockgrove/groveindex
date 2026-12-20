@@ -204,7 +204,9 @@ describe("a hosted embedder", () => {
       return new Response(
         JSON.stringify({
           object: "list",
-          data: [{ object: "embedding", embedding: Array.from({ length: 1024 }, () => 1), index: 0 }],
+          data: [
+            { object: "embedding", embedding: Array.from({ length: 1024 }, () => 1), index: 0 },
+          ],
           model: "voyage-3.5",
           usage: { total_tokens: 1 },
         }),
