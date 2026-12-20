@@ -19,7 +19,6 @@ import {
   viewKind,
   viewSha256,
 } from "./source.ts";
-import { GroveIndexError } from "./errors.ts";
 import type { CachedVector, EmbedderRecord, Fields, Row, SourceRow, Store } from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 
