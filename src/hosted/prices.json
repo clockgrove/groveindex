@@ -266,7 +266,7 @@
     "model": "amazon.nova-2-multimodal-embeddings-v1:0",
     "input": "text",
     "unit": "1M tokens",
-    "usd": "unknown",
+    "usd": 0.135,
     "source": "https://aws.amazon.com/bedrock/pricing/"
   },
   {
@@ -275,7 +275,7 @@
     "model": "amazon.nova-2-multimodal-embeddings-v1:0",
     "input": "image",
     "unit": "image",
-    "usd": "unknown",
+    "usd": 0.00006,
     "source": "https://aws.amazon.com/bedrock/pricing/"
   },
   {
@@ -284,7 +284,7 @@
     "model": "amazon.nova-2-multimodal-embeddings-v1:0",
     "input": "document",
     "unit": "image",
-    "usd": "unknown",
+    "usd": 0.0006,
     "source": "https://aws.amazon.com/bedrock/pricing/"
   },
   {
@@ -293,7 +293,7 @@
     "model": "amazon.nova-2-multimodal-embeddings-v1:0",
     "input": "audio",
     "unit": "audio second",
-    "usd": "unknown",
+    "usd": 0.00014,
     "source": "https://aws.amazon.com/bedrock/pricing/"
   },
   {
@@ -302,7 +302,7 @@
     "model": "amazon.nova-2-multimodal-embeddings-v1:0",
     "input": "video",
     "unit": "video second",
-    "usd": "unknown",
+    "usd": 0.0007,
     "source": "https://aws.amazon.com/bedrock/pricing/"
   },
   {
