@@ -62,6 +62,10 @@ export const openrouter: RouteFactory = (ctx) => {
   })();
   return {
     async embed(kind, items) {
+      // OpenRouter's embeddings API takes no document pages; no OpenRouter model lists them.
+      if (kind === "document") {
+        throw new GroveIndexError("invalid_input", "the openrouter route takes no documents");
+      }
       const input =
         kind === "text"
           ? (items as string[])
