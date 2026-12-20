@@ -144,17 +144,6 @@ export const gateway = sdkRoute("gateway", async (ctx) => {
   };
 });
 
-export const openrouter = sdkRoute("openrouter", async (ctx) => {
-  const { createOpenRouter } = await import("@openrouter/ai-sdk-provider");
-  const provider = createOpenRouter({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
-  const make = provider.textEmbeddingModel ?? provider.embedding;
-  return {
-    model: make.call(provider, `${ctx.vendor}/${ctx.model}`, {
-      provider: { only: [ctx.vendor], allow_fallbacks: false },
-    }) as unknown as EmbeddingModel,
-  };
-});
-
 export const openai = sdkRoute("openai", async (ctx) => {
   const { createOpenAI } = await loadPeer<typeof import("@ai-sdk/openai")>("@ai-sdk/openai");
   const provider = createOpenAI({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });

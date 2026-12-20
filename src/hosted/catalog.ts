@@ -116,6 +116,8 @@ export interface CatalogModel {
   dtype: "float32";
   /** Inputs the model embeds as asynchronous jobs rather than in one request. */
   jobInputs?: EmbedderInput[];
+  /** OpenRouter's provider slug the openrouter route pins. */
+  provider?: string;
 }
 
 const m = (
@@ -139,11 +141,51 @@ const m = (
 });
 
 const both: HostedInput[] = ["text", "image"];
-const THROUGH_GATEWAY = (route: "gateway" | "openrouter"): CatalogModel[] => [
-  m(route, "openai", "text-embedding-3-small", 1536, ["text"], [512]),
-  m(route, "google", "gemini-embedding-001", 3072, ["text"], [768, 1536]),
-  m(route, "mistral", "mistral-embed", 1024),
-  m(route, "cohere", "embed-v4.0", 1536, ["text"], [256, 512, 1024]),
+const THROUGH_GATEWAY: CatalogModel[] = [
+  m("gateway", "openai", "text-embedding-3-small", 1536, ["text"], [512]),
+  m("gateway", "google", "gemini-embedding-001", 3072, ["text"], [768, 1536]),
+  m("gateway", "mistral", "mistral-embed", 1024),
+  m("gateway", "cohere", "embed-v4.0", 1536, ["text"], [256, 512, 1024]),
+];
+
+// OpenRouter's model id split at the first "/"; dimensions come from the native catalog row of
+// the same model or from OpenRouter's model description.
+const OPENROUTER: [string, string, number, EmbedderInput[], number[], string][] = [
+  ["cohere", "embed-multilingual-v3.0", 1024, ["text"], [], "amazon-bedrock"],
+  ["cohere", "embed-english-v3.0", 1024, ["text"], [], "amazon-bedrock"],
+  ["cohere", "embed-5-fast", 2048, ["text", "image"], [256, 512, 768, 1024, 1536], "cohere"],
+  ["cohere", "embed-5-pro", 2048, ["text", "image"], [256, 512, 768, 1024, 1536], "cohere"],
+  ["amazon", "titan-embed-image-v1", 1024, ["text", "image"], [256, 384], "amazon-bedrock"],
+  ["amazon", "titan-embed-text-v1", 1536, ["text"], [], "amazon-bedrock"],
+  ["amazon", "titan-embed-text-v2", 1024, ["text"], [256, 512], "amazon-bedrock"],
+  ["mongodb", "voyage-multimodal-3.5", 1024, ["text", "image"], [], "voyageai"],
+  ["mongodb", "voyage-4", 1024, ["text"], [256, 512, 2048], "voyageai"],
+  [
+    "google",
+    "gemini-embedding-2",
+    3072,
+    ["text", "image", "audio", "video"],
+    [768, 1536],
+    "google-vertex",
+  ],
+  ["thenlper", "gte-base", 768, ["text"], [], "deepinfra"],
+  ["thenlper", "gte-large", 1024, ["text"], [], "deepinfra"],
+  ["intfloat", "e5-large-v2", 1024, ["text"], [], "deepinfra"],
+  ["intfloat", "e5-base-v2", 768, ["text"], [], "deepinfra"],
+  ["intfloat", "multilingual-e5-large", 1024, ["text"], [], "deepinfra"],
+  ["sentence-transformers", "paraphrase-minilm-l6-v2", 384, ["text"], [], "deepinfra"],
+  ["sentence-transformers", "all-minilm-l12-v2", 384, ["text"], [], "deepinfra"],
+  ["baai", "bge-base-en-v1.5", 768, ["text"], [], "deepinfra"],
+  ["sentence-transformers", "multi-qa-mpnet-base-dot-v1", 768, ["text"], [], "deepinfra"],
+  ["baai", "bge-large-en-v1.5", 1024, ["text"], [], "deepinfra"],
+  ["baai", "bge-m3", 1024, ["text"], [], "parasail"],
+  ["sentence-transformers", "all-mpnet-base-v2", 768, ["text"], [], "deepinfra"],
+  ["sentence-transformers", "all-minilm-l6-v2", 384, ["text"], [], "deepinfra"],
+  ["cohere", "embed-v4", 1536, ["text", "image"], [256, 512, 1024], "amazon-bedrock"],
+  ["mistralai", "mistral-embed-2312", 1024, ["text"], [], "mistral"],
+  ["google", "gemini-embedding-001", 3072, ["text"], [768, 1536], "google-vertex"],
+  ["openai", "text-embedding-3-large", 3072, ["text"], [256, 1024], "openai"],
+  ["openai", "text-embedding-3-small", 1536, ["text"], [512], "openai"],
 ];
 
 export const CATALOG: readonly CatalogModel[] = [
@@ -201,14 +243,48 @@ export const CATALOG: readonly CatalogModel[] = [
     [],
     ["image", "audio", "video"],
   ),
-  ...THROUGH_GATEWAY("gateway"),
+  ...THROUGH_GATEWAY,
   m("gateway", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m("gateway", "google", "gemini-embedding-2", 3072, ["text"], [768, 1536]),
   m("gateway", "voyage", "voyage-3.5", 1024, ["text"], [256, 512, 2048]),
   m("gateway", "voyage", "voyage-4", 1024, ["text"], [256, 512, 2048]),
-  ...THROUGH_GATEWAY("openrouter"),
+  ...OPENROUTER.map(([vendor, model, dims, inputs, more, provider]) => ({
+    ...m("openrouter", vendor, model, dims, inputs, more),
+    provider,
+  })),
 ];
 
 export function catalogModel(route: RouteName, vendor: string, model: string) {
   return CATALOG.find((c) => c.route === route && c.vendor === vendor && c.model === model);
+}
+
+/**
+ * The provider slug that serves each OpenRouter embedding model outside the catalog, from
+ * `GET https://openrouter.ai/api/v1/models/{id}/endpoints` (docs/openrouter.md): the slug matching
+ * the model's namespace, else the first listed. A model's namespace is often not its provider's slug.
+ */
+const OPENROUTER_PROVIDERS: Record<string, string> = {
+  "google/gemini-embedding-2-preview": "google-ai-studio",
+  "mistralai/codestral-embed-2505": "mistral",
+  "mongodb/voyage-4-large": "voyageai",
+  "mongodb/voyage-4-lite": "voyageai",
+  "mongodb/voyage-code-4": "voyageai",
+  "nvidia/nemotron-3.5-embed-1b": "deepinfra",
+  "nvidia/nemotron-3.5-embed-1b:free": "nvidia",
+  "nvidia/nemotron-3.5-embed-8b:free": "nvidia",
+  "openai/text-embedding-ada-002": "openai",
+  "perplexity/pplx-embed-v1-0.6b": "perplexity",
+  "perplexity/pplx-embed-v1-4b": "perplexity",
+  "perplexity/pplx-embed-v2-context-0.6b": "perplexity",
+  "perplexity/pplx-embed-v2-context-9b": "perplexity",
+  "qwen/qwen3-embedding-4b": "deepinfra",
+  "qwen/qwen3-embedding-8b": "deepinfra",
+};
+
+/** The OpenRouter provider slug listed for a model, catalogued or not; undefined for a model OpenRouter's list did not have. */
+export function openrouterProvider(vendor: string, model: string): string | undefined {
+  return (
+    catalogModel("openrouter", vendor, model)?.provider ??
+    OPENROUTER_PROVIDERS[`${vendor}/${model}`]
+  );
 }

@@ -9,6 +9,7 @@ export const PEERS = {
   "@ai-sdk/gateway": "4.0.163",
   "@ai-sdk/google": "4.0.146",
   "@ai-sdk/openai": "4.0.141",
+  "@openrouter/sdk": "1.5.261",
   "twelvelabs-js": "1.3.8",
   "voyage-ai-provider": "5.0.0",
 } as const;

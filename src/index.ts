@@ -164,6 +164,7 @@ export type {
   HostedOptions,
   HostedSeam,
   HostedSpend,
+  HostedUsage,
 } from "./hosted/embedder.ts";
 export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
 export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
@@ -175,6 +176,7 @@ export type {
   RouteCost,
   RouteFactory,
   RouteName,
+  RouteUsage,
 } from "./hosted/route.ts";
 export { PRICES, priceOf, pricesFor } from "./hosted/prices.ts";
 export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";

@@ -43,6 +43,8 @@ describe("the price table", () => {
       ["voyage", "voyage", "voyage-4", ["text"]],
       ["gateway", "openai", "text-embedding-3-large", ["text"]],
       ["gateway", "voyage", "voyage-4", ["text"]],
+      ["openrouter", "google", "gemini-embedding-2", ["text", "image", "audio", "video"]],
+      ["openrouter", "cohere", "embed-5-pro", ["text", "image"]],
     ] as const) {
       const rows = pricesFor(route, vendor, model);
       for (const i of inputs)
@@ -50,6 +52,15 @@ describe("the price table", () => {
           rows.some((r) => r.input === i),
           `${model} ${i}`,
         );
+    }
+  });
+
+  it("pins a provider on every openrouter model and prices it from OpenRouter's API", () => {
+    const rows = CATALOG.filter((c) => c.route === "openrouter");
+    assert.ok(rows.length > 0);
+    for (const c of rows) assert.ok(c.provider, `${c.vendor}/${c.model}`);
+    for (const r of PRICES.filter((p) => p.route === "openrouter")) {
+      assert.equal(r.source, "https://openrouter.ai/api/v1/embeddings/models");
     }
   });
 

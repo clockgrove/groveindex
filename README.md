@@ -195,7 +195,7 @@ The `twelvelabs` route needs `twelvelabs-js@1.3.8` installed beside GroveIndex, 
 A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. Public search (`gidx public`, `find_public`, `searchPublic`) refuses a hosted embedder unless asked the same way, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
 
 - `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off. Every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options.
-- `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
+- `openrouter`: texts, and image, audio and video bytes for the kinds the model takes, to `openrouter.ai`, with `dimensions` unless the catalog lists one fixed size. One upstream vendor is pinned with fallbacks off.
 - `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.
 - `bedrock`: texts, image bytes, and for Nova document page images, audio and video bytes to `bedrock-runtime.<region>.amazonaws.com` (or the caller's `baseURL`), with the key from the variable named or the named profile's signature. It runs on `@aws-sdk/client-bedrock-runtime`, an optional peer dependency pinned at exactly 3.1194.0 that you install to use the route (a named profile also needs `@aws-sdk/credential-provider-ini` at exactly 3.974.2). It calls `InvokeModel` once per input, at most 4 calls at once per embedder, and the SDK's retries apply.
 - `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for the multimodal models, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
@@ -203,7 +203,7 @@ A hosted embedder sends its route the key from the variable named and the inputs
 
 OpenAI, Google, Cohere and Voyage document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it.
 
-The `gateway`, `google`, `cohere`, `voyage`, `openai` and `openrouter` routes go through the AI SDK (`bedrock` runs on the AWS SDK, above). Its packages are optional peer dependencies pinned exactly: `ai` 7.1.1, `@ai-sdk/gateway` 4.0.163, `@ai-sdk/google` 4.0.146, `@ai-sdk/cohere` 4.0.101, `@ai-sdk/openai` 4.0.141 and `voyage-ai-provider` 5.0.0. Install `ai` and the one your route needs, for example `npm install ai@7.1.1 @ai-sdk/google@4.0.146`. A route whose package is missing fails as `dependency_missing`, and its details name the package, the version and the install command. The `mistral` route goes through Mistral's official SDK, `@mistralai/mistralai`, which is a dependency, and `jina` goes over plain fetch to Jina's REST API. Models:
+The `gateway`, `google`, `cohere`, `voyage` and `openai` routes go through the AI SDK (`bedrock` runs on the AWS SDK, above, and `openrouter` on OpenRouter's SDK, below). Its packages are optional peer dependencies pinned exactly: `ai` 7.1.1, `@ai-sdk/gateway` 4.0.163, `@ai-sdk/google` 4.0.146, `@ai-sdk/cohere` 4.0.101, `@ai-sdk/openai` 4.0.141 and `voyage-ai-provider` 5.0.0. Install `ai` and the one your route needs, for example `npm install ai@7.1.1 @ai-sdk/google@4.0.146`. A route whose package is missing fails as `dependency_missing`, and its details name the package, the version and the install command. The `mistral` route goes through Mistral's official SDK, `@mistralai/mistralai`, which is a dependency, and `jina` goes over plain fetch to Jina's REST API. Models:
 
 - `google`: `gemini-embedding-2` (text, image, audio, video; 3072, or 768 or 1536) and `gemini-embedding-001` (text).
 - `cohere`: `embed-v4.0` (text, image), `embed-v5.0-pro` and `embed-v5.0-fast` (Cohere's v5.0; text, image; 2048, or 256, 512, 768, 1024 or 1536) and `embed-english-v3.0`.
@@ -214,6 +214,8 @@ The `gateway`, `google`, `cohere`, `voyage`, `openai` and `openrouter` routes go
 - `gateway`, text only: OpenAI `text-embedding-3-small` and `-large`, Google `gemini-embedding-001` and `gemini-embedding-2`, Mistral `mistral-embed`, Cohere `embed-v4.0`, Voyage `voyage-3.5` and `voyage-4`. The gateway route sends text only; whether the Gateway accepts image input for `gemini-embedding-2` is not verified.
 
 Each SDK retries a 429 twice, honouring `retry-after`. `embedder.spent()` returns what the requests cost; see [the library reference](docs/library.md).
+
+The `openrouter` route runs on OpenRouter's SDK, an optional peer dependency pinned to one version: install `@openrouter/sdk@1.5.261`, or the route fails as `dependency_missing` with the install command. `zdr: true` routes only to OpenRouter's zero-data-retention endpoints, and `dataCollection: "deny"` only to providers that do not collect data; on any other route either option, and `provider`, is `invalid_input`. Its models, providers and prices are listed in [docs/openrouter.md](docs/openrouter.md). `provider: "<slug>"` pins another OpenRouter provider than the one listed, and is required for a model the list does not have. `embedder.usage` holds the last 1000 successful requests, oldest first, each `{ route, vendor, model, input, count, promptTokens?, cost?, isByok? }`; `onUsage(usage)` is called with each; an error it throws reaches the caller as thrown and stops the call, with that request already in `embedder.usage`. `cost` (credits) and `isByok` are what OpenRouter reports, never estimated; other routes record `route`, `vendor`, `model`, `input` and `count`.
 
 ## Use it from an agent
 
@@ -245,6 +247,7 @@ The agent gets the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `
 | [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source          |
 | [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                                 |
 | [Errors](docs/errors.md)                   | Every error code, its HTTP status and the fix                           |
+| [OpenRouter models](docs/openrouter.md)    | OpenRouter's embedding models, their providers and prices               |
 | [What leaves the machine](docs/privacy.md) | Every network call GroveIndex can make, and when                        |
 | [Search bench](docs/bench.md)              | How search quality and speed are measured, and the bars they meet       |
 

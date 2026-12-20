@@ -44,6 +44,12 @@ export interface RouteContext {
   baseURL: string;
   fetch: typeof fetch;
   region?: string;
+  /** Route only to zero-data-retention endpoints (openrouter only). */
+  zdr?: boolean;
+  /** Route only to providers that do not collect data (openrouter only). */
+  dataCollection?: "deny";
+  /** The OpenRouter provider slug to pin (openrouter only). */
+  provider?: string;
   /** A named AWS profile (bedrock only); `key` is then empty. */
   profile?: string;
   /** Test seam: the SDK's HTTP handler, for routes whose SDK takes one. */
@@ -56,11 +62,21 @@ export interface RouteContext {
 
 /** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */
 export interface RouteClient {
-  embed(kind: HostedInput, items: (string | Uint8Array)[]): Promise<number[][]>;
+  embed(
+    kind: HostedInput,
+    items: (string | Uint8Array)[],
+  ): Promise<number[][] | { vectors: number[][]; usage?: RouteUsage }>;
   jobs?: {
     submit(kind: EmbedderInput, media: Uint8Array): Promise<string>;
     poll(job: string): Promise<RouteJobStatus>;
   };
+}
+
+/** What a service reports for one request; never estimated. */
+export interface RouteUsage {
+  promptTokens?: number;
+  cost?: number;
+  isByok?: boolean;
 }
 
 /** A job's state with raw (not yet normalised) segment vectors. */
@@ -74,12 +90,13 @@ export type RouteFactory = (ctx: RouteContext) => RouteClient;
 export async function loadRoute(name: RouteName): Promise<RouteFactory> {
   switch (name) {
     case "gateway":
-    case "openrouter":
     case "openai":
     case "google":
     case "cohere":
     case "voyage":
       return (await import("./routes/ai-sdk.ts"))[name];
+    case "openrouter":
+      return (await import("./routes/openrouter.ts")).openrouter;
     case "bedrock":
       return (await import("./routes/bedrock.ts")).bedrock;
     case "mistral":

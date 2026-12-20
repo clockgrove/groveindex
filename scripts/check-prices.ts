@@ -17,7 +17,10 @@ const page = (url: string) => {
 // Pages quote prices per 1M tokens, per 1K tokens or per 1B pixels; accept each spelling of the same price.
 function spellings(usd: number, unit: string): string[] {
   const out = new Set<string>([String(usd), usd.toFixed(2), usd.toFixed(3)]);
-  if (unit === "1M tokens") out.add(String(usd / 1000)).add((usd / 1000).toFixed(5));
+  if (unit === "1M tokens") {
+    out.add(String(usd / 1000)).add((usd / 1000).toFixed(5));
+    out.add((usd / 1e6).toFixed(12).replace(/0+$/, ""));
+  } else out.add(usd.toFixed(12).replace(/0+$/, ""));
   if (unit === "1M pixels") out.add(String(usd * 1000)).add((usd * 1000).toFixed(2));
   return [...out];
 }

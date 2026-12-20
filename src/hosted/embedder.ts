@@ -6,7 +6,13 @@ import {
   normalize,
 } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
-import { catalogModel, defaultBaseURL, maxInputsFor, ROUTES } from "./catalog.ts";
+import {
+  catalogModel,
+  defaultBaseURL,
+  maxInputsFor,
+  openrouterProvider,
+  ROUTES,
+} from "./catalog.ts";
 import {
   type HostedInput,
   loadRoute,
@@ -14,6 +20,7 @@ import {
   type RouteCost,
   type RouteFactory,
   type RouteName,
+  type RouteUsage,
   rateLimitedFrom,
 } from "./route.ts";
 
@@ -39,6 +46,38 @@ export interface HostedOptions {
   countTokens?: (text: string) => number;
   /** Polling for the inputs the model embeds as jobs (video, audio, some images). */
   jobs?: { pollIntervalMs?: number; timeoutMs?: number };
+  /** Route only to zero-data-retention endpoints; openrouter only. */
+  zdr?: boolean;
+  /** Route only to providers that do not collect data; openrouter only. */
+  dataCollection?: "deny";
+  /** The OpenRouter provider slug to pin; openrouter only. Default: the one docs/openrouter.md lists; required for a model it does not list. */
+  provider?: string;
+  /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
+  onUsage?: (usage: HostedUsage) => void;
+}
+
+/** One successful request: its size and what the service reported, never an estimate and never the key. */
+export interface HostedUsage {
+  route: RouteName;
+  vendor: string;
+  model: string;
+  input: HostedInput;
+  /** Inputs in the request. */
+  count: number;
+  promptTokens?: number;
+  /** As the service reports it (openrouter: credits). */
+  cost?: number;
+  isByok?: boolean;
+}
+
+const USAGE_KEPT = 1000;
+
+/** Carries an error `onUsage` threw past the route's error handling, so the caller gets it as thrown. */
+class UsageCallbackFailure {
+  readonly cause: unknown;
+  constructor(cause: unknown) {
+    this.cause = cause;
+  }
 }
 
 /** What a hosted embedder says about itself; holds the variable's name, never the key. */
@@ -57,6 +96,8 @@ export interface HostedEmbedder extends Embedder {
   readonly countTokens?: (text: string) => number;
   /** Present when the model takes documents: each item is one page image. */
   embedDocuments?: (pages: Uint8Array[]) => Promise<Float32Array[]>;
+  /** The last 1000 successful requests, oldest first. */
+  readonly usage: readonly HostedUsage[];
   /** What this embedder's responses have reported costing so far. */
   spent(): HostedSpend;
 }
@@ -88,6 +129,7 @@ class Hosted implements HostedEmbedder {
   readonly hosted: HostedDescriptor;
   readonly countTokens?: (text: string) => number;
   readonly jobs?: JobEmbedding;
+  readonly usage: HostedUsage[] = [];
   embedImages?: (images: Uint8Array[]) => Promise<Float32Array[]>;
   embedAudio?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
   embedVideo?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
@@ -130,6 +172,33 @@ class Hosted implements HostedEmbedder {
           { details: { keyEnv }, hint: `set ${keyEnv} to the ${route} API key` },
         );
       }
+    }
+    if (
+      (options.zdr !== undefined ||
+        options.dataCollection !== undefined ||
+        options.provider !== undefined) &&
+      route !== "openrouter"
+    ) {
+      throw new GroveIndexError(
+        "invalid_input",
+        "zdr, dataCollection and provider apply to the openrouter route only",
+      );
+    }
+    if (options.provider === "") {
+      throw new GroveIndexError("invalid_input", "provider must not be empty");
+    }
+    if (
+      route === "openrouter" &&
+      options.provider === undefined &&
+      openrouterProvider(vendor, model) === undefined
+    ) {
+      throw new GroveIndexError(
+        "invalid_input",
+        `${vendor}/${model} is not in OpenRouter's list in docs/openrouter.md; give provider, the OpenRouter provider slug to pin`,
+      );
+    }
+    if (options.dataCollection !== undefined && options.dataCollection !== "deny") {
+      throw new GroveIndexError("invalid_input", 'dataCollection must be "deny"');
     }
     const known = catalogModel(route, vendor, model);
     const dimension = options.dimension ?? known?.dims;
@@ -310,6 +379,7 @@ class Hosted implements HostedEmbedder {
     const workers = Math.min(this.#concurrency, batches.length);
     await Promise.all(Array.from({ length: workers }, worker));
     if (failed) {
+      if (first instanceof UsageCallbackFailure) throw first.cause;
       const limited = rateLimitedFrom(first);
       throw this.#scrubbed(limited ?? first);
     }
@@ -318,18 +388,37 @@ class Hosted implements HostedEmbedder {
 
   async #one(kind: HostedInput, batch: (string | Uint8Array)[]): Promise<Float32Array[]> {
     const client = await this.#connect();
-    const raw = await client.embed(kind, batch);
+    const res = await client.embed(kind, batch);
     this.#requests++;
+    const raw = Array.isArray(res) ? res : res.vectors;
     if (raw.length !== batch.length) {
       throw new GroveIndexError(
         "remote_failed",
         `${this.id} returned ${raw.length} vectors for ${batch.length} inputs`,
       );
     }
-    return raw.map((v) => {
+    const out = raw.map((v) => {
       this.#checkDimension(v.length);
       return normalize(Float32Array.from(v));
     });
+    this.#recordUsage(kind, batch.length, Array.isArray(res) ? undefined : res.usage);
+    return out;
+  }
+
+  #recordUsage(input: HostedInput, count: number, reported: RouteUsage | undefined): void {
+    const o = this.#options;
+    const entry: HostedUsage = { route: o.route, vendor: o.vendor, model: o.model, input, count };
+    if (reported?.promptTokens !== undefined) entry.promptTokens = reported.promptTokens;
+    if (reported?.cost !== undefined) entry.cost = reported.cost;
+    if (reported?.isByok !== undefined) entry.isByok = reported.isByok;
+    this.usage.push(entry);
+    if (this.usage.length > USAGE_KEPT) this.usage.splice(0, this.usage.length - USAGE_KEPT);
+    try {
+      o.onUsage?.({ ...entry });
+    } catch (err) {
+      // The caller's own error reaches the caller as thrown, and no further batch is sent.
+      throw new UsageCallbackFailure(err);
+    }
   }
 
   async #connect(): Promise<RouteClient> {
@@ -356,6 +445,9 @@ class Hosted implements HostedEmbedder {
       inputs: this.inputs,
       ...(o.region === undefined ? {} : { region: o.region }),
       ...("profile" in o.key ? { profile: o.key.profile } : {}),
+      ...(o.zdr === undefined ? {} : { zdr: o.zdr }),
+      ...(o.dataCollection === undefined ? {} : { dataCollection: o.dataCollection }),
+      ...(o.provider === undefined ? {} : { provider: o.provider }),
       ...(this.#seam.requestHandler === undefined
         ? {}
         : { requestHandler: this.#seam.requestHandler }),

@@ -10,7 +10,6 @@ const DEFAULT_VARS = [
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "MISTRAL_API_KEY",
   "AI_GATEWAY_API_KEY",
-  "OPENROUTER_API_KEY",
   "AWS_BEARER_TOKEN_BEDROCK",
   "AWS_ACCESS_KEY_ID",
   "AWS_SECRET_ACCESS_KEY",
@@ -64,20 +63,6 @@ const CASES: Case[] = [
     respond: (n, dim) => ({
       embeddings: Array.from({ length: n }, (_, i) => vec(dim, i)),
       usage: { tokens: n },
-    }),
-  },
-  {
-    route: "openrouter",
-    vendor: "mistral",
-    model: "mistral-embed",
-    dim: 1024,
-    limit: 32,
-    host: "openrouter.ai",
-    count: inputCount,
-    respond: (n, dim) => ({
-      ...dataShape(n, dim),
-      model: "mistralai/mistral-embed",
-      provider: "Mistral",
     }),
   },
   {
@@ -240,28 +225,12 @@ describe("hosted embedders through the AI SDK routes", () => {
     assert.ok(!opts.includes("models"));
   });
 
-  it("pins OpenRouter to one provider with fallbacks off", async () => {
-    const c = CASES[1]!;
-    const rec = recorder((s) => json(c.respond(c.count(s.body), c.dim)));
-    await hostedEmbedder({
-      route: "openrouter",
-      vendor: "mistral",
-      model: "mistral-embed",
-      key: { keyEnv: "TEST_KEY" },
-      env: { TEST_KEY: KEY },
-      fetch: rec.fn,
-    }).embedTexts(["a"]);
-    const s = rec.seen[0]!;
-    assert.equal(s.body.model, "mistral/mistral-embed");
-    assert.deepEqual(s.body.provider, { only: ["mistral"], allow_fallbacks: false });
-  });
-
   it("asks openai and google for the configured dimension", async () => {
-    const openai = recorder((s) => json(CASES[2]!.respond(CASES[2]!.count(s.body), 512)));
-    await make2(CASES[2]!, openai.fn).embedTexts(["a"]);
+    const openai = recorder((s) => json(CASES[1]!.respond(CASES[1]!.count(s.body), 512)));
+    await make2(CASES[1]!, openai.fn).embedTexts(["a"]);
     assert.equal(openai.seen[0]!.body.dimensions, 512);
-    const google = recorder((s) => json(CASES[3]!.respond(CASES[3]!.count(s.body), 768)));
-    await make2(CASES[3]!, google.fn).embedTexts(["a", "b"]);
+    const google = recorder((s) => json(CASES[2]!.respond(CASES[2]!.count(s.body), 768)));
+    await make2(CASES[2]!, google.fn).embedTexts(["a", "b"]);
     assert.equal(
       (google.seen[0]!.body.requests as { outputDimensionality: number }[])[0]
         ?.outputDimensionality,
