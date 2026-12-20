@@ -107,6 +107,7 @@ const findQuery = z.object({
   where: z.union([z.string(), z.array(z.string())]).optional(),
   filter: z.array(filterTerm).optional(),
   limit: z.number().optional(),
+  embedQuery: z.boolean().optional(),
 });
 
 const empty = z.object({});

@@ -18,6 +18,7 @@ import type {
   IndexHit,
   IndexStatus,
   PendingResult,
+  Price,
   RankRequest,
   RankResult,
   Signal,
@@ -29,6 +30,8 @@ import type {
 import { fromBase64, sourceDocument } from "./contract.ts";
 import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { HostedDescriptor } from "./hosted/embedder.ts";
+import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
   bestViewPerDocument,
   documentOf,
@@ -69,6 +72,9 @@ import {
 import type { Fields, Hit, Store } from "./store.ts";
 import type { Transcriber } from "./transcriber.ts";
 import { checkTerms, parseWhere } from "./where.ts";
+
+const hostedOf = (e: Embedder): HostedDescriptor | undefined =>
+  (e as { hosted?: HostedDescriptor }).hosted;
 
 export interface LocalIndexOptions {
   /** The backend's folder: it holds the write lock, and the LanceDB store unless `store` says otherwise. */
@@ -175,10 +181,21 @@ export class LocalIndex implements Index {
   }
 
   async describe(): Promise<IndexDescription> {
-    const spaces: SpaceDescription[] = this.spaces.map((e) => ({
-      ...this.identity(e),
-      inputs: inputsOf(e),
-    }));
+    const spaces: SpaceDescription[] = this.spaces.map((e) => {
+      const hosted = hostedOf(e);
+      return {
+        ...this.identity(e),
+        inputs: inputsOf(e),
+        ...(hosted && {
+          hosted: {
+            ...hosted,
+            prices: pricesFor(hosted.route, hosted.vendor, hosted.model).map(
+              ({ input, unit, usd, source }) => ({ input, unit, usd, source }),
+            ),
+          },
+        }),
+      };
+    });
     const t = this.o.transcriber;
     const media: IndexDescription["media"] = [];
     if (spaces.some((x) => x.inputs.includes("image"))) media.push("image");
@@ -437,6 +454,7 @@ export class LocalIndex implements Index {
           audio: 0,
           video: 0,
         })),
+        price: { usd: 0 },
         audioWindows: 0,
         transcribeSeconds: 0,
         fingerprint: "",
@@ -451,7 +469,27 @@ export class LocalIndex implements Index {
       tree: this.collection,
       ...(req.rebuild !== undefined && { rebuild: req.rebuild }),
     });
-    return { needed: [], ...work };
+    const spaces: PendingResult["spaces"] = work.spaces.map((w) => {
+      const e = this.spaces.find((x) => x.id === w.space);
+      const hosted = e && hostedOf(e);
+      if (!hosted) return w;
+      const units: Units = {
+        texts: w.texts,
+        images: w.images,
+        audioSeconds: 0,
+        videoSeconds: 0,
+      };
+      // Seconds are not counted here, so counted audio or video can have no honest price.
+      const price: Price =
+        w.audio > 0 || w.video > 0
+          ? "unknown"
+          : priceOf(units, pricesFor(hosted.route, hosted.vendor, hosted.model));
+      return { ...w, units, price };
+    });
+    const price: Price = spaces.some((s) => s.price === "unknown")
+      ? "unknown"
+      : { usd: spaces.reduce((n, s) => n + (typeof s.price === "object" ? s.price.usd : 0), 0) };
+    return { needed: [], ...work, spaces, price };
   }
 
   private async fresh(): Promise<boolean> {
@@ -500,7 +538,11 @@ export class LocalIndex implements Index {
   }
 
   /** The vector of an example in one space, or null when the space has none for it. */
-  private async vectorIn(ex: Example, space: Embedder): Promise<Float32Array | null> {
+  private async vectorIn(
+    ex: Example,
+    space: Embedder,
+    embedQuery = false,
+  ): Promise<Float32Array | null> {
     if ("vector" in ex) {
       const v = ex.vector;
       if (
@@ -519,7 +561,7 @@ export class LocalIndex implements Index {
       const modality = "image" in ex ? "image" : "audio";
       if (!inputsOf(space).includes(modality)) return null;
       const bytes = fromBase64("image" in ex ? ex.image : ex.audio);
-      if (space.paid === true) return this.storedByHash(space, modality, bytes);
+      if (space.paid === true && !embedQuery) return this.storedByHash(space, modality, bytes);
       const embed = modality === "image" ? space.embedImages : space.embedAudio;
       return ((await embed?.call(space, [bytes])) ?? [])[0] ?? null;
     }
@@ -541,11 +583,15 @@ export class LocalIndex implements Index {
   }
 
   /** The vectors an example ranks by, one per space that has one; none at all is a refusal. */
-  private async exampleVectors(ex: Example, position: number): Promise<ExampleVector[]> {
+  private async exampleVectors(
+    ex: Example,
+    position: number,
+    embedQuery: boolean,
+  ): Promise<ExampleVector[]> {
     const spaces = "vector" in ex ? [this.spaceNamed(ex.space)] : this.spaces;
     const out: ExampleVector[] = [];
     for (const space of spaces) {
-      const value = await this.vectorIn(ex, space);
+      const value = await this.vectorIn(ex, space, embedQuery);
       if (value !== null) out.push({ space: space.id, value, example: position });
     }
     if (out.length > 0) return out;
@@ -577,7 +623,7 @@ export class LocalIndex implements Index {
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
     if (words !== "") {
-      const free = this.spaces.filter((e) => e.paid !== true);
+      const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
       const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
@@ -588,7 +634,9 @@ export class LocalIndex implements Index {
     }
     if (examples.length > 0) {
       vectors.examples = (
-        await Promise.all(examples.map((ex, i) => this.exampleVectors(ex, i)))
+        await Promise.all(
+          examples.map((ex, i) => this.exampleVectors(ex, i, q.embedQuery === true)),
+        )
       ).flat();
     }
 

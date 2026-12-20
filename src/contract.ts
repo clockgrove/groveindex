@@ -4,6 +4,8 @@
  */
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
+import type { HostedDescriptor } from "./hosted/embedder.ts";
+import type { PriceRow, Units } from "./hosted/prices.ts";
 import { poolFor, RRF_K, type SignalName } from "./find.ts";
 import {
   type Anchor,
@@ -27,7 +29,11 @@ export interface EmbedderIdentity {
 }
 
 /** One vector space of an index: its embedder and what it takes in. */
-export type SpaceDescription = EmbedderIdentity & { inputs: EmbedderInput[] };
+export type SpaceDescription = EmbedderIdentity & {
+  inputs: EmbedderInput[];
+  /** A hosted space's route, model, key variable name (never the key) and published prices. */
+  hosted?: HostedDescriptor & { prices: Pick<PriceRow, "input" | "unit" | "usd" | "source">[] };
+};
 
 /**
  * What an index is: its backend, collection, embedder (the first space, which takes images and
@@ -124,14 +130,27 @@ export interface SyncResult {
   transcribedSeconds: number;
 }
 
-/** The work a sync would do, counted without embedding anything; totals are over spaces. */
+/** What a hosted space's pending work costs: a figure, or `"unknown"` where the price is unpublished or the work unmeasured; never 0 for lack of knowledge. */
+export type Price = { usd: number } | "unknown";
+
+/** The work a sync would do, counted without embedding anything; totals are over spaces. `price` totals the hosted spaces, `"unknown"` if any is. */
 export interface PendingResult {
   needed: string[];
   images: number;
   texts: number;
   audio: number;
   video: number;
-  spaces: { space: string; images: number; texts: number; audio: number; video: number }[];
+  spaces: {
+    space: string;
+    images: number;
+    texts: number;
+    audio: number;
+    video: number;
+    /** Hosted spaces only. */
+    units?: Units;
+    price?: Price;
+  }[];
+  price: Price;
   audioWindows: number;
   transcribeSeconds: number;
   fingerprint: string;
@@ -143,6 +162,8 @@ export interface FindQuery {
   where?: string | string[];
   filter?: FilterTerm[];
   limit?: number;
+  /** Embed the query with a hosted embedder, which sends it to that service; off by default. */
+  embedQuery?: boolean;
 }
 
 export type { SignalName } from "./find.ts";

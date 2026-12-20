@@ -111,10 +111,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ),
         where: z.array(z.string()).optional().describe("field filters"),
         limit: z.number().int().min(0).optional(),
+        embedQuery: z
+          .boolean()
+          .optional()
+          .describe("embed the query with a hosted embedder (sends it to that service)"),
       },
       outputSchema: loose,
     },
-    ({ words, examples, where, limit }) =>
+    ({ words, examples, where, limit, embedQuery }) =>
       run(async () => {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
@@ -125,6 +129,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ...(like.length > 0 && { like }),
           ...(where !== undefined && { where }),
           ...(limit !== undefined && { limit }),
+          ...(embedQuery === true && { embedQuery }),
         };
         const r = await (await index()).find(query);
         return {

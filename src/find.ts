@@ -49,6 +49,8 @@ export interface FindOptions {
   /** Search every tree in the store, not only this one. */
   allTrees?: boolean;
   limit?: number;
+  /** Embed the query with a paid embedder too, which sends it to that service. */
+  embedQuery?: boolean;
 }
 
 export interface FindHit {
@@ -604,9 +606,10 @@ export class SearchIndex {
     like: NonNullable<FindOptions["like"]>,
     indexes: SearchIndex[],
     allTrees: boolean,
+    embedQuery: boolean,
   ): Promise<Float32Array> {
     if ("image" in like) {
-      if (this.embedder.paid !== true) {
+      if (this.embedder.paid !== true || embedQuery) {
         if (!this.embedder.embedImages) {
           throw new GroveIndexError("invalid_input", "The image-text space takes no images.", {
             details: { space: this.embedder.id },
@@ -666,7 +669,7 @@ export class SearchIndex {
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
     if (words !== "") {
-      const free = this.embedders.filter((e) => e.paid !== true);
+      const free = this.embedders.filter((e) => e.paid !== true || q.embedQuery === true);
       const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
@@ -679,7 +682,7 @@ export class SearchIndex {
       vectors.examples = [
         {
           space: this.embedder.id,
-          value: await this.likeVector(q.like, indexes, q.allTrees === true),
+          value: await this.likeVector(q.like, indexes, q.allTrees === true, q.embedQuery === true),
         },
       ];
     }
