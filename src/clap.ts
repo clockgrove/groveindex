@@ -17,7 +17,7 @@ export async function loadClap(
 ): Promise<Embedder> {
   assertSupportedPlatform(options.platform);
   const dimension = requireDimension(manifest);
-  await assertModelFiles(modelsDir, manifest);
+  await assertModelFiles(modelsDir, manifest, "clap");
   const tjs: Tjs = await import("@huggingface/transformers");
   tjs.env.allowRemoteModels = false;
   tjs.env.allowLocalModels = true;

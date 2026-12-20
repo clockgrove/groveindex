@@ -31,7 +31,7 @@ export async function loadWhisper(
   options: { platform?: { platform: string; arch: string }; language?: string } = {},
 ): Promise<Transcriber> {
   assertSupportedPlatform(options.platform);
-  await assertModelFiles(modelsDir, manifest);
+  await assertModelFiles(modelsDir, manifest, "whisper");
   // biome-ignore lint/suspicious/noExplicitAny: Transformers.js is loaded untyped
   let pipe: Promise<any> | undefined;
   const load = () => {

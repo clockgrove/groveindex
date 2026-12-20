@@ -30,6 +30,7 @@ import {
   publicSurface,
   readStdin,
   type SurfaceOptions,
+  mcpSetup,
   setup,
   surfaceCapture,
 } from "./surface.ts";
@@ -810,7 +811,7 @@ function build(io: Io): Command {
         index: openShared,
         ...folderOptions(g),
         ...(g.state !== undefined && { state: g.state }),
-        ...(g.remote === undefined && { setup: () => setup(g) }),
+        ...(g.remote === undefined && { setup: mcpSetup(g) }),
         ...(g.models !== undefined && { models: g.models }),
         web: {
           ...(g.state !== undefined && { state: g.state }),

@@ -10,6 +10,7 @@ import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import type { Converter } from "@clockgrove/groveconvert";
 import { imagePdf, textPng } from "./helpers/documents.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -43,7 +44,7 @@ describe("scanned documents are read locally", () => {
     await writeFile(join(folder, "photo.png"), await textPng(PNG_WORDS));
   });
 
-  async function indexed(options: { modelsDir?: string; ocr?: false }) {
+  async function indexed(options: Parameters<typeof folderSource>[1]) {
     const index = await LocalIndex.open({
       dir: await scratch("idx"),
       embedder: new ScriptedEmbedder(),
@@ -85,5 +86,33 @@ describe("scanned documents are read locally", () => {
         assert.ok(!hits.some((h) => /lantern|copper/i.test(h.text ?? "")), words);
       }
     }
+  });
+
+  it("never sends a native image to a hosted converter that accepts it, with the OCR data present", async () => {
+    let calls = 0;
+    const hosted: Converter = {
+      id: "hosted-png",
+      revision: "1",
+      accepts: ["image/png"],
+      leavesMachine: true,
+      paid: true,
+      deterministic: false,
+      available: async () => true,
+      estimate: async () => ({
+        mediaType: "image/png",
+        bytes: 100,
+        pages: 1,
+        pagesExact: true,
+        calls: 1,
+      }),
+      convert: async () => {
+        calls += 1;
+        throw new Error("hosted-png must not run on a native image");
+      },
+    };
+    const index = await indexed({ modelsDir, converters: [hosted], convertWith: ["hosted-png"] });
+    assert.equal(calls, 0);
+    const pdfHit = (await index.find({ words: "lantern harbour", limit: 3 })).hits[0];
+    assert.equal(pdfHit?.id, "scanned.pdf");
   });
 });

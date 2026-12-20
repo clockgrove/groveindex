@@ -338,7 +338,10 @@ export function folderSource(
         const only = { bytes, views: [{ view: "", image: bytes }] };
         if (!ocr) return only;
         const abs = resolveInside(root, doc.path);
-        const loaded = await conversions.load(doc.path, abs, await stat(abs));
+        const s = await stat(abs);
+        // Only the local OCR converter reads a native image: a hosted one is never called for it.
+        if ((await conversions.plan(doc.path, abs, s)).ocr !== true) return only;
+        const loaded = await conversions.load(doc.path, abs, s);
         await conversions.persist();
         if (loaded.plan.error || !loaded.document || !loaded.key || !loaded.plan.ocr) return only;
         const text = viewsOf(loaded.document, loaded.assets, doc.id).filter(

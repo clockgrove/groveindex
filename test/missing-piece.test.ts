@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { folderConversions } from "../src/conversion.ts";
 import { GroveIndexError } from "../src/errors.ts";
-import { assertModelFiles } from "../src/siglip2.ts";
+import { loadClap } from "../src/clap.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import { assertModelFiles, loadSiglip2 } from "../src/siglip2.ts";
+import { loadWhisper } from "../src/whisper.ts";
 import { DEFAULT_VIEWPORT } from "../src/web/capture.ts";
 import { type ChromiumLike, playwrightCapture } from "../src/web/playwright.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -41,6 +44,24 @@ describe("an error caused by a missing baseline piece names it and the fix", () 
       assert.ok((e.hint ?? "").includes("gidx setup"));
       return true;
     });
+  });
+
+  it("each model loader names its own piece, whatever manifest object it is given", async () => {
+    const dir = await scratch();
+    const platform = { platform: "linux", arch: "x64" };
+    const cases = [
+      ["siglip2", () => loadSiglip2(dir, { ...MODEL_MANIFEST }, { platform })],
+      ["clap", () => loadClap(dir, { ...CLAP_MANIFEST }, { platform })],
+      ["whisper", () => loadWhisper(dir, { ...WHISPER_MANIFEST }, { platform })],
+    ] as const;
+    for (const [piece, load] of cases) {
+      await assert.rejects(load(), (e) => {
+        assert.ok(e instanceof GroveIndexError);
+        assert.equal(e.code, "model_missing");
+        assertNamesPiece(e.message, e.details, piece);
+        return true;
+      });
+    }
   });
 
   it("browser: an executablePath that does not exist", async () => {

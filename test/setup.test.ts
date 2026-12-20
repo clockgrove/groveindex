@@ -20,7 +20,11 @@ import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manif
 import { loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
 import { chooseSpeech } from "../src/speech.ts";
-import { installedAudioModels, setup } from "../src/surface.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { BaselineReadiness } from "../src/contract.ts";
+import { createMcpServer } from "../src/mcp.ts";
+import { installedAudioModels, mcpSetup, setup } from "../src/surface.ts";
 import { CLAP_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
 
 const REV = "a".repeat(40);
@@ -445,11 +449,65 @@ describe("setup", () => {
     await rm(state, { recursive: true, force: true });
   });
 
-  it("records {} when no browser is chosen", async () => {
+  it("keeps the recorded browser when none is chosen, and records nothing without one", async () => {
     const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
     const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
     await setup({ models, state }, undefined, undefined, await seams([]));
-    assert.deepEqual(JSON.parse(await readFile(browserChoiceFile(state), "utf8")), {});
+    await assert.rejects(readFile(browserChoiceFile(state), "utf8"), { code: "ENOENT" });
+    await setup({ models, state }, undefined, { channel: "chrome" }, await seams([]));
+    await setup({ models, state }, undefined, undefined, await seams([]));
+    assert.deepEqual(await readBrowserChoice(state), { channel: "chrome" });
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  });
+
+  it("the MCP setup tool installs the same baseline gidx setup does, and keeps the recorded browser", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    await setup(
+      { models: await mkdtemp(join(tmpdir(), "gi-setup-")), state },
+      undefined,
+      {
+        connect: "ws://127.0.0.1:1",
+      },
+      await seams([]),
+    );
+    const fetched: string[] = [];
+    const counted = async () => {
+      const s = await seams([]);
+      const download = pinnedDownload(models);
+      return {
+        ...s,
+        download: (f: PinnedDownload) => {
+          fetched.push(f.path);
+          return download(f);
+        },
+      };
+    };
+    const server = createMcpServer({
+      folder: "/unused",
+      index: async () => assert.fail("no index"),
+      setup: mcpSetup({ models, state }, await counted()),
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const r = await client.callTool({ name: "setup", arguments: {} });
+      assert.notEqual(r.isError, true);
+      const viaMcp = r.structuredContent as unknown as BaselineReadiness;
+      assert.equal(viaMcp.ready, true);
+      assert.deepEqual(Object.keys(viaMcp.pieces), BASELINE_PIECES);
+      for (const p of Object.values(viaMcp.pieces)) assert.equal(p.installed, true);
+      assert.ok(fetched.length > 0);
+      fetched.length = 0;
+      const viaCli = await setup({ models, state }, undefined, undefined, await counted());
+      assert.deepEqual(fetched, [], "gidx setup after the MCP tool downloads nothing");
+      assert.deepEqual(JSON.parse(JSON.stringify(viaCli)), viaMcp);
+      assert.deepEqual(await readBrowserChoice(state), { connect: "ws://127.0.0.1:1" });
+    } finally {
+      await client.close();
+    }
     await rm(models, { recursive: true, force: true });
     await rm(state, { recursive: true, force: true });
   });

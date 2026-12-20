@@ -238,19 +238,29 @@ export async function installedAudioModels(
   };
 }
 
-/** Records the browser pages are captured with, then installs and verifies the whole local baseline; returns each piece's readiness. */
+/** Records the browser pages are captured with when one is chosen (no choice keeps the recorded one), then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
   o: Pick<SurfaceOptions, "models" | "state">,
   onProgress?: (message: string) => void,
   browser: BrowserChoice = {},
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
 ): Promise<BaselineReadiness> {
-  await recordBrowserChoice(o.state ?? defaultStateDir(), browser);
+  if (Object.keys(browser).length > 0) {
+    await recordBrowserChoice(o.state ?? defaultStateDir(), browser);
+  }
   return setupBaseline({
     modelsDir: o.models ?? defaultModelsDir(),
     ...(onProgress !== undefined && { onProgress }),
     ...seams,
   });
+}
+
+/** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser choice, so the recorded one is kept. */
+export function mcpSetup(
+  o: Pick<SurfaceOptions, "models" | "state">,
+  seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
+): () => Promise<BaselineReadiness> {
+  return () => setup(o, undefined, {}, seams);
 }
 
 /** The converters a call names and those the collection's settings name, each once. */

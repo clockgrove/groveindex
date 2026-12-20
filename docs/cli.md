@@ -97,7 +97,7 @@ The models folder is `$GIDX_MODELS`, else `models` in the state directory (`$GID
 
 `pieces` has one entry for each piece in the table. `ready` is true when every piece is installed and verified.
 
-`--channel <name>`, `--connect <ws-endpoint>` and `--cdp <url>` choose the browser that [web indexing](#index-web-pages) captures with, and the headless shell is installed either way. `--channel chrome` uses an installed Chrome, `--connect` a Playwright browser server and `--cdp` a Chrome DevTools Protocol endpoint; the last two are remote browsers. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it. An unreachable browser is `browser_missing`.
+`--channel <name>`, `--connect <ws-endpoint>` and `--cdp <url>` choose the browser that [web indexing](#index-web-pages) captures with, and the headless shell is installed either way. `--channel chrome` uses an installed Chrome, `--connect` a Playwright browser server and `--cdp` a Chrome DevTools Protocol endpoint; the last two are remote browsers. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it; `gidx setup` with none of the three, and the MCP `setup` tool, keep the recorded choice; delete that file to capture with the headless shell again. An unreachable browser is `browser_missing`.
 
 After setup, video and audio other than WAV are indexed with the installed FFmpeg, and scanned PDFs and images (`png`, `jpg`, `jpeg`, `webp`, `gif`) are read by OCR on this machine; nothing is fetched while indexing.
 
