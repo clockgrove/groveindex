@@ -186,7 +186,7 @@ The `gateway`, `google`, `cohere`, `voyage`, `openai`, `mistral` and `bedrock` r
 
 Each SDK retries a 429 twice, honouring `retry-after`. `embedder.spent()` returns what the requests cost; see [the library reference](docs/library.md).
 
-The `openrouter` route runs on OpenRouter's SDK, an optional peer dependency pinned to one version: install `@openrouter/sdk@1.5.261`, or the route fails as `invalid_input` naming the package. `zdr: true` routes only to OpenRouter's zero-data-retention endpoints, and `dataCollection: "deny"` only to providers that do not collect data; on any other route either option is `invalid_input`. `embedder.usage` holds the last 1000 successful requests, oldest first, each `{ route, vendor, model, input, count, promptTokens?, cost?, isByok? }`; `onUsage(usage)` is called with each. `cost` (credits) and `isByok` are what OpenRouter reports, never estimated; other routes record `route`, `vendor`, `model`, `input` and `count`.
+The `openrouter` route runs on OpenRouter's SDK, an optional peer dependency pinned to one version: install `@openrouter/sdk@1.5.261`, or the route fails as `dependency_missing` with the install command. `zdr: true` routes only to OpenRouter's zero-data-retention endpoints, and `dataCollection: "deny"` only to providers that do not collect data; on any other route either option, and `provider`, is `invalid_input`. Its models, providers and prices are listed in [docs/openrouter.md](docs/openrouter.md). `provider: "<slug>"` pins another OpenRouter provider than the catalog's. `embedder.usage` holds the last 1000 successful requests, oldest first, each `{ route, vendor, model, input, count, promptTokens?, cost?, isByok? }`; `onUsage(usage)` is called with each. `cost` (credits) and `isByok` are what OpenRouter reports, never estimated; other routes record `route`, `vendor`, `model`, `input` and `count`.
 
 ## Use it from an agent
 
@@ -217,6 +217,7 @@ The agent gets the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `
 | [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source      |
 | [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                             |
 | [Errors](docs/errors.md)                   | Every error code, its HTTP status and the fix                       |
+| [OpenRouter models](docs/openrouter.md)    | OpenRouter's embedding models, their providers and prices           |
 | [What leaves the machine](docs/privacy.md) | Every network call GroveIndex can make, and when                    |
 | [Search bench](docs/bench.md)              | How search quality and speed are measured, and the bars they meet   |
 
