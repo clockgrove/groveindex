@@ -10,7 +10,7 @@ GroveIndex is in development and not yet published.
 
 ## Command line
 
-Any app can use GroveIndex through its library; `gidx` is the command line over a plain folder. Node 24 or later is required, because the package runs its TypeScript sources directly. It is not published, so install from a clone:
+Any app can use GroveIndex through its library; `gidx` is the command line over a plain folder. Node 24 or later is required. Inside a checkout the package runs its TypeScript sources directly; `pnpm pack` builds the JavaScript it publishes into `dist/` first. It is not published, so install from a clone:
 
 ```sh
 corepack pnpm install
@@ -103,6 +103,8 @@ await index.find({
 The collection key is the caller's and means the same on every machine; its default never depends on file paths. The backend coordinates writers: one writes at a time, and a find that refreshes from the source never waits for another writer. On the remote backend the server runs one sync per collection at a time.
 
 `openStore` opens a store in memory, in a folder, or at an `s3://`, `gs://` or `az://` URI with credentials read from named environment variables; pass it as `store` to `openIndex`.
+
+Blob store: `openBlobStore` stores and reads bytes by their sha256 hash in a folder or over HTTPS, with no server; see [docs/blob-store.md](docs/blob-store.md).
 
 Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
 

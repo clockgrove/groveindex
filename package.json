@@ -16,12 +16,31 @@
     ".": "./src/index.ts",
     "./package.json": "./package.json"
   },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "bin": {
+      "gidx": "./dist/cli.js"
+    },
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
   "packageManager": "pnpm@12.18.0",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
     "check": "biome check . && tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "prepack": "tsc -p tsconfig.build.json",
     "format": "biome format --write .",
     "test": "node --test \"test/**/*.test.ts\"",
     "pin-model": "node scripts/pin-model.ts"
