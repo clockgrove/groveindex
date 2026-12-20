@@ -6,16 +6,18 @@ GroveIndex indexes a collection of media files and ranks them by words, by an ex
 
 Setup downloads the pinned SigLIP2 image model once: 689,657,771 bytes. `gidx setup audio` downloads the pinned CLAP htsat-unfused audio model (246,243,365 bytes) and Whisper base transcriber (138,930,955 bytes), and nothing else.
 
-GroveIndex is in development and not yet published.
+GroveIndex ships to npm as `@clockgrove/groveindex`, at 0.x versions, through its release workflow ([CONTRIBUTING.md](CONTRIBUTING.md#releases)).
 
 ## Command line
 
-Any app can use GroveIndex through its library; `gidx` is the command line over a plain folder. Node 24 or later is required. Inside a checkout the package runs its TypeScript sources directly; `pnpm pack` builds the JavaScript it publishes into `dist/` first. It is not published, so install from a clone:
+Any app can use GroveIndex through its library; `gidx` is the command line over a plain folder. Node 24 or later is required.
 
 ```sh
-corepack pnpm install
-pnpm link --global   # puts gidx on your PATH; or run `node src/cli.ts` or `npx gidx` inside the checkout
+npm install -g @clockgrove/groveindex   # puts gidx on your PATH
+npm install @clockgrove/groveindex      # the library, in a project
 ```
+
+In a checkout, `corepack pnpm install` then `node src/cli.ts` runs the TypeScript sources directly; `pnpm build` or `pnpm pack` builds the published JavaScript into `dist/`.
 
 Each non-hidden file in the folder is a document whose id is its `/`-separated path relative to the folder, with the fields `folder`, `name`, `ext` and `size`; there is nothing to configure. The local index lives in `<folder>/.gidx` (`--index <dir>` moves it). `--collection <name>` names the collection, `"default"` when absent and the same on every machine.
 
