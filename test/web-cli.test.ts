@@ -138,22 +138,28 @@ describe("gidx index --urls and --sitemap", () => {
   });
 });
 
-describe("gidx setup web", () => {
-  test("records a channel and installs nothing", async () => {
+describe("gidx setup", () => {
+  test("two browser choices are refused before anything is installed", async () => {
     const state = await tempDir("web-cli-setup");
     dirs.push(state);
-    const r = await json(["setup", "web", "--channel", "chrome", "--state", state]);
-    assert.deepEqual(r.browser, { channel: "chrome" });
-    assert.deepEqual(r.installed, []);
-    assert.deepEqual(JSON.parse(await readFile(r.file, "utf8")), { channel: "chrome" });
-    const readable = await gidx(["setup", "web", "--channel", "chrome", "--state", state]);
-    assert.match(readable.stdout, /nothing installed/);
-  });
-
-  test("--channel with another target is refused", async () => {
-    const r = await gidx(["setup", "image", "--channel", "chrome", "--json"]);
+    const r = await gidx([
+      "setup",
+      "--channel",
+      "chrome",
+      "--cdp",
+      "http://localhost:9222",
+      "--state",
+      state,
+      "--json",
+    ]);
     assert.equal(r.code, 1);
     assert.equal(JSON.parse(r.stderr).error.code, "invalid_input");
+  });
+
+  test("a target argument is an unknown argument", async () => {
+    const r = await gidx(["setup", "web", "--json"]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /unknown argument|too many arguments/i);
   });
 });
 

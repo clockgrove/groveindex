@@ -6,6 +6,14 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { gzipSync } from "node:zlib";
+import {
+  BASELINE_PINS,
+  BASELINE_PIECES,
+  type BaselinePins,
+  baselineReadiness,
+} from "../src/baseline.ts";
+import { browserChoiceFile, readBrowserChoice } from "../src/web/setup.ts";
 import { type PinnedDownload, pinnedDownload } from "../src/download.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
@@ -333,18 +341,134 @@ describe("audio setup", () => {
     assert.deepEqual(loaded, ["whisper-large-v3-turbo"]);
     await rm(dir, { recursive: true, force: true });
   });
+});
 
-  it("refuses an unknown speech model and a speech model for the image target", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
-    await assert.rejects(
-      setup({ models: dir }, undefined, "audio", { speech: "nope" }),
-      (e: GroveIndexError) =>
-        e.code === "invalid_input" && /whisper-large-v3-turbo/.test(e.hint ?? ""),
+describe("setup", () => {
+  const baselineFiles: Record<string, Buffer> = {};
+  const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  const ffmpegBinary = Buffer.from("fake-ffmpeg-binary");
+  const tess = Buffer.from("fake-tessdata");
+  const browserBinary = Buffer.from("fake-browser");
+
+  async function loopback(): Promise<string> {
+    const server = createServer((req, res) => {
+      const body = baselineFiles[req.url ?? ""];
+      if (body === undefined) res.statusCode = 404;
+      res.end(body);
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  function fakeModel(id: string, base: string): ModelManifest {
+    const content = Buffer.from(`${id}-weights`);
+    baselineFiles[`/${id}/resolve/${"b".repeat(40)}/w.bin`] = content;
+    return {
+      id,
+      repo: id,
+      revision: "b".repeat(40),
+      primaryBase: base,
+      mirrorBase: base,
+      files: [{ path: "w.bin", sha256: sha256(content), bytes: content.length }],
+    };
+  }
+
+  async function seams(calls: string[][]) {
+    const base = await loopback();
+    const gz = gzipSync(ffmpegBinary);
+    baselineFiles["/tess"] = tess;
+    baselineFiles["/ffmpeg-linux-x64.gz"] = gz;
+    const pins: BaselinePins = {
+      models: {
+        siglip2: fakeModel("siglip2", base),
+        clap: fakeModel("clap", base),
+        whisper: fakeModel("whisper", base),
+      },
+      ocr: { ...BASELINE_PINS.ocr, url: `${base}/tess`, sha256: sha256(tess), bytes: tess.length },
+      ffmpeg: {
+        release: "b6.1.1",
+        base,
+        builds: {
+          "linux-x64": {
+            gzSha256: sha256(gz),
+            gzBytes: gz.length,
+            sha256: sha256(ffmpegBinary),
+            bytes: ffmpegBinary.length,
+          },
+        },
+      },
+      browser: {
+        version: "161.0.8219.4",
+        builds: {
+          "linux-x64": {
+            executable: "shell/chrome-headless-shell",
+            sha256: sha256(browserBinary),
+            bytes: browserBinary.length,
+          },
+        },
+      },
+    };
+    return {
+      pins,
+      platform: { platform: "linux", arch: "x64" },
+      installBrowser: async (args: string[], env: NodeJS.ProcessEnv) => {
+        calls.push(args);
+        const target = join(env.PLAYWRIGHT_BROWSERS_PATH ?? "", "shell/chrome-headless-shell");
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, browserBinary);
+      },
+    };
+  }
+
+  it("installs the whole baseline, returns its readiness, and installs the browser whatever the choice", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    const calls: string[][] = [];
+    const messages: string[] = [];
+    const done = await setup(
+      { models, state },
+      (m) => messages.push(m),
+      { channel: "chrome" },
+      await seams(calls),
     );
-    await assert.rejects(
-      setup({ models: dir }, undefined, "image", { speech: "whisper-large-v3-turbo" }),
-      (e: GroveIndexError) => e.code === "invalid_input",
-    );
-    await rm(dir, { recursive: true, force: true });
+    assert.equal(done.ready, true);
+    assert.deepEqual(Object.keys(done.pieces), BASELINE_PIECES);
+    assert.equal(calls.length, 1);
+    assert.ok(messages.length > 0);
+    assert.deepEqual(await readBrowserChoice(state), { channel: "chrome" });
+    assert.deepEqual(await baselineReadiness(models, await seams([])), done);
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  });
+
+  it("records {} when no browser is chosen", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    await setup({ models, state }, undefined, undefined, await seams([]));
+    assert.deepEqual(JSON.parse(await readFile(browserChoiceFile(state), "utf8")), {});
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  });
+
+  it("refuses an invalid browser choice before installing anything", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    for (const choice of [
+      { channel: "chrome", connect: "ws://x" },
+      { channel: " " },
+      { connect: "http://x" },
+      { connectOverCDP: "ftp://x" },
+    ]) {
+      await assert.rejects(
+        setup({ models, state }, undefined, choice, {
+          download: async () => assert.fail("downloaded"),
+          installBrowser: async () => assert.fail("installed"),
+        }),
+        (e: GroveIndexError) => e.code === "invalid_input",
+      );
+    }
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
   });
 });

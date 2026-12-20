@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError } from "commander";
-import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
+import type { BaselinePiece, Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
@@ -74,8 +74,12 @@ function parseNumber(name: string, text: string): number {
   return n;
 }
 
+const pieceLine = (p: BaselinePiece): string =>
+  p.installed ? `installed, ${p.bytes} bytes, ${p.version}` : "missing";
+
 const folderOptions = (g: Globals) => ({
   ...(g.state !== undefined && { state: g.state }),
+  ...(g.models !== undefined && { models: g.models }),
   ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
   ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
   ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
@@ -337,62 +341,28 @@ function build(io: Io): Command {
   const sub = (name: string): Command => program.command(name).exitOverride();
 
   sub("setup")
-    .description(
-      "download and verify the pinned models (image, the default, or audio), or set up the browser web pages are captured with (web)",
-    )
-    .argument(
-      "[target]",
-      "image (SigLIP2, the default), audio (CLAP and a speech model) or web (the Chromium headless shell)",
-    )
-    .option("--speech <model>", "whisper-large-v3-turbo (the default and only model)")
-    .option("--channel <name>", "web: capture with an installed browser channel, e.g. chrome")
-    .option("--connect <ws-endpoint>", "web: capture with a remote Playwright browser server")
-    .option("--cdp <url>", "web: capture with a browser at this DevTools endpoint")
-    .action(
-      async (
-        target: string | undefined,
-        o: { speech?: string; channel?: string; connect?: string; cdp?: string },
-        cmd: Command,
-      ) => {
-        const g = globals(cmd);
-        const choice = {
-          ...(o.channel !== undefined && { channel: o.channel }),
-          ...(o.connect !== undefined && { connect: o.connect }),
-          ...(o.cdp !== undefined && { connectOverCDP: o.cdp }),
-        };
-        if (target !== "web" && Object.keys(choice).length > 0) {
-          throw invalid("--channel, --connect and --cdp are for `gidx setup web`.");
-        }
-        const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
-        if (target === "web") {
-          if (o.speech !== undefined) {
-            throw invalid("--speech is for `gidx setup audio`.");
-          }
-          const done = await setup(g, progress, "web", choice);
-          const chosen = Object.entries(done.browser)[0];
-          print(
-            g,
-            done,
-            [
-              done.installed.length > 0
-                ? `installed: ${done.installed.join(", ")}`
-                : "nothing installed",
-              `browser: ${chosen === undefined ? "the Chromium headless shell" : `${chosen[0]} ${chosen[1]}`}`,
-              `recorded in ${done.file}`,
-            ].join("\n"),
-          );
-          return;
-        }
-        const done = await setup(
-          g,
-          progress,
-          target,
-          o.speech === undefined ? {} : { speech: o.speech },
-        );
-        if ("browser" in done) return;
-        print(g, done, "dirs" in done ? done.dirs.join("\n") : done.dir);
-      },
-    );
+    .description("install and verify the whole local baseline")
+    .option("--channel <name>", "capture web pages with an installed browser channel, e.g. chrome")
+    .option("--connect <ws-endpoint>", "capture web pages with a remote Playwright browser server")
+    .option("--cdp <url>", "capture web pages with a browser at this DevTools endpoint")
+    .action(async (o: { channel?: string; connect?: string; cdp?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      const choice = {
+        ...(o.channel !== undefined && { channel: o.channel }),
+        ...(o.connect !== undefined && { connect: o.connect }),
+        ...(o.cdp !== undefined && { connectOverCDP: o.cdp }),
+      };
+      const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
+      const done = await setup(g, progress, choice);
+      print(
+        g,
+        done,
+        [
+          ...Object.entries(done.pieces).map(([name, p]) => `${name}: ${pieceLine(p)}`),
+          `ready: ${done.ready}`,
+        ].join("\n"),
+      );
+    });
 
   sub("index")
     .description(
@@ -760,6 +730,11 @@ function build(io: Io): Command {
                 ? `drift ${d.space}: no canary stored yet`
                 : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
             ),
+            ...Object.entries(s.baseline?.pieces ?? {}).map(([name, p]) =>
+              p.installed
+                ? `baseline ${name}: installed`
+                : `baseline ${name}: missing (run gidx setup)`,
+            ),
             ...(s.decoders ?? []).map((d) =>
               d.found
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`
@@ -841,6 +816,7 @@ function build(io: Io): Command {
         ...folderOptions(g),
         ...(g.state !== undefined && { state: g.state }),
         ...(g.remote === undefined && { setup: () => setup(g) }),
+        ...(g.models !== undefined && { models: g.models }),
         web: {
           ...(g.state !== undefined && { state: g.state }),
           ...(surfaceCapture(g) !== undefined && { capture: surfaceCapture(g) }),

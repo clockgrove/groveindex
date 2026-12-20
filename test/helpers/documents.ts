@@ -3,7 +3,8 @@
  * fixtures are readable code: a PDF, Word, PowerPoint and Excel files, an email, a web page and
  * subtitles. Each holds a distinct phrase per page, section, slide, sheet range or cue.
  */
-import { crc32 } from "node:zlib";
+import { PNG } from "pngjs";
+import { crc32, deflateSync } from "node:zlib";
 
 /** A zip archive of stored (uncompressed) entries. */
 export function zip(entries: Record<string, string>): Uint8Array {
@@ -165,4 +166,69 @@ export function documentFolder(): Record<string, Uint8Array | string> {
     "talk.srt":
       "1\n00:00:01,000 --> 00:00:04,000\nHello and welcome.\n\n2\n00:00:05,500 --> 00:00:09,250\nMarble foxes sing in winter.\n",
   };
+}
+
+/** A PNG photo of printed text: the PDF page `pdf([text])` rendered by LiteParse, with no OCR. */
+export async function textPng(text: string): Promise<Uint8Array> {
+  const { LiteParse } = await import("@llamaindex/liteparse");
+  const parser = new LiteParse({
+    ocrEnabled: false,
+    extractScreenshots: true,
+    dpi: 150,
+    quiet: true,
+  });
+  const result = await parser.parse(pdf([text]));
+  const image = result.screenshots?.[0]?.imageBuffer;
+  if (!image) throw new Error("LiteParse rendered no page image");
+  return new Uint8Array(image);
+}
+
+/** A one-page PDF that holds only the pixels of `png` as an image, so it has no text layer. */
+export function imagePdf(png: Uint8Array): Uint8Array {
+  const { width, height, data } = PNG.sync.read(Buffer.from(png));
+  const rgb = Buffer.alloc(width * height * 3);
+  for (let i = 0; i < width * height; i++) {
+    const a = (data[i * 4 + 3] ?? 255) / 255;
+    for (let c = 0; c < 3; c++) {
+      rgb[i * 3 + c] = Math.round((data[i * 4 + c] ?? 0) * a + 255 * (1 - a));
+    }
+  }
+  const pixels = deflateSync(rgb);
+  const w = 612;
+  const h = Math.round((612 * height) / width);
+  const content = `q ${w} 0 0 ${h} 0 0 cm /Im0 Do Q`;
+  const parts: Buffer[] = [Buffer.from("%PDF-1.4\n", "latin1")];
+  const offsets: number[] = [];
+  let length = parts[0]?.length ?? 0;
+  const add = (id: number, head: string, stream?: Buffer) => {
+    offsets[id] = length;
+    const body = stream
+      ? [
+          Buffer.from(`${id} 0 obj\n${head}\nstream\n`, "latin1"),
+          stream,
+          Buffer.from("\nendstream\nendobj\n", "latin1"),
+        ]
+      : [Buffer.from(`${id} 0 obj\n${head}\nendobj\n`, "latin1")];
+    for (const b of body) {
+      parts.push(b);
+      length += b.length;
+    }
+  };
+  add(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  add(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  add(
+    3,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${w} ${h}] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>`,
+  );
+  add(4, `<< /Length ${content.length} >>`, Buffer.from(content, "latin1"));
+  add(
+    5,
+    `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${pixels.length} >>`,
+    pixels,
+  );
+  let tail = `xref\n0 6\n0000000000 65535 f \n`;
+  for (let id = 1; id <= 5; id++) tail += `${String(offsets[id]).padStart(10, "0")} 00000 n \n`;
+  tail += `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${length}\n%%EOF\n`;
+  parts.push(Buffer.from(tail, "latin1"));
+  return new Uint8Array(Buffer.concat(parts));
 }

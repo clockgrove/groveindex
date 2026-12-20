@@ -6,6 +6,9 @@ import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { BaselineReadiness } from "../src/contract.ts";
+import { createMcpServer } from "../src/mcp.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
@@ -58,6 +61,15 @@ async function exercise(client: Client, folder: string, withSetup: boolean) {
 
   const status = await call(client, "status");
   assert.equal(status.data.documents, 5);
+  assert.deepEqual(Object.keys(status.data.baseline.pieces), [
+    "siglip2",
+    "clap",
+    "whisper",
+    "ocr",
+    "ffmpeg",
+    "browser",
+  ]);
+  assert.equal(status.data.baseline.ready, false);
   return { call: (n: string, a?: Record<string, unknown>) => call(client, n, a), folder };
 }
 
@@ -70,7 +82,16 @@ describe("the MCP server over stdio", () => {
     await client.connect(
       new StdioClientTransport({
         command: process.execPath,
-        args: ["src/cli.ts", "mcp", "--embedder", "scripted", "--folder", folder],
+        args: [
+          "src/cli.ts",
+          "mcp",
+          "--embedder",
+          "scripted",
+          "--folder",
+          folder,
+          "--models",
+          join(folder, "..", "no-models-here"),
+        ],
         cwd: ROOT,
         env: process.env as Record<string, string>,
         stderr: "ignore",
@@ -170,6 +191,8 @@ describe("the MCP server over Streamable HTTP", () => {
         "scripted",
         "--folder",
         folder,
+        "--models",
+        join(folder, "..", "no-models-here"),
         "--key-env",
         KEY_VAR,
       ],
@@ -211,5 +234,41 @@ describe("the MCP server over Streamable HTTP", () => {
       /unauthorized/,
     );
     await client.close();
+  });
+});
+
+describe("the MCP setup tool", () => {
+  test("installs through the context's setup and returns the readiness unchanged", async () => {
+    const piece = (name: string) => ({
+      installed: true,
+      version: "1",
+      bytes: 7,
+      title: name,
+      hosts: ["example.test"],
+      path: `/m/${name}`,
+    });
+    const readiness = {
+      ready: true,
+      pieces: Object.fromEntries(
+        ["siglip2", "clap", "whisper", "ocr", "ffmpeg", "browser"].map((n) => [n, piece(n)]),
+      ),
+    } as unknown as BaselineReadiness;
+    const server = createMcpServer({
+      folder: "/unused",
+      index: async () => assert.fail("no index"),
+      setup: async () => readiness,
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const tool = (await client.listTools()).tools.find((t) => t.name === "setup");
+      assert.match(tool?.description ?? "", /whole local baseline/);
+      const r = await call(client, "setup");
+      assert.equal(r.isError, false);
+      assert.deepEqual(r.data, readiness);
+    } finally {
+      await client.close();
+    }
   });
 });

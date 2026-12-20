@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
-import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
+import type { BaselineReadiness, Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
@@ -32,8 +32,10 @@ export interface McpContext {
   folder: string;
   /** Opens the index; called at most once per server. */
   index: () => Promise<Index>;
-  /** Downloads and verifies the model; the `setup` tool exists only with it. */
-  setup?: () => Promise<{ dir: string }>;
+  /** Installs and verifies the whole local baseline; the `setup` tool exists only with it. */
+  setup?: () => Promise<BaselineReadiness>;
+  /** The models folder the status tool reads the baseline from; the default one when absent. */
+  models?: string;
   /**
    * Indexes web pages for the `index` tool's `urls` and `sitemap`; only the stdio server, run as
    * the agent's own user, offers them, so a key holder cannot make a server browse URLs it chooses.
@@ -201,7 +203,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
     server.registerTool(
       "setup",
       {
-        description: "Download and verify the pinned model.",
+        description:
+          "Install and verify GroveIndex's whole local baseline (SigLIP 2, CLAP, Whisper, OCR data, FFmpeg, the browser) and return each piece's readiness.",
         inputSchema: {},
         outputSchema: loose,
       },
@@ -577,6 +580,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       run(async () => ({
         ...(await folderStatus(await index(), ctx.folder, {
           ...(ctx.state !== undefined && { state: ctx.state }),
+          ...(ctx.models !== undefined && { models: ctx.models }),
           ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
           ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
           ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),

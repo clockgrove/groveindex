@@ -39,6 +39,8 @@ export interface ConversionOptions {
   convertWith?: string[];
   /** Called once per file actually converted (not on a cache hit). */
   onConvert?: (path: string, converter: string) => void;
+  /** Tesseract data the `liteparse` converter may OCR with; without it scanned pages and images yield no text. Nothing is downloaded. */
+  ocr?: { tessdataPath: string; language?: string };
 }
 
 interface Problem {
@@ -75,6 +77,8 @@ export interface FilePlan {
   size: number;
   converter?: ChosenConverter;
   key?: string;
+  /** True when the converter OCRs this file: `liteparse` with OCR data given. */
+  ocr?: boolean;
   error?: Problem;
 }
 
@@ -90,6 +94,7 @@ export interface FileStat {
   mtimeMs: number;
 }
 
+const LITEPARSE = "liteparse";
 const TEXT_READER: ChosenConverter = { id: "text", revision: "1", leavesMachine: false };
 const TEXT_TYPES = new Set(["text/plain", "application/json"]);
 
@@ -105,9 +110,16 @@ const sortedJson = (v: unknown): string =>
       : x,
   );
 
-const optionsHashOf = (c: Converter | undefined): string =>
+/** Only the OCRing converter's options carry the OCR setting, so other conversions keep their keys. */
+const optionsHashOf = (c: Converter | undefined, ocr?: ConversionOptions["ocr"]): string =>
   createHash("sha256")
-    .update(sortedJson(c?.options ?? {}))
+    .update(
+      sortedJson(
+        c?.id === LITEPARSE && ocr
+          ? { ...c.options, ocr: ocr.language ?? "eng" }
+          : (c?.options ?? {}),
+      ),
+    )
     .digest("hex");
 
 export function folderConversions(root: string, options: ConversionOptions = {}) {
@@ -228,8 +240,9 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       source: sha,
       converter: converter.id,
       revision: converter.revision,
-      options: optionsHashOf(impl),
+      options: optionsHashOf(impl, options.ocr),
     });
+    if (impl?.id === LITEPARSE && options.ocr) result.ocr = true;
     const entry = entries[relPath];
     if (
       entry?.error &&
@@ -306,6 +319,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
             assets: true,
             converter: converter.id,
             converters: extra,
+            ...(options.ocr ? { ocr: options.ocr } : {}),
           });
           document = done.document;
           assetBytes = done.assets;

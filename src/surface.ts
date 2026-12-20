@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import {
+  type BaselineReadiness,
   type Example,
   type Index,
   type IndexStatus,
@@ -27,23 +28,18 @@ import type { PublicHit } from "./public/provider.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
-import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import { CLAP_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { loadClap } from "./clap.ts";
-import {
-  DEFAULT_SPEECH_MODEL,
-  chooseSpeech,
-  chosenSpeech,
-  loadSpeech,
-  speechManifest,
-} from "./speech.ts";
+import { chosenSpeech, loadSpeech, speechManifest } from "./speech.ts";
 import type { Transcriber } from "./transcriber.ts";
-import { exists, modelFolder, setupModel, setupModels } from "./setup.ts";
+import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
 import { ScriptedCapture } from "./web/scripted-capture.ts";
-import { type BrowserChoice, readBrowserChoice, setupWeb } from "./web/setup.ts";
+import { type BrowserChoice, readBrowserChoice, recordBrowserChoice } from "./web/setup.ts";
+import { type SetupBaselineOptions, baselineReadiness, setupBaseline } from "./baseline.ts";
 import { WEB_FIELDS, webSource } from "./web/source.ts";
 
 export interface SurfaceOptions {
@@ -77,7 +73,10 @@ export interface SurfaceOptions {
 
 export { defaultModelsDir, defaultStateDir };
 
-type FolderOptions = Pick<SurfaceOptions, "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state"> & {
+type FolderOptions = Pick<
+  SurfaceOptions,
+  "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state" | "models"
+> & {
   /** Converters besides the built-in ones, such as a hosted one; each runs only when named by `convertWith`. */
   converters?: Converter[];
   /** The ids of the converters this call names. */
@@ -112,7 +111,7 @@ async function loadAudioSpace(g: SurfaceOptions): Promise<Embedder> {
   const space = (await installedAudioModels(g.models ?? defaultModelsDir())).spaces?.[0];
   if (space === undefined) {
     throw new GroveIndexError("model_missing", "The audio model is not installed.", {
-      hint: "Run gidx setup audio",
+      hint: "Run gidx setup",
     });
   }
   return space;
@@ -229,57 +228,18 @@ export async function installedAudioModels(
   };
 }
 
-/** The image model (no target or `image`), the audio models (`audio`) or the browser web pages are captured with (`web`). */
-export function setup(
-  o: Pick<SurfaceOptions, "models">,
-  onProgress?: (message: string) => void,
-  target?: "image",
-  choices?: { speech?: string },
-): Promise<{ dir: string }>;
-export function setup(
-  o: Pick<SurfaceOptions, "models" | "state">,
-  onProgress: ((message: string) => void) | undefined,
-  target: "web",
-  web?: BrowserChoice,
-): Promise<Awaited<ReturnType<typeof setupWeb>>>;
-export function setup(
-  o: Pick<SurfaceOptions, "models" | "state">,
-  onProgress?: (message: string) => void,
-  target?: string,
-  choices?: { speech?: string } & BrowserChoice,
-): Promise<{ dir: string } | { dirs: string[] } | Awaited<ReturnType<typeof setupWeb>>>;
+/** Records the browser pages are captured with, then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
   o: Pick<SurfaceOptions, "models" | "state">,
   onProgress?: (message: string) => void,
-  target?: string,
-  { speech, ...web }: { speech?: string } & BrowserChoice = {},
-): Promise<{ dir: string } | { dirs: string[] } | Awaited<ReturnType<typeof setupWeb>>> {
-  const modelsDir = o.models ?? defaultModelsDir();
-  const progress = onProgress !== undefined && { onProgress };
-  if (speech !== undefined && target !== "audio") {
-    throw new GroveIndexError("invalid_input", "A speech model is chosen for the audio target.", {
-      hint: "Run setup audio --speech <model>.",
-    });
-  }
-  if (target === undefined || target === "image") {
-    return setupModel({ modelsDir, manifest: MODEL_MANIFEST, ...progress });
-  }
-  if (target === "audio") {
-    const id = speech ?? DEFAULT_SPEECH_MODEL;
-    const manifest = speechManifest(id);
-    const done = await setupModels({
-      modelsDir,
-      manifests: [CLAP_MANIFEST, manifest],
-      ...progress,
-    });
-    await chooseSpeech(modelsDir, id);
-    return done;
-  }
-  if (target === "web") {
-    return setupWeb({ stateDir: o.state ?? defaultStateDir(), ...web, ...progress });
-  }
-  throw new GroveIndexError("invalid_input", `Unknown setup target "${target}".`, {
-    hint: "Use image, audio or web.",
+  browser: BrowserChoice = {},
+  seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
+): Promise<BaselineReadiness> {
+  await recordBrowserChoice(o.state ?? defaultStateDir(), browser);
+  return setupBaseline({
+    modelsDir: o.models ?? defaultModelsDir(),
+    ...(onProgress !== undefined && { onProgress }),
+    ...seams,
   });
 }
 
@@ -411,6 +371,7 @@ export async function folderStatus(
     ...status,
     ...(decoders !== undefined && { decoders }),
     ...(conversion !== undefined && { conversion }),
+    baseline: await baselineReadiness(o.models ?? defaultModelsDir()),
   };
 }
 

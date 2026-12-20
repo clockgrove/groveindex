@@ -324,7 +324,7 @@ describe("gidx public --media", () => {
         GIDX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
       });
       assert.equal(r.code, 1);
-      assert.match(r.stderr, /gidx setup audio/);
+      assert.match(r.stderr, /gidx setup/);
     } finally {
       await cleanup(dir);
     }
