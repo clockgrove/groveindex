@@ -38,6 +38,8 @@ export {
 } from "./audio.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
+export { loadClap } from "./clap.ts";
+export { loadWhisper } from "./whisper.ts";
 
 export { checkFields } from "./store.ts";
 export type {
@@ -75,7 +77,7 @@ export { modelFolder, modelIsInstalled, setupModel } from "./setup.ts";
 export type { SetupOptions } from "./setup.ts";
 export { pinnedDownload } from "./download.ts";
 export type { Download, PinnedDownload } from "./download.ts";
-export { MODEL_MANIFEST } from "./model-manifest.ts";
+export { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 
 export { RRF_K } from "./find.ts";

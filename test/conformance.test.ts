@@ -34,6 +34,8 @@ describe("package root", () => {
       "openStore",
       "ScriptedEmbedder",
       "loadSiglip2",
+      "loadClap",
+      "loadWhisper",
       "setupModel",
       "pinnedDownload",
       "GroveIndexError",
