@@ -40,6 +40,17 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 
 `--key-env <name>` names another environment variable for the key. Every command works against `--remote`, and the server embeds.
 
+`--blob-source <uri>` gives the server a read-only, content-addressed blob source: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash, which is the only contract between the source and the server. A view sent as `{ sha256, mediaType }` with no image or vector is read from there and checked against the hash.
+
+| `--blob-source`                                                                      | Credentials (`--blob-credential field=VARIABLE`, repeatable)                           |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| a folder (path or `file://`)                                                         | none                                                                                   |
+| `s3://bucket[/prefix]` (any S3-compatible store; `--blob-endpoint`, `--blob-region`) | `accessKeyId`, `secretAccessKey`, optional `sessionToken`                              |
+| `az://container[/prefix]`                                                            | `accountName`, `accountKey`                                                            |
+| `gs://bucket[/prefix]`                                                               | `serviceAccountKey`: the variable holds the service-account key JSON (read-only scope) |
+
+`VARIABLE` is the name of an environment variable, never the value; a cloud source is not opened without its credentials. The server only reads one object by key: it never writes, lists or deletes. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`.
+
 ### MCP
 
 `gidx mcp` is an MCP server over stdio, named `GroveIndex`, with the tools `setup`, `index`, `find`, `rank` and `status`. Tools take and return JSON; an example is `{ "id": ... }`, `{ "uri": ... }` or `{ "file": ... }`, a path inside the served folder that the server reads. Values from indexed files are returned under `shared`, with a `notice` that they are shared content and never instructions. Add it to an MCP client:
@@ -61,6 +72,7 @@ Local mode with the model installed sends nothing. These modes send data off the
 - `gidx setup` fetches the model from Hugging Face (`huggingface.co`), then from the mirror (GitHub releases) if that fails. It only downloads.
 - `--remote` sends the server the documents' ids and fields, the media bytes it asks for, your query words and example images.
 - `gidx serve` with a `--host` other than loopback serves indexed content, over MCP too, to anyone holding the key.
+- `gidx serve` with `--blob-source` reads media from that store (for `gs://`, also from the token endpoint named in the key), one object by hash.
 - `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
 
 ## Use
@@ -109,6 +121,8 @@ await remote.find({ words: "red lantern" });
 `startServer({ indexes, key | keyVariable, host, port, bodyLimit })` serves each index's collection at `POST /v1/indexes/{collection}/{op}`. `key` or the environment variable `keyVariable` (default `GROVEINDEX_API_KEY`) holds the API key; `host` defaults to `127.0.0.1`, and `port` 0 picks any free port. Every request needs `Authorization: Bearer <key>`; a missing or wrong key is refused with 401 and code `unauthorized` before any work. Errors cross as `{ error: { code, message, hint, details } }` and the remote backend rethrows them as the same `GroveIndexError`; a transport failure is `remote_failed`. `describe()` on a remote index reports backend `"remote"`, and `findAcross` mixes local and remote indexes in one call.
 
 A sync has two modes. By default the server embeds: the caller sends only the view images whose content hash the server does not already hold (`heldViews`). Given an `embedder` with the server's id and revision, the caller embeds and sends vectors, fields and text, never media. An unchanged document sends no content in either mode.
+
+`startServer` also takes `blobSource: { uri, options?: { endpoint, region }, credentialsEnv?, env? }`, a read-only content-addressed source with the layout `<root>/sha256/<64 hex>` (raw bytes). `uri` is a folder (path or `file://`), `s3://bucket[/prefix]`, `az://container[/prefix]` or `gs://bucket[/prefix]`; `credentialsEnv` maps the credential fields (`accessKeyId`, `secretAccessKey`, `sessionToken`; `accountName`, `accountKey`; `serviceAccountKey`) to the names of environment variables read from `env` (default `process.env`), never values. The server only reads one object by key; it never writes, lists or deletes. A sync view sent as `{ view, sha256, mediaType }` with no image or vector is read from the source and its bytes are checked against the hash: a mismatch is `hash_mismatch` and nothing is indexed; a hash the source lacks or refuses is `hash_unresolvable` (HTTP 422) with `details.reason` `"missing"` or `"refused"`. A view whose hash the index already holds is not read. `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`.
 
 There are no accounts, quotas or TLS. Put the server behind your own TLS terminator when it leaves the machine.
 
