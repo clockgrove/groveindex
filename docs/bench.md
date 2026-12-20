@@ -89,12 +89,12 @@ The media bench measures GroveIndex search on sounds, speech and short videos. E
 
 ### Set
 
-The set holds 23 clips, all CC0 or CC BY, about 107 MB in all:
+The set holds 22 clips, all CC0 or CC BY, about 106 MB in all:
 
 - 10 sounds, found through Openverse's Wikimedia Commons source;
-- 7 speech clips and 6 short videos, found through the Commons API.
+- 6 speech clips, all spoken in English, and 6 short videos, found through the Commons API.
 
-It also holds 26 written queries: 8 sound, 9 speech and 9 video.
+It also holds 25 written queries, all in English: 8 sound, 8 speech and 9 video.
 
 The bench reads the set from `bench/media/manifest.json`, format `groveindex-media-bench/1`, which holds the clips and the written queries. `bench/media/manifest.ts` checks it and refuses any other licence. `bench/media/ATTRIBUTION.md` credits each clip.
 

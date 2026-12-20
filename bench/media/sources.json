@@ -81,11 +81,6 @@
       "commons": "File:Benjamin Zephaniah on music.mp3"
     },
     {
-      "id": "paes-city-events",
-      "kind": "speech",
-      "commons": "File:Voice of Eduardo Paes, September 2016.mp3"
-    },
-    {
       "id": "cat-and-pigeon",
       "kind": "video",
       "commons": "File:Cat chasing a pigeon.webm"
@@ -321,18 +316,6 @@
           "clip": "zephaniah-music-and-age",
           "startS": 8.3,
           "endS": 19.5
-        }
-      ]
-    },
-    {
-      "id": "speech-paes-architects",
-      "kind": "speech",
-      "words": "the city draws new business, with a huge architecture conference of thousands of architects",
-      "matches": [
-        {
-          "clip": "paes-city-events",
-          "startS": 13.28,
-          "endS": 30.32
         }
       ]
     },
