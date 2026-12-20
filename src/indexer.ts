@@ -10,6 +10,7 @@ import {
   type Embedder,
   type EmbedderInput,
   embedderKey,
+  hostedOf,
   inputsOf,
   type JobSegment,
 } from "./embedder.ts";
@@ -113,9 +114,82 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   id: e.id,
   revision: e.revision,
   dimension: e.dimension,
+  ...(hostedOf(e) ? { retention: hostedOf(e)?.retention } : {}),
 });
 
 export { embedderKey } from "./embedder.ts";
+
+/**
+ * The records to store when the recorded embedders are the current ones (same id@revision set) and
+ * a term differs: a space made under "provider-terms" stays so, else the current terms. Undefined
+ * when the sets differ or nothing changes.
+ */
+export function widenedRecords(
+  recorded: EmbedderRecord[],
+  current: EmbedderRecord[],
+): EmbedderRecord[] | undefined {
+  const label = (r: EmbedderRecord) => `${r.id}@${r.revision}`;
+  const now = new Map(current.map((r) => [label(r), r]));
+  if (recorded.length !== current.length || recorded.some((r) => !now.has(label(r)))) {
+    return undefined;
+  }
+  let changed = false;
+  const widened = recorded.map((r) => {
+    const c = now.get(label(r)) as EmbedderRecord;
+    const retention = r.retention === "provider-terms" ? "provider-terms" : c.retention;
+    if (retention === r.retention) return r;
+    changed = true;
+    const { retention: _dropped, ...rest } = r;
+    return retention === undefined ? rest : { ...rest, retention };
+  });
+  return changed ? widened : undefined;
+}
+
+/**
+ * Before hosted spaces embed a query: the record widened to "provider-terms" for each of `embedding`
+ * under those terms, as an indexing run that sent data under them widens it (with no record yet,
+ * every space of `all` is recorded). The write is taken under `write.lock`; a read-only index
+ * cannot write it, so it refuses such a query as `invalid_input` before anything is sent.
+ */
+export async function recordQueryTerms(
+  store: Store,
+  all: Embedder[],
+  embedding: Embedder[],
+  write: { readOnly?: boolean; lock: () => Promise<{ release(): Promise<void> }> },
+): Promise<void> {
+  const label = (r: { id: string; revision: string }) => `${r.id}@${r.revision}`;
+  const retaining = embedding.filter((e) => hostedOf(e)?.retention === "provider-terms");
+  if (retaining.length === 0) return;
+  const keys = new Set(retaining.map(label));
+  const next = (recorded: EmbedderRecord[]): EmbedderRecord[] | undefined => {
+    if (recorded.length === 0) return all.map(embedderRecord);
+    let changed = false;
+    const out = recorded.map((r) => {
+      if (!keys.has(label(r)) || r.retention === "provider-terms") return r;
+      changed = true;
+      return { ...r, retention: "provider-terms" as const };
+    });
+    return changed ? out : undefined;
+  };
+  if (next(await store.embedders()) === undefined) return;
+  if (write.readOnly === true) {
+    throw new GroveIndexError(
+      "invalid_input",
+      'A read-only index cannot record that a query was sent under retention "provider-terms".',
+      {
+        hint: "Open it without readOnly to embed the query.",
+        details: { spaces: retaining.map((e) => e.id) },
+      },
+    );
+  }
+  const lock = await write.lock();
+  try {
+    const records = next(await store.embedders());
+    if (records !== undefined) await store.recordEmbedders(records);
+  } finally {
+    await lock.release();
+  }
+}
 
 /**
  * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
@@ -376,8 +450,12 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     const head = (await source.head?.()) ?? "";
     await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
   }
-  if ((await store.embedders()).length === 0) {
-    await store.recordEmbedders(o.embedders.map(embedderRecord));
+  const recorded = await store.embedders();
+  const current = o.embedders.map(embedderRecord);
+  if (recorded.length === 0) await store.recordEmbedders(current);
+  else {
+    const widened = widenedRecords(recorded, current);
+    if (widened) await store.recordEmbedders(widened);
   }
   stats.embeddedTexts += await storeCanaries(store, o.embedders);
   return stats;

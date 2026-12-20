@@ -52,6 +52,7 @@ export function hostedSpace(factory: RouteFactory) {
   return hostedEmbedder(
     {
       route: "bedrock",
+      retention: "provider-terms",
       vendor: "amazon",
       model: "amazon.nova-2-multimodal-embeddings-v1:0",
       region: "us-east-1",

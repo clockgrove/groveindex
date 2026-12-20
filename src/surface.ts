@@ -2,6 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
+import type { Retention } from "./hosted/route.ts";
 import {
   type BaselineReadiness,
   type Example,
@@ -89,6 +90,8 @@ type FolderOptions = Pick<
   converters?: Converter[];
   /** The ids of the converters this call names. */
   convertWith?: string[];
+  /** "provider-terms" lets a hosted converter send documents under its service's own retention terms; "zero" (the default) refuses one. */
+  retention?: Retention;
 };
 
 const folderSourceFor = (folder: string, o: FolderOptions) =>
@@ -96,6 +99,7 @@ const folderSourceFor = (folder: string, o: FolderOptions) =>
     stateDir: o.state ?? defaultStateDir(),
     ...(o.converters !== undefined && { converters: o.converters }),
     ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
+    ...(o.retention !== undefined && { retention: o.retention }),
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     modelsDir: o.models ?? defaultModelsDir(),
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
@@ -412,15 +416,25 @@ export async function folderStatus(
   const {
     decoders: _theirs,
     conversion: _own,
+    retention: theirRetention,
     ...status
   } = await index.status(checkDrift === true ? { checkDrift } : {});
   const source = folderSourceFor(folder, await namedConverters(index, o));
   const decoders = source.decoders?.();
   const conversion = await source.conversionStatus?.();
+  const retention = [
+    ...(theirRetention ?? []).filter((r) => r.kind === "embedder"),
+    ...(conversion?.retention ?? []).map((r) => ({
+      kind: "converter" as const,
+      id: r.converter,
+      retention: r.retention,
+    })),
+  ];
   return {
     ...status,
     ...(decoders !== undefined && { decoders }),
     ...(conversion !== undefined && { conversion }),
+    ...(retention.length > 0 && { retention }),
     baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
       ...(o.speech !== undefined && { speech: o.speech }),
     }),

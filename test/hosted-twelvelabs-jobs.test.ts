@@ -103,6 +103,7 @@ describe("twelvelabs embed tasks", () => {
   const embedder = (timeoutMs = 60_000) =>
     hostedEmbedder({
       route: "twelvelabs",
+      retention: "provider-terms" as const,
       vendor: "twelvelabs",
       model: "marengo3.5",
       key: { keyEnv: "TEST_KEY" },

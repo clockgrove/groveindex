@@ -214,6 +214,7 @@ export type {
   RouteFactory,
   RouteName,
   RouteUsage,
+  Retention,
 } from "./hosted/route.ts";
 export { PRICES, priceOf, pricesFor } from "./hosted/prices.ts";
 export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";

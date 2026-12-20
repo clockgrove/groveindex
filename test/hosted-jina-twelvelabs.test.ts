@@ -36,6 +36,7 @@ const norm = (v: Float32Array) => Math.hypot(...v);
 describe("jina route", () => {
   const jinaOpts = (fetchFn: typeof fetch, extra = {}) => ({
     route: "jina" as const,
+    retention: "provider-terms" as const,
     vendor: "jina",
     model: "jina-embeddings-v4",
     dimension: 1024,
@@ -129,6 +130,7 @@ describe("jina route against the vendor reference fixture", () => {
   );
   const options = (c: any, fetchFn: typeof fetch) => ({
     route: "jina" as const,
+    retention: "provider-terms" as const,
     vendor: c.vendor,
     model: c.model,
     dimension: c.dimension,
@@ -206,6 +208,7 @@ describe("twelvelabs route", () => {
   const model = "marengo3.5";
   const opts = {
     route: "twelvelabs" as const,
+    retention: "provider-terms" as const,
     vendor: "twelvelabs",
     model,
     key: { keyEnv: "TEST_KEY" },

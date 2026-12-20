@@ -135,11 +135,11 @@ export const gateway = sdkRoute("gateway", async (ctx) => {
   const size = GATEWAY_DIMENSION[ctx.vendor];
   return {
     model: textModel(provider, `${ctx.vendor}/${ctx.model}`),
-    // No host is pinned: the Gateway picks any host serving the model with zero data retention.
+    // No host is pinned: the Gateway picks any host serving the model, with zero data retention unless retention is "provider-terms".
     // It ignores the call's own `dimensions`, so the size goes in the vendor's provider options.
     providerOptions: {
       gateway: {
-        zeroDataRetention: true,
+        ...(ctx.retention === "zero" ? { zeroDataRetention: true } : {}),
         disallowPromptTraining: true,
       },
       ...(size && resizable("gateway", ctx) ? { [ctx.vendor]: { [size]: ctx.dimension } } : {}),

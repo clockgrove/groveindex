@@ -27,6 +27,7 @@ import {
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { convert as readText } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { Retention } from "./hosted/route.ts";
 import type { ConversionForecast, ConversionStatus, Price } from "./contract.ts";
 import { sha256Hex } from "./source.ts";
 
@@ -39,6 +40,19 @@ export interface ConversionOptions {
   convertWith?: string[];
   /** Called once per file actually converted (not on a cache hit). */
   onConvert?: (path: string, converter: string) => void;
+  /** "zero" (the default) refuses a hosted converter that sends documents under its service's own retention terms; "provider-terms" accepts them. */
+  retention?: Retention;
+}
+
+/**
+ * The retention terms a converter that leaves the machine works under: its `retention` option when
+ * set, "zero" through a gateway or OpenRouter route (which ask for zero data retention), else the
+ * service's own terms.
+ */
+export function converterRetention(c: Converter): Retention {
+  const o = c.options;
+  if (o?.retention === "zero" || o?.retention === "provider-terms") return o.retention;
+  return o?.route === "vercel-ai-gateway" || o?.route === "openrouter" ? "zero" : "provider-terms";
 }
 
 interface Problem {
@@ -54,6 +68,7 @@ interface LedgerEntry {
   mediaType?: string;
   converter?: string;
   revision?: string;
+  retention?: Retention;
   key?: string;
   warnings: Problem[];
   error?: Problem;
@@ -68,6 +83,7 @@ interface ChosenConverter {
   id: string;
   revision: string;
   leavesMachine: boolean;
+  retention?: Retention;
 }
 
 export interface FilePlan {
@@ -182,6 +198,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     id: c.id,
     revision: c.revision,
     leavesMachine: c.leavesMachine,
+    ...(c.leavesMachine && { retention: converterRetention(c) }),
   });
 
   async function plan(relPath: string, abs: string, s: FileStat): Promise<FilePlan> {
@@ -303,6 +320,16 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         document = hit.document;
         assetBytes = hit.assets ?? assetBytes;
       } else {
+        if (converter.retention === "provider-terms" && options.retention !== "provider-terms") {
+          throw new GroveIndexError(
+            "invalid_input",
+            `${converter.id} sends documents under the service's own retention terms; give retention: "provider-terms"`,
+            {
+              details: { option: "retention", converter: converter.id },
+              hint: 'retention: "provider-terms"',
+            },
+          );
+        }
         if (converter === TEXT_READER) {
           document = readText(relPath, bytes, mediaType);
         } else {
@@ -319,6 +346,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         options.onConvert?.(relPath, converter.id);
       }
     } catch (e) {
+      // The retention refusal stops the run; any other failure is this file's own.
+      if (e instanceof GroveIndexError && e.details.option === "retention") throw e;
       const error = problem(e);
       entry.error = error;
       entry.warnings = [];
@@ -335,6 +364,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     }
     entry.converter = converter.id;
     entry.revision = converter.revision;
+    if (converter.retention) entry.retention = converter.retention;
+    else delete entry.retention;
     entry.key = key;
     entry.warnings = (document.warnings ?? []).map((w) => ({ code: w.code, message: w.message }));
     delete entry.error;
@@ -459,7 +490,13 @@ export function folderConversions(root: string, options: ConversionOptions = {})
           : `The source at ${relPath} is gone, so the conversion by ${kept} is kept, not redone with ${current}.`,
       });
     }
-    return { converters, missing, warnings, stale };
+    const terms = new Map<string, Retention>();
+    for (const e of Object.values(entries)) {
+      if (!e.converter || !e.retention) continue;
+      if (terms.get(e.converter) !== "provider-terms") terms.set(e.converter, e.retention);
+    }
+    const retention = [...terms].map(([converter, r]) => ({ converter, retention: r }));
+    return { converters, missing, warnings, stale, ...(retention.length > 0 && { retention }) };
   }
 
   async function prune(presentPaths: Set<string>): Promise<void> {

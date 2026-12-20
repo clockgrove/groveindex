@@ -1,6 +1,9 @@
 import type { EmbedderInput } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
 
+/** Whether a gateway or openrouter request asks for zero data retention, or accepts the serving host's own terms. */
+export type Retention = "zero" | "provider-terms";
+
 /** What a hosted model may take: the engine's inputs, and document pages (each a page image). */
 export type HostedInput = EmbedderInput | "document";
 
@@ -42,6 +45,7 @@ export interface RouteContext {
   model: string;
   dimension: number;
   baseURL: string;
+  retention: Retention;
   fetch: typeof fetch;
   region?: string;
   /** Route only to providers that do not collect data (openrouter only). */

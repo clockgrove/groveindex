@@ -452,6 +452,7 @@ describe("gidx against a remote index with a hosted space", () => {
       vendor: "openai",
       model: "text-embedding-3-large",
       key: { keyEnv: VAR },
+      retention: "provider-terms",
       countTokens: (t) => t.split(" ").length,
     },
     { factory },
@@ -635,18 +636,34 @@ describe("gidx hosted embedder credentials", () => {
     });
 
   test("an unset key variable is credential_missing", async () => {
-    const r = await find(["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_UNSET_KEY"]);
+    const r = await find([
+      "--embedder",
+      EMBEDDER,
+      "--embedder-key-env",
+      "GIDX_TEST_UNSET_KEY",
+      "--allow-retention",
+    ]);
     assert.notEqual(r.code, 0);
     assert.match(r.stdout + r.stderr, /credential_missing/);
   });
 
   test("a set key variable finds without a request and never prints the key", async () => {
-    const r = await find(["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_SET_KEY"], {
-      GIDX_TEST_SET_KEY: SECRET,
-    });
+    const r = await find(
+      ["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_SET_KEY", "--allow-retention"],
+      { GIDX_TEST_SET_KEY: SECRET },
+    );
     assert.equal(r.code, 0, r.stderr);
     assert.doesNotMatch(r.stdout + r.stderr, /sk-cli-SECRET/);
     assert.doesNotMatch(r.stderr, /network request attempted/);
+  });
+
+  test("a direct-route embedder without --allow-retention fails naming the flag", async () => {
+    const r = await find(["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_SET_KEY"], {
+      GIDX_TEST_SET_KEY: SECRET,
+    });
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /invalid_input/);
+    assert.match(r.stdout + r.stderr, /--allow-retention/);
   });
 
   test("a hosted embedder without --embedder-key-env is invalid_input", async () => {
@@ -671,6 +688,7 @@ describe("gidx hosted embedder credentials", () => {
         "cohere/cohere/embed-v5.0-pro",
         "--embedder-key-env",
         "GIDX_TEST_SET_KEY",
+        "--allow-retention",
       ],
       { GIDX_TEST_SET_KEY: SECRET },
     );

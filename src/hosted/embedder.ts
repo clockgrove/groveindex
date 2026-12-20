@@ -16,6 +16,7 @@ import {
 import {
   type HostedInput,
   loadRoute,
+  type Retention,
   type RouteClient,
   type RouteCost,
   type RouteFactory,
@@ -52,6 +53,12 @@ export interface HostedOptions {
   dataCollection?: "deny";
   /** The OpenRouter provider slug to pin; openrouter only. Default: the one docs/openrouter.md lists; required for a model it does not list. */
   provider?: string;
+  /**
+   * `"zero"` (default) asks the gateway and openrouter routes for zero data retention; a model with no such host fails with its typed error.
+   * `"provider-terms"` omits that request, so inputs go under the serving host's own retention terms (openrouter pins the catalog's retaining host where it has one).
+   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`.
+   */
+  retention?: Retention;
   /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
   onUsage?: (usage: HostedUsage) => void;
 }
@@ -87,6 +94,7 @@ export interface HostedDescriptor {
   model: string;
   keyEnv?: string;
   profile?: string;
+  retention: Retention;
   inputs: HostedInput[];
 }
 
@@ -162,6 +170,17 @@ class Hosted implements HostedEmbedder {
     if (profile !== undefined && route !== "bedrock") {
       throw new GroveIndexError("invalid_input", `the ${route} route takes keyEnv, not a profile`);
     }
+    const retention = options.retention ?? "zero";
+    if (retention !== "zero" && retention !== "provider-terms") {
+      throw new GroveIndexError("invalid_input", 'retention must be "zero" or "provider-terms"');
+    }
+    if (route !== "gateway" && route !== "openrouter" && retention !== "provider-terms") {
+      throw new GroveIndexError(
+        "invalid_input",
+        `the ${route} route sends inputs under the caller's own ${route} account's retention terms; give retention: "provider-terms"`,
+        { details: { option: "retention", route }, hint: 'retention: "provider-terms"' },
+      );
+    }
     let key = "";
     if (typeof keyEnv === "string") {
       key = (options.env ?? process.env)[keyEnv] ?? "";
@@ -230,7 +249,14 @@ class Hosted implements HostedEmbedder {
     this.#factory = seam.factory;
     this.#seam = seam;
     this.#concurrency = ROUTES[route].concurrency;
-    this.#limit = maxInputsFor(route, vendor, model);
+    this.#limit = maxInputsFor(
+      route,
+      vendor,
+      model,
+      route === "openrouter"
+        ? (options.provider ?? openrouterProvider(vendor, model, retention))
+        : undefined,
+    );
     this.id = `${route}/${vendor}/${model}`;
     this.revision = `${known?.version ?? model}+d${dimension}+${known?.dtype ?? "float32"}`;
     this.dimension = dimension;
@@ -239,6 +265,7 @@ class Hosted implements HostedEmbedder {
       route,
       vendor,
       model,
+      retention,
       ...(typeof keyEnv === "string" ? { keyEnv } : { profile: profile as string }),
       inputs: [...inputs],
     };
@@ -451,6 +478,7 @@ class Hosted implements HostedEmbedder {
       vendor: o.vendor,
       model: o.model,
       dimension: this.dimension,
+      retention: this.hosted.retention,
       baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
       fetch: o.fetch ?? globalThis.fetch,
       record: this.#record,

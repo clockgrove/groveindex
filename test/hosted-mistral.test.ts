@@ -60,6 +60,7 @@ const reply =
   };
 const options = (c: any, fetchFn: typeof fetch) => ({
   route: "mistral" as const,
+  retention: "provider-terms" as const,
   vendor: c.vendor,
   model: c.model,
   dimension: c.dimension,
@@ -121,6 +122,7 @@ describe("mistral route", () => {
     );
     const client = mistralRoute(async () => {})({
       key: KEY,
+      retention: "provider-terms" as const,
       vendor: mm.vendor,
       model: mm.model,
       dimension: mm.dimension,
@@ -144,6 +146,7 @@ describe("mistral route", () => {
       const { seen, fetchFn } = recorder(reply(text));
       const client = mistralRoute(async () => {})({
         key: KEY,
+        retention: "provider-terms" as const,
         vendor: text.vendor,
         model: text.model,
         dimension: text.dimension,

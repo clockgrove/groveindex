@@ -98,6 +98,7 @@ function embedder(
   return hostedEmbedder(
     {
       route: "bedrock",
+      retention: "provider-terms",
       vendor: "amazon",
       model,
       region: REGION,
@@ -284,7 +285,12 @@ describe("bedrock route", () => {
 
   it("refuses a profile on another route and a wrong number of key forms", () => {
     const h = handler(() => ok(NOVA, 3072));
-    const base = { route: "openai", vendor: "openai", model: "text-embedding-3-large" } as const;
+    const base = {
+      route: "openai",
+      retention: "provider-terms",
+      vendor: "openai",
+      model: "text-embedding-3-large",
+    } as const;
     const code = (f: () => unknown) => {
       try {
         f();

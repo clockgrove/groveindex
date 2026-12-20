@@ -321,6 +321,57 @@ describe("hosted embedders through the OpenRouter route", () => {
     }
   });
 
+  it('with retention "provider-terms" omits zdr and batches Gemini Embedding 2 on google-ai-studio', async () => {
+    const rec = replay((s) => {
+      const n = (s.body.input as unknown[]).length;
+      return new Response(
+        JSON.stringify({
+          id: "gen-emb-g",
+          object: "list",
+          model: "google/gemini-embedding-2",
+          data: Array.from({ length: n }, (_, index) => ({
+            object: "embedding",
+            index,
+            embedding: [1, ...new Array(767).fill(0)],
+          })),
+          usage: { prompt_tokens: n, total_tokens: n },
+        }),
+        { headers: { "content-type": "application/json" } },
+      );
+    });
+    const e = make(rec.fn, {
+      vendor: "google",
+      model: "gemini-embedding-2",
+      dimension: 768,
+      retention: "provider-terms",
+    });
+    assert.equal(e.hosted.retention, "provider-terms");
+    const out = await e.embedTexts(["alpha", "beta", "gamma"]);
+    assert.equal(out.length, 3);
+    assert.equal(rec.seen.length, 1);
+    assert.deepEqual(rec.seen[0]?.body.input, ["alpha", "beta", "gamma"]);
+    assert.deepEqual(rec.seen[0]?.body.provider, {
+      only: ["google-ai-studio"],
+      allow_fallbacks: false,
+    });
+  });
+
+  it('with retention "provider-terms" keeps the listed pin for a model with no retaining host and omits zdr', async () => {
+    const rec = fromFixture(fixture("text-batch"));
+    await make(rec.fn, { retention: "provider-terms" })
+      .embedTexts(["a"])
+      .catch(() => undefined);
+    assert.deepEqual(rec.seen[0]?.body.provider, { only: ["openai"], allow_fallbacks: false });
+  });
+
+  it('defaults retention to "zero" and sends zdr', async () => {
+    const rec = fromFixture(fixture("text-batch"));
+    const e = make(rec.fn);
+    assert.equal(e.hosted.retention, "zero");
+    await e.embedTexts(["a"]).catch(() => undefined);
+    assert.equal((rec.seen[0]?.body.provider as { zdr?: boolean } | undefined)?.zdr, true);
+  });
+
   it("lets an error onUsage throws reach the caller as thrown", async () => {
     const rec = fromFixture(fixture("text-batch"));
     const boom = new Error("ledger full");
