@@ -71,11 +71,11 @@ An embedder turns images, text or audio into vectors. Each embedder defines one 
 
 GroveIndex pins three local models, each downloaded once and checked by hash:
 
-| Model                                                     | Loader        | Role                                                        | Installed by       |
-| --------------------------------------------------------- | ------------- | ----------------------------------------------------------- | ------------------ |
-| SigLIP2 base (`siglip2-base`, 768 dimensions)             | `loadSiglip2` | `embedder`: images and text                                 | `gidx setup`       |
-| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions) | `loadClap`    | an entry in `spaces`: audio and text, so words find a sound | `gidx setup audio` |
-| Whisper large-v3-turbo (`whisper-large-v3-turbo`)         | `loadWhisper` | `transcriber`: speech to `transcript` views                 | `gidx setup audio` |
+| Model                                                     | Loader        | Role                                                        | Installed by |
+| --------------------------------------------------------- | ------------- | ----------------------------------------------------------- | ------------ |
+| SigLIP2 base (`siglip2-base`, 768 dimensions)             | `loadSiglip2` | `embedder`: images and text                                 | `gidx setup` |
+| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions) | `loadClap`    | an entry in `spaces`: audio and text, so words find a sound | `gidx setup` |
+| Whisper large-v3-turbo (`whisper-large-v3-turbo`)         | `loadWhisper` | `transcriber`: speech to `transcript` views                 | `gidx setup` |
 
 `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. Speech is transcribed in the collection's `language` when the index names one; otherwise Whisper detects each document's language. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 

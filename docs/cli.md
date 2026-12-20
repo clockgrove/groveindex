@@ -34,13 +34,13 @@ Every command takes these. Put them before or after the command name.
 
 The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
-With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup audio`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
+With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
 ## Commands
 
 | Command                  | What it does                                                        |
 | ------------------------ | ------------------------------------------------------------------- |
-| `gidx setup [target]`    | Download a pinned model and check every file's hash                 |
+| `gidx setup`             | Install and verify the whole local baseline                         |
 | `gidx index [folder]`    | Bring the index up to date with the folder                          |
 | `gidx find [words...]`   | Find documents by words, example files, indexed documents, or a mix |
 | `gidx rank <ids...>`     | Order documents by distance from the rest, most distant first       |
@@ -55,28 +55,51 @@ With the default `siglip2`, every command that opens the local index also adds t
 ### gidx setup
 
 ```sh
-gidx setup          # the image model; the same as `gidx setup image`
-gidx setup audio    # the audio models
+gidx setup                                  # the whole local baseline
+gidx setup --json                           # the same, as JSON
+gidx setup --channel chrome                 # capture web pages with an installed Chrome
+gidx setup --connect ws://host:3000/        # a Playwright browser server
+gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 ```
 
-| Target            | Model                                            | Size                |
-| ----------------- | ------------------------------------------------ | ------------------- |
-| `image` (default) | SigLIP2 base, which embeds images and text       | 689,657,771 bytes   |
-| `audio`           | CLAP htsat-unfused, which embeds audio and text  | 246,243,365 bytes   |
-|                   | Whisper large-v3-turbo, which transcribes speech | 2,991,020,839 bytes |
+`gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 
-Each model is pinned to a Hugging Face revision, with a sha256 and size per file. Setup downloads from Hugging Face. When that host fails, it uses the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. Prints the model folder, one per line for `audio`. Any other target is `invalid_input`.
+| Piece     | What                                                                                      | Version                                                                                              | Size                                                                                               | Downloads from                                                                                                                                                                      |
+| --------- | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `siglip2` | SigLIP 2 image and text model                                                             | `onnx-community/siglip2-base-patch16-224-ONNX`, at a pinned commit                                   | 689,657,771 bytes                                                                                  | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
+| `clap`    | CLAP audio and text model                                                                 | pinned commit                                                                                        | 246,243,365 bytes                                                                                  | the same hosts                                                                                                                                                                      |
+| `whisper` | Whisper large-v3-turbo speech model                                                       | pinned commit                                                                                        | 2,991,020,839 bytes                                                                                | the same hosts                                                                                                                                                                      |
+| `ocr`     | English OCR data `eng.traineddata` for LiteParse's Tesseract (installed with the package) | LiteParse 2.26.0; `tesseract-ocr/tessdata_best` at commit `e12c65a915945e4c28e237a9b52bc4a8f39a0cec` | 15,400,601 bytes                                                                                   | `raw.githubusercontent.com`                                                                                                                                                         |
+| `ffmpeg`  | the static FFmpeg build for this platform, unpacked                                       | ffmpeg-static release b6.1.1                                                                         | linux-x64 79,826,272; linux-arm64 51,134,160; macOS arm64 45,568,216; Windows x64 82,797,568 bytes | `github.com` (eugeneware/ffmpeg-static releases), served by `release-assets.githubusercontent.com`                                                                                  |
+| `browser` | the Chromium headless shell, into `<models>/browsers`                                     | Chrome for Testing 161.0.8219.4 (Playwright revision 1260)                                           | as listed by `gidx setup --json`                                                                   | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com`                                                                       |
 
-`gidx setup audio --speech <model>` chooses the speech model; `whisper-large-v3-turbo` is the default and the only one. The choice is recorded in the models folder as `speech.json`; a record that cannot be read or names no speech model is `invalid_input`, and `gidx setup audio --speech <model>` records one again. `--speech` with any other target is `invalid_input`.
+The models, OCR data and FFmpeg come to about 4 GB, plus the browser. Windows x64 FFmpeg is also used on Windows on Arm. The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). A model file is downloaded from Hugging Face, and when that host fails, from the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. On an Intel Mac, setup is refused with `platform_unsupported`.
 
-```sh
-gidx setup web                                  # the Chromium headless shell
-gidx setup web --channel chrome                 # an installed Chrome
-gidx setup web --connect ws://host:3000/        # a Playwright browser server
-gidx setup web --cdp http://host:9222           # Chrome DevTools Protocol
+The models folder is `$GIDX_MODELS`, else `models` in the state directory (`$GIDX_STATE`, else `groveindex` in the user cache folder).
+
+`--json` prints one object:
+
+```json
+{
+  "ready": true,
+  "pieces": {
+    "siglip2": {
+      "installed": true,
+      "version": "...",
+      "bytes": 689657771,
+      "title": "SigLIP 2 image and text model",
+      "hosts": ["huggingface.co"],
+      "path": "..."
+    }
+  }
+}
 ```
 
-`gidx setup web` chooses the browser that [web indexing](#index-web-pages) captures with. With no option it installs the Chromium headless shell through playwright-core's installer; GroveIndex depends on `playwright-core`, so installing GroveIndex downloads no browser. `--channel chrome` uses an installed Chrome. `--connect <ws-endpoint>` uses a Playwright browser server and `--cdp <url>` a Chrome DevTools Protocol endpoint; both are remote browsers. Nothing is installed for `--channel`, `--connect` or `--cdp`. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it. An unreachable browser is `browser_missing`.
+`pieces` has one entry for each piece in the table. `ready` is true when every piece is installed and verified.
+
+`--channel <name>`, `--connect <ws-endpoint>` and `--cdp <url>` choose the browser that [web indexing](#index-web-pages) captures with, and the headless shell is installed either way. `--channel chrome` uses an installed Chrome, `--connect` a Playwright browser server and `--cdp` a Chrome DevTools Protocol endpoint; the last two are remote browsers. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it. An unreachable browser is `browser_missing`.
+
+After setup, video and audio other than WAV are indexed with the installed FFmpeg, and scanned PDFs and images (`png`, `jpg`, `jpeg`, `webp`, `gif`) are read by OCR on this machine; nothing is fetched while indexing.
 
 Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Speech is transcribed in the language `--language` names; without it, Whisper detects each document's language from its first 30 seconds.
 
@@ -223,7 +246,11 @@ embedder: siglip2-base <revision>
 documents: 3
 fresh: true
 builtFrom: {"head":"","at":"<time of the last index>"}
+baseline siglip2: installed
+baseline ocr: missing (run gidx setup)
 ```
+
+There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). `--json` carries the same object that `gidx setup --json` prints, as `baseline`.
 
 `gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
 
@@ -279,7 +306,7 @@ gidx public lantern festival --media video
 gidx public red lantern --provider unsplash --provider pexels --dry-run
 ```
 
-Searches public images, sounds and videos live and ranks the hits here. Images are ranked by their thumbnails in the image space. Sounds (`--media audio`, Openverse) are ranked by embedding each hit's preview clip in the audio–text space, which needs `gidx setup audio`; previews that are not WAV need FFmpeg. Videos (`--media video`, Commons) are ranked by their poster in the image space and by their title and description. Nothing enters the index; [`gidx save`](#gidx-save) copies a hit in. Thumbnails, previews and vectors are kept for the query only.
+Searches public images, sounds and videos live and ranks the hits here. Images are ranked by their thumbnails in the image space. Sounds (`--media audio`, Openverse) are ranked by embedding each hit's preview clip in the audio–text space, which needs `gidx setup`; previews that are not WAV need FFmpeg. Videos (`--media video`, Commons) are ranked by their poster in the image space and by their title and description. Nothing enters the index; [`gidx save`](#gidx-save) copies a hit in. Thumbnails, previews and vectors are kept for the query only.
 
 | Provider    | Key variable                           | Called          | Rules                                                                                                                            |
 | ----------- | -------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -375,7 +402,7 @@ gidx mcp --folder ~/photos
 gidx mcp --folder ~/photos --public
 ```
 
-Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. It uses the browser that `gidx setup web` chose. See [MCP server](mcp.md).
+Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. It uses the browser that `gidx setup` chose. See [MCP server](mcp.md).
 
 ## Environment variables
 

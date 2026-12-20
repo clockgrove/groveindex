@@ -36,7 +36,7 @@ A server without a key fails to start with `invalid_input`. There are no account
 
 ## Audio and hosted spaces
 
-`gidx serve` opens the folder's index with the audio models installed by `gidx setup audio` and any hosted text space given with `--space`. `--space` is refused with `--remote`. The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --remote` does, and embeds hosted spaces itself.
+`gidx serve` opens the folder's index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--remote`. The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --remote` does, and embeds hosted spaces itself.
 
 A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A caller of the remote sends only the server's API key, no vendor key.
 
