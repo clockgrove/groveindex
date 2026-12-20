@@ -4,6 +4,7 @@ export type GroveIndexErrorCode =
   | "model_unpinned"
   | "download_failed"
   | "hash_mismatch"
+  | "hash_unresolvable"
   | "invalid_input"
   | "store_settings_invalid"
   | "platform_unsupported"

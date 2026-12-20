@@ -6,9 +6,13 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { Index } from "./contract.ts";
+import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
+import { type Index, type SyncRequest, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import { sha256Hex } from "./source.ts";
 import {
+  CAPABILITIES_PATH,
+  type Capabilities,
   DEFAULT_KEY_VARIABLE,
   type ErrorBody,
   isOperation,
@@ -26,6 +30,8 @@ export interface ServerOptions {
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
   bodyLimit?: number;
+  /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
+  blobSource?: BlobSourceSettings;
   /** Serves `/mcp` (every method) behind the same API key and body limit: a web-standard handler, such as an MCP Streamable HTTP transport's. */
   mcp?: (request: Request) => Promise<Response>;
 }
@@ -36,6 +42,71 @@ export interface GroveIndexServer {
 }
 
 const digest = (s: string): Buffer => createHash("sha256").update(s).digest();
+
+/** The request with each byte-less view's image read from the source and checked against its hash. */
+async function resolveViews(
+  request: SyncRequest,
+  index: Index,
+  source: BlobSource,
+): Promise<SyncRequest> {
+  const pending = request.documents.flatMap((d) =>
+    (d.content?.views ?? [])
+      .filter((v) => v.mediaType !== undefined && v.image === undefined && v.vector === undefined)
+      .map((v) => ({ id: d.id, view: v.view, sha256: v.sha256 })),
+  );
+  if (pending.length === 0) return request;
+  const held = new Set(
+    (await index.heldViews({ views: [...new Set(pending.map((p) => p.sha256))] })).views,
+  );
+  const images = new Map<string, string>();
+  for (const p of pending) {
+    if (held.has(p.sha256) || images.has(p.sha256)) continue;
+    const read = await source.read(p.sha256);
+    if (!read.found) {
+      throw new GroveIndexError(
+        "hash_unresolvable",
+        `The blob source ${read.reason === "missing" ? "lacks" : "refuses"} ${p.sha256}.`,
+        {
+          hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
+          details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
+        },
+      );
+    }
+    const actual = sha256Hex(read.bytes);
+    if (actual !== p.sha256) {
+      throw new GroveIndexError(
+        "hash_mismatch",
+        `The blob source's bytes for ${p.sha256} differ.`,
+        {
+          details: { sha256: p.sha256, actual, id: p.id, view: p.view },
+        },
+      );
+    }
+    images.set(p.sha256, toBase64(read.bytes));
+  }
+  return {
+    ...request,
+    documents: request.documents.map((d) =>
+      d.content === undefined
+        ? d
+        : {
+            ...d,
+            content: {
+              ...d.content,
+              views: d.content.views.map((v) => {
+                const image = images.get(v.sha256);
+                return v.mediaType !== undefined &&
+                  v.image === undefined &&
+                  v.vector === undefined &&
+                  image !== undefined
+                  ? { ...v, image }
+                  : v;
+              }),
+            },
+          },
+    ),
+  };
+}
 
 const bodyOf = (e: GroveIndexError): ErrorBody => ({
   error: {
@@ -55,6 +126,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       details: { keyVariable: variable },
     });
   }
+  const blobs = o.blobSource === undefined ? undefined : openBlobSource(o.blobSource);
   const indexes = new Map<string, Index>();
   for (const index of o.indexes) {
     const { collection } = await index.describe();
@@ -104,6 +176,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         }),
     }),
   );
+  app.get(CAPABILITIES_PATH, (c) =>
+    c.json({ resolvesHashes: blobs !== undefined } satisfies Capabilities),
+  );
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
@@ -138,8 +213,10 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         return c.json(await index.describe());
       case "status":
         return c.json(await index.status());
-      case "sync":
-        return c.json(await queued(() => index.sync(body)));
+      case "sync": {
+        const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
+        return c.json(await queued(() => index.sync(request)));
+      }
       case "pending":
         return c.json(await index.pending(body));
       case "held-views":

@@ -35,6 +35,8 @@ export type {
   SourceRow,
 } from "./store.ts";
 export { MemoryStore } from "./memory-store.ts";
+export { blobKey, openBlobSource } from "./blob-source.ts";
+export type { BlobRead, BlobSource, BlobSourceSettings } from "./blob-source.ts";
 export { openStore } from "./open-store.ts";
 export type {
   CredentialsEnv,
