@@ -326,10 +326,11 @@ function build(io: Io): Command {
 
   sub("public")
     .description(
-      "search public image libraries by words, ranked here; keyed and paid providers only when named with --provider",
+      "search public images, sounds and videos by words, ranked here; keyed and paid providers only when named with --provider",
     )
     .argument("<words...>", "words to search for")
-    .option("--like <file>", "an example image file; it only re-ranks")
+    .option("--media <kind>", "image, audio or video", "image")
+    .option("--like <file>", "an example image or sound file; it only re-ranks")
     .option("--provider <id>", "a provider to call (repeatable)", collect)
     .option("--licence <code>", "a licence to keep (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
@@ -338,6 +339,7 @@ function build(io: Io): Command {
       async (
         words: string[],
         o: {
+          media: string;
           like?: string;
           provider?: string[];
           licence?: string[];
@@ -350,10 +352,17 @@ function build(io: Io): Command {
         if (g.remote !== undefined) {
           throw invalid("public search runs on this machine.", "Drop --remote.");
         }
-        const example = o.like === undefined ? undefined : await exampleFromFile(o.like);
+        if (o.media !== "image" && o.media !== "audio" && o.media !== "video") {
+          throw invalid(`--media is ${o.media}.`, "Use image, audio or video.");
+        }
+        const example =
+          o.like === undefined
+            ? undefined
+            : await exampleFromFile(o.like, g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg });
         const query: PublicQuery = {
           words: words.join(" "),
-          ...(example !== undefined && { example: example as { image: string } }),
+          media: o.media,
+          ...(example !== undefined && { example: example as PublicQuery["example"] }),
           ...(o.provider !== undefined && { providers: o.provider }),
           ...(o.licence !== undefined && { licences: o.licence as PublicLicence[] }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
@@ -364,15 +373,16 @@ function build(io: Io): Command {
         if (r.dryRun) {
           for (const p of r.planned) {
             lines.push(
-              `${p.provider}${p.paid ? " (paid)" : ""}: ${p.search} search, up to ${p.thumbnails} thumbnails`,
+              `${p.provider}${p.paid ? " (paid)" : ""}: ${p.search} search, up to ${p.thumbnails} thumbnails${p.previews > 0 ? `, up to ${p.previews} previews` : ""}`,
             );
           }
           lines.push(`planned calls: ${r.plannedCalls}`);
         }
         lines.push(
           ...r.hits.flatMap((h) => [
-            `${h.rank}. [${h.provider}] ${h.title}  ${h.licence}${h.licenceVersion ? ` ${h.licenceVersion}` : ""}  ${h.landing}`,
+            `${h.rank}. [${h.provider}] ${h.title}  ${h.licence}${h.licenceVersion ? ` ${h.licenceVersion}` : ""}${h.duration !== undefined ? `  ${h.duration}s` : ""}  ${h.landing}`,
             `   ${h.attribution}`,
+            ...(h.credit !== undefined ? [`   ${h.credit}`] : []),
           ]),
         );
         for (const c of r.calls) {

@@ -207,14 +207,15 @@ export function createMcpServer(ctx: McpContext): McpServer {
     server.registerTool(
       "find_public",
       {
-        description: `Search public image libraries by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
+        description: `Search public images, sounds and videos by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
         inputSchema: {
           words: z.string(),
+          media: z.enum(["image", "audio", "video"]).optional(),
           example: z
             .object({ file: z.string() })
             .strict()
             .optional()
-            .describe("a file in the server's folder; it never leaves the machine"),
+            .describe("an image or audio file in the server's folder; it never leaves the machine"),
           providers: z.array(z.string()).optional(),
           licences: z.array(z.string()).optional(),
           limit: z.number().int().min(0).optional(),
@@ -222,12 +223,13 @@ export function createMcpServer(ctx: McpContext): McpServer {
         },
         outputSchema: loose,
       },
-      ({ words, example, providers, licences, limit, dryRun }) =>
+      ({ words, media, example, providers, licences, limit, dryRun }) =>
         run(async () => {
           const query: PublicQuery = {
             words,
+            ...(media !== undefined && { media }),
             ...(example !== undefined && {
-              example: (await toExample(ctx, example)) as { image: string },
+              example: (await toExample(ctx, example)) as PublicQuery["example"],
             }),
             ...(providers !== undefined && { providers }),
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
@@ -249,6 +251,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
               rank: h.rank,
               score: h.score,
               provider: h.provider,
+              media: h.media,
+              ...(h.duration !== undefined && { duration: h.duration }),
+              ...(h.preview !== undefined && { preview: h.preview }),
+              ...(h.credit !== undefined && { credit: h.credit }),
+              ...(h.backlink !== undefined && { backlink: h.backlink }),
               licence: h.licence,
               ...(h.licenceVersion !== undefined && { licenceVersion: h.licenceVersion }),
               signals: h.signals,
