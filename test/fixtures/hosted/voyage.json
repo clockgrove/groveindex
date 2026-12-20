@@ -3,30 +3,6 @@
   "note": "response holds only the fields besides the vectors; the test adds one vector per input",
   "cases": [
     {
-      "name": "text with output_dimension",
-      "route": "voyage",
-      "vendor": "voyage",
-      "model": "voyage-3.5",
-      "dimension": 256,
-      "kind": "text",
-      "items": ["alpha", "beta"],
-      "request": {
-        "path": "/v1/embeddings",
-        "body": {
-          "input": ["alpha", "beta"],
-          "model": "voyage-3.5",
-          "input_type": "document",
-          "output_dimension": 256
-        }
-      },
-      "response": {
-        "model": "voyage-3.5",
-        "usage": {
-          "total_tokens": 5
-        }
-      }
-    },
-    {
       "name": "multimodal text",
       "route": "voyage",
       "vendor": "voyage",

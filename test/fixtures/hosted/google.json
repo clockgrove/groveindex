@@ -235,47 +235,6 @@
         }
       },
       "response": {}
-    },
-    {
-      "name": "gemini-embedding-001 text batch",
-      "route": "google",
-      "vendor": "google",
-      "model": "gemini-embedding-001",
-      "dimension": 768,
-      "kind": "text",
-      "items": ["alpha", "beta"],
-      "request": {
-        "path": "/v1beta/models/gemini-embedding-001:batchEmbedContents",
-        "body": {
-          "requests": [
-            {
-              "model": "models/gemini-embedding-001",
-              "content": {
-                "role": "user",
-                "parts": [
-                  {
-                    "text": "alpha"
-                  }
-                ]
-              },
-              "outputDimensionality": 768
-            },
-            {
-              "model": "models/gemini-embedding-001",
-              "content": {
-                "role": "user",
-                "parts": [
-                  {
-                    "text": "beta"
-                  }
-                ]
-              },
-              "outputDimensionality": 768
-            }
-          ]
-        }
-      },
-      "response": {}
     }
   ]
 }

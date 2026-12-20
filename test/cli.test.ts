@@ -424,7 +424,7 @@ describe("gidx against a remote index with a hosted space", () => {
     {
       route: "openai",
       vendor: "openai",
-      model: "text-embedding-3-small",
+      model: "text-embedding-3-large",
       key: { keyEnv: VAR },
       countTokens: (t) => t.split(" ").length,
     },
@@ -523,8 +523,6 @@ describe("gidx serve blob source flags", () => {
   test("an unknown field, a missing = and flags without a source are invalid_input", () => {
     for (const o of [
       { blobSource: "s3://b", blobCredential: ["password=X"] },
-      { blobSource: "s3://b", blobCredential: ["accountName=X"] },
-      { blobSource: "s3://b", blobCredential: ["serviceAccountKey=X"] },
       { blobSource: "s3://b", blobCredential: ["accessKeyId"] },
       { blobSource: "s3://b", blobCredential: ["accessKeyId="] },
       { blobEndpoint: "http://x" },
@@ -550,7 +548,7 @@ describe("gidx serve blob source flags", () => {
 });
 
 describe("gidx hosted embedder credentials", () => {
-  const EMBEDDER = "openai/openai/text-embedding-3-small";
+  const EMBEDDER = "openai/openai/text-embedding-3-large";
   const SECRET = "sk-cli-SECRET";
   let preload: string;
   let folder: string;
@@ -603,7 +601,7 @@ describe("gidx hosted embedder credentials", () => {
   });
 
   test("a route outside the hosted routes is invalid_input", async () => {
-    const r = await find(["--embedder", "nowhere/openai/text-embedding-3-small"]);
+    const r = await find(["--embedder", "nowhere/openai/text-embedding-3-large"]);
     assert.notEqual(r.code, 0);
     assert.match(r.stdout + r.stderr, /invalid_input/);
     assert.match(r.stdout + r.stderr, /Unknown route/);
@@ -615,7 +613,7 @@ describe("gidx hosted embedder credentials", () => {
         "public",
         "red",
         "--embedder",
-        "cohere/cohere/embed-v4.0",
+        "cohere/cohere/embed-v5.0-pro",
         "--embedder-key-env",
         "GIDX_TEST_SET_KEY",
       ],

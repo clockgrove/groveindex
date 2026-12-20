@@ -46,14 +46,15 @@ export function scriptedRoute() {
   };
 }
 
-/** A hosted text-and-image space with a published per-token and per-pixel price, reading its key from the environment. */
+/** A hosted multimodal space with a published per-token and per-image price, reading its key from the environment. */
 export function hostedSpace(factory: RouteFactory) {
   process.env[HOSTED_KEY_VARIABLE] = HOSTED_KEY;
   return hostedEmbedder(
     {
-      route: "voyage",
-      vendor: "voyage",
-      model: "voyage-multimodal-3",
+      route: "bedrock",
+      vendor: "amazon",
+      model: "amazon.nova-2-multimodal-embeddings-v1:0",
+      region: "us-east-1",
       key: { keyEnv: HOSTED_KEY_VARIABLE },
       countTokens: (t) => t.split(/\s+/).length,
     },

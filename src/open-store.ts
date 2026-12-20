@@ -1,4 +1,4 @@
-/** Opens a store from a plain description: in memory, a local folder, or an object-store URI. */
+/** Opens a store from a plain description: in memory, a local folder, or an s3:// URI. */
 import { fileURLToPath } from "node:url";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -11,9 +11,6 @@ export interface CredentialsEnv {
   accessKeyId?: string;
   secretAccessKey?: string;
   sessionToken?: string;
-  serviceAccountKey?: string;
-  accountName?: string;
-  accountKey?: string;
 }
 
 export interface RemoteStoreSettings {
@@ -33,11 +30,6 @@ const CREDENTIAL_KEYS: Record<
     { field: "accessKeyId", key: "aws_access_key_id" },
     { field: "secretAccessKey", key: "aws_secret_access_key" },
     { field: "sessionToken", key: "aws_session_token", optional: true },
-  ],
-  gs: [{ field: "serviceAccountKey", key: "google_service_account_key" }],
-  az: [
-    { field: "accountName", key: "azure_storage_account_name" },
-    { field: "accountKey", key: "azure_storage_account_key" },
   ],
 };
 
@@ -129,6 +121,13 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
   };
   if ("dir" in spec) return LanceStore.open(spec.dir, lance);
   if (spec.uri.startsWith("file://")) return LanceStore.open(fileURLToPath(spec.uri), lance);
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(spec.uri)?.[1]?.toLowerCase();
+  if (scheme !== "s3") {
+    throw settingsInvalid(
+      `A ${scheme ?? spec.uri}:// store cannot be opened; the supported stores are a folder path, file:// and s3://.`,
+      { scheme, supported: ["file", "s3"] },
+    );
+  }
   return LanceStore.open(spec.uri, {
     ...lance,
     storageOptions: storageOptions(spec, spec.env ?? process.env),

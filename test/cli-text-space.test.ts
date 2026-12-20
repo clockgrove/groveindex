@@ -7,9 +7,9 @@ import { CANARY_TEXT } from "../src/canary.ts";
 import { tempDir } from "./helpers/fixture.ts";
 
 const ROOT = join(import.meta.dirname, "..");
-const SPACE = "openai/openai/text-embedding-3-small";
+const SPACE = "openai/openai/text-embedding-3-large";
 const SECRET = "sk-space-SECRET";
-const DIMENSION = 1536;
+const DIMENSION = 3072;
 
 interface Run {
   code: number;
@@ -32,7 +32,7 @@ globalThis.fetch = async (_url, init) => {
     JSON.stringify({
       object: "list",
       data,
-      model: "text-embedding-3-small",
+      model: "text-embedding-3-large",
       usage: { prompt_tokens: 1, total_tokens: 1 },
     }),
     { status: 200, headers: { "content-type": "application/json" } },
@@ -196,7 +196,7 @@ globalThis.fetch = async (_url, init) => {
           "--embedder",
           "scripted",
           "--space",
-          "voyage/voyage/voyage-multimodal-3",
+          "voyage/voyage/voyage-multimodal-3.5",
           "--space-key-env",
           "GIDX_TEST_SPACE_KEY",
           "--json",

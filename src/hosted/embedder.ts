@@ -48,8 +48,6 @@ export interface HostedOptions {
   countTokens?: (text: string) => number;
   /** Polling for the inputs the model embeds as jobs (video, audio, some images). */
   jobs?: { pollIntervalMs?: number; timeoutMs?: number };
-  /** Route only to zero-data-retention endpoints; openrouter only. */
-  zdr?: boolean;
   /** Route only to providers that do not collect data; openrouter only. */
   dataCollection?: "deny";
   /** The OpenRouter provider slug to pin; openrouter only. Default: the one docs/openrouter.md lists; required for a model it does not list. */
@@ -176,14 +174,12 @@ class Hosted implements HostedEmbedder {
       }
     }
     if (
-      (options.zdr !== undefined ||
-        options.dataCollection !== undefined ||
-        options.provider !== undefined) &&
+      (options.dataCollection !== undefined || options.provider !== undefined) &&
       route !== "openrouter"
     ) {
       throw new GroveIndexError(
         "invalid_input",
-        "zdr, dataCollection and provider apply to the openrouter route only",
+        "dataCollection and provider apply to the openrouter route only",
       );
     }
     if (options.provider === "") {
@@ -461,7 +457,6 @@ class Hosted implements HostedEmbedder {
       inputs: this.inputs,
       ...(o.region === undefined ? {} : { region: o.region }),
       ...("profile" in o.key ? { profile: o.key.profile } : {}),
-      ...(o.zdr === undefined ? {} : { zdr: o.zdr }),
       ...(o.dataCollection === undefined ? {} : { dataCollection: o.dataCollection }),
       ...(o.provider === undefined ? {} : { provider: o.provider }),
       ...(this.#seam.requestHandler === undefined

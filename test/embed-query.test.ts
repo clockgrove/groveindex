@@ -113,7 +113,7 @@ describe("a hosted space embeds a query only when asked", () => {
 
   async function built() {
     const rec = recording();
-    const index = await open("openai", "openai", "text-embedding-3-small", rec);
+    const index = await open("openai", "openai", "text-embedding-3-large", rec);
     await syncSource(index, textSource(TEXTS));
     rec.reset();
     return { rec, index };
@@ -190,7 +190,7 @@ describe("a hosted space embeds a query only when asked", () => {
   });
 
   it("reports units and a price in pending, unknown where none is published", async () => {
-    const openai = await open("openai", "openai", "text-embedding-3-small", recording());
+    const openai = await open("openai", "openai", "text-embedding-3-large", recording());
     const text = await pendingSource(openai, textSource(TEXTS));
     const space = text.spaces[0];
     assert.deepEqual(space?.units, {
@@ -205,7 +205,7 @@ describe("a hosted space embeds a query only when asked", () => {
     assert.equal(space?.price, "unknown");
     assert.equal(text.price, "unknown");
 
-    const multi = await open("cohere", "cohere", "embed-v4.0", recording());
+    const multi = await open("cohere", "cohere", "embed-v5.0-pro", recording());
     const images = await pendingSource(multi, imageSource(["a", "b"]));
     assert.equal(images.spaces[0]?.units?.images, 2);
     // Every document also has a text row, priced per token, and no token counter was given.
@@ -269,6 +269,7 @@ describe("pending() prices hosted work from the price table", () => {
     route: RouteName;
     vendor: string;
     model: string;
+    region?: string;
     countTokens?: (text: string) => number;
   }) {
     const dir = await tempDir("pending-price");
@@ -287,22 +288,23 @@ describe("pending() prices hosted work from the price table", () => {
     const index = await open({
       route: "openai",
       vendor: "openai",
-      model: "text-embedding-3-small",
+      model: "text-embedding-3-large",
       countTokens: words,
     });
     const r = await pendingSource(index, textSource(TEXTS));
     const tokens = Object.values(TEXTS).reduce((n, t) => n + words(t), words(CANARY_TEXT));
     assert.equal(r.spaces[0]?.units?.tokens, tokens);
-    // text-embedding-3-small: $0.02 per 1M tokens in src/hosted/prices.json.
-    assert.deepEqual(r.spaces[0]?.price, { usd: (tokens / 1e6) * 0.02 });
-    assert.deepEqual(r.price, { usd: (tokens / 1e6) * 0.02 });
+    // text-embedding-3-large: $0.13 per 1M tokens in src/hosted/prices.json.
+    assert.deepEqual(r.spaces[0]?.price, { usd: (tokens / 1e6) * 0.13 });
+    assert.deepEqual(r.price, { usd: (tokens / 1e6) * 0.13 });
   });
 
-  it("prices images per pixel from their headers", async () => {
+  it("counts image pixels from their headers and prices each image", async () => {
     const index = await open({
-      route: "voyage",
-      vendor: "voyage",
-      model: "voyage-multimodal-3",
+      route: "bedrock",
+      vendor: "amazon",
+      model: "amazon.nova-2-multimodal-embeddings-v1:0",
+      region: "us-east-1",
       countTokens: words,
     });
     const r = await pendingSource(
@@ -316,13 +318,13 @@ describe("pending() prices hosted work from the price table", () => {
     assert.equal(units?.images, 2);
     assert.equal(units?.pixels, 2_000_000);
     const price = r.spaces[0]?.price as { usd: number };
-    // voyage-multimodal-3: $0.0006 per 1M pixels and $0.12 per 1M tokens (the text rows).
-    const text = ((units?.tokens ?? 0) / 1e6) * 0.12;
-    assert.ok(Math.abs(price.usd - (2 * 0.0006 + text)) < 1e-12);
+    // Nova 2: $0.00006 per image and $0.135 per 1M tokens (the text rows).
+    const text = ((units?.tokens ?? 0) / 1e6) * 0.135;
+    assert.ok(Math.abs(price.usd - (2 * 0.00006 + text)) < 1e-12);
   });
 
   it("reports audio and video seconds, and unknown where they are unpriced or unmeasured", async () => {
-    const index = await open({ route: "twelvelabs", vendor: "twelvelabs", model: "marengo3.0" });
+    const index = await open({ route: "twelvelabs", vendor: "twelvelabs", model: "marengo3.5" });
     const anchored = await pendingSource(
       index,
       mediaSource([

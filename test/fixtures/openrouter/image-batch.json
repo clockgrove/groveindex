@@ -1,7 +1,7 @@
 {
   "source": "https://openrouter.ai/docs/api/api-reference/embeddings/create-embeddings",
   "request": {
-    "model": "google/gemini-embedding-2",
+    "model": "cohere/embed-5-fast",
     "input": [
       {
         "content": [
@@ -27,16 +27,17 @@
     "encoding_format": "float",
     "dimensions": 768,
     "provider": {
-      "only": ["google-ai-studio"],
-      "allow_fallbacks": false
+      "only": ["cohere"],
+      "allow_fallbacks": false,
+      "zdr": true
     }
   },
   "status": 200,
   "response": {
     "id": "gen-emb-2",
     "object": "list",
-    "model": "google/gemini-embedding-2",
-    "provider": "Google",
+    "model": "cohere/embed-5-fast",
+    "provider": "Cohere",
     "data": [
       {
         "object": "embedding",

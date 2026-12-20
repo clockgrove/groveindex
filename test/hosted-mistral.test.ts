@@ -104,17 +104,16 @@ describe("mistral route against the vendor reference fixture", () => {
 
 describe("mistral route", () => {
   const text = fixture.cases[0];
-  it("offers images only on the multimodal model and never video or audio", () => {
+  it("offers images and never video or audio", () => {
     const { fetchFn } = recorder(reply(text));
-    assert.equal(hostedEmbedder(options(text, fetchFn)).embedImages, undefined);
-    const m = hostedEmbedder(options(fixture.cases[2], fetchFn));
+    const m = hostedEmbedder(options(fixture.cases[1], fetchFn));
     assert.ok(m.embedImages);
     assert.equal((m as any).embedVideo, undefined);
     assert.equal((m as any).embedAudio, undefined);
   });
 
   it("refuses video with a typed error before any request", async () => {
-    const mm = fixture.cases[2];
+    const mm = fixture.cases[1];
     const { seen, fetchFn } = recorder(reply(mm));
     assert.throws(
       () => hostedEmbedder({ ...options(mm, fetchFn), inputs: ["text", "image", "video"] }),

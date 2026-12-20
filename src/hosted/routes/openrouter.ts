@@ -81,7 +81,7 @@ export const openrouter: RouteFactory = (ctx) => {
             provider: {
               only: [pinned],
               allowFallbacks: false,
-              ...(ctx.zdr ? { zdr: true } : {}),
+              zdr: true,
               ...(ctx.dataCollection === "deny" ? { dataCollection: "deny" as const } : {}),
             },
           },

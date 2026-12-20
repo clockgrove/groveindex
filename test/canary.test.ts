@@ -75,7 +75,7 @@ describe("a hosted space stores a canary and reports drift only when asked", () 
       {
         route: "openai",
         vendor: "openai",
-        model: "text-embedding-3-small",
+        model: "text-embedding-3-large",
         key: { keyEnv: "K" },
         env: { K: "sk-1" },
         countTokens: words,

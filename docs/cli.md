@@ -278,28 +278,26 @@ gidx public red lantern --licence by --licence cc0 --limit 5
 gidx public red lantern --like photo.png --provider commons
 gidx public rain on a tin roof --media audio --like rain.wav
 gidx public lantern festival --media video
-gidx public red lantern --provider unsplash --provider brave --dry-run
+gidx public red lantern --provider unsplash --provider pexels --dry-run
 ```
 
 Searches public images, sounds and videos live and ranks the hits here. Images are ranked by their thumbnails in the image space. Sounds (`--media audio`, Openverse) are ranked by embedding each hit's preview clip in the audio–text space, which needs `gidx setup audio`; previews that are not WAV need FFmpeg. Videos (`--media video`, Commons) are ranked by their poster in the image space and by their title and description. Nothing enters the index; [`gidx save`](#gidx-save) copies a hit in. Thumbnails, previews and vectors are kept for the query only.
 
-| Provider    | Key variable                           | Called                | Rules                                                                                                                            |
-| ----------- | -------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `openverse` | none (optional app credentials, below) | by default            | images and audio; thumbnails and previews for one query only; link the landing page, show "made using Openverse", do not hotlink |
-| `commons`   | none                                   | by default            | images and video; may be linked from `upload.wikimedia.org` with attribution                                                     |
-| `unsplash`  | `UNSPLASH_ACCESS_KEY`                  | only when named       | may be hotlinked; saving first calls the photo's `download_location`                                                             |
-| `pexels`    | `PEXELS_API_KEY`                       | only when named       | may be hotlinked; show a link back to Pexels                                                                                     |
-| `pixabay`   | `PIXABAY_API_KEY`                      | only when named       | API replies kept in memory for 24 hours, as its terms require; do not hotlink                                                    |
-| `brave`     | `BRAVE_SEARCH_API_KEY`                 | only when named; paid | licence `unknown`; keeps nothing beyond the query, so a hit cannot be saved                                                      |
-| `serpapi`   | `SERPAPI_API_KEY`                      | only when named; paid | licence `unknown`                                                                                                                |
+| Provider    | Key variable                           | Called          | Rules                                                                                                                            |
+| ----------- | -------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `openverse` | none (optional app credentials, below) | by default      | images and audio; thumbnails and previews for one query only; link the landing page, show "made using Openverse", do not hotlink |
+| `commons`   | none                                   | by default      | images and video; may be linked from `upload.wikimedia.org` with attribution                                                     |
+| `unsplash`  | `UNSPLASH_ACCESS_KEY`                  | only when named | may be hotlinked; saving first calls the photo's `download_location`                                                             |
+| `pexels`    | `PEXELS_API_KEY`                       | only when named | may be hotlinked; show a link back to Pexels                                                                                     |
+| `pixabay`   | `PIXABAY_API_KEY`                      | only when named | API replies kept in memory for 24 hours, as its terms require; do not hotlink                                                    |
 
-The keyed providers search images only; naming a provider that does not search the `--media` kind is `invalid_input`. Keys come only from the environment. A named provider whose key is not set fails with `credential_missing`, naming the variable. Each call to a paid provider is billed by that provider.
+The keyed providers search images only; naming a provider that does not search the `--media` kind is `invalid_input`. Keys come only from the environment. A named provider whose key is not set fails with `credential_missing`, naming the variable.
 
 | Option             | What it does                                                                                                                                                                   |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--media <kind>`   | `image` (default), `audio` or `video`.                                                                                                                                         |
 | `--like <file>`    | An example image, or a sound with `--media audio`. It re-ranks the hits the words found and adds none. It never leaves the machine.                                            |
-| `--provider <id>`  | A provider from the table above. Repeatable. Default: `openverse` and `commons`, the providers that are neither keyed nor paid.                                                |
+| `--provider <id>`  | A provider from the table above. Repeatable. Default: `openverse` and `commons`, the providers that need no key.                                                               |
 | `--licence <code>` | Keep only this licence: `cc0`, `pdm`, `by`, `by-sa`, `by-nc`, `by-nd`, `by-nc-sa`, `by-nc-nd`, the site licences `unsplash`, `pexels` and `pixabay`, or `unknown`. Repeatable. |
 | `--limit <n>`      | The most hits. Default 10.                                                                                                                                                     |
 | `--dry-run`        | Check the query and report the calls it would make, without any request or embedding. Needs no model.                                                                          |
@@ -313,13 +311,13 @@ Each hit prints its provider, title, licence and version, duration in seconds wh
    made using Openverse
 ```
 
-A provider call that failed adds a `note:` line. When any call went to a paid provider, a last line prints `paid calls: <n>`. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx public` runs only on this machine, so `--remote` is refused.
+A provider call that failed adds a `note:` line. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx public` runs only on this machine, so `--remote` is refused.
 
 `--dry-run` still checks that each named provider's key is set. It prints one line per provider, then the total. Each provider is asked for up to 20 candidates, so up to 20 thumbnails, or with `--media audio` up to 20 previews and no thumbnails:
 
 ```text
 unsplash: 1 search, up to 20 thumbnails
-brave (paid): 1 search, up to 20 thumbnails
+pexels: 1 search, up to 20 thumbnails
 planned calls: 42
 ```
 
@@ -347,7 +345,7 @@ licence: unsplash
 indexed: 1 written, 0 removed
 ```
 
-A provider whose rules keep nothing beyond the query (`brave`) is refused with `invalid_input`, as is a keyed provider whose key is not set (`credential_missing`). `gidx save` writes into this machine's folder, so `--remote` is refused.
+A keyed provider whose key is not set is refused with `credential_missing`. `gidx save` writes into this machine's folder, so `--remote` is refused.
 
 ### gidx serve
 
@@ -383,16 +381,16 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 ## Environment variables
 
-| Variable                                                                                                                                   | Read by                          | What it holds                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ---------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                                                       | `serve`, `--remote`              | The server's API key (rename with `--key-env`)             |
-| `GIDX_MODELS`                                                                                                                              | every command                    | The model folder, when `--models` is not given             |
-| `GIDX_STATE`                                                                                                                               | every command                    | The state directory, when `--state` is not given           |
-| `GROVEINDEX_FFMPEG`                                                                                                                        | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given            |
-| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                           | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits          |
-| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `BRAVE_SEARCH_API_KEY`, `SERPAPI_API_KEY`                                      | `public`, `save`, `mcp --public` | The key of each keyed provider, read only when it is named |
-| `GIDX_OPENVERSE_URL`, `GIDX_COMMONS_URL`, `GIDX_UNSPLASH_URL`, `GIDX_PEXELS_URL`, `GIDX_PIXABAY_URL`, `GIDX_BRAVE_URL`, `GIDX_SERPAPI_URL` | `public`, `save`, `mcp --public` | Other endpoints for the providers, such as a test server   |
-| the names given to `--blob-credential`                                                                                                     | `serve`                          | `s3://` blob source credentials                            |
+| Variable                                                                                             | Read by                          | What it holds                                              |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------- |
+| `GROVEINDEX_API_KEY`                                                                                 | `serve`, `--remote`              | The server's API key (rename with `--key-env`)             |
+| `GIDX_MODELS`                                                                                        | every command                    | The model folder, when `--models` is not given             |
+| `GIDX_STATE`                                                                                         | every command                    | The state directory, when `--state` is not given           |
+| `GROVEINDEX_FFMPEG`                                                                                  | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given            |
+| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                     | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits          |
+| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                           | `public`, `save`, `mcp --public` | The key of each keyed provider, read only when it is named |
+| `GIDX_OPENVERSE_URL`, `GIDX_COMMONS_URL`, `GIDX_UNSPLASH_URL`, `GIDX_PEXELS_URL`, `GIDX_PIXABAY_URL` | `public`, `save`, `mcp --public` | Other endpoints for the providers, such as a test server   |
+| the names given to `--blob-credential`                                                               | `serve`                          | `s3://` blob source credentials                            |
 
 ## Output and errors
 

@@ -2,29 +2,11 @@
   {
     "route": "openai",
     "vendor": "openai",
-    "model": "text-embedding-3-small",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.02,
-    "source": "https://openai.com/api/pricing/"
-  },
-  {
-    "route": "openai",
-    "vendor": "openai",
     "model": "text-embedding-3-large",
     "input": "text",
     "unit": "1M tokens",
     "usd": 0.13,
     "source": "https://openai.com/api/pricing/"
-  },
-  {
-    "route": "google",
-    "vendor": "google",
-    "model": "gemini-embedding-001",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.15,
-    "source": "https://ai.google.dev/gemini-api/docs/pricing"
   },
   {
     "route": "google",
@@ -65,15 +47,6 @@
   {
     "route": "mistral",
     "vendor": "mistral",
-    "model": "mistral-embed",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.1,
-    "source": "https://docs.mistral.ai/models/mistral-embed-23-12"
-  },
-  {
-    "route": "mistral",
-    "vendor": "mistral",
     "model": "mistral-multimodal-embed",
     "input": "text",
     "unit": "1M tokens",
@@ -92,33 +65,6 @@
   {
     "route": "cohere",
     "vendor": "cohere",
-    "model": "embed-v4.0",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.12,
-    "source": "https://cohere.com/pricing"
-  },
-  {
-    "route": "cohere",
-    "vendor": "cohere",
-    "model": "embed-v4.0",
-    "input": "image",
-    "unit": "1M tokens",
-    "usd": 0.47,
-    "source": "https://cohere.com/pricing"
-  },
-  {
-    "route": "cohere",
-    "vendor": "cohere",
-    "model": "embed-english-v3.0",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.1,
-    "source": "https://cohere.com/pricing"
-  },
-  {
-    "route": "cohere",
-    "vendor": "cohere",
     "model": "embed-v5.0-pro",
     "input": "text",
     "unit": "1M tokens",
@@ -151,42 +97,6 @@
     "unit": "1M tokens",
     "usd": "unknown",
     "source": "https://cohere.com/pricing"
-  },
-  {
-    "route": "voyage",
-    "vendor": "voyage",
-    "model": "voyage-3.5",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.06,
-    "source": "https://docs.voyageai.com/docs/pricing"
-  },
-  {
-    "route": "voyage",
-    "vendor": "voyage",
-    "model": "voyage-3.5-lite",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.02,
-    "source": "https://docs.voyageai.com/docs/pricing"
-  },
-  {
-    "route": "voyage",
-    "vendor": "voyage",
-    "model": "voyage-multimodal-3",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.12,
-    "source": "https://docs.voyageai.com/docs/pricing"
-  },
-  {
-    "route": "voyage",
-    "vendor": "voyage",
-    "model": "voyage-multimodal-3",
-    "input": "image",
-    "unit": "1M pixels",
-    "usd": 0.0006,
-    "source": "https://docs.voyageai.com/docs/pricing"
   },
   {
     "route": "voyage",
@@ -232,51 +142,6 @@
     "unit": "image",
     "usd": "unknown",
     "source": "https://jina.ai/api-dashboard/pricing/"
-  },
-  {
-    "route": "jina",
-    "vendor": "jina",
-    "model": "jina-clip-v2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.05,
-    "source": "https://jina.ai/api-dashboard/pricing/"
-  },
-  {
-    "route": "jina",
-    "vendor": "jina",
-    "model": "jina-clip-v2",
-    "input": "image",
-    "unit": "image",
-    "usd": "unknown",
-    "source": "https://jina.ai/api-dashboard/pricing/"
-  },
-  {
-    "route": "bedrock",
-    "vendor": "amazon",
-    "model": "amazon.titan-embed-text-v2:0",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.02,
-    "source": "https://aws.amazon.com/bedrock/pricing/"
-  },
-  {
-    "route": "bedrock",
-    "vendor": "amazon",
-    "model": "amazon.titan-embed-image-v1",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.8,
-    "source": "https://aws.amazon.com/bedrock/pricing/"
-  },
-  {
-    "route": "bedrock",
-    "vendor": "amazon",
-    "model": "amazon.titan-embed-image-v1",
-    "input": "image",
-    "unit": "image",
-    "usd": 6e-5,
-    "source": "https://aws.amazon.com/bedrock/pricing/"
   },
   {
     "route": "bedrock",
@@ -326,42 +191,6 @@
   {
     "route": "twelvelabs",
     "vendor": "twelvelabs",
-    "model": "marengo3.0",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": "unknown",
-    "source": "https://www.twelvelabs.io/pricing"
-  },
-  {
-    "route": "twelvelabs",
-    "vendor": "twelvelabs",
-    "model": "marengo3.0",
-    "input": "image",
-    "unit": "image",
-    "usd": "unknown",
-    "source": "https://www.twelvelabs.io/pricing"
-  },
-  {
-    "route": "twelvelabs",
-    "vendor": "twelvelabs",
-    "model": "marengo3.0",
-    "input": "audio",
-    "unit": "audio minute",
-    "usd": "unknown",
-    "source": "https://www.twelvelabs.io/pricing"
-  },
-  {
-    "route": "twelvelabs",
-    "vendor": "twelvelabs",
-    "model": "marengo3.0",
-    "input": "video",
-    "unit": "video minute",
-    "usd": "unknown",
-    "source": "https://www.twelvelabs.io/pricing"
-  },
-  {
-    "route": "twelvelabs",
-    "vendor": "twelvelabs",
     "model": "marengo3.5",
     "input": "text",
     "unit": "1M tokens",
@@ -394,42 +223,6 @@
     "unit": "video minute",
     "usd": "unknown",
     "source": "https://www.twelvelabs.io/pricing"
-  },
-  {
-    "route": "gateway",
-    "vendor": "openai",
-    "model": "text-embedding-3-small",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.02,
-    "source": "https://vercel.com/ai-gateway/models/text-embedding-3-small"
-  },
-  {
-    "route": "gateway",
-    "vendor": "google",
-    "model": "gemini-embedding-001",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.15,
-    "source": "https://vercel.com/ai-gateway/models/gemini-embedding-001"
-  },
-  {
-    "route": "gateway",
-    "vendor": "mistral",
-    "model": "mistral-embed",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.1,
-    "source": "https://vercel.com/ai-gateway/models/mistral-embed"
-  },
-  {
-    "route": "gateway",
-    "vendor": "cohere",
-    "model": "embed-v4.0",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.12,
-    "source": "https://vercel.com/ai-gateway/models/embed-v4.0"
   },
   {
     "route": "gateway",
@@ -448,24 +241,6 @@
     "unit": "1M tokens",
     "usd": 0.2,
     "source": "https://vercel.com/ai-gateway/models/gemini-embedding-2"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "cohere",
-    "model": "embed-multilingual-v3.0",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.1,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "cohere",
-    "model": "embed-english-v3.0",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.1,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
   },
   {
     "route": "openrouter",
@@ -505,42 +280,6 @@
   },
   {
     "route": "openrouter",
-    "vendor": "amazon",
-    "model": "titan-embed-image-v1",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.8,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "amazon",
-    "model": "titan-embed-image-v1",
-    "input": "image",
-    "unit": "image",
-    "usd": 0.00006,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "amazon",
-    "model": "titan-embed-text-v1",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.1,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "amazon",
-    "model": "titan-embed-text-v2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.02,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
     "vendor": "mongodb",
     "model": "voyage-multimodal-3.5",
     "input": "text",
@@ -568,209 +307,11 @@
   },
   {
     "route": "openrouter",
-    "vendor": "google",
-    "model": "gemini-embedding-2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.2,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "google",
-    "model": "gemini-embedding-2",
-    "input": "image",
-    "unit": "image",
-    "usd": 0.00000045,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "google",
-    "model": "gemini-embedding-2",
-    "input": "audio",
-    "unit": "audio second",
-    "usd": "unknown",
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "google",
-    "model": "gemini-embedding-2",
-    "input": "video",
-    "unit": "video second",
-    "usd": "unknown",
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "thenlper",
-    "model": "gte-base",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.005,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "thenlper",
-    "model": "gte-large",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.01,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "intfloat",
-    "model": "e5-large-v2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.01,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "intfloat",
-    "model": "e5-base-v2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.005,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "intfloat",
-    "model": "multilingual-e5-large",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.01,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "sentence-transformers",
-    "model": "paraphrase-minilm-l6-v2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.005,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "sentence-transformers",
-    "model": "all-minilm-l12-v2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.005,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "baai",
-    "model": "bge-base-en-v1.5",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.005,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "sentence-transformers",
-    "model": "multi-qa-mpnet-base-dot-v1",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.005,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "baai",
-    "model": "bge-large-en-v1.5",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.01,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "baai",
-    "model": "bge-m3",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.01,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "sentence-transformers",
-    "model": "all-mpnet-base-v2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.005,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "sentence-transformers",
-    "model": "all-minilm-l6-v2",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.005,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "cohere",
-    "model": "embed-v4",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.12,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "cohere",
-    "model": "embed-v4",
-    "input": "image",
-    "unit": "image",
-    "usd": "unknown",
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "mistralai",
-    "model": "mistral-embed-2312",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.1,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "google",
-    "model": "gemini-embedding-001",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.15,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
     "vendor": "openai",
     "model": "text-embedding-3-large",
     "input": "text",
     "unit": "1M tokens",
     "usd": 0.13,
-    "source": "https://openrouter.ai/api/v1/embeddings/models"
-  },
-  {
-    "route": "openrouter",
-    "vendor": "openai",
-    "model": "text-embedding-3-small",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.02,
     "source": "https://openrouter.ai/api/v1/embeddings/models"
   }
 ]

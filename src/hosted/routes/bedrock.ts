@@ -16,25 +16,6 @@ const refuse = (model: string, kind: HostedInput): never => {
   throw new GroveIndexError("invalid_input", `${model} does not take ${kind}`);
 };
 
-function titanText(model: string): Shape {
-  return (kind, item, dimension) => {
-    if (kind !== "text") return refuse(model, kind);
-    return { inputText: item, dimensions: dimension, normalize: true };
-  };
-}
-
-function titanImage(model: string): Shape {
-  return (kind, item, dimension) => {
-    const embeddingConfig = { outputEmbeddingLength: dimension };
-    if (kind === "text") return { inputText: item, embeddingConfig };
-    if (kind === "image") {
-      imageMime(item as Uint8Array);
-      return { inputImage: base64(item as Uint8Array), embeddingConfig };
-    }
-    return refuse(model, kind);
-  };
-}
-
 function nova(model: string): Shape {
   return (kind, item, dimension) => {
     const single = (part: Body): Body => ({
@@ -76,10 +57,6 @@ function nova(model: string): Shape {
 
 function shapeOf(model: string): Shape | undefined {
   switch (model) {
-    case "amazon.titan-embed-text-v2:0":
-      return titanText(model);
-    case "amazon.titan-embed-image-v1":
-      return titanImage(model);
     case "amazon.nova-2-multimodal-embeddings-v1:0":
       return nova(model);
   }

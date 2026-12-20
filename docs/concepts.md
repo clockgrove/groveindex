@@ -136,7 +136,7 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 
 `openIndex` returns an `Index` from one of two backends. Every value it takes and returns is plain JSON, so the two behave the same.
 
-- **`local`** runs in your process. Its `dir` holds the write lock and, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://`, `gs://` or `az://` URI with credentials read from named environment variables.
+- **`local`** runs in your process. Its `dir` holds the write lock and, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://` URI with credentials read from named environment variables.
 - **`remote`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
 
 One writer writes at a time. A writer waits for the lock up to `lockTimeoutMs` (60 seconds by default), then fails with `store_locked`. A server runs one write at a time across all its collections.
