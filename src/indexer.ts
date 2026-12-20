@@ -4,7 +4,7 @@
  * documents that are gone. The caller holds the write lock.
  */
 import { GroveIndexError } from "./errors.ts";
-import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
+import { type Embedder, type EmbedderInput, inputsOf, type JobSegment } from "./embedder.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import {
   type Anchor,
@@ -229,13 +229,6 @@ function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
   return out;
 }
 
-/** One embedding a job returned for a piece of content: its span in seconds, when it has one, and its vector. */
-interface Segment {
-  startS?: number;
-  endS?: number;
-  vector: Float32Array;
-}
-
 /** What the cache lacks for each space: its wanted content by key. */
 async function missingBy(
   store: Store,
@@ -246,14 +239,14 @@ async function missingBy(
     space: Embedder;
     wanted: Map<string, Wanted>;
     cached: Map<string, Float32Array>;
-    segmented: Map<string, Segment[]>;
+    segmented: Map<string, JobSegment[]>;
   }[]
 > {
   return Promise.all(
     spaces.map(async (space) => {
       const wanted = wantedBy(space, pieces);
       const cached = new Map<string, Float32Array>();
-      const segmented = new Map<string, Segment[]>();
+      const segmented = new Map<string, JobSegment[]>();
       const ek = embedderKey(space);
       if (wanted.size > 0) {
         for (const c of await store.cachedVectors(ek, [...wanted.values()])) {
@@ -285,7 +278,7 @@ async function missingBy(
         }
         for (const r of records) {
           if (!r.segments) continue;
-          const list: Segment[] = [];
+          const list: JobSegment[] = [];
           r.segments.forEach((span, i) => {
             const vector = vectors.get(vecKey(r.sha256, `${r.view}#s${i}`));
             if (vector) list.push({ ...span, vector });
@@ -590,7 +583,9 @@ async function refreshBatch(
     return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
       const todo = missing.filter((w) => w.modality === modality);
       if (todo.length === 0) return [];
-      const run: () => Promise<(Float32Array | Segment[])[]> = space.jobs?.inputs.includes(modality)
+      const run: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
+        modality,
+      )
         ? () => runJobs(store, space, modality, todo)
         : modality === "image"
           ? () => space.embedImages!(todo.map((w) => w.content as Uint8Array))
@@ -606,10 +601,10 @@ async function refreshBatch(
   for (const s of settled) if (s.status === "rejected") throw s.reason;
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
-    const vecs = (settled[i] as PromiseFulfilledResult<(Float32Array | Segment[])[]>).value;
+    const vecs = (settled[i] as PromiseFulfilledResult<(Float32Array | JobSegment[])[]>).value;
     const mine = fresh.get(embedderKey(c.space)) ?? [];
     c.todo.forEach((w, j) => {
-      const got = vecs[j] as Float32Array | Segment[];
+      const got = vecs[j] as Float32Array | JobSegment[];
       if (Array.isArray(got)) {
         segmentedBy[asked.findIndex((a) => a.space === c.space)]?.set(
           vecKey(w.sha256, w.view),
@@ -701,7 +696,7 @@ async function runJobs(
   space: Embedder,
   modality: EmbedderInput,
   todo: Wanted[],
-): Promise<(Float32Array | Segment[])[]> {
+): Promise<(Float32Array | JobSegment[])[]> {
   const jobs = space.jobs!;
   const ek = embedderKey(space);
   const recorded = new Map(
@@ -719,7 +714,7 @@ async function runJobs(
     }
     ids.set(key, id);
   }
-  const out = new Map<string, Float32Array | Segment[]>();
+  const out = new Map<string, Float32Array | JobSegment[]>();
   const deadline = Date.now() + jobs.timeoutMs;
   let waiting = todo;
   for (;;) {
@@ -785,5 +780,5 @@ async function runJobs(
     }
     await new Promise((r) => setTimeout(r, jobs.pollIntervalMs));
   }
-  return todo.map((w) => out.get(vecKey(w.sha256, w.view)) as Float32Array | Segment[]);
+  return todo.map((w) => out.get(vecKey(w.sha256, w.view)) as Float32Array | JobSegment[]);
 }
