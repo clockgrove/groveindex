@@ -17,6 +17,8 @@ import type { Embedder } from "./embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
 import { publicProviders } from "./public/providers.ts";
+import { type SavedPublic, savePublic } from "./public/save.ts";
+import type { PublicHit } from "./public/provider.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
@@ -57,15 +59,38 @@ export async function loadEmbedder(
     : await loadSiglip2(o.models ?? defaultModelsDir());
 }
 
-/** Searches public image libraries; the embedder loads on the first query and is kept. */
-export function publicSearch(
-  o: Pick<SurfaceOptions, "embedder" | "models">,
-): (query: PublicQuery) => Promise<PublicResult> {
+export interface PublicSurface {
+  search: (query: PublicQuery) => Promise<PublicResult>;
+  /** Copies a hit into the folder, then indexes the folder. */
+  save: (hit: PublicHit) => Promise<{ saved: SavedPublic; indexed: SyncResult }>;
+}
+
+/** Searching and saving public images over one set of providers; the embedder loads on the first query and is kept. */
+export function publicSurface(
+  g: SurfaceOptions,
+  /** The index to sync after a save, left open; a new one is opened and closed when absent. */
+  shared?: () => Promise<Index>,
+): PublicSurface {
   let embedder: Promise<Embedder> | undefined;
   const providers = publicProviders();
-  return async (query) => {
-    embedder ??= loadEmbedder(o);
-    return searchPublic(query, { embedder: await embedder, providers });
+  return {
+    search: async (query) => {
+      // a dry run makes no request and embeds nothing: it needs no model
+      if (query.dryRun === true) return searchPublic(query, { providers });
+      embedder ??= loadEmbedder(g);
+      return searchPublic(query, { embedder: await embedder, providers });
+    },
+    save: async (hit) => {
+      const saved = await savePublic(hit, { folder: g.folder, providers });
+      if (shared !== undefined)
+        return { saved, indexed: await indexFolder(await shared(), g.folder) };
+      const index = await openSurfaceIndex(g);
+      try {
+        return { saved, indexed: await indexFolder(index, g.folder) };
+      } finally {
+        await closeIndex(index);
+      }
+    },
   };
 }
 

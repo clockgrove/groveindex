@@ -6,11 +6,14 @@ import { z } from "zod";
 import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { resolveInside } from "./folder.ts";
-import type { PublicLicence } from "./public/provider.ts";
+import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
 import { exampleFromFile, folderStatus, indexFolder, momentOf } from "./surface.ts";
 import { packageVersion } from "./version.ts";
 import { putDocument as wirePutDocument } from "./wire.ts";
+
+/** How many savable find_public hits the server remembers for save_public; the oldest go first. */
+const FOUND_MAX = 1000;
 
 export interface McpContext {
   /** The folder `index` indexes and example files are read from. */
@@ -25,6 +28,8 @@ export interface McpContext {
   ffmpeg?: string;
   /** Searches public image libraries; the `find_public` tool exists only with it. */
   public?: (query: PublicQuery) => Promise<PublicResult>;
+  /** Saves a hit that `public` returned into the folder and indexes it; the `save_public` tool exists only with it. */
+  savePublic?: (hit: PublicHit) => Promise<Record<string, unknown>>;
 }
 
 export const SHARED_NOTICE =
@@ -190,11 +195,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
   );
 
   const searchPublic = ctx.public;
+  /** Savable hits find_public returned, newest last; providers whose rules keep nothing are left out. */
+  const found = new Map<string, PublicHit>();
+  const foundKey = (provider: string, id: string) => JSON.stringify([provider, id]);
   if (searchPublic !== undefined) {
     server.registerTool(
       "find_public",
       {
-        description: `Search public image libraries (Openverse, Wikimedia Commons) by words over the network, ranked on this machine; an example only re-ranks. Hits come apart from the index's. ${SHARED_NOTICE}`,
+        description: `Search public image libraries by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
         inputSchema: {
           words: z.string(),
           example: z
@@ -205,10 +213,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
           providers: z.array(z.string()).optional(),
           licences: z.array(z.string()).optional(),
           limit: z.number().int().min(0).optional(),
+          dryRun: z.boolean().optional(),
         },
         outputSchema: loose,
       },
-      ({ words, example, providers, licences, limit }) =>
+      ({ words, example, providers, licences, limit, dryRun }) =>
         run(async () => {
           const query: PublicQuery = {
             words,
@@ -218,8 +227,17 @@ export function createMcpServer(ctx: McpContext): McpServer {
             ...(providers !== undefined && { providers }),
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
             ...(limit !== undefined && { limit }),
+            ...(dryRun !== undefined && { dryRun }),
           };
           const r = await searchPublic(query);
+          const savable = new Set(r.providers.filter((p) => p.rules.save).map((p) => p.id));
+          for (const h of r.hits) {
+            if (!savable.has(h.provider)) continue;
+            const k = foundKey(h.provider, h.id);
+            found.delete(k);
+            found.set(k, h);
+          }
+          while (found.size > FOUND_MAX) found.delete(found.keys().next().value as string);
           return {
             notice: SHARED_NOTICE,
             hits: r.hits.map((h) => ({
@@ -238,11 +256,42 @@ export function createMcpServer(ctx: McpContext): McpServer {
                 title: h.title,
                 ...(h.creator !== undefined && { creator: h.creator }),
                 attribution: h.attribution,
+                ...(h.description !== undefined && { description: h.description }),
               },
             })),
             calls: r.calls,
             providers: r.providers,
+            paidCalls: r.paidCalls,
+            planned: r.planned,
+            plannedCalls: r.plannedCalls,
+            dryRun: r.dryRun,
           };
+        }),
+    );
+  }
+
+  const savePublic = ctx.savePublic;
+  if (savePublic !== undefined) {
+    server.registerTool(
+      "save_public",
+      {
+        description: `Save a hit that find_public returned into the server's folder with its licence and attribution, then index it. Providers whose rules keep nothing beyond the query refuse. ${SHARED_NOTICE}`,
+        inputSchema: { provider: z.string(), id: z.string() },
+        outputSchema: loose,
+      },
+      ({ provider, id }) =>
+        run(async () => {
+          const hit = found.get(foundKey(provider, id));
+          if (hit === undefined) {
+            throw new GroveIndexError(
+              "invalid_input",
+              `No hit "${id}" from ${provider} was returned by this server.`,
+              { hint: "Find it with find_public first." },
+            );
+          }
+          const r = await savePublic(hit);
+          const { fields, ...rest } = r as { fields?: unknown };
+          return { notice: SHARED_NOTICE, ...rest, shared: { fields } };
         }),
     );
   }

@@ -4,6 +4,8 @@ import { GroveIndexError } from "../errors.ts";
 import { RRF_K } from "../find.ts";
 import {
   isLicence,
+  redactUrl,
+  requireCredential,
   type PublicCall,
   type PublicCandidate,
   type PublicContext,
@@ -21,11 +23,13 @@ export interface PublicQuery {
   words: string;
   /** Re-ranks the candidates the words found; never adds any. */
   example?: { image: string } | { vector: number[] };
-  /** Provider ids to call; default every unpaid provider given. A paid one is called only when named here. */
+  /** Provider ids to call; default every provider that is neither paid nor keyed. A paid or keyed one is called only when named here. */
   providers?: string[];
   /** default 10 */
   limit?: number;
   licences?: PublicLicence[];
+  /** Validate and report what would be requested, without any request or embedding. */
+  dryRun?: boolean;
 }
 
 export interface PublicResult {
@@ -34,10 +38,18 @@ export interface PublicResult {
   calls: PublicCall[];
   /** The providers called, with the rules they declare. */
   providers: { id: string; paid: boolean; rules: PublicRules }[];
+  /** How many of `calls` went to a paid provider. */
+  paidCalls: number;
+  /** Per provider, the requests the search would make; thumbnails is an upper bound. */
+  planned: { provider: string; paid: boolean; search: number; thumbnails: number }[];
+  /** The sum of planned search and thumbnails. */
+  plannedCalls: number;
+  dryRun: boolean;
 }
 
 export interface SearchPublicOptions {
-  embedder: Embedder;
+  /** Ranks the thumbnails; a dry run needs none. */
+  embedder?: Embedder;
   providers: PublicProvider[];
   /** default globalThis.fetch */
   fetch?: typeof fetch;
@@ -64,15 +76,6 @@ export async function searchPublic(
   if (typeof query.words !== "string" || query.words.trim() === "") {
     invalid("words are empty", "Words are required; an example only re-ranks.");
   }
-  const embedImagesOf = o.embedder.embedImages;
-  if (!embedImagesOf) {
-    invalid(
-      "the embedder takes no images",
-      "Public search ranks thumbnails: pass an embedder of the image-text space.",
-      { space: o.embedder.id },
-    );
-  }
-  const embedImages = (images: Uint8Array[]) => embedImagesOf.call(o.embedder, images);
   const limit = query.limit ?? 10;
   if (!Number.isInteger(limit) || limit < 0) {
     invalid("limit must be a non-negative integer", "Pass a whole number of hits, 0 or more.", {
@@ -94,7 +97,7 @@ export async function searchPublic(
   const known = o.providers.map((p) => p.id);
   let selected: PublicProvider[];
   if (query.providers === undefined) {
-    selected = o.providers.filter((p) => !p.paid);
+    selected = o.providers.filter((p) => !p.paid && p.credential === undefined);
   } else {
     selected = [];
     for (const id of new Set(query.providers)) {
@@ -108,12 +111,36 @@ export async function searchPublic(
       selected.push(p);
     }
   }
+  for (const p of selected) requireCredential(p);
   const providers = selected.map((p) => ({ id: p.id, paid: p.paid, rules: p.rules }));
   const calls: PublicCall[] = [];
-  if (limit === 0) return { hits: [], calls, providers };
+  const pool = Math.min(Math.max(limit, 1) * 2, PUBLIC_POOL_MAX);
+  const planned = selected.map((p) => ({
+    provider: p.id,
+    paid: p.paid,
+    search:
+      limit === 0
+        ? 0
+        : (p.plan?.({ words: query.words, limit: pool, ...(licences ? { licences } : {}) }) ?? 1),
+    thumbnails: limit === 0 ? 0 : pool,
+  }));
+  const plannedCalls = planned.reduce((n, x) => n + x.search + x.thumbnails, 0);
+  const dryRun = query.dryRun === true;
+  if (limit === 0 || dryRun) {
+    return { hits: [], calls, providers, paidCalls: 0, planned, plannedCalls, dryRun };
+  }
+  const embedder = o.embedder;
+  const embedImagesOf = embedder?.embedImages;
+  if (!embedder || !embedImagesOf) {
+    invalid(
+      "the embedder takes no images",
+      "Public search ranks thumbnails: pass an embedder of the image-text space.",
+      { space: embedder?.id ?? null },
+    );
+  }
+  const embedImages = (images: Uint8Array[]) => embedImagesOf.call(embedder, images);
 
   const doFetch = o.fetch ?? globalThis.fetch;
-  const pool = Math.min(Math.max(limit, 1) * 2, PUBLIC_POOL_MAX);
   const allowed = licences ? new Set<PublicLicence>(licences) : undefined;
 
   const contextFor = (provider: string): PublicContext => ({
@@ -122,7 +149,7 @@ export async function searchPublic(
         provider,
         purpose,
         method: init?.method ?? "GET",
-        url,
+        url: redactUrl(url),
         status: null,
       };
       calls.push(call);
@@ -150,7 +177,7 @@ export async function searchPublic(
   ): void => {
     const message = e instanceof Error ? e.message : String(e);
     const call = calls.findLast(
-      (c) => c.provider === provider && (url === undefined || c.url === url),
+      (c) => c.provider === provider && (url === undefined || c.url === redactUrl(url)),
     );
     if (call) {
       call.error ??= message;
@@ -159,7 +186,7 @@ export async function searchPublic(
         provider,
         purpose,
         method: "GET",
-        url: url ?? "",
+        url: url === undefined ? "" : redactUrl(url),
         status: null,
         error: message,
       });
@@ -198,7 +225,7 @@ export async function searchPublic(
   );
 
   const withBytes = perProvider.flat().filter((c) => c.bytes !== undefined);
-  const [wordsVector] = await o.embedder.embedTexts([query.words]);
+  const [wordsVector] = await embedder.embedTexts([query.words]);
   if (withBytes.length > 0) {
     let vectors: Float32Array[] | undefined;
     try {
@@ -272,7 +299,9 @@ export async function searchPublic(
         signals: signals.get(c.key) ?? [],
       }),
     );
-  return { hits, calls, providers };
+  const paid = new Set(selected.filter((p) => p.paid).map((p) => p.id));
+  const paidCalls = calls.filter((c) => paid.has(c.provider)).length;
+  return { hits, calls, providers, paidCalls, planned, plannedCalls, dryRun };
 }
 
 export type FusedHit =

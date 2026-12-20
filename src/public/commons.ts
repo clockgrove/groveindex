@@ -34,6 +34,7 @@ interface Page {
 
 const RULES: PublicRules = {
   cache: "query",
+  save: true,
   hotlink: true,
   note: "Wikimedia Commons files may be linked directly from upload.wikimedia.org with attribution as the licence asks; thumbnails are fetched for one query and never kept.",
 };
@@ -139,6 +140,7 @@ export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
       (page.title ?? String(page.pageid)).replace(/^File:/, "").replace(/\.[^.]+$/, "");
     const { licence, version } = normaliseLicence(meta(info, "License"));
     const creator = plain(meta(info, "Artist") ?? "") || undefined;
+    const description = plain(meta(info, "ImageDescription") ?? "") || undefined;
     const shortName = meta(info, "LicenseShortName");
     const licenceUrl = meta(info, "LicenseUrl");
     const attribution = `"${title}"${creator ? ` by ${creator}` : ""}${
@@ -154,6 +156,7 @@ export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
       ...(version ? { licenceVersion: version } : {}),
       ...(licenceUrl ? { licenceUrl } : {}),
       ...(creator ? { creator } : {}),
+      ...(description ? { description } : {}),
       attribution,
     };
   };
@@ -175,7 +178,7 @@ export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
         iiprop: "url|extmetadata",
         iiurlwidth: "320",
         iiextmetadatafilter:
-          "ObjectName|LicenseShortName|License|LicenseUrl|Artist|Credit|AttributionRequired",
+          "ObjectName|LicenseShortName|License|LicenseUrl|Artist|Credit|AttributionRequired|ImageDescription",
       });
       return serial(async () => {
         const response = await providerFetch(ctx, "search", `${apiUrl}?${params}`, { headers });
