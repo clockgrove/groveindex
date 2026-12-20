@@ -16,6 +16,7 @@ import type {
 } from "./contract.ts";
 import type {
   IndexHit,
+  DecoderStatus,
   IndexStatus,
   PendingResult,
   RankRequest,
@@ -67,7 +68,8 @@ import {
   type ViewKind,
 } from "./source.ts";
 import type { Fields, Hit, Store } from "./store.ts";
-import type { Transcriber } from "./transcriber.ts";
+import { gated, type Transcriber } from "./transcriber.ts";
+import { resolveFfmpeg } from "./audio.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 
 export interface LocalIndexOptions {
@@ -81,6 +83,10 @@ export interface LocalIndexOptions {
   spaces?: Embedder[];
   /** Transcribes the audio of changed documents into transcript views. */
   transcriber?: Transcriber;
+  /** The FFmpeg binary; otherwise GROVEINDEX_FFMPEG, then PATH. */
+  ffmpeg?: string;
+  /** The environment FFmpeg is looked up in; process.env when absent. */
+  env?: NodeJS.ProcessEnv;
   fields: Fields;
   /** Where the rows live: a StoreSpec for openStore (default { dir }), or an open Store. */
   store?: StoreSpec | Store;
@@ -170,6 +176,10 @@ export class LocalIndex implements Index {
     return { id: e.id, revision: e.revision, dimension: e.dimension, paid: e.paid === true };
   }
 
+  private gatedTranscriber(): boolean {
+    return this.o.transcriber !== undefined && gated(this.o.transcriber);
+  }
+
   private anyPaid(): boolean {
     return this.spaces.some((e) => e.paid === true);
   }
@@ -190,7 +200,14 @@ export class LocalIndex implements Index {
       embedder: this.identity(),
       spaces,
       media,
-      ...(t && { transcriber: { id: t.id, revision: t.revision } }),
+      ...(t && {
+        transcriber: {
+          id: t.id,
+          revision: t.revision,
+          ...(t.paid === true && { paid: true as const }),
+          ...(t.leavesMachine === true && { leavesMachine: true as const }),
+        },
+      }),
       fields: { ...this.o.fields },
     };
   }
@@ -252,7 +269,10 @@ export class LocalIndex implements Index {
       const stats = await refreshTree({
         store: this.store,
         embedders: this.spaces,
-        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+        ...(this.o.transcriber && {
+          transcriber: this.o.transcriber,
+          transcriberNamed: req.transcriber === this.o.transcriber.id,
+        }),
         source: this.pushed(req, docs, true),
         fields: this.o.fields,
         tree: this.collection,
@@ -447,7 +467,7 @@ export class LocalIndex implements Index {
     if (this.o.source === undefined) {
       return (await this.store.builtFrom(this.collection)) !== undefined;
     }
-    if (this.anyPaid() && !this.o.readOnly) return false;
+    if ((this.anyPaid() || this.gatedTranscriber()) && !this.o.readOnly) return false;
     return (await this.engine.refresh()).fresh;
   }
 
@@ -642,6 +662,9 @@ export class LocalIndex implements Index {
   async status(): Promise<IndexStatus> {
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
+    const ffmpeg = (await this.describe()).media.includes("audio")
+      ? resolveFfmpeg({ ffmpeg: this.o.ffmpeg, env: this.o.env ?? process.env })
+      : undefined;
     return {
       collection: this.collection,
       backend: "local",
@@ -653,6 +676,17 @@ export class LocalIndex implements Index {
       documents: engine.files,
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
+      ...(ffmpeg !== undefined && {
+        decoders: [
+          { name: "wav", found: true, formats: "WAV" },
+          {
+            name: "ffmpeg",
+            found: ffmpeg !== null,
+            ...(ffmpeg !== null && { path: ffmpeg }),
+            formats: "every audio format but WAV",
+          },
+        ] satisfies DecoderStatus[],
+      }),
     };
   }
 

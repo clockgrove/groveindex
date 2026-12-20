@@ -81,6 +81,7 @@ const syncRequest = z.object({
   head: z.string().optional(),
   rebuild: z.boolean().optional(),
   vectorsBy: z.array(z.object({ id: z.string(), revision: z.string() })).optional(),
+  transcriber: z.string().optional(),
 });
 
 const example = z.union([
