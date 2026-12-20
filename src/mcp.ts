@@ -8,7 +8,8 @@ import { GroveIndexError } from "./errors.ts";
 import { resolveInside } from "./folder.ts";
 import type { PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
-import { exampleFromFile, indexFolder, packageVersion } from "./surface.ts";
+import { exampleFromFile, indexFolder } from "./surface.ts";
+import { packageVersion } from "./version.ts";
 
 export interface McpContext {
   /** The folder `index` indexes and example files are read from. */

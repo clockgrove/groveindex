@@ -38,21 +38,42 @@ const RULES: PublicRules = {
   note: "Wikimedia Commons files may be linked directly from upload.wikimedia.org with attribution as the licence asks; thumbnails are fetched for one query and never kept.",
 };
 
-const ENTITIES: Record<string, string> = {
-  "&lt;": "<",
-  "&gt;": ">",
-  "&quot;": '"',
-  "&#39;": "'",
-  "&amp;": "&",
+const NAMED: Record<string, string> = {
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  amp: "&",
+  nbsp: "\u00a0",
 };
 
-/** Commons metadata values are HTML fragments. */
-const plain = (html: string): string =>
-  html
-    .replace(/<[^>]*>/g, "")
-    .replace(/&(?:lt|gt|quot|#39|amp);/g, (e) => ENTITIES[e] ?? e)
-    .replace(/\s+/g, " ")
-    .trim();
+const codePoint = (n: number): string | undefined =>
+  Number.isInteger(n) && n > 0 && n <= 0x10ffff && (n < 0xd800 || n > 0xdfff)
+    ? String.fromCodePoint(n)
+    : undefined;
+
+/** Decodes named, decimal and hexadecimal character references in one pass, so "&amp;lt;" stays "&lt;". */
+const decode = (text: string): string =>
+  text.replace(/&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[a-zA-Z]{2,6});/g, (whole, ref: string) => {
+    if (ref.startsWith("#x") || ref.startsWith("#X")) {
+      return codePoint(Number.parseInt(ref.slice(2), 16)) ?? whole;
+    }
+    if (ref.startsWith("#")) return codePoint(Number.parseInt(ref.slice(1), 10)) ?? whole;
+    return NAMED[ref] ?? whole;
+  });
+
+/**
+ * Commons metadata values are HTML fragments; this makes plain text, never HTML.
+ * Tags are removed until none is left, then character references are decoded once.
+ */
+export const plain = (html: string): string => {
+  let text = html;
+  for (let previous = ""; previous !== text; ) {
+    previous = text;
+    text = text.replace(/<[^<>]*>/g, "");
+  }
+  return decode(text.replace(/[<>]/g, "")).replace(/\s+/g, " ").trim();
+};
 
 export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
   const env = o.env ?? process.env;
@@ -120,7 +141,19 @@ export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
       });
       return serial(async () => {
         const response = await providerFetch(ctx, "search", `${apiUrl}?${params}`, { headers });
-        const body = (await response.json()) as { query?: { pages?: Page[] } };
+        const body = (await response.json()) as {
+          query?: { pages?: Page[] };
+          error?: { code?: string; info?: string };
+        };
+        // MediaWiki reports many failures (maxlag, ratelimited, internal errors) with HTTP 200.
+        if (body.error) {
+          const { code, info } = body.error;
+          throw new GroveIndexError(
+            "remote_failed",
+            `search failed: ${info ?? code ?? "MediaWiki API error"}`,
+            { details: { code: code ?? null } },
+          );
+        }
         const pages = [...(body.query?.pages ?? [])].sort(
           (a, b) => (a.index ?? 0) - (b.index ?? 0),
         );

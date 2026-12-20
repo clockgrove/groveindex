@@ -86,10 +86,8 @@ function toCandidate(item: OpenverseItem): PublicCandidate | undefined {
 /** Openverse, anonymous by default; OPENVERSE_CLIENT_ID and OPENVERSE_CLIENT_SECRET raise its limits. */
 export function openverseProvider(o: OpenverseOptions = {}): PublicProvider {
   const env = o.env ?? process.env;
-  const base = (o.baseUrl ?? env.GIDX_OPENVERSE_URL ?? "https://api.openverse.org").replace(
-    /\/+$/,
-    "",
-  );
+  let base = o.baseUrl ?? env.GIDX_OPENVERSE_URL ?? "https://api.openverse.org";
+  while (base.endsWith("/")) base = base.slice(0, -1);
   const clientId = env.OPENVERSE_CLIENT_ID;
   const clientSecret = env.OPENVERSE_CLIENT_SECRET;
   const authenticated = Boolean(clientId && clientSecret);

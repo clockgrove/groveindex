@@ -1,5 +1,4 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
-import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -98,13 +97,6 @@ export function indexFolder(
 ): Promise<SyncResult> {
   return syncSource(index, folderSource(folder), o);
 }
-
-/** The package's version, from its package.json. */
-export const packageVersion = (
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-    version: string;
-  }
-).version;
 
 /** Reads an example file; a file that cannot be read is `invalid_input` naming the path. */
 export async function exampleFromFile(path: string): Promise<Example> {

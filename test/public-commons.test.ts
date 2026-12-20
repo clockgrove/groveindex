@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
-import { commonsProvider } from "../src/public/commons.ts";
+import { commonsProvider, plain } from "../src/public/commons.ts";
 import { PUBLIC_USER_AGENT, type PublicContext } from "../src/public/provider.ts";
 import { fixture, startPublicServer } from "./helpers/public-server.ts";
 
@@ -162,6 +162,47 @@ test("a failed thumbnail rejects as remote_failed and the chain continues", asyn
     assert.equal(failed.reason.code, "remote_failed");
     assert.equal(ok.status, "fulfilled");
     assert.equal(new TextDecoder().decode(ok.value), "caption lantern");
+  } finally {
+    await server.close();
+  }
+});
+
+test("numeric and named character references in metadata are decoded", async () => {
+  const server = await startPublicServer([
+    { path: "/w/api.php", body: fixture("commons/entities.json") },
+  ]);
+  try {
+    const [found] = await providerFor(server.base).search({ words: "x", limit: 10 }, ctx);
+    assert.equal(found?.title, "Rue du Bac \u2013 l'aube");
+    assert.equal(found?.creator, "Jean Dupont & Ana Lima &lt;studio&gt;");
+    assert.equal(
+      found?.attribution,
+      '"Rue du Bac \u2013 l\'aube" by Jean Dupont & Ana Lima &lt;studio&gt; (CC BY-SA 4.0), via Wikimedia Commons',
+    );
+  } finally {
+    await server.close();
+  }
+});
+
+test("plain text never keeps a tag, however the markup nests", () => {
+  assert.equal(plain("<scr<script>ipt>alert(1)</script>"), "alert(1)");
+  assert.equal(plain("a<b<c>d>e"), "ae");
+  assert.equal(plain("&lt;script&gt; &#60;b&#62;"), "<script> <b>");
+});
+
+test("an error MediaWiki reports with HTTP 200 rejects as remote_failed, never as no matches", async () => {
+  const server = await startPublicServer([
+    { path: "/w/api.php", body: fixture("commons/error-maxlag.json") },
+  ]);
+  try {
+    await assert.rejects(
+      providerFor(server.base).search({ words: "x", limit: 10 }, ctx),
+      (e: unknown) =>
+        e instanceof GroveIndexError &&
+        e.code === "remote_failed" &&
+        e.message.includes("7 seconds lagged") &&
+        e.details.code === "maxlag",
+    );
   } finally {
     await server.close();
   }

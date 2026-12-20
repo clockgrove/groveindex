@@ -1,0 +1,32 @@
+{
+  "batchcomplete": true,
+  "query": {
+    "pages": [
+      {
+        "pageid": 505,
+        "ns": 6,
+        "title": "File:Rue du Bac.jpg",
+        "index": 1,
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/thumb/lantern.jpg",
+            "url": "https://upload.wikimedia.org/wikipedia/commons/5/55/Rue_du_Bac.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Rue_du_Bac.jpg",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "Rue du Bac &#8211; l&#x27;aube",
+                "source": "mediawiki-metadata"
+              },
+              "License": { "value": "cc-by-sa-4.0", "source": "commons-desc-page" },
+              "LicenseShortName": { "value": "CC BY-SA 4.0", "source": "commons-desc-page" },
+              "Artist": {
+                "value": "<a href=\"//commons.wikimedia.org/wiki/User:Jdupont\" title=\"User:Jdupont\">Jean&#160;Dupont</a>&nbsp;&amp;&nbsp;<bdi>Ana&#xA0;Lima</bdi> &amp;lt;studio&amp;gt;",
+                "source": "commons-desc-page"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

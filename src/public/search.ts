@@ -128,6 +128,35 @@ export async function searchPublic(
     },
   });
 
+  /**
+   * Keeps a provider's failure on the call it belongs to, even when that call answered 2xx
+   * (a body that is not JSON, a reply that reports an error, a timeout while reading).
+   * A failure before any request is recorded as a call of its own with no status.
+   */
+  const recordFailure = (
+    provider: string,
+    purpose: PublicCall["purpose"],
+    url: string | undefined,
+    e: unknown,
+  ): void => {
+    const message = e instanceof Error ? e.message : String(e);
+    const call = calls.findLast(
+      (c) => c.provider === provider && (url === undefined || c.url === url),
+    );
+    if (call) {
+      call.error ??= message;
+    } else {
+      calls.push({
+        provider,
+        purpose,
+        method: "GET",
+        url: url ?? "",
+        status: null,
+        error: message,
+      });
+    }
+  };
+
   const perProvider = await Promise.all(
     selected.map(async (p): Promise<Candidate[]> => {
       const ctx = contextFor(p.id);
@@ -137,7 +166,8 @@ export async function searchPublic(
           { words: query.words, limit: pool, ...(licences ? { licences } : {}) },
           ctx,
         );
-      } catch {
+      } catch (e) {
+        recordFailure(p.id, "search", undefined, e);
         return [];
       }
       const kept: Candidate[] = found
@@ -148,8 +178,9 @@ export async function searchPublic(
           if (!c.candidate.thumbnail) return;
           try {
             c.bytes = await p.thumbnail(c.candidate, ctx);
-          } catch {
+          } catch (e) {
             // a candidate without a thumbnail is ranked by the provider's order only
+            recordFailure(p.id, "thumbnail", c.candidate.thumbnail, e);
           }
         }),
       );

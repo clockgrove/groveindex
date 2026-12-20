@@ -8,11 +8,11 @@ import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
 import { startServer } from "./server.ts";
+import { packageVersion } from "./version.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import {
   closeIndex,
   exampleFromFile,
-  packageVersion,
   indexFolder,
   openSurfaceIndex,
   publicSearch,
@@ -203,8 +203,9 @@ function build(io: Io): Command {
           `   ${h.attribution}`,
         ]);
         for (const c of r.calls) {
-          if (c.status === null || c.status < 200 || c.status > 299) {
-            lines.push(`note: ${c.provider} ${c.purpose} ${c.status ?? c.error}`);
+          if (c.error !== undefined || c.status === null || c.status < 200 || c.status > 299) {
+            const what = [c.status ?? undefined, c.error].filter((x) => x !== undefined).join(" ");
+            lines.push(`note: ${c.provider} ${c.purpose} ${what}`);
           }
         }
         print(g, r, lines.join("\n"));

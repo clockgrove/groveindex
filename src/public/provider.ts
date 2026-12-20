@@ -1,11 +1,5 @@
-import { readFileSync } from "node:fs";
 import { GroveIndexError } from "../errors.ts";
-
-const version = (
-  JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
-    version: string;
-  }
-).version;
+import { packageVersion } from "../version.ts";
 
 export const LICENCES = [
   "cc0",
@@ -136,7 +130,7 @@ export interface PublicHit extends PublicCandidate {
 }
 
 /** The User-Agent every provider request sends: names GroveIndex, its version and where to reach it. */
-export const PUBLIC_USER_AGENT = `GroveIndex/${version} (https://github.com/clockgrove/groveindex; public image search)`;
+export const PUBLIC_USER_AGENT = `GroveIndex/${packageVersion} (https://github.com/clockgrove/groveindex; public image search)`;
 
 /** Fetches with a 15 s timeout through ctx and throws GroveIndexError("remote_failed") on a non-2xx status. */
 export async function providerFetch(

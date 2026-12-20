@@ -141,3 +141,14 @@ test("thumbnail returns the preview bytes", async () => {
     });
   });
 });
+
+test("trailing slashes on the base URL are dropped, however many", async () => {
+  await withServer(async (server) => {
+    const provider = openverseProvider({
+      env: { GIDX_OPENVERSE_URL: `${server.base}${"/".repeat(5000)}` },
+    });
+    const found = await provider.search({ words: "red lantern", limit: 40 }, ctx);
+    assert.equal(found.length, 4);
+    assert.match(server.requests[0]?.path ?? "", /^\/v1\/images\/\?/);
+  });
+});

@@ -51,12 +51,12 @@ interface Run {
   stderr: string;
 }
 
-const gidx = (args: string[]): Promise<Run> =>
+const gidx = (args: string[], env = childEnv): Promise<Run> =>
   new Promise((resolve) => {
     execFile(
       process.execPath,
       ["src/cli.ts", ...args],
-      { cwd: ROOT, env: childEnv as NodeJS.ProcessEnv },
+      { cwd: ROOT, env: env as NodeJS.ProcessEnv },
       (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
         resolve({ code, stdout, stderr });
@@ -138,6 +138,23 @@ describe("gidx public", () => {
       assert.equal(remote.code, 1);
       assert.match(remote.stderr, /invalid_input/);
     } finally {
+      await cleanup(dir);
+    }
+  });
+
+  test("prints the error of a provider whose 2xx reply failed", async () => {
+    const dir = await tempDir("public-cli");
+    const lagged = await startPublicServer([
+      { path: "/w/api.php", body: fixture("commons/error-maxlag.json") },
+    ]);
+    try {
+      const env = { ...childEnv, GIDX_COMMONS_URL: `${lagged.base}/w/api.php` };
+      const args = ["public", "red", "lantern", "--embedder", "scripted", "--folder", dir];
+      const r = await gidx(args, env);
+      assert.equal(r.code, 0, r.stderr);
+      assert.match(r.stdout, /^note: commons search 200 search failed: .*7 seconds lagged\.$/m);
+    } finally {
+      await lagged.close();
       await cleanup(dir);
     }
   });

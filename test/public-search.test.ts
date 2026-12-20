@@ -189,6 +189,42 @@ describe("searchPublic", () => {
     );
   });
 
+  it("keeps the error of a provider whose 2xx reply still fails, apart from no matches", async () => {
+    server = await startPublicServer([
+      { path: "/alpha/search", body: "<html>not json</html>" },
+      ...routes("beta", BETA),
+    ]);
+    const providers = [provider("alpha", server.base), provider("beta", server.base)];
+    const r = await searchPublic(
+      { words: "blue sea" },
+      { embedder: new ScriptedEmbedder(), providers },
+    );
+    const alpha = r.calls.filter((c) => c.provider === "alpha");
+    assert.equal(alpha.length, 1);
+    assert.equal(alpha[0]?.status, 200);
+    assert.match(alpha[0]?.error ?? "", /JSON/);
+    const failed = r.calls.find((c) => c.url.endsWith("/beta/thumb/b1"));
+    assert.equal(failed?.error, undefined);
+  });
+
+  it("keeps the error of a thumbnail whose 2xx reply fails while its body is read", async () => {
+    server = await startPublicServer(routes("alpha", ALPHA));
+    const failing: PublicProvider = {
+      ...provider("alpha", server.base),
+      async thumbnail(candidate, ctx) {
+        await providerFetch(ctx, "thumbnail", candidate.thumbnail as string);
+        throw new Error("body read timed out");
+      },
+    };
+    const r = await searchPublic(
+      { words: "blue sea" },
+      { embedder: new ScriptedEmbedder(), providers: [failing] },
+    );
+    const thumbs = r.calls.filter((c) => c.purpose === "thumbnail");
+    assert.ok(thumbs.length > 0);
+    assert.ok(thumbs.every((c) => c.status === 200 && c.error === "body read timed out"));
+  });
+
   it("calls a paid provider only when named and rejects an unknown id", async () => {
     const { server, providers, embedder } = await setup();
     const r = await searchPublic({ words: "blue sea" }, { embedder, providers });
