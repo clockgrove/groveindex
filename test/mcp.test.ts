@@ -96,6 +96,10 @@ describe("the MCP server over stdio", () => {
     assert.equal(outside.isError, true);
     assert.equal(outside.data.error.code, "invalid_input");
 
+    const missing = await t.call("find", { examples: [{ file: "no-such.png" }] });
+    assert.equal(missing.isError, true);
+    assert.equal(missing.data.error.code, "invalid_input");
+
     const none = await t.call("find", {});
     assert.equal(none.data.error.code, "invalid_input");
 

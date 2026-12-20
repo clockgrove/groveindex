@@ -1,6 +1,4 @@
 /** The GroveIndex MCP server: the index contract's operations as tools, JSON in and JSON out. */
-import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -8,13 +6,7 @@ import { z } from "zod";
 import type { Example, FindQuery, Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { resolveInside } from "./folder.ts";
-import { indexFolder } from "./surface.ts";
-
-const version = (
-  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-    version: string;
-  }
-).version;
+import { exampleFromFile, indexFolder, packageVersion } from "./surface.ts";
 
 export interface McpContext {
   /** The folder `index` indexes and example files are read from. */
@@ -55,15 +47,12 @@ const exampleInput = z.union([
 ]);
 
 async function toExample(folder: string, e: z.infer<typeof exampleInput>): Promise<Example> {
-  if ("file" in e) {
-    const bytes = await readFile(resolveInside(folder, e.file));
-    return { image: bytes.toString("base64") };
-  }
+  if ("file" in e) return exampleFromFile(resolveInside(folder, e.file));
   return e;
 }
 
 export function createMcpServer(ctx: McpContext): McpServer {
-  const server = new McpServer({ name: "GroveIndex", version });
+  const server = new McpServer({ name: "GroveIndex", version: packageVersion });
   let opened: Promise<Index> | undefined;
   const index = () => {
     opened ??= ctx.index();

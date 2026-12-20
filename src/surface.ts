@@ -1,8 +1,10 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { type Example, type Index, type SyncResult, syncSource } from "./contract.ts";
+import { GroveIndexError } from "./errors.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
 import { ScriptedEmbedder } from "./scripted.ts";
@@ -77,8 +79,26 @@ export function indexFolder(
   return syncSource(index, folderSource(folder), o);
 }
 
+/** The package's version, from its package.json. */
+export const packageVersion = (
+  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+    version: string;
+  }
+).version;
+
+/** Reads an example file; a file that cannot be read is `invalid_input` naming the path. */
 export async function exampleFromFile(path: string): Promise<Example> {
-  return { image: (await readFile(path)).toString("base64") };
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(path);
+  } catch (e) {
+    throw new GroveIndexError("invalid_input", `Cannot read the example file "${path}".`, {
+      hint: "Give the path of a readable image file.",
+      details: { file: path, reason: (e as NodeJS.ErrnoException).code ?? String(e) },
+      cause: e,
+    });
+  }
+  return { image: bytes.toString("base64") };
 }
 
 export async function closeIndex(index: Index): Promise<void> {

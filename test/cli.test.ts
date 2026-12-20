@@ -196,6 +196,10 @@ describe("gidx over a local index", () => {
     assert.equal(none.code, 1);
     assert.match(none.stderr, /^error invalid_input: /);
 
+    const missing = await gidx(["find", "--like", join(folder, "no-such.png"), ...c, "--json"]);
+    assert.equal(missing.code, 1);
+    assert.equal(JSON.parse(missing.stderr).error.code, "invalid_input");
+
     const unknown = await gidx(["find", "--nonsense", ...c]);
     assert.equal(unknown.code, 1);
     assert.match(unknown.stderr, /^error invalid_input: /);

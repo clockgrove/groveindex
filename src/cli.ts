@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
 import type { Example, FindQuery, Index } from "./contract.ts";
@@ -10,6 +10,7 @@ import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import {
   closeIndex,
   exampleFromFile,
+  packageVersion,
   indexFolder,
   openSurfaceIndex,
   type SurfaceOptions,
@@ -74,14 +75,9 @@ export async function serveCommand(
 }
 
 function build(io: Io): Command {
-  const version = (
-    JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
-      version: string;
-    }
-  ).version;
   const program = new Command("gidx")
     .description("Index and search a folder of images.")
-    .version(version)
+    .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
     .option("--collection <name>", 'the collection\'s name (default "default")')
