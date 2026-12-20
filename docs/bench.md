@@ -111,6 +111,8 @@ The bench reads the set from `bench/media/manifest.json`, format `groveindex-med
 
 Each run syncs the clip folder with `syncSource` into `openIndex({ backend: "local" })` on its default LanceDB store in a temporary folder. Image frames go through SigLIP2, sound through CLAP and speech through the speech model. Every query is answered with `Index.find`, limit 10, over the whole set.
 
+Each run also prints, and writes in its JSON under `speech`, the transcription seconds per audio minute, the peak resident memory (`maxRSS`), and the transcript segments emitted on the `sound` clips (and per kind). The bars stay set from the Whisper run.
+
 Measures, per kind:
 
 - **recall@10**: judged clips in the top 10, over judged clips.
@@ -133,7 +135,7 @@ Options:
 - `--models <dir>`: where the models are installed.
 - `--clap htsat-unfused`: the CLAP variant.
 - `--clap-dtype fp32|q8`: the precision of the CLAP audio model.
-- `--speech whisper-large-v3-turbo`: the speech model.
+- `--speech whisper-large-v3-turbo|parakeet-tdt-0.6b-v2`: the speech model.
 - `--scene-threshold <n>`: the scene threshold for video frames.
 - `--json <path>`: writes the report as JSON.
 

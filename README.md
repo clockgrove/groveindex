@@ -378,7 +378,7 @@ files, feeds, pages, pushed documents
 views: image frames, audio windows, transcripts, text
         |
         v
-local model (SigLIP 2, CLAP, Whisper)
+local model (SigLIP 2, CLAP, Whisper or Parakeet)
         |
         v
 index: vectors (LanceDB) + full text
@@ -405,8 +405,13 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 | SigLIP 2 base          | images and text | 689,657,771 bytes   | Apache 2.0 |
 | CLAP                   | sound           | 246,243,365 bytes   | Apache 2.0 |
 | Whisper large-v3-turbo | speech          | 2,991,020,839 bytes | MIT        |
+| Parakeet TDT 0.6B v2   | speech, English | 663,096,048 bytes   | CC-BY-4.0  |
 
-`gidx setup` installs the three models, FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB, by platform): about 4.3 GB in all. Every piece is pinned by version and sha256, and checked on setup. Scanned PDFs and images are read by OCR in English with no setup: GroveConvert's install carries the OCR data. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
+Whisper is the default speech model and is multilingual. Parakeet is English only: it ignores a collection's `language` and does not detect languages, so for other languages use Whisper or a hosted transcriber. Its size includes Silero VAD (MIT, 1,807,522 bytes), which cuts audio into speech spans before decoding. Choose it with `gidx setup --speech parakeet-tdt-0.6b-v2`.
+
+Parakeet TDT 0.6B v2 by NVIDIA, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); int8 ONNX export by the k2-fsa sherpa-onnx project.
+
+`gidx setup` installs the three models (Whisper unless `--speech` names Parakeet), FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB, by platform): about 4.3 GB in all. Every piece is pinned by version and sha256, and checked on setup. Scanned PDFs and images are read by OCR in English with no setup: GroveConvert's install carries the OCR data. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
 
 - Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - FFmpeg, for audio other than WAV and for video: installed by `gidx setup`, unless one is on `PATH` or named.
