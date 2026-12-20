@@ -14,7 +14,7 @@ import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import { assertSupportedPlatform } from "./platform.ts";
 import { sha256Hex } from "./source.ts";
-import { checkFields, FIXED_COLUMNS } from "./store.ts";
+import { checkFields, FIXED_COLUMNS, VECTOR_COLUMN_PREFIX } from "./store.ts";
 import { compileFilter } from "./where.ts";
 import type {
   BuiltFrom,
@@ -34,8 +34,8 @@ export interface LanceModules {
 }
 
 export interface LanceStoreOptions {
-  /** The embedder whose vectors the rows table holds. */
-  embedder: { id: string; revision: string; dimension: number };
+  /** The embedders whose vectors the rows table holds, one column each; the first is the image and text space. */
+  embedders: { id: string; revision: string; dimension: number }[];
   /** The collection's field declaration; one column each. */
   fields: Fields;
   /** For tests: the platform to check instead of this process's. */
@@ -61,42 +61,55 @@ const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
 const byKey = (a: { key: string }, b: { key: string }): number =>
   a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 
-const tableSuffix = (embedder: { id: string; revision: string }, fields: Fields): string => {
-  const safe = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_");
-  const hash = sha256Hex(
-    JSON.stringify(Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : 1))),
-  );
-  return `${safe(embedder.id)}_${safe(embedder.revision)}_${hash.slice(0, 12)}`;
-};
+/** Bumped whenever the tables' columns change, so tables of another layout are never opened. */
+const LAYOUT = "2";
+
+const safe = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+/** The rows table's vector column of the space `id`: readable, and unique per id through its hash. */
+const vectorColumn = (id: string): string =>
+  `${VECTOR_COLUMN_PREFIX}${safe(id)}_${sha256Hex(id).slice(0, 12)}`;
 
 type TableKey = { id: string; revision: string };
 
-/** `rows_<id>_<revision>_<fieldsHash>` made safe for a table name. */
-export function rowsTableName(embedder: TableKey, fields: Fields): string {
-  return `rows_${tableSuffix(embedder, fields)}`;
+const tableSuffix = (embedders: TableKey[], fields: Fields): string => {
+  const hash = sha256Hex(
+    JSON.stringify({
+      layout: LAYOUT,
+      spaces: embedders.map((e) => [e.id, e.revision]),
+      fields: Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : 1)),
+    }),
+  );
+  const first = embedders[0];
+  return `${safe(first?.id ?? "")}_${safe(first?.revision ?? "")}_${hash.slice(0, 12)}`;
+};
+
+/** `rows_<id>_<revision>_<hash of every space, the fields and the layout>`, safe for a table name. */
+export function rowsTableName(embedders: TableKey[], fields: Fields): string {
+  return `rows_${tableSuffix(embedders, fields)}`;
 }
 
 /**
  * `sources_…` and `built_…`: freshness and built-from belong to one rows table, so one
  * embedder's index is never judged by what another indexed.
  */
-export function sourcesTableName(embedder: TableKey, fields: Fields): string {
-  return `sources_${tableSuffix(embedder, fields)}`;
+export function sourcesTableName(embedders: TableKey[], fields: Fields): string {
+  return `sources_${tableSuffix(embedders, fields)}`;
 }
 
-export function builtTableName(embedder: TableKey, fields: Fields): string {
-  return `built_${tableSuffix(embedder, fields)}`;
+export function builtTableName(embedders: TableKey[], fields: Fields): string {
+  return `built_${tableSuffix(embedders, fields)}`;
 }
 
-/** The one-row table recording which embedder made the store's vectors. */
-const EMBEDDER_TABLE = "embedder";
+/** The table recording which embedders made the store's vectors, one row per space in order. */
+const EMBEDDER_TABLE = "embedders";
 
 type Mode = "read" | "write";
 
 export class LanceStore implements Store {
   readonly dir: string;
   private readonly m: LanceModules;
-  private readonly dimension: number;
+  private readonly spaces: { id: string; dimension: number; column: string }[];
   private readonly fields: Fields;
   private readonly storageOptions: Record<string, string> | undefined;
   private readonly remote: boolean;
@@ -109,13 +122,17 @@ export class LanceStore implements Store {
   private constructor(dir: string, m: LanceModules, options: LanceStoreOptions) {
     this.dir = dir;
     this.m = m;
-    this.dimension = options.embedder.dimension;
+    this.spaces = options.embedders.map((e) => ({
+      id: e.id,
+      dimension: e.dimension,
+      column: vectorColumn(e.id),
+    }));
     this.fields = options.fields;
     this.storageOptions = options.storageOptions;
     this.remote = options.remote ?? false;
-    this.rowsName = rowsTableName(options.embedder, options.fields);
-    this.sourcesName = sourcesTableName(options.embedder, options.fields);
-    this.builtName = builtTableName(options.embedder, options.fields);
+    this.rowsName = rowsTableName(options.embedders, options.fields);
+    this.sourcesName = sourcesTableName(options.embedders, options.fields);
+    this.builtName = builtTableName(options.embedders, options.fields);
   }
 
   /**
@@ -133,8 +150,8 @@ export class LanceStore implements Store {
     const { Schema, Field, Utf8, Float32, Float64, FixedSizeList, List } = this.m.arrow;
     const str = (n: string, nullable = true) => new Field(n, new Utf8(), nullable);
     const num = (n: string) => new Field(n, new Float64(), false);
-    const vec = (n: string) =>
-      new Field(n, new FixedSizeList(this.dimension, new Field("item", new Float32(), true)), true);
+    const vec = (n: string, dimension: number) =>
+      new Field(n, new FixedSizeList(dimension, new Field("item", new Float32(), true)), true);
     if (name === this.rowsName) {
       return new Schema([
         str("key", false),
@@ -144,6 +161,8 @@ export class LanceStore implements Store {
         str("path", false),
         str("sha256", false),
         str("view"),
+        str("viewKind", false),
+        str("viewAnchor"),
         str("text"),
         ...Object.entries(this.fields).map(([n, type]) =>
           type === "number"
@@ -152,16 +171,14 @@ export class LanceStore implements Store {
               ? new Field(n, new List(new Field("item", new Utf8(), true)), true)
               : str(n),
         ),
-        vec("imageVec"),
-        vec("textVec"),
+        ...this.spaces.map((s) => vec(s.column, s.dimension)),
       ]);
     }
     if (name === this.sourcesName) {
       return new Schema([
         str("tree", false),
         str("path", false),
-        num("size"),
-        num("mtimeMs"),
+        str("version", false),
         str("sha256", false),
         str("meta", false),
       ]);
@@ -175,7 +192,12 @@ export class LanceStore implements Store {
       ]);
     }
     if (name === EMBEDDER_TABLE) {
-      return new Schema([str("id", false), str("revision", false), num("dimension")]);
+      return new Schema([
+        num("position"),
+        str("id", false),
+        str("revision", false),
+        num("dimension"),
+      ]);
     }
     return new Schema([str("tree", false), str("head", false), str("at", false)]);
   }
@@ -260,11 +282,15 @@ export class LanceStore implements Store {
         path: r.path,
         sha256: r.sha256,
         view: r.view,
+        viewKind: r.viewKind,
+        viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
         text: r.text ?? null,
       };
       for (const n of Object.keys(this.fields)) o[n] = r.fields[n] ?? null;
-      o.imageVec = r.imageVec ? Array.from(r.imageVec) : null;
-      o.textVec = r.textVec ? Array.from(r.textVec) : null;
+      for (const s of this.spaces) {
+        const v = r.vectors[s.id];
+        o[s.column] = v ? Array.from(v) : null;
+      }
       return o;
     });
     await this.mergeInto(this.rowsName, "key", records);
@@ -287,7 +313,7 @@ export class LanceStore implements Store {
     const present = (v: unknown) => v !== null && v !== undefined;
     const r: Record<string, unknown> = {};
     for (const n of FIXED_COLUMNS) {
-      if (n === "fields" || n === "imageVec" || n === "textVec" || !present(o[n])) continue;
+      if (n === "fields" || n === "viewKind" || n === "viewAnchor" || !present(o[n])) continue;
       r[n] = o[n];
     }
     const fields: Record<string, unknown> = {};
@@ -296,22 +322,33 @@ export class LanceStore implements Store {
       fields[n] = type === "strings" ? Array.from(list(o[n])) : o[n];
     }
     r.fields = fields;
-    for (const n of ["imageVec", "textVec"]) {
-      if (present(o[n])) r[n] = Float32Array.from(list(o[n]) as number[]);
+    if (present(o.viewKind)) r.viewKind = o.viewKind;
+    if (present(o.viewAnchor)) r.anchor = JSON.parse(o.viewAnchor as string);
+    const vectors: Record<string, Float32Array> = {};
+    for (const s of this.spaces) {
+      if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
     }
+    r.vectors = vectors;
     return r as unknown as Row;
   }
 
   async query(q: StoreQuery): Promise<Hit[]> {
     const t = await this.table(this.rowsName, "read");
     if (!t) return [];
-    const where = compileFilter(q.filter ?? [], this.fields);
+    const where = [
+      q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
+      compileFilter(q.filter ?? [], this.fields),
+    ]
+      .filter((w) => w !== undefined)
+      .join(" AND ");
     let hits: Hit[];
     if (q.vector) {
       // Exact, flat search: no vector index is ever built .
+      const space = this.spaces.find((s) => s.id === q.vector?.space);
+      if (!space) return [];
       let vq = t
         .vectorSearch(Array.from(q.vector.value))
-        .column(q.vector.column)
+        .column(space.column)
         .distanceType("cosine")
         .bypassVectorIndex()
         .limit(q.limit);
@@ -343,26 +380,23 @@ export class LanceStore implements Store {
     return (await t.listIndices()).some((i) => i.columns.includes(column));
   }
 
-  async embedder(): Promise<EmbedderRecord | undefined> {
-    const [o] = await this.select(EMBEDDER_TABLE, "id IS NOT NULL");
-    if (!o) return undefined;
-    const record: EmbedderRecord = {
-      id: o.id as string,
-      revision: o.revision as string,
-      dimension: o.dimension as number,
-    };
-    return record;
+  async embedders(): Promise<EmbedderRecord[]> {
+    const found = await this.select(EMBEDDER_TABLE, "id IS NOT NULL");
+    return found
+      .sort((a, b) => (a.position as number) - (b.position as number))
+      .map((o) => ({
+        id: o.id as string,
+        revision: o.revision as string,
+        dimension: o.dimension as number,
+      }));
   }
 
-  async recordEmbedder(record: EmbedderRecord): Promise<void> {
+  async recordEmbedders(records: EmbedderRecord[]): Promise<void> {
     const t = (await this.table(EMBEDDER_TABLE, "write")) as Lance.Table;
     await t.delete("id IS NOT NULL");
-    const row = {
-      id: record.id,
-      revision: record.revision,
-      dimension: record.dimension,
-    };
-    await t.add(this.m.lancedb.makeArrowTable([row], { schema: this.schemas(EMBEDDER_TABLE) }));
+    const rows = records.map((r, position) => ({ position, ...r }));
+    if (rows.length === 0) return;
+    await t.add(this.m.lancedb.makeArrowTable(rows, { schema: this.schemas(EMBEDDER_TABLE) }));
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
@@ -380,8 +414,7 @@ export class LanceStore implements Store {
     return (await this.select(this.sourcesName, `tree = ${sqlString(tree)}`)).map((o) => ({
       tree: o.tree as string,
       path: o.path as string,
-      size: o.size as number,
-      mtimeMs: o.mtimeMs as number,
+      version: o.version as string,
       sha256: o.sha256 as string,
       meta: o.meta as string,
     }));

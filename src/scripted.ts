@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { normalize, type Embedder } from "./embedder.ts";
+import type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 
 function hashedVector(seed: string, dimension: number, weight: number, into: Float32Array): void {
   const h = createHash("sha256").update(seed).digest();
@@ -17,6 +18,7 @@ function hashedVector(seed: string, dimension: number, weight: number, into: Flo
 export class ScriptedEmbedder implements Embedder {
   readonly id = "scripted";
   readonly revision = "1";
+  readonly inputs = ["image", "text"] as const;
   readonly dimension: number;
   readonly paid?: boolean;
   constructor(dimension = 768, options: { paid?: boolean } = {}) {
@@ -38,5 +40,60 @@ export class ScriptedEmbedder implements Embedder {
 
   async embedImages(images: Uint8Array[]): Promise<Float32Array[]> {
     return images.map((b) => this.embedText(Buffer.from(b).toString("utf8")));
+  }
+}
+
+/**
+ * A deterministic audio embedder for offline tests: text is embedded as in `ScriptedEmbedder`, and
+ * a clip through the UTF-8 text of its bytes, so a clip and a text can be made to match.
+ */
+export class ScriptedAudioEmbedder implements Embedder {
+  readonly id = "scripted-audio";
+  readonly revision = "1";
+  readonly inputs = ["audio", "text"] as const;
+  readonly dimension: number;
+  readonly paid?: boolean;
+  constructor(dimension = 512, options: { paid?: boolean } = {}) {
+    this.dimension = dimension;
+    if (options.paid !== undefined) this.paid = options.paid;
+  }
+
+  private embedText(text: string): Float32Array {
+    const v = new Float32Array(this.dimension);
+    for (const w of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
+      hashedVector(w, this.dimension, 1, v);
+    }
+    return normalize(v);
+  }
+
+  async embedTexts(texts: string[]): Promise<Float32Array[]> {
+    return texts.map((t) => this.embedText(t));
+  }
+
+  async embedAudio(clips: Uint8Array[]): Promise<Float32Array[]> {
+    return clips.map((b) => this.embedText(Buffer.from(b).toString("utf8")));
+  }
+}
+
+/** A deterministic transcriber for offline tests: each non-empty line of a clip's UTF-8 text is one segment. */
+export class ScriptedTranscriber implements Transcriber {
+  readonly id = "scripted-transcriber";
+  readonly revision = "1";
+  private readonly segmentS: number;
+  constructor(options: { segmentS?: number } = {}) {
+    this.segmentS = options.segmentS ?? 5;
+  }
+
+  async transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
+    return Buffer.from(audio)
+      .toString("utf8")
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l !== "")
+      .map((text, i) => ({
+        startS: i * this.segmentS,
+        endS: (i + 1) * this.segmentS,
+        text,
+      }));
   }
 }

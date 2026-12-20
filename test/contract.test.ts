@@ -166,8 +166,7 @@ for (const backend of ["local", "json", "remote"] as const) {
       const documents: SyncDocument[] = (await source.list()).map((d) => ({
         id: d.id,
         uri: d.uri,
-        size: d.size,
-        mtimeMs: d.mtimeMs,
+        version: d.version,
         ...(d.fields && { fields: d.fields }),
       }));
       const result = await f.index.sync({ documents });
@@ -181,8 +180,7 @@ for (const backend of ["local", "json", "remote"] as const) {
         {
           id: "shared/doc",
           uri: "doc://shared/doc",
-          size: 1,
-          mtimeMs,
+          version: `1:${mtimeMs}`,
           fields: { kind: "sprite" },
           content: {
             sha256: sha,

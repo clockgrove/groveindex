@@ -74,14 +74,14 @@ describe("a shared remote store (a local folder URI)", () => {
     const l = await local();
     await l.index();
 
-    const remote = await LanceStore.open(remoteDir, { embedder, fields: FIELDS });
+    const remote = await LanceStore.open(remoteDir, { embedders: [embedder], fields: FIELDS });
     const rows = await remote.query({ filter: [], limit: 100 });
     remote.close();
     assert.ok(rows.length > 0);
     assert.deepEqual(new Set(rows.map((h) => h.row.fields.source)), new Set(["pick", "reference"]));
     assert.ok(rows.every((h) => h.row.tree === "shared-1"));
     assert.equal(
-      rows.some((h) => h.row.imageVec === undefined),
+      rows.some((h) => h.row.vectors[embedder.id] === undefined),
       false,
     );
 
@@ -98,18 +98,18 @@ describe("a shared remote store (a local folder URI)", () => {
       [remoteDir]: join(lockDir, "write.lock"),
     };
     const seen: { dir: string; held: boolean }[] = [];
-    const original = LanceStore.prototype.recordEmbedder;
-    LanceStore.prototype.recordEmbedder = async function (this: LanceStore, record) {
+    const original = LanceStore.prototype.recordEmbedders;
+    LanceStore.prototype.recordEmbedders = async function (this: LanceStore, records) {
       const lock = locks[this.dir];
       const text = lock ? await readFile(lock, "utf8").catch(() => "") : "";
       seen.push({ dir: this.dir, held: text.trim() === String(process.pid) });
-      return original.call(this, record);
+      return original.call(this, records);
     };
     try {
       await (await local()).index({ rebuild: true });
       await (await shared()).index({ rebuild: true });
     } finally {
-      LanceStore.prototype.recordEmbedder = original;
+      LanceStore.prototype.recordEmbedders = original;
     }
     assert.deepEqual(
       seen.map((s) => s.dir).sort(),

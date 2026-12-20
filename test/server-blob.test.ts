@@ -24,8 +24,7 @@ const CREDS = { ID: "AKID", SECRET: "shh" };
 const doc = (view: Record<string, unknown>, withContent: boolean) => ({
   id: "porch",
   uri: "doc://porch",
-  size: 1,
-  mtimeMs: 1,
+  version: "1:1",
   fields: { kind: "sprite" },
   ...(withContent && { content: { sha256: "porch-content", views: [view] } }),
 });

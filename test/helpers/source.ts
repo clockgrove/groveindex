@@ -43,8 +43,7 @@ export function folderSource(root: string): Source {
           id,
           uri: `doc://${id}`,
           path,
-          size: s.size,
-          mtimeMs: s.mtimeMs,
+          version: `${s.size}:${s.mtimeMs}`,
           ...(text !== undefined && { text }),
           fields,
         });
@@ -146,8 +145,7 @@ export function viewSource(
     id: "turn/table",
     uri: "doc://turn/table",
     path: "turn/table.png",
-    size: 1,
-    mtimeMs: mtimeMs.current,
+    version: `1:${mtimeMs.current}`,
     fields: { kind: "sprite" },
   });
   const source: Source = {

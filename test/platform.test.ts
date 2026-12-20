@@ -29,7 +29,7 @@ test("assertSupportedPlatform accepts other platforms", () => {
 test("LanceStore.open refuses Intel Macs before importing LanceDB", async () => {
   await assert.rejects(
     LanceStore.open("/nonexistent", {
-      embedder: { id: "x", revision: "1", dimension: 4 },
+      embedders: [{ id: "x", revision: "1", dimension: 4 }],
       fields: {},
       platform: intelMac,
       importLance: () => {

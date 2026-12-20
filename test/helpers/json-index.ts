@@ -32,7 +32,7 @@ export function jsonIndex(inner: Index): Index {
     pending: (r) => call((x) => inner.pending(x), r),
     heldViews: (r) => call((x) => inner.heldViews(x), r),
     find: (q) => call((x) => inner.find(x), q),
-    exampleVector: (e) => call((x) => inner.exampleVector(x), e),
+    exampleVector: (e, space) => call((x, sp) => inner.exampleVector(x, sp ?? undefined), e, space),
     rank: (r) => call((x) => inner.rank(x), r),
     status: () => call(() => inner.status()),
   };

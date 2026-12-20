@@ -42,8 +42,18 @@ describe("find over the LanceDB store", () => {
     const [value] = await embedder.inner.embedTexts([words]);
     const filter = [{ field: "tree", op: "=" as const, value: index.tree }];
     const lists = await Promise.all([
-      index.store.query({ vector: { column: "imageVec", value: value! }, filter, limit: 100 }),
-      index.store.query({ vector: { column: "textVec", value: value! }, filter, limit: 100 }),
+      index.store.query({
+        vector: { space: "scripted", value: value! },
+        kinds: ["image"],
+        filter,
+        limit: 100,
+      }),
+      index.store.query({
+        vector: { space: "scripted", value: value! },
+        kinds: ["text"],
+        filter,
+        limit: 100,
+      }),
       index.store.query({ text: words, filter, limit: 100 }),
     ]);
     assert.ok(

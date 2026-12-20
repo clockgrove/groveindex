@@ -6,31 +6,54 @@ import { createHash } from "node:crypto";
 import { GroveIndexError } from "./errors.ts";
 import type { FieldValue, Fields } from "./store.ts";
 
+/** The kind of one view of a document. */
+export type ViewKind = "image" | "audio" | "transcript" | "text";
+
+/** The kind of media a document is or holds. */
+export type MediaKind = "image" | "audio" | "text";
+
+/** Where in its document a view lies. */
+export type Anchor =
+  | { startS: number; endS: number }
+  | { page: number; bbox?: [number, number, number, number] }
+  | { section: string[] }
+  | { sheet: string; range: string }
+  | { slide: number }
+  | { fragment: string };
+
 /** One indexable document, as listed: cheap to produce, no media bytes read. */
 export interface SourceDocument {
   id: string;
   uri: string;
-  /** The media's path inside the source, `/`-separated; with `size` and `mtimeMs`, what freshness compares. */
+  /** The media's path inside the source, `/`-separated. */
   path: string;
-  size: number;
-  mtimeMs: number;
+  /** An opaque string that changes whenever the document's content does; what freshness compares. */
+  version: string;
   /** Full-text indexed and embedded as the text vector; derived from the fields when absent. */
   text?: string;
   fields?: Record<string, FieldValue>;
 }
 
-/** A document loaded on demand: the media's bytes and each image view to embed. */
+/** One view of a loaded document: an image, an audio clip or a text, with where it lies. */
+export interface LoadedView {
+  /** The view's name, unique within the document; a still image has one view named `""`. */
+  view: string;
+  /** Defaults to `image`. */
+  kind?: ViewKind;
+  anchor?: Anchor;
+  image?: Uint8Array;
+  audio?: Uint8Array;
+  text?: string;
+  /** The hash of the view's image, audio or text when the caller already took it; otherwise taken of that. */
+  sha256?: string;
+}
+
+/** A document loaded on demand: the media's bytes and each view to embed. */
 export interface LoadedDocument {
   bytes: Uint8Array;
   /** The content hash when the caller already took it; otherwise taken of `bytes`. */
   sha256?: string;
-  /** One per view; a still image has one view named `""`. */
-  views: {
-    view: string;
-    image: Uint8Array;
-    /** The view image's hash when the caller already took it; otherwise taken of `image`. */
-    sha256?: string;
-  }[];
+  views: LoadedView[];
 }
 
 export interface Source {
@@ -46,6 +69,12 @@ export interface Source {
 
 export const sha256Hex = (data: Uint8Array | string): string =>
   createHash("sha256").update(data).digest("hex");
+
+export const viewKind = (v: LoadedView): ViewKind => v.kind ?? "image";
+
+/** The view's hash: its `sha256`, else that of its image, audio or text (of no bytes when it has none). */
+export const viewSha256 = (v: LoadedView): string =>
+  v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.text ?? new Uint8Array());
 
 /** The text a document is full-text indexed and embedded by. */
 export function documentText(doc: SourceDocument, fields: Fields): string {
