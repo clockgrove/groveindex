@@ -2,11 +2,14 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
+import type { Converter } from "@clockgrove/groveconvert";
 import {
   type Example,
   type Index,
   type IndexStatus,
+  type PendingResult,
   type PutDocument,
+  pendingSource,
   type SyncResult,
   syncSource,
   toBase64,
@@ -68,6 +71,8 @@ export interface SurfaceOptions {
   frameEveryS?: number;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
+  /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
+  convertWith?: string[];
 }
 
 function userCacheDir(env: NodeJS.ProcessEnv): string {
@@ -81,10 +86,18 @@ export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.GIDX_STATE ? env.GIDX_STATE : userCacheDir(env);
 }
 
-type FolderOptions = Pick<SurfaceOptions, "ffmpeg" | "sceneThreshold" | "frameEveryS">;
+type FolderOptions = Pick<SurfaceOptions, "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state"> & {
+  /** Converters besides the built-in ones, such as a hosted one; each runs only when named by `convertWith`. */
+  converters?: Converter[];
+  /** The ids of the converters this call names. */
+  convertWith?: string[];
+};
 
 const folderSourceFor = (folder: string, o: FolderOptions) =>
   folderSource(folder, {
+    stateDir: o.state ?? defaultStateDir(),
+    ...(o.converters !== undefined && { converters: o.converters }),
+    ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
     ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
@@ -197,6 +210,7 @@ export async function openSurfaceIndex(
     ...audioRest,
     ...(spaces.length > 0 && { spaces }),
     ...(o.language !== undefined && { language: o.language }),
+    ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields: SURFACE_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
@@ -283,12 +297,35 @@ export async function setup(
   });
 }
 
-export function indexFolder(
+/** The converters a call names and those the collection's settings name, each once. */
+async function namedConverters(index: Index, o: FolderOptions): Promise<FolderOptions> {
+  const convertWith = [
+    ...new Set([...(o.convertWith ?? []), ...((await index.describe()).convertWith ?? [])]),
+  ];
+  return { ...o, convertWith };
+}
+
+/** Indexes the folder; documents convert with the converters the call and the collection's settings name. */
+export async function indexFolder(
   index: Index,
   folder: string,
   { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
 ): Promise<SyncResult> {
-  return syncSource(index, folderSourceFor(folder, o), rebuild === undefined ? {} : { rebuild });
+  const source = folderSourceFor(folder, await namedConverters(index, o));
+  return syncSource(index, source, rebuild === undefined ? {} : { rebuild });
+}
+
+/**
+ * The work `indexFolder` would do, conversions included (files, pages, and hosted conversions with
+ * their price or "unknown"); it converts and embeds nothing.
+ */
+export async function pendingFolder(
+  index: Index,
+  folder: string,
+  { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
+): Promise<PendingResult> {
+  const source = folderSourceFor(folder, await namedConverters(index, o));
+  return pendingSource(index, source, rebuild === undefined ? {} : { rebuild });
 }
 
 export function indexFeeds(
@@ -376,11 +413,19 @@ export async function folderStatus(
   folder: string,
   { checkDrift, ...o }: FolderOptions & { checkDrift?: boolean } = {},
 ): Promise<IndexStatus> {
-  const { decoders: _theirs, ...status } = await index.status(
-    checkDrift === true ? { checkDrift } : {},
-  );
-  const decoders = folderSourceFor(folder, o).decoders?.();
-  return { ...status, ...(decoders !== undefined && { decoders }) };
+  const {
+    decoders: _theirs,
+    conversion: _own,
+    ...status
+  } = await index.status(checkDrift === true ? { checkDrift } : {});
+  const source = folderSourceFor(folder, await namedConverters(index, o));
+  const decoders = source.decoders?.();
+  const conversion = await source.conversionStatus?.();
+  return {
+    ...status,
+    ...(decoders !== undefined && { decoders }),
+    ...(conversion !== undefined && { conversion }),
+  };
 }
 
 /**

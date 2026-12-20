@@ -2,6 +2,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError } from "commander";
 import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
@@ -74,6 +75,7 @@ function parseNumber(name: string, text: string): number {
 }
 
 const folderOptions = (g: Globals) => ({
+  ...(g.state !== undefined && { state: g.state }),
   ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
   ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
   ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
@@ -403,6 +405,11 @@ function build(io: Io): Command {
     .option("--urls <file>", "index the pages this file lists, one URL per line")
     .option("--sitemap <url>", "index the pages this sitemap lists")
     .option("--ignore-robots", "index pages robots.txt disallows")
+    .option(
+      "--convert-with <id>",
+      "a converter to convert documents with; the only way one that leaves this machine runs (repeatable)",
+      collect,
+    )
     .action(
       async (
         folder: string | undefined,
@@ -413,6 +420,7 @@ function build(io: Io): Command {
           urls?: string;
           sitemap?: string;
           ignoreRobots?: boolean;
+          convertWith?: string[];
         },
         cmd: Command,
       ) => {
@@ -427,6 +435,12 @@ function build(io: Io): Command {
         }
         if (!web && o.ignoreRobots) {
           throw invalid("--ignore-robots needs --urls or --sitemap.");
+        }
+        if (o.convertWith !== undefined && (web || feeds)) {
+          throw invalid(
+            "--convert-with converts a folder's documents.",
+            "Drop --feed, --opml, --urls and --sitemap.",
+          );
         }
         const index = await openSurfaceIndex(g);
         try {
@@ -461,6 +475,8 @@ function build(io: Io): Command {
             : await indexFolder(index, g.folder, {
                 ...(o.rebuild && { rebuild: true }),
                 ...folderOptions(g),
+                ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
+                converters: [mistralOcrConverter({ keyEnv: "MISTRAL_API_KEY" })],
               });
           print(
             g,
@@ -749,6 +765,14 @@ function build(io: Io): Command {
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`
                 : `decoder ${d.name}: missing (${d.formats} are indexed by text and fields)`,
             ),
+            ...(s.conversion?.missing ?? []).map(
+              (m) =>
+                `converter ${m.converter}: missing ${m.peer}@${m.version} (install: ${m.install})`,
+            ),
+            ...(s.conversion?.warnings ?? []).map(
+              (w) => `warning ${w.id}: ${w.code}: ${w.message}`,
+            ),
+            ...(s.conversion?.stale ?? []).map((x) => `stale ${x.id}: ${x.reason}: ${x.message}`),
           ].join("\n"),
         );
       } finally {

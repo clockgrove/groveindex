@@ -176,7 +176,8 @@ export {
   WEB_ORIGIN,
   webPageDir,
 } from "./web/source.ts";
-export { defaultStateDir } from "./surface.ts";
+export { defaultStateDir, folderStatus, indexFolder, pendingFolder } from "./surface.ts";
+export type { ConversionOptions } from "./conversion.ts";
 export {
   setupWeb,
   readBrowserChoice,
