@@ -446,26 +446,8 @@
     "model": "gemini-embedding-2",
     "input": "text",
     "unit": "1M tokens",
-    "usd": "unknown",
+    "usd": 0.2,
     "source": "https://vercel.com/ai-gateway/models/gemini-embedding-2"
-  },
-  {
-    "route": "gateway",
-    "vendor": "voyage",
-    "model": "voyage-3.5",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": 0.06,
-    "source": "https://vercel.com/ai-gateway/models/voyage-3.5"
-  },
-  {
-    "route": "gateway",
-    "vendor": "voyage",
-    "model": "voyage-4",
-    "input": "text",
-    "unit": "1M tokens",
-    "usd": "unknown",
-    "source": "https://vercel.com/ai-gateway/models/voyage-4"
   },
   {
     "route": "openrouter",

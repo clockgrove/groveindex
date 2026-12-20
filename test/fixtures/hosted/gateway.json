@@ -1,5 +1,5 @@
 {
-  "source": "https://vercel.com/docs/ai-gateway/sdks-and-apis (embedding-model endpoint: values, dimensions, providerOptions.gateway.{only,order,zeroDataRetention,disallowPromptTraining}); https://vercel.com/docs/ai-gateway/models-and-providers/provider-options",
+  "source": "https://vercel.com/docs/ai-gateway/sdks-and-apis (embedding-model endpoint: values, providerOptions.gateway.{zeroDataRetention,disallowPromptTraining} and the vendor's own provider options); https://vercel.com/docs/ai-gateway/models-and-providers/provider-options",
   "note": "response holds only the fields besides the vectors; the test adds one vector per input",
   "cases": [
     {
@@ -14,13 +14,13 @@
         "path": "/v3/ai/embedding-model",
         "body": {
           "values": ["alpha", "beta"],
-          "dimensions": 768,
           "providerOptions": {
             "gateway": {
-              "only": ["google"],
-              "order": ["google"],
               "zeroDataRetention": true,
               "disallowPromptTraining": true
+            },
+            "google": {
+              "outputDimensionality": 768
             }
           }
         }
@@ -51,8 +51,6 @@
           "values": ["alpha", "beta"],
           "providerOptions": {
             "gateway": {
-              "only": ["mistral"],
-              "order": ["mistral"],
               "zeroDataRetention": true,
               "disallowPromptTraining": true
             }
@@ -77,13 +75,13 @@
         "path": "/v3/ai/embedding-model",
         "body": {
           "values": ["alpha", "beta"],
-          "dimensions": 1024,
           "providerOptions": {
             "gateway": {
-              "only": ["openai"],
-              "order": ["openai"],
               "zeroDataRetention": true,
               "disallowPromptTraining": true
+            },
+            "openai": {
+              "dimensions": 1024
             }
           }
         }
@@ -106,42 +104,13 @@
         "path": "/v3/ai/embedding-model",
         "body": {
           "values": ["alpha", "beta"],
-          "dimensions": 768,
           "providerOptions": {
             "gateway": {
-              "only": ["google"],
-              "order": ["google"],
               "zeroDataRetention": true,
               "disallowPromptTraining": true
-            }
-          }
-        }
-      },
-      "response": {
-        "usage": {
-          "tokens": 4
-        }
-      }
-    },
-    {
-      "name": "voyage voyage-4 text",
-      "route": "gateway",
-      "vendor": "voyage",
-      "model": "voyage-4",
-      "dimension": 512,
-      "kind": "text",
-      "items": ["alpha", "beta"],
-      "request": {
-        "path": "/v3/ai/embedding-model",
-        "body": {
-          "values": ["alpha", "beta"],
-          "dimensions": 512,
-          "providerOptions": {
-            "gateway": {
-              "only": ["voyage"],
-              "order": ["voyage"],
-              "zeroDataRetention": true,
-              "disallowPromptTraining": true
+            },
+            "google": {
+              "outputDimensionality": 768
             }
           }
         }

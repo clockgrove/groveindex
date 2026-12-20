@@ -1,6 +1,6 @@
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
-import { PEERS } from "../peer.ts";
+import { loadPeer } from "../peer.ts";
 import { HttpStatusError, type RouteFactory, type RouteJobStatus } from "../route.ts";
 
 function mean(vectors: number[][]): number[] {
@@ -21,19 +21,7 @@ function rethrow(e: unknown): never {
   throw e;
 }
 
-async function loadSdk(): Promise<typeof import("twelvelabs-js")> {
-  try {
-    return await import("twelvelabs-js");
-  } catch {
-    throw new GroveIndexError(
-      "invalid_input",
-      "the twelvelabs route needs the optional peer twelvelabs-js",
-      {
-        hint: `install twelvelabs-js@${PEERS["twelvelabs-js"]} beside GroveIndex`,
-      },
-    );
-  }
-}
+const sdk = () => loadPeer<typeof import("twelvelabs-js")>("twelvelabs-js");
 
 /**
  * The official twelvelabs-js client (Embed API v2). It calls the global fetch, so this
@@ -53,7 +41,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
       if (items.length !== 1) {
         throw new GroveIndexError("invalid_input", "twelvelabs embeds one input per request");
       }
-      const { TwelvelabsApiClient } = await loadSdk();
+      const { TwelvelabsApiClient } = await sdk();
       const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseURL });
       const item = items[0] as string | Uint8Array;
       let request: Parameters<typeof client.embed.v2.create>[0];
@@ -95,7 +83,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
         if (kind !== "audio" && kind !== "video" && kind !== "image") {
           throw new GroveIndexError("invalid_input", `twelvelabs embeds ${kind} synchronously`);
         }
-        const { TwelvelabsApiClient } = await loadSdk();
+        const { TwelvelabsApiClient } = await sdk();
         const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseURL });
         const input = {
           mediaSource: { base64String: base64(media) },
@@ -110,7 +98,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
         }
       },
       async poll(job: string): Promise<RouteJobStatus> {
-        const { TwelvelabsApiClient } = await loadSdk();
+        const { TwelvelabsApiClient } = await sdk();
         const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseURL });
         let task: Awaited<ReturnType<typeof client.embed.v2.tasks.retrieve>>;
         try {

@@ -21,7 +21,9 @@ import {
   type RouteFactory,
   type RouteName,
   type RouteUsage,
+  keyRejected,
   rateLimitedFrom,
+  statusFrom,
 } from "./route.ts";
 
 export interface HostedOptions {
@@ -324,11 +326,25 @@ class Hosted implements HostedEmbedder {
         details,
       } as { hint?: string; details?: Record<string, unknown> });
     }
+    const status = statusFrom(err);
+    const where = { route: o.route, vendor: o.vendor, model: o.model };
+    if (keyRejected(err)) {
+      // The SDK's own text names its default variable, not the caller's, so it is not passed on.
+      const named =
+        "keyEnv" in o.key ? `the key in ${o.key.keyEnv}` : `the AWS profile ${o.key.profile}`;
+      return new GroveIndexError("credential_missing", `the ${o.route} route rejected ${named}`, {
+        hint:
+          "keyEnv" in o.key
+            ? `set ${o.key.keyEnv} to a valid ${o.route} API key`
+            : `refresh the credentials of the AWS profile ${o.key.profile}`,
+        details: { ...where, ...o.key, ...(status === undefined ? {} : { status }) },
+      });
+    }
     const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     return new GroveIndexError(
       "remote_failed",
       this.#scrub(`${o.route}/${o.vendor}/${o.model} failed: ${text}`),
-      { details: { route: o.route, vendor: o.vendor, model: o.model } },
+      { details: { ...where, ...(status === undefined ? {} : { status }) } },
     );
   }
 

@@ -115,6 +115,7 @@ describe("hosted embedders through the OpenRouter route", () => {
     };
     assert.deepEqual(e.usage, [expected]);
     assert.deepEqual(onUsage, [expected]);
+    assert.equal(e.spent().usd, 0.00000006);
   });
 
   it("leaves zdr and data_collection out unless asked", async () => {
@@ -264,6 +265,7 @@ describe("hosted embedders through the OpenRouter route", () => {
       ["google", "gemini-embedding-2-preview", "google-ai-studio"],
     ] as const) {
       await make(rec.fn, { vendor, model, dimension: 512 }).embedTexts(["alpha", "beta", "gamma"]);
+      assert.equal((rec.seen.at(-1) as Seen).body.model, `${vendor}/${model}`);
       assert.deepEqual((rec.seen.at(-1) as Seen).body.provider, {
         only: [slug],
         allow_fallbacks: false,
@@ -350,6 +352,7 @@ describe("hosted embedders through the OpenRouter route", () => {
     await assert.rejects(e.embedTexts(["alpha"]), (err: unknown) => {
       const x = err as { code: string; message: string; details?: unknown };
       assert.equal(x.code, "remote_failed");
+      assert.equal((x.details as { status: number }).status, f.status);
       assert.ok(x.message.includes("No endpoints found matching your data policy"));
       assert.ok(!`${x.message}${JSON.stringify(x.details)}`.includes(KEY));
       return true;
