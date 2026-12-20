@@ -383,13 +383,7 @@ describe("twelvelabs embed tasks", () => {
       assert.equal(work.spaces[0]?.measured?.audioSeconds, 7);
     });
 
-    // KNOWN GAP: LocalIndex.pending() receives views through the contract, which sends no media
-    // bytes for pending (src/contract.ts:500-502 syncView(v, false); src/local.ts:288-290 loads
-    // empty bytes), so a view without an anchor has no seconds to count and the price is unknown
-    // for that reason too, not only because none is published.
-    it("counts an unanchored view's header seconds through pending()", {
-      todo: "pending() never sees the media bytes, so header seconds are lost",
-    }, async () => {
+    it("counts an unanchored view's header seconds through pending()", async () => {
       replay(() => processing);
       const index = await open();
       const r = await pendingSource(
@@ -402,6 +396,7 @@ describe("twelvelabs embed tasks", () => {
       assert.equal(calls.length, 0);
       assert.equal(r.spaces[0]?.units?.videoSeconds, 14.5);
       assert.equal(r.spaces[0]?.units?.audioSeconds, 7);
+      assert.equal(r.spaces[0]?.price, "unknown");
     });
 
     it("takes an anchored view's seconds from its anchor", async () => {

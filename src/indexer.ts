@@ -156,6 +156,8 @@ interface Piece {
   text: string;
   /** An image's width times height, as the view says. */
   pixels?: number;
+  /** An audio or video view's length in seconds, as the view says. */
+  seconds?: number;
 }
 
 /** With `counting`, a media view without bytes still counts as content to embed. */
@@ -177,6 +179,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
             (counting ? new Uint8Array() : undefined)),
       text: modality === "text" ? (v.text ?? "") : text,
       ...(v.pixels !== undefined && { pixels: v.pixels }),
+      ...(v.seconds !== undefined && { seconds: v.seconds }),
     };
   });
   pieces.push({
@@ -216,7 +219,7 @@ function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
     const view = VECTOR_TAG[p.modality];
     const key = vecKey(p.sha256, view);
     if (p.content === undefined && out.has(key)) continue;
-    const seconds = secondsOf(p.anchor);
+    const seconds = secondsOf(p.anchor) ?? p.seconds;
     out.set(key, {
       sha256: p.sha256,
       view,

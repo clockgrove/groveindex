@@ -36,6 +36,7 @@ import { fromBase64, sourceDocument } from "./contract.ts";
 import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
+import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
   bestViewPerDocument,
@@ -283,6 +284,11 @@ export class LocalIndex implements Index {
             if (v.kind !== undefined) view.kind = v.kind;
             if (v.anchor !== undefined) view.anchor = v.anchor;
             if (v.pixels !== undefined) view.pixels = v.pixels;
+            if (v.seconds !== undefined) view.seconds = v.seconds;
+            else if ((kind === "audio" || kind === "video") && v[kind] !== undefined) {
+              const seconds = mediaSeconds(fromBase64(v[kind]));
+              if (seconds !== undefined) view.seconds = seconds;
+            }
             if (kind === "text") view.text = v.text ?? "";
             else {
               const bytes =
