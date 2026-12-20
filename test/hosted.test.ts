@@ -198,7 +198,7 @@ describe("a hosted embedder", () => {
 
   it("loads a real route lazily, sending only through the injected fetch", async () => {
     const seen: string[] = [];
-    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
       const req = new Request(input, init);
       seen.push(req.url);
       return new Response(

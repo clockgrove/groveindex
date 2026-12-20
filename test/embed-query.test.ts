@@ -200,15 +200,15 @@ describe("a hosted space embeds a query only when asked", () => {
     assert.equal(space?.price, "unknown");
     assert.equal(text.price, "unknown");
 
-    const titan = await open("bedrock", "amazon", "amazon.titan-embed-image-v1", recording());
-    const images = await pendingSource(titan, imageSource(["a", "b"]));
+    const multi = await open("cohere", "cohere", "embed-v4.0", recording());
+    const images = await pendingSource(multi, imageSource(["a", "b"]));
     assert.equal(images.spaces[0]?.units?.images, 2);
     // Every document also has a text row, and text is priced per token, which pending never counts.
     assert.equal(images.spaces[0]?.units?.texts, 1);
     assert.equal(images.price, "unknown");
 
-    await syncSource(titan, imageSource(["a", "b"]));
-    const idle = await pendingSource(titan, imageSource(["a", "b"]));
+    await syncSource(multi, imageSource(["a", "b"]));
+    const idle = await pendingSource(multi, imageSource(["a", "b"]));
     assert.deepEqual(idle.price, { usd: 0 });
     assert.deepEqual(idle.spaces[0]?.price, { usd: 0 });
 

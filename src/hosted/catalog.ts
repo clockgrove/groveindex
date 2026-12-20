@@ -131,7 +131,8 @@ export const CATALOG: readonly CatalogModel[] = [
   m("jina", "jina", "jina-embeddings-v4", 2048, both, [128, 256, 512, 1024]),
   m("jina", "jina", "jina-clip-v2", 1024, both, [64, 128, 256, 512]),
   m("bedrock", "amazon", "amazon.titan-embed-text-v2:0", 1024, ["text"], [256, 512]),
-  m("bedrock", "amazon", "amazon.titan-embed-image-v1", 1024, both, [256, 384]),
+  // The AI SDK's Bedrock provider embeds text only, so this route offers the image model's text side.
+  m("bedrock", "amazon", "amazon.titan-embed-image-v1", 1024, ["text"], [256, 384]),
   m("twelvelabs", "twelvelabs", "marengo3.0", 512, ["text", "image", "audio", "video"]),
   ...THROUGH_GATEWAY("gateway"),
   ...THROUGH_GATEWAY("openrouter"),
