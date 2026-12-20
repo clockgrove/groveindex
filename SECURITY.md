@@ -19,4 +19,4 @@ Never post secrets, credentials, tokens or personal data, yours or anyone else's
 
 ## Supported versions
 
-GroveIndex is in active development and has no supported release line yet. Report against the commit you tested.
+GroveIndex is in active development and has no supported release line. Report against the commit you tested.
