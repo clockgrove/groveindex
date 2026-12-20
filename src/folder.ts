@@ -97,6 +97,26 @@ export function resolveInside(dir: string, file: string): string {
   return abs;
 }
 
+/** Audio bytes as a loaded document: 10-second windows, or no views, and a hash saying so, when FFmpeg is needed and absent. */
+export async function audioDocument(
+  bytes: Uint8Array,
+  options: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = {},
+): Promise<LoadedDocument> {
+  const ffmpeg = isWav(bytes) ? null : resolveFfmpeg(options);
+  if (ffmpeg === null && !isWav(bytes)) {
+    // Its hash differs from the decoded file's, so the views are written once FFmpeg appears.
+    return { bytes, sha256: sha256Hex(`no-ffmpeg:${sha256Hex(bytes)}`), views: [] };
+  }
+  const samples = await decodeAudio(bytes, { ffmpeg });
+  const views = audioWindows(samples).map((w, i) => ({
+    view: `w${i}`,
+    kind: "audio" as const,
+    anchor: { startS: w.startS, endS: w.endS },
+    audio: encodeWav(w.samples),
+  }));
+  return { bytes, views };
+}
+
 export function folderSource(
   dir: string,
   options: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = {},
@@ -166,19 +186,7 @@ export function folderSource(
       if (!AUDIO_EXTENSIONS.has(extname(doc.path).slice(1).toLowerCase())) {
         return { bytes, views: [{ view: "", image: bytes }] };
       }
-      const ffmpeg = isWav(bytes) ? null : resolveFfmpeg(options);
-      if (ffmpeg === null && !isWav(bytes)) {
-        // Its hash differs from the decoded file's, so the views are written once FFmpeg appears.
-        return { bytes, sha256: sha256Hex(`no-ffmpeg:${sha256Hex(bytes)}`), views: [] };
-      }
-      const samples = await decodeAudio(bytes, { ffmpeg });
-      const views = audioWindows(samples).map((w, i) => ({
-        view: `w${i}`,
-        kind: "audio" as const,
-        anchor: { startS: w.startS, endS: w.endS },
-        audio: encodeWav(w.samples),
-      }));
-      return { bytes, views };
+      return audioDocument(bytes, options);
     },
     decoders: () => audioDecoders(options),
   };

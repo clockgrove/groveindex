@@ -9,6 +9,7 @@ export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
 export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
+export { FEED_FIELDS, type FeedSourceOptions, feedSource } from "./feed.ts";
 export { sha256Hex } from "./source.ts";
 export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
 export type {
