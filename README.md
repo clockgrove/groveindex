@@ -140,6 +140,8 @@ const { hits } = await index.find({ words: "lantern at the market", where: ["tag
 for (const hit of hits) console.log(hit.rank, hit.id, hit.score.toFixed(4));
 ```
 
+Besides `markdown`, a document can carry `bytes` (base64) with `mediaType`, a `file`, or `document`, a canonical document in GroveConvert's format (see [docs/documents.md](docs/documents.md)), with `assetBytes`, the base64 bytes of its extracted assets by asset id. Text bodies may be `text/markdown`, `text/plain`, `application/json`, `text/csv`, `text/vtt` or `application/x-subrip`. A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section or moment; GroveIndex keeps no copy of a pushed file. A hit's provenance lists `sourcePath` (a pushed `file`, on the index's machine), `sha256`, `size`, `mediaType` and `converter`.
+
 To run it without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` (also exported) as `embedder`. It then prints `1 lantern 0.0328`. The [recipes](docs/recipes.md) index your own catalog, serve an index and search public images. Public images, sounds and videos are searched apart from the index with `searchPublic({ words, media?, example?, providers?, limit?, licences? }, { embedder, audioEmbedder?, ffmpeg?, providers: publicProviders() })`.
 
 ## Use it from an agent
@@ -166,6 +168,7 @@ The agent gets the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `
 | [Concepts](docs/concepts.md)               | Documents, views, fields, collections, spaces, freshness, origins   |
 | [Command line](docs/cli.md)                | Every `gidx` command, option, environment variable and output       |
 | [Library reference](docs/library.md)       | Every export, the `Index` contract, queries, hits and filters       |
+| [Documents](docs/documents.md)             | The canonical document format, text media types, anchors and assets |
 | [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, object stores, public images |
 | [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source      |
 | [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                             |

@@ -126,23 +126,24 @@ await index.remove(["notes/1"]);
 
 A `PutDocument` has an `id` and exactly one body:
 
-| Body                    | What it is                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------ |
-| `markdown`              | The text, as markdown                                                          |
-| `bytes` and `mediaType` | File bytes, base64, and their media type                                       |
-| `file`                  | A path the calling process reads. A server never reads a path a request names. |
+| Body                    | What it is                                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `markdown`              | The text, as markdown                                                                                          |
+| `bytes` and `mediaType` | File bytes, base64, and their media type                                                                       |
+| `file`                  | A path the calling process reads. A server never reads a path a request names.                                 |
+| `document`              | A canonical document in GroveConvert's format, checked against its JSON Schema (see [Documents](documents.md)) |
 
-Optional keys: `uri` (defaults to `sourceUri`, then `id`), `fields` (declared ones only), `metadata`, `anchors` (`[{ anchor, text }]`, each a `text` view), `screenshot` (a base64 image, indexed as an extra view), `collection` (must match the index's), `via`, `sourceUri` and `retrievedAt`. Any other key is `invalid_input`.
+Optional keys: `uri` (defaults to `sourceUri`, then `id`), `fields` (declared ones only), `metadata`, `assetBytes` (with `document`: the base64 bytes of its extracted assets, by asset id), `screenshot` (a base64 image, indexed as an extra view), `collection` (must match the index's), `via`, `sourceUri` and `retrievedAt`. Any other key is `invalid_input`.
 
 Readable media types (`READABLE_MEDIA`):
 
-| Kind  | Media types                                                         |
-| ----- | ------------------------------------------------------------------- |
-| text  | `text/markdown`, `text/plain`, `application/json`                   |
-| image | `image/png`, `image/jpeg`, `image/webp`, `image/gif`                |
-| audio | `audio/wav`, `audio/x-wav`, `audio/mpeg`, `audio/flac`, `audio/ogg` |
+| Kind  | Media types                                                                                                   |
+| ----- | ------------------------------------------------------------------------------------------------------------- |
+| text  | `text/markdown`, `text/plain`, `application/json`, `text/csv`, `text/vtt`, `application/x-subrip`, `text/srt` |
+| image | `image/png`, `image/jpeg`, `image/webp`, `image/gif`                                                          |
+| audio | `audio/wav`, `audio/x-wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`                                           |
 
-Another media type is `unsupported_media`. A body over `bodyLimit` is `invalid_input`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, taking the media type from the extension.
+A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)); GroveIndex keeps no copy of a pushed file. Another media type is `unsupported_media`. A body over `bodyLimit` is `invalid_input`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, taking the media type from the extension.
 
 `put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is `{ written, unchanged, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`, with `written` and `unchanged` as id lists. Re-sending unchanged content writes nothing. Provenance does not count as content.
 

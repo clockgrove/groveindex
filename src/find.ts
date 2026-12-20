@@ -106,14 +106,26 @@ export async function hitRow(stores: Store[], row: Row): Promise<Row> {
   return row;
 }
 
-/** Keeps each document's first row, in the order given: its best view in that ranking. */
+/**
+ * Keeps each document's first row, in the order given: its best view in that ranking. When that
+ * row is the document's own text row, a later view of the document scoring the same takes its
+ * place, since it names where the text matched.
+ */
 export function bestViewPerDocument(hits: Hit[]): Hit[] {
-  const seen = new Set<string>();
-  return hits.filter((h) => {
+  const kept = new Map<string, Hit>();
+  for (const h of hits) {
     const doc = documentOf(h);
-    if (seen.has(doc)) return false;
+    const had = kept.get(doc);
+    if (!had) kept.set(doc, h);
+    else if (isDocumentTextRow(had.row) && !isDocumentTextRow(h.row) && h.score === had.score)
+      kept.set(doc, h);
+  }
+  const seen = new Set<string>();
+  return hits.flatMap((h) => {
+    const doc = documentOf(h);
+    if (seen.has(doc)) return [];
     seen.add(doc);
-    return true;
+    return [kept.get(doc) as Hit];
   });
 }
 
@@ -121,7 +133,9 @@ export function bestViewPerDocument(hits: Hit[]): Hit[] {
  * Reciprocal Rank Fusion over documents: each list is first cut to one row per document, its
  * best view there, and a document scores Σ 1 / (k + rank), rank from 1. A document keeps the
  * view of its best rank, earlier lists winning ties, so with the image-vector list first a
- * multi-view document answers at the view that looks most like the words.
+ * multi-view document answers at the view that looks most like the words. On a tie of rank a
+ * text or transcript view replaces an image view, and any real view replaces the document's own
+ * text row, so a hit names the page, section or moment that matched.
  */
 export function rrf(lists: Hit[][], k = RRF_K): Hit[] {
   const fused = new Map<string, { row: Row; score: number; best: number }>();
@@ -133,7 +147,14 @@ export function rrf(lists: Hit[][], k = RRF_K): Hit[] {
       if (!had) fused.set(doc, { row: h.row, score: add, best: i });
       else {
         had.score += add;
-        if (i < had.best) Object.assign(had, { row: h.row, best: i });
+        const better =
+          i < had.best ||
+          (i === had.best &&
+            !isDocumentTextRow(h.row) &&
+            ((had.row.viewKind === "image" &&
+              (h.row.viewKind === "text" || h.row.viewKind === "transcript")) ||
+              isDocumentTextRow(had.row)));
+        if (better) Object.assign(had, { row: h.row, best: i });
       }
     });
   }
