@@ -47,7 +47,7 @@ A hit names the page by its URL, and carries its fields and where it came from:
 ```json
 {
   "rank": 1,
-  "view": "",
+  "view": "m0",
   "media": "text",
   "shared": {
     "id": "https://example.com/harbour",

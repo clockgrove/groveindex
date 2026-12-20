@@ -272,6 +272,15 @@ describe("workiq", () => {
     );
     await assert.rejects(fromFormat("workiq", { structuredContent: { results: [] } }), invalid());
   });
+
+  it("refuses a retrieve hit without text, naming it", async () => {
+    await assert.rejects(
+      fromFormat("workiq", {
+        structuredContent: { retrievalHits: [{ entityId: "empty-1", snippet: "Harbour" }] },
+      }),
+      invalid("empty-1"),
+    );
+  });
 });
 
 describe("fetchPublicImage", () => {
@@ -312,6 +321,8 @@ describe("fetchPublicImage", () => {
       "198.51.101.1",
       "203.0.114.1",
       "2001:4860::8888",
+      "2001:2:1::1",
+      "4000::1",
     ]) {
       assert.equal(isPublicAddress(ip), true, ip);
     }
@@ -343,6 +354,10 @@ describe("fetchPublicImage", () => {
       "2002:a00:1::1",
       "2001:db8::1",
       "2001:0:4136:e378::1",
+      "2001:2::1",
+      "3fff::1",
+      "3fff:fff::1",
+      "5f00::1",
       "100::1",
       "fec0::1",
       "fe80::1",

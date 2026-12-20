@@ -260,6 +260,11 @@ function retrieved(item: Obj, i: number): PutDocument {
   const uri = sourceOf(item);
   const id = firstString(item.entityId, item.id) ?? uri;
   if (id === undefined) throw invalid(`workiq item ${i} has no entityId, id or source URL.`);
+  if (textKey === undefined) {
+    throw invalid(
+      `workiq item ${i} (${id}) has no markdown, content or text, and no base64Content.`,
+    );
+  }
   const fields: FieldMap = {};
   const sensitivity = label(item.sensitivityLabel);
   if (sensitivity !== undefined) fields.sensitivityLabel = sensitivity;
@@ -272,7 +277,7 @@ function retrieved(item: Obj, i: number): PutDocument {
   }
   const doc: PutDocument = {
     id,
-    markdown: textKey === undefined ? "" : (item[textKey] as string),
+    markdown: item[textKey] as string,
     fields,
     metadata,
     via: "workiq",
@@ -348,6 +353,9 @@ export function isPublicAddress(ip: string): boolean {
   if (g0 === 0x64 && g1 === 0xff9b) return false;
   if (g0 === 0x2002) return false;
   if (g0 === 0x2001 && (g1 === 0 || g1 === 0xdb8)) return false; // Teredo, documentation
+  if (g0 === 0x2001 && g1 === 2 && g2 === 0) return false; // benchmarking (2001:2::/48)
+  if ((g0 & 0xfff0) === 0x3ff0) return false; // documentation (3fff::/20)
+  if (g0 === 0x5f00) return false; // SRv6 SIDs (5f00::/16)
   if (g0 === 0x100 && g1 === 0 && g2 === 0 && g3 === 0) return false; // discard-only
   return true;
 }
