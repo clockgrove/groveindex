@@ -291,6 +291,36 @@ describe("hosted embedders through the OpenRouter route", () => {
     }
   });
 
+  it("sends Gemini Embedding 2 one input per request, pinned to google-vertex with zdr", async () => {
+    const rec = replay(
+      () =>
+        new Response(
+          JSON.stringify({
+            id: "gen-emb-g",
+            object: "list",
+            model: "google/gemini-embedding-2",
+            data: [{ object: "embedding", index: 0, embedding: [1, ...new Array(767).fill(0)] }],
+            usage: { prompt_tokens: 1, total_tokens: 1 },
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    );
+    const e = make(rec.fn, { vendor: "google", model: "gemini-embedding-2", dimension: 768 });
+    const out = await e.embedTexts(["alpha", "beta", "gamma"]);
+    assert.equal(out.length, 3);
+    assert.deepEqual(
+      rec.seen.map((s) => s.body.input),
+      [["alpha"], ["beta"], ["gamma"]],
+    );
+    for (const s of rec.seen) {
+      assert.deepEqual(s.body.provider, {
+        only: ["google-vertex"],
+        allow_fallbacks: false,
+        zdr: true,
+      });
+    }
+  });
+
   it("lets an error onUsage throws reach the caller as thrown", async () => {
     const rec = fromFixture(fixture("text-batch"));
     const boom = new Error("ledger full");
