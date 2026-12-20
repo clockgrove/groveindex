@@ -43,7 +43,8 @@
     "prepack": "tsc -p tsconfig.build.json",
     "format": "biome format --write .",
     "test": "node --test \"test/**/*.test.ts\" \"packages/*/test/**/*.test.ts\"",
-    "pin-model": "node scripts/pin-model.ts"
+    "pin-model": "node scripts/pin-model.ts",
+    "release": "node scripts/release.ts"
   },
   "dependencies": {
     "@clockgrove/groveindex-store": "workspace:*",
