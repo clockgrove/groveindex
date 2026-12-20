@@ -30,7 +30,7 @@ import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./
 import { parse as parseYaml } from "yaml";
 import { CLAP_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { loadClap } from "./clap.ts";
-import { chosenSpeech, loadSpeech, speechManifest } from "./speech.ts";
+import { chooseSpeech, chosenSpeech, loadSpeech, speechManifests } from "./speech.ts";
 import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
@@ -71,6 +71,8 @@ export interface SurfaceOptions {
   sceneThreshold?: number;
   /** The longest gap, in seconds, between video frames. */
   frameEveryS?: number;
+  /** The speech model, by id; the recorded choice when absent. */
+  speech?: string;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
@@ -81,7 +83,7 @@ export { defaultModelsDir, defaultStateDir };
 
 type FolderOptions = Pick<
   SurfaceOptions,
-  "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state" | "models"
+  "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state" | "models" | "speech"
 > & {
   /** Converters besides the built-in ones, such as a hosted one; each runs only when named by `convertWith`. */
   converters?: Converter[];
@@ -115,7 +117,8 @@ export async function loadEmbedder(
 /** The audio–text space public audio is ranked in; without it an audio search cannot run. */
 async function loadAudioSpace(g: SurfaceOptions): Promise<Embedder> {
   if (g.embedder === "scripted") return new ScriptedAudioEmbedder();
-  const space = (await installedAudioModels(g.models ?? defaultModelsDir())).spaces?.[0];
+  const space = (await installedAudioModels(g.models ?? defaultModelsDir(), {}, g.speech))
+    .spaces?.[0];
   if (space === undefined) {
     const piece = missingPiece("clap");
     throw new GroveIndexError("model_missing", `The audio model is not installed. ${piece.fix}`, {
@@ -190,7 +193,9 @@ export async function openSurfaceIndex(
   }
   const embedder = await loadEmbedder(o);
   const audio =
-    o.embedder === "scripted" ? {} : await installedAudioModels(o.models ?? defaultModelsDir());
+    o.embedder === "scripted"
+      ? {}
+      : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
   const spaces = [
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
     ...(o.spaces ?? []),
@@ -218,6 +223,7 @@ export async function installedAudioModels(
     clap?: typeof loadClap;
     speech?: typeof loadSpeech;
   } = {},
+  speechId?: string,
 ): Promise<{ spaces?: Embedder[]; transcriber?: Transcriber }> {
   const present = async (m: ModelManifest): Promise<boolean> => {
     for (const f of m.files) {
@@ -228,10 +234,10 @@ export async function installedAudioModels(
   const clap = (await present(CLAP_MANIFEST))
     ? await (loaders.clap ?? loadClap)(modelsDir)
     : undefined;
-  const chosen = await chosenSpeech(modelsDir);
-  const speech = (await present(speechManifest(chosen)))
-    ? await (loaders.speech ?? loadSpeech)(chosen, modelsDir)
-    : undefined;
+  const chosen = speechId ?? (await chosenSpeech(modelsDir));
+  let speechReady = true;
+  for (const m of speechManifests(chosen)) if (!(await present(m))) speechReady = false;
+  const speech = speechReady ? await (loaders.speech ?? loadSpeech)(chosen, modelsDir) : undefined;
   return {
     ...(clap !== undefined && { spaces: [clap] }),
     ...(speech !== undefined && { transcriber: speech }),
@@ -240,7 +246,7 @@ export async function installedAudioModels(
 
 /** Records the browser pages are captured with when one is chosen (no choice keeps the recorded one), then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
-  o: Pick<SurfaceOptions, "models" | "state">,
+  o: Pick<SurfaceOptions, "models" | "state" | "speech">,
   onProgress?: (message: string) => void,
   browser: BrowserChoice = {},
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
@@ -248,8 +254,10 @@ export async function setup(
   if (Object.keys(browser).length > 0) {
     await recordBrowserChoice(o.state ?? defaultStateDir(), browser);
   }
+  const modelsDir = o.models ?? defaultModelsDir();
+  if (o.speech !== undefined) await chooseSpeech(modelsDir, o.speech);
   return setupBaseline({
-    modelsDir: o.models ?? defaultModelsDir(),
+    modelsDir,
     ...(onProgress !== undefined && { onProgress }),
     ...seams,
   });
@@ -257,7 +265,7 @@ export async function setup(
 
 /** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser choice, so the recorded one is kept. */
 export function mcpSetup(
-  o: Pick<SurfaceOptions, "models" | "state">,
+  o: Pick<SurfaceOptions, "models" | "state" | "speech">,
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
 ): () => Promise<BaselineReadiness> {
   return () => setup(o, undefined, {}, seams);
@@ -406,7 +414,9 @@ export async function folderStatus(
     ...status,
     ...(decoders !== undefined && { decoders }),
     ...(conversion !== undefined && { conversion }),
-    baseline: await baselineReadiness(o.models ?? defaultModelsDir()),
+    baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
+      ...(o.speech !== undefined && { speech: o.speech }),
+    }),
   };
 }
 

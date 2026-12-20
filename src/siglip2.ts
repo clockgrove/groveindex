@@ -17,7 +17,7 @@ const NEEDS_SETUP =
 export async function assertModelFiles(
   modelsDir: string,
   manifest: ModelManifest = MODEL_MANIFEST,
-  piece: "siglip2" | "clap" | "whisper" = "siglip2",
+  piece: "siglip2" | "clap" | "speech" = "siglip2",
 ): Promise<string> {
   const dir = modelFolder(modelsDir, manifest);
   const missing: string[] = [];

@@ -125,7 +125,7 @@ describe("gidx over a folder with audio", () => {
       assert.deepEqual(Object.keys(s.baseline.pieces), [
         "siglip2",
         "clap",
-        "whisper",
+        "speech",
         "ffmpeg",
         "browser",
       ]);
@@ -133,7 +133,7 @@ describe("gidx over a folder with audio", () => {
         assert.equal(p.installed, false);
       }
       const r = await gidx(args);
-      for (const name of ["siglip2", "clap", "whisper", "ffmpeg", "browser"]) {
+      for (const name of ["siglip2", "clap", "speech", "ffmpeg", "browser"]) {
         assert.match(r.stdout, new RegExp(`^baseline ${name}: missing \\(run gidx setup\\)$`, "m"));
       }
     } finally {
@@ -538,14 +538,32 @@ describe("gidx serve blob source flags", () => {
     assert.equal(blobSourceOptions({}), undefined);
   });
 
-  test("gidx setup takes no target and no --speech", async () => {
-    for (const args of [
-      ["setup", "audio", "--json"],
-      ["setup", "--speech", "whisper-large-v3-turbo", "--json"],
-    ]) {
-      const r = await gidx(args);
-      assert.equal(r.code, 1);
-      assert.match(r.stderr, /unknown (argument|option)|too many arguments/i);
+  test("gidx setup takes no target", async () => {
+    const r = await gidx(["setup", "audio", "--json"]);
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /unknown (argument|option)|too many arguments/i);
+  });
+
+  test("--speech names a speech model, and status reports the chosen one's piece", async () => {
+    const models = await tempDir("cli-speech");
+    const own = await tempDir("cli-speech-folder");
+    try {
+      const args = ["status", ...common(own), "--models", models, "--json"];
+      const bad = await gidx([...args, "--speech", "nope"]);
+      assert.equal(bad.code, 1);
+      assert.match(bad.stderr, /invalid_input|Unknown speech model "nope"/);
+      const whisper = JSON.parse((await gidx(args)).stdout).baseline.pieces.speech;
+      assert.equal(whisper.title, "Whisper large-v3-turbo speech model");
+      const parakeet = JSON.parse(
+        (await gidx([...args, "--speech", "parakeet-tdt-0.6b-v2"])).stdout,
+      ).baseline.pieces.speech;
+      assert.equal(parakeet.title, "Parakeet TDT 0.6B v2 speech model (English)");
+      assert.equal(parakeet.version, "84b478d541cdbf0c296a7ab5f1e20a6f8f998114");
+      assert.equal(parakeet.bytes, 661288526 + 1807522);
+      assert.equal(parakeet.installed, false);
+    } finally {
+      await cleanup(models);
+      await cleanup(own);
     }
   });
 

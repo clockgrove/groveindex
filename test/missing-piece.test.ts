@@ -50,7 +50,7 @@ describe("an error caused by a missing baseline piece names it and the fix", () 
     const cases = [
       ["siglip2", () => loadSiglip2(dir, { ...MODEL_MANIFEST }, { platform })],
       ["clap", () => loadClap(dir, { ...CLAP_MANIFEST }, { platform })],
-      ["whisper", () => loadWhisper(dir, { ...WHISPER_MANIFEST }, { platform })],
+      ["speech", () => loadWhisper(dir, { ...WHISPER_MANIFEST }, { platform })],
     ] as const;
     for (const [piece, load] of cases) {
       await assert.rejects(load(), (e) => {

@@ -177,8 +177,8 @@ export async function loadParakeet(
 ): Promise<Transcriber> {
   assertSupportedPlatform(options.platform);
   const vad = options.vad ?? SILERO_VAD_MANIFEST;
-  await assertModelFiles(modelsDir, manifest, "whisper");
-  await assertModelFiles(modelsDir, vad, "whisper");
+  await assertModelFiles(modelsDir, manifest, "speech");
+  await assertModelFiles(modelsDir, vad, "speech");
   const engine =
     options.engine ??
     sherpaEngine(

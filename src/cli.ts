@@ -15,6 +15,7 @@ import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
 import { startServer } from "./server.ts";
+import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
 import { packageVersion } from "./version.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import {
@@ -81,6 +82,7 @@ const pieceLine = (p: BaselinePiece): string =>
 const folderOptions = (g: Globals) => ({
   ...(g.state !== undefined && { state: g.state }),
   ...(g.models !== undefined && { models: g.models }),
+  ...(g.speech !== undefined && { speech: g.speech }),
   ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
   ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
   ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
@@ -227,6 +229,10 @@ function build(io: Io): Command {
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
     .option(
+      "--speech <id>",
+      `the speech model: ${SPEECH_MODELS.join(" or ")} (default ${DEFAULT_SPEECH_MODEL}); gidx setup records it`,
+    )
+    .option(
       "--state <dir>",
       "GroveIndex's state directory: the feed cache, web captures and the browser choice (default GIDX_STATE, then the user cache folder)",
     )
@@ -310,6 +316,12 @@ function build(io: Io): Command {
 
   const globals = (cmd: Command): Globals => {
     const g = cmd.optsWithGlobals<Globals>();
+    if (g.speech !== undefined && !isSpeechModel(g.speech)) {
+      throw invalid(
+        `Unknown speech model "${g.speech}".`,
+        `Choose one of: ${SPEECH_MODELS.join(", ")}.`,
+      );
+    }
     const name: unknown = g.embedder;
     if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
       g.embedder = hosted(
