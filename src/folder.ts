@@ -30,24 +30,40 @@ const SIDECAR_KEYS = [
   "creator",
 ] as const;
 
-/** The provenance a saved public image keeps in its hidden sidecar `.<name>.public.json`; nothing when absent or unreadable. */
+/** The provenance a saved public image keeps in its hidden sidecar `.<name>.public.json`; nothing when absent. A sidecar that cannot be read or parsed throws. */
 async function readSidecar(
   abs: string,
 ): Promise<{ fields: Record<string, string>; stamp: string } | undefined> {
   const path = join(dirname(abs), `.${basename(abs)}.public.json`);
+  let text: string;
+  let s: Awaited<ReturnType<typeof stat>>;
   try {
-    const [text, s] = await Promise.all([readFile(path, "utf8"), stat(path)]);
-    const parsed: unknown = JSON.parse(text);
-    if (typeof parsed !== "object" || parsed === null) return undefined;
-    const fields: Record<string, string> = {};
-    for (const key of SIDECAR_KEYS) {
-      const v = (parsed as Record<string, unknown>)[key];
-      if (typeof v === "string") fields[key] = v;
-    }
-    return { fields, stamp: `${s.size}:${s.mtimeMs}` };
-  } catch {
-    return undefined;
+    [text, s] = await Promise.all([readFile(path, "utf8"), stat(path)]);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
   }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new GroveIndexError("invalid_input", `The public sidecar "${path}" is not JSON.`, {
+      hint: "Save the hit again, or delete the sidecar and its image.",
+      details: { path, error: e instanceof Error ? e.message : String(e) },
+    });
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new GroveIndexError("invalid_input", `The public sidecar "${path}" is not an object.`, {
+      hint: "Save the hit again, or delete the sidecar and its image.",
+      details: { path },
+    });
+  }
+  const fields: Record<string, string> = {};
+  for (const key of SIDECAR_KEYS) {
+    const v = (parsed as Record<string, unknown>)[key];
+    if (typeof v === "string") fields[key] = v;
+  }
+  return { fields, stamp: `${s.size}:${s.mtimeMs}` };
 }
 
 /** `file` resolved against `dir`; throws `invalid_input` when the result is outside `dir`. */

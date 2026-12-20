@@ -11,6 +11,9 @@ import type { PublicQuery, PublicResult } from "./public/search.ts";
 import { exampleFromFile, indexFolder } from "./surface.ts";
 import { packageVersion } from "./version.ts";
 
+/** How many savable find_public hits the server remembers for save_public; the oldest go first. */
+const FOUND_MAX = 1000;
+
 export interface McpContext {
   /** The folder `index` indexes and example files are read from. */
   folder: string;
@@ -151,6 +154,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   );
 
   const searchPublic = ctx.public;
+  /** Savable hits find_public returned, newest last; providers whose rules keep nothing are left out. */
   const found = new Map<string, PublicHit>();
   const foundKey = (provider: string, id: string) => JSON.stringify([provider, id]);
   if (searchPublic !== undefined) {
@@ -185,7 +189,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
             ...(dryRun !== undefined && { dryRun }),
           };
           const r = await searchPublic(query);
-          for (const h of r.hits) found.set(foundKey(h.provider, h.id), h);
+          const savable = new Set(r.providers.filter((p) => p.rules.save).map((p) => p.id));
+          for (const h of r.hits) {
+            if (!savable.has(h.provider)) continue;
+            const k = foundKey(h.provider, h.id);
+            found.delete(k);
+            found.set(k, h);
+          }
+          while (found.size > FOUND_MAX) found.delete(found.keys().next().value as string);
           return {
             notice: SHARED_NOTICE,
             hits: r.hits.map((h) => ({

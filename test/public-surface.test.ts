@@ -525,6 +525,20 @@ describe("find_public", () => {
           hits.map((h) => h.shared.id),
           [data.id],
         );
+
+        const braveFound = await client.callTool({
+          name: "find_public",
+          arguments: { words: "stone bridge fog", providers: ["brave"] },
+        });
+        const braveHits = (braveFound.structuredContent as { hits: { shared: { id: string } }[] })
+          .hits;
+        assert.ok(braveHits.length > 0);
+        const braveSave = await client.callTool({
+          name: "save_public",
+          arguments: { provider: "brave", id: braveHits[0]?.shared.id },
+        });
+        assert.equal(braveSave.isError, true);
+        assert.match(JSON.stringify(braveSave.content), /find_public first/);
       },
       { ...childEnv, ...KEYS },
     );

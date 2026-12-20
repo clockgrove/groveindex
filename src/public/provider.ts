@@ -153,6 +153,27 @@ export interface PublicHit extends PublicCandidate {
 export const PUBLIC_USER_AGENT = `GroveIndex/${packageVersion} (https://github.com/clockgrove/groveindex; public image search)`;
 
 /** Fetches with a 15 s timeout through ctx and throws GroveIndexError("remote_failed") on a non-2xx status. */
+/** Query parameters that carry an API key, removed from every URL GroveIndex records or reports. */
+const SECRET_PARAMS = ["key", "api_key", "client_id", "access_key"];
+
+/** `url` without the query parameters that carry an API key. */
+export function redactUrl(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  let changed = false;
+  for (const name of SECRET_PARAMS) {
+    if (u.searchParams.has(name)) {
+      u.searchParams.delete(name);
+      changed = true;
+    }
+  }
+  return changed ? u.toString() : url;
+}
+
 export async function providerFetch(
   ctx: PublicContext,
   purpose: PublicCallPurpose,
@@ -167,7 +188,7 @@ export async function providerFetch(
     throw new GroveIndexError(
       "remote_failed",
       `${purpose} request failed with HTTP ${response.status}`,
-      { details: { url, status: response.status } },
+      { details: { url: redactUrl(url), status: response.status } },
     );
   }
   return response;

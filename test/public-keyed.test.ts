@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { pexelsProvider } from "../src/public/pexels.ts";
 import { pixabayProvider } from "../src/public/pixabay.ts";
-import { PUBLIC_USER_AGENT, type PublicContext } from "../src/public/provider.ts";
+import {
+  PUBLIC_USER_AGENT,
+  type PublicContext,
+  providerFetch,
+  redactUrl,
+} from "../src/public/provider.ts";
+import { searchPublic } from "../src/public/search.ts";
 import { unsplashProvider } from "../src/public/unsplash.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { fixture, type PublicServer, startPublicServer } from "./helpers/public-server.ts";
 
 const ctx: PublicContext = { fetch: (_p, url, init) => fetch(url, init) };
@@ -243,4 +250,53 @@ test("a licence filter that excludes the site licence makes no request", async (
     assert.equal(providers[2]?.plan?.({ words: "x", limit: 5, licences: ["cc0"] }), 0);
     assert.equal(server.requests.length, 0);
   });
+});
+
+test("a dry run asks the plan with the query's licences", async () => {
+  await withServer(pixabayRoutes, async (server) => {
+    const providers = [
+      pixabayProvider({ env: { PIXABAY_API_KEY: "k", GIDX_PIXABAY_URL: server.base } }),
+    ];
+    const embedder = new ScriptedEmbedder();
+    const excluded = await searchPublic(
+      { words: "blossom", providers: ["pixabay"], licences: ["cc0"], dryRun: true },
+      { embedder, providers },
+    );
+    assert.equal(excluded.planned[0]?.search, 0);
+    const kept = await searchPublic(
+      { words: "blossom", providers: ["pixabay"], licences: ["pixabay"], dryRun: true },
+      { embedder, providers },
+    );
+    assert.equal(kept.planned[0]?.search, 1);
+    assert.equal(server.requests.length, 0);
+  });
+});
+
+test("an API key in the URL is never recorded or reported", async () => {
+  await withServer(pixabayRoutes, async (server) => {
+    const secret = "pixa-secret-key";
+    const providers = [
+      pixabayProvider({ env: { PIXABAY_API_KEY: secret, GIDX_PIXABAY_URL: server.base } }),
+    ];
+    const r = await searchPublic(
+      { words: "blossom", providers: ["pixabay"], limit: 2 },
+      { embedder: new ScriptedEmbedder(), providers },
+    );
+    assert.ok(r.calls.some((c) => c.purpose === "search"));
+    assert.ok(server.requests.some((q) => q.path.includes(secret)));
+    assert.equal(JSON.stringify(r).includes(secret), false);
+
+    await assert.rejects(
+      providerFetch(ctx, "search", `${server.base}/missing?q=x&key=${secret}&api_key=${secret}`),
+      (e: Error & { details?: { url?: string } }) => {
+        assert.equal(JSON.stringify(e.details).includes(secret), false);
+        assert.equal(e.details?.url, `${server.base}/missing?q=x`);
+        return true;
+      },
+    );
+  });
+  assert.equal(
+    redactUrl("https://serpapi.com/search.json?engine=google_images&q=a&api_key=s"),
+    "https://serpapi.com/search.json?engine=google_images&q=a",
+  );
 });

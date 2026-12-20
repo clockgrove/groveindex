@@ -78,7 +78,6 @@ describe("a plain folder as a source", () => {
       "public/unsplash/a.jpg": "pixels",
       "public/unsplash/.a.jpg.public.json": sidecar,
       "public/unsplash/b.jpg": "pixels",
-      "public/unsplash/.b.jpg.public.json": "{not json",
     });
     const before = await folderSource(root).list();
     assert.deepEqual(
@@ -100,6 +99,18 @@ describe("a plain folder as a source", () => {
     const after = await folderSource(root).list();
     assert.notEqual(after[0]?.version, before[0]?.version);
     assert.equal(after[1]?.version, before[1]?.version);
+  });
+
+  it("throws on a public sidecar that is not JSON", async () => {
+    const root = await folder({
+      "public/unsplash/b.jpg": "pixels",
+      "public/unsplash/.b.jpg.public.json": "{not json",
+    });
+    await assert.rejects(folderSource(root).list(), (e: GroveIndexError) => {
+      assert.equal(e.code, "invalid_input");
+      assert.match(e.message, /\.b\.jpg\.public\.json/);
+      return true;
+    });
   });
 
   it("loads a file's bytes as its one view", async () => {

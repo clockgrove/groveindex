@@ -81,13 +81,6 @@ export function publicSurface(
   };
 }
 
-/** Searches public image libraries. */
-export function publicSearch(
-  o: Pick<SurfaceOptions, "embedder" | "models">,
-): (query: PublicQuery) => Promise<PublicResult> {
-  return publicSurface({ folder: "", ...o }).search;
-}
-
 export async function openSurfaceIndex(
   o: SurfaceOptions,
   { readOnly }: { readOnly?: boolean } = {},

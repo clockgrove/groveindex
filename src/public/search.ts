@@ -4,6 +4,7 @@ import { GroveIndexError } from "../errors.ts";
 import { RRF_K } from "../find.ts";
 import {
   isLicence,
+  redactUrl,
   requireCredential,
   type PublicCall,
   type PublicCandidate,
@@ -117,7 +118,10 @@ export async function searchPublic(
   const planned = selected.map((p) => ({
     provider: p.id,
     paid: p.paid,
-    search: limit === 0 ? 0 : (p.plan?.({ words: query.words, limit: pool }) ?? 1),
+    search:
+      limit === 0
+        ? 0
+        : (p.plan?.({ words: query.words, limit: pool, ...(licences ? { licences } : {}) }) ?? 1),
     thumbnails: limit === 0 ? 0 : pool,
   }));
   const plannedCalls = planned.reduce((n, x) => n + x.search + x.thumbnails, 0);
@@ -145,7 +149,7 @@ export async function searchPublic(
         provider,
         purpose,
         method: init?.method ?? "GET",
-        url,
+        url: redactUrl(url),
         status: null,
       };
       calls.push(call);
@@ -173,7 +177,7 @@ export async function searchPublic(
   ): void => {
     const message = e instanceof Error ? e.message : String(e);
     const call = calls.findLast(
-      (c) => c.provider === provider && (url === undefined || c.url === url),
+      (c) => c.provider === provider && (url === undefined || c.url === redactUrl(url)),
     );
     if (call) {
       call.error ??= message;
@@ -182,7 +186,7 @@ export async function searchPublic(
         provider,
         purpose,
         method: "GET",
-        url: url ?? "",
+        url: url === undefined ? "" : redactUrl(url),
         status: null,
         error: message,
       });
