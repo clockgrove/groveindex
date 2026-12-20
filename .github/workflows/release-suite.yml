@@ -1,0 +1,53 @@
+name: Release suite
+
+# What a change's `ci` check leaves out: lint, type check and tests on Linux, macOS and Windows. Runs
+# before each release, weekly so a platform break surfaces within a week, and by hand. Never a required
+# check: per-change CI stays Linux-only and fast.
+on:
+  schedule:
+    - cron: "29 13 * * 1" # weekly, Monday
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: release-suite-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" # Corepack fetches package.json's pnpm without asking
+
+jobs:
+  platforms:
+    name: check and test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Lint and type-check
+        run: corepack pnpm check
+
+      - name: Test
+        run: corepack pnpm test
