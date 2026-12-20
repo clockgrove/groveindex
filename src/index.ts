@@ -1,4 +1,5 @@
 export * from "./contract.ts";
+export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
 export { openIndex } from "./open-index.ts";

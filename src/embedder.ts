@@ -1,3 +1,5 @@
+import type { HostedDescriptor } from "./hosted/embedder.ts";
+
 /** What an embedder takes in. */
 export type EmbedderInput = "image" | "text" | "audio" | "video";
 
@@ -54,3 +56,10 @@ export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
   }
   return na === 0 || nb === 0 ? 0 : d / Math.sqrt(na * nb);
 }
+
+/** The key a space is stored and cached under: its id and revision. */
+export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
+
+/** The `hosted` descriptor a hosted embedder carries; undefined for any other embedder. */
+export const hostedOf = (e: Embedder): HostedDescriptor | undefined =>
+  (e as { hosted?: HostedDescriptor }).hosted;
