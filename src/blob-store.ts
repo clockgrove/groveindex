@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { fileAdapter } from "./blob-store-file.ts";
+import { httpsAdapter } from "./blob-store-https.ts";
 
 export const STORE_OPERATIONS = ["put", "get", "has", "list", "remove", "share"] as const;
 export type StoreOperation = (typeof STORE_OPERATIONS)[number];
@@ -170,10 +172,8 @@ const publicUri = (uri: URL): string => {
   return copy.href;
 };
 
-// file and https adapters are added by their own modules
-function builtInAdapters(): StoreAdapter[] {
-  return [];
-}
+// A function, not a constant: the adapter modules import this one.
+const builtInAdapters = (): StoreAdapter[] => [fileAdapter, httpsAdapter];
 
 function wrapBackendAsStore(uri: URL, backend: StoreBackend): BlobStore {
   const scheme = uri.protocol.slice(0, -1);
@@ -209,6 +209,11 @@ function wrapBackendAsStore(uri: URL, backend: StoreBackend): BlobStore {
       const put = backend.put;
       if (!put) {
         throw new StoreError("unsupported", `The ${scheme} store does not accept writes`, {
+          details: { operation: "put" },
+        });
+      }
+      if (!(bytes instanceof Uint8Array)) {
+        throw new StoreError("invalid_input", "put takes a Uint8Array", {
           details: { operation: "put" },
         });
       }

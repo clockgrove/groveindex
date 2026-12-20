@@ -124,6 +124,17 @@ describe("blob store", () => {
     });
   });
 
+  it("ships file and https, and names them when refusing a scheme", async () => {
+    assert.deepEqual(new StoreRegistry().schemes(), ["file", "https"]);
+    await assert.rejects(openBlobStore("s3://bucket/prefix"), (e: unknown) => {
+      assert.ok(e instanceof StoreError);
+      assert.equal(e.kind, "unknown_scheme");
+      assert.equal(e.message, 'No store adapter serves "s3"; available schemes: file, https');
+      assert.deepEqual(e.details.schemes, ["file", "https"]);
+      return true;
+    });
+  });
+
   it("refuses an unparsable URI", async () => {
     await rejectsKind(registryWith(memAdapter()).open("not a uri"), "invalid_input");
   });
