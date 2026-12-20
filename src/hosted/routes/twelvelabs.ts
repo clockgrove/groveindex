@@ -1,5 +1,6 @@
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
+import { PEERS } from "../peer.ts";
 import { HttpStatusError, type RouteFactory, type RouteJobStatus } from "../route.ts";
 
 function mean(vectors: number[][]): number[] {
@@ -28,7 +29,7 @@ async function loadSdk(): Promise<typeof import("twelvelabs-js")> {
       "invalid_input",
       "the twelvelabs route needs the optional peer twelvelabs-js",
       {
-        hint: "install twelvelabs-js@1.3.8 beside GroveIndex",
+        hint: `install twelvelabs-js@${PEERS["twelvelabs-js"]} beside GroveIndex`,
       },
     );
   }
