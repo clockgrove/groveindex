@@ -3,8 +3,15 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { extname, join } from "node:path";
-import { type Example, type Index, type SyncResult, syncSource } from "./contract.ts";
-import { AUDIO_EXTENSIONS } from "./audio.ts";
+import {
+  type Example,
+  type Index,
+  type IndexStatus,
+  type SyncResult,
+  syncSource,
+  toBase64,
+} from "./contract.ts";
+import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
@@ -64,7 +71,6 @@ export async function openSurfaceIndex(
       spaces: [new ScriptedAudioEmbedder()],
       transcriber: new ScriptedTranscriber(),
     }),
-    ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     fields: FOLDER_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
@@ -88,6 +94,21 @@ export function indexFolder(
   return syncSource(index, folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }), o);
 }
 
+/**
+ * The index's status, with the audio decoders of the folder source `indexFolder` decodes with:
+ * here, on this machine, also when the index is remote.
+ */
+export async function folderStatus(
+  index: Index,
+  folder: string,
+  { ffmpeg }: { ffmpeg?: string } = {},
+): Promise<IndexStatus> {
+  const { decoders: _theirs, ...status } = await index.status();
+  if (!(await index.describe()).media.includes("audio")) return status;
+  const decoders = folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }).decoders?.();
+  return { ...status, ...(decoders !== undefined && { decoders }) };
+}
+
 /** The package's version, from its package.json. */
 export const packageVersion = (
   JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
@@ -95,8 +116,15 @@ export const packageVersion = (
   }
 ).version;
 
-/** Reads an example file; a file that cannot be read is `invalid_input` naming the path. */
-export async function exampleFromFile(path: string): Promise<Example> {
+/**
+ * Reads an example file; a file that cannot be read is `invalid_input` naming the path. An audio
+ * file is decoded as the folder source decodes it (FFmpeg for all but WAV) and sent as a 48 kHz
+ * mono 16-bit WAV, the form every indexed window has.
+ */
+export async function exampleFromFile(
+  path: string,
+  { ffmpeg }: { ffmpeg?: string } = {},
+): Promise<Example> {
   let bytes: Buffer;
   try {
     bytes = await readFile(path);
@@ -107,10 +135,12 @@ export async function exampleFromFile(path: string): Promise<Example> {
       cause: e,
     });
   }
-  const data = bytes.toString("base64");
-  return AUDIO_EXTENSIONS.has(extname(path).slice(1).toLowerCase())
-    ? { audio: data }
-    : { image: data };
+  if (!AUDIO_EXTENSIONS.has(extname(path).slice(1).toLowerCase())) {
+    return { image: bytes.toString("base64") };
+  }
+  const data = new Uint8Array(bytes);
+  const found = isWav(data) ? null : resolveFfmpeg(ffmpeg === undefined ? {} : { ffmpeg });
+  return { audio: toBase64(encodeWav(await decodeAudio(data, { ffmpeg: found }))) };
 }
 
 export async function closeIndex(index: Index): Promise<void> {

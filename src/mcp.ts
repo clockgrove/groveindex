@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Example, FindQuery, Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { resolveInside } from "./folder.ts";
-import { exampleFromFile, indexFolder, momentOf, packageVersion } from "./surface.ts";
+import { exampleFromFile, folderStatus, indexFolder, momentOf, packageVersion } from "./surface.ts";
 
 export interface McpContext {
   /** The folder `index` indexes and example files are read from. */
@@ -48,8 +48,13 @@ const exampleInput = z.union([
   z.object({ file: z.string() }).strict(),
 ]);
 
-async function toExample(folder: string, e: z.infer<typeof exampleInput>): Promise<Example> {
-  if ("file" in e) return exampleFromFile(resolveInside(folder, e.file));
+async function toExample(ctx: McpContext, e: z.infer<typeof exampleInput>): Promise<Example> {
+  if ("file" in e) {
+    return exampleFromFile(
+      resolveInside(ctx.folder, e.file),
+      ctx.ffmpeg === undefined ? {} : { ffmpeg: ctx.ffmpeg },
+    );
+  }
   return e;
 }
 
@@ -119,7 +124,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
         }
-        const like = await Promise.all((examples ?? []).map((e) => toExample(ctx.folder, e)));
+        const like = await Promise.all((examples ?? []).map((e) => toExample(ctx, e)));
         const query: FindQuery = {
           ...(words !== undefined && { words }),
           ...(like.length > 0 && { like }),
@@ -169,7 +174,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
   server.registerTool(
     "status",
     { description: "Show the index's state.", inputSchema: {}, outputSchema: loose },
-    () => run(async () => ({ ...(await (await index()).status()) })),
+    () =>
+      run(async () => ({
+        ...(await folderStatus(
+          await index(),
+          ctx.folder,
+          ctx.ffmpeg === undefined ? {} : { ffmpeg: ctx.ffmpeg },
+        )),
+      })),
   );
 
   return server;

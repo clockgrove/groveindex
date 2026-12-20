@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import type { DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 
 export const AUDIO_RATE = 48000;
@@ -109,29 +110,14 @@ function readSamples(
       if (isFloat) v = f.bits === 32 ? view.getFloat32(at, true) : view.getFloat64(at, true);
       else if (f.bits === 8) v = (view.getUint8(at) - 128) / 128;
       else if (f.bits === 16) v = view.getInt16(at, true) / 32768;
-      else if (f.bits === 24) v = ((view.getInt32(at - 1, true) >> 8) & 0xffffff) / 0x800000;
-      else v = view.getInt32(at, true) / 2147483648;
+      else if (f.bits === 24) {
+        const u = view.getUint8(at) | (view.getUint8(at + 1) << 8) | (view.getUint8(at + 2) << 16);
+        v = (u & 0x800000 ? u - 0x1000000 : u) / 0x800000;
+      } else v = view.getInt32(at, true) / 2147483648;
       (channels[c] as Float32Array)[i] = v;
     }
   }
-  if (f.bits === 24) fixSigned24(view, start, frames, f.channels, channels);
   return { sampleRate: f.rate, channels };
-}
-
-function fixSigned24(
-  view: DataView,
-  start: number,
-  frames: number,
-  count: number,
-  channels: Float32Array[],
-): void {
-  for (let i = 0; i < frames; i++) {
-    for (let c = 0; c < count; c++) {
-      const at = start + (i * count + c) * 3;
-      const u = view.getUint8(at) | (view.getUint8(at + 1) << 8) | (view.getUint8(at + 2) << 16);
-      (channels[c] as Float32Array)[i] = (u & 0x800000 ? u - 0x1000000 : u) / 0x800000;
-    }
-  }
 }
 
 export function encodeWav(samples: Float32Array, sampleRate = AUDIO_RATE): Uint8Array {
@@ -220,6 +206,22 @@ export function resolveFfmpeg(o: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = 
     }
   }
   return null;
+}
+
+/** The audio decoders this FFmpeg lookup finds: WAV, built in, and FFmpeg, found or not. */
+export function audioDecoders(
+  o: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = {},
+): DecoderStatus[] {
+  const ffmpeg = resolveFfmpeg(o);
+  return [
+    { name: "wav", found: true, formats: "WAV" },
+    {
+      name: "ffmpeg",
+      found: ffmpeg !== null,
+      ...(ffmpeg !== null && { path: ffmpeg }),
+      formats: "every audio format but WAV",
+    },
+  ];
 }
 
 const STDERR_KEEP = 4096;

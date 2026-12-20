@@ -3,6 +3,7 @@
  * so the indexer and its tests depend on no app.
  */
 import { createHash } from "node:crypto";
+import type { DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { FieldValue, Fields } from "./store.ts";
 
@@ -65,6 +66,8 @@ export interface Source {
   changedSince?(commit: string): Promise<boolean>;
   /** Whether the source has no uncommitted changes. */
   clean?(): Promise<boolean>;
+  /** The audio decoders the source's `load` uses, as `status()` reports them. */
+  decoders?(): DecoderStatus[];
 }
 
 export const sha256Hex = (data: Uint8Array | string): string =>

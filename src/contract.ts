@@ -17,6 +17,7 @@ import {
   viewSha256,
 } from "./source.ts";
 import type { BuiltFrom, FieldValue, Fields, FilterTerm } from "./store.ts";
+import { transcriberNotNamed } from "./transcriber.ts";
 
 /** Which embedder built the vectors. */
 export interface EmbedderIdentity {
@@ -429,6 +430,17 @@ export async function syncSource(
       "The source has uncommitted changes, so an index built from it would not match any commit.",
       { hint: "Commit or stash the changes, then index again." },
     );
+  }
+  // The first request carries no content, so a gated transcriber's refusal could come only after
+  // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
+  const t = (await index.describe()).transcriber;
+  if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
+    const work = await pendingSource(
+      index,
+      source,
+      o.rebuild === undefined ? {} : { rebuild: o.rebuild },
+    );
+    if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
   }
   const docs = await source.list();
   const head = await source.head?.();

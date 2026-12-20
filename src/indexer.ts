@@ -19,7 +19,7 @@ import {
   viewSha256,
 } from "./source.ts";
 import type { CachedVector, EmbedderRecord, Fields, Row, SourceRow, Store } from "./store.ts";
-import { gated, type Transcriber } from "./transcriber.ts";
+import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 
 /** The `view` under which a text's vector is cached, and the key suffix of a document's own text row. */
 export const TEXT_VIEW = "#text";
@@ -394,19 +394,7 @@ async function refreshBatch(
       for (const v of loaded.views) {
         if (viewKind(v) !== "audio" || !v.audio?.length) continue;
         if (gate && gated(gate) && !o.transcriberNamed) {
-          throw new GroveIndexError(
-            "invalid_input",
-            `The transcriber "${gate.id}" is paid or sends audio off this machine, so it runs only when the sync names it.`,
-            {
-              hint: `Call pending() to see its seconds, then sync with transcriber: "${gate.id}".`,
-              details: {
-                reason: "transcriber_not_named",
-                transcriber: gate.id,
-                paid: gate.paid === true,
-                leavesMachine: gate.leavesMachine === true,
-              },
-            },
-          );
+          throw transcriberNotNamed(gate);
         }
         const segments = await o.transcriber.transcribe(v.audio);
         const base = startOf(v.anchor);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { type IndexHit, syncSource, toBase64 } from "../src/contract.ts";
@@ -31,6 +31,7 @@ describe("audio search over a folder", () => {
       await writeFile(join(root, name), bytes);
     }
     const env = { PATH: bin };
+    const source = folderSource(root, { env });
     const local = await LocalIndex.open({
       dir: work,
       embedder: new ScriptedEmbedder(768),
@@ -38,11 +39,11 @@ describe("audio search over a folder", () => {
       transcriber: new ScriptedTranscriber({ segmentS: 2 }),
       fields: FOLDER_FIELDS,
       store: new MemoryStore(FOLDER_FIELDS),
-      env,
+      source,
     });
     locals.push(local);
-    const sync = await syncSource(local, folderSource(root, { env }));
-    return { local, sync };
+    const sync = await syncSource(local, source);
+    return { local, sync, source, bin };
   }
 
   describe("with a sound, speech, another clip and a picture", () => {
@@ -106,6 +107,23 @@ describe("audio search over a folder", () => {
       const bySound = await local.find({ words: "birdsong" });
       assert.equal(bySound.hits[0]?.id, "clip.wav");
       assert.ok(bySound.hits[0]?.signals.some((s) => s.signal === "words-audio"));
+    });
+
+    it("decodes the compressed file once FFmpeg appears, without a rebuild", async () => {
+      const { local, source, bin } = await open({ "song.mp3": "not really mp3" });
+      const before = (await local.find({ words: "lullaby" })).hits;
+      assert.ok(before.every((h) => h.media !== "audio" && h.media !== "transcript"));
+      const known = join(bin, "known.wav");
+      await writeFile(known, spokenWav("lullaby"));
+      const ffmpeg = join(bin, "ffmpeg");
+      await writeFile(ffmpeg, `#!/bin/sh\n/bin/cat > /dev/null\n/bin/cat '${known}'\n`);
+      await chmod(ffmpeg, 0o755);
+      const again = await syncSource(local, source);
+      assert.ok(again.embeddedAudio > 0);
+      const hit = (await local.find({ words: "lullaby" })).hits[0];
+      assert.equal(hit?.id, "song.mp3");
+      assert.ok(hit?.media === "audio" || hit?.media === "transcript");
+      assert.ok(hit?.anchor !== undefined && "startS" in hit.anchor);
     });
   });
 });

@@ -11,6 +11,7 @@ import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import {
   closeIndex,
   exampleFromFile,
+  folderStatus,
   packageVersion,
   indexFolder,
   momentOf,
@@ -209,7 +210,11 @@ function build(io: Io): Command {
       ) => {
         const g = globals(cmd);
         const like: Example[] = [
-          ...(await Promise.all((o.like ?? []).map(exampleFromFile))),
+          ...(await Promise.all(
+            (o.like ?? []).map((f) =>
+              exampleFromFile(f, g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg }),
+            ),
+          )),
           ...(o.likeId ?? []).map((id) => ({ id })),
         ];
         if (words.length === 0 && like.length === 0) {
@@ -257,7 +262,11 @@ function build(io: Io): Command {
       const g = globals(cmd);
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
-        const s = await index.status();
+        const s = await folderStatus(
+          index,
+          g.folder,
+          g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg },
+        );
         print(
           g,
           s,

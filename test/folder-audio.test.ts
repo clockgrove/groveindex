@@ -6,6 +6,7 @@ import { delimiter } from "node:path";
 import { after, describe, it } from "node:test";
 import { decodeWav, FFMPEG_ARGS } from "../src/audio.ts";
 import { folderSource } from "../src/folder.ts";
+import { exampleFromFile } from "../src/surface.ts";
 import type { Source } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -202,5 +203,24 @@ describe("audio files in a folder source", () => {
     assert.equal(loaded.views.length, 1);
     assert.equal(loaded.views[0]?.view, "");
     assert.equal(loaded.views[0]?.kind, undefined);
+  });
+
+  it("decodes an audio example file as the folder does, through FFmpeg", async () => {
+    const root = await dir("fa-like");
+    const bin = await dir("fa-bin");
+    const log = join(bin, "log.txt");
+    const ffmpeg = await standIn(bin, log);
+    await writeFile(join(root, "song.mp3"), "not really mp3");
+    const example = await exampleFromFile(join(root, "song.mp3"), { ffmpeg });
+    assert.ok("audio" in example);
+    const wav = decodeWav(Buffer.from(example.audio, "base64"));
+    assert.equal(wav.sampleRate, 48000);
+    assert.equal(wav.channels.length, 1);
+    assert.deepEqual((await readFile(log, "utf8")).trimEnd().split("\n"), FFMPEG_ARGS);
+    const { loaded } = await load(folderSource(root, { ffmpeg }), "song.mp3");
+    assert.deepEqual(
+      Buffer.from(example.audio, "base64"),
+      Buffer.from(loaded.views[0]?.audio ?? []),
+    );
   });
 });
