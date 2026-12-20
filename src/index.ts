@@ -1,4 +1,5 @@
 export * from "./contract.ts";
+export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
 export { openIndex } from "./open-index.ts";
@@ -136,6 +137,7 @@ export type {
   HostedEmbedder,
   HostedOptions,
   HostedSeam,
+  HostedSpend,
 } from "./hosted/embedder.ts";
 export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
 export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
@@ -144,6 +146,7 @@ export type {
   HostedInput,
   RouteClient,
   RouteContext,
+  RouteCost,
   RouteFactory,
   RouteName,
 } from "./hosted/route.ts";

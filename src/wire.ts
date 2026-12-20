@@ -8,6 +8,7 @@ import type {
   PutDocument,
   PutOptions,
   RankRequest,
+  StatusOptions,
   SyncRequest,
 } from "./contract.ts";
 import type { GroveIndexErrorCode } from "./errors.ts";
@@ -126,6 +127,7 @@ const findQuery = z.object({
 });
 
 const empty = z.object({});
+const statusOptions = z.object({ checkDrift: z.boolean().optional() });
 const heldViews = z.object({
   views: z.array(z.string()),
   kind: z.enum(["image", "audio", "video"]).optional(),
@@ -163,7 +165,7 @@ const remove = z.object({ ids: z.union([z.string(), z.array(z.string())]) });
 
 export interface RequestBodies {
   describe: Record<string, never>;
-  status: Record<string, never>;
+  status: StatusOptions;
   sync: SyncRequest;
   pending: SyncRequest;
   "held-views": HeldViewsRequest;
@@ -176,7 +178,7 @@ export interface RequestBodies {
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
   describe: empty,
-  status: empty,
+  status: statusOptions,
   sync: syncRequest,
   pending: syncRequest,
   "held-views": heldViews,
@@ -212,6 +214,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   platform_unsupported: 500,
   remote_failed: 500,
   credential_missing: 500,
+  dependency_missing: 500,
   rate_limited: 429,
   unsupported_media: 415,
 };

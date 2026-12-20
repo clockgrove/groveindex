@@ -6,6 +6,7 @@ import { Command, CommanderError } from "commander";
 import type { Example, FindQuery, Index } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
@@ -41,6 +42,10 @@ interface Globals extends SurfaceOptions {
   embedderProfile?: string;
   dimension?: string;
   region?: string;
+  space?: unknown;
+  spaceKeyEnv?: string;
+  spaceDimension?: string;
+  spaceRegion?: string;
 }
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
@@ -196,6 +201,13 @@ function build(io: Io): Command {
     .option("--dimension <n>", "the hosted embedder's vector dimension")
     .option("--region <region>", "the hosted embedder's region")
     .option(
+      "--space <name>",
+      "a hosted text space beside the image-text one: <route>/<vendor>/<model>",
+    )
+    .option("--space-key-env <name>", "environment variable holding the hosted space's key")
+    .option("--space-dimension <n>", "the hosted space's vector dimension")
+    .option("--space-region <region>", "the hosted space's region")
+    .option(
       "--ffmpeg <path>",
       "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
     )
@@ -203,37 +215,74 @@ function build(io: Io): Command {
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
 
+  const hosted = (
+    name: string,
+    keyEnv: [flag: string, value: string | undefined],
+    profile: [flag: string, value: string | undefined] | undefined,
+    dimension: [flag: string, value: string | undefined],
+    region: string | undefined,
+    inputs?: EmbedderInput[],
+  ): Embedder => {
+    const parts = name.split("/");
+    if (parts.length !== 3 || parts.some((part) => part === "")) {
+      throw invalid(
+        `Unknown embedder "${name}".`,
+        "Use siglip2, scripted, or <route>/<vendor>/<model>.",
+      );
+    }
+    const [route, vendor, model] = parts as [string, string, string];
+    if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
+      throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
+    }
+    if (profile === undefined) {
+      if (keyEnv[1] === undefined) {
+        throw invalid(`The hosted embedder ${name} needs ${keyEnv[0]}.`);
+      }
+    } else if ((keyEnv[1] === undefined) === (profile[1] === undefined)) {
+      throw invalid(
+        `The hosted embedder ${name} needs exactly one of ${keyEnv[0]} and ${profile[0]}.`,
+      );
+    }
+    return hostedEmbedder({
+      route: route as RouteName,
+      vendor,
+      model,
+      key:
+        keyEnv[1] !== undefined
+          ? { keyEnv: keyEnv[1] }
+          : { profile: (profile as [string, string])[1] },
+      ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
+      ...(region !== undefined && { region }),
+      ...(inputs !== undefined && { inputs }),
+    });
+  };
+
   const globals = (cmd: Command): Globals => {
     const g = cmd.optsWithGlobals<Globals>();
     const name: unknown = g.embedder;
     if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
-      const parts = name.split("/");
-      if (parts.length !== 3 || parts.some((part) => part === "")) {
-        throw invalid(
-          `Unknown embedder "${name}".`,
-          "Use siglip2, scripted, or <route>/<vendor>/<model>.",
-        );
-      }
-      const [route, vendor, model] = parts as [string, string, string];
-      if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
-        throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
-      }
-      if ((g.embedderKeyEnv === undefined) === (g.embedderProfile === undefined)) {
-        throw invalid(
-          `The hosted embedder ${name} needs exactly one of --embedder-key-env and --embedder-profile.`,
-        );
-      }
-      g.embedder = hostedEmbedder({
-        route: route as RouteName,
-        vendor,
-        model,
-        key:
-          g.embedderKeyEnv !== undefined
-            ? { keyEnv: g.embedderKeyEnv }
-            : { profile: g.embedderProfile as string },
-        ...(g.dimension !== undefined && { dimension: parseCount("--dimension", g.dimension) }),
-        ...(g.region !== undefined && { region: g.region }),
-      });
+      g.embedder = hosted(
+        name,
+        ["--embedder-key-env", g.embedderKeyEnv],
+        ["--embedder-profile", g.embedderProfile],
+        ["--dimension", g.dimension],
+        g.region,
+      );
+    }
+    const space: unknown = g.space;
+    if (typeof space === "string") {
+      if (g.remote !== undefined) throw invalid("--space applies to a local index.");
+      g.spaces = [
+        hosted(
+          space,
+          ["--space-key-env", g.spaceKeyEnv],
+          undefined,
+          ["--space-dimension", g.spaceDimension],
+          g.spaceRegion,
+          // A text space: images, audio and video stay in the image-text space, even with a multimodal model.
+          ["text"],
+        ),
+      ];
     }
     return g;
   };
@@ -490,15 +539,18 @@ function build(io: Io): Command {
 
   sub("status")
     .description("show the index's state")
-    .action(async (_o, cmd: Command) => {
+    .option(
+      "--check-drift",
+      "re-embed each hosted space's canary and report the cosine; sends the canary text to each hosted service",
+    )
+    .action(async (o: { checkDrift?: boolean }, cmd: Command) => {
       const g = globals(cmd);
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
-        const s = await folderStatus(
-          index,
-          g.folder,
-          g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg },
-        );
+        const s = await folderStatus(index, g.folder, {
+          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          ...(o.checkDrift === true && { checkDrift: true }),
+        });
         print(
           g,
           s,
@@ -509,6 +561,11 @@ function build(io: Io): Command {
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
+            ...(s.drift ?? []).map((d) =>
+              d.cosine === null
+                ? `drift ${d.space}: no canary stored yet`
+                : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
+            ),
             ...(s.decoders ?? []).map((d) =>
               d.found
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`

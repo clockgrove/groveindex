@@ -166,15 +166,9 @@ importers:
 
   .:
     dependencies:
-      '@ai-sdk/google':
-        specifier: 4.0.146
-        version: 4.0.146(zod@4.6.7)
       '@ai-sdk/mistral':
         specifier: 4.0.104
         version: 4.0.104(zod@4.6.7)
-      '@ai-sdk/openai':
-        specifier: 4.0.141
-        version: 4.0.141(zod@4.6.7)
       '@clockgrove/groveconvert':
         specifier: 0.1.0
         version: 0.1.0
@@ -196,9 +190,6 @@ importers:
       '@openrouter/ai-sdk-provider':
         specifier: 3.1.0
         version: 3.1.0(ai@7.1.1(zod@4.6.7))(zod@4.6.7)
-      ai:
-        specifier: 7.1.1
-        version: 7.1.1(zod@4.6.7)
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -208,9 +199,6 @@ importers:
       apache-arrow:
         specifier: 21.2.0
         version: 21.2.0
-      cohere-ai:
-        specifier: 8.3.1
-        version: 8.3.1(@smithy/signature-v4@5.7.6)
       commander:
         specifier: 15.1.0
         version: 15.1.0
@@ -226,9 +214,6 @@ importers:
       twelvelabs-js:
         specifier: 1.3.8
         version: 1.3.8
-      voyageai:
-        specifier: 0.6.1
-        version: 0.6.1(@huggingface/transformers@4.3.2(@types/node@24.19.5))(onnxruntime-node@1.30.0)
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -236,6 +221,18 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
+      '@ai-sdk/cohere':
+        specifier: 4.0.101
+        version: 4.0.101(zod@4.6.7)
+      '@ai-sdk/gateway':
+        specifier: 4.0.163
+        version: 4.0.163(zod@4.6.7)
+      '@ai-sdk/google':
+        specifier: 4.0.146
+        version: 4.0.146(zod@4.6.7)
+      '@ai-sdk/openai':
+        specifier: 4.0.141
+        version: 4.0.141(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime':
         specifier: 3.1194.0
         version: 3.1194.0
@@ -251,11 +248,23 @@ importers:
       '@types/pngjs':
         specifier: 6.0.5
         version: 6.0.5
+      ai:
+        specifier: 7.1.1
+        version: 7.1.1(zod@4.6.7)
       typescript:
         specifier: 7.0.2
         version: 7.0.2
+      voyage-ai-provider:
+        specifier: 5.0.0
+        version: 5.0.0(zod@4.6.7)
 
 packages:
+
+  '@ai-sdk/cohere@4.0.101':
+    resolution: {integrity: sha512-7NmSNuCiFbgZtxeS39gRShb4ikux9Xcfz21HlzETUc4q2hXxfIkJg/N7iVBDa2SeedwK9/pTtDKbccy8EOBmwg==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
 
   '@ai-sdk/gateway@4.0.163':
     resolution: {integrity: sha512-ueAF0MX1UqYHilDIXWjnNkwJBrMu8xHU7rCFGgm7zt1r1soxYETQ8HQybl+9oVQSXNSvWKZ3RgHKJFeLOPE6Qg==}
@@ -977,24 +986,6 @@ packages:
     resolution: {integrity: sha512-+ys997U96po4Kx/ABpBCqhA9EuxJaQWDQg7295H4hBphv3IZg0boBKuwYpt4YXp6MZ5AmZQnU/tyMTlRpaSejg==}
     engines: {node: '>= 0.4'}
 
-  cohere-ai@8.3.1:
-    resolution: {integrity: sha512-7jbBDE5HCYhf6MSrTPOb6g8P+ykZ+YpsbRI6DDLYCMFDv4MybQPKSYzAWNIimV/sWIWmN47gsqRmx1S0R/W9vQ==}
-    engines: {node: '>=18.0.0'}
-    peerDependencies:
-      '@aws-crypto/sha256-js': ^5.2.0
-      '@aws-sdk/credential-providers': ^3.583.0
-      '@smithy/protocol-http': ^5.1.2
-      '@smithy/signature-v4': ^5.1.2
-    peerDependenciesMeta:
-      '@aws-crypto/sha256-js':
-        optional: true
-      '@aws-sdk/credential-providers':
-        optional: true
-      '@smithy/protocol-http':
-        optional: true
-      '@smithy/signature-v4':
-        optional: true
-
   combined-stream@1.0.8:
     resolution: {integrity: sha512-FQN4MRfuJeHf7cBbBMJFXhKSDq+2kAArBlmRBvcvFE5BB1HZKXtSFASDhdlz9zOYwxh8lDdnvmMOe/+5cdoEdg==}
     engines: {node: '>= 0.8'}
@@ -1502,19 +1493,13 @@ packages:
     resolution: {integrity: sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==}
     engines: {node: '>= 0.8'}
 
-  voyageai@0.6.1:
-    resolution: {integrity: sha512-e/rzDXMUnlhE916Mlj92VEqnLAmh9uH38+/YQ8vMfobA2lDywH+5nQ8f0Xa2VyxhJa4GHM54vLuSKGOVHAeuyA==}
-    engines: {node: '>=18.0.0'}
+  voyage-ai-provider@5.0.0:
+    resolution: {integrity: sha512-zlPsDr8R3IkECM+rQoXVSFjpypXQ2YPMgZxnKjXb1bs7lwMw/OrFJFYKvP5TLvkXE2GwgUF2lQaK27lXrneRCg==}
+    engines: {node: '>=22'}
     peerDependencies:
-      '@huggingface/transformers': ^3.8.0 || ^4.0.0
-      node-llama-cpp: ^3.22.3
-      onnxruntime-node: '>=1.17.0'
+      zod: ^3.25.76 || ^4.1.8
     peerDependenciesMeta:
-      '@huggingface/transformers':
-        optional: true
-      node-llama-cpp:
-        optional: true
-      onnxruntime-node:
+      zod:
         optional: true
 
   webidl-conversions@3.0.1:
@@ -1549,6 +1534,12 @@ ignoredOptionalDependencies:
   - openai
 
 snapshots:
+
+  '@ai-sdk/cohere@4.0.101(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
+      zod: 4.6.7
 
   '@ai-sdk/gateway@4.0.163(zod@4.6.7)':
     dependencies:
@@ -2222,15 +2213,6 @@ snapshots:
       call-bind-apply-helpers: 1.0.2
       get-intrinsic: 1.3.0
 
-  cohere-ai@8.3.1(@smithy/signature-v4@5.7.6):
-    dependencies:
-      form-data: 4.0.7
-      form-data-encoder: 4.1.0
-      formdata-node: 6.0.3
-      readable-stream: 4.8.0
-    optionalDependencies:
-      '@smithy/signature-v4': 5.7.6
-
   combined-stream@1.0.8:
     dependencies:
       delayed-stream: 1.0.0
@@ -2788,14 +2770,12 @@ snapshots:
 
   vary@1.1.2: {}
 
-  voyageai@0.6.1(@huggingface/transformers@4.3.2(@types/node@24.19.5))(onnxruntime-node@1.30.0):
+  voyage-ai-provider@5.0.0(zod@4.6.7):
     dependencies:
-      node-fetch: 2.7.0
+      '@ai-sdk/provider': 4.0.43
+      '@ai-sdk/provider-utils': 5.0.96(zod@4.6.7)
     optionalDependencies:
-      '@huggingface/transformers': 4.3.2(@types/node@24.19.5)
-      onnxruntime-node: 1.30.0
-    transitivePeerDependencies:
-      - encoding
+      zod: 4.6.7
 
   webidl-conversions@3.0.1: {}
 

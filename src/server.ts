@@ -245,7 +245,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "describe":
         return c.json(await index.describe());
       case "status":
-        return c.json(await index.status());
+        return c.json(await index.status(body));
       case "sync": {
         const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
         return c.json(await queued(() => index.sync(request)));
