@@ -50,7 +50,17 @@ export interface RouteContext {
 /** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */
 export interface RouteClient {
   embed(kind: EmbedderInput, items: (string | Uint8Array)[]): Promise<number[][]>;
+  jobs?: {
+    submit(kind: EmbedderInput, media: Uint8Array): Promise<string>;
+    poll(job: string): Promise<RouteJobStatus>;
+  };
 }
+
+/** A job's state with raw (not yet normalised) segment vectors. */
+export type RouteJobStatus =
+  | { status: "processing" }
+  | { status: "ready"; segments: { startS?: number; endS?: number; vector: number[] }[] }
+  | { status: "failed"; reason: string };
 
 export type RouteFactory = (ctx: RouteContext) => RouteClient;
 

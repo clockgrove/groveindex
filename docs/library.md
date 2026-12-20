@@ -145,21 +145,32 @@ Readable media types (`READABLE_MEDIA`):
 | image | `image/png`, `image/jpeg`, `image/webp`, `image/gif`                                                          |
 | audio | `audio/wav`, `audio/x-wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`                                           |
 
-A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)); GroveIndex keeps no copy of a pushed file. Another media type is `unsupported_media`. A body over `bodyLimit` is `invalid_input`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, taking the media type from the extension.
+A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)); GroveIndex keeps no copy of a pushed file. Another media type is `unsupported_media`. A body over `bodyLimit` is `payload_too_large`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, taking the media type from the extension.
 
 `put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is `{ written, unchanged, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`, with `written` and `unchanged` as id lists. Re-sending unchanged content writes nothing. Provenance does not count as content.
 
+### Mapped formats
+
+| Export                              | What it does                                                                                                                                                                                   |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fromFormat(format, result, opts?)` | Maps a tool result in a given format to `PutDocument[]`. Options: `fetchScreenshot`, `limit`. An unknown format or a result of the wrong shape is `invalid_input`.                             |
+| `PUT_FORMATS`                       | The formats a caller can give: `firecrawl` and `workiq`                                                                                                                                        |
+| `FORMAT_FIELDS`                     | The fields the mapped documents use: `title`, `description`, `language`, `etag`, `contentType`, `sensitivityLabel` (strings) and `statusCode` (number). An index that puts them declares them. |
+| `fetchPublicImage(url, opts?)`      | Downloads an image from a public `https` address and returns it base64. No redirects; options `limit` and `timeoutMs` (30 s, for the whole download).                                          |
+
+[Agent push](agents.md) has the mappings.
+
 ## Sync from a source
 
-| Export                                                                | What it does                                                                                                                                                                                                       |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `syncSource(index, source, options?)`                                 | Lists the source, then loads and sends only what the index asks for. Options: `rebuild`, `batch` (documents per request, default 64), `transcriber`.                                                               |
-| `pendingSource(index, source, options?)`                              | Counts what `syncSource` would embed, sending hashes and text, never media bytes. Option: `rebuild`.                                                                                                               |
-| `folderSource(dir, { ffmpeg?, env?, sceneThreshold?, frameEveryS? })` | A plain folder as a `Source`, as `gidx index` reads it. `sceneThreshold` (default 0.4, above 0 and below 1) and `frameEveryS` (default 10) choose a video's frames, as `--scene-threshold` and `--frame-every` do. |
-| `FOLDER_FIELDS`                                                       | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator`                    |
-| `resolveInside(dir, file)`                                            | `file` resolved inside `dir`, or `invalid_input` when it would leave it                                                                                                                                            |
-| `sha256Hex(data)`                                                     | The lower-case hex sha256 of bytes or a string                                                                                                                                                                     |
-| `sourceDocument(syncDocument)`                                        | The `SourceDocument` a sync entry describes                                                                                                                                                                        |
+| Export                                                                | What it does                                                                                                                                                                                                         |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `syncSource(index, source, options?)`                                 | Lists the source, then loads and sends only what the index asks for. Options: `rebuild`, `batch` (documents per request, default 64), `transcriber`.                                                                 |
+| `pendingSource(index, source, options?)`                              | Counts what `syncSource` would embed, sending hashes and text, never media bytes. Option: `rebuild`.                                                                                                                 |
+| `folderSource(dir, { ffmpeg?, env?, sceneThreshold?, frameEveryS? })` | A plain folder as a `Source`, as `gidx index` reads it. `sceneThreshold` (default 0.4, above 0 and below 1) and `frameEveryS` (default 10) choose a video's frames, as `--scene-threshold` and `--frame-every` do.   |
+| `FOLDER_FIELDS`                                                       | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator`, and `FORMAT_FIELDS` |
+| `resolveInside(dir, file)`                                            | `file` resolved inside `dir`, or `invalid_input` when it would leave it                                                                                                                                              |
+| `sha256Hex(data)`                                                     | The lower-case hex sha256 of bytes or a string                                                                                                                                                                       |
+| `sourceDocument(syncDocument)`                                        | The `SourceDocument` a sync entry describes                                                                                                                                                                          |
 
 A `Source` has:
 
@@ -197,7 +208,7 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 | `ScriptedEmbedder(dimension?, { paid? })`          | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text.                                                                                                                                                                                                                                                            |
 | `ScriptedAudioEmbedder(dimension?, { paid? })`     | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                                                                                                                                                                                                                                                                            |
 | `ScriptedTranscriber({ segmentS? })`               | Deterministic transcriber for tests. Each line of a clip's heard text is one segment.                                                                                                                                                                                                                                                                                                           |
-| `hostedEmbedder(options)`                          | A paid embedder served by a hosted route: `{ route, vendor, model, key: { keyEnv }, dimension?, region?, baseURL?, countTokens? }`. Its id is `<route>/<vendor>/<model>`. Bedrock sends to `baseURL` when given, else to the region's runtime host. See [Use a hosted embedder](../README.md#use-a-hosted-embedder).                                                                            |
+| `hostedEmbedder(options)`                          | A paid embedder served by a hosted route: `{ route, vendor, model, key: { keyEnv }, dimension?, region?, baseURL?, countTokens?, jobs?: { pollIntervalMs?, timeoutMs? } }`. Its id is `<route>/<vendor>/<model>`. Bedrock sends to `baseURL` when given, else to the region's runtime host. See [Use a hosted embedder](../README.md#use-a-hosted-embedder).                                    |
 | `hostedEmbedder(...).spent()`                      | What its requests cost: `{ requests, usd, billedUnits }`. `requests` counts the requests that returned. `usd` sums the cost the Gateway reports in each response (`providerMetadata.gateway.cost`) and is `"unknown"` when any request reported none, as on every route but `gateway`. `billedUnits` sums the units Cohere reports (`inputTokens`, `imageTokens`). Nothing is estimated.        |
 | `inputsOf(embedder)`                               | What an embedder takes: its `inputs`, else what its methods provide                                                                                                                                                                                                                                                                                                                             |
 | `normalize(vector)`, `cosine(a, b)`                | Vector helpers                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -215,10 +226,27 @@ interface Embedder {
   embedImages?(images: Uint8Array[]): Promise<Float32Array[]>; // encoded image bytes
   embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded audio bytes
   embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded video bytes
+  readonly jobs?: JobEmbedding; // inputs embedded as asynchronous jobs
+}
+
+interface JobEmbedding {
+  readonly inputs: readonly ("image" | "text" | "audio" | "video")[]; // sent as jobs
+  readonly pollIntervalMs: number;
+  readonly timeoutMs: number; // how long one sync waits
+  submit(kind: "image" | "text" | "audio" | "video", media: Uint8Array): Promise<string>; // the job id
+  poll(
+    job: string,
+  ): Promise<
+    | { status: "processing" }
+    | { status: "ready"; segments: { startS?: number; endS?: number; vector: Float32Array }[] }
+    | { status: "failed"; reason: string }
+  >;
 }
 ```
 
-For a hosted space, `pending()` reports `units` and `price` per space, and a total `price`: a figure in US dollars `{ usd }`, or `"unknown"` where the price is unpublished or the work is not measured. `units` is `{ texts, tokens?, images, pixels?, audio, audioSeconds?, video, videoSeconds? }`: `tokens` only when `hostedEmbedder` was given `countTokens` (the model's tokenizer), `pixels` when every image's header gives its size, and seconds when every clip's view has a time anchor. The first write with a hosted space embeds `CANARY_TEXT` (exported) in it and stores the vector in the vector cache, which a rebuild keeps. `pending()` counts that text, and its tokens, in the space while it is missing, and the sync that embeds it counts it in `embeddedTexts`. `status({ checkDrift: true })` embeds the canary again in each hosted space and returns `drift: [{ space, cosine }]`, the cosine of the stored and fresh vectors as a number, or `null` when no canary is stored yet (nothing is sent then). Without `checkDrift` nothing is embedded and `drift` is absent. `describe()` lists a hosted space's `hosted` route, model, key variable name and published `prices`.
+A sync records each job's id in the store before it waits, so a sync that stops resumes the job instead of submitting again. Each ready segment with a span becomes its own row, anchored `startS`/`endS`; a single segment without one is the input's vector. A store keeps these records with its vector cache (`jobs`, `recordJobs`, `removeJobs` on `Store`, `JobRecord`), and drops them with it.
+
+For a hosted space, `pending()` reports `units` and `price` per space, and a total `price`: a figure in US dollars `{ usd }`, or `"unknown"` where the price is unpublished or the work is not measured. `units` is `{ texts, tokens?, images, pixels?, audio, audioSeconds?, video, videoSeconds? }`: `tokens` only when `hostedEmbedder` was given `countTokens` (the model's tokenizer), `pixels` when every image's header gives its size, and seconds when every clip has them, from its view's time anchor, else from the WAV or MP4, MOV or M4A header (a fragmented MP4, whose movie header gives no length, leaves seconds absent). A clip whose job a stopped sync left running is not counted: the next sync only polls its recorded id. The first write with a hosted space embeds `CANARY_TEXT` (exported) in it and stores the vector in the vector cache, which a rebuild keeps. `pending()` counts that text, and its tokens, in the space while it is missing, and the sync that embeds it counts it in `embeddedTexts`. `status({ checkDrift: true })` embeds the canary again in each hosted space and returns `drift: [{ space, cosine }]`, the cosine of the stored and fresh vectors as a number, or `null` when no canary is stored yet (nothing is sent then). Without `checkDrift` nothing is embedded and `drift` is absent. `describe()` lists a hosted space's `hosted` route, model, key variable name and published `prices`.
 
 A `Transcriber` is `{ id, revision, paid?, leavesMachine?, transcribe(audio) }`, where `transcribe` returns `[{ startS, endS, text }]`.
 

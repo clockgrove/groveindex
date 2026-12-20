@@ -50,6 +50,8 @@ export interface LoadedView {
   text?: string;
   /** An image's width times height when the caller already read it; otherwise read from `image`'s header. */
   pixels?: number;
+  /** An audio or video view's length in seconds, as measured where its bytes are (its time anchor wins). */
+  seconds?: number;
   /** The hash of the view's image, audio or text when the caller already took it; otherwise taken of that. */
   sha256?: string;
 }

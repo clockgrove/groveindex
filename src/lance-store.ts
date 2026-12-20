@@ -19,6 +19,7 @@ import { compileFilter } from "./where.ts";
 import type {
   BuiltFrom,
   CachedVector,
+  JobRecord,
   EmbedderRecord,
   Fields,
   Hit,
@@ -192,6 +193,15 @@ export class LanceStore implements Store {
         str("view", false),
         str("embedder", false),
         new Field("vec", new List(new Field("item", new Float32(), true)), false),
+      ]);
+    }
+    if (name === "jobs") {
+      return new Schema([
+        str("sha256", false),
+        str("view", false),
+        str("embedder", false),
+        str("job", false),
+        str("segments"),
       ]);
     }
     if (name === EMBEDDER_TABLE) {
@@ -482,6 +492,48 @@ export class LanceStore implements Store {
     );
   }
 
+  async jobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<JobRecord[]> {
+    if (keys.length === 0) return [];
+    const wanted = new Set(keys.map((k) => `${k.sha256}\0${k.view}`));
+    const shas = [...new Set(keys.map((k) => k.sha256))];
+    const found = await this.select(
+      "jobs",
+      `embedder = ${sqlString(embedder)} AND sha256 IN (${sqlList(shas)})`,
+    );
+    return found
+      .filter((o) => wanted.has(`${o.sha256 as string}\0${o.view as string}`))
+      .map((o) => ({
+        sha256: o.sha256 as string,
+        view: o.view as string,
+        job: o.job as string,
+        ...(o.segments !== null &&
+          o.segments !== undefined && { segments: JSON.parse(o.segments as string) }),
+      }));
+  }
+
+  async recordJobs(embedder: string, jobs: JobRecord[]): Promise<void> {
+    if (jobs.length === 0) return;
+    await this.mergeInto(
+      "jobs",
+      ["sha256", "view", "embedder"],
+      jobs.map((j) => ({
+        sha256: j.sha256,
+        view: j.view,
+        embedder,
+        job: j.job,
+        segments: j.segments ? JSON.stringify(j.segments) : null,
+      })),
+    );
+  }
+
+  async removeJobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<void> {
+    if (keys.length === 0) return;
+    const pairs = keys.map(
+      (k) => `(sha256 = ${sqlString(k.sha256)} AND view = ${sqlString(k.view)})`,
+    );
+    await this.deleteFrom("jobs", `embedder = ${sqlString(embedder)} AND (${pairs.join(" OR ")})`);
+  }
+
   /**
    * Builds the missing scalar and full-text indexes, then compacts every table and brings its
    * indexes up to date. Run by a writer under the write lock after a batch, never per upsert.
@@ -496,7 +548,7 @@ export class LanceStore implements Store {
       }
       if (!have.has("text")) await rows.createIndex("text", { config: Index.fts() });
     }
-    for (const name of [this.rowsName, this.sourcesName, "vectors", this.builtName]) {
+    for (const name of [this.rowsName, this.sourcesName, "vectors", "jobs", this.builtName]) {
       const t = await this.table(name, "read");
       if (t) await t.optimize();
     }
@@ -508,7 +560,7 @@ export class LanceStore implements Store {
       this.sourcesName,
       this.builtName,
       EMBEDDER_TABLE,
-      ...(o.keepVectors ? [] : ["vectors"]),
+      ...(o.keepVectors ? [] : ["vectors", "jobs"]),
     ];
     for (const name of names) {
       this.tables.get(name)?.close();
@@ -534,7 +586,10 @@ export class LanceStore implements Store {
     for (const name of [this.rowsName, this.sourcesName, this.builtName]) {
       await this.deleteFrom(name, where);
     }
-    if (!o.keepVectors) await this.deleteFrom("vectors", "sha256 IS NOT NULL");
+    if (!o.keepVectors) {
+      await this.deleteFrom("vectors", "sha256 IS NOT NULL");
+      await this.deleteFrom("jobs", "sha256 IS NOT NULL");
+    }
   }
 
   /** Closes the open tables and the connection. */

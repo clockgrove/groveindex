@@ -1,0 +1,51 @@
+{
+  "status": "completed",
+  "total": 3,
+  "completed": 3,
+  "creditsUsed": 3,
+  "expiresAt": "2026-01-02T00:00:00.000Z",
+  "data": [
+    {
+      "markdown": "Granite quarry tours run on weekends.",
+      "screenshot": "https://storage.example.com/shot.png",
+      "links": ["https://example.com/quarry/tours"],
+      "metadata": {
+        "title": "Quarry tours",
+        "description": "Weekend tours of the granite quarry",
+        "language": "en",
+        "sourceURL": "https://example.com/quarry?utm=1",
+        "url": "https://example.com/quarry/",
+        "canonicalUrl": "https://example.com/quarry",
+        "statusCode": 200,
+        "contentType": "text/html",
+        "etag": "\"q1\""
+      }
+    },
+    {
+      "markdown": "The tidal calendar lists high water times.",
+      "metadata": {
+        "title": ["Tidal calendar", "Tidal calendar | Example"],
+        "description": "High water times",
+        "language": "en",
+        "sourceURL": "https://example.com/tides?x=1",
+        "url": "https://example.com/tides",
+        "statusCode": 200,
+        "contentType": "text/html; charset=utf-8",
+        "etag": "\"t2\""
+      }
+    },
+    {
+      "markdown": "Orchard pruning happens in winter.",
+      "summary": "Pruning guide",
+      "metadata": {
+        "title": "Orchard pruning",
+        "description": "When to prune an orchard",
+        "language": "fr",
+        "sourceURL": "https://example.com/orchard",
+        "statusCode": 404,
+        "contentType": "text/html",
+        "etag": "\"o3\""
+      }
+    }
+  ]
+}

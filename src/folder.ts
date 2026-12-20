@@ -24,11 +24,13 @@ import {
   resolveFfmpeg,
 } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
+import { FORMAT_FIELDS } from "./formats.ts";
 import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
 import type { Fields } from "./store.ts";
 import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
 
 export const FOLDER_FIELDS: Fields = {
+  ...FORMAT_FIELDS,
   folder: "string",
   name: "string",
   ext: "string",

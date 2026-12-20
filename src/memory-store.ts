@@ -2,6 +2,7 @@ import { cosine } from "./embedder.ts";
 import type {
   BuiltFrom,
   CachedVector,
+  JobRecord,
   EmbedderRecord,
   Fields,
   FilterTerm,
@@ -58,6 +59,7 @@ export class MemoryStore implements Store {
   private built = new Map<string, BuiltFrom>();
   private sourceRows = new Map<string, SourceRow>();
   private vectors = new Map<string, Float32Array>();
+  private jobLedger = new Map<string, JobRecord>();
   private records: EmbedderRecord[] = [];
   private readonly fields: Fields;
 
@@ -148,19 +150,41 @@ export class MemoryStore implements Store {
     for (const v of vectors) this.vectors.set(`${embedder}\0${v.sha256}\0${v.view}`, v.vec);
   }
 
+  async jobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<JobRecord[]> {
+    return keys.flatMap(({ sha256, view }) => {
+      const j = this.jobLedger.get(`${embedder}\0${sha256}\0${view}`);
+      return j ? [structuredClone(j)] : [];
+    });
+  }
+
+  async recordJobs(embedder: string, jobs: JobRecord[]): Promise<void> {
+    for (const j of jobs)
+      this.jobLedger.set(`${embedder}\0${j.sha256}\0${j.view}`, structuredClone(j));
+  }
+
+  async removeJobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<void> {
+    for (const { sha256, view } of keys) this.jobLedger.delete(`${embedder}\0${sha256}\0${view}`);
+  }
+
   async reset(o: { keepVectors: boolean }): Promise<void> {
     this.rows.clear();
     this.built.clear();
     this.sourceRows.clear();
     this.records = [];
-    if (!o.keepVectors) this.vectors.clear();
+    if (!o.keepVectors) {
+      this.vectors.clear();
+      this.jobLedger.clear();
+    }
   }
 
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
     for (const [k, r] of this.rows) if (r.tree === tree) this.rows.delete(k);
     for (const [k, r] of this.sourceRows) if (r.tree === tree) this.sourceRows.delete(k);
     this.built.delete(tree);
-    if (!o.keepVectors) this.vectors.clear();
+    if (!o.keepVectors) {
+      this.vectors.clear();
+      this.jobLedger.clear();
+    }
   }
 
   async optimize(): Promise<void> {}

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -14,6 +14,7 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_PUSH_MCP_KEY";
 const KEY = "push-mcp-key";
+const FORMATS = join(ROOT, "test", "fixtures", "formats");
 
 // biome-ignore lint/suspicious/noExplicitAny: tool results are asserted on field by field
 type Data = Record<string, any>;
@@ -164,6 +165,28 @@ describe("put and remove over the MCP stdio server", () => {
     }
   });
 
+  test("format with a result object or a saved file outside any root", async () => {
+    const folder = join(dir, "fmt");
+    await mkdir(folder);
+    const client = await connect(["--folder", folder]);
+    try {
+      const scrape = JSON.parse(await readFile(join(FORMATS, "firecrawl-scrape.json"), "utf8"));
+      const a = await call(client, "put", { format: "firecrawl", result: scrape });
+      assert.equal(a.isError, false, JSON.stringify(a.data));
+      const found = await call(client, "find", { words: "lantern room cleaned every spring" });
+      assert.ok(found.data.hits.length > 0);
+      const b = await call(client, "put", {
+        format: "workiq",
+        file: join(FORMATS, "workiq-retrieve.json"),
+      });
+      assert.equal(b.isError, false, JSON.stringify(b.data));
+      const f2 = await call(client, "find", { words: "night shift roster rotates fortnight" });
+      assert.ok(f2.data.hits.length > 0);
+    } finally {
+      await client.close();
+    }
+  });
+
   test("a relative file resolves against the process's working directory", async () => {
     const folder = join(dir, "cwd");
     await mkdir(folder);
@@ -269,6 +292,137 @@ describe("the HTTP MCP endpoint", () => {
       const found = await call(client, "find", { words: "hello kestrel" });
       assert.equal(found.data.hits[0].shared.provenance.origin, "push");
       assert.equal(found.data.hits[0].shared.provenance.client, undefined);
+    } finally {
+      await client.close();
+    }
+  });
+});
+
+describe("the HTTP MCP endpoint reads files only under its allowed roots", () => {
+  let dir: string;
+  let local: LocalIndex;
+  let server: GroveIndexServer;
+  let bare: GroveIndexServer;
+  let rootDir: string;
+  let outside: string;
+  before(async () => {
+    dir = await tempDir("push-mcp-roots");
+    rootDir = join(dir, "root");
+    await mkdir(rootDir);
+    outside = join(dir, "outside.md");
+    await writeFile(outside, "secret outside the root");
+    await writeFile(join(rootDir, "note.md"), "inside the root: curlew calls");
+    await writeFile(
+      join(rootDir, "workiq.json"),
+      await readFile(join(FORMATS, "workiq-retrieve.json")),
+    );
+    await symlink(outside, join(rootDir, "link.md"));
+    local = await LocalIndex.open({
+      dir: join(dir, "index"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    const { mcpHttpHandler } = await import("../src/mcp.ts");
+    const { realpath } = await import("node:fs/promises");
+    const allowedRoots = [await realpath(rootDir)];
+    server = await startServer({
+      indexes: [local],
+      key: KEY,
+      host: "127.0.0.1",
+      mcp: mcpHttpHandler(() => ({ folder: dir, index: async () => local, allowedRoots })),
+    });
+    bare = await startServer({
+      indexes: [local],
+      key: KEY,
+      host: "127.0.0.1",
+      mcp: mcpHttpHandler(() => ({ folder: dir, index: async () => local })),
+    });
+  });
+  after(async () => {
+    await server.close();
+    await bare.close();
+    local.close();
+    await cleanup(dir);
+  });
+
+  const open = async (url: string) => {
+    const client = new Client({ name: "http-agent", version: "2.0.0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${url}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer ${KEY}` } },
+      }),
+    );
+    return client;
+  };
+
+  test("a file inside a root is read, in a document and as a format result", async () => {
+    const client = await open(server.url);
+    try {
+      const doc = await call(client, "put", {
+        document: { id: "in-root", file: join(rootDir, "note.md") },
+      });
+      assert.deepEqual(doc.data.written, ["in-root"], JSON.stringify(doc.data));
+      const fmt = await call(client, "put", {
+        format: "workiq",
+        file: join(rootDir, "workiq.json"),
+      });
+      assert.equal(fmt.isError, false, JSON.stringify(fmt.data));
+      const found = await call(client, "find", { words: "curlew calls" });
+      assert.ok(found.data.hits.length > 0);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("a file outside the root, a symlink out of it, or a missing path is refused", async () => {
+    const client = await open(server.url);
+    try {
+      for (const file of [outside, join(rootDir, "link.md"), join(rootDir, "missing.md")]) {
+        const r = await call(client, "put", { document: { id: "x", file } });
+        assert.equal(r.isError, true, file);
+        assert.equal(r.data.error.code, "invalid_input", file);
+      }
+      const f = await call(client, "put", { format: "workiq", file: outside });
+      assert.equal(f.isError, true);
+      assert.equal(f.data.error.code, "invalid_input");
+      assert.match(
+        (await call(client, "put", { document: { id: "x", file: outside } })).data.error.message,
+        /allowed roots/,
+      );
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("a server with no roots refuses any file", async () => {
+    const client = await open(bare.url);
+    try {
+      const r = await call(client, "put", {
+        document: { id: "x", file: join(rootDir, "note.md") },
+      });
+      assert.equal(r.isError, true);
+      assert.equal(r.data.error.code, "invalid_input");
+      const f = await call(client, "put", { format: "workiq", file: join(rootDir, "workiq.json") });
+      assert.equal(f.isError, true);
+      assert.equal(f.data.error.code, "invalid_input");
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("format with a document, and result without a format, are refused", async () => {
+    const client = await open(server.url);
+    try {
+      const a = await call(client, "put", {
+        format: "workiq",
+        result: {},
+        document: { id: "x", markdown: "m" },
+      });
+      assert.equal(a.data.error.code, "invalid_input");
+      const b = await call(client, "put", { result: {} });
+      assert.equal(b.data.error.code, "invalid_input");
+      const c = await call(client, "put", { format: "workiq" });
+      assert.equal(c.data.error.code, "invalid_input");
     } finally {
       await client.close();
     }

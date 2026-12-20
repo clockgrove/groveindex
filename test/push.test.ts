@@ -194,7 +194,7 @@ describe("put and remove", () => {
     const { index } = await open({ bodyLimit: 16 });
     await assert.rejects(
       index.put({ id: "m", markdown: "x".repeat(17) }),
-      code("invalid_input", "16"),
+      code("payload_too_large", "16"),
     );
     await assert.rejects(
       index.put({
@@ -202,14 +202,14 @@ describe("put and remove", () => {
         bytes: Buffer.from("x".repeat(17)).toString("base64"),
         mediaType: "text/plain",
       }),
-      code("invalid_input", "16"),
+      code("payload_too_large", "16"),
     );
     const files = await tempDir("push-files");
     dirs.push(files);
     await writeFile(join(files, "big.txt"), "x".repeat(17));
     await assert.rejects(
       index.put({ id: "f", file: join(files, "big.txt") }),
-      code("invalid_input", "16"),
+      code("payload_too_large", "16"),
     );
     await index.put({ id: "ok", markdown: "x".repeat(16) });
   });
