@@ -236,6 +236,7 @@ class Hosted implements HostedEmbedder {
       baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
       fetch: o.fetch ?? globalThis.fetch,
       record: this.#record,
+      inputs: this.inputs,
       ...(o.region === undefined ? {} : { region: o.region }),
     });
   }

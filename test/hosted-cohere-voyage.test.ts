@@ -172,6 +172,43 @@ describe("cohere route", () => {
   });
 });
 
+describe("a model outside the catalog", () => {
+  it("embeds the images the caller declared on the cohere route", async () => {
+    const { seen, fetchFn } = recorder(cohereReply(512));
+    const e: any = hostedEmbedder({
+      route: "cohere",
+      vendor: "cohere",
+      model: "embed-v9.9-preview",
+      dimension: 512,
+      inputs: ["text", "image"],
+      key: { keyEnv: "TEST_KEY" },
+      env: { TEST_KEY: "secret-xyz" },
+      fetch: fetchFn,
+    });
+    const out = await e.embedImages([PNG]);
+    assert.equal(out.length, 1);
+    assert.equal(seen.length, 1);
+    assert.equal(at(seen, 0).body.inputs.length, 1);
+  });
+
+  it("embeds the images the caller declared on the voyage route", async () => {
+    const { seen, fetchFn } = recorder(voyageReply(1024));
+    const e: any = hostedEmbedder({
+      route: "voyage",
+      vendor: "voyage",
+      model: "voyage-multimodal-9-preview",
+      dimension: 1024,
+      inputs: ["text", "image"],
+      key: { keyEnv: "TEST_KEY" },
+      env: { TEST_KEY: "secret-xyz" },
+      fetch: fetchFn,
+    });
+    const out = await e.embedImages([PNG]);
+    assert.equal(out.length, 1);
+    assert.ok(at(seen, 0).url.endsWith("/multimodalembeddings"));
+  });
+});
+
 describe("voyage route", () => {
   it("embeds text with a text model, split at the limit, never taking images", async () => {
     const { seen, fetchFn } = recorder(voyageReply(256));

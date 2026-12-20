@@ -41,6 +41,8 @@ export interface RouteContext {
   baseURL: string;
   fetch: typeof fetch;
   region?: string;
+  /** The kinds the embedder declared it takes; a route falls back to the catalog's, then text only. */
+  inputs?: readonly EmbedderInput[];
   /** A route calls it once per successful response that reports a cost. */
   record?: (cost: RouteCost) => void;
 }

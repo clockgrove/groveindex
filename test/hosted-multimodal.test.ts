@@ -251,6 +251,20 @@ describe("hosted embedders through the AI SDK: requests match the vendors' refer
     assert.equal(e.spent().usd, "unknown");
   });
 
+  it("leaves the gateway's cost unknown when the response reports an empty one", async () => {
+    const c = fixture("gateway").cases[0] as FixtureCase;
+    for (const cost of [null, "", [], "  "]) {
+      const response = {
+        ...c.response,
+        providerMetadata: { gateway: { ...c.response.providerMetadata?.gateway, cost } },
+      };
+      const rec = recorder((s) => json(reply(c.route, s.body, c.dimension, response)));
+      const e = embedderFor(c, rec.fn);
+      await e.embedTexts(["a", "b"]);
+      assert.equal(e.spent().usd, "unknown", `cost ${JSON.stringify(cost)}`);
+    }
+  });
+
   it("records Cohere's billed units, text and image", async () => {
     const [text, image] = fixture("cohere").cases as [FixtureCase, FixtureCase];
     const rec = recorder((s) => {

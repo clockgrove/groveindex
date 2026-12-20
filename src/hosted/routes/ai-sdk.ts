@@ -38,7 +38,7 @@ interface Built {
 /** Wraps a lazily built SDK model in the route contract; the SDK keeps its default retries. */
 function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>): RouteFactory {
   return (ctx) => {
-    const takes = catalogModel(route, ctx.vendor, ctx.model)?.inputs ?? ["text"];
+    const takes = ctx.inputs ?? catalogModel(route, ctx.vendor, ctx.model)?.inputs ?? ["text"];
     // Some SDKs (the gateway's) drop a 429's headers from the error they throw; keep them here.
     let limited: Headers | undefined;
     const seeing: typeof fetch = async (input, init) => {
@@ -95,9 +95,20 @@ const dataUri = (mime: string, b: Uint8Array) => `data:${mime};base64,${base64(b
 const resizable = (route: RouteName, ctx: RouteContext) =>
   (catalogModel(route, ctx.vendor, ctx.model)?.allowedDims.length ?? 0) > 1;
 
+/** A finite number, or a non-empty numeric string; anything else (null, "", []) is no cost. */
+function usd(value: unknown): number | undefined {
+  const n =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim() !== ""
+        ? Number(value)
+        : Number.NaN;
+  return Number.isFinite(n) ? n : undefined;
+}
+
 function gatewayCost(result: EmbedResult): RouteCost | undefined {
-  const cost = Number((result.providerMetadata?.gateway as { cost?: unknown } | undefined)?.cost);
-  return Number.isFinite(cost) ? { usd: cost } : undefined;
+  const cost = usd((result.providerMetadata?.gateway as { cost?: unknown } | undefined)?.cost);
+  return cost === undefined ? undefined : { usd: cost };
 }
 
 const BILLED = { input_tokens: "inputTokens", image_tokens: "imageTokens" } as const;
@@ -222,7 +233,7 @@ export const voyage = sdkRoute("voyage", async (ctx) => {
     await loadPeer<typeof import("voyage-ai-provider")>("voyage-ai-provider");
   const provider = createVoyage({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
   const info = catalogModel("voyage", ctx.vendor, ctx.model);
-  if (info?.inputs.includes("image")) {
+  if ((ctx.inputs ?? info?.inputs ?? []).includes("image")) {
     return {
       model: provider.multimodalEmbeddingModel(ctx.model) as unknown as EmbeddingModel,
       call: (kind, items) =>
