@@ -1,0 +1,113 @@
+{
+  "batchcomplete": true,
+  "query": {
+    "pages": [
+      {
+        "pageid": 303,
+        "ns": 6,
+        "title": "File:Quiet harbour.jpg",
+        "index": 3,
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/thumb/harbour.jpg",
+            "thumbwidth": 320,
+            "thumbheight": 213,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/3/33/Quiet_harbour.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Quiet_harbour.jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/w/index.php?curid=303",
+            "extmetadata": {
+              "License": { "value": "pd", "source": "commons-desc-page", "hidden": "" },
+              "LicenseShortName": {
+                "value": "Public domain",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "Artist": { "value": "Unknown author", "source": "commons-desc-page" }
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 404,
+        "ns": 6,
+        "title": "File:Mystery doorway.jpg",
+        "index": 4,
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/thumb/doorway.jpg",
+            "thumbwidth": 320,
+            "thumbheight": 240,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/4/44/Mystery_doorway.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Mystery_doorway.jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/w/index.php?curid=404",
+            "extmetadata": {}
+          }
+        ]
+      },
+      {
+        "pageid": 101,
+        "ns": 6,
+        "title": "File:Red lantern.jpg",
+        "index": 1,
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/thumb/lantern.jpg",
+            "thumbwidth": 320,
+            "thumbheight": 427,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/1/11/Red_lantern.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Red_lantern.jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/w/index.php?curid=101",
+            "extmetadata": {
+              "ObjectName": {
+                "value": "Red lantern at dusk",
+                "source": "mediawiki-metadata",
+                "hidden": ""
+              },
+              "License": { "value": "cc-by-sa-4.0", "source": "commons-desc-page", "hidden": "" },
+              "LicenseShortName": {
+                "value": "CC BY-SA 4.0",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "LicenseUrl": {
+                "value": "https://creativecommons.org/licenses/by-sa/4.0",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "Artist": {
+                "value": "<a href=\"//commons.wikimedia.org/wiki/User:Mara\" title=\"User:Mara\">Mara &amp; Co</a>",
+                "source": "commons-desc-page"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "pageid": 202,
+        "ns": 6,
+        "title": "File:Salt flats.jpg",
+        "index": 2,
+        "imageinfo": [
+          {
+            "thumburl": "{{base}}/thumb/flats.jpg",
+            "thumbwidth": 320,
+            "thumbheight": 180,
+            "url": "https://upload.wikimedia.org/wikipedia/commons/2/22/Salt_flats.jpg",
+            "descriptionurl": "https://commons.wikimedia.org/wiki/File:Salt_flats.jpg",
+            "descriptionshorturl": "https://commons.wikimedia.org/w/index.php?curid=202",
+            "extmetadata": {
+              "License": { "value": "cc0", "source": "commons-desc-page", "hidden": "" },
+              "LicenseShortName": { "value": "CC0", "source": "commons-desc-page", "hidden": "" },
+              "LicenseUrl": {
+                "value": "https://creativecommons.org/publicdomain/zero/1.0/",
+                "source": "commons-desc-page",
+                "hidden": ""
+              },
+              "Artist": { "value": "Ines Vale", "source": "commons-desc-page" }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}
