@@ -29,11 +29,18 @@ export type Example = { id: string } | { uri: string } | { image: string } | { v
 /**
  * A document's content hash and views; `image` is base64 and is sent only to sync, never to pending.
  * A caller that embedded a view sends its `vector` instead of the image, and may send `textVector`,
- * the vector of the document's text as the index composes it.
+ * the vector of the document's text as the index composes it. A view may be sent as its `sha256` and
+ * `mediaType` alone, for a server with a blob source to read.
  */
 export interface SyncContent {
   sha256: string;
-  views: { view: string; sha256: string; image?: string; vector?: number[] }[];
+  views: {
+    view: string;
+    sha256: string;
+    mediaType?: string;
+    image?: string;
+    vector?: number[];
+  }[];
   textVector?: number[];
 }
 

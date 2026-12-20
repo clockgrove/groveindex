@@ -3,6 +3,7 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { blobSourceOptions, main } from "../src/cli.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -254,5 +255,49 @@ describe("gidx against gidx serve", () => {
     const wrong = await gidx(["status", ...r, "--json"], { [KEY_VAR]: "wrong" });
     assert.equal(wrong.code, 1);
     assert.equal(JSON.parse(wrong.stderr).error.code, "unauthorized");
+  });
+});
+
+describe("gidx serve blob source flags", () => {
+  test("an S3-compatible source with endpoint, region and credentials", () => {
+    assert.deepEqual(
+      blobSourceOptions({
+        blobSource: "s3://media/pfx",
+        blobEndpoint: "http://localhost:9000",
+        blobRegion: "eu-1",
+        blobCredential: ["accessKeyId=AK", "secretAccessKey=SK"],
+      }),
+      {
+        uri: "s3://media/pfx",
+        options: { endpoint: "http://localhost:9000", region: "eu-1" },
+        credentialsEnv: { accessKeyId: "AK", secretAccessKey: "SK" },
+      },
+    );
+    assert.deepEqual(blobSourceOptions({ blobSource: "/data/blobs" }), { uri: "/data/blobs" });
+    assert.equal(blobSourceOptions({}), undefined);
+  });
+
+  test("an unknown field, a missing = and flags without a source are invalid_input", () => {
+    for (const o of [
+      { blobSource: "s3://b", blobCredential: ["password=X"] },
+      { blobSource: "s3://b", blobCredential: ["accessKeyId"] },
+      { blobSource: "s3://b", blobCredential: ["accessKeyId="] },
+      { blobEndpoint: "http://x" },
+      { blobRegion: "r" },
+      { blobCredential: ["accessKeyId=AK"] },
+    ]) {
+      assert.throws(
+        () => blobSourceOptions(o),
+        (e: { code?: string }) => e.code === "invalid_input",
+      );
+    }
+  });
+
+  test("serve --help states the layout", async () => {
+    let out = "";
+    const io = { stdout: (t: string) => void (out += t), stderr: (t: string) => void (out += t) };
+    assert.equal(await main(["serve", "--help"], io), 0);
+    assert.match(out, /--blob-source/);
+    assert.match(out, /sha256\/<hex>/);
   });
 });

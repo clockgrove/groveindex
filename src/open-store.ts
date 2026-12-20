@@ -41,43 +41,68 @@ const CREDENTIAL_KEYS: Record<
   ],
 };
 
-const invalid = (message: string, details: Record<string, unknown>): GroveIndexError =>
+/** A settings fault: a scheme that cannot be opened, or a credential variable not named or not set. */
+export const settingsInvalid = (
+  message: string,
+  details: Record<string, unknown>,
+): GroveIndexError =>
   new GroveIndexError("store_settings_invalid", message, {
     details,
     hint: "Set the variables credentialsEnv names.",
   });
 
 /**
+ * The credential values a `scheme://` URI is opened with, by field, read from the variables
+ * `credentialsEnv` names. A required field not named, or a named variable not set, is refused, so
+ * nothing remote is ever opened with credentials it finds on the machine. `what` names the thing
+ * opened in the messages ("store", "source").
+ */
+export function credentialValues(
+  scheme: string,
+  credentialsEnv: CredentialsEnv | undefined,
+  env: Env,
+  what: string,
+): Partial<Record<keyof CredentialsEnv, string>> {
+  const keys = CREDENTIAL_KEYS[scheme];
+  if (keys === undefined) {
+    throw settingsInvalid(`A ${scheme}:// ${what} is not one that can be opened.`, { scheme });
+  }
+  const names = credentialsEnv ?? {};
+  const out: Partial<Record<keyof CredentialsEnv, string>> = {};
+  for (const { field, optional } of keys) {
+    const name = names[field];
+    if (name === undefined) {
+      if (optional) continue;
+      throw settingsInvalid(
+        `credentialsEnv names no ${field} variable; a ${scheme}:// ${what} is never opened without explicit credentials.`,
+        { field },
+      );
+    }
+    const value = env[name];
+    if (value === undefined || value === "") {
+      throw settingsInvalid(
+        `The ${what} credential variable ${name} is not set in the environment.`,
+        { variable: name },
+      );
+    }
+    out[field] = value;
+  }
+  return out;
+}
+
+/**
  * The storage options LanceDB is given: the endpoint and region, and the credentials the settings
- * name, under the keys the URI's scheme reads. A remote store is never opened without them, so the
- * object store never authenticates with credentials it finds on the machine.
+ * name (credentialValues), under the keys the URI's scheme reads.
  */
 export function storageOptions(settings: RemoteStoreSettings, env: Env): Record<string, string> {
   const out: Record<string, string> = {};
   if (settings.options?.endpoint !== undefined) out.endpoint = settings.options.endpoint;
   if (settings.options?.region !== undefined) out.region = settings.options.region;
   const scheme = settings.uri.slice(0, settings.uri.indexOf(":"));
-  const keys = CREDENTIAL_KEYS[scheme];
-  const names = settings.credentialsEnv ?? {};
-  if (keys === undefined) {
-    throw invalid(`A ${scheme}:// store is not one that can be opened.`, { scheme });
-  }
-  for (const { field, key, optional } of keys) {
-    const name = names[field];
-    if (name === undefined) {
-      if (optional) continue;
-      throw invalid(
-        `credentialsEnv names no ${field} variable; a ${scheme}:// store is never opened without explicit credentials.`,
-        { field },
-      );
-    }
-    const value = env[name];
-    if (value === undefined || value === "") {
-      throw invalid(`The store credential variable ${name} is not set in the environment.`, {
-        variable: name,
-      });
-    }
-    out[key] = value;
+  const values = credentialValues(scheme, settings.credentialsEnv, env, "store");
+  for (const { field, key } of CREDENTIAL_KEYS[scheme] ?? []) {
+    const value = values[field];
+    if (value !== undefined) out[key] = value;
   }
   return out;
 }

@@ -14,7 +14,7 @@ describe("package root", () => {
     }) as typeof fetch;
     let api: Record<string, unknown>;
     try {
-      api = await import("groveindex");
+      api = await import("@clockgrove/groveindex");
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -49,7 +49,7 @@ describe("package root", () => {
   });
 
   it("keeps store internals and the write lock out of the package root", async () => {
-    const api: Record<string, unknown> = await import("groveindex");
+    const api: Record<string, unknown> = await import("@clockgrove/groveindex");
     for (const name of [
       "SearchIndex",
       "LanceStore",
