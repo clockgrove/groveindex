@@ -8,10 +8,10 @@ import { GroveIndexError } from "./errors.ts";
 import type { FieldValue, Fields, Provenance } from "./store.ts";
 
 /** The kind of one view of a document. */
-export type ViewKind = "image" | "audio" | "transcript" | "text";
+export type ViewKind = "image" | "audio" | "video" | "transcript" | "text";
 
 /** The kind of media a document is or holds. */
-export type MediaKind = "image" | "audio" | "text";
+export type MediaKind = "image" | "audio" | "video" | "text";
 
 /** Where in its document a view lies. */
 export type Anchor =
@@ -46,7 +46,12 @@ export interface LoadedView {
   anchor?: Anchor;
   image?: Uint8Array;
   audio?: Uint8Array;
+  video?: Uint8Array;
   text?: string;
+  /** An image's width times height when the caller already read it; otherwise read from `image`'s header. */
+  pixels?: number;
+  /** An audio or video view's length in seconds, as measured where its bytes are (its time anchor wins). */
+  seconds?: number;
   /** The hash of the view's image, audio or text when the caller already took it; otherwise taken of that. */
   sha256?: string;
 }
@@ -86,7 +91,7 @@ export const viewKind = (v: LoadedView): ViewKind => v.kind ?? "image";
 
 /** The view's hash: its `sha256`, else that of its image, audio or text (of no bytes when it has none). */
 export const viewSha256 = (v: LoadedView): string =>
-  v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.text ?? new Uint8Array());
+  v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.video ?? v.text ?? new Uint8Array());
 
 /** The text a document is full-text indexed and embedded by. */
 export function documentText(doc: SourceDocument, fields: Fields): string {

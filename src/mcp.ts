@@ -4,7 +4,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
+import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
+import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { resolveInside } from "./folder.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
@@ -24,16 +28,76 @@ export interface McpContext {
   setup?: () => Promise<{ dir: string }>;
   /** Whether `put` may read a path the request names; only a server running as the agent's own user may. */
   readsFiles?: boolean;
+  /** Paths under which `put` may read a file the request names, when `readsFiles` is not set. */
+  allowedRoots?: string[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
   /** GroveIndex's state directory, where the feed cache lies. */
   state?: string;
   /** Fetch feed, enclosure and transcript URLs only from public https addresses. */
   publicFetchOnly?: boolean;
+  /** The scene-change threshold for video frames. */
+  sceneThreshold?: number;
+  /** The longest gap, in seconds, between video frames. */
+  frameEveryS?: number;
   /** Searches public image libraries; the `find_public` tool exists only with it. */
   public?: (query: PublicQuery) => Promise<PublicResult>;
   /** Saves a hit that `public` returned into the folder and indexes it; the `save_public` tool exists only with it. */
   savePublic?: (hit: PublicHit) => Promise<Record<string, unknown>>;
+}
+
+const unreadable = (path: string) => new GroveIndexError("invalid_input", `Cannot read "${path}".`);
+
+/** The real path of a file the request names, when this server may read it. */
+async function readablePath(ctx: McpContext, path: string): Promise<string> {
+  if (ctx.readsFiles === true) return path;
+  const roots = ctx.allowedRoots ?? [];
+  if (roots.length === 0) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "This server reads no path a request names; send the file's bytes or markdown.",
+      { hint: "Or start the server with --allow-root <dir>." },
+    );
+  }
+  let real: string;
+  try {
+    real = await realpath(resolve(path));
+  } catch {
+    throw unreadable(path);
+  }
+  for (const root of roots) {
+    const rel = relative(root, real);
+    if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return real;
+  }
+  throw new GroveIndexError(
+    "invalid_input",
+    "This server reads files only under its allowed roots; this path is not under one.",
+    { hint: "Send the file's bytes or markdown, or start the server with --allow-root <dir>." },
+  );
+}
+
+async function readResultFile(ctx: McpContext, path: string): Promise<unknown> {
+  const real = await readablePath(ctx, path);
+  let text: string;
+  try {
+    const size = (await stat(real)).size;
+    if (size > DEFAULT_BODY_LIMIT) {
+      throw new GroveIndexError(
+        "payload_too_large",
+        `"${path}" is ${size} bytes, over the limit of ${DEFAULT_BODY_LIMIT} bytes.`,
+        { details: { size, limit: DEFAULT_BODY_LIMIT } },
+      );
+    }
+    text = await readFile(real, "utf8");
+  } catch (e) {
+    if (e instanceof GroveIndexError) throw e;
+    throw unreadable(path);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new GroveIndexError("invalid_input", `"${path}" is not valid JSON.`);
+  }
 }
 
 export const SHARED_NOTICE =
@@ -91,7 +155,12 @@ const putDocument = wirePutDocument
     uri: wire.uri.describe("where the document lives, if anywhere"),
     fields: wire.fields.describe("values to filter by with `where`"),
     metadata: wire.metadata.describe("anything else to keep"),
-    anchors: wire.anchors.describe("passages of the document with where each lies"),
+    document: wire.document.describe(
+      "a canonical document (GroveConvert's format): markdown, metadata, anchors, segments, assets, warnings, producer",
+    ),
+    assetBytes: wire.assetBytes.describe(
+      "the bytes of the document's extracted assets, base64, by asset id",
+    ),
     screenshot: wire.screenshot.describe("an image of the document, base64"),
     via: wire.via.describe("the tool that supplied it"),
     sourceUri: wire.sourceUri.describe("the URL or path it was fetched from"),
@@ -144,16 +213,20 @@ export function createMcpServer(ctx: McpContext): McpServer {
     },
     ({ rebuild, feeds, opml }) =>
       run(async () => {
-        const common = {
-          ...(rebuild && { rebuild: true }),
-          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
-        };
         if (feeds === undefined && opml === undefined) {
-          return { ...(await indexFolder(await index(), ctx.folder, common)) };
+          return {
+            ...(await indexFolder(await index(), ctx.folder, {
+              ...(rebuild && { rebuild: true }),
+              ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+              ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
+              ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
+            })),
+          };
         }
         return {
           ...(await indexFeeds(await index(), {
-            ...common,
+            ...(rebuild && { rebuild: true }),
+            ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
             ...(feeds !== undefined && { feeds }),
             ...(opml !== undefined && { opml: resolveInside(ctx.folder, opml) }),
             ...(ctx.state !== undefined && { state: ctx.state }),
@@ -177,10 +250,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ),
         where: z.array(z.string()).optional().describe("field filters"),
         limit: z.number().int().min(0).optional(),
+        embedQuery: z
+          .boolean()
+          .optional()
+          .describe("embed the query with a hosted embedder (sends it to that service)"),
       },
       outputSchema: loose,
     },
-    ({ words, examples, where, limit }) =>
+    ({ words, examples, where, limit, embedQuery }) =>
       run(async () => {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
@@ -191,6 +268,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ...(like.length > 0 && { like }),
           ...(where !== undefined && { where }),
           ...(limit !== undefined && { limit }),
+          ...(embedQuery === true && { embedQuery }),
         };
         const r = await (await index()).find(query);
         return {
@@ -226,32 +304,41 @@ export function createMcpServer(ctx: McpContext): McpServer {
     server.registerTool(
       "find_public",
       {
-        description: `Search public image libraries by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
+        description: `Search public images, sounds and videos by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
         inputSchema: {
           words: z.string(),
+          media: z.enum(["image", "audio", "video"]).optional(),
           example: z
             .object({ file: z.string() })
             .strict()
             .optional()
-            .describe("a file in the server's folder; it never leaves the machine"),
+            .describe("an image or audio file in the server's folder; it never leaves the machine"),
           providers: z.array(z.string()).optional(),
           licences: z.array(z.string()).optional(),
           limit: z.number().int().min(0).optional(),
           dryRun: z.boolean().optional(),
+          embedQuery: z
+            .boolean()
+            .optional()
+            .describe(
+              "with a hosted embedder, send it the words, thumbnails or previews and example to rank them",
+            ),
         },
         outputSchema: loose,
       },
-      ({ words, example, providers, licences, limit, dryRun }) =>
+      ({ words, media, example, providers, licences, limit, dryRun, embedQuery }) =>
         run(async () => {
           const query: PublicQuery = {
             words,
+            ...(media !== undefined && { media }),
             ...(example !== undefined && {
-              example: (await toExample(ctx, example)) as { image: string },
+              example: (await toExample(ctx, example)) as PublicQuery["example"],
             }),
             ...(providers !== undefined && { providers }),
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
             ...(limit !== undefined && { limit }),
             ...(dryRun !== undefined && { dryRun }),
+            ...(embedQuery === true && { embedQuery }),
           };
           const r = await searchPublic(query);
           const savable = new Set(r.providers.filter((p) => p.rules.save).map((p) => p.id));
@@ -268,6 +355,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
               rank: h.rank,
               score: h.score,
               provider: h.provider,
+              media: h.media,
+              ...(h.duration !== undefined && { duration: h.duration }),
+              ...(h.preview !== undefined && { preview: h.preview }),
+              ...(h.credit !== undefined && { credit: h.credit }),
+              ...(h.backlink !== undefined && { backlink: h.backlink }),
               licence: h.licence,
               ...(h.licenceVersion !== undefined && { licenceVersion: h.licenceVersion }),
               signals: h.signals,
@@ -329,6 +421,15 @@ export function createMcpServer(ctx: McpContext): McpServer {
         .object({
           document: putDocument.optional().describe("one document"),
           documents: z.array(putDocument).optional().describe("several documents"),
+          format: z
+            .enum(PUT_FORMATS as [string, ...string[]])
+            .optional()
+            .describe("the format of a tool result given as result or file, mapped to documents"),
+          result: z.unknown().optional().describe("the tool result as returned, JSON"),
+          file: z
+            .string()
+            .optional()
+            .describe("the path of a saved tool result, so a large result is not re-emitted"),
           transcriber: z
             .string()
             .optional()
@@ -337,17 +438,40 @@ export function createMcpServer(ctx: McpContext): McpServer {
         .strict(),
       outputSchema: loose,
     },
-    ({ document, documents, transcriber }) =>
+    ({ document, documents, format, result, file, transcriber }) =>
       run(async () => {
-        if ((document === undefined) === (documents === undefined)) {
-          throw new GroveIndexError("invalid_input", "Give exactly one of document and documents.");
-        }
-        const batch = (documents ?? [document]) as PutDocument[];
-        if (ctx.readsFiles !== true && batch.some((d) => d.file !== undefined)) {
-          throw new GroveIndexError(
-            "invalid_input",
-            "This server reads no path a request names; send the file's bytes or markdown.",
-          );
+        let batch: PutDocument[];
+        if (format !== undefined) {
+          if (document !== undefined || documents !== undefined) {
+            throw new GroveIndexError(
+              "invalid_input",
+              "With format, give result or file, not documents.",
+            );
+          }
+          if ((result === undefined) === (file === undefined)) {
+            throw new GroveIndexError(
+              "invalid_input",
+              "With format, give exactly one of result and file.",
+            );
+          }
+          const body = file !== undefined ? await readResultFile(ctx, file) : result;
+          batch = await fromFormat(format as PutFormat, body);
+        } else {
+          if (result !== undefined || file !== undefined) {
+            throw new GroveIndexError("invalid_input", "result and file need a format.");
+          }
+          if ((document === undefined) === (documents === undefined)) {
+            throw new GroveIndexError(
+              "invalid_input",
+              "Give exactly one of document and documents.",
+            );
+          }
+          batch = [...((documents ?? [document]) as PutDocument[])];
+          for (const [i, d] of batch.entries()) {
+            if (d.file !== undefined && ctx.readsFiles !== true) {
+              batch[i] = { ...d, file: await readablePath(ctx, d.file) };
+            }
+          }
         }
         const client = server.server.getClientVersion();
         const r = await (await index()).put(batch, {
@@ -391,11 +515,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
     { description: "Show the index's state.", inputSchema: {}, outputSchema: loose },
     () =>
       run(async () => ({
-        ...(await folderStatus(
-          await index(),
-          ctx.folder,
-          ctx.ffmpeg === undefined ? {} : { ffmpeg: ctx.ffmpeg },
-        )),
+        ...(await folderStatus(await index(), ctx.folder, {
+          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+          ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
+          ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
+        })),
       })),
   );
 

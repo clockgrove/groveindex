@@ -1,0 +1,139 @@
+# Concepts
+
+This page explains each idea once. The [library reference](library.md) has the exact types.
+
+## Documents
+
+A document is one searchable thing: a photo, a sound file, a note. It has:
+
+| Part      | What it is                                                                                   |
+| --------- | -------------------------------------------------------------------------------------------- |
+| `id`      | Your key for it, unique in its collection. A folder file's id is its `/`-separated path.     |
+| `uri`     | Where it lives. Hits return it.                                                              |
+| `version` | An opaque string that changes whenever the content changes. A sync compares it to skip work. |
+| `text`    | Full-text indexed and embedded. When absent, the values of its non-number fields are used.   |
+| `fields`  | Values of the collection's declared fields, for filtering.                                   |
+| views     | The parts that get embedded (below).                                                         |
+
+A hit never carries a file path. On the local backend, `localPaths(ids)` maps ids back to the source's paths.
+
+## Views and anchors
+
+A document has one or more views. Each view is embedded and ranked on its own, and a hit reports the view that matched best.
+
+| View kind    | Holds                                                                   |
+| ------------ | ----------------------------------------------------------------------- |
+| `image`      | Encoded image bytes. A still image has one view, `""`.                  |
+| `audio`      | Encoded audio bytes, such as one 10-second window.                      |
+| `video`      | Encoded video bytes. Only a space whose embedder takes video embeds it. |
+| `transcript` | Text a transcriber heard in an audio view, with its time.               |
+| `text`       | A passage of text, such as a section of a note.                         |
+
+A view can carry an anchor that says where in the document it lies. The hit returns it, so a caller can open the right place.
+
+| Anchor                  | Means                      |
+| ----------------------- | -------------------------- |
+| `{ startS, endS }`      | A time span, in seconds    |
+| `{ page, bbox? }`       | A page, optionally a box   |
+| `{ section: string[] }` | A heading path             |
+| `{ sheet, range }`      | A spreadsheet range        |
+| `{ slide }`             | A slide number             |
+| `{ fragment }`          | A fragment id, as in a URL |
+
+## Fields
+
+A collection declares its fields up front, each with a type:
+
+| Type      | Values            | Filters                                                                 |
+| --------- | ----------------- | ----------------------------------------------------------------------- |
+| `string`  | one string        | `=`, `!=`, `<`, `>`, `in`                                               |
+| `number`  | one finite number | `=`, `!=`, `<`, `>`, `<=`, `>=`, `in`                                   |
+| `strings` | a list of strings | `=` in a `where` expression (`has` as a term): the list holds the value |
+| `version` | one string        | as `string`, but `<` and `>` compare as versions, so `"2"` < `"10"`     |
+
+A field name starts with a letter and holds only letters, digits and `_`. It cannot start with `vec_` or reuse a fixed column (`key`, `tree`, `id`, `uri`, `path`, `sha256`, `view`, `viewKind`, `viewAnchor`, `text`, `fields`, `provenance`, `metadata`). Besides your fields, a filter can name `id`, `uri`, `path` and `view`. The `in` operator exists only in structured terms, not in `where` expressions.
+
+A document with an undeclared field, or a value of the wrong type, is refused with `invalid_input`. Changing the declaration starts a fresh, empty index. The next sync fills it from the source.
+
+## Collections
+
+A collection is a named set of documents in one index, such as `"photos"` or `"notes"`. The name is yours. It means the same on every machine and never depends on a path. It is `"default"` when you give none. Several collections can live in one store folder.
+
+## Spaces, embedders and transcribers
+
+An embedder turns images, text or audio into vectors. Each embedder defines one vector space.
+
+- The first space comes from `embedder`. It must take images and text. The default is SigLIP2 (`siglip2-base`, 768 dimensions), pinned to one revision and checked by hash.
+- `spaces: [...]` adds more embedders, such as an audio embedder. Each ranks the words and the views of the kinds it takes.
+- A hosted embedder can serve a space, beside the image and text one. It takes `text` and `transcript` views and each document's text, so a transcript segment that shares no words with the query can still rank first through it. Images are embedded only in the image and text space. See [Use a hosted embedder](../README.md#use-a-hosted-embedder) and the [library reference](library.md#embedders-and-transcribers).
+- Each embedder declares its `inputs` (`image`, `text`, `audio`, `video`). A space only gets views of those kinds.
+- A `transcriber` turns each audio view of a changed document into `transcript` views, anchored in time, which are then searchable as text.
+
+GroveIndex pins three local models, each downloaded once and checked by hash:
+
+| Model                                                     | Loader        | Role                                                        | Installed by                                       |
+| --------------------------------------------------------- | ------------- | ----------------------------------------------------------- | -------------------------------------------------- |
+| SigLIP2 base (`siglip2-base`, 768 dimensions)             | `loadSiglip2` | `embedder`: images and text                                 | `gidx setup`                                       |
+| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions) | `loadClap`    | an entry in `spaces`: audio and text, so words find a sound | `gidx setup audio`                                 |
+| Whisper base (`whisper-base`)                             | `loadWhisper` | `transcriber`: speech to `transcript` views                 | `gidx setup audio`                                 |
+| Whisper large-v3-turbo (`whisper-large-v3-turbo`)         | `loadSpeech`  | `transcriber`: speech to `transcript` views                 | `gidx setup audio --speech whisper-large-v3-turbo` |
+| Moonshine base (`moonshine-base`, English)                | `loadSpeech`  | `transcriber`: speech to `transcript` views                 | `gidx setup audio --speech moonshine-base`         |
+
+`gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. Speech is transcribed in the collection's `language` when the index names one; otherwise Whisper detects each document's language. Moonshine base is English-only. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
+
+Two flags guard cost and privacy:
+
+- An embedder marked `paid` embeds nothing at query time unless the query asks (`embedQuery: true`). Otherwise words rank by full text, and an example image is found by its content hash.
+- The first sync or put that writes with a hosted space embeds one fixed text, `CANARY_TEXT`, in it and keeps the vector with the space's cached vectors. `pending()` counts that text while it is missing, and the sync that embeds it counts it in `embeddedTexts`. `status({ checkDrift: true })` embeds the text again and reports the cosine of the two vectors per hosted space, so a model that changed behind the same name shows as a cosine below 1.
+- A transcriber marked `paid` or `leavesMachine` runs only when the sync or put names it (`transcriber: "<id>"`). Otherwise the request fails with `invalid_input` and `details.reason: "transcriber_not_named"`, before anything is written. `pending()` reports its `transcribeSeconds` first, so you can see the work before you allow it.
+
+## How a search ranks
+
+A query can have words, examples, or both. Each produces one or more rankings, called signals:
+
+| Signal           | Ranks by                                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `words-image`    | The words' vector against image views                                                                                 |
+| `words-audio`    | The words' vector against audio views                                                                                 |
+| `words-text`     | The words' vector against text and transcript views, including the document's own text, in each space that takes text |
+| `words-fulltext` | Full-text match on each document's text                                                                               |
+| `example`        | An example's vector against image and audio views                                                                     |
+
+Vector signals also name their `space`, and an example signal names the example's position in `like`. The signals fuse by Reciprocal Rank Fusion (k = 60) into one list. A hit's `score` is its fused score, and its `signals` list every ranking that placed it.
+
+Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits.
+
+## Sync and freshness
+
+You do not hand GroveIndex every document on every run. A sync works in two steps:
+
+1. The caller lists its documents: ids, versions, text and fields, no media.
+2. The index compares versions and answers with the ids it still `needed`. The caller loads and sends only those.
+
+`syncSource(index, source)` runs that loop for you. Unchanged documents cost nothing. Documents missing from the source's list are removed.
+
+An index is fresh when it was built from the source's current state. A source that reports a commit (`head()`) records it as `builtFrom.head`, and `changedSince(commit)` lets an older build count as fresh. A source that reports uncommitted changes (`clean()` returns false) is refused with `source_unclean`. When `openIndex` is given a `source`, `find` first refreshes from it. It never waits for another writer; when one holds the lock, the result says `fresh: false`.
+
+An index without a source is fresh once any sync has run. `gidx find` prints `note: the index is stale; run gidx index.` when the result is not fresh.
+
+## Origins
+
+Each document records where it came from:
+
+| Origin          | Written by                      |
+| --------------- | ------------------------------- |
+| `"push"`        | `put`                           |
+| `"folder"`      | `gidx index` and `folderSource` |
+| your own string | a `Source` with an `origin`     |
+| `"source"`      | a `Source` without one          |
+
+A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `invalid_input`. A rebuild keeps other origins' documents unless the embedders changed. Hits carry their `provenance`: `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt` and the MCP `client`.
+
+## Backends and stores
+
+`openIndex` returns an `Index` from one of two backends. Every value it takes and returns is plain JSON, so the two behave the same.
+
+- **`local`** runs in your process. Its `dir` holds the write lock and, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://`, `gs://` or `az://` URI with credentials read from named environment variables.
+- **`remote`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
+
+One writer writes at a time. A writer waits for the lock up to `lockTimeoutMs` (60 seconds by default), then fails with `store_locked`. A server runs one write at a time across all its collections.

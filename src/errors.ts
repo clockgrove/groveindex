@@ -6,6 +6,7 @@ export type GroveIndexErrorCode =
   | "hash_mismatch"
   | "hash_unresolvable"
   | "invalid_input"
+  | "payload_too_large"
   | "store_settings_invalid"
   | "platform_unsupported"
   | "store_locked"
@@ -14,6 +15,8 @@ export type GroveIndexErrorCode =
   | "unauthorized"
   | "remote_failed"
   | "credential_missing"
+  | "dependency_missing"
+  | "rate_limited"
   | "unsupported_media"
   | "decode_failed";
 

@@ -62,6 +62,14 @@ export interface Provenance {
   pushedAt?: string;
   /** The MCP client, as read from the handshake. */
   client?: { name: string; version: string };
+  /** The path of a pushed `file` on the index's machine; the file itself is not kept. */
+  sourcePath?: string;
+  /** The sha256 and size of the pushed body (for a canonical `document`, of its JSON). */
+  sha256?: string;
+  size?: number;
+  mediaType?: string;
+  /** What made the canonical document from the body; image and audio bodies have none. */
+  converter?: { id: string; revision: string };
 }
 
 /** One row per view of a document, with one vector per space (an embedder's id) that embeds it. */
@@ -140,6 +148,17 @@ export interface CachedVector {
   vec: Float32Array;
 }
 
+/** An embedding job a vendor runs for one content hash and vector tag, recorded when it is submitted. */
+export interface JobRecord {
+  sha256: string;
+  /** The vector-cache tag of the input: `""` for an image, `#audio`, `#video`. */
+  view: string;
+  /** The vendor's job id. */
+  job: string;
+  /** Set once the job is ready: each returned segment's span in seconds, in order; segment i's vector is cached under view `${view}#s${i}`. A span is absent where the vendor gives none. */
+  segments?: { startS?: number; endS?: number }[];
+}
+
 /** What made one space's vectors; a store holds one per space. */
 export interface EmbedderRecord {
   id: string;
@@ -164,12 +183,12 @@ export interface Store {
   putSources(rows: SourceRow[]): Promise<void>;
   removeSources(tree: string, paths: string[]): Promise<void>;
   /**
-   * Drops every row, source, built-from and the embedder record, and the vector cache unless
-   * `keepVectors`. The caller holds the write lock.
+   * Drops every row, source, built-from and the embedder record, and the vector cache and job
+   * ledger unless `keepVectors`. The caller holds the write lock.
    */
   reset(o: { keepVectors: boolean }): Promise<void>;
   /**
-   * Drops one tree's rows, sources and built-from, and the vector cache unless `keepVectors`;
+   * Drops one tree's rows, sources and built-from, and the vector cache and job ledger unless `keepVectors`;
    * other trees and the embedder record stay. The caller holds the write lock.
    */
   resetTree(tree: string, o: { keepVectors: boolean }): Promise<void>;
@@ -179,6 +198,12 @@ export interface Store {
     keys: { sha256: string; view: string }[],
   ): Promise<CachedVector[]>;
   cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void>;
+  /** Recorded jobs of one embedder (`<id>@<revision>`), by `sha256` and `view`. */
+  jobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<JobRecord[]>;
+  /** Records jobs, replacing any with the same `sha256` and `view`. The caller holds the write lock. */
+  recordJobs(embedder: string, jobs: JobRecord[]): Promise<void>;
+  /** Forgets these jobs. The caller holds the write lock. */
+  removeJobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
 }

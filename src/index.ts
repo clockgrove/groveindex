@@ -1,4 +1,5 @@
 export * from "./contract.ts";
+export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
 export { openIndex } from "./open-index.ts";
@@ -10,6 +11,8 @@ export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
 export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
 export { FEED_FIELDS, type FeedSourceOptions, feedSource } from "./feed.ts";
+export { FORMAT_FIELDS, PUT_FORMATS, fetchPublicImage, fromFormat } from "./formats.ts";
+export type { PutFormat } from "./formats.ts";
 export { sha256Hex } from "./source.ts";
 export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
 export type {
@@ -23,7 +26,13 @@ export type {
 } from "./source.ts";
 
 export { cosine, inputsOf, normalize } from "./embedder.ts";
-export type { Embedder, EmbedderInput } from "./embedder.ts";
+export type {
+  Embedder,
+  EmbedderInput,
+  JobEmbedding,
+  JobSegment,
+  JobStatus,
+} from "./embedder.ts";
 export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 export {
   AUDIO_EXTENSIONS,
@@ -41,6 +50,17 @@ export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
+export { loadMoonshine } from "./moonshine.ts";
+export {
+  chooseSpeech,
+  chosenSpeech,
+  DEFAULT_SPEECH_MODEL,
+  isSpeechModel,
+  loadSpeech,
+  SPEECH_MODELS,
+  speechManifest,
+} from "./speech.ts";
+export type { SpeechModelId } from "./speech.ts";
 
 export { checkFields } from "./store.ts";
 export type {
@@ -53,6 +73,7 @@ export type {
   FilterOp,
   FilterTerm,
   Hit,
+  JobRecord,
   Provenance,
   Row,
   Scalar,
@@ -78,7 +99,13 @@ export { modelFolder, modelIsInstalled, setupModel } from "./setup.ts";
 export type { SetupOptions } from "./setup.ts";
 export { pinnedDownload } from "./download.ts";
 export type { Download, PinnedDownload } from "./download.ts";
-export { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "./model-manifest.ts";
+export {
+  CLAP_MANIFEST,
+  MODEL_MANIFEST,
+  MOONSHINE_MANIFEST,
+  WHISPER_MANIFEST,
+  WHISPER_TURBO_MANIFEST,
+} from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 
 export { RRF_K } from "./find.ts";
@@ -111,6 +138,8 @@ export {
   normaliseLicence,
   PUBLIC_USER_AGENT,
   providerFetch,
+  PUBLIC_MEDIA,
+  mediaOf,
 } from "./public/provider.ts";
 export type {
   KnownLicence,
@@ -126,4 +155,29 @@ export type {
   PublicSignal,
   PublicSignalName,
   PublicHit,
+  PublicMedia,
 } from "./public/provider.ts";
+
+export { hostedEmbedder } from "./hosted/embedder.ts";
+export type {
+  HostedDescriptor,
+  HostedEmbedder,
+  HostedOptions,
+  HostedSeam,
+  HostedSpend,
+  HostedUsage,
+} from "./hosted/embedder.ts";
+export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
+export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
+export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
+export type {
+  HostedInput,
+  RouteClient,
+  RouteContext,
+  RouteCost,
+  RouteFactory,
+  RouteName,
+  RouteUsage,
+} from "./hosted/route.ts";
+export { PRICES, priceOf, pricesFor } from "./hosted/prices.ts";
+export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";

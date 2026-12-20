@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { delimiter } from "node:path";
@@ -9,6 +9,7 @@ import { folderSource } from "../src/folder.ts";
 import { exampleFromFile } from "../src/surface.ts";
 import type { Source } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { fakeFfmpeg } from "./helpers/ffmpeg.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
 const dirs: string[] = [];
@@ -22,13 +23,7 @@ async function dir(name: string): Promise<string> {
 async function standIn(into: string, log: string): Promise<string> {
   const known = join(into, "known.wav");
   await writeFile(known, spokenWav("known clip"));
-  const path = join(into, "ffmpeg");
-  await writeFile(
-    path,
-    `#!/bin/sh\nprintf '%s\\n' "$@" >> '${log}'\n/bin/cat > /dev/null\n/bin/cat '${known}'\n`,
-  );
-  await new Promise<void>((ok, bad) => chmod(path, 0o755, (e) => (e ? bad(e) : ok())));
-  return path;
+  return fakeFfmpeg(into, { log, out: known });
 }
 
 async function load(source: Source, id: string) {
@@ -178,9 +173,7 @@ describe("audio files in a folder source", () => {
   it("a failing FFmpeg or a corrupt WAV is decode_failed", async () => {
     const root = await dir("fa-fail");
     const bin = await dir("fa-bin");
-    const bad = join(bin, "ffmpeg");
-    await writeFile(bad, "#!/bin/sh\n/bin/cat > /dev/null\nexit 1\n");
-    await new Promise<void>((ok) => chmod(bad, 0o755, () => ok()));
+    await fakeFfmpeg(bin, { exitCode: 1 });
     await writeFile(join(root, "a.mp3"), "x");
     await writeFile(join(root, "c.wav"), spokenWav("hello", { leadS: 1 }).subarray(0, 30));
     const source = folderSource(root, { env: { PATH: bin } });
@@ -203,6 +196,19 @@ describe("audio files in a folder source", () => {
     assert.equal(loaded.views.length, 1);
     assert.equal(loaded.views[0]?.view, "");
     assert.equal(loaded.views[0]?.kind, undefined);
+  });
+
+  it("decodes a video example file's audio track through FFmpeg, never as an image", async () => {
+    const root = await dir("fa-like-video");
+    const bin = await dir("fa-bin-video");
+    const log = join(bin, "log.txt");
+    const ffmpeg = await standIn(bin, log);
+    for (const name of ["clip.webm", "clip.mp4"]) {
+      await writeFile(join(root, name), "container bytes");
+      const example = await exampleFromFile(join(root, name), { ffmpeg });
+      assert.ok("audio" in example, name);
+      assert.equal(decodeWav(Buffer.from(example.audio, "base64")).sampleRate, 48000);
+    }
   });
 
   it("decodes an audio example file as the folder does, through FFmpeg", async () => {

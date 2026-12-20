@@ -3,8 +3,17 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
+import { AUDIO_RATE, decodeWav, encodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
-import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
+import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
+import {
+  type Embedder,
+  type EmbedderInput,
+  embedderKey,
+  inputsOf,
+  type JobSegment,
+} from "./embedder.ts";
+import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import {
   type Anchor,
   checkDocument,
@@ -19,7 +28,15 @@ import {
   viewKind,
   viewSha256,
 } from "./source.ts";
-import type { CachedVector, EmbedderRecord, Fields, Row, SourceRow, Store } from "./store.ts";
+import type {
+  CachedVector,
+  EmbedderRecord,
+  Fields,
+  JobRecord,
+  Row,
+  SourceRow,
+  Store,
+} from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 
 /** The `view` under which a text's vector is cached, and the key suffix of a document's own text row. */
@@ -44,6 +61,8 @@ const rowKey = (tree: string, path: string, view: string): string =>
   `${keyPart(tree)}:${keyPart(path)}#${view}`;
 /** The `view` under which an audio clip's vector is cached. */
 export const AUDIO_VIEW = "#audio";
+/** The `view` under which a video clip's vector is cached. */
+export const VIDEO_VIEW = "#video";
 const BATCH = 64;
 
 export interface RefreshStats {
@@ -54,6 +73,7 @@ export interface RefreshStats {
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
+  embeddedVideo: number;
   /** Seconds of audio the transcriber was given. */
   transcribedSeconds: number;
 }
@@ -65,6 +85,8 @@ export interface RefreshOptions {
   transcriber?: Transcriber;
   /** Whether the caller named the transcriber, which a paid or off-machine one needs to run. */
   transcriberNamed?: boolean;
+  /** The collection's speech language; detected per document when absent. */
+  language?: string;
   source: Source;
   fields: Fields;
   tree: string;
@@ -93,7 +115,7 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   dimension: e.dimension,
 });
 
-export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
+export { embedderKey } from "./embedder.ts";
 
 /**
  * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
@@ -117,11 +139,16 @@ const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
 export const VECTOR_TAG: Record<EmbedderInput, string> = {
   image: "",
   audio: AUDIO_VIEW,
+  video: VIDEO_VIEW,
   text: TEXT_VIEW,
 };
 /** The input a view of this kind is embedded as; a view without a kind is an image. */
 export const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
-  kind === "audio" ? "audio" : kind === undefined || kind === "image" ? "image" : "text";
+  kind === "audio" || kind === "video"
+    ? kind
+    : kind === undefined || kind === "image"
+      ? "image"
+      : "text";
 
 /** One row to write: a view, a transcript segment or the document's text, with what its vectors are made of. */
 interface Piece {
@@ -137,6 +164,10 @@ interface Piece {
   content?: Uint8Array | string;
   /** The row's full-text column. */
   text: string;
+  /** An image's width times height, as the view says. */
+  pixels?: number;
+  /** An audio or video view's length in seconds, as the view says. */
+  seconds?: number;
 }
 
 /** With `counting`, a media view without bytes still counts as content to embed. */
@@ -154,9 +185,11 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
       content:
         modality === "text"
           ? (v.text ?? "")
-          : ((modality === "image" ? v.image : v.audio) ??
+          : ((modality === "image" ? v.image : modality === "audio" ? v.audio : v.video) ??
             (counting ? new Uint8Array() : undefined)),
       text: modality === "text" ? (v.text ?? "") : text,
+      ...(v.pixels !== undefined && { pixels: v.pixels }),
+      ...(v.seconds !== undefined && { seconds: v.seconds }),
     };
   });
   pieces.push({
@@ -184,21 +217,30 @@ interface Wanted {
   sha256: string;
   view: string;
   modality: EmbedderInput;
-  content: Uint8Array | string;
+  /** None for a view that names only its hash: its vector comes from the cache or not at all. */
+  content?: Uint8Array | string;
+  /** The view's length in seconds, for audio or video with a time anchor. */
+  seconds?: number;
+  pixels?: number;
 }
 
-/** The distinct content one space embeds from these pieces, by cache key. */
+/** The distinct content one space embeds or reads from its cache for these pieces, by cache key. */
 function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
   const takes = inputsOf(space);
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
-    if (!takes.includes(p.modality) || p.content === undefined) continue;
+    if (!takes.includes(p.modality)) continue;
     const view = VECTOR_TAG[p.modality];
-    out.set(vecKey(p.sha256, view), {
+    const key = vecKey(p.sha256, view);
+    if (p.content === undefined && out.has(key)) continue;
+    const seconds = secondsOf(p.anchor) ?? p.seconds;
+    out.set(key, {
       sha256: p.sha256,
       view,
       modality: p.modality,
-      content: p.content,
+      ...(p.content !== undefined && { content: p.content }),
+      ...(seconds !== undefined && { seconds }),
+      ...(p.pixels !== undefined && { pixels: p.pixels }),
     });
   }
   return out;
@@ -209,17 +251,65 @@ async function missingBy(
   store: Store,
   spaces: Embedder[],
   pieces: Piece[],
-): Promise<{ space: Embedder; wanted: Map<string, Wanted>; cached: Map<string, Float32Array> }[]> {
+): Promise<
+  {
+    space: Embedder;
+    wanted: Map<string, Wanted>;
+    cached: Map<string, Float32Array>;
+    segmented: Map<string, JobSegment[]>;
+    /** Content with a recorded job still running: already sent, so a sync only polls it. */
+    submitted: Set<string>;
+  }[]
+> {
   return Promise.all(
     spaces.map(async (space) => {
       const wanted = wantedBy(space, pieces);
       const cached = new Map<string, Float32Array>();
+      const segmented = new Map<string, JobSegment[]>();
+      const submitted = new Set<string>();
+      const ek = embedderKey(space);
       if (wanted.size > 0) {
-        for (const c of await store.cachedVectors(embedderKey(space), [...wanted.values()])) {
+        for (const c of await store.cachedVectors(ek, [...wanted.values()])) {
           cached.set(vecKey(c.sha256, c.view), c.vec);
         }
       }
-      return { space, wanted, cached };
+      const jobs = space.jobs;
+      const asked = jobs
+        ? [...wanted.entries()].filter(
+            ([k, w]) => jobs.inputs.includes(w.modality) && !cached.has(k),
+          )
+        : [];
+      if (jobs && asked.length > 0) {
+        const records = await store.jobs(
+          ek,
+          asked.map(([, w]) => w),
+        );
+        const wantedViews: { sha256: string; view: string }[] = [];
+        for (const r of records) {
+          r.segments?.forEach((_, i) =>
+            wantedViews.push({ sha256: r.sha256, view: `${r.view}#s${i}` }),
+          );
+        }
+        const vectors = new Map<string, Float32Array>();
+        if (wantedViews.length > 0) {
+          for (const c of await store.cachedVectors(ek, wantedViews)) {
+            vectors.set(vecKey(c.sha256, c.view), c.vec);
+          }
+        }
+        for (const r of records) {
+          if (!r.segments) {
+            submitted.add(vecKey(r.sha256, r.view));
+            continue;
+          }
+          const list: JobSegment[] = [];
+          r.segments.forEach((span, i) => {
+            const vector = vectors.get(vecKey(r.sha256, `${r.view}#s${i}`));
+            if (vector) list.push({ ...span, vector });
+          });
+          if (list.length === r.segments.length) segmented.set(vecKey(r.sha256, r.view), list);
+        }
+      }
+      return { space, wanted, cached, segmented, submitted };
     }),
   );
 }
@@ -254,6 +344,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     embeddedImages: 0,
     embeddedTexts: 0,
     embeddedAudio: 0,
+    embeddedVideo: 0,
     transcribedSeconds: 0,
   };
   const skip = o.skip ?? new Set<string>();
@@ -288,6 +379,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   if ((await store.embedders()).length === 0) {
     await store.recordEmbedders(o.embedders.map(embedderRecord));
   }
+  stats.embeddedTexts += await storeCanaries(store, o.embedders);
   return stats;
 }
 
@@ -296,6 +388,47 @@ export interface SpaceWork {
   images: number;
   texts: number;
   audio: number;
+  video: number;
+  /** With `measure`: what the work measures, each total absent when any of its items cannot be measured. */
+  measured?: Measured;
+}
+
+export interface Measured {
+  tokens?: number;
+  pixels?: number;
+  audioSeconds?: number;
+  videoSeconds?: number;
+}
+
+/** How to measure one space's work: its token counter, when it has one. */
+export interface Measure {
+  tokens?: (text: string) => number;
+}
+
+const secondsFor = (w: Wanted): number | undefined =>
+  w.seconds ??
+  (w.content instanceof Uint8Array && w.content.length > 0 ? mediaSeconds(w.content) : undefined);
+
+function measureOf(wanted: Wanted[], m: Measure): Measured {
+  let tokens: number | undefined = 0;
+  let pixels: number | undefined = 0;
+  let audioSeconds: number | undefined = 0;
+  let videoSeconds: number | undefined = 0;
+  const plus = (sum: number | undefined, n: number | undefined) =>
+    sum === undefined || n === undefined ? undefined : sum + n;
+  for (const w of wanted) {
+    if (w.modality === "text") tokens = plus(tokens, m.tokens?.(w.content as string));
+    else if (w.modality === "image")
+      pixels = plus(pixels, w.pixels ?? imagePixels(w.content as Uint8Array));
+    else if (w.modality === "audio") audioSeconds = plus(audioSeconds, secondsFor(w));
+    else videoSeconds = plus(videoSeconds, secondsFor(w));
+  }
+  return {
+    ...(tokens !== undefined && { tokens }),
+    ...(pixels !== undefined && { pixels }),
+    ...(audioSeconds !== undefined && { audioSeconds }),
+    ...(videoSeconds !== undefined && { videoSeconds }),
+  };
 }
 
 export interface PendingWork {
@@ -303,6 +436,7 @@ export interface PendingWork {
   images: number;
   texts: number;
   audio: number;
+  video: number;
   spaces: SpaceWork[];
   /** Distinct audio views still to embed in at least one space. */
   audioWindows: number;
@@ -327,6 +461,8 @@ export async function pendingWork(o: {
   fields: Fields;
   tree: string;
   rebuild?: boolean;
+  /** Which spaces to measure (tokens, pixels, seconds), and how; a space it returns nothing for is only counted. */
+  measure?: (space: Embedder) => Measure | undefined;
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
@@ -361,16 +497,37 @@ export async function pendingWork(o: {
   }
   const spaces: SpaceWork[] = [];
   const windows = new Set<string>();
-  for (const { space, wanted, cached } of await missingBy(store, o.embedders, pieces)) {
-    const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0 };
+  for (const { space, wanted, cached, segmented, submitted } of await missingBy(
+    store,
+    o.embedders,
+    pieces,
+  )) {
+    const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0, video: 0 };
+    const todo: Wanted[] = [];
     for (const [k, w] of wanted) {
-      if (cached.has(k)) continue;
+      // A submitted job is only polled: nothing of it is sent again, so nothing of it is counted.
+      if (cached.has(k) || segmented.has(k) || submitted.has(k) || w.content === undefined) {
+        continue;
+      }
+      todo.push(w);
       if (w.modality === "image") work.images++;
+      else if (w.modality === "video") work.video++;
       else if (w.modality === "audio") {
         work.audio++;
         windows.add(w.sha256);
       } else work.texts++;
     }
+    if (isHosted(space) && !(await storedCanary(store, space))) {
+      work.texts++;
+      todo.push({
+        sha256: sha256Hex(CANARY_TEXT),
+        view: CANARY_VIEW,
+        modality: "text",
+        content: CANARY_TEXT,
+      });
+    }
+    const m = o.measure?.(space);
+    if (m) work.measured = measureOf(todo, m);
     spaces.push(work);
   }
   const fingerprint = sha256Hex(
@@ -385,11 +542,32 @@ export async function pendingWork(o: {
     images: spaces.reduce((n, s) => n + s.images, 0),
     texts: spaces.reduce((n, s) => n + s.texts, 0),
     audio: spaces.reduce((n, s) => n + s.audio, 0),
+    video: spaces.reduce((n, s) => n + s.video, 0),
     spaces,
     audioWindows: windows.size,
     transcribeSeconds,
     fingerprint,
   };
+}
+
+const LEAD_S = 30;
+
+/** The document's audio views in order as one 48 kHz mono WAV of up to 30 s; the first view's bytes when none is a WAV. */
+function leadAudio(views: LoadedView[]): Uint8Array {
+  const clips = views
+    .filter((v) => viewKind(v) === "audio" && v.audio?.length)
+    .map((v) => v.audio as Uint8Array);
+  const wavs = clips.filter(isWav);
+  if (wavs.length === 0) return clips[0] as Uint8Array;
+  const lead = new Float32Array(LEAD_S * AUDIO_RATE);
+  let at = 0;
+  for (const wav of wavs) {
+    if (at >= lead.length) break;
+    const samples = toMono48k(decodeWav(wav)).subarray(0, lead.length - at);
+    lead.set(samples, at);
+    at += samples.length;
+  }
+  return encodeWav(lead.subarray(0, at), AUDIO_RATE);
 }
 
 async function refreshBatch(
@@ -424,12 +602,21 @@ async function refreshBatch(
     if (identical(sha256)) continue;
     const pieces = piecesOf(loaded.views, documentText(item, fields));
     if (o.transcriber && !ownsTranscript(loaded.views)) {
+      let language = o.language;
+      let detected = language !== undefined;
       for (const v of loaded.views) {
         if (viewKind(v) !== "audio" || !v.audio?.length) continue;
         if (gate && gated(gate) && !o.transcriberNamed) {
           throw transcriberNotNamed(gate);
         }
-        const segments = await o.transcriber.transcribe(v.audio);
+        if (!detected) {
+          detected = true;
+          language = await o.transcriber.detectLanguage?.(leadAudio(loaded.views));
+        }
+        const segments = await o.transcriber.transcribe(
+          v.audio,
+          language === undefined ? {} : { language },
+        );
         const base = startOf(v.anchor);
         segments.forEach((seg, i) => {
           pieces.push({
@@ -456,18 +643,29 @@ async function refreshBatch(
     embedders,
     toWrite.flatMap((w) => w.pieces),
   );
-  const calls = asked.flatMap(({ space, wanted, cached }) => {
+  const segmentedBy = asked.map((a) => a.segmented);
+  // Job runs of one batch poll side by side, but the store takes no lock of its own (a Lance
+  // store creating its `jobs` table twice at once fails), so their reads and writes go one at a time.
+  const serial = serialQueue();
+  const calls = asked.flatMap(({ space, wanted, cached, segmented }) => {
     bySpace.set(space.id, cached);
-    const missing = [...wanted.entries()].filter(([k]) => !cached.has(k)).map(([, w]) => w);
-    return (["image", "text", "audio"] as const).flatMap((modality) => {
+    const missing = [...wanted.entries()]
+      .filter(([k, w]) => !cached.has(k) && !segmented.has(k) && w.content !== undefined)
+      .map(([, w]) => w);
+    return (["image", "text", "audio", "video"] as const).flatMap((modality) => {
       const todo = missing.filter((w) => w.modality === modality);
       if (todo.length === 0) return [];
-      const run =
-        modality === "image"
+      const run: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
+        modality,
+      )
+        ? () => runJobs(store, serial, space, modality, todo)
+        : modality === "image"
           ? () => space.embedImages!(todo.map((w) => w.content as Uint8Array))
           : modality === "audio"
             ? () => space.embedAudio!(todo.map((w) => w.content as Uint8Array))
-            : () => space.embedTexts(todo.map((w) => w.content as string));
+            : modality === "video"
+              ? () => space.embedVideo!(todo.map((w) => w.content as Uint8Array))
+              : () => space.embedTexts(todo.map((w) => w.content as string));
       return [{ space, modality, todo, result: run() }];
     });
   });
@@ -475,46 +673,79 @@ async function refreshBatch(
   for (const s of settled) if (s.status === "rejected") throw s.reason;
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
-    const vecs = (settled[i] as PromiseFulfilledResult<Float32Array[]>).value;
+    const vecs = (settled[i] as PromiseFulfilledResult<(Float32Array | JobSegment[])[]>).value;
     const mine = fresh.get(embedderKey(c.space)) ?? [];
     c.todo.forEach((w, j) => {
-      const vec = vecs[j] as Float32Array;
+      const got = vecs[j] as Float32Array | JobSegment[];
+      if (Array.isArray(got)) {
+        segmentedBy[asked.findIndex((a) => a.space === c.space)]?.set(
+          vecKey(w.sha256, w.view),
+          got,
+        );
+        return;
+      }
+      const vec = got;
       mine.push({ sha256: w.sha256, view: w.view, vec });
       bySpace.get(c.space.id)?.set(vecKey(w.sha256, w.view), vec);
     });
     fresh.set(embedderKey(c.space), mine);
     if (c.modality === "image") stats.embeddedImages += c.todo.length;
+    else if (c.modality === "video") stats.embeddedVideo += c.todo.length;
     else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
     else stats.embeddedTexts += c.todo.length;
   });
   for (const [ek, vectors] of fresh) await store.cacheVectors(ek, vectors);
 
   const rows: Row[] = toWrite.flatMap(({ item, sha256, pieces }) =>
-    pieces.map((p) => {
+    pieces.flatMap((p) => {
       const vectors: Row["vectors"] = {};
       for (const space of embedders) {
-        if (p.content === undefined || !inputsOf(space).includes(p.modality)) continue;
+        if (!inputsOf(space).includes(p.modality)) continue;
         const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
         if (vec) vectors[space.id] = vec;
       }
-      return {
-        key: rowKey(tree, item.path, p.keyView),
+      const own = {
         tree,
         id: item.id,
         uri: item.uri,
         path: item.path,
         sha256,
-        view: p.view,
         viewKind: p.kind,
-        ...(p.anchor && { anchor: p.anchor }),
         text: p.text,
         fields: Object.fromEntries(
           Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),
         ) as Row["fields"],
         provenance: { ...item.provenance, origin },
         ...(item.metadata && { metadata: item.metadata }),
-        vectors,
       };
+      const timed: Row[] = [];
+      const base = startOf(p.anchor);
+      asked.forEach(({ space, segmented }, n) => {
+        const list = segmented.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
+        if (!list) return;
+        list.forEach((seg, i) => {
+          timed.push({
+            ...own,
+            key: rowKey(tree, item.path, `${p.keyView}#s${n}.${i}`),
+            view: `${p.view}#s${n}.${i}`,
+            ...(seg.startS !== undefined &&
+              seg.endS !== undefined && {
+                anchor: { startS: base + seg.startS, endS: base + seg.endS },
+              }),
+            vectors: { [space.id]: seg.vector },
+          });
+        });
+      });
+      return [
+        {
+          ...own,
+          key: rowKey(tree, item.path, p.keyView),
+          view: p.view,
+          ...(p.anchor && { anchor: p.anchor }),
+          vectors,
+        },
+        ...timed,
+      ];
     }),
   );
   // Views can change with the content, so a rewritten file's old rows go first.
@@ -525,4 +756,115 @@ async function refreshBatch(
   await store.upsert(rows);
   await store.putSources(sources);
   stats.written += toWrite.length;
+}
+
+/**
+ * Runs one modality's content as the space's embedding jobs: submits what has no recorded job,
+ * resumes what has one, and polls until each is ready. Each id is recorded before anything else
+ * is sent or polled, and each result stored as it arrives.
+ */
+async function runJobs(
+  store: Store,
+  serial: <T>(f: () => Promise<T>) => Promise<T>,
+  space: Embedder,
+  modality: EmbedderInput,
+  todo: Wanted[],
+): Promise<(Float32Array | JobSegment[])[]> {
+  const jobs = space.jobs!;
+  const ek = embedderKey(space);
+  const recorded = new Map(
+    (await serial(() => store.jobs(ek, todo)))
+      .filter((r) => !r.segments)
+      .map((r) => [vecKey(r.sha256, r.view), r.job]),
+  );
+  const ids = new Map<string, string>();
+  for (const w of todo) {
+    const key = vecKey(w.sha256, w.view);
+    let id = recorded.get(key);
+    if (id === undefined) {
+      const job = await jobs.submit(modality, w.content as Uint8Array);
+      await serial(() => store.recordJobs(ek, [{ sha256: w.sha256, view: w.view, job }]));
+      id = job;
+    }
+    ids.set(key, id);
+  }
+  const out = new Map<string, Float32Array | JobSegment[]>();
+  const deadline = Date.now() + jobs.timeoutMs;
+  let waiting = todo;
+  for (;;) {
+    const still: Wanted[] = [];
+    for (const w of waiting) {
+      const job = ids.get(vecKey(w.sha256, w.view)) as string;
+      const key = { sha256: w.sha256, view: w.view };
+      const state = await jobs.poll(job);
+      if (state.status === "processing") {
+        still.push(w);
+        continue;
+      }
+      const failed = async (reason: string): Promise<never> => {
+        await serial(() => store.removeJobs(ek, [key]));
+        throw new GroveIndexError("remote_failed", `${space.id} job ${job} failed: ${reason}`, {
+          details: { job, reason },
+          hint: "sync again to submit it again",
+        });
+      };
+      if (state.status === "failed") return failed(state.reason);
+      const segs = state.segments;
+      if (segs.length === 0) return failed("the job returned no embeddings");
+      const only = segs[0] as (typeof segs)[number];
+      if (segs.length === 1 && only.startS === undefined && only.endS === undefined) {
+        await serial(() => store.cacheVectors(ek, [{ ...key, vec: only.vector }]));
+        await serial(() => store.removeJobs(ek, [key]));
+        out.set(vecKey(w.sha256, w.view), only.vector);
+        continue;
+      }
+      await serial(() =>
+        store.cacheVectors(
+          ek,
+          segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
+        ),
+      );
+      const record: JobRecord = {
+        ...key,
+        job,
+        segments: segs.map((s) => ({
+          ...(s.startS !== undefined && { startS: s.startS }),
+          ...(s.endS !== undefined && { endS: s.endS }),
+        })),
+      };
+      await serial(() => store.recordJobs(ek, [record]));
+      out.set(
+        vecKey(w.sha256, w.view),
+        segs.map((s) => ({
+          ...(s.startS !== undefined && { startS: s.startS }),
+          ...(s.endS !== undefined && { endS: s.endS }),
+          vector: s.vector,
+        })),
+      );
+    }
+    waiting = still;
+    if (waiting.length === 0) break;
+    if (Date.now() >= deadline) {
+      throw new GroveIndexError(
+        "remote_failed",
+        `${space.id} jobs still running after ${jobs.timeoutMs} ms`,
+        {
+          details: { jobs: waiting.map((w) => ids.get(vecKey(w.sha256, w.view))) },
+          hint: "sync again to resume them; their ids are recorded",
+        },
+      );
+    }
+    await new Promise((r) => setTimeout(r, jobs.pollIntervalMs));
+  }
+  return todo.map((w) => out.get(vecKey(w.sha256, w.view)) as Float32Array | JobSegment[]);
+}
+
+/** Runs each function it is given after the one before it has settled, failed or not. */
+function serialQueue(): <T>(f: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(f: () => Promise<T>) => {
+    const run = tail.then(f, f);
+    tail = run.catch(() => undefined);
+    return run;
+  };
 }

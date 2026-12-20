@@ -2,8 +2,12 @@
  * The one index contract every caller codes against. A backend implements `Index`; everything
  * it takes and returns is plain data that survives a JSON round trip.
  */
+import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
+import type { HostedDescriptor } from "./hosted/embedder.ts";
+import { imagePixels, mediaSeconds } from "./hosted/media.ts";
+import type { PriceRow, Units } from "./hosted/prices.ts";
 import { poolFor, RRF_K, type SignalName } from "./find.ts";
 import {
   type Anchor,
@@ -30,7 +34,11 @@ export interface EmbedderIdentity {
 }
 
 /** One vector space of an index: its embedder and what it takes in. */
-export type SpaceDescription = EmbedderIdentity & { inputs: EmbedderInput[] };
+export type SpaceDescription = EmbedderIdentity & {
+  inputs: EmbedderInput[];
+  /** A hosted space's route, model, key variable name (never the key) and published prices. */
+  hosted?: HostedDescriptor & { prices: Pick<PriceRow, "input" | "unit" | "usd" | "source">[] };
+};
 
 /**
  * What an index is: its backend, collection, embedder (the first space, which takes images and
@@ -42,7 +50,13 @@ export interface IndexDescription {
   embedder: EmbedderIdentity;
   spaces: SpaceDescription[];
   media: MediaKind[];
-  transcriber?: { id: string; revision: string; paid?: true; leavesMachine?: true };
+  transcriber?: {
+    id: string;
+    revision: string;
+    paid?: true;
+    leavesMachine?: true;
+    language?: string;
+  };
   fields: Fields;
 }
 
@@ -68,8 +82,13 @@ export interface SyncView {
   anchor?: Anchor;
   sha256: string;
   mediaType?: string;
+  /** An image's width times height, read from its header, so pending work can be priced without the bytes. */
+  pixels?: number;
+  /** An audio or video view's length in seconds, read from its header, so pending work can be priced without the bytes. */
+  seconds?: number;
   image?: string;
   audio?: string;
+  video?: string;
   text?: string;
   vectors?: Record<string, number[]>;
 }
@@ -110,7 +129,7 @@ export interface SyncRequest {
 export interface HeldViewsRequest {
   views: string[];
   /** Whose vectors are asked after: `image` when absent. */
-  kind?: "image" | "audio";
+  kind?: "image" | "audio" | "video";
 }
 
 /** The requested hashes whose vectors the index already holds in every space taking the kind, in request order. */
@@ -126,16 +145,31 @@ export interface SyncResult {
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
+  embeddedVideo: number;
   transcribedSeconds: number;
 }
 
-/** The work a sync would do, counted without embedding anything; totals are over spaces. */
+/** What a hosted space's pending work costs: a figure, or `"unknown"` where the price is unpublished or the work unmeasured; never 0 for lack of knowledge. */
+export type Price = { usd: number } | "unknown";
+
+/** The work a sync would do, counted without embedding anything; totals are over spaces. `price` totals the hosted spaces, `"unknown"` if any is. */
 export interface PendingResult {
   needed: string[];
   images: number;
   texts: number;
   audio: number;
-  spaces: { space: string; images: number; texts: number; audio: number }[];
+  video: number;
+  spaces: {
+    space: string;
+    images: number;
+    texts: number;
+    audio: number;
+    video: number;
+    /** Hosted spaces only. */
+    units?: Units;
+    price?: Price;
+  }[];
+  price: Price;
   audioWindows: number;
   transcribeSeconds: number;
   fingerprint: string;
@@ -147,6 +181,8 @@ export interface FindQuery {
   where?: string | string[];
   filter?: FilterTerm[];
   limit?: number;
+  /** Embed the query with a hosted embedder, which sends it to that service; off by default. */
+  embedQuery?: boolean;
 }
 
 export type { SignalName } from "./find.ts";
@@ -160,7 +196,7 @@ export interface Signal {
   score: number;
 }
 
-/** A document an agent hands over: exactly one of `markdown`, `bytes` (with `mediaType`) and `file`. */
+/** A document an agent hands over: exactly one of `markdown`, `bytes` (with `mediaType`), `file` and `document`. */
 export interface PutDocument {
   id: string;
   markdown?: string;
@@ -172,7 +208,10 @@ export interface PutDocument {
   uri?: string;
   fields?: Record<string, FieldValue>;
   metadata?: Record<string, unknown>;
-  anchors?: { anchor: Anchor; text: string }[];
+  /** A canonical document (GroveConvert's format), indexed as given. */
+  document?: CanonicalDocument;
+  /** The bytes of the `document`'s extracted assets, base64, by asset id. */
+  assetBytes?: Record<string, string>;
   /** base64 image */
   screenshot?: string;
   collection?: string;
@@ -250,6 +289,18 @@ export interface DecoderStatus {
   formats: string;
 }
 
+/** What `status` reports about one hosted space's canary. */
+export interface SpaceDrift {
+  space: string;
+  /** Cosine between the stored canary and a fresh embedding of it; null when no canary is stored. */
+  cosine: number | null;
+}
+
+export interface StatusOptions {
+  /** Re-embed each hosted space's canary and report the cosine; sends the canary to each hosted service. */
+  checkDrift?: boolean;
+}
+
 export interface IndexStatus {
   collection: string;
   backend: string;
@@ -260,6 +311,8 @@ export interface IndexStatus {
   fresh: boolean;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
+  /** One entry per hosted space, only when `checkDrift` was asked. */
+  drift?: SpaceDrift[];
 }
 
 export interface Index {
@@ -273,7 +326,7 @@ export interface Index {
   exampleVector(example: Example, space?: string): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
-  status(): Promise<IndexStatus>;
+  status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
   /** Removes pushed documents by id; an unknown id is skipped, a document of another origin is refused. */
@@ -464,8 +517,18 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
 function syncView(v: LoadedView, withMedia: boolean): SyncView {
   const out: SyncView = { view: v.view, kind: viewKind(v), sha256: viewSha256(v) };
   if (v.anchor !== undefined) out.anchor = v.anchor;
+  const pixels = v.pixels ?? (v.image === undefined ? undefined : imagePixels(v.image));
+  if (pixels !== undefined) out.pixels = pixels;
+  const media = v.audio ?? v.video;
+  const seconds =
+    v.anchor !== undefined && "startS" in v.anchor
+      ? undefined
+      : (v.seconds ??
+        (media === undefined || media.length === 0 ? undefined : mediaSeconds(media)));
+  if (seconds !== undefined) out.seconds = seconds;
   if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
+  if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
   return out;
 }
@@ -543,6 +606,7 @@ export async function syncSource(
     total.embeddedImages += result.embeddedImages;
     total.embeddedTexts += result.embeddedTexts;
     total.embeddedAudio += result.embeddedAudio;
+    total.embeddedVideo += result.embeddedVideo;
     total.transcribedSeconds += result.transcribedSeconds;
     if (ids.every((id) => result.needed.includes(id))) {
       throw new GroveIndexError(

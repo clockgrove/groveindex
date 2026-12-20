@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
@@ -159,6 +159,104 @@ function suite(
       assert.equal(hits.find((h) => h.id === "j/file")?.provenance.origin, "push");
       const removed = await run(["remove", "j/one", "j/two", "--json"]);
       assert.deepEqual(JSON.parse(removed.stdout), { removed: 2 });
+    });
+
+    test("--format maps a firecrawl scrape and crawl, and a workiq result, to found documents", async () => {
+      const fixtures = join(ROOT, "test", "fixtures", "formats");
+      const offline = async (name: string): Promise<string> => {
+        const text = (await readFile(join(fixtures, name), "utf8")).replace(
+          "https://storage.example.com/shot.png",
+          "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        );
+        const file = join(dir, "in", name);
+        await writeFile(file, text);
+        return file;
+      };
+
+      const scrape = await run([
+        "put",
+        "--format",
+        "firecrawl",
+        await offline("firecrawl-scrape.json"),
+        "--json",
+      ]);
+      assert.equal(scrape.code, 0, scrape.stderr);
+      const crawl = await run([
+        "put",
+        "--format",
+        "firecrawl",
+        await offline("firecrawl-crawl.json"),
+        "--json",
+      ]);
+      assert.equal(crawl.code, 0, crawl.stderr);
+      const crawlIds: string[] = JSON.parse(crawl.stdout).written;
+      assert.ok(crawlIds.length >= 3, crawl.stdout);
+
+      const lighthouse = (await find("lantern room cleaned every spring")).find((h) =>
+        JSON.stringify(h).includes("Lighthouse maintenance"),
+      );
+      assert.ok(lighthouse);
+      assert.equal(lighthouse.fields.statusCode, 200);
+      assert.equal(lighthouse.fields.title, "Lighthouse maintenance");
+      const quarry = await find("granite quarry tours weekends");
+      assert.ok(quarry.some((h) => h.fields?.title === "Quarry tours"));
+      assert.ok(
+        (await find("tidal calendar high water times")).some((h) => crawlIds.includes(h.id)),
+      );
+
+      const retrieve = await run([
+        "put",
+        "--format",
+        "workiq",
+        join(fixtures, "workiq-retrieve.json"),
+      ]);
+      assert.equal(retrieve.code, 0, retrieve.stderr);
+      const blob = await run([
+        "put",
+        "--format",
+        "workiq",
+        join(fixtures, "workiq-fetch-blob.json"),
+      ]);
+      assert.equal(blob.code, 0, blob.stderr);
+      const budget = (await find("ferry timetable budget extra sailings"))[0];
+      assert.ok(budget?.fields?.sensitivityLabel !== undefined, JSON.stringify(budget));
+      assert.ok((await find("harbour inspection notes quay lights")).length > 0);
+      const stdin = await run(
+        ["put", "--format", "workiq"],
+        await readFile(join(fixtures, "workiq-retrieve.json"), "utf8"),
+      );
+      assert.equal(stdin.code, 0, stdin.stderr);
+
+      const removed = await run(["remove", lighthouse.id]);
+      assert.equal(removed.stdout.trim(), "removed: 1");
+      assert.equal(
+        (await find("lantern room cleaned every spring")).some((h) => h.id === lighthouse.id),
+        false,
+      );
+
+      const plain = await run(
+        ["put", "--id", "notes/gone", "--json"],
+        "Markdown about vanishing kiwis.",
+      );
+      assert.equal(plain.code, 0, plain.stderr);
+      assert.equal((await run(["remove", "notes/gone"])).stdout.trim(), "removed: 1");
+      assert.equal(
+        (await find("vanishing kiwis")).some((h) => h.id === "notes/gone"),
+        false,
+      );
+    });
+
+    test("--format refuses an unknown name, --id, and a body that is not JSON", async () => {
+      const unknown = await run(["put", "--format", "nope", "--json"], "{}");
+      assert.equal(unknown.code, 1);
+      assert.match(unknown.stderr + unknown.stdout, /invalid_input/);
+      assert.match(unknown.stderr + unknown.stdout, /firecrawl/);
+      const withId = await run(["put", "--format", "workiq", "--id", "x", "--json"], "{}");
+      assert.equal(withId.code, 1);
+      assert.match(withId.stderr + withId.stdout, /invalid_input/);
+      const bad = await run(["put", "--format", "workiq", "--json"], "not json");
+      assert.equal(bad.code, 1);
+      assert.match(bad.stderr + bad.stdout, /invalid_input/);
     });
 
     test("a bad JSONL line is invalid_input naming the line", async () => {

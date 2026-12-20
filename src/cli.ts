@@ -3,9 +3,13 @@ import { readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
-import type { Example, FindQuery, Index } from "./contract.ts";
+import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
+import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
+import type { Embedder, EmbedderInput } from "./embedder.ts";
+import { hostedEmbedder } from "./hosted/embedder.ts";
+import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
@@ -36,6 +40,16 @@ export interface Io {
 
 interface Globals extends SurfaceOptions {
   json?: boolean;
+  /** Commander's name for `--frame-every`. */
+  frameEvery?: number;
+  embedderKeyEnv?: string;
+  embedderProfile?: string;
+  dimension?: string;
+  region?: string;
+  space?: unknown;
+  spaceKeyEnv?: string;
+  spaceDimension?: string;
+  spaceRegion?: string;
 }
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
@@ -49,6 +63,19 @@ function parseCount(name: string, text: string): number {
     throw invalid(`${name} must be a whole number, not "${text}".`);
   return n;
 }
+
+function parseNumber(name: string, text: string): number {
+  const n = Number(text);
+  if (text.trim() === "" || !Number.isFinite(n))
+    throw invalid(`${name} must be a number, not "${text}".`);
+  return n;
+}
+
+const folderOptions = (g: Globals) => ({
+  ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+  ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
+  ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
+});
 
 const CREDENTIAL_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
 
@@ -100,13 +127,20 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
  * The MCP endpoint is served at /mcp over the same index, behind the same key.
  */
 export async function serveCommand(
-  o: Globals & { host?: string; port?: string } & BlobFlags,
+  o: Globals & { host?: string; port?: string; allowRoot?: string[] } & BlobFlags,
   io: Io,
 ): Promise<void> {
   if (o.remote !== undefined) {
     throw invalid("serve runs the local index of the folder.", "Drop --remote.");
   }
   const blobSource = blobSourceOptions(o);
+  const allowedRoots = (o.allowRoot ?? []).map((dir) => {
+    try {
+      return realpathSync(dir);
+    } catch {
+      throw invalid(`The allowed root "${dir}" does not exist.`);
+    }
+  });
   const index = await openSurfaceIndex(o);
   let server: Awaited<ReturnType<typeof startServer>>;
   try {
@@ -118,7 +152,8 @@ export async function serveCommand(
       mcp: mcpHttpHandler(() => ({
         folder: o.folder,
         index: async () => index,
-        ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+        ...(allowedRoots.length > 0 && { allowedRoots }),
+        ...folderOptions(o),
         ...(o.state !== undefined && { state: o.state }),
       })),
       ...(blobSource !== undefined && { blobSource }),
@@ -174,7 +209,7 @@ async function hitFromFile(file: string): Promise<PublicHit> {
 
 function build(io: Io): Command {
   const program = new Command("gidx")
-    .description("Index and search a folder of images and audio.")
+    .description("Index and search a folder of images, audio and video.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
@@ -186,21 +221,112 @@ function build(io: Io): Command {
       "--state <dir>",
       "GroveIndex's state directory: the feed cache (default GIDX_STATE, then the user cache folder)",
     )
-    .option("--embedder <name>", "siglip2 or scripted", "siglip2")
+    .option(
+      "--embedder <name>",
+      "siglip2, scripted, or a hosted <route>/<vendor>/<model>",
+      "siglip2",
+    )
+    .option("--embedder-key-env <name>", "environment variable holding the hosted embedder's key")
+    .option("--embedder-profile <name>", "the AWS profile for a bedrock embedder")
+    .option("--dimension <n>", "the hosted embedder's vector dimension")
+    .option("--region <region>", "the hosted embedder's region")
+    .option(
+      "--space <name>",
+      "a hosted text space beside the image-text one: <route>/<vendor>/<model>",
+    )
+    .option("--space-key-env <name>", "environment variable holding the hosted space's key")
+    .option("--space-dimension <n>", "the hosted space's vector dimension")
+    .option("--space-region <region>", "the hosted space's region")
     .option(
       "--ffmpeg <path>",
       "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
+    )
+    .option(
+      "--scene-threshold <x>",
+      "the scene-change threshold for video frames, 0 to 1 (default 0.4)",
+      (t) => parseNumber("--scene-threshold", t),
+    )
+    .option("--frame-every <seconds>", "the longest gap between video frames (default 10)", (t) =>
+      parseNumber("--frame-every", t),
+    )
+    .option(
+      "--language <code>",
+      "the collection's speech language (default: detected per document)",
     )
     .option("--json", "print JSON")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
 
+  const hosted = (
+    name: string,
+    keyEnv: [flag: string, value: string | undefined],
+    profile: [flag: string, value: string | undefined] | undefined,
+    dimension: [flag: string, value: string | undefined],
+    region: string | undefined,
+    inputs?: EmbedderInput[],
+  ): Embedder => {
+    const parts = name.split("/");
+    if (parts.length !== 3 || parts.some((part) => part === "")) {
+      throw invalid(
+        `Unknown embedder "${name}".`,
+        "Use siglip2, scripted, or <route>/<vendor>/<model>.",
+      );
+    }
+    const [route, vendor, model] = parts as [string, string, string];
+    if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
+      throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
+    }
+    if (profile === undefined) {
+      if (keyEnv[1] === undefined) {
+        throw invalid(`The hosted embedder ${name} needs ${keyEnv[0]}.`);
+      }
+    } else if ((keyEnv[1] === undefined) === (profile[1] === undefined)) {
+      throw invalid(
+        `The hosted embedder ${name} needs exactly one of ${keyEnv[0]} and ${profile[0]}.`,
+      );
+    }
+    return hostedEmbedder({
+      route: route as RouteName,
+      vendor,
+      model,
+      key:
+        keyEnv[1] !== undefined
+          ? { keyEnv: keyEnv[1] }
+          : { profile: (profile as [string, string])[1] },
+      ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
+      ...(region !== undefined && { region }),
+      ...(inputs !== undefined && { inputs }),
+    });
+  };
+
   const globals = (cmd: Command): Globals => {
     const g = cmd.optsWithGlobals<Globals>();
-    if (g.embedder !== undefined && g.embedder !== "siglip2" && g.embedder !== "scripted") {
-      throw invalid(`Unknown embedder "${g.embedder}".`, "Use siglip2 or scripted.");
+    const name: unknown = g.embedder;
+    if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
+      g.embedder = hosted(
+        name,
+        ["--embedder-key-env", g.embedderKeyEnv],
+        ["--embedder-profile", g.embedderProfile],
+        ["--dimension", g.dimension],
+        g.region,
+      );
     }
-    return g;
+    const space: unknown = g.space;
+    if (typeof space === "string") {
+      if (g.remote !== undefined) throw invalid("--space applies to a local index.");
+      g.spaces = [
+        hosted(
+          space,
+          ["--space-key-env", g.spaceKeyEnv],
+          undefined,
+          ["--space-dimension", g.spaceDimension],
+          g.spaceRegion,
+          // A text space: images, audio and video stay in the image-text space, even with a multimodal model.
+          ["text"],
+        ),
+      ];
+    }
+    return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
   };
   const print = (g: Globals, data: unknown, readable: string): void =>
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
@@ -208,10 +334,16 @@ function build(io: Io): Command {
 
   sub("setup")
     .description("download and verify the pinned models: image (default) or audio")
-    .argument("[target]", "image (SigLIP2, the default) or audio (CLAP and Whisper)")
-    .action(async (target: string | undefined, _o, cmd: Command) => {
+    .argument("[target]", "image (SigLIP2, the default) or audio (CLAP and a speech model)")
+    .option("--speech <model>", "whisper-base (default), whisper-large-v3-turbo or moonshine-base")
+    .action(async (target: string | undefined, o: { speech?: string }, cmd: Command) => {
       const g = globals(cmd);
-      const done = await setup(g, g.json ? undefined : (m) => io.stderr(`${m}\n`), target);
+      const done = await setup(
+        g,
+        g.json ? undefined : (m) => io.stderr(`${m}\n`),
+        target,
+        o.speech === undefined ? {} : { speech: o.speech },
+      );
       print(g, done, "dirs" in done ? done.dirs.join("\n") : done.dir);
     });
 
@@ -230,19 +362,19 @@ function build(io: Io): Command {
         const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
         const index = await openSurfaceIndex(g);
         try {
-          const common = {
-            ...(o.rebuild && { rebuild: true }),
-            ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
-          };
           const r =
             o.feed !== undefined || o.opml !== undefined
               ? await indexFeeds(index, {
-                  ...common,
+                  ...(o.rebuild && { rebuild: true }),
+                  ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
                   ...(o.feed !== undefined && { feeds: o.feed }),
                   ...(o.opml !== undefined && { opml: o.opml }),
                   ...(g.state !== undefined && { state: g.state }),
                 })
-              : await indexFolder(index, g.folder, common);
+              : await indexFolder(index, g.folder, {
+                  ...(o.rebuild && { rebuild: true }),
+                  ...folderOptions(g),
+                });
           print(
             g,
             r,
@@ -258,10 +390,24 @@ function build(io: Io): Command {
     .description("index documents by id: markdown with frontmatter, JSON, or JSONL")
     .argument("[file]", "the file to read; standard input when absent or -")
     .option("--id <id>", "the id of a markdown document")
+    .option("--format <name>", `map a tool result: ${PUT_FORMATS.join(", ")}`)
     .option("--transcriber <id>", "a paid or off-machine transcriber allowed to run on the audio")
     .action(
-      async (file: string | undefined, o: { id?: string; transcriber?: string }, cmd: Command) => {
+      async (
+        file: string | undefined,
+        o: { id?: string; format?: string; transcriber?: string },
+        cmd: Command,
+      ) => {
         const g = globals(cmd);
+        if (o.format !== undefined) {
+          if (!(PUT_FORMATS as readonly string[]).includes(o.format)) {
+            throw invalid(
+              `Unknown format "${o.format}".`,
+              `Choose one of: ${PUT_FORMATS.join(", ")}.`,
+            );
+          }
+          if (o.id !== undefined) throw invalid("--id does not go with --format.");
+        }
         let body: string;
         if (file === undefined || file === "-") {
           body = await (io.stdin ?? readStdin)();
@@ -272,7 +418,18 @@ function build(io: Io): Command {
             throw invalid(`Cannot read "${file}".`, (e as NodeJS.ErrnoException).code);
           }
         }
-        const documents = parsePutBody(body, o.id);
+        let documents: PutDocument[];
+        if (o.format === undefined) {
+          documents = parsePutBody(body, o.id);
+        } else {
+          let json: unknown;
+          try {
+            json = JSON.parse(body);
+          } catch {
+            throw invalid("The body is not valid JSON.");
+          }
+          documents = await fromFormat(o.format as PutFormat, json);
+        }
         const index = await openSurfaceIndex(g);
         try {
           const r = await index.put(
@@ -307,10 +464,17 @@ function build(io: Io): Command {
     .option("--like-id <id>", "an indexed document as an example (repeatable)", collect)
     .option("--where <expr>", "a field filter (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
+    .option("--embed-query", "embed the query with a hosted embedder (sends it to that service)")
     .action(
       async (
         words: string[],
-        o: { like?: string[]; likeId?: string[]; where?: string[]; limit?: string },
+        o: {
+          like?: string[];
+          likeId?: string[];
+          where?: string[];
+          limit?: string;
+          embedQuery?: boolean;
+        },
         cmd: Command,
       ) => {
         const g = globals(cmd);
@@ -330,6 +494,7 @@ function build(io: Io): Command {
           ...(like.length > 0 && { like }),
           ...(o.where !== undefined && { where: o.where }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+          ...(o.embedQuery && { embedQuery: true }),
         };
         const index = await openSurfaceIndex(g, { readOnly: true });
         try {
@@ -349,23 +514,30 @@ function build(io: Io): Command {
 
   sub("public")
     .description(
-      "search public image libraries by words, ranked here; keyed and paid providers only when named with --provider",
+      "search public images, sounds and videos by words, ranked here; keyed and paid providers only when named with --provider",
     )
     .argument("<words...>", "words to search for")
-    .option("--like <file>", "an example image file; it only re-ranks")
+    .option("--media <kind>", "image, audio or video", "image")
+    .option("--like <file>", "an example image or sound file; it only re-ranks")
     .option("--provider <id>", "a provider to call (repeatable)", collect)
     .option("--licence <code>", "a licence to keep (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
     .option("--dry-run", "report the requests that would be made, and make none")
+    .option(
+      "--embed-query",
+      "with a hosted embedder, send it the words, thumbnails and example image to rank them",
+    )
     .action(
       async (
         words: string[],
         o: {
+          media: string;
           like?: string;
           provider?: string[];
           licence?: string[];
           limit?: string;
           dryRun?: boolean;
+          embedQuery?: boolean;
         },
         cmd: Command,
       ) => {
@@ -373,29 +545,38 @@ function build(io: Io): Command {
         if (g.remote !== undefined) {
           throw invalid("public search runs on this machine.", "Drop --remote.");
         }
-        const example = o.like === undefined ? undefined : await exampleFromFile(o.like);
+        if (o.media !== "image" && o.media !== "audio" && o.media !== "video") {
+          throw invalid(`--media is ${o.media}.`, "Use image, audio or video.");
+        }
+        const example =
+          o.like === undefined
+            ? undefined
+            : await exampleFromFile(o.like, g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg });
         const query: PublicQuery = {
           words: words.join(" "),
-          ...(example !== undefined && { example: example as { image: string } }),
+          media: o.media,
+          ...(example !== undefined && { example: example as PublicQuery["example"] }),
           ...(o.provider !== undefined && { providers: o.provider }),
           ...(o.licence !== undefined && { licences: o.licence as PublicLicence[] }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
           ...(o.dryRun && { dryRun: true }),
+          ...(o.embedQuery && { embedQuery: true }),
         };
         const r = await publicSurface(g).search(query);
         const lines: string[] = [];
         if (r.dryRun) {
           for (const p of r.planned) {
             lines.push(
-              `${p.provider}${p.paid ? " (paid)" : ""}: ${p.search} search, up to ${p.thumbnails} thumbnails`,
+              `${p.provider}${p.paid ? " (paid)" : ""}: ${p.search} search, up to ${p.thumbnails} thumbnails${p.previews > 0 ? `, up to ${p.previews} previews` : ""}`,
             );
           }
           lines.push(`planned calls: ${r.plannedCalls}`);
         }
         lines.push(
           ...r.hits.flatMap((h) => [
-            `${h.rank}. [${h.provider}] ${h.title}  ${h.licence}${h.licenceVersion ? ` ${h.licenceVersion}` : ""}  ${h.landing}`,
+            `${h.rank}. [${h.provider}] ${h.title}  ${h.licence}${h.licenceVersion ? ` ${h.licenceVersion}` : ""}${h.duration !== undefined ? `  ${h.duration}s` : ""}  ${h.landing}`,
             `   ${h.attribution}`,
+            ...(h.credit !== undefined ? [`   ${h.credit}`] : []),
           ]),
         );
         for (const c of r.calls) {
@@ -448,15 +629,18 @@ function build(io: Io): Command {
 
   sub("status")
     .description("show the index's state")
-    .action(async (_o, cmd: Command) => {
+    .option(
+      "--check-drift",
+      "re-embed each hosted space's canary and report the cosine; sends the canary text to each hosted service",
+    )
+    .action(async (o: { checkDrift?: boolean }, cmd: Command) => {
       const g = globals(cmd);
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
-        const s = await folderStatus(
-          index,
-          g.folder,
-          g.ffmpeg === undefined ? {} : { ffmpeg: g.ffmpeg },
-        );
+        const s = await folderStatus(index, g.folder, {
+          ...folderOptions(g),
+          ...(o.checkDrift === true && { checkDrift: true }),
+        });
         print(
           g,
           s,
@@ -467,10 +651,15 @@ function build(io: Io): Command {
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
+            ...(s.drift ?? []).map((d) =>
+              d.cosine === null
+                ? `drift ${d.space}: no canary stored yet`
+                : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
+            ),
             ...(s.decoders ?? []).map((d) =>
               d.found
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`
-                : `decoder ${d.name}: missing (every audio format but WAV is indexed by text and fields)`,
+                : `decoder ${d.name}: missing (${d.formats} are indexed by text and fields)`,
             ),
           ].join("\n"),
         );
@@ -493,17 +682,23 @@ function build(io: Io): Command {
     )
     .option("--blob-region <name>", "the blob source's region")
     .option(
+      "--allow-root <dir>",
+      "a folder the MCP put tool may read files from over HTTP; repeatable",
+      collect,
+    )
+    .option(
       "--blob-credential <field=VARIABLE>",
       "a credential field read from this environment variable; repeatable",
       (v: string, all: string[]) => [...all, v],
       [] as string[],
     )
-    .action((o: BlobFlags & { host: string; port: string }, cmd: Command) =>
+    .action((o: BlobFlags & { host: string; port: string; allowRoot?: string[] }, cmd: Command) =>
       serveCommand(
         {
           ...globals(cmd),
           host: o.host,
           port: o.port,
+          ...(o.allowRoot !== undefined && { allowRoot: o.allowRoot }),
           ...(o.blobSource !== undefined && { blobSource: o.blobSource }),
           ...(o.blobEndpoint !== undefined && { blobEndpoint: o.blobEndpoint }),
           ...(o.blobRegion !== undefined && { blobRegion: o.blobRegion }),
@@ -531,7 +726,7 @@ function build(io: Io): Command {
         folder: g.folder,
         readsFiles: true,
         index: openShared,
-        ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+        ...folderOptions(g),
         ...(g.state !== undefined && { state: g.state }),
         ...(g.remote === undefined && { setup: () => setup(g) }),
         ...(surface !== undefined && {

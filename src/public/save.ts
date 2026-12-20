@@ -1,11 +1,14 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
+import { AUDIO_EXTENSIONS } from "../audio.ts";
+import { VIDEO_EXTENSIONS } from "../video.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
   PUBLIC_USER_AGENT,
   type PublicCall,
   type PublicCandidate,
   type PublicContext,
+  type PublicMedia,
   type PublicProvider,
   providerFetch,
   requireCredential,
@@ -36,27 +39,48 @@ const EXTENSIONS: Record<string, string> = {
   "image/gif": "gif",
 };
 
+const AUDIO_TYPES: Record<string, string> = {
+  "audio/mpeg": "mp3",
+  "audio/mp3": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/wave": "wav",
+  "audio/vnd.wave": "wav",
+  "audio/ogg": "ogg",
+  "audio/flac": "flac",
+  "audio/x-flac": "flac",
+};
+
 const safeName = (id: string): string => {
   const s = id.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100);
   return s === "" || s === "." || s === ".." ? "_" : s;
 };
 
-function extensionOf(contentType: string | null, url: string): string {
+function extensionOf(contentType: string | null, url: string, audio: boolean): string {
   const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
-  const known = EXTENSIONS[type];
+  const known = audio ? AUDIO_TYPES[type] : EXTENSIONS[type];
   if (known !== undefined) return known;
   try {
     const m = /\.([A-Za-z0-9]{1,5})$/.exec(new URL(url).pathname);
-    if (m?.[1] !== undefined) return m[1].toLowerCase();
+    const ext = m?.[1]?.toLowerCase();
+    if (ext !== undefined && (!audio || AUDIO_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext)))
+      return ext;
   } catch {
     // not a URL: fall through
   }
-  return "img";
+  return audio ? "audio" : "img";
 }
 
-/** Copies a public hit into `<folder>/public/<provider>/` with a hidden sidecar of its provenance, after the provider's own save step. */
+/**
+ * Copies a public hit into `<folder>/public/<provider>/` with a hidden sidecar of its provenance
+ * (provider, licence, licence version and URL, attribution, landing page, creator), after the
+ * provider's own save step. An image saves its file, an audio hit its clip, and a video hit its
+ * poster image, which the folder source indexes as a still: its sidecar carries `media: video`
+ * and the video's own URL as `mediaUrl`, beside the licence and attribution. The poster is what
+ * ranks the video in the image space, as it does in search.
+ */
 export async function savePublic(
-  hit: PublicCandidate & { provider: string },
+  hit: PublicCandidate & { provider: string; media?: PublicMedia },
   o: SavePublicOptions,
 ): Promise<SavedPublic> {
   const provider = o.providers.find((p) => p.id === hit.provider);
@@ -72,9 +96,21 @@ export async function savePublic(
     });
   }
   requireCredential(provider);
-  const url = hit.url ?? hit.thumbnail;
+  const media = hit.media ?? "image";
+  const url =
+    media === "audio"
+      ? (hit.url ?? hit.preview)
+      : media === "video"
+        ? hit.thumbnail
+        : (hit.url ?? hit.thumbnail);
   if (url === undefined) {
-    throw new GroveIndexError("invalid_input", `The hit "${hit.id}" has no image URL to save.`, {
+    const what =
+      media === "video"
+        ? "has no poster to save"
+        : media === "audio"
+          ? "has no media URL to save"
+          : "has no image URL to save";
+    throw new GroveIndexError("invalid_input", `The hit "${hit.id}" ${what}.`, {
       details: { provider: provider.id, id: hit.id },
     });
   }
@@ -108,7 +144,7 @@ export async function savePublic(
   });
   const bytes = new Uint8Array(await response.arrayBuffer());
 
-  const name = `${safeName(hit.id)}.${extensionOf(response.headers.get("content-type"), url)}`;
+  const name = `${safeName(hit.id)}.${extensionOf(response.headers.get("content-type"), url, media === "audio")}`;
   const dir = join(resolve(o.folder), "public", safeName(provider.id));
   await mkdir(dir, { recursive: true });
   const path = join(dir, name);
@@ -120,6 +156,9 @@ export async function savePublic(
     attribution: hit.attribution,
     landing: hit.landing,
     ...(hit.creator !== undefined && { creator: hit.creator }),
+    // a video is saved as its poster: the document says it is a video and where the video is
+    ...(media === "video" && { media: "video" }),
+    ...(hit.url !== undefined && { mediaUrl: hit.url }),
   };
   await writeFile(path, bytes);
   await writeFile(join(dir, `.${name}.public.json`), `${JSON.stringify(fields, null, 2)}\n`);

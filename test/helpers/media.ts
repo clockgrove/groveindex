@@ -1,4 +1,4 @@
-import type { Embedder } from "../../src/embedder.ts";
+import type { Embedder, EmbedderInput } from "../../src/embedder.ts";
 import type { LoadedView, Source, SourceDocument } from "../../src/source.ts";
 import type { Fields } from "../../src/store.ts";
 import type { Transcriber, TranscriptSegment } from "../../src/transcriber.ts";
@@ -120,7 +120,7 @@ export class CountedEmbedder implements Embedder {
   readonly revision: string;
   readonly dimension: number;
   readonly paid?: boolean;
-  readonly inputs?: readonly ("image" | "text" | "audio")[];
+  readonly inputs?: readonly EmbedderInput[];
   embedImages?: (images: Uint8Array[]) => Promise<Float32Array[]>;
   embedAudio?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
   count: Counts = { images: 0, texts: 0, audio: 0 };

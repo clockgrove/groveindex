@@ -7,6 +7,8 @@ ignoredOptionalDependencies:
   - "@huggingface/transformers"
   - openai
 allowBuilds:
+  # Its only install script is a postinstall type check that always exits 0; the package ships built.
+  "@openrouter/sdk": false
   onnxruntime-node: false
   protobufjs: false
 # Our own packages are trusted the moment they publish: pnpm's minimumReleaseAge waits a day on

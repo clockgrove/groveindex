@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { blobSourceOptions, main } from "../src/cli.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -108,8 +109,37 @@ describe("gidx over a folder with audio", () => {
   test("status reports a missing FFmpeg and the built-in WAV decoder", async () => {
     const r = await gidx(["status", ...common(folder), "--ffmpeg", join(folder, "no-ffmpeg")]);
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /^decoder ffmpeg: missing \(every audio format but WAV/m);
+    assert.match(
+      r.stdout,
+      /^decoder ffmpeg: missing \(video and every audio format but WAV are indexed by text and fields\)$/m,
+    );
     assert.match(r.stdout, /^decoder wav: built in$/m);
+  });
+});
+
+describe("gidx over a folder with video", () => {
+  test("--scene-threshold reaches FFmpeg and an out-of-range value is invalid_input", async () => {
+    const folder = await tempDir("cli-video");
+    const stand = await videoStandIn({
+      "clip.mp4": { durationS: 4, video: true, frames: [{ t: 0, caption: "a red door" }] },
+    });
+    try {
+      await writeFile(join(folder, "clip.mp4"), "video bytes");
+      const base = ["index", ...common(folder), "--ffmpeg", stand.ffmpeg];
+      const ok = await gidx([...base, "--scene-threshold", "0.35", "--frame-every", "5"]);
+      assert.equal(ok.code, 0, ok.stderr);
+      const calls = await stand.log();
+      const vf = calls.find((a) => a.includes("-vf"));
+      assert.ok(vf?.[vf.indexOf("-vf") + 1]?.includes("gt(scene,0.35)"), JSON.stringify(vf));
+
+      for (const bad of ["2", "abc"]) {
+        const r = await gidx([...base, "--scene-threshold", bad, "--json"]);
+        assert.equal(r.code, 1);
+        assert.equal(JSON.parse(r.stderr).error.code, "invalid_input");
+      }
+    } finally {
+      await cleanup(folder, stand.dir);
+    }
   });
 });
 
@@ -358,5 +388,84 @@ describe("gidx serve blob source flags", () => {
     assert.match(out, /sha256\/<hex>/);
     assert.match(out, /https:\/\//);
     assert.match(out, /s3:\/\//);
+  });
+});
+
+describe("gidx hosted embedder credentials", () => {
+  const EMBEDDER = "openai/openai/text-embedding-3-small";
+  const SECRET = "sk-cli-SECRET";
+  let preload: string;
+  let folder: string;
+
+  before(async () => {
+    const dir = await tempDir("cli-hosted");
+    preload = join(dir, "no-fetch.mjs");
+    await writeFile(
+      preload,
+      'globalThis.fetch = () => { throw new Error("network request attempted"); };\n',
+    );
+    folder = join(dir, "empty");
+    await mkdir(folder);
+  });
+
+  const find = (args: string[], extraEnv: Record<string, string> = {}): Promise<Run> =>
+    gidx(["find", "red", ...args], extraEnv);
+  const gidx = (args: string[], extraEnv: Record<string, string> = {}): Promise<Run> =>
+    new Promise((resolve) => {
+      execFile(
+        process.execPath,
+        ["--import", preload, "src/cli.ts", ...args, "--folder", folder, "--json"],
+        { cwd: ROOT, env: { ...process.env, ...extraEnv } },
+        (error, stdout, stderr) => {
+          const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+          resolve({ code, stdout, stderr });
+        },
+      );
+    });
+
+  test("an unset key variable is credential_missing", async () => {
+    const r = await find(["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_UNSET_KEY"]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /credential_missing/);
+  });
+
+  test("a set key variable finds without a request and never prints the key", async () => {
+    const r = await find(["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_SET_KEY"], {
+      GIDX_TEST_SET_KEY: SECRET,
+    });
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout + r.stderr, /sk-cli-SECRET/);
+    assert.doesNotMatch(r.stderr, /network request attempted/);
+  });
+
+  test("a hosted embedder without --embedder-key-env is invalid_input", async () => {
+    const r = await find(["--embedder", EMBEDDER]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /invalid_input/);
+  });
+
+  test("a route outside the hosted routes is invalid_input", async () => {
+    const r = await find(["--embedder", "nowhere/openai/text-embedding-3-small"]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /invalid_input/);
+    assert.match(r.stdout + r.stderr, /Unknown route/);
+  });
+
+  test("public search refuses a hosted embedder without --embed-query, before any request", async () => {
+    const r = await gidx(
+      [
+        "public",
+        "red",
+        "--embedder",
+        "cohere/cohere/embed-v4.0",
+        "--embedder-key-env",
+        "GIDX_TEST_SET_KEY",
+      ],
+      { GIDX_TEST_SET_KEY: SECRET },
+    );
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /invalid_input/);
+    assert.match(r.stdout + r.stderr, /--embed-query/);
+    assert.doesNotMatch(r.stdout + r.stderr, /network request attempted/);
   });
 });
