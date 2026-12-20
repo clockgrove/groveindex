@@ -33,7 +33,7 @@ const { values } = parseArgs({
     models: { type: "string" },
     clap: { type: "string", default: "htsat-unfused" },
     "clap-dtype": { type: "string", default: "fp32" },
-    speech: { type: "string", default: "whisper-base" },
+    speech: { type: "string", default: "whisper-large-v3-turbo" },
     "scene-threshold": { type: "string" },
     json: { type: "string" },
   },

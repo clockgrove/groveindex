@@ -9,11 +9,8 @@ import {
   CLAP_MANIFEST,
   isPinned,
   type ModelManifest,
-  MOONSHINE_MANIFEST,
   WHISPER_MANIFEST,
-  WHISPER_TURBO_MANIFEST,
 } from "../src/model-manifest.ts";
-import { loadMoonshine } from "../src/moonshine.ts";
 import { loadWhisper } from "../src/whisper.ts";
 
 async function rejection(p: Promise<unknown>): Promise<GroveIndexError> {
@@ -30,8 +27,6 @@ describe("embedder and transcriber manifests", () => {
   for (const [name, m] of [
     ["clap", CLAP_MANIFEST],
     ["whisper", WHISPER_MANIFEST],
-    ["whisper-large-v3-turbo", WHISPER_TURBO_MANIFEST],
-    ["moonshine-base", MOONSHINE_MANIFEST],
   ] as const) {
     it(`pins ${name}: repository, revision, mirror, sha256 and bytes per file`, () => {
       assert.ok(m.repo);
@@ -53,14 +48,6 @@ describe("embedder and transcriber manifests", () => {
       const whisper = await rejection(loadWhisper(dir));
       assert.equal(whisper.code, "model_missing");
       for (const f of WHISPER_MANIFEST.files) assert.ok(whisper.message.includes(f.path), f.path);
-      const turbo = await rejection(loadWhisper(dir, WHISPER_TURBO_MANIFEST));
-      assert.equal(turbo.code, "model_missing");
-      for (const f of WHISPER_TURBO_MANIFEST.files)
-        assert.ok(turbo.message.includes(f.path), f.path);
-      const moonshine = await rejection(loadMoonshine(dir));
-      assert.equal(moonshine.code, "model_missing");
-      for (const f of MOONSHINE_MANIFEST.files)
-        assert.ok(moonshine.message.includes(f.path), f.path);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

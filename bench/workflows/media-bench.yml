@@ -14,8 +14,8 @@ on:
       speech:
         description: The speech model that transcribes the clips
         type: choice
-        options: [whisper-base, whisper-large-v3-turbo, moonshine-base]
-        default: whisper-base
+        options: [whisper-large-v3-turbo]
+        default: whisper-large-v3-turbo
 
 concurrency:
   group: media-bench

@@ -133,7 +133,7 @@ Options:
 - `--models <dir>`: where the models are installed.
 - `--clap htsat-unfused|larger-general`: the CLAP variant.
 - `--clap-dtype fp32|q8`: the precision of the CLAP audio model.
-- `--speech whisper-base|whisper-large-v3-turbo|moonshine-base`: the speech model.
+- `--speech whisper-large-v3-turbo`: the speech model.
 - `--scene-threshold <n>`: the scene threshold for video frames.
 - `--json <path>`: writes the report as JSON.
 
@@ -174,4 +174,4 @@ Environment:
 
 ## Hand-run workflows
 
-`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. `bench/workflows/search-remote.yml` runs the remote-store round trip against a real bucket. `bench/workflows/media-bench.yml` runs the media bench once per CLAP variant, dtype and scene threshold in its matrix, with the speech model chosen at dispatch (`whisper-base`, `whisper-large-v3-turbo` or `moonshine-base`), and fails a run on a missed bar. Each is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`. They read the secrets `AI_GATEWAY_API_KEY`, `BENCH_REMOTE_BUCKET`, `BENCH_REMOTE_ENDPOINT`, `BENCH_REMOTE_ACCESS_KEY_ID` and `BENCH_REMOTE_SECRET_ACCESS_KEY`.
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. `bench/workflows/search-remote.yml` runs the remote-store round trip against a real bucket. `bench/workflows/media-bench.yml` runs the media bench once per CLAP variant, dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. Each is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`. They read the secrets `AI_GATEWAY_API_KEY`, `BENCH_REMOTE_BUCKET`, `BENCH_REMOTE_ENDPOINT`, `BENCH_REMOTE_ACCESS_KEY_ID` and `BENCH_REMOTE_SECRET_ACCESS_KEY`.

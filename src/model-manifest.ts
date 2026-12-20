@@ -1,7 +1,5 @@
 import clapJson from "./clap-manifest.json" with { type: "json" };
 import manifestJson from "./model-manifest.json" with { type: "json" };
-import moonshineJson from "./moonshine-manifest.json" with { type: "json" };
-import whisperTurboJson from "./whisper-large-v3-turbo-manifest.json" with { type: "json" };
 import whisperJson from "./whisper-manifest.json" with { type: "json" };
 
 export interface ModelFile {
@@ -29,8 +27,6 @@ export interface ModelManifest {
 export const MODEL_MANIFEST: ModelManifest = manifestJson;
 export const CLAP_MANIFEST: ModelManifest = clapJson;
 export const WHISPER_MANIFEST: ModelManifest = whisperJson;
-export const WHISPER_TURBO_MANIFEST: ModelManifest = whisperTurboJson;
-export const MOONSHINE_MANIFEST: ModelManifest = moonshineJson;
 
 export function isPinned(m: ModelManifest): boolean {
   return (

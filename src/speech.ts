@@ -1,24 +1,16 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GroveIndexError } from "./errors.ts";
-import {
-  MOONSHINE_MANIFEST,
-  type ModelManifest,
-  WHISPER_MANIFEST,
-  WHISPER_TURBO_MANIFEST,
-} from "./model-manifest.ts";
-import { loadMoonshine } from "./moonshine.ts";
+import { type ModelManifest, WHISPER_MANIFEST } from "./model-manifest.ts";
 import type { Transcriber } from "./transcriber.ts";
 import { loadWhisper } from "./whisper.ts";
 
-export const SPEECH_MODELS = ["whisper-base", "whisper-large-v3-turbo", "moonshine-base"] as const;
+export const SPEECH_MODELS = ["whisper-large-v3-turbo"] as const;
 export type SpeechModelId = (typeof SPEECH_MODELS)[number];
-export const DEFAULT_SPEECH_MODEL: SpeechModelId = "whisper-base";
+export const DEFAULT_SPEECH_MODEL: SpeechModelId = "whisper-large-v3-turbo";
 
 const MANIFESTS: Record<SpeechModelId, ModelManifest> = {
-  "whisper-base": WHISPER_MANIFEST,
-  "whisper-large-v3-turbo": WHISPER_TURBO_MANIFEST,
-  "moonshine-base": MOONSHINE_MANIFEST,
+  "whisper-large-v3-turbo": WHISPER_MANIFEST,
 };
 
 export function isSpeechModel(x: unknown): x is SpeechModelId {
@@ -38,14 +30,12 @@ export function speechManifest(id: string): ModelManifest {
   return MANIFESTS[id];
 }
 
-/** Moonshine is English-only and ignores `language`. */
 export async function loadSpeech(
   id: string,
   modelsDir: string,
   options: { platform?: { platform: string; arch: string }; language?: string } = {},
 ): Promise<Transcriber> {
   assertSpeechModel(id);
-  if (id === "moonshine-base") return loadMoonshine(modelsDir, MANIFESTS[id], options);
   return loadWhisper(modelsDir, MANIFESTS[id], options);
 }
 
