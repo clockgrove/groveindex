@@ -142,8 +142,9 @@ export const fullTextAt = (rankings: { signal: string }[]): number =>
  * multi-view document answers at the view that looks most like the words. On a tie of rank a
  * text or transcript view replaces an image view, and any real view replaces the document's own
  * text row, so a hit names the page, section or moment that matched; and where the words occur
- * literally in one of its views (a transcript segment, a section, a page), the list at index
- * `fullText` names that view, since it locates the moment.
+ * literally in one of its views (a transcript segment, a section, a page) and the list at index
+ * `fullText` ranks the document at least as high as any other list, that list names the view,
+ * since it locates the moment.
  */
 export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
   const fused = new Map<string, { row: Row; score: number; best: number; exact: boolean }>();
@@ -166,8 +167,9 @@ export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
             ((had.row.viewKind === "image" &&
               (h.row.viewKind === "text" || h.row.viewKind === "transcript")) ||
               isDocumentTextRow(had.row)));
-        if (exact) Object.assign(had, { row: h.row, exact: true });
-        else if (!had.exact && better) Object.assign(had, { row: h.row, best: i });
+        if (exact && i <= had.best) Object.assign(had, { row: h.row, best: i, exact: true });
+        else if (better && (!had.exact || i < had.best))
+          Object.assign(had, { row: h.row, best: i, exact: false });
       }
     });
   });
