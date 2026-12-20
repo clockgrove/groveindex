@@ -69,7 +69,25 @@
     "input": "text",
     "unit": "1M tokens",
     "usd": 0.1,
-    "source": "https://mistral.ai/pricing"
+    "source": "https://docs.mistral.ai/models/mistral-embed-23-12"
+  },
+  {
+    "route": "mistral",
+    "vendor": "mistral",
+    "model": "mistral-multimodal-embed",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": "unknown",
+    "source": "https://docs.mistral.ai/models/mistral-multimodal-embed"
+  },
+  {
+    "route": "mistral",
+    "vendor": "mistral",
+    "model": "mistral-multimodal-embed",
+    "input": "image",
+    "unit": "image",
+    "usd": "unknown",
+    "source": "https://docs.mistral.ai/models/mistral-multimodal-embed"
   },
   {
     "route": "cohere",
@@ -204,16 +222,16 @@
     "input": "text",
     "unit": "1M tokens",
     "usd": 0.05,
-    "source": "https://jina.ai/embeddings/"
+    "source": "https://jina.ai/api-dashboard/pricing/"
   },
   {
     "route": "jina",
     "vendor": "jina",
     "model": "jina-embeddings-v4",
     "input": "image",
-    "unit": "1M tokens",
-    "usd": 0.05,
-    "source": "https://jina.ai/embeddings/"
+    "unit": "image",
+    "usd": "unknown",
+    "source": "https://jina.ai/api-dashboard/pricing/"
   },
   {
     "route": "jina",
@@ -221,17 +239,17 @@
     "model": "jina-clip-v2",
     "input": "text",
     "unit": "1M tokens",
-    "usd": "unknown",
-    "source": "https://jina.ai/embeddings/"
+    "usd": 0.05,
+    "source": "https://jina.ai/api-dashboard/pricing/"
   },
   {
     "route": "jina",
     "vendor": "jina",
     "model": "jina-clip-v2",
     "input": "image",
-    "unit": "1M tokens",
+    "unit": "image",
     "usd": "unknown",
-    "source": "https://jina.ai/embeddings/"
+    "source": "https://jina.ai/api-dashboard/pricing/"
   },
   {
     "route": "bedrock",
