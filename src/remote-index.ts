@@ -169,11 +169,16 @@ export class RemoteIndex implements Index {
     };
   }
 
-  async exampleVector(example: Example, space?: string): Promise<number[] | null> {
+  async exampleVector(
+    example: Example,
+    space?: string,
+    options?: { embedQuery?: boolean },
+  ): Promise<number[] | null> {
     return (
       await this.call<{ vector: number[] | null }>("example-vector", {
         example,
         ...(space !== undefined && { space }),
+        ...(options?.embedQuery === true && { embedQuery: true }),
       })
     ).vector;
   }

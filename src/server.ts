@@ -258,6 +258,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           vector: await index.exampleVector(
             (body as { example: never }).example,
             (body as { space?: string }).space,
+            (body as { embedQuery?: boolean }).embedQuery === true
+              ? { embedQuery: true }
+              : undefined,
           ),
         });
       case "rank":

@@ -133,7 +133,11 @@ const heldViews = z.object({
   views: z.array(z.string()),
   kind: z.enum(["image", "audio", "video"]).optional(),
 });
-const exampleVector = z.object({ example, space: z.string().optional() });
+const exampleVector = z.object({
+  example,
+  space: z.string().optional(),
+  embedQuery: z.boolean().optional(),
+});
 const rank = z.object({ ids: z.array(z.string()) });
 
 /** A document put over the wire: the server reads no path, so it has no `file`. */
@@ -171,7 +175,7 @@ export interface RequestBodies {
   pending: SyncRequest;
   "held-views": HeldViewsRequest;
   find: FindQuery;
-  "example-vector": { example: Example; space?: string };
+  "example-vector": { example: Example; space?: string; embedQuery?: boolean };
   rank: RankRequest;
   put: { documents: PutDocument | PutDocument[] } & PutOptions;
   remove: { ids: string | string[] };
