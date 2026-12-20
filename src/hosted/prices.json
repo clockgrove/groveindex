@@ -280,6 +280,24 @@
   },
   {
     "route": "openrouter",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.2,
+    "source": "https://openrouter.ai/api/v1/embeddings/models"
+  },
+  {
+    "route": "openrouter",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "image",
+    "unit": "image",
+    "usd": "unknown",
+    "source": "https://openrouter.ai/api/v1/embeddings/models"
+  },
+  {
+    "route": "openrouter",
     "vendor": "mongodb",
     "model": "voyage-multimodal-3.5",
     "input": "text",

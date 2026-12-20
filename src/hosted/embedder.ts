@@ -230,7 +230,7 @@ class Hosted implements HostedEmbedder {
     this.#factory = seam.factory;
     this.#seam = seam;
     this.#concurrency = ROUTES[route].concurrency;
-    this.#limit = maxInputsFor(route, vendor);
+    this.#limit = maxInputsFor(route, vendor, model);
     this.id = `${route}/${vendor}/${model}`;
     this.revision = `${known?.version ?? model}+d${dimension}+${known?.dtype ?? "float32"}`;
     this.dimension = dimension;

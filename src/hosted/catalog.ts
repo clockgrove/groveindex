@@ -94,7 +94,19 @@ export const GATEWAY_LIMITS: Record<string, number> = {
   cohere: 96,
 };
 
-export function maxInputsFor(route: RouteName, vendor: string): number {
+/**
+ * Models whose OpenRouter provider takes fewer inputs per request than the vendor's limit:
+ * `google-vertex` takes one input per request for `google/gemini-embedding-2`.
+ */
+const OPENROUTER_MODEL_LIMITS: Record<string, number> = {
+  "google/gemini-embedding-2": 1,
+};
+
+export function maxInputsFor(route: RouteName, vendor: string, model?: string): number {
+  if (route === "openrouter" && model !== undefined) {
+    const own = OPENROUTER_MODEL_LIMITS[`${vendor}/${model}`];
+    if (own !== undefined) return own;
+  }
   if (route === "gateway" || route === "openrouter") {
     return GATEWAY_LIMITS[vendor] ?? ROUTES[route].maxInputs;
   }
@@ -145,6 +157,7 @@ const both: HostedInput[] = ["text", "image"];
 const OPENROUTER: [string, string, number, EmbedderInput[], number[], string][] = [
   ["cohere", "embed-5-fast", 2048, ["text", "image"], [256, 512, 768, 1024, 1536], "cohere"],
   ["cohere", "embed-5-pro", 2048, ["text", "image"], [256, 512, 768, 1024, 1536], "cohere"],
+  ["google", "gemini-embedding-2", 3072, ["text", "image"], [768, 1536], "google-vertex"],
   ["mongodb", "voyage-multimodal-3.5", 1024, ["text", "image"], [], "voyageai"],
   ["mongodb", "voyage-4", 1024, ["text"], [256, 512, 2048], "voyageai"],
   ["openai", "text-embedding-3-large", 3072, ["text"], [256, 1024], "openai"],
