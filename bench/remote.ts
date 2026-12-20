@@ -3,11 +3,12 @@
  * under a fresh prefix, rebuilt there, then read back by a fresh read-only index, and every search
  * must return the same ids in the same order as the local index.
  *
- * `node bench/remote.ts [--fixture] [--models dir] [--images dir]`. The bucket comes from
+ * `node bench/remote.ts [--fixture] [--keep] [--models dir] [--images dir]`. The bucket comes from
  * `BENCH_REMOTE_BUCKET` (a bucket name, or a `file://` folder for an offline run),
  * `BENCH_REMOTE_ENDPOINT` (required for a bucket name), `BENCH_REMOTE_REGION` (default "auto"),
  * and the keys from `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, which are never printed.
- * The prefix is left in the bucket: the workflow's cleanup deletes it.
+ * Once compared, the run drops every table it wrote under its prefix (and, for a `file://` folder,
+ * removes the prefix's folder), whether it passed or not; `--keep` leaves them for a look.
  */
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -90,6 +91,8 @@ export interface RoundTripOptions {
   target: RemoteTarget;
   /** How many look queries to run (default 20). */
   looks?: number;
+  /** Leaves the run's tables under its prefix instead of dropping them (default false). */
+  keep?: boolean;
   /** Runs after the rebuild and before the read, with the remote store's location. */
   afterWrite?: (remote: { uri: string }) => Promise<void> | void;
 }
@@ -100,19 +103,54 @@ export interface RoundTrip {
   differences: string[];
 }
 
-/** The hit ids in order, or the error's message: a search that throws differs too. */
-const ids = async (index: Index, q: FindQuery): Promise<string[]> => {
-  try {
-    return (await index.find(q)).hits.map((h) => h.id);
-  } catch (e) {
-    return [`error: ${e instanceof Error ? e.message : String(e)}`];
+export interface Search {
+  name: string;
+  query: FindQuery;
+}
+
+const errorOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Runs each search on both indexes and names every one whose hit ids differ in order. A search that
+ * throws on either side is a difference, even when both sides throw the same error.
+ */
+export async function compareSearches(
+  local: Pick<Index, "find">,
+  remote: Pick<Index, "find">,
+  searches: Search[],
+): Promise<string[]> {
+  const differences: string[] = [];
+  for (const { name, query } of searches) {
+    const [l, r] = await Promise.allSettled([local.find(query), remote.find(query)]);
+    if (l.status === "rejected" || r.status === "rejected") {
+      const side = (s: PromiseSettledResult<unknown>) =>
+        s.status === "rejected" ? `threw ${errorOf(s.reason)}` : "answered";
+      differences.push(`${name}: local ${side(l)}, remote ${side(r)}`);
+      continue;
+    }
+    const local_ = l.value.hits.map((h) => h.id);
+    const remote_ = r.value.hits.map((h) => h.id);
+    if (local_.join() !== remote_.join()) {
+      differences.push(`${name}: local [${local_.join(", ")}] remote [${remote_.join(", ")}]`);
+    }
   }
-};
+  return differences;
+}
+
+/** Drops every table the run wrote under its prefix; a `file://` prefix's folder goes too. */
+async function dropPrefix(store: Store, target: RemoteTarget, prefix: string): Promise<void> {
+  await store.reset({ keepVectors: false });
+  const spec = storeSpec(target, prefix);
+  if (spec.uri.startsWith("file://")) {
+    await rm(fileURLToPath(spec.uri), { recursive: true, force: true });
+  }
+}
 
 export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
   const bench = await openBench(o.embedder);
   const scratch = await mkdtemp(join(tmpdir(), "bench-remote-"));
   const stores: Store[] = [];
+  const prefix = freshPrefix();
   try {
     const { manifest } = o;
     const tree = await benchTree(bench, {
@@ -124,7 +162,6 @@ export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
     });
     await syncSource(tree.index, tree.source);
 
-    const prefix = freshPrefix();
     const spec = storeSpec(o.target, prefix);
     const open = async (): Promise<Store> => {
       const store = await openStore(spec, { embedder: o.embedder, fields: BENCH_FIELDS });
@@ -155,7 +192,7 @@ export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
 
     const first = manifest.labels[0];
     if (first === undefined) throw new Error("the manifest has no labels");
-    const queries: { name: string; query: FindQuery }[] = [
+    const queries: Search[] = [
       ...manifest.writtenQueries.map((w) => ({
         name: `words "${w.text}"`,
         query: { words: w.text, limit: 10 },
@@ -169,14 +206,7 @@ export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
         query: { where: [`category=${first.category}`], like: { id: first.image }, limit: 10 },
       },
     ];
-    const differences: string[] = [];
-    for (const { name, query } of queries) {
-      const local = await ids(tree.index, query);
-      const remote = await ids(reader, query);
-      if (local.join() !== remote.join()) {
-        differences.push(`${name}: local [${local.join(", ")}] remote [${remote.join(", ")}]`);
-      }
-    }
+    const differences = await compareSearches(tree.index, reader, queries);
     const [localStatus, remoteStatus] = [await tree.index.status(), await reader.status()];
     if (localStatus.documents !== remoteStatus.documents) {
       differences.push(
@@ -185,6 +215,12 @@ export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
     }
     return { prefix, searches: queries.length, differences };
   } finally {
+    if (!o.keep && stores[0] !== undefined) {
+      // A failed drop is reported, never allowed to hide the run's own result or error.
+      await dropPrefix(stores[0], o.target, prefix).catch((e: unknown) =>
+        console.error(`could not drop the tables under ${prefix}: ${errorOf(e)}`),
+      );
+    }
     for (const store of stores) (store as { close?: () => void }).close?.();
     await bench.close();
     await rm(scratch, { recursive: true, force: true });
@@ -195,6 +231,7 @@ async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
       fixture: { type: "boolean", default: false },
+      keep: { type: "boolean", default: false },
       models: { type: "string" },
       images: { type: "string", default: join(import.meta.dirname, ".cache") },
     },
@@ -220,8 +257,14 @@ async function main(): Promise<void> {
     const { loadSiglip2 } = await import("../src/siglip2.ts");
     embedder = await loadSiglip2(modelsDir);
   }
-  const result = await remoteRoundTrip({ manifest, source, embedder, target });
-  console.log(`remote prefix ${result.prefix}`);
+  const result = await remoteRoundTrip({
+    manifest,
+    source,
+    embedder,
+    target,
+    keep: values.keep,
+  });
+  console.log(`remote prefix ${result.prefix} (${values.keep ? "kept" : "dropped"})`);
   console.log(
     `${result.searches - result.differences.length} of ${result.searches} searches matched`,
   );

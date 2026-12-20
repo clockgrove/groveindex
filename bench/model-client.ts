@@ -2,9 +2,9 @@
  * The bench's paid steps (card texts, relevance judgements) through the AI SDK's gateway. The key
  * comes from the environment, never from a file; nothing here imports a consumer.
  */
-import { createGateway, generateText, Output } from "ai";
+import { createGateway, experimental_decide, generateText, Output } from "ai";
 import { z } from "zod";
-import type { VisionProvider } from "./card-text.ts";
+import { isPng, type VisionProvider } from "./card-text.ts";
 import type { JudgeRequest, RelevanceJudge } from "./relevance.ts";
 
 export const KEY_ENV = "AI_GATEWAY_API_KEY";
@@ -17,8 +17,6 @@ export interface ModelClientOptions {
   baseURL?: string;
 }
 
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-const isPng = (bytes: Uint8Array) => PNG_SIGNATURE.every((byte, i) => bytes[i] === byte);
 const mediaTypeOf = (bytes: Uint8Array) =>
   isPng(bytes) ? "image/png" : "application/octet-stream";
 
@@ -120,6 +118,64 @@ export function structuredJudge(
       if (typeof probability !== "number" || !Number.isFinite(probability))
         throw new Error("the relevance judge did not answer with a probability");
       const id = result.response.id;
+      return {
+        probability,
+        model,
+        route: "ai-gateway",
+        ...(typeof id === "string" && id !== "" && { requestId: id }),
+      };
+    },
+  };
+}
+
+/** The gateway decision model `--judge decision` asks by default. */
+export const DECISION_JUDGE_MODEL = "perplexity/pplx-decider-v1.2";
+
+/**
+ * The gateway's decision models, asked the relevance question as one boolean-typed question with
+ * the image. The committed judgements come from the structured judge: the decision models did not
+ * pass the spot-check on this library's small sprites (docs/bench.md). Refuses before any request
+ * when there is no key.
+ */
+export function gatewayJudge(
+  model: string,
+  options: ModelClientOptions & { keyEnv?: string } = {},
+): RelevanceJudge {
+  const keyEnv = options.keyEnv ?? KEY_ENV;
+  const apiKey = options.apiKey ?? process.env[keyEnv];
+  if (apiKey === undefined || apiKey === "")
+    throw new Error(`the relevance judge needs a key in ${keyEnv}`);
+  const gateway = gatewayFor(apiKey, options);
+  return {
+    async judge(r) {
+      const q = r.question;
+      const result = await experimental_decide({
+        model: gateway.decisionModel(model),
+        state: [
+          { type: "text", text: r.prompt },
+          { type: "file", mediaType: mediaTypeOf(r.image), data: r.image },
+        ],
+        questions: {
+          answer: {
+            type: "boolean",
+            instructions: q.instructions,
+            criteria: {
+              ...(q.whenTrue !== undefined && { true: q.whenTrue }),
+              ...(q.whenFalse !== undefined && { false: q.whenFalse }),
+            },
+          },
+        },
+        maxRetries: 0,
+      });
+      const raw = result.answers.answer as { type?: unknown; probability?: unknown } | undefined;
+      const probability = raw?.probability;
+      if (
+        raw?.type !== "boolean" ||
+        typeof probability !== "number" ||
+        !Number.isFinite(probability)
+      )
+        throw new Error("the relevance judge did not answer with a probability");
+      const id = result.response?.id;
       return {
         probability,
         model,

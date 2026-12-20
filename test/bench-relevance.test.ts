@@ -18,7 +18,13 @@ import {
   RELEVANT_AT,
   wordsLabelProblems,
 } from "../bench/manifest.ts";
-import { gatewayVision, KEY_ENV, structuredJudge } from "../bench/model-client.ts";
+import {
+  DECISION_JUDGE_MODEL,
+  gatewayJudge,
+  gatewayVision,
+  KEY_ENV,
+  structuredJudge,
+} from "../bench/model-client.ts";
 import {
   JUDGE_QUESTION,
   judgementSample,
@@ -213,6 +219,23 @@ describe("the relevance record", () => {
     assert.ok(decisions.includes(`POOL_DEPTH = ${POOL_DEPTH}`));
   });
 
+  it("goes through the gateway only with a key: without one, the judge refuses before any request", () => {
+    const saved = process.env[KEY_ENV];
+    delete process.env[KEY_ENV];
+    try {
+      assert.throws(
+        () => gatewayJudge(DECISION_JUDGE_MODEL),
+        /the relevance judge needs a key in AI_GATEWAY_API_KEY/,
+      );
+      assert.throws(
+        () => gatewayJudge(DECISION_JUDGE_MODEL, { apiKey: "" }),
+        /the relevance judge needs a key in AI_GATEWAY_API_KEY/,
+      );
+    } finally {
+      if (saved !== undefined) process.env[KEY_ENV] = saved;
+    }
+  });
+
   it("the structured judge built with an explicit empty key refuses before any request", () => {
     assert.throws(
       () => structuredJudge("anthropic/claude-sonnet-5-5", { apiKey: "" }),
@@ -275,6 +298,16 @@ describe("the judge command", () => {
       const capped = await readFile(path, "utf8");
       for (const bad of ["--max-calls=-1", "--max-calls=lots"])
         await assert.rejects(cli("--provider", "scripted", bad), /non-negative integer/);
+      assert.equal(await readFile(path, "utf8"), capped);
+      // The gateway judges refuse an unknown --judge, and without a key refuse before any request.
+      const { [KEY_ENV]: _key, ...keyless } = process.env;
+      const gateway = (...args: string[]) =>
+        run(process.execPath, [script, "--manifest", path, "--provider", "gateway", ...args], {
+          env: keyless,
+        });
+      await assert.rejects(gateway("--judge", "nope"), /--judge must be structured or decision/);
+      for (const kind of ["structured", "decision"])
+        await assert.rejects(gateway("--judge", kind), /needs a key in AI_GATEWAY_API_KEY/);
       assert.equal(await readFile(path, "utf8"), capped);
       const after = JSON.parse(await readFile(path, "utf8")) as typeof m;
       assert.equal(after.writtenQueries.flatMap((q) => q.judgements ?? []).length, 5);

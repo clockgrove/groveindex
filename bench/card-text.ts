@@ -19,13 +19,17 @@ export const MIN_VISION_SIDE = 256;
 
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
+/** Whether the bytes start with the PNG signature. */
+export const isPng = (bytes: Uint8Array): boolean =>
+  PNG_SIGNATURE.every((byte, i) => bytes[i] === byte);
+
 /**
  * The bytes the vision model is shown. A PNG whose long side is under MIN_VISION_SIDE is scaled up by
  * a whole factor with nearest neighbour, so a 16-pixel sprite keeps its hard pixels and the model can
  * read it: a spot-check found wrong texts only on images that small. Other bytes pass unchanged.
  */
 export function forVision(bytes: Uint8Array): Uint8Array {
-  if (!PNG_SIGNATURE.every((byte, i) => bytes[i] === byte)) return bytes;
+  if (!isPng(bytes)) return bytes;
   const small = PNG.sync.read(Buffer.from(bytes));
   const factor = Math.ceil(MIN_VISION_SIDE / Math.max(small.width, small.height));
   if (factor <= 1) return bytes;

@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { BENCH_FIELDS } from "../bench/bench.ts";
 import { ScriptedVision, writeCardTexts } from "../bench/card-text.ts";
 import { buildFixtureManifest, fixtureSource } from "../bench/fixture.ts";
-import { remoteRoundTrip } from "../bench/remote.ts";
+import { compareSearches, remoteRoundTrip } from "../bench/remote.ts";
 import { openStore } from "../src/index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -36,16 +36,47 @@ describe("bench remote round trip", () => {
   it("writes, rebuilds and reads back the fixture library through a file:// bucket", async () => {
     const dir = await tempDir("bucket");
     try {
-      const r = run({ BENCH_REMOTE_BUCKET: pathToFileURL(dir).href }, "--fixture");
+      const r = run({ BENCH_REMOTE_BUCKET: pathToFileURL(dir).href }, "--fixture", "--keep");
       assert.equal(r.status, 0, r.stderr);
       const m = /(\d+) of (\d+) searches matched/.exec(r.stdout);
       assert.ok(m && m[1] === m[2] && Number(m[1]) > 20, r.stdout);
+      assert.match(r.stdout, /\(kept\)/);
       const [run1] = await readdir(join(dir, "groveindex-bench"));
       assert.ok(run1);
       assert.ok((await readdir(join(dir, "groveindex-bench", run1))).length > 0);
     } finally {
       await cleanup(dir);
     }
+  });
+
+  it("drops what it wrote under its prefix once compared, unless --keep", async () => {
+    const dir = await tempDir("bucket");
+    try {
+      const r = run({ BENCH_REMOTE_BUCKET: pathToFileURL(dir).href }, "--fixture");
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /\(dropped\)/);
+      assert.deepEqual(await readdir(join(dir, "groveindex-bench")).catch(() => []), []);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+
+  it("counts a search that throws on either side as a difference, even the same error", async () => {
+    const answers = { find: async () => ({ hits: [{ id: "a" }, { id: "b" }] }) };
+    const throws = {
+      find: async () => {
+        throw new Error("the embedder failed");
+      },
+    };
+    const searches = [{ name: "words x", query: { words: "x", limit: 10 } }];
+    const cast = (i: object) => i as Parameters<typeof compareSearches>[0];
+    assert.deepEqual(await compareSearches(cast(answers), cast(answers), searches), []);
+    assert.deepEqual(await compareSearches(cast(throws), cast(throws), searches), [
+      "words x: local threw the embedder failed, remote threw the embedder failed",
+    ]);
+    assert.deepEqual(await compareSearches(cast(answers), cast(throws), searches), [
+      "words x: local answered, remote threw the embedder failed",
+    ]);
   });
 
   it("reports differences when the remote store no longer matches the local index", async () => {

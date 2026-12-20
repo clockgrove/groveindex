@@ -52,6 +52,7 @@ By-words relevance is a model's judgement of each image against each written que
 - Card texts are written from the images by a vision model that never sees the file name (`bench/write-card-texts.ts`).
 - Candidates are pooled: the union of the top `POOL_DEPTH = 10` of every by-words ranking, by the embedder recorded as `pooledBy`. The bench scores the top 5. Ten leaves room for rankings to move.
 - A vision model judges each candidate through structured output (`STRUCTURED_JUDGE_MODEL`, `bench/relevance.ts`) and gives a probability. The manifest keeps each probability.
+- `judge-relevance.ts --judge decision` asks one of the gateway's decision models instead (`DECISION_JUDGE_MODEL`, `bench/model-client.ts`), as one boolean question with the image. The decision models did not pass the spot-check on this library's small sprites, so the committed judgements come from the structured judge, the default.
 - A judged image is relevant at a probability of at least `RELEVANT_AT = 0.5`.
 - A query with fewer than `MIN_RELEVANT = 3` relevant images is reported as dropped and left out.
 - An image in a top 5 that was never judged counts as not relevant.
@@ -83,7 +84,7 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 node bench/remote.ts
 ```
 
-This writes the labelled library's index to an object-store bucket under a fresh prefix, `groveindex-bench/<UTC time>-<random>`. It rebuilds the index, then reads it back from a fresh read-only index. It fails if any search differs from a local index.
+This writes the labelled library's index to an object-store bucket under a fresh prefix, `groveindex-bench/<UTC time>-<random>`. It rebuilds the index, then reads it back from a fresh read-only index. It fails if any search differs from a local index, including a search that throws on either side. Once it has compared, it drops every table it wrote under the prefix, whether it passed or failed; `--keep` leaves them for a look.
 
 Environment:
 

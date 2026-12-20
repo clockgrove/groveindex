@@ -4,8 +4,10 @@
  * - `node bench/judge-relevance.ts --pool --embedder siglip2 --models <dir>` sets each written
  *   query's candidates: the union of the top POOL_DEPTH of every ranking the bench scores. No model
  *   call; `--embedder scripted` runs offline.
- * - `node bench/judge-relevance.ts --provider gateway [--model <id>] --max-calls <n>` judges each
- *   candidate not yet judged, one call each, through structured output, saving after every answer.
+ * - `node bench/judge-relevance.ts --provider gateway [--judge structured|decision] [--model <id>]
+ *   --max-calls <n>` judges each candidate not yet judged, one call each, saving after every answer.
+ *   `structured` (the default) asks a vision model through structured output; `decision` asks one of
+ *   the gateway's decision models. The committed judgements use `structured`.
  *   It prints how many calls it will make before the first and stops at `--max-calls` (default
  *   2000). Without `--provider` it only prints that count; `--provider scripted` judges offline.
  *
@@ -19,7 +21,13 @@ import { parseArgs } from "node:util";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { fetchImages, type ImageSource } from "./fetch.ts";
 import { checkManifest, droppedQueries, relevantOf, unjudged, type Manifest } from "./manifest.ts";
-import { endpointLine, parseCap, structuredJudge } from "./model-client.ts";
+import {
+  DECISION_JUDGE_MODEL,
+  endpointLine,
+  gatewayJudge,
+  parseCap,
+  structuredJudge,
+} from "./model-client.ts";
 import {
   judgementSample,
   judgeRelevance,
@@ -39,7 +47,8 @@ const { values } = parseArgs({
     models: { type: "string" },
     force: { type: "boolean", default: false },
     provider: { type: "string" },
-    model: { type: "string", default: STRUCTURED_JUDGE_MODEL },
+    judge: { type: "string", default: "structured" },
+    model: { type: "string" },
     "max-calls": { type: "string", default: "2000" },
     sample: { type: "string" },
     seed: { type: "string", default: "spot-check" },
@@ -104,8 +113,14 @@ if (values.sample) {
     judge = new ScriptedJudge();
     source = labelSource(manifest);
   } else if (provider === "gateway") {
+    const kind = values.judge as string;
+    if (kind !== "structured" && kind !== "decision")
+      throw new Error(`--judge must be structured or decision, not ${kind}`);
     console.error(endpointLine());
-    judge = structuredJudge(values.model as string);
+    judge =
+      kind === "structured"
+        ? structuredJudge(values.model ?? STRUCTURED_JUDGE_MODEL)
+        : gatewayJudge(values.model ?? DECISION_JUDGE_MODEL);
     source = await fetchImages(manifest, values.images as string);
   } else if (provider !== undefined) {
     throw new Error(`--provider must be gateway or scripted, not ${provider}`);
