@@ -91,9 +91,6 @@ export function imagePixels(bytes: Uint8Array): number | undefined {
   return undefined;
 }
 
-const ascii = (b: Uint8Array, from: number, to: number) =>
-  String.fromCharCode(...b.subarray(from, to));
-
 /**
  * The Bedrock audio format of mp3, wav or ogg bytes, read from their signature; anything else is
  * `invalid_input`. An MPEG frame counts as mp3 only when its header says Layer III with a valid

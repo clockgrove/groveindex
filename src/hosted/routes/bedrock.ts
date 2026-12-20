@@ -1,15 +1,12 @@
 import { GroveIndexError } from "../../errors.ts";
 import { audioFormat, imageMime, videoFormat } from "../media.ts";
+import { loadPeer } from "../peer.ts";
 import {
   HttpStatusError,
   type HostedInput,
   type RouteClient,
   type RouteContext,
 } from "../route.ts";
-
-const SDK = "@aws-sdk/client-bedrock-runtime";
-const INI = "@aws-sdk/credential-provider-ini";
-const PINNED: Record<string, string> = { [SDK]: `${SDK}@3.1194.0`, [INI]: `${INI}@3.974.2` };
 
 type Body = Record<string, unknown>;
 type Shape = (kind: HostedInput, item: string | Uint8Array, dimension: number) => Body;
@@ -112,22 +109,6 @@ const rejecting = (what: string) => async () => {
   throw new GroveIndexError("credential_missing", `${what} is not given for the bedrock route`);
 };
 
-async function load<T>(specifier: string): Promise<T> {
-  const pinned = PINNED[specifier] ?? specifier;
-  try {
-    return (await import(specifier)) as T;
-  } catch (cause) {
-    throw new GroveIndexError(
-      "invalid_input",
-      `the bedrock route needs ${pinned}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      {
-        hint: `install ${pinned}`,
-        cause,
-      },
-    );
-  }
-}
-
 /**
  * Amazon Bedrock through `@aws-sdk/client-bedrock-runtime`, one `InvokeModel` per input. Every
  * setting the SDK would otherwise read from AWS_* variables or the default profile is given, and the
@@ -149,7 +130,9 @@ export const bedrock = (ctx: RouteContext): RouteClient => {
       }>
     | undefined;
   const build = async () => {
-    const sdk = await load<typeof import("@aws-sdk/client-bedrock-runtime")>(SDK);
+    const sdk = await loadPeer<typeof import("@aws-sdk/client-bedrock-runtime")>(
+      "@aws-sdk/client-bedrock-runtime",
+    );
     const auth =
       ctx.profile === undefined
         ? {
@@ -159,7 +142,9 @@ export const bedrock = (ctx: RouteContext): RouteClient => {
           }
         : {
             credentials: (
-              await load<typeof import("@aws-sdk/credential-provider-ini")>(INI)
+              await loadPeer<typeof import("@aws-sdk/credential-provider-ini")>(
+                "@aws-sdk/credential-provider-ini",
+              )
             ).fromIni({ profile: ctx.profile }),
             authSchemePreference: ["sigv4"],
             token: rejecting("a bearer token"),
