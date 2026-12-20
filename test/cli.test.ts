@@ -301,3 +301,55 @@ describe("gidx serve blob source flags", () => {
     assert.match(out, /sha256\/<hex>/);
   });
 });
+
+describe("gidx hosted embedder credentials", () => {
+  const EMBEDDER = "openai/openai/text-embedding-3-small";
+  const SECRET = "sk-cli-SECRET";
+  let preload: string;
+  let folder: string;
+
+  before(async () => {
+    const dir = await tempDir("cli-hosted");
+    preload = join(dir, "no-fetch.mjs");
+    await writeFile(
+      preload,
+      'globalThis.fetch = () => { throw new Error("network request attempted"); };\n',
+    );
+    folder = join(dir, "empty");
+    await mkdir(folder);
+  });
+
+  const find = (args: string[], extraEnv: Record<string, string> = {}): Promise<Run> =>
+    new Promise((resolve) => {
+      execFile(
+        process.execPath,
+        ["--import", preload, "src/cli.ts", "find", "red", ...args, "--folder", folder, "--json"],
+        { cwd: ROOT, env: { ...process.env, ...extraEnv } },
+        (error, stdout, stderr) => {
+          const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+          resolve({ code, stdout, stderr });
+        },
+      );
+    });
+
+  test("an unset key variable is credential_missing", async () => {
+    const r = await find(["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_UNSET_KEY"]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /credential_missing/);
+  });
+
+  test("a set key variable finds without a request and never prints the key", async () => {
+    const r = await find(["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_SET_KEY"], {
+      GIDX_TEST_SET_KEY: SECRET,
+    });
+    assert.equal(r.code, 0, r.stderr);
+    assert.doesNotMatch(r.stdout + r.stderr, /sk-cli-SECRET/);
+    assert.doesNotMatch(r.stderr, /network request attempted/);
+  });
+
+  test("a hosted embedder without --embedder-key-env is invalid_input", async () => {
+    const r = await find(["--embedder", EMBEDDER]);
+    assert.notEqual(r.code, 0);
+    assert.match(r.stdout + r.stderr, /invalid_input/);
+  });
+});
