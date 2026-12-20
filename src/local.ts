@@ -188,6 +188,7 @@ export class LocalIndex implements Index {
           sha256: c.sha256,
           views: c.views.map((v) => ({
             view: v.view,
+            sha256: v.sha256,
             image: withImages && v.image !== undefined ? fromBase64(v.image) : new Uint8Array(),
           })),
         };
@@ -251,7 +252,7 @@ export class LocalIndex implements Index {
       if (was?.sha256 === c.sha256) continue;
       for (const v of c.views) {
         if (v.image !== undefined) continue;
-        const [hit] = await this.store.cachedVectors(ek, [{ sha256: c.sha256, view: v.view }]);
+        const [hit] = await this.store.cachedVectors(ek, [{ sha256: v.sha256, view: "" }]);
         if (!hit) {
           throw invalid(`Document "${d.id}" view "${v.view}" has no image and no cached vector.`, {
             id: d.id,

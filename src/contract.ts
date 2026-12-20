@@ -29,7 +29,7 @@ export type Example = { id: string } | { uri: string } | { image: string } | { v
 /** A document's content hash and views; `image` is base64 and is sent only to sync, never to pending. */
 export interface SyncContent {
   sha256: string;
-  views: { view: string; image?: string }[];
+  views: { view: string; sha256: string; image?: string }[];
 }
 
 /** A listed document; `content` is present only once the backend asked for it. */
@@ -333,7 +333,11 @@ export async function syncSource(
       const loaded = await source.load(doc);
       content.set(id, {
         sha256: (loaded as { sha256?: string }).sha256 ?? sha256Hex(loaded.bytes),
-        views: loaded.views.map((v) => ({ view: v.view, image: toBase64(v.image) })),
+        views: loaded.views.map((v) => ({
+          view: v.view,
+          sha256: v.sha256 ?? sha256Hex(v.image),
+          image: toBase64(v.image),
+        })),
       });
     }
     const request: SyncRequest = {
@@ -387,7 +391,7 @@ export async function pendingSource(
       ...entry,
       content: {
         sha256: (loaded as { sha256?: string }).sha256 ?? sha256Hex(loaded.bytes),
-        views: loaded.views.map((v) => ({ view: v.view })),
+        views: loaded.views.map((v) => ({ view: v.view, sha256: v.sha256 ?? sha256Hex(v.image) })),
       },
     });
   }

@@ -25,7 +25,12 @@ export interface LoadedDocument {
   /** The content hash when the caller already took it; otherwise taken of `bytes`. */
   sha256?: string;
   /** One per view; a still image has one view named `""`. */
-  views: { view: string; image: Uint8Array }[];
+  views: {
+    view: string;
+    image: Uint8Array;
+    /** The view image's hash when the caller already took it; otherwise taken of `image`. */
+    sha256?: string;
+  }[];
 }
 
 export interface Source {

@@ -152,7 +152,8 @@ export async function pendingWork(o: {
     changed.push([item.path, String(item.size), String(item.mtimeMs), meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
     for (const v of loaded.views) {
-      wanted.set(vecKey(sha256, v.view), { sha256, view: v.view, image: true });
+      const viewSha = v.sha256 ?? sha256Hex(v.image);
+      wanted.set(vecKey(viewSha, ""), { sha256: viewSha, view: "", image: true });
     }
     const text = documentText(item, fields);
     wanted.set(vecKey(sha256Hex(text), TEXT_VIEW), {
@@ -189,7 +190,7 @@ async function refreshBatch(
     sha256: string;
     text: string;
     textSha: string;
-    views: { view: string; image: Uint8Array }[];
+    views: { view: string; image: Uint8Array; sha256: string }[];
   }[] = [];
 
   for (const item of batch) {
@@ -217,7 +218,13 @@ async function refreshBatch(
     sources.push({ tree, path: item.path, size: item.size, mtimeMs: item.mtimeMs, sha256, meta });
     if (identical(sha256)) continue;
     const text = documentText(item, fields);
-    toWrite.push({ item, sha256, text, textSha: sha256Hex(text), views: loaded.views });
+    toWrite.push({
+      item,
+      sha256,
+      text,
+      textSha: sha256Hex(text),
+      views: loaded.views.map((v) => ({ ...v, sha256: v.sha256 ?? sha256Hex(v.image) })),
+    });
   }
 
   // Vectors by content: the cache first, the embedder only for what it has never seen.
@@ -227,7 +234,7 @@ async function refreshBatch(
   >();
   for (const w of toWrite) {
     for (const v of w.views)
-      wanted.set(vecKey(w.sha256, v.view), { sha256: w.sha256, view: v.view, image: v.image });
+      wanted.set(vecKey(v.sha256, ""), { sha256: v.sha256, view: "", image: v.image });
     wanted.set(vecKey(w.textSha, TEXT_VIEW), { sha256: w.textSha, view: TEXT_VIEW, text: w.text });
   }
   const vectors = new Map<string, Float32Array>();
@@ -267,7 +274,7 @@ async function refreshBatch(
   }
 
   const rows: Row[] = toWrite.flatMap(({ item, sha256, text, textSha, views }) =>
-    (views.length ? views : [{ view: "" }]).map((v) => {
+    (views.length ? views : [{ view: "", sha256: undefined }]).map((v) => {
       return {
         key: `${tree}:${item.path}#${v.view}`,
         tree,
@@ -280,7 +287,7 @@ async function refreshBatch(
         fields: Object.fromEntries(
           Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),
         ) as Row["fields"],
-        imageVec: vectors.get(vecKey(sha256, v.view)),
+        imageVec: v.sha256 === undefined ? undefined : vectors.get(vecKey(v.sha256, "")),
         textVec: vectors.get(vecKey(textSha, TEXT_VIEW)),
       };
     }),
