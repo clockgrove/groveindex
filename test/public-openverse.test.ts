@@ -5,19 +5,22 @@ import { PUBLIC_USER_AGENT, type PublicContext } from "../src/public/provider.ts
 import { fixture, type PublicServer, startPublicServer } from "./helpers/public-server.ts";
 
 const ctx: PublicContext = { fetch: (_p, url, init) => fetch(url, init) };
-const LANTERN = "3f2a9c1e-5b7d-4e8a-9a61-0c2d7e4f1a10";
+const IDS = [
+  "55676eed-1763-4acc-abdc-522801083658",
+  "2d803733-e55a-441f-8973-883b99cb9c80",
+  "eef59e57-f606-4073-804b-15a531e4e362",
+  "2f0fb5de-8c39-4776-adad-3cd8405084c3",
+];
 const CAPTION = "a recorded thumbnail";
 
-async function withServer(run: (server: PublicServer) => Promise<void>) {
+async function withServer(
+  run: (server: PublicServer) => Promise<void>,
+  search: string = fixture("openverse/search.json"),
+) {
   const server = await startPublicServer([
-    { path: "/v1/images/", body: fixture("openverse/search.json") },
+    { path: "/v1/images/", body: search },
     { method: "POST", path: "/v1/auth_tokens/token/", body: fixture("openverse/token.json") },
-    ...[
-      LANTERN,
-      "7d6b0e42-18c3-4f95-b2a7-6e9d3a5c8b21",
-      "a91c5d07-42e6-4b38-8f10-d3b7e2a64c32",
-      "c5e8f2a3-9d14-47b0-a6c9-1f3e7b8d2d43",
-    ].map((id) => ({
+    ...IDS.map((id) => ({
       path: `/v1/images/${id}/thumb/`,
       contentType: "image/jpeg",
       body: CAPTION,
@@ -33,39 +36,60 @@ async function withServer(run: (server: PublicServer) => Promise<void>) {
 test("anonymous search maps results and sends no credentials", async () => {
   await withServer(async (server) => {
     const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
-    const found = await provider.search({ words: "red lantern", limit: 40 }, ctx);
+    const found = await provider.search({ words: "stone bridge fog", limit: 40 }, ctx);
     assert.deepEqual(
       found.map((c) => [c.id, c.licence, c.licenceVersion]),
       [
-        [LANTERN, "by", "4.0"],
-        ["7d6b0e42-18c3-4f95-b2a7-6e9d3a5c8b21", "cc0", "1.0"],
-        ["a91c5d07-42e6-4b38-8f10-d3b7e2a64c32", "by-sa", "3.0"],
-        ["c5e8f2a3-9d14-47b0-a6c9-1f3e7b8d2d43", "unknown", undefined],
+        [IDS[0], "by-nd", "2.0"],
+        [IDS[1], "by-nc-nd", "2.0"],
+        [IDS[2], "by-nc-sa", "2.0"],
+        [IDS[3], "by-nc-nd", "2.0"],
       ],
     );
-    assert.equal(found[0]?.landing, "https://photos.example.org/lantern-1");
-    assert.equal(found[0]?.creator, "Mei Tanaka");
+    assert.equal(found[0]?.landing, "https://www.flickr.com/photos/91835791@N02/15950359993");
+    assert.equal(found[0]?.creator, "ocdeluxe");
     assert.equal(
       found[0]?.attribution,
-      '"Red lantern at dusk" by Mei Tanaka is licensed under CC BY 4.0. To view a copy of this license, visit https://creativecommons.org/licenses/by/4.0/.',
+      '"Their view #hotwinterlight #essay #lastintheset" by ocdeluxe is licensed under CC BY-ND 2.0. To view a copy of this license, visit https://creativecommons.org/licenses/by-nd/2.0/.',
     );
     assert.equal(
-      found[1]?.attribution,
-      '"Stone bridge in fog" by Jonas Weber is licensed under CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/)',
+      found[2]?.attribution,
+      '"Bar Island (Bar Harbor, Maine)" by @CarShowShooter is licensed under CC BY-NC-SA 2.0. To view a copy of this license, visit https://creativecommons.org/licenses/by-nc-sa/2.0/.',
     );
-    assert.equal(found[3]?.attribution, '"Old stone bridge" by Pia Lindqvist');
-    assert.equal(found[3]?.licenceUrl, undefined);
-    assert.equal(found[0]?.thumbnail, `${server.base}/v1/images/${LANTERN}/thumb/`);
+    assert.equal(found[1]?.creator, "Philipp Zieger - www.philippzieger-photographie.de");
+    assert.equal(found[1]?.licenceUrl, "https://creativecommons.org/licenses/by-nc-nd/2.0/");
+    for (const [i, id] of IDS.entries()) {
+      assert.equal(found[i]?.thumbnail, `${server.base}/v1/images/${id}/thumb/`);
+    }
 
     assert.equal(server.requests.length, 1);
     const req = server.requests[0];
     assert.equal(req?.headers.authorization, undefined);
     assert.equal(req?.headers["user-agent"], PUBLIC_USER_AGENT);
     const query = new URL(req?.path ?? "", server.base).searchParams;
-    assert.equal(query.get("q"), "red lantern");
+    assert.equal(query.get("q"), "stone bridge fog");
     assert.equal(query.get("page_size"), "20");
     assert.equal(query.has("license"), false);
   });
+});
+
+test("an unrecognised licence and a missing attribution are normalised", async () => {
+  // Derived variant: live replies carried neither an unrecognised licence nor a result without attribution.
+  const reply = JSON.parse(fixture("openverse/search.json"));
+  Object.assign(reply.results[3], { license: "gfdl" });
+  delete reply.results[3].attribution;
+  delete reply.results[3].license_url;
+  await withServer(async (server) => {
+    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const found = await provider.search({ words: "stone bridge fog", limit: 40 }, ctx);
+    assert.equal(found[3]?.licence, "unknown");
+    assert.equal(found[3]?.licenceVersion, undefined);
+    assert.equal(
+      found[3]?.attribution,
+      '"Dampfküche" by Philipp Zieger - www.philippzieger-photographie.de',
+    );
+    assert.equal(found[3]?.licenceUrl, undefined);
+  }, JSON.stringify(reply));
 });
 
 test("credentials from the environment fetch one token and reuse it", async () => {
@@ -77,7 +101,7 @@ test("credentials from the environment fetch one token and reuse it", async () =
         OPENVERSE_CLIENT_SECRET: "the-secret",
       },
     });
-    const [first] = await provider.search({ words: "lantern", limit: 40 }, ctx);
+    const [first] = await provider.search({ words: "bridge", limit: 40 }, ctx);
     await provider.search({ words: "bridge", limit: 40 }, ctx);
     assert.ok(first);
     await provider.thumbnail(first, ctx);
@@ -103,7 +127,7 @@ test("only one credential stays anonymous", async () => {
     const provider = openverseProvider({
       env: { GIDX_OPENVERSE_URL: server.base, OPENVERSE_CLIENT_ID: "the-id" },
     });
-    await provider.search({ words: "lantern", limit: 5 }, ctx);
+    await provider.search({ words: "bridge", limit: 5 }, ctx);
     assert.equal(server.requests.length, 1);
     assert.equal(server.requests[0]?.headers.authorization, undefined);
   });
@@ -132,7 +156,7 @@ test("rules declare query-only caching and no hotlinking", () => {
 test("thumbnail returns the preview bytes", async () => {
   await withServer(async (server) => {
     const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
-    const [first] = await provider.search({ words: "lantern", limit: 5 }, ctx);
+    const [first] = await provider.search({ words: "bridge", limit: 5 }, ctx);
     assert.ok(first);
     const bytes = await provider.thumbnail(first, ctx);
     assert.equal(new TextDecoder().decode(bytes), CAPTION);
@@ -147,7 +171,7 @@ test("trailing slashes on the base URL are dropped, however many", async () => {
     const provider = openverseProvider({
       env: { GIDX_OPENVERSE_URL: `${server.base}${"/".repeat(5000)}` },
     });
-    const found = await provider.search({ words: "red lantern", limit: 40 }, ctx);
+    const found = await provider.search({ words: "stone bridge fog", limit: 40 }, ctx);
     assert.equal(found.length, 4);
     assert.match(server.requests[0]?.path ?? "", /^\/v1\/images\/\?/);
   });

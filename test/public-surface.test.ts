@@ -11,15 +11,25 @@ import { fixture, type PublicServer, startPublicServer } from "./helpers/public-
 
 const ROOT = join(import.meta.dirname, "..");
 
+const commonsThumb = (pageid: number): string => {
+  const pages = (
+    JSON.parse(fixture("commons/search.json")) as {
+      query: { pages: { pageid: number; imageinfo: { thumburl: string }[] }[] };
+    }
+  ).query.pages;
+  const url = pages.find((p) => p.pageid === pageid)?.imageinfo[0]?.thumburl ?? "";
+  return new URL(url.replace("{{base}}", "http://x")).pathname;
+};
+
 const THUMBS: Record<string, string> = {
-  "/v1/images/3f2a9c1e-5b7d-4e8a-9a61-0c2d7e4f1a10/thumb/": "red lantern",
-  "/v1/images/7d6b0e42-18c3-4f95-b2a7-6e9d3a5c8b21/thumb/": "stone bridge in fog",
-  "/v1/images/a91c5d07-42e6-4b38-8f10-d3b7e2a64c32/thumb/": "paper festival crowd",
-  "/v1/images/c5e8f2a3-9d14-47b0-a6c9-1f3e7b8d2d43/thumb/": "old bridge arch",
-  "/thumb/lantern.jpg": "lantern glowing at night",
-  "/thumb/harbour.jpg": "quiet harbour boats",
-  "/thumb/doorway.jpg": "mystery doorway",
-  "/thumb/flats.jpg": "salt flats horizon",
+  "/v1/images/55676eed-1763-4acc-abdc-522801083658/thumb/": "Their view hotwinterlight",
+  "/v1/images/2d803733-e55a-441f-8973-883b99cb9c80/thumb/": "Nebelhüllen",
+  "/v1/images/eef59e57-f606-4073-804b-15a531e4e362/thumb/": "Bar Island Bar Harbor Maine",
+  "/v1/images/2f0fb5de-8c39-4776-adad-3cd8405084c3/thumb/": "Dampfküche",
+  [commonsThumb(874043)]: "Kitzingen von oben",
+  [commonsThumb(12066819)]: "Wheelhouse at Hudsons Barn, Burn Bridge",
+  [commonsThumb(25000905)]: "St Paul-Mississippi stone bridge",
+  [commonsThumb(42106264)]: "Triumphs and wonders of the 19th century",
 };
 
 const { OPENVERSE_CLIENT_ID: _a, OPENVERSE_CLIENT_SECRET: _b, ...baseEnv } = process.env;
@@ -89,7 +99,7 @@ describe("gidx public", () => {
   test("ranks hits from both providers and stores nothing", async () => {
     const dir = await tempDir("public-cli");
     try {
-      const out = await publicJson(dir, "red", "lantern");
+      const out = await publicJson(dir, "stone", "bridge");
       assert.deepEqual([...new Set(out.hits.map((h) => h.provider))].sort(), [
         "commons",
         "openverse",
@@ -97,7 +107,7 @@ describe("gidx public", () => {
       for (const h of out.hits) {
         assert.ok(h.landing && h.licence && h.attribution, JSON.stringify(h));
       }
-      assert.match(out.hits[0]?.title ?? "", /lantern/i);
+      assert.match(out.hits[0]?.title ?? "", /mississippi/i);
       for (const p of ["openverse", "commons"]) {
         assert.ok(
           out.calls.some((c) => c.provider === p && c.purpose === "search" && c.status === 200),
@@ -113,14 +123,22 @@ describe("gidx public", () => {
   test("prints readable output and validates its options", async () => {
     const dir = await tempDir("public-cli");
     try {
-      const r = await gidx(["public", "red", "lantern", "--embedder", "scripted", "--folder", dir]);
+      const r = await gidx([
+        "public",
+        "stone",
+        "bridge",
+        "--embedder",
+        "scripted",
+        "--folder",
+        dir,
+      ]);
       assert.equal(r.code, 0, r.stderr);
       assert.match(r.stdout, /^1\. \[/);
       assert.match(r.stdout, /\n {3}\S/);
 
-      const cc0 = await publicJson(dir, "red", "lantern", "--licence", "cc0");
-      assert.ok(cc0.hits.length > 0);
-      assert.ok(cc0.hits.every((h) => h.licence === "cc0"));
+      const pdm = await publicJson(dir, "stone", "bridge", "--licence", "pdm");
+      assert.ok(pdm.hits.length > 0);
+      assert.ok(pdm.hits.every((h) => h.licence === "pdm"));
 
       const bad = await gidx([
         "public",
@@ -145,14 +163,17 @@ describe("gidx public", () => {
   test("prints the error of a provider whose 2xx reply failed", async () => {
     const dir = await tempDir("public-cli");
     const lagged = await startPublicServer([
-      { path: "/w/api.php", body: fixture("commons/error-maxlag.json") },
+      { path: "/w/api.php", body: fixture("commons/error-busy.json") },
     ]);
     try {
       const env = { ...childEnv, GIDX_COMMONS_URL: `${lagged.base}/w/api.php` };
-      const args = ["public", "red", "lantern", "--embedder", "scripted", "--folder", dir];
+      const args = ["public", "stone", "bridge", "--embedder", "scripted", "--folder", dir];
       const r = await gidx(args, env);
       assert.equal(r.code, 0, r.stderr);
-      assert.match(r.stdout, /^note: commons search 200 search failed: .*7 seconds lagged\.$/m);
+      assert.match(
+        r.stdout,
+        /^note: commons search 200 search failed: Search is currently too busy\. Please try again later\.$/m,
+      );
     } finally {
       await lagged.close();
       await cleanup(dir);
@@ -162,9 +183,9 @@ describe("gidx public", () => {
   test("--like re-ranks the same hits", async () => {
     const dir = await tempDir("public-cli");
     try {
-      await writeFile(join(dir, "like.txt"), "mystery doorway");
-      const plain = await publicJson(dir, "red", "lantern");
-      const liked = await publicJson(dir, "red", "lantern", "--like", join(dir, "like.txt"));
+      await writeFile(join(dir, "like.txt"), "Dampfküche");
+      const plain = await publicJson(dir, "stone", "bridge");
+      const liked = await publicJson(dir, "stone", "bridge", "--like", join(dir, "like.txt"));
       const ids = (o: Out) => o.hits.map((h) => h.id);
       assert.deepEqual([...ids(liked)].sort(), [...ids(plain)].sort());
       assert.ok(
@@ -203,7 +224,10 @@ describe("find_public", () => {
     await withClient(["--public"], async (client) => {
       const names = (await client.listTools()).tools.map((t) => t.name);
       assert.ok(names.includes("find_public"));
-      const r = await client.callTool({ name: "find_public", arguments: { words: "red lantern" } });
+      const r = await client.callTool({
+        name: "find_public",
+        arguments: { words: "stone bridge" },
+      });
       assert.notEqual(r.isError, true);
       const data = r.structuredContent as {
         notice: string;
