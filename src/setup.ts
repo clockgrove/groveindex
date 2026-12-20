@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { type Download, type PinnedDownload, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -32,9 +33,10 @@ export function modelFolder(modelsDir: string, manifest: ModelManifest = MODEL_M
 
 async function sha256File(path: string): Promise<string | undefined> {
   try {
-    return createHash("sha256")
-      .update(await readFile(path))
-      .digest("hex");
+    // Streamed: a model file can pass 2 GiB, more than one read or one hash update takes.
+    const hash = createHash("sha256");
+    for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+    return hash.digest("hex");
   } catch {
     return undefined;
   }
