@@ -112,6 +112,8 @@ export interface SyncDocument {
   version: string;
   text?: string;
   fields?: Record<string, FieldValue>;
+  /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
+  provenance?: Omit<Provenance, "origin">;
   content?: SyncContent;
 }
 
@@ -563,6 +565,7 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     version: d.version,
     ...(d.text !== undefined && { text: d.text }),
     ...(d.fields !== undefined && { fields: d.fields }),
+    ...(d.provenance !== undefined && { provenance: d.provenance }),
   };
 }
 
@@ -571,6 +574,7 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
     if (d.text !== undefined) entry.text = d.text;
     if (d.fields !== undefined) entry.fields = d.fields;
+    if (d.provenance !== undefined) entry.provenance = d.provenance;
     return entry;
   });
 }
