@@ -6,8 +6,10 @@ import { describe, it } from "node:test";
 import {
   buildMediaManifest,
   commonsLicence,
+  find,
   openverseLicence,
   resolveClip,
+  stripTags,
 } from "../bench/media/build-manifest.ts";
 import { attribution, checkMediaManifest } from "../bench/media/manifest.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -173,5 +175,57 @@ describe("buildMediaManifest", () => {
       ),
       /ghost/,
     );
+  });
+});
+
+describe("stripTags", () => {
+  it("decodes entities once, so an escaped entity stays as written", () => {
+    assert.equal(stripTags("<b>A &amp;lt; B</b> &amp; C &#039;x&#39;"), "A &lt; B & C 'x'");
+  });
+});
+
+describe("throttled hosts", () => {
+  it("waits as Retry-After asks and tries again until the clip arrives", async () => {
+    const waits: number[] = [];
+    let throttled = 2;
+    const inner = served({ "/v1/audio/abc/": openverse("by") });
+    const f = (async (url: string, init?: RequestInit) => {
+      if (url.startsWith("https://upload.example.org/") && throttled-- > 0)
+        return new Response("slow down", { status: 429, headers: { "Retry-After": "3" } });
+      return inner(url, init);
+    }) as unknown as typeof fetch;
+    const clip = await resolveClip(
+      { id: "rain-on-roof", kind: "sound", openverse: "abc" },
+      { fetch: f, sleep: async (ms) => void waits.push(ms) },
+    );
+    assert.equal(clip.sha256, sha);
+    assert.deepEqual(waits, [3000, 3000]);
+  });
+
+  it("--find reports a candidate it could not check and skips only a refused licence", async () => {
+    const printed: string[] = [];
+    const warned: string[] = [];
+    const search = {
+      query: {
+        search: [{ title: "File:Ok.webm" }, { title: "File:Sa.webm" }, { title: "File:Down.webm" }],
+      },
+    };
+    const f = (async (url: string) => {
+      const u = decodeURIComponent(url).replace(/\+/g, " ");
+      if (u.includes("list=search")) return Response.json(search);
+      if (u.includes("File:Ok.webm")) return Response.json(commons("CC BY 4.0"));
+      if (u.includes("File:Sa.webm")) return Response.json(commons("CC BY-SA 4.0"));
+      return new Response("gone", { status: 500 });
+    }) as unknown as typeof fetch;
+    await find("video", "harbour", {
+      fetch: f,
+      sleep: async () => {},
+      print: (...parts) => void printed.push(parts.join(" ")),
+      warn: (line) => void warned.push(line),
+    });
+    assert.equal(printed.length, 1);
+    assert.match(printed[0]!, /^File:Ok\.webm /);
+    assert.equal(warned.length, 1);
+    assert.match(warned[0]!, /^File:Down\.webm: not checked, .*answered 500/);
   });
 });

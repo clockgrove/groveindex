@@ -17,6 +17,7 @@ import {
   type MediaManifest,
   type MediaQuery,
 } from "./manifest.ts";
+import { fetchThrottled } from "./fetch.ts";
 
 export type ClipSource = { id: string; kind: MediaKind } & (
   | { openverse: string }
@@ -68,23 +69,44 @@ export function commonsLicence(shortName: unknown, url: unknown): Licence | unde
 }
 
 const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
-const stripTags = (html: string): string =>
+const ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&quot;": '"',
+  "&#39;": "'",
+  "&#039;": "'",
+  "&lt;": "<",
+  "&gt;": ">",
+};
+/** Plain text of Commons' HTML metadata; entities are decoded in one pass, so "&amp;lt;" stays "&lt;". */
+export const stripTags = (html: string): string =>
   html
     .replace(/<[^>]*>/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
+    .replace(/&(?:amp|quot|#0?39|lt|gt);/g, (e) => ENTITIES[e] ?? e)
     .replace(/\s+/g, " ")
     .trim();
 const round3 = (n: number): number => Math.round(n * 1000) / 1000;
 
-async function get(f: typeof fetch, id: string, url: string): Promise<Response> {
+/** A licence the bench does not take: `--find` skips these and reports every other failure. */
+export class LicenceRefused extends Error {}
+
+export interface FetchOptions {
+  fetch?: typeof fetch;
+  clipsDir?: string;
+  /** Waits between throttled tries (fetchThrottled); replaced in tests. */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+async function get(
+  f: typeof fetch,
+  id: string,
+  url: string,
+  sleep?: (ms: number) => Promise<void>,
+): Promise<Response> {
   try {
-    const res = await f(url, {
+    const res = await fetchThrottled(f, url, {
       headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      ...(sleep ? { sleep } : {}),
     });
     if (!res.ok) throw new Error(`answered ${res.status}`);
     return res;
@@ -106,14 +128,22 @@ interface Described extends Licence {
   foundVia: MediaClip["foundVia"];
 }
 
-async function describeOpenverse(f: typeof fetch, id: string, uuid: string): Promise<Described> {
+type Sleep = FetchOptions["sleep"];
+
+async function describeOpenverse(
+  f: typeof fetch,
+  id: string,
+  uuid: string,
+  sleep?: Sleep,
+): Promise<Described> {
   const j = asObject(
     await (
-      await get(f, id, `https://api.openverse.org/v1/audio/${encodeURIComponent(uuid)}/`)
+      await get(f, id, `https://api.openverse.org/v1/audio/${encodeURIComponent(uuid)}/`, sleep)
     ).json(),
   );
   const licence = openverseLicence(j.license, j.license_version, j.license_url);
-  if (!licence) throw new Error(`${id}: licence ${String(j.license)} is neither CC0 nor CC BY`);
+  if (!licence)
+    throw new LicenceRefused(`${id}: licence ${String(j.license)} is neither CC0 nor CC BY`);
   return {
     ...licence,
     url: String(j.url),
@@ -125,7 +155,12 @@ async function describeOpenverse(f: typeof fetch, id: string, uuid: string): Pro
   };
 }
 
-async function describeCommons(f: typeof fetch, id: string, title: string): Promise<Described> {
+async function describeCommons(
+  f: typeof fetch,
+  id: string,
+  title: string,
+  sleep?: Sleep,
+): Promise<Described> {
   const api = new URL("https://commons.wikimedia.org/w/api.php");
   for (const [k, v] of Object.entries({
     action: "query",
@@ -136,7 +171,7 @@ async function describeCommons(f: typeof fetch, id: string, title: string): Prom
     titles: title,
   }))
     api.searchParams.set(k, v);
-  const j = asObject(await (await get(f, id, api.href)).json());
+  const j = asObject(await (await get(f, id, api.href, sleep)).json());
   const page = asObject(Object.values(asObject(asObject(j.query).pages))[0]);
   const info = asObject(Array.isArray(page.imageinfo) ? page.imageinfo[0] : undefined);
   if (typeof info.url !== "string") throw new Error(`${id}: Commons has no file ${title}`);
@@ -144,7 +179,9 @@ async function describeCommons(f: typeof fetch, id: string, title: string): Prom
   const value = (key: string): unknown => asObject(meta[key]).value;
   const licence = commonsLicence(value("LicenseShortName"), value("LicenseUrl"));
   if (!licence)
-    throw new Error(`${id}: licence ${String(value("LicenseShortName"))} is neither CC0 nor CC BY`);
+    throw new LicenceRefused(
+      `${id}: licence ${String(value("LicenseShortName"))} is neither CC0 nor CC BY`,
+    );
   const name = title.replace(/^File:/, "").replace(/\.[^.]+$/, "");
   return {
     ...licence,
@@ -158,18 +195,15 @@ async function describeCommons(f: typeof fetch, id: string, title: string): Prom
 }
 
 /** Resolves one source to a manifest clip: licence checked, file downloaded, sha256 and bytes pinned. */
-export async function resolveClip(
-  source: ClipSource,
-  o: { fetch?: typeof fetch; clipsDir?: string } = {},
-): Promise<MediaClip> {
+export async function resolveClip(source: ClipSource, o: FetchOptions = {}): Promise<MediaClip> {
   const f = o.fetch ?? fetch;
   const d =
     "openverse" in source
-      ? await describeOpenverse(f, source.id, source.openverse)
-      : await describeCommons(f, source.id, source.commons);
+      ? await describeOpenverse(f, source.id, source.openverse, o.sleep)
+      : await describeCommons(f, source.id, source.commons, o.sleep);
   const ext = /\.([A-Za-z0-9]+)$/.exec(new URL(d.url).pathname)?.[1]?.toLowerCase() ?? "";
   const file = `${source.id}.${ext}`;
-  const body = new Uint8Array(await (await get(f, source.id, d.url)).arrayBuffer());
+  const body = new Uint8Array(await (await get(f, source.id, d.url, o.sleep)).arrayBuffer());
   if (o.clipsDir) {
     await mkdir(o.clipsDir, { recursive: true });
     await writeFile(join(o.clipsDir, file), body);
@@ -195,7 +229,7 @@ export async function resolveClip(
 /** Resolves every source one at a time, in order, and throws listing every problem of the result. */
 export async function buildMediaManifest(
   sources: MediaSources,
-  o: { fetch?: typeof fetch; clipsDir?: string } = {},
+  o: FetchOptions = {},
 ): Promise<MediaManifest> {
   const clips: MediaClip[] = [];
   for (const source of sources.clips) clips.push(await resolveClip(source, o));
@@ -205,11 +239,24 @@ export async function buildMediaManifest(
   return manifest;
 }
 
-async function find(kind: string, words: string): Promise<void> {
+/** Lists CC0 and CC BY candidates; a candidate that could not be checked is reported on `warn`. */
+export async function find(
+  kind: string,
+  words: string,
+  o: {
+    fetch?: typeof fetch;
+    sleep?: Sleep;
+    print?: (...parts: unknown[]) => void;
+    warn?: (line: string) => void;
+  } = {},
+): Promise<void> {
+  const f = o.fetch ?? fetch;
+  const print = o.print ?? console.log;
+  const warn = o.warn ?? console.error;
   if (!(MEDIA_KINDS as readonly string[]).includes(kind) || !words)
     throw new Error("usage: --find <sound|speech|video> <words...>");
   const json = async (url: string): Promise<Json> =>
-    asObject(await (await get(fetch, "find", url)).json());
+    asObject(await (await get(f, "find", url, o.sleep)).json());
   if (kind === "sound") {
     const q = new URLSearchParams({
       q: words,
@@ -219,7 +266,7 @@ async function find(kind: string, words: string): Promise<void> {
     });
     const found = (await json(`https://api.openverse.org/v1/audio/?${q}`)).results;
     for (const r of (Array.isArray(found) ? found : []).map(asObject))
-      console.log(
+      print(
         r.id,
         r.title,
         `${Number(r.duration) / 1000}s`,
@@ -243,9 +290,12 @@ async function find(kind: string, words: string): Promise<void> {
   for (const hit of (Array.isArray(hits) ? hits : []).map(asObject)) {
     const title = String(hit.title);
     try {
-      const d = await describeCommons(fetch, title, title);
-      console.log(title, `${d.durationS}s`, `${d.license} ${d.licenseVersion}`, d.creator);
-    } catch {}
+      const d = await describeCommons(f, title, title, o.sleep);
+      print(title, `${d.durationS}s`, `${d.license} ${d.licenseVersion}`, d.creator);
+    } catch (e) {
+      if (!(e instanceof LicenceRefused))
+        warn(`${title}: not checked, ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 }
 
