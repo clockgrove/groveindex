@@ -65,7 +65,7 @@ An embedder turns images, text or audio into vectors. Each embedder defines one 
 
 - The first space comes from `embedder`. It must take images and text. The default is SigLIP2 (`siglip2-base`, 768 dimensions), pinned to one revision and checked by hash.
 - `spaces: [...]` adds more embedders, such as an audio embedder. Each ranks the words and the views of the kinds it takes.
-- A hosted embedder can serve a space. See [Use a hosted embedder](../README.md#use-a-hosted-embedder) and the [library reference](library.md#embedders-and-transcribers).
+- A hosted embedder can serve a space, beside the image and text one. It takes `text` and `transcript` views and each document's text, so a transcript segment that shares no words with the query can still rank first through it. Images are embedded only in the image and text space. See [Use a hosted embedder](../README.md#use-a-hosted-embedder) and the [library reference](library.md#embedders-and-transcribers).
 - Each embedder declares its `inputs` (`image`, `text`, `audio`, `video`). A space only gets views of those kinds.
 - A `transcriber` turns each audio view of a changed document into `transcript` views, anchored in time, which are then searchable as text.
 
@@ -82,19 +82,20 @@ GroveIndex pins three local models, each downloaded once and checked by hash:
 Two flags guard cost and privacy:
 
 - An embedder marked `paid` embeds nothing at query time unless the query asks (`embedQuery: true`). Otherwise words rank by full text, and an example image is found by its content hash.
+- The first sync or put that writes with a hosted space embeds one fixed text, `CANARY_TEXT`, in it and keeps the vector with the space's cached vectors. `pending()` counts that text while it is missing. `status({ checkDrift: true })` embeds the text again and reports the cosine of the two vectors per hosted space, so a model that changed behind the same name shows as a cosine below 1.
 - A transcriber marked `paid` or `leavesMachine` runs only when the sync or put names it (`transcriber: "<id>"`). Otherwise the request fails with `invalid_input` and `details.reason: "transcriber_not_named"`, before anything is written. `pending()` reports its `transcribeSeconds` first, so you can see the work before you allow it.
 
 ## How a search ranks
 
 A query can have words, examples, or both. Each produces one or more rankings, called signals:
 
-| Signal           | Ranks by                                                                               |
-| ---------------- | -------------------------------------------------------------------------------------- |
-| `words-image`    | The words' vector against image views                                                  |
-| `words-audio`    | The words' vector against audio views                                                  |
-| `words-text`     | The words' vector against text and transcript views, including the document's own text |
-| `words-fulltext` | Full-text match on each document's text                                                |
-| `example`        | An example's vector against image and audio views                                      |
+| Signal           | Ranks by                                                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `words-image`    | The words' vector against image views                                                                                 |
+| `words-audio`    | The words' vector against audio views                                                                                 |
+| `words-text`     | The words' vector against text and transcript views, including the document's own text, in each space that takes text |
+| `words-fulltext` | Full-text match on each document's text                                                                               |
+| `example`        | An example's vector against image and audio views                                                                     |
 
 Vector signals also name their `space`, and an example signal names the example's position in `like`. The signals fuse by Reciprocal Rank Fusion (k = 60) into one list. A hit's `score` is its fused score, and its `signals` list every ranking that placed it.
 
