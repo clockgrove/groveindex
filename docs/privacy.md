@@ -19,10 +19,12 @@ These are the only things that send data off the machine, each only when you use
 A hosted embedder sends these to its route:
 
 - `gateway`: texts to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off.
-- `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
+- `openrouter`: texts, and image, audio and video bytes for the kinds the model takes, to `openrouter.ai`, with `dimensions` unless the catalog lists one fixed size. One upstream vendor is pinned with fallbacks off.
 - `openai`: texts to `api.openai.com`; `google`: texts to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
 - `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
 - `cohere`: texts and image bytes to `api.cohere.com`; `voyage`: texts, and image bytes for the multimodal model, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
+
+On `openrouter`, `zdr: true` restricts where OpenRouter sends the inputs to its zero-data-retention endpoints, and `dataCollection: "deny"` to providers that do not collect data.
 
 Public provider requests send the User-Agent `GroveIndex/<version> (https://github.com/clockgrove/groveindex; public media search)`.

@@ -168,11 +168,13 @@ Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version
 A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. Public search (`gidx public`, `find_public`, `searchPublic`) refuses a hosted embedder unless asked the same way, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
 
 - `gateway`: texts to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off.
-- `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
+- `openrouter`: texts, and image, audio and video bytes for the kinds the model takes, to `openrouter.ai`, with `dimensions` unless the catalog lists one fixed size. One upstream vendor is pinned with fallbacks off.
 - `openai`: texts to `api.openai.com`; `google`: texts to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
 - `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
 - `cohere`: texts and image bytes to `api.cohere.com`; `voyage`: texts, and image bytes for the multimodal model, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
+
+The `openrouter` route runs on OpenRouter's SDK, an optional peer dependency pinned to one version: install `@openrouter/sdk@1.5.261`, or the route fails as `invalid_input` naming the package. `zdr: true` routes only to OpenRouter's zero-data-retention endpoints, and `dataCollection: "deny"` only to providers that do not collect data; on any other route either option is `invalid_input`. `embedder.usage` holds the last 1000 successful requests, oldest first, each `{ route, vendor, model, input, count, promptTokens?, cost?, isByok? }`; `onUsage(usage)` is called with each. `cost` (credits) and `isByok` are what OpenRouter reports, never estimated; other routes record `route`, `vendor`, `model`, `input` and `count`.
 
 ## Use it from an agent
 
