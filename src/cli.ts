@@ -207,27 +207,33 @@ function build(io: Io): Command {
     .description("index documents by id: markdown with frontmatter, JSON, or JSONL")
     .argument("[file]", "the file to read; standard input when absent or -")
     .option("--id <id>", "the id of a markdown document")
-    .action(async (file: string | undefined, o: { id?: string }, cmd: Command) => {
-      const g = globals(cmd);
-      let body: string;
-      if (file === undefined || file === "-") {
-        body = await (io.stdin ?? readStdin)();
-      } else {
-        try {
-          body = await readFile(file, "utf8");
-        } catch (e) {
-          throw invalid(`Cannot read "${file}".`, (e as NodeJS.ErrnoException).code);
+    .option("--transcriber <id>", "a paid or off-machine transcriber allowed to run on the audio")
+    .action(
+      async (file: string | undefined, o: { id?: string; transcriber?: string }, cmd: Command) => {
+        const g = globals(cmd);
+        let body: string;
+        if (file === undefined || file === "-") {
+          body = await (io.stdin ?? readStdin)();
+        } else {
+          try {
+            body = await readFile(file, "utf8");
+          } catch (e) {
+            throw invalid(`Cannot read "${file}".`, (e as NodeJS.ErrnoException).code);
+          }
         }
-      }
-      const documents = parsePutBody(body, o.id);
-      const index = await openSurfaceIndex(g);
-      try {
-        const r = await index.put(documents);
-        print(g, r, `put: ${r.written.length} written, ${r.unchanged.length} unchanged`);
-      } finally {
-        await closeIndex(index);
-      }
-    });
+        const documents = parsePutBody(body, o.id);
+        const index = await openSurfaceIndex(g);
+        try {
+          const r = await index.put(
+            documents,
+            o.transcriber === undefined ? {} : { transcriber: o.transcriber },
+          );
+          print(g, r, `put: ${r.written.length} written, ${r.unchanged.length} unchanged`);
+        } finally {
+          await closeIndex(index);
+        }
+      },
+    );
 
   sub("remove")
     .description("remove documents you put, by id")

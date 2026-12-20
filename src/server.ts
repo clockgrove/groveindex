@@ -269,8 +269,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "rank":
         return c.json(await index.rank(body));
       case "put": {
-        const { documents, client } = body as RequestBodies["put"];
-        return c.json(await queued(() => index.put(documents, client ? { client } : {})));
+        const { documents, client, transcriber } = body as RequestBodies["put"];
+        const options = {
+          ...(client && { client }),
+          ...(transcriber !== undefined && { transcriber }),
+        };
+        return c.json(await queued(() => index.put(documents, options)));
       }
       case "remove":
         return c.json(await queued(() => index.remove((body as RequestBodies["remove"]).ids)));

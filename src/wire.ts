@@ -150,6 +150,7 @@ export const putDocument = z
 const put = z.object({
   documents: z.union([putDocument, z.array(putDocument)]),
   client: z.object({ name: z.string(), version: z.string() }).optional(),
+  transcriber: z.string().optional(),
 });
 const remove = z.object({ ids: z.union([z.string(), z.array(z.string())]) });
 

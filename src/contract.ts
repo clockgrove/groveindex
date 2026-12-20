@@ -185,6 +185,8 @@ export interface PutDocument {
 export interface PutOptions {
   /** The MCP client as read from the handshake, never from a document. */
   client?: { name: string; version: string };
+  /** The id of a paid or off-machine transcriber the caller allows to run on this put's audio. */
+  transcriber?: string;
 }
 
 export interface PutResult {

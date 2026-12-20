@@ -141,7 +141,11 @@ export class RemoteIndex implements Index {
 
   async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutResult> {
     const read = await Promise.all([documents].flat().map((d) => readPutFile(d)));
-    return this.call("put", { documents: read, ...(options.client && { client: options.client }) });
+    return this.call("put", {
+      documents: read,
+      ...(options.client && { client: options.client }),
+      ...(options.transcriber !== undefined && { transcriber: options.transcriber }),
+    });
   }
 
   remove(ids: string | string[]): Promise<RemoveResult> {

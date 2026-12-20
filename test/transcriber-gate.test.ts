@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { type Index, type IndexHit, pendingSource, syncSource } from "../src/contract.ts";
+import {
+  type Index,
+  type IndexHit,
+  type PutDocument,
+  pendingSource,
+  syncSource,
+} from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -18,6 +24,13 @@ import { MEDIA_FIELDS, mediaSource } from "./helpers/media.ts";
 const TEST_KEY = "gate-test-key";
 const KEY_VARIABLE = "GROVEINDEX_GATE_TEST_KEY";
 process.env[KEY_VARIABLE] = TEST_KEY;
+
+const NOTE: PutDocument = { id: "note", markdown: "a note on the harbour" };
+const TALK: PutDocument = {
+  id: "talk",
+  bytes: Buffer.from("the harbour master describes the foghorn").toString("base64"),
+  mediaType: "audio/wav",
+};
 
 class Marked implements Transcriber {
   readonly id = "marked-transcriber";
@@ -131,6 +144,50 @@ describe("a gated transcriber", () => {
         assert.equal(t.calls, 0);
         await syncSource(remote, mediaSource().source, { transcriber: t.id });
         assert.ok(t.calls > 0);
+      });
+
+      it("refuses an unnamed put of audio before writing any of it, in put's own terms", async () => {
+        const t = new Marked(marks);
+        const { local } = await open(t);
+        await assert.rejects(
+          () => local.put([NOTE, TALK]),
+          (e: unknown) =>
+            e instanceof GroveIndexError &&
+            e.details?.reason === "transcriber_not_named" &&
+            e.message.includes("the put names it") &&
+            (e.hint ?? "").includes(`--transcriber ${t.id}`),
+        );
+        assert.equal(t.calls, 0);
+        assert.equal((await local.status()).documents, 0);
+        assert.deepEqual((await local.put(NOTE)).written, ["note"]);
+      });
+
+      it("runs on a put that names it, here and across the wire", async () => {
+        const t = new Marked(marks);
+        const { local } = await open(t);
+        const r = await local.put(TALK, { transcriber: t.id });
+        assert.deepEqual(r.written, ["talk"]);
+        assert.ok(t.calls > 0);
+        const t2 = new Marked(marks);
+        const other = await open(t2);
+        const server = await startServer({
+          indexes: [other.local],
+          key: TEST_KEY,
+          host: "127.0.0.1",
+        });
+        servers.push(server);
+        const remote = (await RemoteIndex.open({
+          url: server.url,
+          keyVariable: KEY_VARIABLE,
+          collection: "default",
+        })) as Index;
+        await assert.rejects(
+          () => remote.put(TALK),
+          (e: unknown) => (e as GroveIndexError).details?.reason === "transcriber_not_named",
+        );
+        assert.equal(t2.calls, 0);
+        assert.deepEqual((await remote.put(TALK, { transcriber: t2.id })).written, ["talk"]);
+        assert.ok(t2.calls > 0);
       });
 
       it("shows its marks in describe", async () => {

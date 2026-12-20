@@ -74,6 +74,7 @@ import {
   type Source,
   type SourceDocument,
   type ViewKind,
+  viewKind,
 } from "./source.ts";
 import type { Fields, Hit, SourceRow, Store } from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
@@ -742,10 +743,23 @@ export class LocalIndex implements Index {
           this.o.fields,
         ).map((d) => d.id),
       );
+      const t = this.o.transcriber;
+      const named = t !== undefined && options.transcriber === t.id;
+      // Refused before anything is written, as sync refuses it.
+      if (t !== undefined && gated(t) && !named) {
+        const audible = docs.some(
+          (d) =>
+            stale.has(d.id) &&
+            (canonical.get(d.id) as LoadedDocument).views.some(
+              (v) => viewKind(v) === "audio" && (v.audio?.length ?? 0) > 0,
+            ),
+        );
+        if (audible) throw transcriberNotNamed(t, "put");
+      }
       const stats = await refreshTree({
         store: this.store,
         embedders: this.spaces,
-        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+        ...(t && { transcriber: t, transcriberNamed: named }),
         source: {
           origin: PUSH_ORIGIN,
           list: async () => docs,

@@ -256,11 +256,15 @@ export function createMcpServer(ctx: McpContext): McpServer {
         .object({
           document: putDocument.optional().describe("one document"),
           documents: z.array(putDocument).optional().describe("several documents"),
+          transcriber: z
+            .string()
+            .optional()
+            .describe("the id of a paid or off-machine transcriber allowed to run on this audio"),
         })
         .strict(),
       outputSchema: loose,
     },
-    ({ document, documents }) =>
+    ({ document, documents, transcriber }) =>
       run(async () => {
         if ((document === undefined) === (documents === undefined)) {
           throw new GroveIndexError("invalid_input", "Give exactly one of document and documents.");
@@ -273,10 +277,10 @@ export function createMcpServer(ctx: McpContext): McpServer {
           );
         }
         const client = server.server.getClientVersion();
-        const r = await (await index()).put(
-          batch,
-          client === undefined ? {} : { client: { name: client.name, version: client.version } },
-        );
+        const r = await (await index()).put(batch, {
+          ...(client !== undefined && { client: { name: client.name, version: client.version } }),
+          ...(transcriber !== undefined && { transcriber }),
+        });
         return { ...r };
       }),
   );
