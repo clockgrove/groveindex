@@ -1,7 +1,7 @@
 /**
  * Pins a model: resolves the Hugging Face commit of `main`, downloads each manifest file at
  * that commit and writes its sha256 and size in bytes into the manifest's JSON file.
- * Usage: node scripts/pin-model.ts [siglip2|clap|whisper]  (default siglip2)
+ * Usage: node scripts/pin-model.ts [siglip2|clap|whisper|parakeet|silero-vad]  (default siglip2)
  * Files in Git LFS are not downloaded: an LFS object id is the sha256 of the file's content and
  * its size is the byte count, and setupModel verifies that hash when it downloads the file.
  * Run where Hugging Face is reachable; review the diff before committing.
@@ -14,6 +14,8 @@ export const MANIFEST_FILES = {
   siglip2: "../src/model-manifest.json",
   clap: "../src/clap-manifest.json",
   whisper: "../src/whisper-manifest.json",
+  parakeet: "../src/parakeet-manifest.json",
+  "silero-vad": "../src/silero-vad-manifest.json",
 } as const;
 
 interface TreeEntry {
@@ -60,7 +62,9 @@ export async function pin(
 if (import.meta.main) {
   const name = process.argv[2] ?? "siglip2";
   if (!Object.hasOwn(MANIFEST_FILES, name)) {
-    throw new Error(`Unknown manifest "${name}"; use siglip2, clap or whisper.`);
+    throw new Error(
+      `Unknown manifest "${name}"; use siglip2, clap, whisper, parakeet or silero-vad.`,
+    );
   }
   const path = new URL(MANIFEST_FILES[name as keyof typeof MANIFEST_FILES], import.meta.url);
   const pinned = await pin(JSON.parse(await readFile(path, "utf8")));

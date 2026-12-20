@@ -1,5 +1,7 @@
 import clapJson from "./clap-manifest.json" with { type: "json" };
 import manifestJson from "./model-manifest.json" with { type: "json" };
+import parakeetJson from "./parakeet-manifest.json" with { type: "json" };
+import sileroVadJson from "./silero-vad-manifest.json" with { type: "json" };
 import whisperJson from "./whisper-manifest.json" with { type: "json" };
 
 export interface ModelFile {
@@ -27,6 +29,8 @@ export interface ModelManifest {
 export const MODEL_MANIFEST: ModelManifest = manifestJson;
 export const CLAP_MANIFEST: ModelManifest = clapJson;
 export const WHISPER_MANIFEST: ModelManifest = whisperJson;
+export const PARAKEET_MANIFEST: ModelManifest = parakeetJson;
+export const SILERO_VAD_MANIFEST: ModelManifest = sileroVadJson;
 
 export function isPinned(m: ModelManifest): boolean {
   return (
