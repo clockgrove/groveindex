@@ -1,6 +1,10 @@
 /**
  * A plain folder as a source: each file is a document whose id is its path relative to the folder.
- * An image file is one image view. An audio file (by extension) has media `audio` and is cut into
+ * An image file (png, jpg, jpeg, webp, gif) is one image view. Every other file that is not audio or
+ * video is converted to a canonical document through GroveConvert, or read as text or JSON by
+ * GroveIndex itself, and has media `text`; its views carry the page, section, slide, sheet range or
+ * moment they came from. The source file is not kept, only its conversion and where it came from
+ * (see conversion.ts); a file that cannot be converted has no views and its version says why. An audio file (by extension) has media `audio` and is cut into
  * 10-second mono 48 kHz windows, one `audio` view each with its start and end. WAV decodes in
  * GroveIndex's own code; any other format decodes through FFmpeg, and without FFmpeg it yields no
  * views and is indexed by its text and fields alone. Such a file's version says so, so it is loaded
@@ -23,8 +27,10 @@ import {
   isWav,
   resolveFfmpeg,
 } from "./audio.ts";
+import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
+import { viewsOf } from "./views.ts";
 import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
 import type { Fields } from "./store.ts";
 import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
@@ -165,15 +171,20 @@ export function folderSource(
     env?: NodeJS.ProcessEnv;
     sceneThreshold?: number;
     frameEveryS?: number;
-  } = {},
+  } & ConversionOptions = {},
 ): Source {
   const { sceneThreshold, frameEveryS } = checkVideoOptions(options);
   const videoStamp = `scene=${sceneThreshold}:every=${frameEveryS}`;
   const root = resolve(dir);
+  const conversions = folderConversions(root, options);
+  const NATIVE_IMAGES = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+  const isNative = (ext: string) =>
+    NATIVE_IMAGES.has(ext) || AUDIO_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext);
 
   async function walk(
     rel: string,
     out: SourceDocument[],
+    present: Set<string>,
     ffmpeg: () => string | null,
   ): Promise<void> {
     const entries = await readdir(join(root, rel), { withFileTypes: true });
@@ -181,7 +192,7 @@ export function folderSource(
     for (const e of entries) {
       if (e.name.startsWith(".")) continue;
       const relPath = rel === "" ? e.name : `${rel}/${e.name}`;
-      if (e.isDirectory()) await walk(relPath, out, ffmpeg);
+      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg);
       else if (e.isFile()) {
         const abs = join(root, relPath);
         const ext = extname(e.name).slice(1).toLowerCase();
@@ -190,21 +201,43 @@ export function folderSource(
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
         const isVideo = VIDEO_EXTENSIONS.has(ext);
+        present.add(relPath);
+        const native = isNative(ext);
+        const plan = native ? undefined : await conversions.plan(relPath, abs, s);
         const undecoded =
           (isVideo || (AUDIO_EXTENSIONS.has(ext) && ext !== "wav")) && ffmpeg() === null;
         out.push({
           id: relPath,
           path: relPath,
           uri: pathToFileURL(abs).href,
-          version: `${s.size}:${s.mtimeMs}${isVideo ? `:${videoStamp}` : ""}${undecoded ? ":no-ffmpeg" : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
+          version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${isVideo ? `:${videoStamp}` : ""}${undecoded ? ":no-ffmpeg" : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
           fields: {
             folder: rel,
             name: basename(e.name),
             ext,
             size: s.size,
-            media: isVideo ? "video" : AUDIO_EXTENSIONS.has(ext) ? "audio" : "image",
+            media: plan
+              ? "text"
+              : isVideo
+                ? "video"
+                : AUDIO_EXTENSIONS.has(ext)
+                  ? "audio"
+                  : "image",
             ...sidecar?.fields,
           },
+          ...(plan
+            ? {
+                provenance: {
+                  sourcePath: abs,
+                  sha256: plan.sha256,
+                  size: plan.size,
+                  ...(plan.mediaType === undefined ? {} : { mediaType: plan.mediaType }),
+                  ...(plan.converter
+                    ? { converter: { id: plan.converter.id, revision: plan.converter.revision } }
+                    : {}),
+                },
+              }
+            : {}),
         });
       }
     }
@@ -225,15 +258,32 @@ export function folderSource(
       }
       const out: SourceDocument[] = [];
       let found: string | null | undefined;
-      await walk("", out, () => {
+      const present = new Set<string>();
+      await walk("", out, present, () => {
         if (found === undefined) found = resolveFfmpeg(options);
         return found;
       });
+      await conversions.prune(present);
       return out;
     },
     async load(doc: SourceDocument): Promise<LoadedDocument> {
-      const bytes = new Uint8Array(await readFile(resolveInside(root, doc.path)));
       const ext = extname(doc.path).slice(1).toLowerCase();
+      if (!isNative(ext)) {
+        const abs = resolveInside(root, doc.path);
+        const bytes = new Uint8Array(await readFile(abs));
+        const loaded = await conversions.load(doc.path, abs, await stat(abs));
+        await conversions.persist();
+        return {
+          bytes,
+          sha256: sha256Hex(
+            loaded.plan.error || !loaded.key
+              ? `unconverted:${loaded.plan.error?.code}:${loaded.plan.sha256}`
+              : `convert:${loaded.key}`,
+          ),
+          views: loaded.document ? viewsOf(loaded.document, loaded.assets, doc.id) : [],
+        };
+      }
+      const bytes = new Uint8Array(await readFile(resolveInside(root, doc.path)));
       if (VIDEO_EXTENSIONS.has(ext)) {
         const ffmpeg = resolveFfmpeg(options);
         if (ffmpeg === null) {
@@ -250,5 +300,15 @@ export function folderSource(
       return audioDocument(bytes, options);
     },
     decoders: () => audioDecoders(options),
+    async forecastConversions(docs) {
+      const items = [];
+      for (const d of docs) {
+        if (isNative(extname(d.path).slice(1).toLowerCase())) continue;
+        const abs = resolveInside(root, d.path);
+        items.push({ id: d.id, relPath: d.path, abs, stat: await stat(abs) });
+      }
+      return conversions.forecast(items);
+    },
+    conversionStatus: () => conversions.status(),
   };
 }
