@@ -188,14 +188,11 @@ describe("a shared remote store (a local folder URI)", () => {
     );
   });
 
-  it("hands each scheme's named credentials to Lance under that scheme's keys, and only those", () => {
+  it("hands the named s3 credentials to Lance under its keys, and only those", () => {
     const env = {
       K: "k",
       S: "s",
       T: "t",
-      G: "{json}",
-      N: "acct",
-      A: "key",
       AWS_ACCESS_KEY_ID: "no",
     };
     const store = (uri: string, credentialsEnv?: Record<string, string>) => ({
@@ -215,42 +212,29 @@ describe("a shared remote store (a local folder URI)", () => {
         aws_session_token: "t",
       },
     );
-    assert.deepEqual(storageOptions(store("gs://b/p", { serviceAccountKey: "G" }), env), {
-      region: "auto",
-      google_service_account_key: "{json}",
-    });
-    assert.deepEqual(
-      storageOptions(store("az://b/p", { accountName: "N", accountKey: "A" }), env),
-      {
-        region: "auto",
-        azure_storage_account_name: "acct",
-        azure_storage_account_key: "key",
-      },
+    assert.throws(
+      () => storageOptions(store("s3://b/p"), env),
+      (e) =>
+        e instanceof GroveIndexError &&
+        e.code === "store_settings_invalid" &&
+        /never opened without explicit credentials/.test(e.message),
     );
-    for (const s of [
-      store("s3://b/p"),
-      store("gs://b/p", { accessKeyId: "K", secretAccessKey: "S" }),
-      store("az://b/p", { accountName: "N" }),
-    ]) {
-      assert.throws(
-        () => storageOptions(s, env),
-        (e) =>
-          e instanceof GroveIndexError &&
-          e.code === "store_settings_invalid" &&
-          /never opened without explicit credentials/.test(e.message),
-      );
-    }
     assert.throws(
       () => storageOptions(store("ftp://b/p"), env),
       (e) => e instanceof GroveIndexError && e.code === "store_settings_invalid",
     );
   });
 
-  it("refuses to open a remote store with no credentials named", async () => {
-    await assert.rejects(
-      openStore({ uri: "gs://bucket/search" }, { embedder, fields: FIELDS }),
-      (e) => e instanceof GroveIndexError && e.code === "store_settings_invalid",
-    );
+  it("refuses a gs:// or az:// store, naming the supported schemes", async () => {
+    for (const uri of ["gs://bucket/search", "az://container/search"]) {
+      await assert.rejects(
+        openStore({ uri, credentialsEnv: {} }, { embedder, fields: FIELDS }),
+        (e) =>
+          e instanceof GroveIndexError &&
+          e.code === "store_settings_invalid" &&
+          /s3:\/\//.test(e.message),
+      );
+    }
   });
 
   it("another tree in one shared store shares nothing", async () => {

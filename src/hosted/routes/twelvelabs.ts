@@ -44,28 +44,14 @@ export const twelvelabs: RouteFactory = (ctx) => {
       const { TwelvelabsApiClient } = await sdk();
       const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseURL });
       const item = items[0] as string | Uint8Array;
-      let request: Parameters<typeof client.embed.v2.create>[0];
-      if (ctx.model === "marengo3.5") {
-        request = {
-          inputType: "multi_input",
-          modelName: "marengo3.5",
-          multiInput:
-            kind === "text"
-              ? { inputText: item as string }
-              : { mediaSources: [{ mediaType: kind, base64String: base64(item) }] },
-        };
-      } else {
-        const source = () => ({ mediaSource: { base64String: base64(item) } });
-        const base = { modelName: "marengo3.0" as const };
-        request =
+      const request: Parameters<typeof client.embed.v2.create>[0] = {
+        inputType: "multi_input",
+        modelName: "marengo3.5",
+        multiInput:
           kind === "text"
-            ? { ...base, inputType: "text", text: { inputText: item as string } }
-            : kind === "image"
-              ? { ...base, inputType: "image", image: source() }
-              : kind === "audio"
-                ? { ...base, inputType: "audio", audio: source() }
-                : { ...base, inputType: "video", video: source() };
-      }
+            ? { inputText: item as string }
+            : { mediaSources: [{ mediaType: kind, base64String: base64(item) }] },
+      };
       let data: { embedding: number[] }[];
       try {
         data = (await client.embed.v2.create(request)).data;
@@ -89,10 +75,14 @@ export const twelvelabs: RouteFactory = (ctx) => {
           mediaSource: { base64String: base64(media) },
           embeddingScope: kind === "image" ? ["asset" as const] : ["clip" as const],
         };
-        const modelName = ctx.model as "marengo3.0" | "marengo3.5";
         try {
-          return (await client.embed.v2.tasks.create({ inputType: kind, modelName, [kind]: input }))
-            .id;
+          return (
+            await client.embed.v2.tasks.create({
+              inputType: kind,
+              modelName: "marengo3.5",
+              [kind]: input,
+            })
+          ).id;
         } catch (e) {
           rethrow(e);
         }

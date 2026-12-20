@@ -296,7 +296,7 @@ test("an API key in the URL is never recorded or reported", async () => {
     );
   });
   assert.equal(
-    redactUrl("https://serpapi.com/search.json?engine=google_images&q=a&api_key=s"),
-    "https://serpapi.com/search.json?engine=google_images&q=a",
+    redactUrl("https://api.example.org/search.json?q=a&api_key=s"),
+    "https://api.example.org/search.json?q=a",
   );
 });

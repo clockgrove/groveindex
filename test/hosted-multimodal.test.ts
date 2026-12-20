@@ -157,11 +157,11 @@ const LIMITS: Record<
   (typeof ROUTES)[number],
   { vendor: string; model: string; dimension: number; limit: number }
 > = {
-  gateway: { vendor: "google", model: "gemini-embedding-001", dimension: 768, limit: 100 },
-  openai: { vendor: "openai", model: "text-embedding-3-small", dimension: 512, limit: 2048 },
+  gateway: { vendor: "google", model: "gemini-embedding-2", dimension: 768, limit: 100 },
+  openai: { vendor: "openai", model: "text-embedding-3-large", dimension: 256, limit: 2048 },
   google: { vendor: "google", model: "gemini-embedding-2", dimension: 768, limit: 100 },
-  cohere: { vendor: "cohere", model: "embed-v4.0", dimension: 512, limit: 96 },
-  voyage: { vendor: "voyage", model: "voyage-3.5", dimension: 256, limit: 128 },
+  cohere: { vendor: "cohere", model: "embed-v5.0-pro", dimension: 512, limit: 96 },
+  voyage: { vendor: "voyage", model: "voyage-4", dimension: 256, limit: 128 },
 };
 const countIn = (b: any): number =>
   (b.values ?? b.input ?? b.texts ?? b.inputs ?? b.requests ?? [0]).length;
@@ -269,7 +269,7 @@ describe("hosted embedders through the AI SDK: requests match the vendors' refer
     const [text, image] = fixture("cohere").cases as [FixtureCase, FixtureCase];
     const rec = recorder((s) => {
       const c = s.body.inputs ? image : text;
-      return json(reply(c.route, s.body, c.dimension, c.response));
+      return json(reply(c.route, s.body, text.dimension, c.response));
     });
     const e = embedderFor(text, rec.fn) as any;
     await e.embedTexts(["a", "b"]);

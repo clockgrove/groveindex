@@ -103,7 +103,7 @@ const make = (
 describe("cohere route", () => {
   it("sends text with only the configured key, normalised, resized, and split at the limit", async () => {
     const { seen, fetchFn } = recorder(cohereReply(512));
-    const e = make("cohere", "embed-v4.0", fetchFn, 512);
+    const e = make("cohere", "embed-v5.0-pro", fetchFn, 512);
     const texts = Array.from({ length: 100 }, (_, i) => `t${i}`);
     const out = await e.embedTexts(texts);
     assert.equal(out.length, 100);
@@ -115,16 +115,16 @@ describe("cohere route", () => {
     for (const s of seen) {
       assert.equal(s.auth, "Bearer secret-xyz");
       assert.ok(s.url.startsWith("https://api.cohere.com/v2/embed"));
-      assert.equal(s.body.model, "embed-v4.0");
+      assert.equal(s.body.model, "embed-v5.0-pro");
       assert.equal(s.body.input_type, "search_document");
       assert.deepEqual(s.body.embedding_types, ["float"]);
       assert.equal(s.body.output_dimension, 512);
     }
   });
 
-  it("sends images as data URIs and leaves the dimension alone on a fixed model", async () => {
-    const { seen, fetchFn } = recorder(cohereReply(1536));
-    const e = make("cohere", "embed-v4.0", fetchFn);
+  it("sends images as data URIs", async () => {
+    const { seen, fetchFn } = recorder(cohereReply(2048));
+    const e = make("cohere", "embed-v5.0-pro", fetchFn);
     assert.ok(e.embedImages);
     await e.embedImages([PNG]);
     assert.equal(at(seen, 0).body.input_type, "search_document");
@@ -139,15 +139,6 @@ describe("cohere route", () => {
       },
     ]);
     assert.equal(at(seen, 0).auth, "Bearer secret-xyz");
-
-    const fixed = recorder(cohereReply(1024));
-    await make("cohere", "embed-english-v3.0", fixed.fetchFn).embedTexts(["a"]);
-    assert.equal(at(fixed.seen, 0).body.output_dimension, undefined);
-  });
-
-  it("a text-only model takes no images", () => {
-    const e = make("cohere", "embed-english-v3.0", recorder(cohereReply(1024)).fetchFn);
-    assert.equal(e.embedImages, undefined);
   });
 
   it("surfaces a repeated 429 as rate_limited with retryAfterMs", async () => {
@@ -156,7 +147,7 @@ describe("cohere route", () => {
       calls++;
       return json({ message: "slow down" }, { status: 429, headers: { "retry-after": "2" } });
     });
-    const e = make("cohere", "embed-v4.0", fetchFn);
+    const e = make("cohere", "embed-v5.0-pro", fetchFn);
     await withTickedBackoff(() =>
       assert.rejects(
         e.embedTexts(["a"]),
@@ -212,7 +203,7 @@ describe("a model outside the catalog", () => {
 describe("voyage route", () => {
   it("embeds text with a text model, split at the limit, never taking images", async () => {
     const { seen, fetchFn } = recorder(voyageReply(256));
-    const e = make("voyage", "voyage-3.5", fetchFn, 256);
+    const e = make("voyage", "voyage-4", fetchFn, 256);
     assert.equal(e.embedImages, undefined);
     const out = await e.embedTexts(Array.from({ length: 129 }, (_, i) => `t${i}`));
     assert.equal(out.length, 129);
@@ -224,12 +215,12 @@ describe("voyage route", () => {
     assert.ok(at(seen, 0).url.startsWith("https://api.voyageai.com/v1/embeddings"));
     assert.equal(at(seen, 0).auth, "Bearer secret-xyz");
     assert.equal(at(seen, 0).body.output_dimension, 256);
-    assert.equal(at(seen, 0).body.model, "voyage-3.5");
+    assert.equal(at(seen, 0).body.model, "voyage-4");
   });
 
   it("a multimodal model embeds text and image as content lists", async () => {
     const { seen, fetchFn } = recorder(voyageReply(1024));
-    const e = make("voyage", "voyage-multimodal-3", fetchFn);
+    const e = make("voyage", "voyage-multimodal-3.5", fetchFn);
     assert.ok(e.embedImages);
     await e.embedTexts(["hello"]);
     await e.embedImages([PNG]);
@@ -252,7 +243,7 @@ describe("voyage route", () => {
     const { seen, fetchFn } = recorder(() =>
       json({ detail: "rate" }, { status: 429, headers: { "retry-after": "3" } }),
     );
-    const e = make("voyage", "voyage-3.5", fetchFn);
+    const e = make("voyage", "voyage-4", fetchFn);
     await withTickedBackoff(() =>
       assert.rejects(
         e.embedTexts(["a"]),

@@ -257,7 +257,7 @@ A hosted embedder is a paid service that only you name. It runs only when named.
 
 ```sh
 export OPENAI_API_KEY=...
-gidx index ~/photos --embedder openai/openai/text-embedding-3-small --embedder-key-env OPENAI_API_KEY
+gidx index ~/photos --embedder openai/openai/text-embedding-3-large --embedder-key-env OPENAI_API_KEY
 ```
 
 ```ts
@@ -266,7 +266,7 @@ import { hostedEmbedder } from "@clockgrove/groveindex";
 const embedder = hostedEmbedder({
   route: "voyage",
   vendor: "voyage",
-  model: "voyage-3.5",
+  model: "voyage-4",
   key: { keyEnv: "VOYAGE_API_KEY" }, // the variable's name, never the key
 });
 ```
@@ -350,16 +350,16 @@ The server has no TLS: put your own terminator in front of it before it leaves t
 
 In local mode with the models installed, GroveIndex sends nothing. Each row below sends data only when you use it.
 
-| Source or media                         | What is sent, and where                                                                                                                                                                                                           |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Folder images, audio and video          | Nothing. Local models rank them.                                                                                                                                                                                                  |
-| Model setup                             | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails.                                                                                                                                        |
-| Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                                        |
-| Web pages                               | The local browser loads each page, from the page's own hosts. `gidx setup web` downloads the browser.                                                                                                                             |
-| Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels, Pixabay, Brave and SerpApi only when named. Thumbnail and preview requests go to the hosts they name. The example image never leaves. |
-| Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--remote`.                                                                                                                                                      |
-| A paid transcriber or a hosted embedder | The media it embeds, only when you name it.                                                                                                                                                                                       |
-| A remote server or an object store      | The index's content, to the server or store you name.                                                                                                                                                                             |
+| Source or media                         | What is sent, and where                                                                                                                                                                                           |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Folder images, audio and video          | Nothing. Local models rank them.                                                                                                                                                                                  |
+| Model setup                             | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails.                                                                                                                        |
+| Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                        |
+| Web pages                               | The local browser loads each page, from the page's own hosts. `gidx setup web` downloads the browser.                                                                                                             |
+| Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. The example image never leaves. |
+| Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--remote`.                                                                                                                                      |
+| A paid transcriber or a hosted embedder | The media it embeds, only when you name it.                                                                                                                                                                       |
+| A remote server or an object store      | The index's content, to the server or store you name.                                                                                                                                                             |
 
 [What leaves the machine](docs/privacy.md) lists every call.
 

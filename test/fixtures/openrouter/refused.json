@@ -1,10 +1,10 @@
 {
   "source": "https://openrouter.ai/docs/api/api-reference/embeddings/create-embeddings",
   "request": {
-    "model": "openai/text-embedding-3-small",
+    "model": "openai/text-embedding-3-large",
     "input": ["alpha"],
     "encoding_format": "float",
-    "dimensions": 512,
+    "dimensions": 256,
     "provider": {
       "only": ["openai"],
       "allow_fallbacks": false,

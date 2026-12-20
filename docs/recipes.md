@@ -218,7 +218,7 @@ An example given as `{ id }` or `{ uri }` is looked up in whichever index holds 
 
 ## Find openly licensed images
 
-`searchPublic` asks Openverse and Wikimedia Commons by words (and Unsplash, Pexels, Pixabay, Brave or SerpApi when `providers` names them and their keys are set), embeds their thumbnails on this machine, and ranks them. Nothing enters your index. `fusePublic` merges the hits with your own.
+`searchPublic` asks Openverse and Wikimedia Commons by words (and Unsplash, Pexels or Pixabay when `providers` names them and their keys are set), embeds their thumbnails on this machine, and ranks them. Nothing enters your index. `fusePublic` merges the hits with your own.
 
 ```ts
 import { readFile } from "node:fs/promises";

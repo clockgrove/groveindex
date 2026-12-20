@@ -23,9 +23,8 @@ async function post(ctx: RouteContext, body: unknown, sleep: Sleep): Promise<Res
 /**
  * The Jina route over plain fetch; at most two bounded retries on 429, then the 429 reaches the core.
  * Shapes follow https://api.jina.ai/openapi.json (POST /v1/embeddings): the request is
- * EmbeddingsV4Request (jina-embeddings-v4) or ClipV2Request (jina-clip-v2), with input items
- * TextDoc `{text}` or ImageDoc `{image}`, `dimensions` for Matryoshka truncation and
- * `embedding_type`; jina-clip-v2 `task` is left unset because only `retrieval.query` is allowed.
+ * EmbeddingsV4Request (jina-embeddings-v4), with input items TextDoc `{text}` or ImageDoc
+ * `{image}`, `task`, `dimensions` for Matryoshka truncation and `embedding_type`.
  * The response is EmbeddingResponse: `data[]` of SingleEmbeddingData plus EmbeddingUsage.
  */
 export function jinaRoute(sleep: Sleep): RouteFactory {
@@ -39,13 +38,13 @@ export function jinaRoute(sleep: Sleep): RouteFactory {
           ? { text: item as string }
           : { image: Buffer.from(item as Uint8Array).toString("base64") },
       );
-      const body: Record<string, unknown> = {
+      const body = {
         model: ctx.model,
         input,
+        task: "text-matching",
         embedding_type: "float",
         dimensions: ctx.dimension,
       };
-      if (ctx.model.startsWith("jina-embeddings-v4")) body.task = "text-matching";
       const res = await post(ctx, body, sleep);
       const json = (await res.json()) as {
         data?: { embedding: number[]; index?: number }[];

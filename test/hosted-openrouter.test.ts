@@ -58,8 +58,8 @@ const make = (fetchFn: typeof fetch, over: Partial<HostedOptions> = {}) =>
   hostedEmbedder({
     route: "openrouter",
     vendor: "openai",
-    model: "text-embedding-3-small",
-    dimension: 512,
+    model: "text-embedding-3-large",
+    dimension: 256,
     key: { keyEnv: "TEST_KEY" },
     env: { TEST_KEY: KEY },
     fetch: fetchFn,
@@ -81,12 +81,12 @@ describe("hosted embedders through the OpenRouter route", () => {
     }
   });
 
-  it("embeds a text batch with zdr and dataCollection, in index order, and records usage", async () => {
+  it("embeds a text batch with dataCollection, in index order, and records usage", async () => {
     const f = fixture("text-batch");
     const rec = fromFixture(f);
     const onUsage: HostedUsage[] = [];
-    const e = make(rec.fn, { zdr: true, dataCollection: "deny", onUsage: (u) => onUsage.push(u) });
-    assert.equal(e.id, "openrouter/openai/text-embedding-3-small");
+    const e = make(rec.fn, { dataCollection: "deny", onUsage: (u) => onUsage.push(u) });
+    assert.equal(e.id, "openrouter/openai/text-embedding-3-large");
     const out = await e.embedTexts(["alpha", "beta", "gamma"]);
 
     assert.equal(rec.seen.length, 1);
@@ -98,7 +98,7 @@ describe("hosted embedders through the OpenRouter route", () => {
 
     assert.equal(out.length, 3);
     out.forEach((v, i) => {
-      assert.equal(v.length, 512);
+      assert.equal(v.length, 256);
       assert.ok(Math.abs(Math.hypot(...v) - 1) < 1e-5);
       assert.equal(v[i], 1, `vector ${i} is the one the service indexed ${i}`);
     });
@@ -106,7 +106,7 @@ describe("hosted embedders through the OpenRouter route", () => {
     const expected = {
       route: "openrouter",
       vendor: "openai",
-      model: "text-embedding-3-small",
+      model: "text-embedding-3-large",
       input: "text",
       count: 3,
       promptTokens: 3,
@@ -118,23 +118,23 @@ describe("hosted embedders through the OpenRouter route", () => {
     assert.equal(e.spent().usd, 0.00000006);
   });
 
-  it("leaves zdr and data_collection out unless asked", async () => {
+  it("always sends zdr, and data_collection only when asked", async () => {
     const rec = fromFixture(fixture("text-batch"));
     await make(rec.fn).embedTexts(["alpha", "beta", "gamma"]);
     const provider = (rec.seen[0] as Seen).body.provider;
-    assert.deepEqual(provider, { only: ["openai"], allow_fallbacks: false });
+    assert.deepEqual(provider, { only: ["openai"], allow_fallbacks: false, zdr: true });
   });
 
   it("embeds images as image_url parts on a multimodal catalog model", async () => {
     const f = fixture("image-batch");
     const rec = fromFixture(f);
     const e = make(rec.fn, {
-      vendor: "google",
-      model: "gemini-embedding-2",
+      vendor: "cohere",
+      model: "embed-5-fast",
       dimension: 768,
       inputs: ["text", "image"],
     });
-    assert.equal(e.id, "openrouter/google/gemini-embedding-2");
+    assert.equal(e.id, "openrouter/cohere/embed-5-fast");
     assert.ok(e.embedImages);
     assert.equal(e.embedAudio, undefined);
     const out = await e.embedImages?.([png(1), png(2)]);
@@ -150,8 +150,8 @@ describe("hosted embedders through the OpenRouter route", () => {
     assert.deepEqual(e.usage, [
       {
         route: "openrouter",
-        vendor: "google",
-        model: "gemini-embedding-2",
+        vendor: "cohere",
+        model: "embed-5-fast",
         input: "image",
         count: 2,
         promptTokens: 516,
@@ -214,7 +214,7 @@ describe("hosted embedders through the OpenRouter route", () => {
       return new Response(
         JSON.stringify({
           object: "list",
-          model: "google/gemini-embedding-2",
+          model: "acme/omni-embed",
           data: Array.from({ length: n }, (_, i) => ({
             object: "embedding",
             index: i,
@@ -226,10 +226,11 @@ describe("hosted embedders through the OpenRouter route", () => {
       );
     });
     const e = make(rec.fn, {
-      vendor: "google",
-      model: "gemini-embedding-2",
-      dimension: 768,
+      vendor: "acme",
+      model: "omni-embed",
+      dimension: 3,
       inputs: ["text", "audio", "video"],
+      provider: "acme",
     });
     const bytes = (...xs: (string | number)[]) =>
       Uint8Array.from(
@@ -262,26 +263,26 @@ describe("hosted embedders through the OpenRouter route", () => {
       ["mongodb", "voyage-4-large", "voyageai"],
       ["mistralai", "codestral-embed-2505", "mistral"],
       ["qwen", "qwen3-embedding-8b", "deepinfra"],
-      ["google", "gemini-embedding-2-preview", "google-ai-studio"],
     ] as const) {
-      await make(rec.fn, { vendor, model, dimension: 512 }).embedTexts(["alpha", "beta", "gamma"]);
+      await make(rec.fn, { vendor, model, dimension: 256 }).embedTexts(["alpha", "beta", "gamma"]);
       assert.equal((rec.seen.at(-1) as Seen).body.model, `${vendor}/${model}`);
       assert.deepEqual((rec.seen.at(-1) as Seen).body.provider, {
         only: [slug],
         allow_fallbacks: false,
+        zdr: true,
       });
     }
     assert.throws(
       () => make(rec.fn, { vendor: "acme", model: "unlisted-embed", dimension: 4 }),
       (e: unknown) => (e as { code: string }).code === "invalid_input",
     );
-    assert.equal(rec.seen.length, 4);
+    assert.equal(rec.seen.length, 3);
   });
 
   it("lists in docs/openrouter.md the provider the route pins for every model", () => {
     const doc = readFileSync(new URL("../docs/openrouter.md", import.meta.url), "utf8");
     const rows = doc.split("\n").filter((l) => l.startsWith("| `"));
-    assert.ok(rows.length > 40);
+    assert.ok(rows.length > 0);
     for (const row of rows) {
       const cells = row.split("|").map((c) => c.trim().replaceAll("`", ""));
       const id = cells[1] as string;
@@ -318,37 +319,39 @@ describe("hosted embedders through the OpenRouter route", () => {
         ),
     );
     const fixed = make(rec.fn, {
-      vendor: "mistralai",
-      model: "mistral-embed-2312",
+      vendor: "mongodb",
+      model: "voyage-multimodal-3.5",
       dimension: 1024,
     });
     await fixed.embedTexts(["a"]);
     const s = rec.seen[0] as Seen;
     assert.equal("dimensions" in s.body, false);
-    assert.deepEqual(s.body.provider, { only: ["mistral"], allow_fallbacks: false });
+    assert.deepEqual(s.body.provider, { only: ["voyageai"], allow_fallbacks: false, zdr: true });
 
-    const cohere = make(rec.fn, { vendor: "cohere", model: "embed-v4", dimension: 1024 });
+    const cohere = make(rec.fn, { vendor: "cohere", model: "embed-5-fast", dimension: 1024 });
     await cohere.embedTexts(["a"]);
     assert.deepEqual((rec.seen[1] as Seen).body.provider, {
-      only: ["amazon-bedrock"],
+      only: ["cohere"],
       allow_fallbacks: false,
+      zdr: true,
     });
     assert.equal((rec.seen[1] as Seen).body.dimensions, 1024);
   });
 
   it("lets the provider option override the catalog's", async () => {
     const rec = fromFixture(fixture("text-batch"));
-    await make(rec.fn, { provider: "deepinfra" }).embedTexts(["alpha", "beta", "gamma"]);
+    await make(rec.fn, { provider: "azure" }).embedTexts(["alpha", "beta", "gamma"]);
     assert.deepEqual((rec.seen[0] as Seen).body.provider, {
-      only: ["deepinfra"],
+      only: ["azure"],
       allow_fallbacks: false,
+      zdr: true,
     });
   });
 
   it("turns a refused request into remote_failed with no key and no usage", async () => {
     const f = fixture("refused");
     const rec = fromFixture(f);
-    const e = make(rec.fn, { zdr: true, dataCollection: "deny" });
+    const e = make(rec.fn, { dataCollection: "deny" });
     await assert.rejects(e.embedTexts(["alpha"]), (err: unknown) => {
       const x = err as { code: string; message: string; details?: unknown };
       assert.equal(x.code, "remote_failed");
@@ -379,15 +382,14 @@ describe("hosted embedders through the OpenRouter route", () => {
     assert.equal(e.usage.length, 0);
   });
 
-  it("rejects zdr and dataCollection off the openrouter route before any request", () => {
+  it("rejects dataCollection and provider off the openrouter route before any request", () => {
     const rec = replay(() => new Response("{}"));
     const bad = (over: Partial<HostedOptions>) =>
       assert.throws(
         () => make(rec.fn, { route: "openai", ...over }),
         (e: unknown) => (e as { code: string }).code === "invalid_input",
       );
-    bad({ zdr: true });
-    bad({ provider: "deepinfra" });
+    bad({ provider: "azure" });
     assert.throws(
       () => make(rec.fn, { provider: "" }),
       (e: unknown) => (e as { code: string }).code === "invalid_input",

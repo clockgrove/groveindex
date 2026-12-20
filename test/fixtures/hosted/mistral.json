@@ -3,25 +3,6 @@
   "note": "response holds only the fields besides the vectors; the test adds one vector per input",
   "cases": [
     {
-      "name": "mistral-embed text",
-      "route": "mistral",
-      "vendor": "mistral",
-      "model": "mistral-embed",
-      "dimension": 1024,
-      "kind": "text",
-      "items": ["alpha", "beta"],
-      "request": {
-        "path": "/v1/embeddings",
-        "body": { "model": "mistral-embed", "input": ["alpha", "beta"] }
-      },
-      "response": {
-        "id": "cmpl-0",
-        "object": "list",
-        "model": "mistral-embed",
-        "usage": { "prompt_tokens": 9, "completion_tokens": 0, "total_tokens": 9 }
-      }
-    },
-    {
       "name": "multimodal text",
       "route": "mistral",
       "vendor": "mistral",

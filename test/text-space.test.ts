@@ -8,8 +8,8 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { LoadedView, Source, SourceDocument } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const DIMENSION = 512;
-const HOSTED_ID = "openai/openai/text-embedding-3-small";
+const DIMENSION = 256;
+const HOSTED_ID = "openai/openai/text-embedding-3-large";
 const QUERY = "how do I repair a flat tyre";
 
 /** The hosted model's meaning: each word belongs to a concept, and a concept is one direction. */
@@ -120,8 +120,8 @@ describe("a hosted text space beside a local image-text space", () => {
     const hosted = hostedEmbedder({
       route: "openai",
       vendor: "openai",
-      model: "text-embedding-3-small",
-      dimension: 512,
+      model: "text-embedding-3-large",
+      dimension: 256,
       key: { keyEnv: "TEXT_SPACE_KEY" },
       env: { TEXT_SPACE_KEY: "sk-test" },
       fetch: vendor.fn,
