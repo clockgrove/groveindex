@@ -1,0 +1,23 @@
+{
+  "success": true,
+  "data": {
+    "markdown": "# Lighthouse maintenance\n\nThe lantern room is cleaned every spring.",
+    "html": "<h1>Lighthouse maintenance</h1><p>The lantern room is cleaned every spring.</p>",
+    "links": ["https://example.com/lighthouse/history"],
+    "screenshot": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "metadata": {
+      "title": "Lighthouse maintenance",
+      "description": "How a lantern room is kept clean",
+      "language": "en",
+      "sourceURL": "https://example.com/lighthouse",
+      "url": "https://example.com/lighthouse?ref=feed",
+      "canonicalUrl": "https://example.com/lighthouse",
+      "keywords": "lighthouse, lantern",
+      "ogTitle": "Lighthouse maintenance",
+      "statusCode": 200,
+      "contentType": "text/html; charset=utf-8",
+      "etag": "\"abc123\"",
+      "scrapeId": "7c2e1d9a-0000-4000-8000-000000000001"
+    }
+  }
+}

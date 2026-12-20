@@ -1,0 +1,31 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "2 results"
+    }
+  ],
+  "structuredContent": {
+    "results": [
+      {
+        "entityId": "item-001",
+        "sourceUrl": "https://contoso.example.com/sites/ops/plan.docx",
+        "title": "Budget plan",
+        "markdown": "The ferry timetable budget covers two extra sailings.",
+        "sensitivityLabel": "General",
+        "lastModifiedDateTime": "2026-01-05T09:30:00Z"
+      },
+      {
+        "entityId": "item-002",
+        "sourceUrl": "https://contoso.example.com/sites/ops/roster.docx",
+        "title": "Staff roster",
+        "markdown": "The night shift roster rotates every fortnight.",
+        "sensitivityLabel": {
+          "id": "9f1c0000-0000-4000-8000-000000000002",
+          "name": "Highly Confidential"
+        },
+        "lastModifiedDateTime": "2026-01-06T10:00:00Z"
+      }
+    ]
+  }
+}
