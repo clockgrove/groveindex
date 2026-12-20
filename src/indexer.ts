@@ -172,6 +172,10 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
   return pieces;
 }
 
+/** Whether the document brings its own transcript views, which stand in for transcribing its audio. */
+const ownsTranscript = (views: LoadedView[]): boolean =>
+  views.some((v) => viewKind(v) === "transcript");
+
 const startOf = (a: Anchor | undefined): number => (a && "startS" in a ? a.startS : 0);
 const secondsOf = (a: Anchor | undefined): number | undefined =>
   a && "startS" in a ? a.endS - a.startS : undefined;
@@ -349,7 +353,7 @@ export async function pendingWork(o: {
     changed.push([item.path, item.version, meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
     pieces.push(...piecesOf(loaded.views, documentText(item, fields), true));
-    if (o.transcriber) {
+    if (o.transcriber && !ownsTranscript(loaded.views)) {
       for (const v of loaded.views) {
         if (viewKind(v) === "audio") transcribeSeconds += secondsOf(v.anchor) ?? 0;
       }
@@ -419,7 +423,7 @@ async function refreshBatch(
     sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
     if (identical(sha256)) continue;
     const pieces = piecesOf(loaded.views, documentText(item, fields));
-    if (o.transcriber) {
+    if (o.transcriber && !ownsTranscript(loaded.views)) {
       for (const v of loaded.views) {
         if (viewKind(v) !== "audio" || !v.audio?.length) continue;
         if (gate && gated(gate) && !o.transcriberNamed) {

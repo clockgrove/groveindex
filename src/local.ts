@@ -343,9 +343,14 @@ export class LocalIndex implements Index {
       ? new Map<string, SourceRow>()
       : await this.knownOf(this.originOf(req));
     const contents = new Map(req.documents.map((d) => [d.id, d.content]));
-    const audible = staleDocuments(known, docs, this.o.fields).some((d) =>
-      contents.get(d.id)?.views.some((v) => v.kind === "audio" && (v.audio ?? "").length > 0),
-    );
+    // A document with its own transcript views is never transcribed, so is not audible.
+    const audible = staleDocuments(known, docs, this.o.fields).some((d) => {
+      const views = contents.get(d.id)?.views ?? [];
+      return (
+        !views.some((v) => v.kind === "transcript") &&
+        views.some((v) => v.kind === "audio" && (v.audio ?? "").length > 0)
+      );
+    });
     if (audible) throw transcriberNotNamed(t);
   }
 
