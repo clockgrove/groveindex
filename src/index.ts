@@ -73,6 +73,18 @@ export { openverseProvider } from "./public/openverse.ts";
 export type { OpenverseOptions } from "./public/openverse.ts";
 export { commonsProvider } from "./public/commons.ts";
 export type { CommonsOptions } from "./public/commons.ts";
+export { unsplashProvider } from "./public/unsplash.ts";
+export type { UnsplashOptions } from "./public/unsplash.ts";
+export { pexelsProvider } from "./public/pexels.ts";
+export type { PexelsOptions } from "./public/pexels.ts";
+export { pixabayProvider } from "./public/pixabay.ts";
+export type { PixabayOptions } from "./public/pixabay.ts";
+export { braveProvider } from "./public/brave.ts";
+export type { BraveOptions } from "./public/brave.ts";
+export { serpapiProvider } from "./public/serpapi.ts";
+export type { SerpApiOptions } from "./public/serpapi.ts";
+export { savePublic } from "./public/save.ts";
+export type { SavedPublic, SavePublicOptions } from "./public/save.ts";
 export {
   LICENCES,
   SITE_LICENCES,

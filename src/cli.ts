@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
 import type { Example, FindQuery, Index } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
-import type { PublicLicence } from "./public/provider.ts";
+import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
 import { startServer } from "./server.ts";
 import { packageVersion } from "./version.ts";
@@ -16,7 +17,7 @@ import {
   exampleFromFile,
   indexFolder,
   openSurfaceIndex,
-  publicSearch,
+  publicSurface,
   type SurfaceOptions,
   setup,
 } from "./surface.ts";
@@ -132,6 +133,40 @@ export async function serveCommand(
   await closeIndex(index);
 }
 
+/** One hit from a file or stdin: as `gidx public --json` prints it, or as find_public returns it (text under `shared`). */
+async function hitFromFile(file: string): Promise<PublicHit> {
+  let text: string;
+  try {
+    text = file === "-" ? readFileSync(0, "utf8") : await readFile(file, "utf8");
+  } catch {
+    throw invalid(
+      `Cannot read the hit file "${file}".`,
+      "Give a readable JSON file, or - for stdin.",
+    );
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw invalid(
+      `"${file}" is not JSON.`,
+      "Give one element of `hits` from `gidx public --json`.",
+    );
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw invalid(`"${file}" is not one hit.`, "Give one element of `hits`, not the whole result.");
+  }
+  const { shared, ...rest } = raw as Record<string, unknown>;
+  const hit = {
+    ...rest,
+    ...(typeof shared === "object" && shared !== null ? (shared as object) : {}),
+  } as Record<string, unknown>;
+  for (const key of ["provider", "id", "landing", "licence", "attribution"]) {
+    if (typeof hit[key] !== "string") throw invalid(`The hit's "${key}" must be a string.`);
+  }
+  return hit as unknown as PublicHit;
+}
+
 function build(io: Io): Command {
   const program = new Command("gidx")
     .description("Index and search a folder of images.")
@@ -227,17 +262,24 @@ function build(io: Io): Command {
 
   sub("public")
     .description(
-      "search public image libraries (Openverse, Wikimedia Commons) by words, ranked here",
+      "search public image libraries by words, ranked here; keyed and paid providers only when named with --provider",
     )
     .argument("<words...>", "words to search for")
     .option("--like <file>", "an example image file; it only re-ranks")
     .option("--provider <id>", "a provider to call (repeatable)", collect)
     .option("--licence <code>", "a licence to keep (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
+    .option("--dry-run", "report the requests that would be made, and make none")
     .action(
       async (
         words: string[],
-        o: { like?: string; provider?: string[]; licence?: string[]; limit?: string },
+        o: {
+          like?: string;
+          provider?: string[];
+          licence?: string[];
+          limit?: string;
+          dryRun?: boolean;
+        },
         cmd: Command,
       ) => {
         const g = globals(cmd);
@@ -251,21 +293,57 @@ function build(io: Io): Command {
           ...(o.provider !== undefined && { providers: o.provider }),
           ...(o.licence !== undefined && { licences: o.licence as PublicLicence[] }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+          ...(o.dryRun && { dryRun: true }),
         };
-        const r = await publicSearch(g)(query);
-        const lines = r.hits.flatMap((h) => [
-          `${h.rank}. [${h.provider}] ${h.title}  ${h.licence}${h.licenceVersion ? ` ${h.licenceVersion}` : ""}  ${h.landing}`,
-          `   ${h.attribution}`,
-        ]);
+        const r = await publicSurface(g).search(query);
+        const lines: string[] = [];
+        if (r.dryRun) {
+          for (const p of r.planned) {
+            lines.push(
+              `${p.provider}${p.paid ? " (paid)" : ""}: ${p.search} search, up to ${p.thumbnails} thumbnails`,
+            );
+          }
+          lines.push(`planned calls: ${r.plannedCalls}`);
+        }
+        lines.push(
+          ...r.hits.flatMap((h) => [
+            `${h.rank}. [${h.provider}] ${h.title}  ${h.licence}${h.licenceVersion ? ` ${h.licenceVersion}` : ""}  ${h.landing}`,
+            `   ${h.attribution}`,
+          ]),
+        );
         for (const c of r.calls) {
           if (c.error !== undefined || c.status === null || c.status < 200 || c.status > 299) {
             const what = [c.status ?? undefined, c.error].filter((x) => x !== undefined).join(" ");
             lines.push(`note: ${c.provider} ${c.purpose} ${what}`);
           }
         }
+        if (r.paidCalls > 0) lines.push(`paid calls: ${r.paidCalls}`);
         print(g, r, lines.join("\n"));
       },
     );
+
+  sub("save")
+    .description(
+      "copy a public hit into the folder with its licence and attribution, then index it",
+    )
+    .argument(
+      "<hit>",
+      "a JSON file holding one hit as `gidx public --json` prints it, or - for stdin",
+    )
+    .action(async (file: string, _o, cmd: Command) => {
+      const g = globals(cmd);
+      if (g.remote !== undefined) {
+        throw invalid("save copies into this machine's folder.", "Drop --remote.");
+      }
+      const hit = await hitFromFile(file);
+      const { saved, indexed } = await publicSurface(g).save(hit);
+      const { licence, attribution } = saved.fields;
+      print(
+        g,
+        { saved, indexed },
+        `saved ${saved.id}\nlicence: ${licence}\n${attribution}\nindexed: ${indexed.written} written, ${indexed.removed} removed`,
+      );
+    });
 
   sub("rank")
     .description("rank documents by distance from the rest, most distant first")
@@ -348,14 +426,28 @@ function build(io: Io): Command {
     .action(async (o: { public?: boolean }, cmd: Command) => {
       const g = globals(cmd);
       let opened: Index | undefined;
+      const openShared = async () => {
+        opened ??= await openSurfaceIndex(g);
+        return opened;
+      };
+      const surface = o.public ? publicSurface(g, openShared) : undefined;
       await serveMcpStdio({
         folder: g.folder,
-        index: async () => {
-          opened ??= await openSurfaceIndex(g);
-          return opened;
-        },
+        index: openShared,
         ...(g.remote === undefined && { setup: () => setup(g) }),
-        ...(o.public && { public: publicSearch(g) }),
+        ...(surface !== undefined && {
+          public: surface.search,
+          savePublic: async (hit: PublicHit) => {
+            const { saved, indexed } = await surface.save(hit);
+            return {
+              id: saved.id,
+              path: saved.path,
+              fields: saved.fields,
+              calls: saved.calls,
+              indexed,
+            };
+          },
+        }),
       });
       await new Promise<void>((resolve) => process.stdin.once("close", resolve));
       if (opened !== undefined) await closeIndex(opened);

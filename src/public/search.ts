@@ -47,7 +47,8 @@ export interface PublicResult {
 }
 
 export interface SearchPublicOptions {
-  embedder: Embedder;
+  /** Ranks the thumbnails; a dry run needs none. */
+  embedder?: Embedder;
   providers: PublicProvider[];
   /** default globalThis.fetch */
   fetch?: typeof fetch;
@@ -74,15 +75,6 @@ export async function searchPublic(
   if (typeof query.words !== "string" || query.words.trim() === "") {
     invalid("words are empty", "Words are required; an example only re-ranks.");
   }
-  const embedImagesOf = o.embedder.embedImages;
-  if (!embedImagesOf) {
-    invalid(
-      "the embedder takes no images",
-      "Public search ranks thumbnails: pass an embedder of the image-text space.",
-      { space: o.embedder.id },
-    );
-  }
-  const embedImages = (images: Uint8Array[]) => embedImagesOf.call(o.embedder, images);
   const limit = query.limit ?? 10;
   if (!Number.isInteger(limit) || limit < 0) {
     invalid("limit must be a non-negative integer", "Pass a whole number of hits, 0 or more.", {
@@ -133,6 +125,16 @@ export async function searchPublic(
   if (limit === 0 || dryRun) {
     return { hits: [], calls, providers, paidCalls: 0, planned, plannedCalls, dryRun };
   }
+  const embedder = o.embedder;
+  const embedImagesOf = embedder?.embedImages;
+  if (!embedder || !embedImagesOf) {
+    invalid(
+      "the embedder takes no images",
+      "Public search ranks thumbnails: pass an embedder of the image-text space.",
+      { space: embedder?.id ?? null },
+    );
+  }
+  const embedImages = (images: Uint8Array[]) => embedImagesOf.call(embedder, images);
 
   const doFetch = o.fetch ?? globalThis.fetch;
   const allowed = licences ? new Set<PublicLicence>(licences) : undefined;
@@ -219,7 +221,7 @@ export async function searchPublic(
   );
 
   const withBytes = perProvider.flat().filter((c) => c.bytes !== undefined);
-  const [wordsVector] = await o.embedder.embedTexts([query.words]);
+  const [wordsVector] = await embedder.embedTexts([query.words]);
   if (withBytes.length > 0) {
     let vectors: Float32Array[] | undefined;
     try {
