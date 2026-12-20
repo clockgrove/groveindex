@@ -19,11 +19,13 @@ These are the only things that send data off the machine, each only when you use
 
 A hosted embedder sends these to its route:
 
-- `gateway`: texts to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off.
+- `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off. Every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options.
 - `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
-- `openai`: texts to `api.openai.com`; `google`: texts to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
+- `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
 - `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
-- `cohere`: texts and image bytes to `api.cohere.com`; `voyage`: texts, and image bytes for the multimodal model, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
+- `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for the multimodal models, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
+
+OpenAI, Google, Cohere and Voyage document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it.
 
 Public provider requests send the User-Agent `GroveIndex/<version> (https://github.com/clockgrove/groveindex; public media search)`.

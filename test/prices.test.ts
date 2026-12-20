@@ -34,6 +34,25 @@ describe("the price table", () => {
     }
   });
 
+  it("prices the multimodal and newer models it names", () => {
+    for (const [route, vendor, model, inputs] of [
+      ["google", "google", "gemini-embedding-2", ["text", "image", "audio", "video"]],
+      ["cohere", "cohere", "embed-v5.0-pro", ["text", "image"]],
+      ["cohere", "cohere", "embed-v5.0-fast", ["text", "image"]],
+      ["voyage", "voyage", "voyage-multimodal-3.5", ["text", "image"]],
+      ["voyage", "voyage", "voyage-4", ["text"]],
+      ["gateway", "openai", "text-embedding-3-large", ["text"]],
+      ["gateway", "voyage", "voyage-4", ["text"]],
+    ] as const) {
+      const rows = pricesFor(route, vendor, model);
+      for (const i of inputs)
+        assert.ok(
+          rows.some((r) => r.input === i),
+          `${model} ${i}`,
+        );
+    }
+  });
+
   it("has no row for a model outside the catalog, and a source on the route's host", () => {
     for (const r of PRICES) {
       assert.ok(

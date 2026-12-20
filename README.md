@@ -163,16 +163,30 @@ const embedder = hostedEmbedder({
 await index.find({ words: "red lantern", embedQuery: true });
 ```
 
+To search long text and transcripts by meaning while images stay in the local space, keep the local `embedder` and add the hosted one to `spaces`: `spaces: [hostedEmbedder({ route: "openai", vendor: "openai", model: "text-embedding-3-small", key: { keyEnv: "OPENAI_KEY" } })]`, or `--space openai/openai/text-embedding-3-small --space-key-env OPENAI_KEY`. It gets `text` and `transcript` views and each document's text; a find by words (with `embedQuery: true` or `--embed-query`) ranks them beside full text and images. `status({ checkDrift: true })` or `gidx status --check-drift` embeds a stored canary text again and reports each hosted space's cosine to the first, `null` when none is stored yet.
+
 Its id is `<route>/<vendor>/<model>`, and its revision holds the model's version, the dimension and the dtype. Under a paid embedder (`embedder.paid`), a query embeds nothing unless `embedQuery: true` is passed: words rank by full text and an example image's vector is found by its content hash. A variable that is unset or empty fails as `credential_missing`; a 429 that outlasts the SDK's retries fails as `rate_limited`, with `retryAfterMs` when the service says; a vector whose length is not the declared dimension fails as `embedder_changed`. `pending()` reports the units a sync would send and their `price` in US dollars: texts, and their tokens when the embedder was given the model's tokenizer as `countTokens`; images, and their pixels read from the image headers; audio and video clips, and their seconds when each view has a time anchor. The price is `"unknown"` where the vendor publishes none or a unit it is priced by was not counted; it is never an estimate. The prices are in `src/hosted/prices.json`, each row with its source URL; `node scripts/check-prices.ts` checks them by hand against the live pages.
 
 A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. Public search (`gidx public`, `find_public`, `searchPublic`) refuses a hosted embedder unless asked the same way, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
 
-- `gateway`: texts to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off.
+- `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off. Every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options.
 - `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
-- `openai`: texts to `api.openai.com`; `google`: texts to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
+- `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
 - `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
-- `cohere`: texts and image bytes to `api.cohere.com`; `voyage`: texts, and image bytes for the multimodal model, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
+- `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for the multimodal models, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`.
+
+OpenAI, Google, Cohere and Voyage document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it.
+
+The `gateway`, `google`, `cohere`, `voyage`, `openai`, `mistral`, `bedrock` and `openrouter` routes go through the AI SDK. Its packages are optional peer dependencies pinned exactly: `ai` 7.1.1, `@ai-sdk/gateway` 4.0.163, `@ai-sdk/google` 4.0.146, `@ai-sdk/cohere` 4.0.101, `@ai-sdk/openai` 4.0.141 and `voyage-ai-provider` 5.0.0. Install `ai` and the one your route needs, for example `npm install ai@7.1.1 @ai-sdk/google@4.0.146`. A route whose package is missing fails as `dependency_missing`, and its details name the package, the version and the install command. Models:
+
+- `google`: `gemini-embedding-2` (text, image, audio, video; 3072, or 768 or 1536) and `gemini-embedding-001` (text).
+- `cohere`: `embed-v4.0` (text, image), `embed-v5.0-pro` and `embed-v5.0-fast` (Cohere's v5.0; text, image; 2048, or 256, 512, 768, 1024 or 1536) and `embed-english-v3.0`.
+- `voyage`: `voyage-multimodal-3.5` (text, image; 1024 only), `voyage-multimodal-3`, `voyage-3.5`, `voyage-3.5-lite` and `voyage-4` (text).
+- `openai`: `text-embedding-3-small` and `text-embedding-3-large` (text).
+- `gateway`, text only: OpenAI `text-embedding-3-small` and `-large`, Google `gemini-embedding-001` and `gemini-embedding-2`, Mistral `mistral-embed`, Cohere `embed-v4.0`, Voyage `voyage-3.5` and `voyage-4`. The gateway route sends text only; whether the Gateway accepts image input for `gemini-embedding-2` is not verified.
+
+Each SDK retries a 429 twice, honouring `retry-after`. `embedder.spent()` returns what the requests cost; see [the library reference](docs/library.md).
 
 ## Use it from an agent
 

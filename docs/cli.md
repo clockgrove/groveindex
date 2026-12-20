@@ -6,22 +6,26 @@
 
 Every command takes these. Put them before or after the command name.
 
-| Option                      | Default                                      | What it does                                                                                                           |
-| --------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--folder <dir>`            | the current folder                           | The folder to index. The local index goes in it.                                                                       |
-| `--index <dir>`             | `<folder>/.gidx`                             | Where the local index is kept.                                                                                         |
-| `--collection <name>`       | `default`                                    | The collection to use.                                                                                                 |
-| `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                    |
-| `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                              |
-| `--models <dir>`            | see below                                    | Where the models are kept.                                                                                             |
-| `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`. |
-| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Required with a hosted embedder.                        |
-| `--dimension <n>`           | the model's                                  | The hosted embedder's vector dimension.                                                                                |
-| `--region <region>`         | none                                         | The hosted embedder's region (`bedrock`).                                                                              |
-| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for audio other than WAV.                                                                            |
-| `--json`                    | off                                          | Print JSON. Errors go to stderr as JSON.                                                                               |
-| `-V`, `--version`           |                                              | Print the version.                                                                                                     |
-| `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                 |
+| Option                      | Default                                      | What it does                                                                                                                  |
+| --------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `--folder <dir>`            | the current folder                           | The folder to index. The local index goes in it.                                                                              |
+| `--index <dir>`             | `<folder>/.gidx`                             | Where the local index is kept.                                                                                                |
+| `--collection <name>`       | `default`                                    | The collection to use.                                                                                                        |
+| `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                           |
+| `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                                     |
+| `--models <dir>`            | see below                                    | Where the models are kept.                                                                                                    |
+| `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.        |
+| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Required with a hosted embedder.                               |
+| `--dimension <n>`           | the model's                                  | The hosted embedder's vector dimension.                                                                                       |
+| `--region <region>`         | none                                         | The hosted embedder's region (`bedrock`).                                                                                     |
+| `--space <name>`            | none                                         | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`. |
+| `--space-key-env <name>`    | none                                         | The environment variable that holds the hosted space's key.                                                                   |
+| `--space-dimension <n>`     | the model's                                  | The hosted space's vector dimension.                                                                                          |
+| `--space-region <region>`   | none                                         | The hosted space's region (`bedrock`).                                                                                        |
+| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for audio other than WAV.                                                                                   |
+| `--json`                    | off                                          | Print JSON. Errors go to stderr as JSON.                                                                                      |
+| `-V`, `--version`           |                                              | Print the version.                                                                                                            |
+| `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                        |
 
 The models folder is the first of: `--models`, `$GIDX_MODELS`, `$XDG_CACHE_HOME/groveindex/models`, `%LOCALAPPDATA%\groveindex\models` on Windows, and `~/.cache/groveindex/models`.
 
@@ -143,6 +147,8 @@ documents: 3
 fresh: true
 builtFrom: {"head":"","at":"<time of the last index>"}
 ```
+
+`gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
 
 When the index takes audio (the CLAP model is installed, or `--embedder scripted`), it also lists the audio decoders on this machine, also under `--remote`: `decoder wav: built in`, and `decoder ffmpeg:` with its path or `missing`.
 

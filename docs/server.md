@@ -57,7 +57,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `put`            | `{ documents, client?, transcriber? }` | `PutResult`        |
 | `remove`         | `{ ids }`                              | `{ removed }`      |
 | `rank`           | `{ ids }`                              | `RankResult`       |
-| `status`         | `{}`                                   | `IndexStatus`      |
+| `status`         | `{ checkDrift? }`                      | `IndexStatus`      |
 | `describe`       | `{}`                                   | `IndexDescription` |
 | `sync`           | a `SyncRequest`                        | `SyncResult`       |
 | `pending`        | a `SyncRequest`                        | `PendingResult`    |
