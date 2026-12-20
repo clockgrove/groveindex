@@ -149,7 +149,7 @@ To run it without the model, drop the `setupModel` line and pass `new ScriptedEm
 
 ## Use a hosted embedder
 
-GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with `--embedder-key-env <NAME>`, the variable that holds its key, and optionally `--dimension <n>` and `--region <region>`; `gidx find --embed-query` also sends the query to it. From TypeScript:
+GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-small`) with exactly one of `--embedder-key-env <NAME>`, the variable that holds its key, and `--embedder-profile <name>`, the AWS profile for a `bedrock` embedder, and optionally `--dimension <n>` and `--region <region>` (required for `bedrock`); `gidx find --embed-query` also sends the query to it. From TypeScript:
 
 ```ts
 import { hostedEmbedder } from "@clockgrove/groveindex";
@@ -160,10 +160,31 @@ const embedder = hostedEmbedder({
   model: "voyage-3.5",
   key: { keyEnv: "VOYAGE_API_KEY" }, // the variable's name, never the key
   dimension: 512, // optional, from the model's allowed dimensions
-  region: "us-east-1", // optional, bedrock only
+  region: "us-east-1", // bedrock only, required there
 });
 await index.find({ words: "red lantern", embedQuery: true });
 ```
+
+A `bedrock` embedder takes a Bedrock API key from a variable, or on `bedrock` only a profile of the AWS shared config and credentials files, signed with SigV4. The region is required:
+
+```ts
+const bedrock = hostedEmbedder({
+  route: "bedrock",
+  vendor: "amazon",
+  model: "amazon.nova-2-multimodal-embeddings-v1:0",
+  key: { profile: "work" }, // or { keyEnv: "BEDROCK_API_KEY" }
+  region: "us-east-1",
+  dimension: 1024, // 3072 by default
+});
+```
+
+The models on `bedrock` (vendor `amazon`) and their dimensions, the default first:
+
+- `amazon.titan-embed-image-v1`: text and images; 1024, 384, 256.
+- `amazon.nova-2-multimodal-embeddings-v1:0`: text, images, documents, audio and video; 3072, 1024, 384, 256.
+- `amazon.titan-embed-text-v2:0`: text; 1024, 512, 256.
+
+Any other dimension fails as `invalid_input` before any request. The client is given the region, the endpoint (the `baseURL` when given, else `bedrock-runtime.<region>.amazonaws.com`) and the retry settings explicitly, so the SDK's default credential chain, `AWS_BEARER_TOKEN_BEDROCK`, `AWS_ACCESS_KEY_ID`, `AWS_PROFILE`, `AWS_REGION` and the endpoint variables are never used. `describe()` shows `hosted.keyEnv` or `hosted.profile`, never a credential. Nova reads images as PNG, JPEG, GIF or WebP, audio as MP3, WAV or OGG, and video as MP4, MOV, MKV, WebM, FLV, MPEG, WMV or 3GP, from the bytes; another format fails as `invalid_input`. Video is embedded with its audio and picture combined. Documents are not a view kind GroveIndex indexes on its own (they become text views); a hosted embedder whose model takes documents offers `embedDocuments(pages)` for page images, and `hosted.inputs` lists `document`. Nova 2 is priced from https://aws.amazon.com/bedrock/pricing/ (on-demand, US East): $0.135 per 1M text tokens, $0.00006 per image, $0.0006 per document page image, $0.00014 per second of audio and $0.0007 per second of video.
 
 To search long text and transcripts by meaning while images stay in the local space, keep the local `embedder` and add the hosted one to `spaces`: `spaces: [hostedEmbedder({ route: "openai", vendor: "openai", model: "text-embedding-3-small", key: { keyEnv: "OPENAI_KEY" } })]`, or `--space openai/openai/text-embedding-3-small --space-key-env OPENAI_KEY`. It gets `text` and `transcript` views and each document's text; a find by words (with `embedQuery: true` or `--embed-query`) ranks them beside full text and images. `status({ checkDrift: true })` or `gidx status --check-drift` embeds a stored canary text again and reports each hosted space's cosine to the first, `null` when none is stored yet.
 
@@ -175,19 +196,21 @@ A hosted embedder sends its route the key from the variable named and the inputs
 
 - `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off. Every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options.
 - `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
-- `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
-- `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
+- `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.
+- `bedrock`: texts, image bytes, and for Nova document page images, audio and video bytes to `bedrock-runtime.<region>.amazonaws.com` (or the caller's `baseURL`), with the key from the variable named or the named profile's signature. It runs on `@aws-sdk/client-bedrock-runtime`, an optional peer dependency pinned at exactly 3.1194.0 that you install to use the route (a named profile also needs `@aws-sdk/credential-provider-ini` at exactly 3.974.2). It calls `InvokeModel` once per input, at most 4 calls at once per embedder, and the SDK's retries apply.
 - `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for the multimodal models, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`, media as embedding tasks.
 
 OpenAI, Google, Cohere and Voyage document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it.
 
-The `gateway`, `google`, `cohere`, `voyage`, `openai`, `mistral`, `bedrock` and `openrouter` routes go through the AI SDK. Its packages are optional peer dependencies pinned exactly: `ai` 7.1.1, `@ai-sdk/gateway` 4.0.163, `@ai-sdk/google` 4.0.146, `@ai-sdk/cohere` 4.0.101, `@ai-sdk/openai` 4.0.141 and `voyage-ai-provider` 5.0.0. Install `ai` and the one your route needs, for example `npm install ai@7.1.1 @ai-sdk/google@4.0.146`. A route whose package is missing fails as `dependency_missing`, and its details name the package, the version and the install command. Models:
+The `gateway`, `google`, `cohere`, `voyage`, `openai` and `openrouter` routes go through the AI SDK (`bedrock` runs on the AWS SDK, above). Its packages are optional peer dependencies pinned exactly: `ai` 7.1.1, `@ai-sdk/gateway` 4.0.163, `@ai-sdk/google` 4.0.146, `@ai-sdk/cohere` 4.0.101, `@ai-sdk/openai` 4.0.141 and `voyage-ai-provider` 5.0.0. Install `ai` and the one your route needs, for example `npm install ai@7.1.1 @ai-sdk/google@4.0.146`. A route whose package is missing fails as `dependency_missing`, and its details name the package, the version and the install command. The `mistral` route goes through Mistral's official SDK, `@mistralai/mistralai`, which is a dependency, and `jina` goes over plain fetch to Jina's REST API. Models:
 
 - `google`: `gemini-embedding-2` (text, image, audio, video; 3072, or 768 or 1536) and `gemini-embedding-001` (text).
 - `cohere`: `embed-v4.0` (text, image), `embed-v5.0-pro` and `embed-v5.0-fast` (Cohere's v5.0; text, image; 2048, or 256, 512, 768, 1024 or 1536) and `embed-english-v3.0`.
 - `voyage`: `voyage-multimodal-3.5` (text, image; 1024 only), `voyage-multimodal-3`, `voyage-3.5`, `voyage-3.5-lite` and `voyage-4` (text).
 - `openai`: `text-embedding-3-small` and `text-embedding-3-large` (text).
+- `mistral`: `mistral-embed` (text; 1024) and `mistral-multimodal-embed` (text, image; 1024). Mistral's reference documents no video input for embeddings.
+- `jina`: `jina-embeddings-v4` (text, image; 2048, or 128, 256, 512 or 1024) and `jina-clip-v2` (text, image; 1024, or 64, 128, 256, 512 or 768).
 - `gateway`, text only: OpenAI `text-embedding-3-small` and `-large`, Google `gemini-embedding-001` and `gemini-embedding-2`, Mistral `mistral-embed`, Cohere `embed-v4.0`, Voyage `voyage-3.5` and `voyage-4`. The gateway route sends text only; whether the Gateway accepts image input for `gemini-embedding-2` is not verified.
 
 Each SDK retries a 429 twice, honouring `retry-after`. `embedder.spent()` returns what the requests cost; see [the library reference](docs/library.md).

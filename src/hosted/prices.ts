@@ -1,6 +1,5 @@
-import type { EmbedderInput } from "../embedder.ts";
 import table from "./prices.json" with { type: "json" };
-import type { RouteName } from "./route.ts";
+import type { HostedInput, RouteName } from "./route.ts";
 
 export type PriceUnit =
   | "1M tokens"
@@ -16,7 +15,7 @@ export interface PriceRow {
   route: RouteName;
   vendor: string;
   model: string;
-  input: EmbedderInput;
+  input: HostedInput;
   unit: PriceUnit;
   /** US dollars per `unit`, or `"unknown"` when the vendor's page does not state it. */
   usd: number | "unknown";
@@ -49,9 +48,9 @@ export interface Units {
 
 /** The price of the work, or `"unknown"` when any counted work has no stated price or cannot be measured. Never an estimate. */
 export function priceOf(units: Units, rows: readonly PriceRow[]): { usd: number } | "unknown" {
-  const row = (input: EmbedderInput) => rows.find((r) => r.input === input);
+  const row = (input: HostedInput) => rows.find((r) => r.input === input);
   let usd = 0;
-  const add = (input: EmbedderInput, measure: (unit: PriceUnit) => number | undefined) => {
+  const add = (input: HostedInput, measure: (unit: PriceUnit) => number | undefined) => {
     const r = row(input);
     if (!r || r.usd === "unknown") return false;
     const n = measure(r.unit);

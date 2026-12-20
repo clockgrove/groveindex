@@ -169,6 +169,7 @@ export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts
 export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
 export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
 export type {
+  HostedInput,
   RouteClient,
   RouteContext,
   RouteCost,

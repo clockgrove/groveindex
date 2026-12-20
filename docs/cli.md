@@ -15,9 +15,10 @@ Every command takes these. Put them before or after the command name.
 | `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                                     |
 | `--models <dir>`            | see below                                    | Where the models are kept.                                                                                                    |
 | `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.        |
-| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Required with a hosted embedder.                               |
+| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                  |
+| `--embedder-profile <name>` | none                                         | The AWS profile for a `bedrock` embedder, in place of a key variable.                                                         |
 | `--dimension <n>`           | the model's                                  | The hosted embedder's vector dimension.                                                                                       |
-| `--region <region>`         | none                                         | The hosted embedder's region (`bedrock`).                                                                                     |
+| `--region <region>`         | none                                         | The hosted embedder's region. Required for `bedrock`.                                                                         |
 | `--space <name>`            | none                                         | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`. |
 | `--space-key-env <name>`    | none                                         | The environment variable that holds the hosted space's key.                                                                   |
 | `--space-dimension <n>`     | the model's                                  | The hosted space's vector dimension.                                                                                          |

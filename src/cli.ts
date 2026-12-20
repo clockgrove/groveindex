@@ -42,6 +42,7 @@ interface Globals extends SurfaceOptions {
   /** Commander's name for `--frame-every`. */
   frameEvery?: number;
   embedderKeyEnv?: string;
+  embedderProfile?: string;
   dimension?: string;
   region?: string;
   space?: unknown;
@@ -220,6 +221,7 @@ function build(io: Io): Command {
       "siglip2",
     )
     .option("--embedder-key-env <name>", "environment variable holding the hosted embedder's key")
+    .option("--embedder-profile <name>", "the AWS profile for a bedrock embedder")
     .option("--dimension <n>", "the hosted embedder's vector dimension")
     .option("--region <region>", "the hosted embedder's region")
     .option(
@@ -251,8 +253,8 @@ function build(io: Io): Command {
 
   const hosted = (
     name: string,
-    keyEnv: string | undefined,
-    flag: string,
+    keyEnv: [flag: string, value: string | undefined],
+    profile: [flag: string, value: string | undefined] | undefined,
     dimension: [flag: string, value: string | undefined],
     region: string | undefined,
     inputs?: EmbedderInput[],
@@ -268,14 +270,23 @@ function build(io: Io): Command {
     if (!(ROUTE_NAMES as readonly string[]).includes(route)) {
       throw invalid(`Unknown route "${route}".`, `Use one of: ${ROUTE_NAMES.join(", ")}.`);
     }
-    if (keyEnv === undefined) {
-      throw invalid(`The hosted embedder ${name} needs ${flag}.`);
+    if (profile === undefined) {
+      if (keyEnv[1] === undefined) {
+        throw invalid(`The hosted embedder ${name} needs ${keyEnv[0]}.`);
+      }
+    } else if ((keyEnv[1] === undefined) === (profile[1] === undefined)) {
+      throw invalid(
+        `The hosted embedder ${name} needs exactly one of ${keyEnv[0]} and ${profile[0]}.`,
+      );
     }
     return hostedEmbedder({
       route: route as RouteName,
       vendor,
       model,
-      key: { keyEnv },
+      key:
+        keyEnv[1] !== undefined
+          ? { keyEnv: keyEnv[1] }
+          : { profile: (profile as [string, string])[1] },
       ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
       ...(region !== undefined && { region }),
       ...(inputs !== undefined && { inputs }),
@@ -288,8 +299,8 @@ function build(io: Io): Command {
     if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
       g.embedder = hosted(
         name,
-        g.embedderKeyEnv,
-        "--embedder-key-env",
+        ["--embedder-key-env", g.embedderKeyEnv],
+        ["--embedder-profile", g.embedderProfile],
         ["--dimension", g.dimension],
         g.region,
       );
@@ -300,8 +311,8 @@ function build(io: Io): Command {
       g.spaces = [
         hosted(
           space,
-          g.spaceKeyEnv,
-          "--space-key-env",
+          ["--space-key-env", g.spaceKeyEnv],
+          undefined,
           ["--space-dimension", g.spaceDimension],
           g.spaceRegion,
           // A text space: images, audio and video stay in the image-text space, even with a multimodal model.

@@ -217,7 +217,7 @@ describe("a hosted space embeds a query only when asked", () => {
     assert.deepEqual(idle.price, { usd: 0 });
     assert.deepEqual(idle.spaces[0]?.price, { usd: 0 });
 
-    const clip = await open("jina", "jina", "jina-clip-v2", recording());
+    const clip = await open("mistral", "mistral", "mistral-multimodal-embed", recording());
     const unknown = await pendingSource(clip, textSource(TEXTS));
     assert.equal(unknown.spaces[0]?.price, "unknown");
     assert.equal(unknown.price, "unknown");
