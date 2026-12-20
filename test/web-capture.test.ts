@@ -8,12 +8,7 @@ import { GroveIndexError } from "../src/errors.ts";
 import { DEFAULT_VIEWPORT, pageTiles } from "../src/web/capture.ts";
 import { type ChromiumLike, playwrightCapture } from "../src/web/playwright.ts";
 import { ScriptedCapture } from "../src/web/scripted-capture.ts";
-import {
-  browserChoiceFile,
-  defaultStateDir,
-  readBrowserChoice,
-  setupWeb,
-} from "../src/web/setup.ts";
+import { browserChoiceFile, readBrowserChoice, setupWeb } from "../src/web/setup.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 function png(width: number, height: number, rowValue = (y: number) => y): Uint8Array {
@@ -310,15 +305,6 @@ describe("setupWeb (fake installer)", () => {
     } finally {
       await cleanup(dir);
     }
-  });
-});
-
-describe("defaultStateDir", () => {
-  it("prefers GIDX_STATE, then XDG_STATE_HOME, then the platform default", () => {
-    assert.equal(defaultStateDir({ GIDX_STATE: "/s", XDG_STATE_HOME: "/x" }, "linux"), "/s");
-    assert.equal(defaultStateDir({ XDG_STATE_HOME: "/x" }, "linux"), "/x/groveindex");
-    assert.equal(defaultStateDir({ LOCALAPPDATA: "C:\\L" }, "win32"), "C:\\L\\groveindex\\state");
-    assert.match(defaultStateDir({}, "linux"), /\.local[\\/]state[\\/]groveindex$/);
   });
 });
 

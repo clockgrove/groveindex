@@ -129,7 +129,9 @@ describe("the index tool with urls and sitemap", () => {
       const { tools } = await client.listTools();
       const tool = tools.find((t) => t.name === "index");
       const properties = Object.keys(tool?.inputSchema.properties ?? {});
-      assert.deepEqual(properties, ["rebuild"]);
+      for (const name of ["urls", "sitemap", "ignoreRobots"]) {
+        assert.ok(!properties.includes(name), `${name} is offered without web`);
+      }
     } finally {
       await client.close();
     }

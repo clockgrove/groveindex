@@ -1,20 +1,8 @@
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { GroveIndexError } from "../errors.ts";
-
-/** GroveIndex's state directory: GIDX_STATE, else $XDG_STATE_HOME/groveindex, else %LOCALAPPDATA%\groveindex\state on Windows, else ~/.local/state/groveindex. */
-export function defaultStateDir(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: string = process.platform,
-): string {
-  if (env.GIDX_STATE) return env.GIDX_STATE;
-  if (env.XDG_STATE_HOME) return join(env.XDG_STATE_HOME, "groveindex");
-  if (platform === "win32" && env.LOCALAPPDATA) return `${env.LOCALAPPDATA}\\groveindex\\state`;
-  return join(homedir(), ".local", "state", "groveindex");
-}
 
 export interface BrowserChoice {
   channel?: string;
