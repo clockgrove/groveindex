@@ -58,6 +58,9 @@ describe("bar slots", () => {
   });
 });
 
+// The scripted transcriber emits one segment per non-empty line a clip says: the fixture's sound clips yield 3, its speech clips 6, and video has no audio views.
+const EXPECTED_SEGMENTS = { sound: 3, speech: 6, video: 0 };
+
 describe("the media bench on the fixture", () => {
   let dir: string;
   let standIn: string;
@@ -112,6 +115,20 @@ describe("the media bench on the fixture", () => {
     }
     assert.ok(report.sync.written > 0);
     assert.equal(report.queries.length, manifest.queries.length);
+  });
+
+  it("measures transcription time, memory and segments per clip kind", () => {
+    const sp = report.speech;
+    assert.equal(sp.audioMinutes, report.sync.transcribedSeconds / 60);
+    assert.ok(sp.transcribeSeconds >= 0);
+    assert.ok(sp.peakRssBytes > 0);
+    assert.deepEqual(Object.keys(sp.segmentsByKind), [...MEDIA_KINDS]);
+    assert.equal(sp.soundSegments, sp.segmentsByKind.sound);
+    assert.deepEqual(sp.segmentsByKind, EXPECTED_SEGMENTS);
+    const text = formatMediaReport(report).join("\n");
+    assert.match(text, /^transcription [\d.]+ s for [\d.]+ audio min: [\d.]+ s per audio minute$/m);
+    assert.match(text, /^peak resident memory \d+ MB$/m);
+    assert.match(text, /^transcript segments on sound clips: \d+ \(speech \d+, video \d+\)$/m);
   });
 
   it("reports an empty slot as no bar set and never fails on it", () => {
