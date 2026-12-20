@@ -10,11 +10,16 @@ import {
 } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
+import { RemoteIndex } from "../src/remote-index.ts";
+import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir, writeFixture } from "./helpers/fixture.ts";
 import { jsonIndex } from "./helpers/json-index.ts";
 import { CountingEmbedder, FIELDS, folderSource } from "./helpers/source.ts";
 
+const TEST_KEY = "contract-test-key";
+const KEY_VARIABLE = "GROVEINDEX_CONTRACT_TEST_KEY";
+process.env[KEY_VARIABLE] = TEST_KEY;
 const HEAD = "head-1";
 const withHead = (root: string): Source => ({ ...folderSource(root), head: async () => HEAD });
 const LANTERN = "red lantern glowing on a wooden porch";
@@ -44,10 +49,11 @@ function viewSource(views: { current: Record<string, string> }, mtimeMs: { curre
   return source;
 }
 
-for (const backend of ["local", "json"] as const) {
+for (const backend of ["local", "json", "remote"] as const) {
   describe(`the index contract over the ${backend} backend`, () => {
     const dirs: string[] = [];
     const locals: LocalIndex[] = [];
+    const servers: GroveIndexServer[] = [];
     const embedder = new CountingEmbedder();
 
     async function open(collection?: string, e = embedder) {
@@ -60,6 +66,16 @@ for (const backend of ["local", "json"] as const) {
         fields: FIELDS,
       });
       locals.push(local);
+      if (backend === "remote") {
+        const server = await startServer({ indexes: [local], key: TEST_KEY, host: "127.0.0.1" });
+        servers.push(server);
+        const remote = await RemoteIndex.open({
+          url: server.url,
+          keyVariable: KEY_VARIABLE,
+          ...(collection !== undefined && { collection }),
+        });
+        return { dir, local, index: remote as Index };
+      }
       return { dir, local, index: backend === "json" ? jsonIndex(local) : (local as Index) };
     }
 
@@ -77,6 +93,7 @@ for (const backend of ["local", "json"] as const) {
       sharedDirs.push(root);
     });
     after(async () => {
+      for (const s of servers) await s.close();
       for (const l of locals) l.close();
       await cleanup(...dirs);
     });
@@ -91,7 +108,7 @@ for (const backend of ["local", "json"] as const) {
 
     it("describes its backend, collection, embedder and fields", async () => {
       const d = await index.describe();
-      assert.equal(d.backend, "local");
+      assert.equal(d.backend, backend === "remote" ? "remote" : "local");
       assert.equal(d.collection, "project");
       assert.deepEqual(d.embedder, {
         id: embedder.id,

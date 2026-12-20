@@ -74,16 +74,6 @@ export interface LocalIndexOptions {
   importLance?: SearchIndexOptions["importLance"];
 }
 
-export type OpenIndexOptions = { backend: "local" } & LocalIndexOptions;
-
-export async function openIndex(o: OpenIndexOptions): Promise<Index> {
-  const backend = (o as { backend?: unknown }).backend;
-  if (backend === "local") return LocalIndex.open(o);
-  throw new GroveIndexError("invalid_input", `Unknown index backend ${JSON.stringify(backend)}.`, {
-    details: { backend },
-  });
-}
-
 const isStore = (s: StoreSpec | Store): s is Store =>
   typeof (s as Store).query === "function" && typeof (s as Store).sources === "function";
 

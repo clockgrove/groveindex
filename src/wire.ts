@@ -1,0 +1,138 @@
+/** The HTTP wire of the index contract: operation names, request schemas, and how errors cross. */
+import { z } from "zod";
+import type { Example, FindQuery, HeldViewsRequest, RankRequest, SyncRequest } from "./contract.ts";
+import type { GroveIndexErrorCode } from "./errors.ts";
+
+export const OPERATIONS = [
+  "describe",
+  "status",
+  "sync",
+  "pending",
+  "held-views",
+  "find",
+  "example-vector",
+  "rank",
+] as const;
+export type Operation = (typeof OPERATIONS)[number];
+
+export const isOperation = (s: string): s is Operation =>
+  (OPERATIONS as readonly string[]).includes(s);
+
+export const DEFAULT_KEY_VARIABLE = "GROVEINDEX_API_KEY";
+
+export const operationPath = (collection: string, op: Operation): string =>
+  `/v1/indexes/${encodeURIComponent(collection)}/${op}`;
+
+const vector = z.array(z.number());
+const fieldValue = z.union([z.string(), z.number(), z.array(z.string())]);
+const scalar = z.union([z.string(), z.number(), z.boolean()]);
+
+const syncDocument = z.object({
+  id: z.string(),
+  uri: z.string(),
+  size: z.number(),
+  mtimeMs: z.number(),
+  text: z.string().optional(),
+  fields: z.record(z.string(), fieldValue).optional(),
+  content: z
+    .object({
+      sha256: z.string(),
+      views: z.array(
+        z.object({
+          view: z.string(),
+          sha256: z.string(),
+          image: z.string().optional(),
+          vector: vector.optional(),
+        }),
+      ),
+      textVector: vector.optional(),
+    })
+    .optional(),
+});
+
+const syncRequest = z.object({
+  documents: z.array(syncDocument),
+  head: z.string().optional(),
+  rebuild: z.boolean().optional(),
+  vectorsBy: z.object({ id: z.string(), revision: z.string() }).optional(),
+});
+
+const example = z.union([
+  z.object({ id: z.string() }),
+  z.object({ uri: z.string() }),
+  z.object({ image: z.string() }),
+  z.object({ vector }),
+]);
+
+const filterTerm = z.union([
+  z.object({
+    field: z.string(),
+    op: z.enum(["=", "!=", "<", ">", "<=", ">=", "has"]),
+    value: scalar,
+  }),
+  z.object({ field: z.string(), op: z.literal("in"), value: z.array(scalar) }),
+]);
+
+const findQuery = z.object({
+  words: z.string().optional(),
+  like: z.union([example, z.array(example)]).optional(),
+  where: z.union([z.string(), z.array(z.string())]).optional(),
+  filter: z.array(filterTerm).optional(),
+  limit: z.number().optional(),
+});
+
+const empty = z.object({});
+const heldViews = z.object({ views: z.array(z.string()) });
+const exampleVector = z.object({ example });
+const rank = z.object({ ids: z.array(z.string()) });
+
+export interface RequestBodies {
+  describe: Record<string, never>;
+  status: Record<string, never>;
+  sync: SyncRequest;
+  pending: SyncRequest;
+  "held-views": HeldViewsRequest;
+  find: FindQuery;
+  "example-vector": { example: Example };
+  rank: RankRequest;
+}
+
+export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType } = {
+  describe: empty,
+  status: empty,
+  sync: syncRequest,
+  pending: syncRequest,
+  "held-views": heldViews,
+  find: findQuery,
+  "example-vector": exampleVector,
+  rank,
+};
+
+export interface ErrorBody {
+  error: {
+    code: GroveIndexErrorCode;
+    message: string;
+    hint?: string;
+    details: Record<string, unknown>;
+  };
+}
+
+const STATUS: Record<GroveIndexErrorCode, number> = {
+  unauthorized: 401,
+  invalid_input: 400,
+  store_settings_invalid: 400,
+  source_unclean: 400,
+  store_locked: 409,
+  embedder_changed: 409,
+  model_missing: 500,
+  model_unpinned: 500,
+  download_failed: 500,
+  hash_mismatch: 500,
+  platform_unsupported: 500,
+  remote_failed: 500,
+};
+
+export const statusFor = (code: GroveIndexErrorCode): number => STATUS[code];
+
+export const isErrorCode = (code: unknown): code is GroveIndexErrorCode =>
+  typeof code === "string" && Object.hasOwn(STATUS, code);

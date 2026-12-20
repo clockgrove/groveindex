@@ -1,0 +1,181 @@
+/** A GroveIndex server: indexes of the contract behind HTTP, every request holding the API key. */
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { Index } from "./contract.ts";
+import { GroveIndexError } from "./errors.ts";
+import {
+  DEFAULT_KEY_VARIABLE,
+  type ErrorBody,
+  isOperation,
+  REQUEST_SCHEMAS,
+  statusFor,
+} from "./wire.ts";
+
+export interface ServerOptions {
+  indexes: Index[];
+  /** The API key; read from the environment variable `keyVariable` when absent. */
+  key?: string;
+  keyVariable?: string;
+  host?: string;
+  /** 0 picks any free port. */
+  port?: number;
+  /** The largest request body in bytes; 256 MiB when absent. */
+  bodyLimit?: number;
+}
+
+export interface GroveIndexServer {
+  url: string;
+  close(): Promise<void>;
+}
+
+const digest = (s: string): Buffer => createHash("sha256").update(s).digest();
+
+const bodyOf = (e: GroveIndexError): ErrorBody => ({
+  error: {
+    code: e.code,
+    message: e.message,
+    ...(e.hint !== undefined && { hint: e.hint }),
+    details: e.details,
+  },
+});
+
+export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
+  const variable = o.keyVariable ?? DEFAULT_KEY_VARIABLE;
+  const key = o.key ?? process.env[variable];
+  if (key === undefined || key === "") {
+    throw new GroveIndexError("invalid_input", "The server has no API key.", {
+      hint: `Pass \`key\`, or set the environment variable ${variable}.`,
+      details: { keyVariable: variable },
+    });
+  }
+  const indexes = new Map<string, Index>();
+  for (const index of o.indexes) {
+    const { collection } = await index.describe();
+    if (indexes.has(collection)) {
+      throw new GroveIndexError("invalid_input", `Collection "${collection}" is served twice.`, {
+        details: { collection },
+      });
+    }
+    indexes.set(collection, index);
+  }
+
+  const expected = digest(key);
+  const queues = new Map<string, Promise<unknown>>();
+  const queued = <T>(collection: string, work: () => Promise<T>): Promise<T> => {
+    const run = (queues.get(collection) ?? Promise.resolve()).then(work);
+    queues.set(
+      collection,
+      run.catch(() => undefined),
+    );
+    return run;
+  };
+
+  const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
+    Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
+
+  const app = new Hono();
+  app.use("*", async (c, next) => {
+    const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
+    if (!timingSafeEqual(digest(given), expected)) {
+      return c.json(
+        bodyOf(
+          new GroveIndexError("unauthorized", "The API key is missing or wrong.", {
+            hint: "Send the key as `Authorization: Bearer <key>`.",
+          }),
+        ),
+        401,
+      );
+    }
+    await next();
+  });
+  app.use(
+    "*",
+    bodyLimit({
+      maxSize: o.bodyLimit ?? 256 * 1024 * 1024,
+      onError: () =>
+        fail("invalid_input", "The request body is too large.", 413, {
+          limit: o.bodyLimit ?? 256 * 1024 * 1024,
+        }),
+    }),
+  );
+  app.post("/v1/indexes/:collection/:op", async (c) => {
+    const collection = c.req.param("collection");
+    const op = c.req.param("op");
+    const index = indexes.get(collection);
+    if (index === undefined) {
+      return fail("invalid_input", `No collection "${collection}" is served here.`, 404, {
+        collection,
+      });
+    }
+    if (!isOperation(op)) {
+      return fail("invalid_input", `Unknown operation "${op}".`, 404, { op });
+    }
+    const text = await c.req.text();
+    let json: unknown;
+    try {
+      json = text === "" ? {} : JSON.parse(text);
+    } catch (e) {
+      return fail("invalid_input", "The request body is not valid JSON.", 400, {
+        reason: (e as Error).message,
+      });
+    }
+    const parsed = REQUEST_SCHEMAS[op].safeParse(json);
+    if (!parsed.success) {
+      return fail("invalid_input", "The request body is not valid.", 400, {
+        issues: parsed.error.issues,
+      });
+    }
+    // Validated above; the schemas mirror the contract's request types.
+    const body = parsed.data as never;
+    switch (op) {
+      case "describe":
+        return c.json(await index.describe());
+      case "status":
+        return c.json(await index.status());
+      case "sync":
+        return c.json(await queued(collection, () => index.sync(body)));
+      case "pending":
+        return c.json(await index.pending(body));
+      case "held-views":
+        return c.json(await index.heldViews(body));
+      case "find":
+        return c.json(await index.find(body));
+      case "example-vector":
+        return c.json({ vector: await index.exampleVector((body as { example: never }).example) });
+      case "rank":
+        return c.json(await index.rank(body));
+    }
+  });
+  app.notFound(() => fail("invalid_input", "No such route.", 404));
+  app.onError((e, c) => {
+    if (e instanceof GroveIndexError) {
+      return c.json(bodyOf(e), statusFor(e.code) as ContentfulStatusCode);
+    }
+    return c.json(
+      bodyOf(new GroveIndexError("remote_failed", "The server failed to handle the request.")),
+      500,
+    );
+  });
+
+  const host = o.host ?? "127.0.0.1";
+  const server = serve({ fetch: app.fetch, hostname: host, port: o.port ?? 0 }) as Server;
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  const { port, address } = server.address() as AddressInfo;
+  const shown = address.includes(":") ? `[${address}]` : address;
+  return {
+    url: `http://${shown}:${port}`,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err === undefined ? resolve() : reject(err)));
+        server.closeAllConnections();
+      }),
+  };
+}
