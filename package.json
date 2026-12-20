@@ -53,6 +53,7 @@
     "@modelcontextprotocol/sdk": "1.32.3",
     "apache-arrow": "21.2.0",
     "commander": "15.1.0",
+    "feedsmith": "3.1.0",
     "hono": "5.0.3",
     "pngjs": "7.0.0",
     "yaml": "2.9.1",
