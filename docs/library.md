@@ -147,17 +147,28 @@ A text body becomes a canonical document whose markdown is split into anchored v
 
 `put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is `{ written, unchanged, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`, with `written` and `unchanged` as id lists. Re-sending unchanged content writes nothing. Provenance does not count as content.
 
+### Mapped formats
+
+| Export                              | What it does                                                                                                                                                                                   |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fromFormat(format, result, opts?)` | Maps a tool result in a given format to `PutDocument[]`. Options: `fetchScreenshot`, `limit`. An unknown format or a result of the wrong shape is `invalid_input`.                             |
+| `PUT_FORMATS`                       | The formats a caller can give: `firecrawl` and `workiq`                                                                                                                                        |
+| `FORMAT_FIELDS`                     | The fields the mapped documents use: `title`, `description`, `language`, `etag`, `contentType`, `sensitivityLabel` (strings) and `statusCode` (number). An index that puts them declares them. |
+| `fetchPublicImage(url, opts?)`      | Downloads an image from a public `https` address and returns it base64. No redirects; options `limit` and `timeoutMs` (30 s).                                                                  |
+
+[Agent push](agents.md) has the mappings.
+
 ## Sync from a source
 
-| Export                                   | What it does                                                                                                                                                                                    |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `syncSource(index, source, options?)`    | Lists the source, then loads and sends only what the index asks for. Options: `rebuild`, `batch` (documents per request, default 64), `transcriber`.                                            |
-| `pendingSource(index, source, options?)` | Counts what `syncSource` would embed, sending hashes and text, never media bytes. Option: `rebuild`.                                                                                            |
-| `folderSource(dir, { ffmpeg?, env? })`   | A plain folder as a `Source`, as `gidx index` reads it                                                                                                                                          |
-| `FOLDER_FIELDS`                          | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` |
-| `resolveInside(dir, file)`               | `file` resolved inside `dir`, or `invalid_input` when it would leave it                                                                                                                         |
-| `sha256Hex(data)`                        | The lower-case hex sha256 of bytes or a string                                                                                                                                                  |
-| `sourceDocument(syncDocument)`           | The `SourceDocument` a sync entry describes                                                                                                                                                     |
+| Export                                   | What it does                                                                                                                                                                                                         |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `syncSource(index, source, options?)`    | Lists the source, then loads and sends only what the index asks for. Options: `rebuild`, `batch` (documents per request, default 64), `transcriber`.                                                                 |
+| `pendingSource(index, source, options?)` | Counts what `syncSource` would embed, sending hashes and text, never media bytes. Option: `rebuild`.                                                                                                                 |
+| `folderSource(dir, { ffmpeg?, env? })`   | A plain folder as a `Source`, as `gidx index` reads it                                                                                                                                                               |
+| `FOLDER_FIELDS`                          | The folder's fields: `folder`, `name`, `ext`, `size`, `media`, and from a saved public hit's sidecar `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator`, and `FORMAT_FIELDS` |
+| `resolveInside(dir, file)`               | `file` resolved inside `dir`, or `invalid_input` when it would leave it                                                                                                                                              |
+| `sha256Hex(data)`                        | The lower-case hex sha256 of bytes or a string                                                                                                                                                                       |
+| `sourceDocument(syncDocument)`           | The `SourceDocument` a sync entry describes                                                                                                                                                                          |
 
 A `Source` has:
 

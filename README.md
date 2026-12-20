@@ -163,18 +163,19 @@ The agent gets the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `
 
 ## Documentation
 
-| Guide                                      | What it covers                                                      |
-| ------------------------------------------ | ------------------------------------------------------------------- |
-| [Concepts](docs/concepts.md)               | Documents, views, fields, collections, spaces, freshness, origins   |
-| [Command line](docs/cli.md)                | Every `gidx` command, option, environment variable and output       |
-| [Library reference](docs/library.md)       | Every export, the `Index` contract, queries, hits and filters       |
-| [Documents](docs/documents.md)             | The canonical document format, text media types, anchors and assets |
-| [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, object stores, public images |
-| [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source      |
-| [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                             |
-| [Errors](docs/errors.md)                   | Every error code, its HTTP status and the fix                       |
-| [What leaves the machine](docs/privacy.md) | Every network call GroveIndex can make, and when                    |
-| [Search bench](docs/bench.md)              | How search quality and speed are measured, and the bars they meet   |
+| Guide                                      | What it covers                                                          |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| [Concepts](docs/concepts.md)               | Documents, views, fields, collections, spaces, freshness, origins       |
+| [Command line](docs/cli.md)                | Every `gidx` command, option, environment variable and output           |
+| [Library reference](docs/library.md)       | Every export, the `Index` contract, queries, hits and filters           |
+| [Documents](docs/documents.md)             | The canonical document format, text media types, anchors and assets     |
+| [Agent push](docs/agents.md)               | Put scrape, crawl, retrieve and blob results, or a saved result by path |
+| [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, object stores, public images     |
+| [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source          |
+| [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                                 |
+| [Errors](docs/errors.md)                   | Every error code, its HTTP status and the fix                           |
+| [What leaves the machine](docs/privacy.md) | Every network call GroveIndex can make, and when                        |
+| [Search bench](docs/bench.md)              | How search quality and speed are measured, and the bars they meet       |
 
 ## Get help
 
