@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { syncSource } from "../src/contract.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
+import { LocalIndex } from "../src/local.ts";
+import { RemoteIndex } from "../src/remote-index.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const KEY = "push-remote-key";
+const VARIABLE = "GROVEINDEX_PUSH_REMOTE_KEY";
+process.env[VARIABLE] = KEY;
+
+const code = (c: string, text?: string) => (e: unknown) => {
+  assert.ok(e instanceof GroveIndexError, String(e));
+  assert.equal(e.code, c);
+  if (text !== undefined) assert.ok(e.message.includes(text), e.message);
+  return true;
+};
+
+describe("put and remove over loopback HTTP", () => {
+  const dirs: string[] = [];
+  const locals: LocalIndex[] = [];
+  const servers: GroveIndexServer[] = [];
+  after(async () => {
+    for (const s of servers) await s.close();
+    for (const l of locals) l.close();
+    await cleanup(...dirs);
+  });
+
+  async function open(bodyLimit?: number) {
+    const dir = await tempDir("push-remote");
+    dirs.push(dir);
+    const local = await LocalIndex.open({
+      dir,
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    locals.push(local);
+    const server = await startServer({
+      indexes: [local],
+      key: KEY,
+      host: "127.0.0.1",
+      ...(bodyLimit !== undefined && { bodyLimit }),
+    });
+    servers.push(server);
+    const remote = await RemoteIndex.open({ url: server.url, keyVariable: VARIABLE });
+    return { remote, server };
+  }
+
+  it("puts markdown, a batch and a caller-side file; finds them with provenance", async () => {
+    const { remote } = await open();
+    const files = await tempDir("push-remote-files");
+    dirs.push(files);
+    await writeFile(join(files, "note.md"), "# Harbour\nfishing boats at the harbour");
+    const client = { name: "agent", version: "1.2" };
+    const one = await remote.put(
+      {
+        id: "a",
+        markdown: "lantern glowing on a wooden porch",
+        via: "fetch",
+        sourceUri: "https://example.test/a",
+        retrievedAt: "2026-01-01T00:00:00Z",
+      },
+      { client },
+    );
+    assert.deepEqual(one.written, ["a"]);
+    const batch = await remote.put([
+      { id: "b", markdown: "granite quarry above the valley" },
+      { id: "c", file: join(files, "note.md") },
+    ]);
+    assert.deepEqual(batch.written.sort(), ["b", "c"]);
+
+    const hit = (await remote.find({ words: "lantern", limit: 5 })).hits.find((h) => h.id === "a");
+    assert.equal(hit?.provenance.origin, "push");
+    assert.equal(hit?.provenance.via, "fetch");
+    assert.equal(hit?.provenance.sourceUri, "https://example.test/a");
+    assert.equal(hit?.provenance.retrievedAt, "2026-01-01T00:00:00Z");
+    assert.ok(hit?.provenance.pushedAt);
+    assert.deepEqual(hit?.provenance.client, client);
+    assert.ok((await remote.find({ words: "harbour", limit: 5 })).hits.some((h) => h.id === "c"));
+
+    const same = await remote.put({ id: "b", markdown: "granite quarry above the valley" });
+    assert.deepEqual(same.written, []);
+    assert.deepEqual(same.unchanged, ["b"]);
+    const changed = await remote.put({ id: "b", markdown: "basalt cliffs above the sea" });
+    assert.deepEqual(changed.written, ["b"]);
+    assert.ok((await remote.find({ words: "basalt", limit: 5 })).hits.some((h) => h.id === "b"));
+
+    assert.equal((await remote.remove(["a", "nope"])).removed, 1);
+    assert.ok(!(await remote.find({ words: "lantern", limit: 5 })).hits.some((h) => h.id === "a"));
+  });
+
+  it("carries unsupported_media across the wire", async () => {
+    const { remote } = await open();
+    await assert.rejects(
+      remote.put({ id: "x", bytes: Buffer.from("x").toString("base64"), mediaType: "video/mp4" }),
+      code("unsupported_media", "video/mp4"),
+    );
+  });
+
+  it("refuses a request that names a file", async () => {
+    const { server } = await open();
+    const response = await fetch(`${server.url}/v1/indexes/default/put`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ documents: [{ id: "f", file: "/etc/hostname" }] }),
+    });
+    assert.equal(response.status, 400);
+    const body = (await response.json()) as { error: { code: string; details: { id: string } } };
+    assert.equal(body.error.code, "invalid_input");
+    assert.equal(body.error.details.id, "f");
+  });
+
+  it("refuses a body over the server's limit, naming it", async () => {
+    const { remote } = await open(2048);
+    await assert.rejects(
+      remote.put({ id: "big", markdown: "word ".repeat(2000) }),
+      code("invalid_input", "2048"),
+    );
+  });
+
+  it("keeps a folder's documents apart from pushed ones", async () => {
+    const { remote } = await open();
+    const root = await tempDir("push-remote-folder");
+    dirs.push(root);
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, "kept.md"), "folder kept words");
+    const folder = folderSource(root);
+    await syncSource(remote, folder);
+    const folderId = (await remote.find({ words: "folder", limit: 5 })).hits[0]?.id as string;
+    assert.ok(folderId);
+    await remote.put({ id: "pushed", markdown: "lantern porch" });
+    await syncSource(remote, folder);
+    assert.ok(
+      (await remote.find({ words: "lantern", limit: 5 })).hits.some((h) => h.id === "pushed"),
+    );
+    await assert.rejects(remote.put({ id: folderId, markdown: "mine" }), code("invalid_input"));
+  });
+});

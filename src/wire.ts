@@ -1,6 +1,14 @@
 /** The HTTP wire of the index contract: operation names, request schemas, and how errors cross. */
 import { z } from "zod";
-import type { Example, FindQuery, HeldViewsRequest, RankRequest, SyncRequest } from "./contract.ts";
+import type {
+  Example,
+  FindQuery,
+  HeldViewsRequest,
+  PutDocument,
+  PutOptions,
+  RankRequest,
+  SyncRequest,
+} from "./contract.ts";
 import type { GroveIndexErrorCode } from "./errors.ts";
 
 export const OPERATIONS = [
@@ -12,6 +20,8 @@ export const OPERATIONS = [
   "find",
   "example-vector",
   "rank",
+  "put",
+  "remove",
 ] as const;
 export type Operation = (typeof OPERATIONS)[number];
 
@@ -81,6 +91,7 @@ const syncRequest = z.object({
   head: z.string().optional(),
   rebuild: z.boolean().optional(),
   vectorsBy: z.array(z.object({ id: z.string(), revision: z.string() })).optional(),
+  origin: z.string().optional(),
 });
 
 const example = z.union([
@@ -116,6 +127,29 @@ const heldViews = z.object({
 const exampleVector = z.object({ example, space: z.string().optional() });
 const rank = z.object({ ids: z.array(z.string()) });
 
+const putDocument = z
+  .object({
+    id: z.string(),
+    markdown: z.string().optional(),
+    bytes: z.string().optional(),
+    mediaType: z.string().optional(),
+    uri: z.string().optional(),
+    fields: z.record(z.string(), fieldValue).optional(),
+    metadata: z.record(z.string(), z.unknown()).optional(),
+    anchors: z.array(z.object({ anchor, text: z.string() })).optional(),
+    screenshot: z.string().optional(),
+    collection: z.string().optional(),
+    via: z.string().optional(),
+    sourceUri: z.string().optional(),
+    retrievedAt: z.string().optional(),
+  })
+  .strict();
+const put = z.object({
+  documents: z.union([putDocument, z.array(putDocument)]),
+  client: z.object({ name: z.string(), version: z.string() }).optional(),
+});
+const remove = z.object({ ids: z.union([z.string(), z.array(z.string())]) });
+
 export interface RequestBodies {
   describe: Record<string, never>;
   status: Record<string, never>;
@@ -125,6 +159,8 @@ export interface RequestBodies {
   find: FindQuery;
   "example-vector": { example: Example; space?: string };
   rank: RankRequest;
+  put: { documents: PutDocument | PutDocument[] } & PutOptions;
+  remove: { ids: string | string[] };
 }
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
@@ -136,6 +172,8 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   find: findQuery,
   "example-vector": exampleVector,
   rank,
+  put,
+  remove,
 };
 
 export interface ErrorBody {

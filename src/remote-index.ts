@@ -10,8 +10,12 @@ import {
   type IndexDescription,
   type IndexStatus,
   type PendingResult,
+  type PutDocument,
+  type PutOptions,
+  type PutResult,
   type RankRequest,
   type RankResult,
+  type RemoveResult,
   type SyncContent,
   type SyncDocument,
   type SyncRequest,
@@ -22,6 +26,7 @@ import {
 import { type Embedder, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
+import { readPutFile } from "./push.ts";
 import { documentText } from "./source.ts";
 import { DEFAULT_KEY_VARIABLE, isErrorCode, type Operation, operationPath } from "./wire.ts";
 
@@ -134,12 +139,13 @@ export class RemoteIndex implements Index {
     return { ...(await this.call<IndexStatus>("status", {})), backend: "remote" };
   }
 
-  async put(): Promise<never> {
-    throw new GroveIndexError("invalid_input", "not yet");
+  async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutResult> {
+    const read = await Promise.all([documents].flat().map((d) => readPutFile(d)));
+    return this.call("put", { documents: read, ...(options.client && { client: options.client }) });
   }
 
-  async remove(): Promise<never> {
-    throw new GroveIndexError("invalid_input", "not yet");
+  remove(ids: string | string[]): Promise<RemoveResult> {
+    return this.call("remove", { ids: [ids].flat() });
   }
 
   pending(request: SyncRequest): Promise<PendingResult> {
