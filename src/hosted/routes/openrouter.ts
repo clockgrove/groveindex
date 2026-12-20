@@ -98,7 +98,10 @@ export const openrouter: RouteFactory = (ctx) => {
         });
         const usage: RouteUsage = {};
         if (res.usage?.promptTokens !== undefined) usage.promptTokens = res.usage.promptTokens;
-        if (res.usage?.cost !== undefined) usage.cost = res.usage.cost;
+        if (res.usage?.cost !== undefined) {
+          usage.cost = res.usage.cost;
+          if (Number.isFinite(res.usage.cost)) ctx.record?.({ usd: res.usage.cost });
+        }
         if (res.usage?.isByok !== undefined) usage.isByok = res.usage.isByok;
         return { vectors, usage };
       } catch (err) {

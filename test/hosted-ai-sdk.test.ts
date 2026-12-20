@@ -205,7 +205,7 @@ describe("hosted embedders through the AI SDK routes", () => {
     });
   }
 
-  it("pins the gateway to one upstream with no fallbacks", async () => {
+  it("lets the gateway pick any zero-data-retention host, pinning none", async () => {
     const c = CASES[0]!;
     const rec = recorder((s) => json(c.respond(c.count(s.body), c.dim)));
     await hostedEmbedder({
@@ -220,9 +220,38 @@ describe("hosted embedders through the AI SDK routes", () => {
     assert.equal(s.headers["ai-embedding-model-specification-version"] !== undefined, true);
     assert.equal(s.headers["ai-model-id"], "mistral/mistral-embed");
     const opts = JSON.stringify(s.body) + JSON.stringify(s.headers);
-    assert.ok(opts.includes('"only":["mistral"]'));
-    assert.ok(opts.includes('"order":["mistral"]'));
+    assert.ok(opts.includes('"zeroDataRetention":true'));
+    assert.ok(opts.includes('"disallowPromptTraining":true'));
+    assert.ok(!opts.includes('"only"') && !opts.includes('"order"'));
     assert.ok(!opts.includes("models"));
+  });
+
+  it("turns a rejected key into credential_missing naming the caller's variable", async () => {
+    const rec = recorder(() =>
+      json({ error: { message: "Invalid API key", type: "authentication_error" } }, 401),
+    );
+    const e = hostedEmbedder({
+      route: "gateway",
+      vendor: "mistral",
+      model: "mistral-embed",
+      key: { keyEnv: "MY_GATEWAY_KEY" },
+      env: { MY_GATEWAY_KEY: KEY },
+      fetch: rec.fn,
+    });
+    await assert.rejects(e.embedTexts(["a"]), (err: unknown) => {
+      const x = err as { code: string; message: string; hint: string; details: object };
+      assert.equal(x.code, "credential_missing");
+      assert.equal(x.hint, "set MY_GATEWAY_KEY to a valid gateway API key");
+      assert.deepEqual(x.details, {
+        route: "gateway",
+        vendor: "mistral",
+        model: "mistral-embed",
+        keyEnv: "MY_GATEWAY_KEY",
+        status: 401,
+      });
+      assert.ok(!JSON.stringify(x).includes("AI_GATEWAY_API_KEY") && !x.message.includes(KEY));
+      return true;
+    });
   });
 
   it("asks openai and google for the configured dimension", async () => {

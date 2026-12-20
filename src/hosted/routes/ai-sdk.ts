@@ -22,15 +22,13 @@ type Item = string | Uint8Array;
 interface Call {
   values: string[];
   providerOptions?: ProviderOptions;
-  dimensions?: number;
 }
 
 interface Built {
   model: EmbeddingModel;
-  /** The call's values, provider options and requested dimensions for one batch of one kind. */
+  /** The call's values and provider options for one batch of one kind. */
   call?: (kind: EmbedderInput, items: Item[]) => Call;
   providerOptions?: ProviderOptions;
-  dimensions?: number;
   /** What the response says the call cost, if it says. */
   cost?: (result: EmbedResult) => RouteCost | undefined;
 }
@@ -60,7 +58,6 @@ function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>
         const call: Call = b.call?.(kind, items) ?? {
           values: items as string[],
           ...(b.providerOptions ? { providerOptions: b.providerOptions } : {}),
-          ...(b.dimensions === undefined ? {} : { dimensions: b.dimensions }),
         };
         const { embedMany } = await loadPeer<typeof Ai>("ai");
         try {
@@ -68,7 +65,6 @@ function sdkRoute(route: RouteName, build: (ctx: RouteContext) => Promise<Built>
             model: b.model,
             values: call.values,
             ...(call.providerOptions ? { providerOptions: call.providerOptions } : {}),
-            ...(call.dimensions === undefined ? {} : { dimensions: call.dimensions }),
           });
           const cost = b.cost?.(result);
           if (cost) ctx.record?.(cost);
@@ -126,20 +122,28 @@ function cohereCost(result: EmbedResult): RouteCost | undefined {
   return Object.keys(units).length > 0 ? { billedUnits: units } : undefined;
 }
 
+/** The provider option each vendor's model takes its size in; the Gateway hands it to whichever host it picks. */
+const GATEWAY_DIMENSION: Record<string, string> = {
+  openai: "dimensions",
+  google: "outputDimensionality",
+  cohere: "outputDimension",
+};
+
 export const gateway = sdkRoute("gateway", async (ctx) => {
   const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
   const provider = createGateway({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
+  const size = GATEWAY_DIMENSION[ctx.vendor];
   return {
     model: textModel(provider, `${ctx.vendor}/${ctx.model}`),
+    // No host is pinned: the Gateway picks any host serving the model with zero data retention.
+    // It ignores the call's own `dimensions`, so the size goes in the vendor's provider options.
     providerOptions: {
       gateway: {
-        only: [ctx.vendor],
-        order: [ctx.vendor],
         zeroDataRetention: true,
         disallowPromptTraining: true,
       },
+      ...(size && resizable("gateway", ctx) ? { [ctx.vendor]: { [size]: ctx.dimension } } : {}),
     },
-    ...(resizable("gateway", ctx) ? { dimensions: ctx.dimension } : {}),
     cost: gatewayCost,
   };
 });

@@ -87,13 +87,12 @@ export function defaultBaseURL(route: RouteName, region?: string): string {
   return ROUTES[route].baseURL;
 }
 
-/** A gateway or OpenRouter request goes to one upstream vendor, whose limit applies. */
+/** A gateway or OpenRouter request goes to one host serving the vendor's model, and the vendor's limit applies. */
 export const GATEWAY_LIMITS: Record<string, number> = {
   openai: 2048,
   google: 100,
   mistral: 32,
   cohere: 96,
-  voyage: 1000,
 };
 
 export function maxInputsFor(route: RouteName, vendor: string): number {
@@ -166,7 +165,8 @@ const OPENROUTER: [string, string, number, EmbedderInput[], number[], string][] 
     3072,
     ["text", "image", "audio", "video"],
     [768, 1536],
-    "google-vertex",
+    // google-vertex serves this model one input per request only, so the batching host is pinned.
+    "google-ai-studio",
   ],
   ["thenlper", "gte-base", 768, ["text"], [], "deepinfra"],
   ["thenlper", "gte-large", 1024, ["text"], [], "deepinfra"],
@@ -246,8 +246,6 @@ export const CATALOG: readonly CatalogModel[] = [
   ...THROUGH_GATEWAY,
   m("gateway", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m("gateway", "google", "gemini-embedding-2", 3072, ["text"], [768, 1536]),
-  m("gateway", "voyage", "voyage-3.5", 1024, ["text"], [256, 512, 2048]),
-  m("gateway", "voyage", "voyage-4", 1024, ["text"], [256, 512, 2048]),
   ...OPENROUTER.map(([vendor, model, dims, inputs, more, provider]) => ({
     ...m("openrouter", vendor, model, dims, inputs, more),
     provider,
