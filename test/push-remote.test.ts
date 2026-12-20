@@ -120,7 +120,7 @@ describe("put and remove over loopback HTTP", () => {
     const { remote } = await open(2048);
     await assert.rejects(
       remote.put({ id: "big", markdown: "word ".repeat(2000) }),
-      code("invalid_input", "2048"),
+      code("payload_too_large", "2048"),
     );
   });
 

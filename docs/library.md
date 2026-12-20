@@ -143,7 +143,7 @@ Readable media types (`READABLE_MEDIA`):
 | image | `image/png`, `image/jpeg`, `image/webp`, `image/gif`                                                          |
 | audio | `audio/wav`, `audio/x-wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`                                           |
 
-A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)); GroveIndex keeps no copy of a pushed file. Another media type is `unsupported_media`. A body over `bodyLimit` is `invalid_input`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, taking the media type from the extension.
+A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)); GroveIndex keeps no copy of a pushed file. Another media type is `unsupported_media`. A body over `bodyLimit` is `payload_too_large`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, taking the media type from the extension.
 
 `put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is `{ written, unchanged, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`, with `written` and `unchanged` as id lists. Re-sending unchanged content writes nothing. Provenance does not count as content.
 
