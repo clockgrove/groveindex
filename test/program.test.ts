@@ -16,7 +16,7 @@ import {
   type SourceDocument,
   syncSource,
   toBase64,
-} from "groveindex";
+} from "@clockgrove/groveindex";
 
 const FIELDS = {
   kind: "string",

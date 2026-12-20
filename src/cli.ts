@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
 import type { Example, FindQuery, Index } from "./contract.ts";
+import type { BlobSourceSettings } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import { startServer } from "./server.ts";
@@ -38,17 +39,70 @@ function parseCount(name: string, text: string): number {
   return n;
 }
 
+const CREDENTIAL_FIELDS = [
+  "accessKeyId",
+  "secretAccessKey",
+  "sessionToken",
+  "accountName",
+  "accountKey",
+  "serviceAccountKey",
+] as const;
+
+export interface BlobFlags {
+  blobSource?: string;
+  blobEndpoint?: string;
+  blobRegion?: string;
+  blobCredential?: string[];
+}
+
+/** The blob source the serve flags describe; credentials are names of environment variables. */
+export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined {
+  const credentials = o.blobCredential ?? [];
+  if (o.blobSource === undefined) {
+    if (o.blobEndpoint !== undefined || o.blobRegion !== undefined || credentials.length > 0) {
+      throw invalid(
+        "--blob-endpoint, --blob-region and --blob-credential need --blob-source.",
+        "Add --blob-source <uri>.",
+      );
+    }
+    return undefined;
+  }
+  const credentialsEnv: Record<string, string> = {};
+  for (const c of credentials) {
+    const at = c.indexOf("=");
+    const field = at < 0 ? "" : c.slice(0, at);
+    const variable = at < 0 ? "" : c.slice(at + 1);
+    if (!(CREDENTIAL_FIELDS as readonly string[]).includes(field) || variable === "") {
+      throw invalid(
+        `--blob-credential must be <field=VARIABLE>, not "${c}".`,
+        `field is one of ${CREDENTIAL_FIELDS.join(", ")}; VARIABLE names an environment variable.`,
+      );
+    }
+    credentialsEnv[field] = variable;
+  }
+  const options = {
+    ...(o.blobEndpoint !== undefined && { endpoint: o.blobEndpoint }),
+    ...(o.blobRegion !== undefined && { region: o.blobRegion }),
+  };
+  return {
+    uri: o.blobSource,
+    ...(Object.keys(options).length > 0 && { options }),
+    ...(credentials.length > 0 && { credentialsEnv }),
+  };
+}
+
 /**
  * `gidx serve`: the local index of the folder over HTTP until SIGINT or SIGTERM.
  * The MCP endpoint is served at /mcp over the same index, behind the same key.
  */
 export async function serveCommand(
-  o: Globals & { host?: string; port?: string },
+  o: Globals & { host?: string; port?: string } & BlobFlags,
   io: Io,
 ): Promise<void> {
   if (o.remote !== undefined) {
     throw invalid("serve runs the local index of the folder.", "Drop --remote.");
   }
+  const blobSource = blobSourceOptions(o);
   const index = await openSurfaceIndex(o);
   let server: Awaited<ReturnType<typeof startServer>>;
   try {
@@ -58,6 +112,7 @@ export async function serveCommand(
       host: o.host ?? "127.0.0.1",
       port: o.port === undefined ? 7700 : parseCount("--port", o.port),
       mcp: mcpHttpHandler(() => ({ folder: o.folder, index: async () => index })),
+      ...(blobSource !== undefined && { blobSource }),
     });
   } catch (e) {
     await closeIndex(index);
@@ -209,8 +264,34 @@ function build(io: Io): Command {
     .description("run the GroveIndex server over the folder's index")
     .option("--host <host>", "the address to listen on", "127.0.0.1")
     .option("--port <n>", "the port; 0 picks any free one", "7700")
-    .action((o: { host: string; port: string }, cmd: Command) =>
-      serveCommand({ ...globals(cmd), host: o.host, port: o.port }, io),
+    .option(
+      "--blob-source <uri>",
+      "read byte-less views by hash from this content-addressed source: <root>/sha256/<hex> (a folder, s3://, az:// or gs://)",
+    )
+    .option(
+      "--blob-endpoint <url>",
+      "the blob source's endpoint: an S3-compatible, Azure Blob or GCS endpoint",
+    )
+    .option("--blob-region <name>", "the blob source's region")
+    .option(
+      "--blob-credential <field=VARIABLE>",
+      "a credential field read from this environment variable; repeatable",
+      (v: string, all: string[]) => [...all, v],
+      [] as string[],
+    )
+    .action((o: BlobFlags & { host: string; port: string }, cmd: Command) =>
+      serveCommand(
+        {
+          ...globals(cmd),
+          host: o.host,
+          port: o.port,
+          ...(o.blobSource !== undefined && { blobSource: o.blobSource }),
+          ...(o.blobEndpoint !== undefined && { blobEndpoint: o.blobEndpoint }),
+          ...(o.blobRegion !== undefined && { blobRegion: o.blobRegion }),
+          blobCredential: o.blobCredential ?? [],
+        },
+        io,
+      ),
     );
 
   sub("mcp")

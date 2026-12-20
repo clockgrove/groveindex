@@ -1,0 +1,11 @@
+{
+  "name": "blob-store-example",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "groveindex": "0.0.0"
+  }
+}

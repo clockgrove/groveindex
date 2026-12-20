@@ -35,6 +35,8 @@ export type {
   SourceRow,
 } from "./store.ts";
 export { MemoryStore } from "./memory-store.ts";
+export { blobKey, openBlobSource } from "./blob-source.ts";
+export type { BlobRead, BlobSource, BlobSourceSettings } from "./blob-source.ts";
 export { openStore } from "./open-store.ts";
 export type {
   CredentialsEnv,
@@ -54,3 +56,41 @@ export { MODEL_MANIFEST } from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 
 export { RRF_K } from "./find.ts";
+
+export {
+  isStoreError,
+  openBlobStore,
+  STORE_ERROR_KINDS,
+  STORE_OPERATIONS,
+  StoreError,
+  StoreRegistry,
+} from "./blob-store.ts";
+export type {
+  AdapterContext,
+  AuthKind,
+  BlobStore,
+  CredentialAnswer,
+  CredentialKind,
+  CredentialRequest,
+  CredentialSource,
+  LearnedBy,
+  OpenBlobStoreOptions,
+  OperationReport,
+  OperationState,
+  ShareOptions,
+  StoreAdapter,
+  StoreBackend,
+  StoreDescription,
+  StoreErrorKind,
+  StoreOperation,
+  StoreRegistryOptions,
+} from "./blob-store.ts";
+export { fileAdapter } from "./blob-store-file.ts";
+export { httpsAdapter } from "./blob-store-https.ts";
+export { runStoreSuite, withStoreFaults } from "./blob-store-suite.ts";
+export type {
+  FaultCall,
+  StoreSuiteCheck,
+  StoreSuiteOptions,
+  StoreSuiteReport,
+} from "./blob-store-suite.ts";
