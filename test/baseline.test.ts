@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -13,7 +13,6 @@ import {
   baselineReadiness,
   installedFfmpegPath,
   setupBaseline,
-  tessdataDir,
 } from "../src/baseline.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import type { ModelManifest } from "../src/model-manifest.ts";
@@ -54,11 +53,9 @@ function model(id: string, base: string): ModelManifest {
 }
 
 const ffmpegBinary = Buffer.from("fake-ffmpeg-binary");
-const tess = Buffer.from("fake-tessdata");
 const browserBinary = Buffer.from("fake-browser");
 
 async function pins(base: string, browserPinned = true): Promise<BaselinePins> {
-  files["/tess"] = tess;
   const gz = gzipSync(ffmpegBinary);
   files["/ffmpeg-linux-x64.gz"] = gz;
   return {
@@ -66,12 +63,6 @@ async function pins(base: string, browserPinned = true): Promise<BaselinePins> {
       siglip2: model("siglip2", base),
       clap: model("clap", base),
       whisper: model("whisper", base),
-    },
-    ocr: {
-      ...BASELINE_PINS.ocr,
-      url: `${base}/tess`,
-      sha256: sha(tess),
-      bytes: tess.length,
     },
     ffmpeg: {
       release: "b6.1.1",
@@ -131,7 +122,6 @@ describe("baseline", () => {
     }
     assert.equal(first.pieces.ffmpeg.bytes, ffmpegBinary.length);
     assert.equal(calls.length, 1);
-    assert.ok((await stat(join(tessdataDir(dir, p), "eng.traineddata"))).isFile());
     hits.length = 0;
     const second = await run();
     assert.equal(second.ready, true);
@@ -145,10 +135,10 @@ describe("baseline", () => {
     const dir = await tmp();
     const options = { modelsDir: dir, platform: PLATFORM, pins: p, installBrowser: installer([]) };
     await setupBaseline(options);
-    await writeFile(join(tessdataDir(dir, p), "eng.traineddata"), "bad");
+    await writeFile(installedFfmpegPath(dir, PLATFORM, p), "bad");
     hits.length = 0;
     await setupBaseline(options);
-    assert.deepEqual(hits, ["/tess"]);
+    assert.deepEqual(hits, ["/ffmpeg-linux-x64.gz"]);
   });
 
   it("throws hash_mismatch for a gz that does not match its pin", async () => {
@@ -186,7 +176,7 @@ describe("baseline", () => {
     assert.equal(r.ready, false);
     assert.deepEqual(
       Object.values(r.pieces).map((x) => x.installed),
-      Array(6).fill(false),
+      Array(5).fill(false),
     );
     assert.ok(installedFfmpegPath("/m", PLATFORM).endsWith("ffmpeg/b6.1.1/ffmpeg"));
   });

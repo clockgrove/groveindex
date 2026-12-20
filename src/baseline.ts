@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { chmod, mkdir, readFile, rename, rm, stat } from "node:fs/promises";
-import { createRequire } from "node:module";
+import { chmod, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -44,13 +43,6 @@ export interface BrowserBuild {
 
 export interface BaselinePins {
   models: { siglip2: ModelManifest; clap: ModelManifest; whisper: ModelManifest };
-  ocr: {
-    engineVersion: string;
-    commit: string;
-    url: string;
-    sha256: string;
-    bytes: number;
-  };
   ffmpeg: { release: string; base: string; builds: Record<string, FfmpegBuild> };
   browser: { version: string; builds: Record<string, BrowserBuild> };
 }
@@ -61,8 +53,6 @@ const FFMPEG_WIN64: FfmpegBuild = {
   sha256: "04e1307997530f9cf2fe35cba2ca7e8875ca91da02f89d6c7243df819c94ad00",
   bytes: 82797568,
 };
-
-const OCR_COMMIT = "e12c65a915945e4c28e237a9b52bc4a8f39a0cec";
 
 // The headless shell's sha256 and size are filled from the downloaded build.
 const BROWSER_WIN64: BrowserBuild = {
@@ -77,13 +67,6 @@ export const BASELINE_PINS: BaselinePins = {
     siglip2: MODEL_MANIFEST,
     clap: CLAP_MANIFEST,
     whisper: speechManifest(DEFAULT_SPEECH_MODEL),
-  },
-  ocr: {
-    engineVersion: "2.26.0",
-    commit: OCR_COMMIT,
-    url: `https://raw.githubusercontent.com/tesseract-ocr/tessdata_best/${OCR_COMMIT}/eng.traineddata`,
-    sha256: "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba",
-    bytes: 15400601,
   },
   ffmpeg: {
     release: FFMPEG_RELEASE,
@@ -162,10 +145,6 @@ function platformKey(p: Platform = { platform: process.platform, arch: process.a
   return p.platform === "win32" && p.arch === "arm64" ? "win32-x64" : `${p.platform}-${p.arch}`;
 }
 
-export function tessdataDir(modelsDir: string, pins: BaselinePins = BASELINE_PINS): string {
-  return join(modelsDir, "tessdata", pins.ocr.commit);
-}
-
 export function installedFfmpegPath(
   modelsDir: string,
   platform?: Platform,
@@ -199,15 +178,6 @@ async function manifestPresent(dir: string, m: ModelManifest): Promise<boolean> 
   return true;
 }
 
-async function liteparseVersion(): Promise<string | undefined> {
-  try {
-    const file = createRequire(import.meta.url).resolve("@llamaindex/liteparse/package.json");
-    return (JSON.parse(await readFile(file, "utf8")) as { version?: string }).version;
-  } catch {
-    return undefined;
-  }
-}
-
 export async function baselineReadiness(
   modelsDir: string,
   options: BaselineReadinessOptions = {},
@@ -228,17 +198,6 @@ export async function baselineReadiness(
       path: dir,
     };
   }
-  const tess = join(tessdataDir(modelsDir, pins), "eng.traineddata");
-  pieces.ocr = {
-    installed:
-      (await sizeOf(tess)) === pins.ocr.bytes &&
-      (await liteparseVersion()) === pins.ocr.engineVersion,
-    version: `liteparse@${pins.ocr.engineVersion}+eng@${pins.ocr.commit}`,
-    bytes: pins.ocr.bytes,
-    title: BASELINE_TITLES.ocr,
-    hosts: ["raw.githubusercontent.com"],
-    path: dirname(tess),
-  };
   const ff = pins.ffmpeg.builds[key];
   const ffPath = installedFfmpegPath(modelsDir, options.platform, pins);
   pieces.ffmpeg = {
@@ -267,17 +226,6 @@ export async function baselineReadiness(
     path: brPath,
   };
   return { ready: BASELINE_PIECES.every((n) => pieces[n].installed), pieces };
-}
-
-async function setupOcr(modelsDir: string, pins: BaselinePins, download: Download) {
-  const file = join(tessdataDir(modelsDir, pins), "eng.traineddata");
-  if ((await sha256File(file)) === pins.ocr.sha256) return;
-  await download({
-    urls: [pins.ocr.url],
-    version: pins.ocr.commit,
-    sha256: pins.ocr.sha256,
-    path: `tessdata/${pins.ocr.commit}/eng.traineddata`,
-  });
 }
 
 async function setupFfmpeg(
@@ -383,8 +331,6 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
     });
     if (name === "whisper") await chooseSpeech(modelsDir, DEFAULT_SPEECH_MODEL);
   }
-  say(`ocr: ${BASELINE_TITLES.ocr}`);
-  await setupOcr(modelsDir, pins, download);
   say(`ffmpeg: ${BASELINE_TITLES.ffmpeg}`);
   await setupFfmpeg(modelsDir, pins, download, options.platform);
   say(`browser: ${BASELINE_TITLES.browser}`);

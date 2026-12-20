@@ -204,7 +204,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       "setup",
       {
         description:
-          "Install and verify GroveIndex's whole local baseline (SigLIP 2, CLAP, Whisper, OCR data, FFmpeg, the browser) and return each piece's readiness.",
+          "Install and verify GroveIndex's whole local baseline (SigLIP 2, CLAP, Whisper, FFmpeg, the browser) and return each piece's readiness.",
         inputSchema: {},
         outputSchema: loose,
       },

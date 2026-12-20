@@ -2,8 +2,10 @@
 
 **Search a media library by words or by example, on your own machine.**
 
-[![CI](https://github.com/clockgrove/groveindex/actions/workflows/ci.yml/badge.svg?event=merge_group)](https://github.com/clockgrove/groveindex/actions/workflows/ci.yml?query=event%3Amerge_group)
-[![License: MIT](https://img.shields.io/github/license/clockgrove/groveindex)](LICENSE)
+[![npm](https://img.shields.io/npm/v/@clockgrove/groveindex)](https://www.npmjs.com/package/@clockgrove/groveindex)
+[![CI](https://github.com/clockgrove/groveindex/actions/workflows/ci.yml/badge.svg)](https://github.com/clockgrove/groveindex/actions/workflows/ci.yml)
+[![Node](https://img.shields.io/node/v/@clockgrove/groveindex)](https://www.npmjs.com/package/@clockgrove/groveindex)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 GroveIndex searches a media library (images, audio, video, podcasts, web pages and documents) by words or by example. It runs on your own machine, for people and for agents. Hits show the moment that matched: a frame, a spoken sentence, a section.
 
@@ -357,7 +359,7 @@ In local mode with the models installed, GroveIndex sends nothing. Each row belo
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Folder images, audio and video          | Nothing. Local models rank them.                                                                                                                                                                                  |
 | Folder documents                        | Nothing, unless you name a hosted converter with `--convert-with`; then the document goes to that service.                                                                                                        |
-| `gidx setup`                            | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails, and to `github.com`, `raw.githubusercontent.com` and `cdn.playwright.dev`. Indexing afterwards sends nothing.          |
+| `gidx setup`                            | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails, and to `github.com` and `cdn.playwright.dev`. Indexing afterwards sends nothing.                                       |
 | Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                        |
 | Web pages                               | The local browser loads each page, from the page's own hosts. `gidx setup` downloads the browser.                                                                                                                 |
 | Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. The example image never leaves. |
@@ -404,7 +406,7 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 | CLAP                   | sound           | 246,243,365 bytes   | Apache 2.0 |
 | Whisper large-v3-turbo | speech          | 2,991,020,839 bytes | MIT        |
 
-`gidx setup` installs the three models, English OCR data, FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB, by platform): about 4.3 GB in all. Every piece is pinned by version and sha256, and checked on setup. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
+`gidx setup` installs the three models, FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB, by platform): about 4.3 GB in all. Every piece is pinned by version and sha256, and checked on setup. Scanned PDFs and images are read by OCR in English with no setup: GroveConvert's install carries the OCR data. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
 
 - Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - FFmpeg, for audio other than WAV and for video: installed by `gidx setup`, unless one is on `PATH` or named.

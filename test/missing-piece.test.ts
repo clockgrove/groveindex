@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { folderConversions } from "../src/conversion.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { loadClap } from "../src/clap.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
@@ -11,7 +10,6 @@ import { loadWhisper } from "../src/whisper.ts";
 import { DEFAULT_VIEWPORT } from "../src/web/capture.ts";
 import { type ChromiumLike, playwrightCapture } from "../src/web/playwright.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
-import { imagePdf, textPng } from "./helpers/documents.ts";
 
 const dirs: string[] = [];
 const scratch = async (): Promise<string> => {
@@ -124,19 +122,5 @@ describe("an error caused by a missing baseline piece names it and the fix", () 
       },
     );
     assert.equal(given, shell);
-  });
-
-  it("ocr: a scanned page converted without OCR keeps a needs_ocr warning that names the fix", async () => {
-    const root = await scratch();
-    const state = await scratch();
-    const file = join(root, "scan.pdf");
-    await mkdir(root, { recursive: true });
-    await writeFile(file, imagePdf(await textPng("Marble foxes sing in winter")));
-    const conversions = folderConversions(root, { stateDir: state });
-    await conversions.load("scan.pdf", file, await stat(file));
-    const status = await conversions.status();
-    const warning = status.warnings.find((w) => w.id === "scan.pdf" && w.code === "needs_ocr");
-    assert.ok(warning, JSON.stringify(status.warnings));
-    assertNamesPiece(warning.message, warning.details, "ocr");
   });
 });

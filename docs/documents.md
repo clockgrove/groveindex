@@ -74,7 +74,7 @@ A web scrape or crawl result in the `firecrawl` format, and a retrieve or blob f
 
 The converter is chosen by id. Converters the call or the collection's settings name run first, for the media types they accept; then GroveConvert's own local choice. A hosted converter, which sends the file off the machine, runs only when named: by the call (`convertWith`, `gidx index --convert-with <id>`) or by the collection's settings (`convertWith` when opening the local index). A file that no converter accepts is indexed by its fields and listed as a warning in `gidx status`.
 
-A scanned PDF with no text layer, and an image, are read by OCR on this machine with LiteParse's Tesseract and the English data `gidx setup` installed. An image keeps its image view and gains text views. LiteParse is a dependency of GroveIndex, pinned exactly, so there is no peer to install; nothing is fetched while indexing. While the OCR data is not installed, a scanned file carries the `needs_ocr` conversion warning, which names the piece and says to run `gidx setup`.
+A scanned PDF with no text layer, and an image, are read by OCR in English on this machine through GroveConvert's LiteParse converter. GroveConvert's install carries LiteParse and the English OCR data, so there is no peer to install, no setup step and nothing fetched while indexing. An image keeps its image view and gains text views. A page OCR still reads no text from carries the `needs_ocr` conversion warning.
 
 Under the state directory, `conversions/` keeps:
 

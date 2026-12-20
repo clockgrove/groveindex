@@ -65,7 +65,6 @@ async function exercise(client: Client, folder: string, withSetup: boolean) {
     "siglip2",
     "clap",
     "whisper",
-    "ocr",
     "ffmpeg",
     "browser",
   ]);
@@ -250,7 +249,7 @@ describe("the MCP setup tool", () => {
     const readiness = {
       ready: true,
       pieces: Object.fromEntries(
-        ["siglip2", "clap", "whisper", "ocr", "ffmpeg", "browser"].map((n) => [n, piece(n)]),
+        ["siglip2", "clap", "whisper", "ffmpeg", "browser"].map((n) => [n, piece(n)]),
       ),
     } as unknown as BaselineReadiness;
     const server = createMcpServer({

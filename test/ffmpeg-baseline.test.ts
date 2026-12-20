@@ -8,12 +8,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { gzipSync } from "node:zlib";
 import { audioDecoders, decodeAudio, FFMPEG_ARGS, resolveFfmpeg } from "../src/audio.ts";
-import {
-  BASELINE_PINS,
-  type BaselinePins,
-  installedFfmpegPath,
-  setupBaseline,
-} from "../src/baseline.ts";
+import { type BaselinePins, installedFfmpegPath, setupBaseline } from "../src/baseline.ts";
 import { pendingSource, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
@@ -66,14 +61,11 @@ function model(id: string): ModelManifest {
 
 /** Pins whose FFmpeg build is `script`, served gzipped from the loopback server. */
 function pins(script: Buffer): BaselinePins {
-  const tess = Buffer.from("fake-tessdata");
   const browser = Buffer.from("fake-browser");
   const gz = gzipSync(script);
-  files["/tess"] = tess;
   files["/ffmpeg-linux-x64.gz"] = gz;
   return {
     models: { siglip2: model("siglip2"), clap: model("clap"), whisper: model("whisper") },
-    ocr: { ...BASELINE_PINS.ocr, url: `${base}/tess`, sha256: sha(tess), bytes: tess.length },
     ffmpeg: {
       release: "b6.1.1",
       base,

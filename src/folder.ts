@@ -1,10 +1,8 @@
 /**
  * A plain folder as a source: each file is a document whose id is its path relative to the folder.
- * An image file (png, jpg, jpeg, webp, gif) is one image view; when OCR is on it also has the text
- * views LiteParse reads from it, after the image view, and its version says so, so it is read again
- * once setup installs the OCR data. A failed OCR leaves just the image view. OCR is on when the pinned
- * `eng.traineddata` is in the models folder (or `ocr` gives other data; `ocr: false` turns it off),
- * is the only data used and is never downloaded. Every other file that is not audio or
+ * An image file (png, jpg, jpeg, webp, gif) is one image view, followed by the text views
+ * GroveConvert's LiteParse reads from it by OCR in English, on this machine. A failed OCR leaves just
+ * the image view. Every other file that is not audio or
  * video is converted to a canonical document through GroveConvert, or read as text or JSON by
  * GroveIndex itself, and has media `text`; its views carry the page, section, slide, sheet range or
  * moment they came from. The source file is not kept, only its conversion and where it came from
@@ -19,7 +17,6 @@
  * The scene threshold and the floor are options and are part of the version and the loaded hash.
  * Without FFmpeg a video yields no views and is indexed by its text and fields alone.
  */
-import { statSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -32,11 +29,9 @@ import {
   isWav,
   resolveFfmpeg,
 } from "./audio.ts";
-import { BASELINE_PINS, tessdataDir } from "./baseline.ts";
 import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
-import { defaultModelsDir } from "./paths.ts";
 import { viewsOf } from "./views.ts";
 import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
 import type { Fields } from "./store.ts";
@@ -178,35 +173,14 @@ export function folderSource(
     env?: NodeJS.ProcessEnv;
     sceneThreshold?: number;
     frameEveryS?: number;
-    /** Where setup put the models; the OCR data is looked for here. Default: the models folder of `env`. */
+    /** Where setup put FFmpeg. Default: the models folder of `env`. */
     modelsDir?: string;
-    /** The OCR data to use, or `false` for none. Default: the pinned English data, when setup installed it. */
-    ocr?: ConversionOptions["ocr"] | false;
-  } & Omit<ConversionOptions, "ocr"> = {},
+  } & ConversionOptions = {},
 ): Source {
-  const modelsDir = options.modelsDir ?? defaultModelsDir(options.env ?? process.env);
-  const installedOcr = (): ConversionOptions["ocr"] => {
-    const tessdataPath = tessdataDir(modelsDir);
-    try {
-      const size = statSync(join(tessdataPath, "eng.traineddata")).size;
-      return size === BASELINE_PINS.ocr.bytes ? { tessdataPath } : undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  // Looked at again by each list(), so data setup installs while this source lives is used.
-  let ocr: ConversionOptions["ocr"];
-  const refreshOcr = () => {
-    ocr = options.ocr === false ? undefined : (options.ocr ?? installedOcr());
-  };
-  refreshOcr();
-  const { ocr: _ocr, ...rest } = options;
-  const conversionOptions: ConversionOptions = rest;
-  Object.defineProperty(conversionOptions, "ocr", { get: () => ocr, enumerable: true });
   const { sceneThreshold, frameEveryS } = checkVideoOptions(options);
   const videoStamp = `scene=${sceneThreshold}:every=${frameEveryS}`;
   const root = resolve(dir);
-  const conversions = folderConversions(root, conversionOptions);
+  const conversions = folderConversions(root, options);
   const NATIVE_IMAGES = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
   const isNative = (ext: string) =>
     NATIVE_IMAGES.has(ext) || AUDIO_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext);
@@ -234,10 +208,9 @@ export function folderSource(
         present.add(relPath);
         const native = isNative(ext);
         const plan = native ? undefined : await conversions.plan(relPath, abs, s);
-        const ocrImage =
-          ocr && NATIVE_IMAGES.has(ext)
-            ? (await conversions.plan(relPath, abs, s)).ocr === true
-            : false;
+        const ocrImage = NATIVE_IMAGES.has(ext)
+          ? (await conversions.plan(relPath, abs, s)).ocr === true
+          : false;
         const undecoded =
           (isVideo || (AUDIO_EXTENSIONS.has(ext) && ext !== "wav")) && ffmpeg() === null;
         out.push({
@@ -290,7 +263,6 @@ export function folderSource(
           details: { folder: dir },
         });
       }
-      refreshOcr();
       const out: SourceDocument[] = [];
       let found: string | null | undefined;
       const present = new Set<string>();
@@ -336,7 +308,6 @@ export function folderSource(
       }
       if (!AUDIO_EXTENSIONS.has(ext)) {
         const only = { bytes, views: [{ view: "", image: bytes }] };
-        if (!ocr) return only;
         const abs = resolveInside(root, doc.path);
         const s = await stat(abs);
         // Only the local OCR converter reads a native image: a hosted one is never called for it.

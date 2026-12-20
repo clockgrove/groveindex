@@ -125,7 +125,6 @@ describe("gidx over a folder with audio", () => {
         "siglip2",
         "clap",
         "whisper",
-        "ocr",
         "ffmpeg",
         "browser",
       ]);
@@ -133,7 +132,7 @@ describe("gidx over a folder with audio", () => {
         assert.equal(p.installed, false);
       }
       const r = await gidx(args);
-      for (const name of ["siglip2", "clap", "whisper", "ocr", "ffmpeg", "browser"]) {
+      for (const name of ["siglip2", "clap", "whisper", "ffmpeg", "browser"]) {
         assert.match(r.stdout, new RegExp(`^baseline ${name}: missing \\(run gidx setup\\)$`, "m"));
       }
     } finally {
