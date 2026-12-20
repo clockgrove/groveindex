@@ -32,6 +32,8 @@ export interface HostedOptions {
   zdr?: boolean;
   /** Route only to providers that do not collect data; openrouter only. */
   dataCollection?: "deny";
+  /** The OpenRouter provider slug to pin; openrouter only. Default: the catalog's, else the vendor. */
+  provider?: string;
   /** Called after each successful request with what it used and cost. */
   onUsage?: (usage: HostedUsage) => void;
 }
@@ -124,13 +126,18 @@ class Hosted implements HostedEmbedder {
       );
     }
     if (
-      (options.zdr !== undefined || options.dataCollection !== undefined) &&
+      (options.zdr !== undefined ||
+        options.dataCollection !== undefined ||
+        options.provider !== undefined) &&
       route !== "openrouter"
     ) {
       throw new GroveIndexError(
         "invalid_input",
-        "zdr and dataCollection apply to the openrouter route only",
+        "zdr, dataCollection and provider apply to the openrouter route only",
       );
+    }
+    if (options.provider === "") {
+      throw new GroveIndexError("invalid_input", "provider must not be empty");
     }
     if (options.dataCollection !== undefined && options.dataCollection !== "deny") {
       throw new GroveIndexError("invalid_input", 'dataCollection must be "deny"');
@@ -293,6 +300,7 @@ class Hosted implements HostedEmbedder {
       ...(o.region === undefined ? {} : { region: o.region }),
       ...(o.zdr === undefined ? {} : { zdr: o.zdr }),
       ...(o.dataCollection === undefined ? {} : { dataCollection: o.dataCollection }),
+      ...(o.provider === undefined ? {} : { provider: o.provider }),
     });
   }
 }

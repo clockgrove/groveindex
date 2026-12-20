@@ -123,13 +123,13 @@ describe("hosted embedders through the OpenRouter route", () => {
     assert.deepEqual(provider, { only: ["openai"], allow_fallbacks: false });
   });
 
-  it("embeds images as image_url parts on a model outside the catalog", async () => {
+  it("embeds images as image_url parts on a multimodal catalog model", async () => {
     const f = fixture("image-batch");
     const rec = fromFixture(f);
     const e = make(rec.fn, {
       vendor: "google",
       model: "gemini-embedding-2",
-      dimension: 4,
+      dimension: 768,
       inputs: ["text", "image"],
     });
     assert.equal(e.id, "openrouter/google/gemini-embedding-2");
@@ -137,7 +137,8 @@ describe("hosted embedders through the OpenRouter route", () => {
     assert.equal(e.embedAudio, undefined);
     const out = await e.embedImages?.([png(1), png(2)]);
     assert.equal(out?.length, 2);
-    assert.deepEqual(Array.from(out?.[1] as Float32Array), [0, 1, 0, 0]);
+    assert.equal(out?.[1]?.length, 768);
+    assert.equal(out?.[1]?.[1], 1);
 
     const s = rec.seen[0] as Seen;
     assert.deepEqual(s.body, f.request);
@@ -204,6 +205,48 @@ describe("hosted embedders through the OpenRouter route", () => {
     );
   });
 
+  it("pins the catalog's provider and sends no dimensions for a fixed-size model", async () => {
+    const rec = replay(
+      () =>
+        new Response(
+          JSON.stringify({
+            id: "gen-emb-4",
+            object: "list",
+            model: "any",
+            data: [{ object: "embedding", index: 0, embedding: [1, ...new Array(1023).fill(0)] }],
+            usage: { prompt_tokens: 1, total_tokens: 1 },
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    );
+    const fixed = make(rec.fn, {
+      vendor: "mistralai",
+      model: "mistral-embed-2312",
+      dimension: 1024,
+    });
+    await fixed.embedTexts(["a"]);
+    const s = rec.seen[0] as Seen;
+    assert.equal("dimensions" in s.body, false);
+    assert.deepEqual(s.body.provider, { only: ["mistral"], allow_fallbacks: false });
+
+    const cohere = make(rec.fn, { vendor: "cohere", model: "embed-v4", dimension: 1024 });
+    await cohere.embedTexts(["a"]);
+    assert.deepEqual((rec.seen[1] as Seen).body.provider, {
+      only: ["amazon-bedrock"],
+      allow_fallbacks: false,
+    });
+    assert.equal((rec.seen[1] as Seen).body.dimensions, 1024);
+  });
+
+  it("lets the provider option override the catalog's", async () => {
+    const rec = fromFixture(fixture("text-batch"));
+    await make(rec.fn, { provider: "deepinfra" }).embedTexts(["alpha", "beta", "gamma"]);
+    assert.deepEqual((rec.seen[0] as Seen).body.provider, {
+      only: ["deepinfra"],
+      allow_fallbacks: false,
+    });
+  });
+
   it("turns a refused request into remote_failed with no key and no usage", async () => {
     const f = fixture("refused");
     const rec = fromFixture(f);
@@ -245,6 +288,11 @@ describe("hosted embedders through the OpenRouter route", () => {
         (e: unknown) => (e as { code: string }).code === "invalid_input",
       );
     bad({ zdr: true });
+    bad({ provider: "deepinfra" });
+    assert.throws(
+      () => make(rec.fn, { provider: "" }),
+      (e: unknown) => (e as { code: string }).code === "invalid_input",
+    );
     bad({ dataCollection: "deny" });
     assert.throws(
       () => make(rec.fn, { dataCollection: "allow" as "deny" }),

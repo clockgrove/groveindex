@@ -2,6 +2,7 @@ import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
 import { catalogModel } from "../catalog.ts";
 import { imageMime } from "../media.ts";
+import { loadPeer } from "../peer.ts";
 import { HttpStatusError, type RouteFactory, type RouteUsage } from "../route.ts";
 
 /** The container of audio or video bytes from their signature, when it is one the service names. */
@@ -42,15 +43,7 @@ export const openrouter: RouteFactory = (ctx) => {
   const info = catalogModel("openrouter", ctx.vendor, ctx.model);
   const resizable = (info?.allowedDims.length ?? 0) !== 1;
   const client = (async () => {
-    let sdk: typeof import("@openrouter/sdk");
-    try {
-      sdk = await import("@openrouter/sdk");
-    } catch {
-      throw new GroveIndexError(
-        "invalid_input",
-        "the openrouter route needs the package @openrouter/sdk; install it",
-      );
-    }
+    const sdk = await loadPeer<typeof import("@openrouter/sdk")>("@openrouter/sdk");
     // Explicit empty globals and a silent logger keep OPENROUTER_* variables out of the request and the log.
     return new sdk.OpenRouter({
       apiKey: ctx.key,
@@ -77,7 +70,7 @@ export const openrouter: RouteFactory = (ctx) => {
             encodingFormat: "float",
             ...(resizable ? { dimensions: ctx.dimension } : {}),
             provider: {
-              only: [ctx.vendor],
+              only: [ctx.provider ?? info?.provider ?? ctx.vendor],
               allowFallbacks: false,
               ...(ctx.zdr ? { zdr: true } : {}),
               ...(ctx.dataCollection === "deny" ? { dataCollection: "deny" as const } : {}),

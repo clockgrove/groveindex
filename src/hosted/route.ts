@@ -45,6 +45,8 @@ export interface RouteContext {
   zdr?: boolean;
   /** Route only to providers that do not collect data (openrouter only). */
   dataCollection?: "deny";
+  /** The OpenRouter provider slug to pin (openrouter only). */
+  provider?: string;
   /** The kinds the embedder declared it takes; a route falls back to the catalog's, then text only. */
   inputs?: readonly EmbedderInput[];
   /** A route calls it once per successful response that reports a cost. */
