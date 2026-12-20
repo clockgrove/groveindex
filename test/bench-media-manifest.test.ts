@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fetchClips } from "../bench/media/fetch.ts";
@@ -159,6 +159,35 @@ describe("fetchClips", () => {
       assert.deepEqual(new Uint8Array(await readFile(join(dir, "rain-roof.ogg"))), body);
       await fetchClips([clip], dir, { fetch: answer(calls, body) });
       assert.deepEqual(calls, [clip.url]);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+
+  it("removes a cached file the clips do not name", async () => {
+    const dir = await tempDir("media-fetch");
+    try {
+      const clip = manifest().clips[0]!;
+      await writeFile(join(dir, "dropped-clip.ogg"), body);
+      await fetchClips([clip], dir, { fetch: answer([], body) });
+      assert.deepEqual(await readdir(dir), [clip.file]);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+
+  it("fails naming the clip when its host stalls past the timeout", async () => {
+    const dir = await tempDir("media-fetch");
+    try {
+      const clip = manifest().clips[0]!;
+      const stall = ((_url: string, init?: RequestInit) =>
+        new Promise((_, reject) =>
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+        )) as unknown as typeof fetch;
+      await assert.rejects(
+        fetchClips([clip], dir, { fetch: stall, timeoutMs: 20 }),
+        /rain-roof.*no answer within 20 ms/,
+      );
     } finally {
       await cleanup(dir);
     }

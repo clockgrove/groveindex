@@ -52,9 +52,9 @@ describe("bar slots", () => {
     assert.equal(slots.get("a-two"), null);
   });
 
-  it("docs/bench.md holds a slot for every media kind and measure, none filled", async () => {
+  it("docs/bench.md holds a slot for every media kind and measure", async () => {
     const slots = await readSlots();
-    for (const id of ids) assert.equal(slots.get(id), null, id);
+    for (const id of ids) assert.ok(slots.has(id), id);
   });
 });
 
@@ -177,8 +177,10 @@ describe("the media bench CLI", () => {
     assert.match(r.stderr, /media-video-mrr/);
   });
 
-  it("exits 0 and says no bar set with the default docs/bench.md", async () => {
-    const r = await cli();
+  it("exits 0 and says no bar set when every slot is empty", async () => {
+    const path = join(tmp, "empty.md");
+    await writeFile(path, barsFile(Object.fromEntries(ids.map((id) => [id, "not set"]))));
+    const r = await cli(path);
     assert.equal(r.code, 0, r.stderr);
     assert.match(r.stdout, /no bar set/);
   });
