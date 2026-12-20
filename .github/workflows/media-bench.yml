@@ -1,5 +1,3 @@
-# Ready to add as .github/workflows/media-bench.yml (a protected path this branch cannot write).
-# Kept here so the maintainer's hand-run check has its exact file in review.
 name: Media bench
 
 # The media bench on the sound, speech and video set, run by hand only. Each matrix entry is one run:

@@ -149,7 +149,7 @@ This runs offline with a scripted embedder, a scripted audio embedder, a scripte
 
 The slots are the `media-*` rows of the Bars table above, read by `bench/bars.ts`. A slot reading `not set` is reported as "no bar set" and neither passes nor fails. No media bar is set yet; each slot reads `not set`.
 
-The maintainer sets the values from the hand-run workflow `bench/workflows/media-bench.yml`. It compares CLAP htsat-unfused and Larger CLAP general (`Xenova/larger_clap_general`), fp32 and quantized, and scene thresholds 0.3, 0.4 and 0.5. The values are committed in that table, which then holds the bench to them.
+The maintainer sets the values from the hand-run workflow `.github/workflows/media-bench.yml` (Actions → Media bench → Run workflow). It compares CLAP htsat-unfused and Larger CLAP general (`Xenova/larger_clap_general`), fp32 and quantized, and scene thresholds 0.3, 0.4 and 0.5. The values are committed in that table, which then holds the bench to them.
 
 ## Store
 
@@ -174,4 +174,4 @@ Environment:
 
 ## Hand-run workflows
 
-`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. `bench/workflows/search-remote.yml` runs the remote-store round trip against a real bucket. `bench/workflows/media-bench.yml` runs the media bench once per CLAP variant, dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. Each is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`. They read the secrets `AI_GATEWAY_API_KEY`, `BENCH_REMOTE_BUCKET`, `BENCH_REMOTE_ENDPOINT`, `BENCH_REMOTE_ACCESS_KEY_ID` and `BENCH_REMOTE_SECRET_ACCESS_KEY`.
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. `bench/workflows/search-remote.yml` runs the remote-store round trip against a real bucket. Each is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`. `.github/workflows/media-bench.yml` is installed: it runs the media bench once per CLAP variant, dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. It reads no secrets. They read the secrets `AI_GATEWAY_API_KEY`, `BENCH_REMOTE_BUCKET`, `BENCH_REMOTE_ENDPOINT`, `BENCH_REMOTE_ACCESS_KEY_ID` and `BENCH_REMOTE_SECRET_ACCESS_KEY`.
