@@ -14,7 +14,7 @@ Every command takes these. Put them before or after the command name.
 | `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                           |
 | `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                                     |
 | `--models <dir>`            | see below                                    | Where the models are kept.                                                                                                    |
-| `--state <dir>`             | see below                                    | GroveIndex's state directory, which holds the podcast feed cache.                                                             |
+| `--state <dir>`             | see below                                    | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice.                                    |
 | `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.        |
 | `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                  |
 | `--embedder-profile <name>` | none                                         | The AWS profile for a `bedrock` embedder, in place of a key variable.                                                         |
@@ -32,7 +32,7 @@ Every command takes these. Put them before or after the command name.
 | `-V`, `--version`           |                                              | Print the version.                                                                                                            |
 | `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                        |
 
-The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache).
+The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
 With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup audio`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
@@ -71,6 +71,15 @@ Each model is pinned to a Hugging Face revision, with a sha256 and size per file
 
 `gidx setup audio --speech <model>` chooses the speech model: `whisper-base` (the default), `whisper-large-v3-turbo` or `moonshine-base`. The choice is recorded in the models folder as `speech.json`; a record that cannot be read or names no speech model is `invalid_input`, and `gidx setup audio --speech <model>` records one again. `--speech` with any other target is `invalid_input`.
 
+```sh
+gidx setup web                                  # the Chromium headless shell
+gidx setup web --channel chrome                 # an installed Chrome
+gidx setup web --connect ws://host:3000/        # a Playwright browser server
+gidx setup web --cdp http://host:9222           # Chrome DevTools Protocol
+```
+
+`gidx setup web` chooses the browser that [web indexing](#index-web-pages) captures with. With no option it installs the Chromium headless shell through playwright-core's installer; GroveIndex depends on `playwright-core`, so installing GroveIndex downloads no browser. `--channel chrome` uses an installed Chrome. `--connect <ws-endpoint>` uses a Playwright browser server and `--cdp <url>` a Chrome DevTools Protocol endpoint; both are remote browsers. Nothing is installed for `--channel`, `--connect` or `--cdp`. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it. An unreachable browser is `browser_missing`.
+
 Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Speech is transcribed in the language `--language` names; without it, Whisper detects each document's language from its first 30 seconds. Moonshine base is English-only.
 
 ### gidx index
@@ -101,6 +110,42 @@ indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0
 ```
 
 `gidx find` does not re-index. Run `gidx index` after the folder changes.
+
+#### Index web pages
+
+```sh
+gidx index --urls pages.txt
+gidx index --sitemap https://example.com/sitemap.xml
+```
+
+`--urls <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. A URL keeps its fragment, so `https://app.example/#/docs/a` and `https://app.example/#/docs/b` are two pages. `--sitemap <url>` reads a urlset, or a sitemap index one level deep; commented-out entries are skipped, a namespace prefix (`<sm:url>`) is read, and a document whose root is neither `<urlset>` nor `<sitemapindex>` is refused, so it never empties the index. Either indexes those pages instead of the folder. No link is followed.
+
+| Option            | What it does                                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--ignore-robots` | Index pages that robots.txt disallows. By default robots.txt is honoured, for the user-agent token `GroveIndex`, else `*`. |
+| `--rebuild`       | Also capture every page again.                                                                                             |
+
+Each page is one document:
+
+- Its id and `uri` are the URL.
+- Its text is the page's main content as markdown, in `text` views anchored by section (`m0`, `m1`, ...).
+- Its image views are `viewport` (the first screen) and `tile1` to `tileN` (the full page cut into viewport-height tiles, at most 20), at a viewport of 1280×800, in the image space. A hit's `view` names the tile, and `gidx find` prints it as `image tile2`.
+- Its fields are `title`, `host`, `finalUrl` and `capturedAt`.
+
+The pages have origin `web`. Indexing another list replaces the web pages of the index, as indexing a folder replaces its files; documents put by agents are untouched. With `--remote`, pages are captured on this machine and sent to the remote index.
+
+A page with a stored `ETag` or `Last-Modified` gets a conditional request, and a `304` skips its capture. Otherwise the sitemap `lastmod`, else a hash of the page's visible text, decides. The browser starts only when some page needs capture. `--embedder scripted` also captures with a scripted capture, with no browser, so offline runs need nothing installed.
+
+Captures are kept in `<state>/web/pages/<sha256 of the URL>/`: `page.md`, `page.json`, `viewport.png` and `tileN.png`. Screenshots go nowhere else, except to a hosted embedder you pass and, with `--remote`, to your server like any media.
+
+A page that is not indexed or not captured this run is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`. When the host fails (robots.txt answers `5xx` or cannot be reached, or the page answers `5xx`), the reason is `robots.txt unavailable` or `HTTP <5xx>`, and a page captured before stays indexed from its stored capture, with `, stored capture kept` added:
+
+```text
+skipped: https://example.com/private (robots.txt)
+skipped: https://example.com/busy (HTTP 503, stored capture kept)
+```
+
+With `--json`, the result is the sync result plus `skipped: [{ url, reason }]`.
 
 #### Podcast feeds
 
@@ -326,7 +371,7 @@ gidx mcp --folder ~/photos
 gidx mcp --folder ~/photos --public
 ```
 
-Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. See [MCP server](mcp.md).
+Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. It uses the browser that `gidx setup web` chose. See [MCP server](mcp.md).
 
 ## Environment variables
 

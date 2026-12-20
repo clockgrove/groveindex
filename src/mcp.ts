@@ -12,7 +12,15 @@ import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { resolveInside } from "./folder.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
-import { exampleFromFile, folderStatus, indexFeeds, indexFolder, momentOf } from "./surface.ts";
+import {
+  exampleFromFile,
+  folderStatus,
+  indexFeeds,
+  indexFolder,
+  indexWeb,
+  momentOf,
+} from "./surface.ts";
+import type { Capture } from "./web/capture.ts";
 import { packageVersion } from "./version.ts";
 import { putDocument as wirePutDocument } from "./wire.ts";
 
@@ -26,13 +34,18 @@ export interface McpContext {
   index: () => Promise<Index>;
   /** Downloads and verifies the model; the `setup` tool exists only with it. */
   setup?: () => Promise<{ dir: string }>;
+  /**
+   * Indexes web pages for the `index` tool's `urls` and `sitemap`; only the stdio server, run as
+   * the agent's own user, offers them, so a key holder cannot make a server browse URLs it chooses.
+   */
+  web?: { state?: string; capture?: () => Capture | Promise<Capture> };
   /** Whether `put` may read a path the request names; only a server running as the agent's own user may. */
   readsFiles?: boolean;
   /** Paths under which `put` may read a file the request names, when `readsFiles` is not set. */
   allowedRoots?: string[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
-  /** GroveIndex's state directory, where the feed cache lies. */
+  /** GroveIndex's state directory, where the feed cache lies; web pages use `web.state`. */
   state?: string;
   /** Fetch feed, enclosure and transcript URLs only from public https addresses. */
   publicFetchOnly?: boolean;
@@ -196,23 +209,67 @@ export function createMcpServer(ctx: McpContext): McpServer {
     );
   }
 
+  const web = ctx.web;
   server.registerTool(
     "index",
     {
       description:
-        "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead.",
+        web === undefined
+          ? "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead."
+          : "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead. With `urls` or `sitemap`, index those web pages instead, one document each; no link is followed.",
       inputSchema: {
-        rebuild: z.boolean().optional().describe("embed everything again"),
+        rebuild: z
+          .boolean()
+          .optional()
+          .describe(
+            web === undefined
+              ? "embed everything again"
+              : "embed everything, or capture every page, again",
+          ),
         feeds: z
           .array(z.string())
           .optional()
           .describe("podcast feed URLs to index instead of the folder"),
         opml: z.string().optional().describe("an OPML file in the server's folder listing feeds"),
+        ...(web !== undefined && {
+          urls: z
+            .array(z.string())
+            .optional()
+            .describe("page URLs to index, one document each; no link is followed"),
+          sitemap: z.string().optional().describe("a sitemap URL whose pages to index"),
+          ignoreRobots: z.boolean().optional().describe("index pages robots.txt disallows"),
+        }),
       },
       outputSchema: loose,
     },
-    ({ rebuild, feeds, opml }) =>
+    (args: {
+      rebuild?: boolean;
+      feeds?: string[];
+      opml?: string;
+      urls?: string[];
+      sitemap?: string;
+      ignoreRobots?: boolean;
+    }) =>
       run(async () => {
+        const { rebuild, feeds, opml, urls, sitemap, ignoreRobots } = args;
+        if (web !== undefined && (urls !== undefined || sitemap !== undefined)) {
+          if (feeds !== undefined || opml !== undefined) {
+            throw new GroveIndexError(
+              "invalid_input",
+              "Give feeds/opml or urls/sitemap, not both.",
+            );
+          }
+          return {
+            ...(await indexWeb(await index(), {
+              ...(urls !== undefined && { urls }),
+              ...(sitemap !== undefined && { sitemap }),
+              ...(rebuild && { rebuild: true }),
+              ...(ignoreRobots && { ignoreRobots: true }),
+              ...(web.state !== undefined && { state: web.state }),
+              ...(web.capture !== undefined && { capture: web.capture }),
+            })),
+          };
+        }
         if (feeds === undefined && opml === undefined) {
           return {
             ...(await indexFolder(await index(), ctx.folder, {

@@ -18,7 +18,8 @@ export type GroveIndexErrorCode =
   | "dependency_missing"
   | "rate_limited"
   | "unsupported_media"
-  | "decode_failed";
+  | "decode_failed"
+  | "browser_missing";
 
 export class GroveIndexError extends Error {
   readonly code: GroveIndexErrorCode;

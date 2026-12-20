@@ -176,6 +176,53 @@ A text body becomes a canonical document whose markdown is split into anchored v
 | `sha256Hex(data)`                                                                                    | The lower-case hex sha256 of bytes or a string                                                                                                                                                                                          |
 | `sourceDocument(syncDocument)`                                                                       | The `SourceDocument` a sync entry describes                                                                                                                                                                                             |
 
+### Web pages
+
+`webSource(options)` is a `Source` that indexes web pages, as `gidx index --urls` and `--sitemap` do. Each page is one document with origin `web`; see [web pages](cli.md#index-web-pages) for its views and fields.
+
+```ts
+import {
+  WEB_FIELDS,
+  defaultStateDir,
+  loadSiglip2,
+  openIndex,
+  playwrightCapture,
+  syncSource,
+  webSource,
+} from "@clockgrove/groveindex";
+
+const index = await openIndex({
+  backend: "local",
+  dir: ".index",
+  embedder: await loadSiglip2(".models"),
+  fields: WEB_FIELDS,
+});
+await syncSource(
+  index,
+  webSource({
+    sitemap: "https://example.com/sitemap.xml",
+    stateDir: defaultStateDir(),
+    capture: () => playwrightCapture(),
+  }),
+);
+```
+
+| Export                        | What it does                                                                                                                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `webSource(options)`          | The source. `WebSourceOptions`: `urls`, `urlFile`, `sitemap`, `capture` (a factory), `stateDir`, `viewport`, `robots`, `force`, `fetch`, `maxTiles` and `onSkip` (called with each skipped `{ url, reason }`).                       |
+| `WEB_FIELDS`, `WEB_ORIGIN`    | The fields (`title`, `host`, `finalUrl`, `capturedAt`) and the origin (`"web"`)                                                                                                                                                      |
+| `webPageDir(stateDir, url)`   | The folder that keeps a page's capture                                                                                                                                                                                               |
+| `Capture`                     | The renderer contract: `id`, `capture(url, { viewport })` returning a `CapturedPage` (`finalUrl`, `status`, `headers`, `html`, `title`, a `viewport` PNG and a `fullPage` PNG), and an optional `close()`. Any renderer can plug in. |
+| `playwrightCapture(options)`  | A `Capture` on Playwright. Options: `channel`, `connect`, `connectOverCDP`, `timeoutMs`. A browser that cannot be launched or reached is `browser_missing`.                                                                          |
+| `ScriptedCapture`             | A `Capture` that renders nothing, for offline runs and tests                                                                                                                                                                         |
+| `pageTiles(png, height)`      | A full-page PNG cut into viewport-height tiles, at most 20                                                                                                                                                                           |
+| `setupWeb(options)`           | Installs the Chromium headless shell, or records a `channel`, `connect` or `connectOverCDP` choice, in `<stateDir>/web/browser.json`                                                                                                 |
+| `readBrowserChoice(stateDir)` | The recorded choice, `{}` when none                                                                                                                                                                                                  |
+| `defaultStateDir()`           | The state folder: `GIDX_STATE`, then `$XDG_CACHE_HOME/groveindex`, then `%LOCALAPPDATA%\groveindex` on Windows, then `~/.cache/groveindex`                                                                                           |
+| `WEB_USER_AGENT`              | The User-Agent of the page requests                                                                                                                                                                                                  |
+
+Hosted capture services are not built in. Their output reaches GroveIndex through `put` (hand over the `markdown` and a `screenshot`) or by piping a tool's JSON into `gidx put`.
+
 A `Source` has:
 
 | Member                 | Required | What it does                                                                                            |

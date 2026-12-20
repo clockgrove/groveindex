@@ -22,6 +22,7 @@ import {
   folderStatus,
   indexFeeds,
   indexFolder,
+  indexWeb,
   momentOf,
   openSurfaceIndex,
   parsePutBody,
@@ -29,6 +30,7 @@ import {
   readStdin,
   type SurfaceOptions,
   setup,
+  surfaceCapture,
 } from "./surface.ts";
 
 export interface Io {
@@ -209,7 +211,7 @@ async function hitFromFile(file: string): Promise<PublicHit> {
 
 function build(io: Io): Command {
   const program = new Command("gidx")
-    .description("Index and search a folder of images, audio and video.")
+    .description("Index and search a folder of images, audio and video, and web pages.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
@@ -219,7 +221,7 @@ function build(io: Io): Command {
     .option("--models <dir>", "where the model is kept")
     .option(
       "--state <dir>",
-      "GroveIndex's state directory: the feed cache (default GIDX_STATE, then the user cache folder)",
+      "GroveIndex's state directory: the feed cache, web captures and the browser choice (default GIDX_STATE, then the user cache folder)",
     )
     .option(
       "--embedder <name>",
@@ -333,48 +335,133 @@ function build(io: Io): Command {
   const sub = (name: string): Command => program.command(name).exitOverride();
 
   sub("setup")
-    .description("download and verify the pinned models: image (default) or audio")
-    .argument("[target]", "image (SigLIP2, the default) or audio (CLAP and a speech model)")
+    .description(
+      "download and verify the pinned models (image, the default, or audio), or set up the browser web pages are captured with (web)",
+    )
+    .argument(
+      "[target]",
+      "image (SigLIP2, the default), audio (CLAP and a speech model) or web (the Chromium headless shell)",
+    )
     .option("--speech <model>", "whisper-base (default), whisper-large-v3-turbo or moonshine-base")
-    .action(async (target: string | undefined, o: { speech?: string }, cmd: Command) => {
-      const g = globals(cmd);
-      const done = await setup(
-        g,
-        g.json ? undefined : (m) => io.stderr(`${m}\n`),
-        target,
-        o.speech === undefined ? {} : { speech: o.speech },
-      );
-      print(g, done, "dirs" in done ? done.dirs.join("\n") : done.dir);
-    });
+    .option("--channel <name>", "web: capture with an installed browser channel, e.g. chrome")
+    .option("--connect <ws-endpoint>", "web: capture with a remote Playwright browser server")
+    .option("--cdp <url>", "web: capture with a browser at this DevTools endpoint")
+    .action(
+      async (
+        target: string | undefined,
+        o: { speech?: string; channel?: string; connect?: string; cdp?: string },
+        cmd: Command,
+      ) => {
+        const g = globals(cmd);
+        const choice = {
+          ...(o.channel !== undefined && { channel: o.channel }),
+          ...(o.connect !== undefined && { connect: o.connect }),
+          ...(o.cdp !== undefined && { connectOverCDP: o.cdp }),
+        };
+        if (target !== "web" && Object.keys(choice).length > 0) {
+          throw invalid("--channel, --connect and --cdp are for `gidx setup web`.");
+        }
+        const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
+        if (target === "web") {
+          if (o.speech !== undefined) {
+            throw invalid("--speech is for `gidx setup audio`.");
+          }
+          const done = await setup(g, progress, "web", choice);
+          const chosen = Object.entries(done.browser)[0];
+          print(
+            g,
+            done,
+            [
+              done.installed.length > 0
+                ? `installed: ${done.installed.join(", ")}`
+                : "nothing installed",
+              `browser: ${chosen === undefined ? "the Chromium headless shell" : `${chosen[0]} ${chosen[1]}`}`,
+              `recorded in ${done.file}`,
+            ].join("\n"),
+          );
+          return;
+        }
+        const done = await setup(
+          g,
+          progress,
+          target,
+          o.speech === undefined ? {} : { speech: o.speech },
+        );
+        if ("browser" in done) return;
+        print(g, done, "dirs" in done ? done.dirs.join("\n") : done.dir);
+      },
+    );
 
   sub("index")
-    .description("index the folder, or podcast feeds with --feed or --opml")
+    .description(
+      "index the folder, podcast feeds with --feed or --opml, or the web pages a URL file or sitemap lists",
+    )
     .argument("[folder]", "the folder, as --folder (default --folder)")
-    .option("--rebuild", "embed everything again")
+    .option("--rebuild", "embed everything again, and capture every page again")
     .option("--feed <url>", "a podcast feed to index instead of the folder (repeatable)", collect)
     .option("--opml <file>", "an OPML file listing podcast feeds to index instead of the folder")
+    .option("--urls <file>", "index the pages this file lists, one URL per line")
+    .option("--sitemap <url>", "index the pages this sitemap lists")
+    .option("--ignore-robots", "index pages robots.txt disallows")
     .action(
       async (
         folder: string | undefined,
-        o: { rebuild?: boolean; feed?: string[]; opml?: string },
+        o: {
+          rebuild?: boolean;
+          feed?: string[];
+          opml?: string;
+          urls?: string;
+          sitemap?: string;
+          ignoreRobots?: boolean;
+        },
         cmd: Command,
       ) => {
         const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
+        const web = o.urls !== undefined || o.sitemap !== undefined;
+        const feeds = o.feed !== undefined || o.opml !== undefined;
+        if (web && folder !== undefined) {
+          throw invalid("Give a folder or --urls/--sitemap, not both.");
+        }
+        if (web && feeds) {
+          throw invalid("Give --feed/--opml or --urls/--sitemap, not both.");
+        }
+        if (!web && o.ignoreRobots) {
+          throw invalid("--ignore-robots needs --urls or --sitemap.");
+        }
         const index = await openSurfaceIndex(g);
         try {
-          const r =
-            o.feed !== undefined || o.opml !== undefined
-              ? await indexFeeds(index, {
-                  ...(o.rebuild && { rebuild: true }),
-                  ...folderOptions(g),
-                  ...(o.feed !== undefined && { feeds: o.feed }),
-                  ...(o.opml !== undefined && { opml: o.opml }),
-                  ...(g.state !== undefined && { state: g.state }),
-                })
-              : await indexFolder(index, g.folder, {
-                  ...(o.rebuild && { rebuild: true }),
-                  ...folderOptions(g),
-                });
+          if (web) {
+            const capture = surfaceCapture(g);
+            const r = await indexWeb(index, {
+              ...(o.urls !== undefined && { urlFile: o.urls }),
+              ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
+              ...(o.rebuild && { rebuild: true }),
+              ...(o.ignoreRobots && { ignoreRobots: true }),
+              ...(g.state !== undefined && { state: g.state }),
+              ...(capture !== undefined && { capture }),
+            });
+            print(
+              g,
+              r,
+              [
+                `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images and ${r.embeddedTexts} texts embedded`,
+                ...r.skipped.map((s) => `skipped: ${s.url} (${s.reason})`),
+              ].join("\n"),
+            );
+            return;
+          }
+          const r = feeds
+            ? await indexFeeds(index, {
+                ...(o.rebuild && { rebuild: true }),
+                ...folderOptions(g),
+                ...(o.feed !== undefined && { feeds: o.feed }),
+                ...(o.opml !== undefined && { opml: o.opml }),
+                ...(g.state !== undefined && { state: g.state }),
+              })
+            : await indexFolder(index, g.folder, {
+                ...(o.rebuild && { rebuild: true }),
+                ...folderOptions(g),
+              });
           print(
             g,
             r,
@@ -501,7 +588,8 @@ function build(io: Io): Command {
           const r = await index.find(query);
           const lines = r.hits.map((h) => {
             const moment = momentOf(h.anchor);
-            const where = moment === undefined ? "" : `  ${h.media} ${moment}`;
+            const label = moment ?? (h.view !== undefined && h.view !== "" ? h.view : undefined);
+            const where = label === undefined ? "" : `  ${h.media} ${label}`;
             return `${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`;
           });
           if (!r.fresh) lines.push("note: the index is stale; run `gidx index`.");
@@ -729,6 +817,10 @@ function build(io: Io): Command {
         ...folderOptions(g),
         ...(g.state !== undefined && { state: g.state }),
         ...(g.remote === undefined && { setup: () => setup(g) }),
+        web: {
+          ...(g.state !== undefined && { state: g.state }),
+          ...(surfaceCapture(g) !== undefined && { capture: surfaceCapture(g) }),
+        },
         ...(surface !== undefined && {
           public: surface.search,
           savePublic: async (hit: PublicHit) => {

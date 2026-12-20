@@ -212,6 +212,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   store_locked: 409,
   embedder_changed: 409,
   model_missing: 500,
+  browser_missing: 500,
   model_unpinned: 500,
   download_failed: 500,
   hash_mismatch: 500,

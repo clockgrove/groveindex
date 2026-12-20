@@ -37,6 +37,11 @@ import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder, setupModel, setupModels } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { loadSiglip2 } from "./siglip2.ts";
+import type { Capture } from "./web/capture.ts";
+import { playwrightCapture } from "./web/playwright.ts";
+import { ScriptedCapture } from "./web/scripted-capture.ts";
+import { type BrowserChoice, readBrowserChoice, setupWeb } from "./web/setup.ts";
+import { WEB_FIELDS, webSource } from "./web/source.ts";
 
 export interface SurfaceOptions {
   folder: string;
@@ -49,7 +54,7 @@ export interface SurfaceOptions {
   /** The environment variable holding the remote's API key. */
   keyEnv?: string;
   models?: string;
-  /** GroveIndex's state directory, where the feed cache lies; see `defaultStateDir`. */
+  /** GroveIndex's state directory: the feed cache, web captures and the browser choice; see `defaultStateDir`. */
   state?: string;
   /** A named local embedder, or a ready one such as a hosted embedder. */
   embedder?: "siglip2" | "scripted" | Embedder;
@@ -84,6 +89,9 @@ const folderSourceFor = (folder: string, o: FolderOptions) =>
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
     ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
   });
+
+/** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
+export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...FEED_FIELDS, ...WEB_FIELDS };
 
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.GIDX_MODELS) return env.GIDX_MODELS;
@@ -189,7 +197,7 @@ export async function openSurfaceIndex(
     ...audioRest,
     ...(spaces.length > 0 && { spaces }),
     ...(o.language !== undefined && { language: o.language }),
-    fields: { ...FOLDER_FIELDS, ...FEED_FIELDS },
+    fields: SURFACE_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
 }
@@ -221,7 +229,7 @@ export async function installedAudioModels(
   };
 }
 
-/** The image model (no target or `image`) or the audio models (`audio`). */
+/** The image model (no target or `image`), the audio models (`audio`) or the browser web pages are captured with (`web`). */
 export function setup(
   o: Pick<SurfaceOptions, "models">,
   onProgress?: (message: string) => void,
@@ -229,17 +237,23 @@ export function setup(
   choices?: { speech?: string },
 ): Promise<{ dir: string }>;
 export function setup(
-  o: Pick<SurfaceOptions, "models">,
+  o: Pick<SurfaceOptions, "models" | "state">,
+  onProgress: ((message: string) => void) | undefined,
+  target: "web",
+  web?: BrowserChoice,
+): Promise<Awaited<ReturnType<typeof setupWeb>>>;
+export function setup(
+  o: Pick<SurfaceOptions, "models" | "state">,
   onProgress?: (message: string) => void,
   target?: string,
-  choices?: { speech?: string },
-): Promise<{ dir: string } | { dirs: string[] }>;
+  choices?: { speech?: string } & BrowserChoice,
+): Promise<{ dir: string } | { dirs: string[] } | Awaited<ReturnType<typeof setupWeb>>>;
 export async function setup(
-  o: Pick<SurfaceOptions, "models">,
+  o: Pick<SurfaceOptions, "models" | "state">,
   onProgress?: (message: string) => void,
   target?: string,
-  { speech }: { speech?: string } = {},
-): Promise<{ dir: string } | { dirs: string[] }> {
+  { speech, ...web }: { speech?: string } & BrowserChoice = {},
+): Promise<{ dir: string } | { dirs: string[] } | Awaited<ReturnType<typeof setupWeb>>> {
   const modelsDir = o.models ?? defaultModelsDir();
   const progress = onProgress !== undefined && { onProgress };
   if (speech !== undefined && target !== "audio") {
@@ -261,8 +275,11 @@ export async function setup(
     await chooseSpeech(modelsDir, id);
     return done;
   }
+  if (target === "web") {
+    return setupWeb({ stateDir: o.state ?? defaultStateDir(), ...web, ...progress });
+  }
   throw new GroveIndexError("invalid_input", `Unknown setup target "${target}".`, {
-    hint: "Use image or audio.",
+    hint: "Use image, audio or web.",
   });
 }
 
@@ -306,6 +323,48 @@ export function indexFeeds(
     ...(frameEveryS !== undefined && { frameEveryS }),
   });
   return syncSource(index, source, rebuild === true ? { rebuild } : {});
+}
+
+export interface WebIndexOptions {
+  urls?: string[];
+  /** A file of page URLs, one per line. */
+  urlFile?: string;
+  sitemap?: string;
+  /** Capture every page again. */
+  rebuild?: boolean;
+  /** Index pages robots.txt disallows. */
+  ignoreRobots?: boolean;
+  state?: string;
+  /** Renders changed pages; the recorded browser choice when absent. */
+  capture?: () => Capture | Promise<Capture>;
+}
+
+/** Indexes the pages a URL list, a URL file or a sitemap names, here, into any index; no link is followed. */
+export async function indexWeb(
+  index: Index,
+  o: WebIndexOptions,
+): Promise<SyncResult & { skipped: { url: string; reason: string }[] }> {
+  const stateDir = o.state ?? defaultStateDir();
+  const skipped: { url: string; reason: string }[] = [];
+  const source = webSource({
+    ...(o.urls !== undefined && { urls: o.urls }),
+    ...(o.urlFile !== undefined && { urlFile: o.urlFile }),
+    ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
+    stateDir,
+    robots: o.ignoreRobots !== true,
+    force: o.rebuild === true,
+    onSkip: (url, reason) => skipped.push({ url, reason }),
+    capture: o.capture ?? (async () => playwrightCapture(await readBrowserChoice(stateDir))),
+  });
+  const result = await syncSource(index, source, o.rebuild === true ? { rebuild: true } : {});
+  return { ...result, skipped };
+}
+
+/** Offline runs capture with the scripted capture and need no browser; otherwise the recorded browser choice. */
+export function surfaceCapture(
+  g: Pick<SurfaceOptions, "embedder" | "state">,
+): (() => Capture) | undefined {
+  return g.embedder === "scripted" ? () => new ScriptedCapture() : undefined;
 }
 
 /**
