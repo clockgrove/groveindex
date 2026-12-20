@@ -26,10 +26,15 @@ export interface IndexDescription {
 /** A stored document by id or URI, an image's encoded bytes as base64, or a vector. */
 export type Example = { id: string } | { uri: string } | { image: string } | { vector: number[] };
 
-/** A document's content hash and views; `image` is base64 and is sent only to sync, never to pending. */
+/**
+ * A document's content hash and views; `image` is base64 and is sent only to sync, never to pending.
+ * A caller that embedded a view sends its `vector` instead of the image, and may send `textVector`,
+ * the vector of the document's text as the index composes it.
+ */
 export interface SyncContent {
   sha256: string;
-  views: { view: string; sha256: string; image?: string }[];
+  views: { view: string; sha256: string; image?: string; vector?: number[] }[];
+  textVector?: number[];
 }
 
 /** A listed document; `content` is present only once the backend asked for it. */
@@ -47,6 +52,18 @@ export interface SyncRequest {
   documents: SyncDocument[];
   head?: string;
   rebuild?: boolean;
+  /** The embedder that made any vectors in the request. */
+  vectorsBy?: { id: string; revision: string };
+}
+
+/** View content hashes. */
+export interface HeldViewsRequest {
+  views: string[];
+}
+
+/** The requested hashes whose image vectors the index already holds, in request order. */
+export interface HeldViewsResult {
+  views: string[];
 }
 
 /** `needed` lists the ids whose content the backend still wants. */
@@ -132,6 +149,8 @@ export interface Index {
   describe(): Promise<IndexDescription>;
   sync(request: SyncRequest): Promise<SyncResult>;
   pending(request: SyncRequest): Promise<PendingResult>;
+  /** Which of the given view hashes this index already holds image vectors for, so they need not be sent. */
+  heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   find(query: FindQuery): Promise<FindResult>;
   /** The vector an example ranks by, or null when this index has no such document (or, under a paid embedder, no such image). */
   exampleVector(example: Example): Promise<number[] | null>;
