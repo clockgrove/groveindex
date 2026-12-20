@@ -27,6 +27,32 @@
           "total_tokens": 2
         }
       }
+    },
+    {
+      "name": "text-embedding-3-large with dimensions",
+      "route": "openai",
+      "vendor": "openai",
+      "model": "text-embedding-3-large",
+      "dimension": 256,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "model": "text-embedding-3-large",
+          "input": ["alpha", "beta"],
+          "encoding_format": "float",
+          "dimensions": 256
+        }
+      },
+      "response": {
+        "object": "list",
+        "model": "text-embedding-3-large",
+        "usage": {
+          "prompt_tokens": 2,
+          "total_tokens": 2
+        }
+      }
     }
   ]
 }

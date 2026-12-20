@@ -101,6 +101,30 @@
           "total_tokens": 5
         }
       }
+    },
+    {
+      "name": "voyage-4 text with output_dimension",
+      "route": "voyage",
+      "vendor": "voyage",
+      "model": "voyage-4",
+      "dimension": 512,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v1/embeddings",
+        "body": {
+          "input": ["alpha", "beta"],
+          "model": "voyage-4",
+          "input_type": "document",
+          "output_dimension": 512
+        }
+      },
+      "response": {
+        "model": "voyage-4",
+        "usage": {
+          "total_tokens": 5
+        }
+      }
     }
   ]
 }

@@ -102,6 +102,75 @@
           }
         }
       }
+    },
+    {
+      "name": "embed-v5.0-pro text with output_dimension",
+      "route": "cohere",
+      "vendor": "cohere",
+      "model": "embed-v5.0-pro",
+      "dimension": 1024,
+      "kind": "text",
+      "items": ["alpha", "beta"],
+      "request": {
+        "path": "/v2/embed",
+        "body": {
+          "model": "embed-v5.0-pro",
+          "embedding_types": ["float"],
+          "texts": ["alpha", "beta"],
+          "input_type": "search_document",
+          "output_dimension": 1024
+        }
+      },
+      "response": {
+        "id": "emb-4",
+        "meta": {
+          "billed_units": {
+            "input_tokens": 7
+          }
+        }
+      }
+    },
+    {
+      "name": "embed-v5.0-fast image at the default dimension",
+      "route": "cohere",
+      "vendor": "cohere",
+      "model": "embed-v5.0-fast",
+      "dimension": 2048,
+      "kind": "image",
+      "items": [
+        {
+          "media": "png"
+        }
+      ],
+      "request": {
+        "path": "/v2/embed",
+        "body": {
+          "model": "embed-v5.0-fast",
+          "embedding_types": ["float"],
+          "inputs": [
+            {
+              "content": [
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+                  }
+                }
+              ]
+            }
+          ],
+          "input_type": "search_document",
+          "output_dimension": 2048
+        }
+      },
+      "response": {
+        "id": "emb-5",
+        "meta": {
+          "billed_units": {
+            "image_tokens": 256
+          }
+        }
+      }
     }
   ]
 }
