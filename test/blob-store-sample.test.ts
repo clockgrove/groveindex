@@ -1,107 +1,88 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { copyFile, mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { copyFile, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import { promisify } from "node:util";
-import { gunzipSync, gzipSync } from "node:zlib";
-import { sha256Hex } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const run = promisify(execFile);
 const sample = resolve(import.meta.dirname, "../examples/blob-store");
-const repoRoot = resolve(import.meta.dirname, "..");
+const storePackage = resolve(import.meta.dirname, "../packages/groveindex-store");
+const storeName = "@clockgrove/groveindex-store";
+const heavy = [
+  "@lancedb/lancedb",
+  "@huggingface/transformers",
+  "onnxruntime-node",
+  "onnxruntime-web",
+  "apache-arrow",
+  "sharp",
+];
 
-/** Unpacks a gzipped tarball's regular files into `target`, dropping the leading `package/`.
- * Reads ustar names (prefix plus name), a pax `path` record and a GNU long name (`L`), so a long
- * path is never cut to its header field; any other entry type is refused, never skipped. */
-async function unpack(tgz: Buffer, target: string): Promise<void> {
-  const tar = gunzipSync(tgz);
-  let longName: string | undefined;
-  for (let at = 0; at + 512 <= tar.length; ) {
-    const header = tar.subarray(at, at + 512);
-    if (header.every((b) => b === 0)) break;
-    const field = (from: number, to: number) =>
-      header.subarray(from, to).toString("utf8").replace(/\0.*$/s, "");
-    const prefix = field(345, 500);
-    const size = Number.parseInt(field(124, 136).trim() || "0", 8);
-    const type = field(156, 157);
-    const body = tar.subarray(at + 512, at + 512 + size);
-    at += 512 + Math.ceil(size / 512) * 512;
-    if (type === "x") {
-      longName = paxPath(body) ?? longName;
-      continue;
-    }
-    if (type === "L") {
-      longName = body.toString("utf8").replace(/\0.*$/s, "");
-      continue;
-    }
-    if (type === "g") continue; // pax global header: no per-entry path
-    const name = longName ?? (prefix ? `${prefix}/` : "") + field(0, 100);
-    longName = undefined;
-    if (type === "5") continue; // directory: created below as files need it
-    if (type !== "0" && type !== "") throw new Error(`unpack: entry ${name} has type ${type}`);
-    const path = join(target, name.replace(/^package\//, ""));
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, body);
-  }
-}
+let packDir: string;
+let cacheDir: string;
+let tarball: string;
 
-/** The `path` record of a pax extended header (`<length> path=<value>\n` records, the length
- * counted in bytes), if any. */
-function paxPath(records: Buffer): string | undefined {
-  let path: string | undefined;
-  for (let at = 0; at < records.length; ) {
-    const space = records.indexOf(0x20, at);
-    const length = Number.parseInt(records.subarray(at, space).toString("ascii"), 10);
-    if (!(space > at && length > 0)) break;
-    const record = records.subarray(space + 1, at + length - 1).toString("utf8");
-    if (record.startsWith("path=")) path = record.slice(5);
-    at += length;
-  }
-  return path;
-}
-
-/** Installs the package as `pnpm pack` publishes it: a real copy under `node_modules`, not a link
- * to the checkout. Its dependencies are linked from the checkout's install, as an install puts them
- * beside it. */
-async function installPacked(dir: string): Promise<void> {
-  const packs = join(dir, "packs");
-  await mkdir(packs);
+/** Packs the store package with pnpm, as it is published. */
+async function pack(destination: string): Promise<string> {
   // pnpm sets npm_execpath to itself (a script or a binary) when it runs the tests; otherwise use
   // pnpm from PATH.
   const self = process.env.npm_execpath;
   const pnpm = self && basename(self).startsWith("pnpm") ? self : "pnpm";
   const [cmd, pre] = /\.[cm]?js$/.test(pnpm) ? [process.execPath, [pnpm]] : [pnpm, []];
-  await run(cmd, [...pre, "pack", "--pack-destination", packs], {
-    cwd: repoRoot,
+  await run(cmd, [...pre, "pack", "--pack-destination", destination], {
+    cwd: storePackage,
     timeout: 120_000,
   });
-  const tarball = (await readdir(packs)).find((name) => name.endsWith(".tgz"));
-  assert.ok(tarball, "pnpm pack wrote no tarball");
-  const target = join(dir, "node_modules", "groveindex");
-  await unpack(await readFile(join(packs, tarball)), target);
-  const manifest = JSON.parse(await readFile(join(target, "package.json"), "utf8")) as {
-    dependencies: Record<string, string>;
-  };
-  for (const name of Object.keys(manifest.dependencies)) {
-    const link = join(dir, "node_modules", name);
-    await mkdir(dirname(link), { recursive: true });
-    await symlink(join(repoRoot, "node_modules", name), link, "junction");
-  }
+  const name = (await readdir(destination)).find((n) => n.endsWith(".tgz"));
+  assert.ok(name, "pnpm pack wrote no tarball");
+  return join(destination, name);
 }
 
-test("the sample app stores and reads media by hash through the packed package", async () => {
+/** The npm CLI script that ships next to node, under the Windows or the Unix layout. */
+function npmCli(): string {
+  const bin = dirname(process.execPath);
+  const found = [
+    join(bin, "node_modules/npm/bin/npm-cli.js"),
+    join(bin, "../lib/node_modules/npm/bin/npm-cli.js"),
+  ].find((path) => existsSync(path));
+  assert.ok(found, "npm-cli.js not found next to node");
+  return found;
+}
+
+/** Installs the packed tarball into `dir` from npm's own offline cache directory. */
+async function installTarball(dir: string): Promise<void> {
+  await run(
+    process.execPath,
+    [npmCli(), "install", "--offline", "--no-audit", "--no-fund", tarball],
+    { cwd: dir, timeout: 120_000, env: { ...process.env, npm_config_cache: cacheDir } },
+  );
+}
+
+before(async () => {
+  packDir = await tempDir("blob-pack");
+  cacheDir = await tempDir("blob-npm-cache");
+  tarball = await pack(packDir);
+});
+
+after(async () => {
+  await cleanup(packDir);
+  await cleanup(cacheDir);
+});
+
+test("the sample app stores and reads media by hash from the packed package", async () => {
   const dir = await tempDir("blob-sample");
   try {
     await copyFile(join(sample, "package.json"), join(dir, "package.json"));
     await copyFile(join(sample, "app.ts"), join(dir, "app.ts"));
-    await installPacked(dir);
+    await installTarball(dir);
 
     const input = Buffer.from("media bytes for the sample\n");
     const inputPath = join(dir, "input.bin");
     await writeFile(inputPath, input);
-    const hash = sha256Hex(input);
+    const hash = createHash("sha256").update(input).digest("hex");
 
     const { stdout } = await run(process.execPath, ["app.ts", join(dir, "store"), inputPath], {
       cwd: dir,
@@ -116,6 +97,11 @@ test("the sample app stores and reads media by hash through the packed package",
     assert.ok(lines.some((l) => l.startsWith("refused unknown_scheme: ")));
 
     assert.deepEqual(await readFile(join(dir, "store", "sha256", hash)), input);
+
+    const manifest = JSON.parse(await readFile(join(sample, "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    assert.deepEqual(Object.keys(manifest.dependencies), [storeName]);
   } finally {
     await cleanup(dir);
   }
@@ -126,51 +112,49 @@ test("the sample app imports only the package and node builtins", async () => {
   const specifiers = [...source.matchAll(/(?:from|import)\s*\(?\s*["']([^"']+)["']/g)].map(
     (m) => m[1] as string,
   );
-  assert.ok(specifiers.includes("groveindex"));
-  for (const s of specifiers) assert.ok(s === "groveindex" || s.startsWith("node:"), s);
+  assert.ok(specifiers.includes("@clockgrove/groveindex-store"));
+  for (const s of specifiers)
+    assert.ok(s === "@clockgrove/groveindex-store" || s.startsWith("node:"), s);
 });
 
-/** One tar entry: a 512-byte header (name, size, type) and its body padded to 512 bytes. */
-function tarEntry(name: string, type: string, body: Buffer): Buffer {
-  const header = Buffer.alloc(512);
-  header.write(name.slice(0, 100), 0, "utf8");
-  header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124, "ascii");
-  header.write(type, 156, "ascii");
-  header.write("ustar\0", 257, "ascii");
-  const padded = Buffer.alloc(Math.ceil(body.length / 512) * 512);
-  body.copy(padded);
-  return Buffer.concat([header, padded]);
+/** Every package directory name under `root`, descending into scopes and nested node_modules. */
+async function installedNames(root: string): Promise<string[]> {
+  const names: string[] = [];
+  const walk = async (dir: string, scope: string): Promise<void> => {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const path = join(dir, entry.name);
+      if (entry.name.startsWith("@")) {
+        await walk(path, `${entry.name}/`);
+        continue;
+      }
+      names.push(scope + entry.name);
+      const nested = join(path, "node_modules");
+      if (existsSync(nested)) await walk(nested, "");
+    }
+  };
+  await walk(root, "");
+  return names;
 }
 
-test("unpack writes a pax or GNU long path in full and refuses an unknown entry type", async () => {
-  const dir = await tempDir("blob-unpack");
+test("the packed store package installs into an empty project with no heavy dependency", async () => {
+  const dir = await tempDir("blob-empty");
   try {
-    const deep = `package/${"d".repeat(120)}/${"e".repeat(120)}`;
-    const paxRecord = (value: string) => {
-      const text = ` path=${value}\n`;
-      let length = text.length;
-      while (`${length}${text}`.length !== length) length = `${length}${text}`.length;
-      return Buffer.from(`${length}${text}`);
-    };
-    const tgz = gzipSync(
-      Buffer.concat([
-        tarEntry("PaxHeader", "x", paxRecord(`${deep}/pax.txt`)),
-        tarEntry("truncated-pax", "0", Buffer.from("pax")),
-        tarEntry("././@LongLink", "L", Buffer.from(`${deep}/gnu.txt\0`)),
-        tarEntry("truncated-gnu", "0", Buffer.from("gnu")),
-        Buffer.alloc(1024),
-      ]),
-    );
-    await unpack(tgz, join(dir, "out"));
-    const inner = join(dir, "out", "d".repeat(120), "e".repeat(120));
-    assert.equal(await readFile(join(inner, "pax.txt"), "utf8"), "pax");
-    assert.equal(await readFile(join(inner, "gnu.txt"), "utf8"), "gnu");
-    assert.deepEqual((await readdir(join(dir, "out"))).sort(), ["d".repeat(120)]);
+    await writeFile(join(dir, "package.json"), '{"name":"empty","private":true}');
+    await installTarball(dir);
 
-    const link = gzipSync(
-      Buffer.concat([tarEntry("package/l", "2", Buffer.alloc(0)), Buffer.alloc(1024)]),
-    );
-    await assert.rejects(unpack(link, join(dir, "link")), /type 2/);
+    const modules = join(dir, "node_modules");
+    assert.deepEqual((await readdir(modules)).sort(), [".package-lock.json", "@clockgrove"]);
+    const names = await installedNames(modules);
+    assert.deepEqual(names, [storeName]);
+    for (const name of heavy) assert.ok(!names.includes(name), name);
+
+    const manifest = JSON.parse(
+      await readFile(join(modules, storeName, "package.json"), "utf8"),
+    ) as Record<string, unknown>;
+    for (const key of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+      assert.equal(manifest[key], undefined, key);
+    }
   } finally {
     await cleanup(dir);
   }
