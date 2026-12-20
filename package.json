@@ -9,6 +9,9 @@
     "url": "git+https://github.com/clockgrove/groveindex.git"
   },
   "type": "module",
+  "bin": {
+    "gidx": "./src/cli.ts"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./package.json": "./package.json"
@@ -27,7 +30,9 @@
     "@hono/node-server": "2.1.13",
     "@huggingface/transformers": "4.3.2",
     "@lancedb/lancedb": "0.42.1",
+    "@modelcontextprotocol/sdk": "1.32.3",
     "apache-arrow": "21.2.0",
+    "commander": "15.1.0",
     "hono": "5.0.3",
     "pngjs": "7.0.0",
     "zod": "4.6.7"

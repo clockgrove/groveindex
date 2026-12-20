@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { after, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
+import { syncSource } from "../src/contract.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { FOLDER_FIELDS, folderSource, resolveInside } from "../src/folder.ts";
+import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const dirs: string[] = [];
+async function folder(files: Record<string, string>): Promise<string> {
+  const root = await tempDir("folder");
+  dirs.push(root);
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), content);
+  }
+  return root;
+}
+
+describe("a plain folder as a source", () => {
+  after(() => cleanup(...dirs));
+
+  it("lists nested files by relative path with folder, name, ext and size fields", async () => {
+    const root = await folder({
+      "top.txt": "hello",
+      "lamps/red-lantern.PNG": "red lantern glowing",
+      "lamps/deep/noext": "x",
+    });
+    const docs = await folderSource(root).list();
+    assert.deepEqual(
+      docs.map((d) => d.id),
+      ["lamps/deep/noext", "lamps/red-lantern.PNG", "top.txt"],
+    );
+    const lantern = docs[1];
+    assert.equal(lantern?.path, "lamps/red-lantern.PNG");
+    assert.equal(lantern?.uri, pathToFileURL(join(root, "lamps", "red-lantern.PNG")).href);
+    assert.equal(lantern?.size, 19);
+    assert.deepEqual(lantern?.fields, {
+      folder: "lamps",
+      name: "red-lantern.PNG",
+      ext: "png",
+      size: 19,
+    });
+    assert.deepEqual(docs[0]?.fields, { folder: "lamps/deep", name: "noext", ext: "", size: 1 });
+    assert.deepEqual(docs[2]?.fields, { folder: "", name: "top.txt", ext: "txt", size: 5 });
+  });
+
+  it("skips hidden files and folders, including the index folder", async () => {
+    const root = await folder({
+      "a.png": "a",
+      ".hidden": "h",
+      ".gidx/data": "d",
+      "b/.c/x.png": "x",
+    });
+    const real = await folder({ "t.png": "t" });
+    await symlink(real, join(root, "link"), "dir").catch(() => {});
+    const docs = await folderSource(root).list();
+    assert.deepEqual(
+      docs.map((d) => d.id),
+      ["a.png"],
+    );
+  });
+
+  it("loads a file's bytes as its one view", async () => {
+    const root = await folder({ "x/a.png": "pixels" });
+    const source = folderSource(root);
+    const [doc] = await source.list();
+    assert.ok(doc);
+    const loaded = await source.load(doc);
+    assert.equal(Buffer.from(loaded.bytes).toString(), "pixels");
+    assert.equal(loaded.views.length, 1);
+    assert.equal(loaded.views[0]?.view, "");
+    assert.equal(Buffer.from(loaded.views[0]?.image ?? []).toString(), "pixels");
+  });
+
+  it("refuses a folder that is missing or not a folder", async () => {
+    const root = await folder({ "f.txt": "x" });
+    for (const bad of [join(root, "nope"), join(root, "f.txt")]) {
+      await assert.rejects(folderSource(bad).list(), (e: unknown) => {
+        assert.ok(e instanceof GroveIndexError);
+        assert.equal(e.code, "invalid_input");
+        assert.deepEqual(e.details, { folder: bad });
+        assert.ok(e.hint);
+        return true;
+      });
+    }
+  });
+
+  it("resolves files only inside the folder", async () => {
+    const root = await folder({});
+    assert.equal(resolveInside(root, "sub/x.png"), join(root, "sub", "x.png"));
+    for (const bad of ["../x", "sub/../../x"]) {
+      assert.throws(
+        () => resolveInside(root, bad),
+        (e: unknown) => e instanceof GroveIndexError && e.code === "invalid_input",
+      );
+    }
+  });
+
+  it("is found by words from its content through a local index", async () => {
+    const root = await folder({
+      "lamps/red-lantern.png": "red lantern glowing",
+      "tiles/stone-bridge.png": "stone bridge over a river",
+    });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      await syncSource(index, folderSource(root));
+      const { hits } = await index.find({ words: "red lantern glowing", limit: 1 });
+      assert.equal(hits[0]?.id, "lamps/red-lantern.png");
+      assert.equal(hits[0]?.fields.folder, "lamps");
+    } finally {
+      index.close();
+    }
+  });
+});

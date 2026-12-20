@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+const KEY_VAR = "GIDX_TEST_KEY";
+const env = { ...process.env, [KEY_VAR]: "secret-key" };
+
+interface Run {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+const gidx = (args: string[], extraEnv: Record<string, string> = {}): Promise<Run> =>
+  new Promise((resolve) => {
+    execFile(
+      process.execPath,
+      ["src/cli.ts", ...args],
+      { cwd: ROOT, env: { ...env, ...extraEnv } },
+      (error, stdout, stderr) => {
+        const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+        resolve({ code, stdout, stderr });
+      },
+    );
+  });
+
+type Out = {
+  written: number;
+  removed: number;
+  hits: { id: string }[];
+  members: number;
+  ranking: { id: string }[];
+  documents: number;
+  collection: string;
+  fresh: boolean;
+  backend: string;
+};
+
+const json = async (args: string[], extraEnv?: Record<string, string>): Promise<Out> => {
+  const r = await gidx([...args, "--json"], extraEnv);
+  assert.equal(r.code, 0, r.stderr);
+  return JSON.parse(r.stdout);
+};
+
+const FILES: Record<string, string> = {
+  "lamps/red-lantern.png": "red lantern glowing on a wooden porch",
+  "lamps/blue-lamp.png": "blue lamp glowing beside a bed",
+  "caves/crystal.jpg": "blue crystal cluster inside a dark cave",
+  "bridge.png": "old stone bridge over a river",
+  "outlier.png": "zebra zebra zebra",
+};
+
+async function makeFolder(): Promise<string> {
+  const dir = await tempDir("cli");
+  for (const [path, text] of Object.entries(FILES)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), text);
+  }
+  return dir;
+}
+
+const common = (folder: string) => ["--folder", folder, "--embedder", "scripted"];
+
+describe("gidx over a local index", () => {
+  let folder: string;
+  before(async () => {
+    folder = await makeFolder();
+  });
+  after(() => cleanup(folder));
+
+  test("a folder given to index holds its own index", async () => {
+    const other = await makeFolder();
+    try {
+      const indexed = await json(["index", other, "--embedder", "scripted"]);
+      assert.equal(indexed.written, 5);
+      const status = await json(["status", "--folder", other, "--embedder", "scripted"]);
+      assert.equal(status.documents, 5);
+    } finally {
+      await cleanup(other);
+    }
+  });
+
+  test("index, find, filter, rank and status", async () => {
+    const c = common(folder);
+    const indexed = await json(["index", ...c, "--collection", "pics"]);
+    assert.equal(indexed.written, 5);
+    assert.equal(indexed.removed, 0);
+
+    const again = await gidx(["index", ...c, "--collection", "pics"]);
+    assert.equal(again.code, 0, again.stderr);
+    assert.match(again.stdout, /^indexed: 0 written, 0 removed/);
+
+    const words = await json(["find", "red", "lantern", ...c, "--collection", "pics"]);
+    assert.equal(words.hits[0]?.id, "lamps/red-lantern.png");
+
+    const like = await json([
+      "find",
+      "--like",
+      join(folder, "caves/crystal.jpg"),
+      ...c,
+      "--collection",
+      "pics",
+      "--limit",
+      "2",
+    ]);
+    assert.equal(like.hits[0]?.id, "caves/crystal.jpg");
+    assert.equal(like.hits.length, 2);
+
+    const both = await json([
+      "find",
+      "bridge",
+      "--like-id",
+      "bridge.png",
+      ...c,
+      "--collection",
+      "pics",
+    ]);
+    assert.equal(both.hits[0]?.id, "bridge.png");
+
+    const jpg = await json(["find", "blue", "--where", "ext=jpg", ...c, "--collection", "pics"]);
+    assert.deepEqual(
+      jpg.hits.map((h: { id: string }) => h.id),
+      ["caves/crystal.jpg"],
+    );
+    const lamps = await json([
+      "find",
+      "blue",
+      "--where",
+      "folder=lamps",
+      ...c,
+      "--collection",
+      "pics",
+    ]);
+    assert.deepEqual(lamps.hits.map((h: { id: string }) => h.id).sort(), [
+      "lamps/blue-lamp.png",
+      "lamps/red-lantern.png",
+    ]);
+
+    const ids = Object.keys(FILES);
+    const ranked = await json(["rank", ...ids, ...c, "--collection", "pics"]);
+    assert.equal(ranked.members, 5);
+    assert.equal(ranked.ranking[0]?.id, "outlier.png");
+
+    const status = await json(["status", ...c, "--collection", "pics"]);
+    assert.equal(status.documents, 5);
+    assert.equal(status.collection, "pics");
+    assert.equal(status.fresh, true);
+  });
+
+  test("readable output", async () => {
+    const c = common(folder);
+    const found = await gidx(["find", "red", "lantern", ...c, "--collection", "pics"]);
+    assert.equal(found.code, 0, found.stderr);
+    assert.match(found.stdout.split("\n")[0] ?? "", /^1\. lamps\/red-lantern\.png {2}\d/);
+
+    const status = await gidx(["status", ...c, "--collection", "pics"]);
+    assert.match(status.stdout, /^collection: pics$/m);
+    assert.match(status.stdout, /^documents: 5$/m);
+    assert.match(status.stdout, /^backend: local$/m);
+
+    const ranked = await gidx(["rank", ...Object.keys(FILES), ...c, "--collection", "pics"]);
+    assert.match(ranked.stdout.split("\n")[0] ?? "", /^outlier\.png {2}\d/);
+  });
+
+  test("the collection defaults to the same name on every machine", async () => {
+    const other = await tempDir("cli-default");
+    try {
+      await writeFile(join(other, "a.png"), "a lamp");
+      const status = await json(["status", ...common(other)]);
+      assert.equal(status.collection, "default");
+    } finally {
+      await cleanup(other);
+    }
+  });
+
+  test("failures exit 1 with GroveIndex's code", async () => {
+    const c = common(folder);
+    const bad = await gidx([
+      "find",
+      "red",
+      "--where",
+      "nosuchfield=1",
+      ...c,
+      "--collection",
+      "pics",
+      "--json",
+    ]);
+    assert.equal(bad.code, 1);
+    assert.equal(JSON.parse(bad.stderr).error.code, "invalid_input");
+
+    const none = await gidx(["find", ...c, "--collection", "pics"]);
+    assert.equal(none.code, 1);
+    assert.match(none.stderr, /^error invalid_input: /);
+
+    const missing = await gidx(["find", "--like", join(folder, "no-such.png"), ...c, "--json"]);
+    assert.equal(missing.code, 1);
+    assert.equal(JSON.parse(missing.stderr).error.code, "invalid_input");
+
+    const unknown = await gidx(["find", "--nonsense", ...c]);
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.stderr, /^error invalid_input: /);
+
+    const help = await gidx(["--help"]);
+    assert.equal(help.code, 0);
+    assert.match(help.stdout, /gidx/);
+  });
+});
+
+describe("gidx against gidx serve", () => {
+  let folder: string;
+  let server: ChildProcess;
+  let url = "";
+  before(async () => {
+    folder = await makeFolder();
+    server = spawn(
+      process.execPath,
+      ["src/cli.ts", "serve", "--port", "0", ...common(folder), "--key-env", KEY_VAR],
+      { cwd: ROOT, env },
+    );
+    url = await new Promise<string>((resolve, reject) => {
+      let out = "";
+      server.stdout?.on("data", (d: Buffer) => {
+        out += d.toString();
+        const m = /^GroveIndex server at (\S+)$/m.exec(out);
+        if (m?.[1] !== undefined) resolve(m[1]);
+      });
+      server.once("exit", () => reject(new Error(`server exited: ${out}`)));
+    });
+  });
+  after(async () => {
+    server?.kill("SIGTERM");
+    await cleanup(folder);
+  });
+
+  test("index, find, rank and status work remotely", async () => {
+    const r = ["--remote", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
+    const indexed = await json(["index", ...r]);
+    assert.equal(indexed.written, 5);
+
+    const found = await json(["find", "red", "lantern", ...r]);
+    assert.equal(found.hits[0]?.id, "lamps/red-lantern.png");
+
+    const ranked = await json(["rank", ...Object.keys(FILES), ...r]);
+    assert.equal(ranked.ranking[0]?.id, "outlier.png");
+
+    const status = await json(["status", ...r]);
+    assert.equal(status.documents, 5);
+    assert.equal(status.backend, "remote");
+
+    const wrong = await gidx(["status", ...r, "--json"], { [KEY_VAR]: "wrong" });
+    assert.equal(wrong.code, 1);
+    assert.equal(JSON.parse(wrong.stderr).error.code, "unauthorized");
+  });
+});

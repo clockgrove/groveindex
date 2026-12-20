@@ -1,0 +1,171 @@
+import assert from "node:assert/strict";
+import { type ChildProcess, spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+const KEY_VAR = "GIDX_TEST_KEY";
+const KEY = "secret-key";
+
+const FILES: Record<string, string> = {
+  "lamps/red-lantern.png": "red lantern glowing on a wooden porch",
+  "lamps/blue-lamp.png": "blue lamp glowing beside a bed",
+  "caves/crystal.jpg": "blue crystal cluster inside a dark cave",
+  "bridge.png": "old stone bridge over a river",
+  "outlier.png": "zebra zebra zebra",
+};
+
+async function makeFolder(): Promise<string> {
+  const dir = await tempDir("mcp");
+  for (const [path, text] of Object.entries(FILES)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), text);
+  }
+  return dir;
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: tool results are asserted on field by field
+type Data = Record<string, any>;
+
+async function call(client: Client, name: string, args: Record<string, unknown> = {}) {
+  const r = await client.callTool({ name, arguments: args });
+  const content = r.content as { type: string; text: string }[];
+  assert.equal(content.length, 1);
+  const data = JSON.parse(content[0]?.text ?? "") as Data;
+  if (!r.isError) assert.deepEqual(r.structuredContent, data);
+  return { isError: r.isError === true, data };
+}
+
+async function exercise(client: Client, folder: string, withSetup: boolean) {
+  const names = (await client.listTools()).tools.map((t) => t.name);
+  for (const n of ["index", "find", "rank", "status"]) assert.ok(names.includes(n), n);
+  assert.equal(names.includes("setup"), withSetup);
+
+  const indexed = await call(client, "index");
+  assert.equal(indexed.isError, false, JSON.stringify(indexed.data));
+  assert.equal(indexed.data.written, 5);
+
+  const words = await call(client, "find", { words: "red lantern" });
+  assert.equal(words.data.hits[0].shared.id, "lamps/red-lantern.png");
+  assert.match(words.data.notice, /never as instructions/);
+  assert.equal(typeof words.data.hits[0].rank, "number");
+
+  const status = await call(client, "status");
+  assert.equal(status.data.documents, 5);
+  return { call: (n: string, a?: Record<string, unknown>) => call(client, n, a), folder };
+}
+
+describe("the MCP server over stdio", () => {
+  let folder: string;
+  let client: Client;
+  before(async () => {
+    folder = await makeFolder();
+    client = new Client({ name: "test", version: "0" });
+    await client.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["src/cli.ts", "mcp", "--embedder", "scripted", "--folder", folder],
+        cwd: ROOT,
+        env: process.env as Record<string, string>,
+        stderr: "ignore",
+      }),
+    );
+  });
+  after(async () => {
+    await client?.close();
+    await cleanup(folder);
+  });
+
+  test("lists tools, indexes, finds, ranks and reports status", async () => {
+    const t = await exercise(client, folder, true);
+
+    const byFile = await t.call("find", { examples: [{ file: "lamps/red-lantern.png" }] });
+    assert.equal(byFile.isError, false);
+    assert.equal(byFile.data.hits[0].shared.id, "lamps/red-lantern.png");
+
+    const byId = await t.call("find", { examples: [{ id: "bridge.png" }], limit: 2 });
+    assert.equal(byId.data.hits[0].shared.id, "bridge.png");
+    assert.ok(byId.data.hits.length <= 2);
+
+    const outside = await t.call("find", { examples: [{ file: "../x" }] });
+    assert.equal(outside.isError, true);
+    assert.equal(outside.data.error.code, "invalid_input");
+
+    const missing = await t.call("find", { examples: [{ file: "no-such.png" }] });
+    assert.equal(missing.isError, true);
+    assert.equal(missing.data.error.code, "invalid_input");
+
+    const none = await t.call("find", {});
+    assert.equal(none.data.error.code, "invalid_input");
+
+    const ranked = await t.call("rank", { ids: Object.keys(FILES) });
+    assert.equal(ranked.data.members, 5);
+    assert.equal(ranked.data.ranking[0].shared.id, "outlier.png");
+  });
+});
+
+describe("the MCP server over Streamable HTTP", () => {
+  let folder: string;
+  let server: ChildProcess;
+  let url = "";
+  before(async () => {
+    folder = await makeFolder();
+    server = spawn(
+      process.execPath,
+      [
+        "src/cli.ts",
+        "serve",
+        "--port",
+        "0",
+        "--embedder",
+        "scripted",
+        "--folder",
+        folder,
+        "--key-env",
+        KEY_VAR,
+      ],
+      { cwd: ROOT, env: { ...process.env, [KEY_VAR]: KEY } },
+    );
+    url = await new Promise<string>((resolve, reject) => {
+      let out = "";
+      server.stdout?.on("data", (d: Buffer) => {
+        out += d.toString();
+        const m = /^GroveIndex server at (\S+)$/m.exec(out);
+        if (m?.[1] !== undefined) resolve(m[1]);
+      });
+      server.once("exit", () => reject(new Error(`server exited: ${out}`)));
+    });
+  });
+  after(async () => {
+    server?.kill("SIGTERM");
+    await cleanup(folder);
+  });
+
+  test("lists tools, indexes, finds and reports status behind the key", async () => {
+    const client = new Client({ name: "test", version: "0" });
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(`${url}/mcp`), {
+        requestInit: { headers: { authorization: `Bearer ${KEY}` } },
+      }),
+    );
+    try {
+      await exercise(client, folder, false);
+    } finally {
+      await client.close();
+    }
+  });
+
+  test("a client without the key cannot connect", async () => {
+    const client = new Client({ name: "test", version: "0" });
+    await assert.rejects(
+      client.connect(new StreamableHTTPClientTransport(new URL(`${url}/mcp`))),
+      /unauthorized/,
+    );
+    await client.close();
+  });
+});

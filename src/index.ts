@@ -8,6 +8,7 @@ export type { RemoteIndexOptions } from "./remote-index.ts";
 export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
+export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
 export { sha256Hex } from "./source.ts";
 export type { LoadedDocument, Source, SourceDocument } from "./source.ts";
 

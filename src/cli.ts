@@ -1,0 +1,271 @@
+#!/usr/bin/env node
+import { realpathSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { Command, CommanderError } from "commander";
+import type { Example, FindQuery, Index } from "./contract.ts";
+import { GroveIndexError } from "./errors.ts";
+import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
+import { startServer } from "./server.ts";
+import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
+import {
+  closeIndex,
+  exampleFromFile,
+  packageVersion,
+  indexFolder,
+  openSurfaceIndex,
+  type SurfaceOptions,
+  setup,
+} from "./surface.ts";
+
+export interface Io {
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+}
+
+interface Globals extends SurfaceOptions {
+  json?: boolean;
+}
+
+const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
+
+const invalid = (message: string, hint?: string): GroveIndexError =>
+  new GroveIndexError("invalid_input", message, hint === undefined ? {} : { hint });
+
+function parseCount(name: string, text: string): number {
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 0)
+    throw invalid(`${name} must be a whole number, not "${text}".`);
+  return n;
+}
+
+/**
+ * `gidx serve`: the local index of the folder over HTTP until SIGINT or SIGTERM.
+ * The MCP endpoint is served at /mcp over the same index, behind the same key.
+ */
+export async function serveCommand(
+  o: Globals & { host?: string; port?: string },
+  io: Io,
+): Promise<void> {
+  if (o.remote !== undefined) {
+    throw invalid("serve runs the local index of the folder.", "Drop --remote.");
+  }
+  const index = await openSurfaceIndex(o);
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try {
+    server = await startServer({
+      indexes: [index],
+      keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
+      host: o.host ?? "127.0.0.1",
+      port: o.port === undefined ? 7700 : parseCount("--port", o.port),
+      mcp: mcpHttpHandler(() => ({ folder: o.folder, index: async () => index })),
+    });
+  } catch (e) {
+    await closeIndex(index);
+    throw e;
+  }
+  io.stdout(
+    o.json ? `${JSON.stringify({ url: server.url })}\n` : `GroveIndex server at ${server.url}\n`,
+  );
+  await new Promise<void>((resolve) => {
+    process.once("SIGINT", resolve);
+    process.once("SIGTERM", resolve);
+  });
+  await server.close();
+  await closeIndex(index);
+}
+
+function build(io: Io): Command {
+  const program = new Command("gidx")
+    .description("Index and search a folder of images.")
+    .version(packageVersion)
+    .option("--folder <dir>", "the folder to index", process.cwd())
+    .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
+    .option("--collection <name>", 'the collection\'s name (default "default")')
+    .option("--remote <url>", "use the GroveIndex at this URL")
+    .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
+    .option("--models <dir>", "where the model is kept")
+    .option("--embedder <name>", "siglip2 or scripted", "siglip2")
+    .option("--json", "print JSON")
+    .exitOverride()
+    .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
+
+  const globals = (cmd: Command): Globals => {
+    const g = cmd.optsWithGlobals<Globals>();
+    if (g.embedder !== undefined && g.embedder !== "siglip2" && g.embedder !== "scripted") {
+      throw invalid(`Unknown embedder "${g.embedder}".`, "Use siglip2 or scripted.");
+    }
+    return g;
+  };
+  const print = (g: Globals, data: unknown, readable: string): void =>
+    io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
+  const sub = (name: string): Command => program.command(name).exitOverride();
+
+  sub("setup")
+    .description("download and verify the pinned model")
+    .action(async (_o, cmd: Command) => {
+      const g = globals(cmd);
+      const done = await setup(g, g.json ? undefined : (m) => io.stderr(`${m}\n`));
+      print(g, { dir: done.dir }, done.dir);
+    });
+
+  sub("index")
+    .description("index the folder")
+    .argument("[folder]", "the folder, as --folder (default --folder)")
+    .option("--rebuild", "embed everything again")
+    .action(async (folder: string | undefined, o: { rebuild?: boolean }, cmd: Command) => {
+      const g = { ...globals(cmd), ...(folder !== undefined && { folder }) };
+      const index = await openSurfaceIndex(g);
+      try {
+        const r = await indexFolder(index, g.folder, o.rebuild ? { rebuild: true } : {});
+        const images = r.embeddedImages;
+        print(
+          g,
+          r,
+          `indexed: ${r.written} written, ${r.removed} removed, ${images} images and ${r.embeddedTexts} texts embedded`,
+        );
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("find")
+    .description("find documents by words, by example files, or both")
+    .argument("[words...]", "words to search for")
+    .option("--like <file>", "an example image file (repeatable)", collect)
+    .option("--like-id <id>", "an indexed document as an example (repeatable)", collect)
+    .option("--where <expr>", "a field filter (repeatable)", collect)
+    .option("--limit <n>", "the most hits to return")
+    .action(
+      async (
+        words: string[],
+        o: { like?: string[]; likeId?: string[]; where?: string[]; limit?: string },
+        cmd: Command,
+      ) => {
+        const g = globals(cmd);
+        const like: Example[] = [
+          ...(await Promise.all((o.like ?? []).map(exampleFromFile))),
+          ...(o.likeId ?? []).map((id) => ({ id })),
+        ];
+        if (words.length === 0 && like.length === 0) {
+          throw invalid("Give words, --like or --like-id to find by.");
+        }
+        const query: FindQuery = {
+          ...(words.length > 0 && { words: words.join(" ") }),
+          ...(like.length > 0 && { like }),
+          ...(o.where !== undefined && { where: o.where }),
+          ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+        };
+        const index = await openSurfaceIndex(g, { readOnly: true });
+        try {
+          const r = await index.find(query);
+          const lines = r.hits.map((h) => `${h.rank}. ${h.id}  ${h.score.toFixed(4)}`);
+          if (!r.fresh) lines.push("note: the index is stale; run `gidx index`.");
+          print(g, r, lines.join("\n"));
+        } finally {
+          await closeIndex(index);
+        }
+      },
+    );
+
+  sub("rank")
+    .description("rank documents by distance from the rest, most distant first")
+    .argument("<ids...>", "document ids")
+    .action(async (ids: string[], _o, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        const r = await index.rank({ ids });
+        print(g, r, r.ranking.map((x) => `${x.id}  ${x.distance.toFixed(4)}`).join("\n"));
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("status")
+    .description("show the index's state")
+    .action(async (_o, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        const s = await index.status();
+        print(
+          g,
+          s,
+          [
+            `collection: ${s.collection}`,
+            `backend: ${s.backend}`,
+            `embedder: ${s.embedder.id} ${s.embedder.revision}`,
+            `documents: ${s.documents}`,
+            `fresh: ${s.fresh}`,
+            `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
+          ].join("\n"),
+        );
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("serve")
+    .description("run the GroveIndex server over the folder's index")
+    .option("--host <host>", "the address to listen on", "127.0.0.1")
+    .option("--port <n>", "the port; 0 picks any free one", "7700")
+    .action((o: { host: string; port: string }, cmd: Command) =>
+      serveCommand({ ...globals(cmd), host: o.host, port: o.port }, io),
+    );
+
+  sub("mcp")
+    .description("run the MCP server over stdio")
+    .action(async (_o, cmd: Command) => {
+      const g = globals(cmd);
+      let opened: Index | undefined;
+      await serveMcpStdio({
+        folder: g.folder,
+        index: async () => {
+          opened ??= await openSurfaceIndex(g);
+          return opened;
+        },
+        ...(g.remote === undefined && { setup: () => setup(g) }),
+      });
+      await new Promise<void>((resolve) => process.stdin.once("close", resolve));
+      if (opened !== undefined) await closeIndex(opened);
+    });
+
+  return program;
+}
+
+export async function main(
+  argv: string[],
+  io: Io = {
+    stdout: (t) => process.stdout.write(t),
+    stderr: (t) => process.stderr.write(t),
+  },
+): Promise<number> {
+  const json = argv.includes("--json");
+  try {
+    await build(io).parseAsync(argv, { from: "user" });
+    return 0;
+  } catch (e) {
+    if (e instanceof CommanderError && e.exitCode === 0) return 0;
+    const err =
+      e instanceof GroveIndexError
+        ? e
+        : e instanceof CommanderError
+          ? new GroveIndexError("invalid_input", e.message.replace(/^error: /, ""))
+          : null;
+    const code = err?.code ?? "internal";
+    const message = err?.message ?? (e instanceof Error ? e.message : String(e));
+    if (json) {
+      io.stderr(
+        `${JSON.stringify({ error: { code, message, hint: err?.hint, details: err?.details ?? {} } })}\n`,
+      );
+    } else {
+      io.stderr(`error ${code}: ${message}\n${err?.hint ? `hint: ${err.hint}\n` : ""}`);
+    }
+    return 1;
+  }
+}
+
+const entry = process.argv[1];
+if (entry !== undefined && import.meta.url === pathToFileURL(realpathSync(entry)).href) {
+  process.exitCode = await main(process.argv.slice(2));
+}
