@@ -39,6 +39,10 @@ The collection key is the caller's and means the same on every machine; its defa
 
 Model setup (`setupModel`) downloads the pinned model through the download function the caller passes, or GroveIndex's own `pinnedDownload`, which checks each file's pinned hash, falls back to the mirror when the primary host fails, and skips a file already present. `node scripts/pin-model.ts` re-pins the manifest's revision, sha256 values and byte sizes.
 
+## Bench
+
+The search bench, its bars and how it measures are in [docs/bench.md](docs/bench.md).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
