@@ -2,8 +2,10 @@
 
 A blob store keeps bytes under their content hash: the key of a blob is the lowercase sha256 hex of its bytes (64 characters), so the same bytes are always the same blob and a reader can check what it got. A store is a folder or a web address. No server is needed.
 
+The API ships as `@clockgrove/groveindex-store`, its own package with no dependencies, so an app stores and reads media by hash without installing the search engine (`groveindex`, which pulls LanceDB, Transformers.js and ONNX Runtime).
+
 ```ts
-import { openBlobStore } from "groveindex";
+import { openBlobStore } from "@clockgrove/groveindex-store";
 ```
 
 ## Example
@@ -13,7 +15,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { openBlobStore } from "groveindex";
+import { openBlobStore } from "@clockgrove/groveindex-store";
 
 const root = await mkdtemp(join(tmpdir(), "blobs-"));
 const store = await openBlobStore(pathToFileURL(root).href);
@@ -236,7 +238,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { fileAdapter, openBlobStore, runStoreSuite, withStoreFaults } from "groveindex";
+import {
+  fileAdapter,
+  openBlobStore,
+  runStoreSuite,
+  withStoreFaults,
+} from "@clockgrove/groveindex-store";
 
 test("the adapter passes the store suite", async () => {
   const root = await mkdtemp(join(tmpdir(), "blobs-"));
@@ -265,6 +272,8 @@ test("a caller sees an injected fault", async () => {
 
 ## Versioning
 
-The store API is part of the package's public API and follows its semver `version`. While the version is 0.x, a minor release may break it and a patch release does not. Version 1.0 fixes it.
+The store API is the public API of `@clockgrove/groveindex-store` and follows that package's semver `version`, which is always the same as `groveindex`'s: both are released together, the store package first (see [releasing](releasing.md)). While the version is 0.x, a minor release may break it and a patch release does not. Version 1.0 fixes it.
 
-The package is published as `pnpm pack` builds it: `prepack` runs the compile of `pnpm build` (`tsc -p tsconfig.build.json`), which turns `src/` to JavaScript and type declarations in `dist/`, and the published `exports` and `bin` point there, because Node does not run TypeScript from `node_modules`. Inside the checkout, `exports` points to `src/` and needs no build.
+`groveindex` depends on the store package at the same version and does not re-export the store API; import it from `@clockgrove/groveindex-store`. The server's blob source (`--blob-source`, `openBlobSource`) stays in `groveindex`.
+
+The store package is published as `pnpm pack` builds it, run in `packages/groveindex-store`: `prepack` runs `tsc -p tsconfig.build.json`, which turns `src/` to JavaScript and type declarations in `dist/`, and the published `exports` point there, because Node does not run TypeScript from `node_modules`. Inside the checkout, `exports` points to `src/` and needs no build.
