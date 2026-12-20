@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 import { checkCanonical, convert } from "../src/canonical.ts";
 import { GroveIndexError } from "../src/errors.ts";
@@ -12,7 +13,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { MAX_CHUNK, viewsOf } from "../src/views.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const fixtures = new URL("./fixtures/documents/", import.meta.url).pathname;
+const fixtures = fileURLToPath(new URL("./fixtures/documents/", import.meta.url));
 const fixture = (name: string) => join(fixtures, name);
 const PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -255,7 +256,7 @@ describe("canonical document checks", () => {
   });
 
   it("defines none of the format's types and links where it is defined", async () => {
-    const src = new URL("../src/", import.meta.url).pathname;
+    const src = fileURLToPath(new URL("../src/", import.meta.url));
     const files = (await readdir(src, { recursive: true })).filter((f) => f.endsWith(".ts"));
     assert.ok(files.length > 10);
     for (const f of files) {

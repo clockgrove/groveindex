@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { type IndexHit, syncSource, toBase64 } from "../src/contract.ts";
@@ -8,6 +8,7 @@ import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { fakeFfmpeg } from "./helpers/ffmpeg.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
 const clip = spokenWav("birdsong\nthe grove opens at noon", { leadS: 12 });
@@ -115,9 +116,7 @@ describe("audio search over a folder", () => {
       assert.ok(before.every((h) => h.media !== "audio" && h.media !== "transcript"));
       const known = join(bin, "known.wav");
       await writeFile(known, spokenWav("lullaby"));
-      const ffmpeg = join(bin, "ffmpeg");
-      await writeFile(ffmpeg, `#!/bin/sh\n/bin/cat > /dev/null\n/bin/cat '${known}'\n`);
-      await chmod(ffmpeg, 0o755);
+      await fakeFfmpeg(bin, { out: known });
       const again = await syncSource(local, source);
       assert.ok(again.embeddedAudio > 0);
       const hit = (await local.find({ words: "lullaby" })).hits[0];
