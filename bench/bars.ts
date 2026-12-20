@@ -39,8 +39,13 @@ export function parseBars(markdown: string): Bar[] {
   return bars;
 }
 
+/** The search bench's bars: every set bar except the media bench's `media-*` rows, which `readSlots` reads. */
 export async function readBars(path: string | URL = DOCS_URL): Promise<Map<string, Bar>> {
-  return new Map(parseBars(await readFile(path, "utf8")).map((b) => [b.id, b]));
+  return new Map(
+    parseBars(await readFile(path, "utf8"))
+      .filter((b) => !b.id.startsWith("media-"))
+      .map((b) => [b.id, b]),
+  );
 }
 
 export function passes(bar: Bar, measured: number): boolean {
