@@ -23,7 +23,7 @@ gidx find --like beach.jpg --where ext=jpg   # by example, with a filter
 - **Filters by typed fields.** You declare fields (`string`, `number`, `strings`, `version`) and narrow a search with `--where` expressions or structured filters.
 - **Re-indexes only what changed.** Each document carries a version. A sync embeds new and changed documents and removes deleted ones.
 - **Takes documents from anywhere.** A folder, web pages from a URL list or a sitemap (`gidx index --urls`, `--sitemap`), your own catalog through a `Source`, or documents an agent hands over with `put`.
-- **Searches public images too.** `gidx public` searches openly licensed libraries live and ranks the hits locally; `gidx save` copies one into your folder with its licence and attribution.
+- **Searches public images, sounds and videos too.** `gidx public` searches openly licensed libraries live and ranks the hits locally (`--media audio` or `--media video` for sounds and videos; audio ranking needs `gidx setup audio`); `gidx save` copies one into your folder with its licence and attribution. Beyond the query words and thumbnails, it fetches Commons video posters from the host the reply names and, for audio, each preview from the host the Openverse result names; `gidx save` downloads the hit's image, clip or poster. The example image or sound never leaves the machine.
 - **Serves agents.** `gidx mcp` is an MCP server. Indexed content comes back under `shared`, marked as data and never instructions.
 - **Runs remote when you need it.** `gidx serve` puts an index behind an API key, and the same `Index` contract works against it.
 
@@ -142,7 +142,7 @@ for (const hit of hits) console.log(hit.rank, hit.id, hit.score.toFixed(4));
 
 Besides `markdown`, a document can carry `bytes` (base64) with `mediaType`, a `file`, or `document`, a canonical document in GroveConvert's format (see [docs/documents.md](docs/documents.md)), with `assetBytes`, the base64 bytes of its extracted assets by asset id. Text bodies may be `text/markdown`, `text/plain`, `application/json`, `text/csv`, `text/vtt` or `application/x-subrip`. A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section or moment; GroveIndex keeps no copy of a pushed file. A hit's provenance lists `sourcePath` (a pushed `file`, on the index's machine), `sha256`, `size`, `mediaType` and `converter`.
 
-To run it without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` (also exported) as `embedder`. It then prints `1 lantern 0.0328`. The [recipes](docs/recipes.md) index your own catalog, serve an index and search public images.
+To run it without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` (also exported) as `embedder`. It then prints `1 lantern 0.0328`. The [recipes](docs/recipes.md) index your own catalog, serve an index and search public images. Public images, sounds and videos are searched apart from the index with `searchPublic({ words, media?, example?, providers?, limit?, licences? }, { embedder, audioEmbedder?, ffmpeg?, providers: publicProviders() })`.
 
 ## Use it from an agent
 
@@ -159,7 +159,7 @@ Add GroveIndex to your MCP client's configuration, with absolute paths:
 }
 ```
 
-The agent gets the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`. Add `--public` to the arguments for `find_public`, a search of openly licensed images, and `save_public`, which saves a hit into the folder. See [MCP server](docs/mcp.md).
+The agent gets the tools `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`. Add `--public` to the arguments for `find_public`, a search of openly licensed images, sounds and videos (it takes `media`), and `save_public`, which saves a hit into the folder. See [MCP server](docs/mcp.md).
 
 ## Documentation
 

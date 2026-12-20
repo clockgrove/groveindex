@@ -38,7 +38,7 @@ With the default `siglip2`, every command that opens the local index also adds t
 | `gidx status`            | Show the index's state                                              |
 | `gidx put [file]`        | Index documents you hand over, by id                                |
 | `gidx remove <ids...>`   | Remove documents you put                                            |
-| `gidx public <words...>` | Search public image libraries, ranked on this machine               |
+| `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
 | `gidx serve`             | Serve the folder's index over HTTP, with MCP at `/mcp`              |
 | `gidx mcp`               | Run the MCP server over stdio                                       |
@@ -80,7 +80,7 @@ The folder argument does the same as `--folder`. Each non-hidden file in the fol
 
 - Its id is its path relative to the folder, `/`-separated, such as `lamps/lantern.png`.
 - Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image` or `audio`). There is nothing to configure.
-- A file [`gidx save`](#gidx-save) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing` and `creator`, read from the hidden sidecar `.<file>.public.json` beside it. Each is present only when the hit reported it.
+- A file [`gidx save`](#gidx-save) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
 - Its text is its string fields, so words in a path match.
 - Its version is its size and modification time, and its sidecar's when it has one.
 
@@ -149,7 +149,7 @@ gidx find lamp --where folder=lamps --where 'size<16000'
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
-A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing` and `creator`.
+A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`.
 
 Output, one line per hit: rank, id and fused score.
 
@@ -225,46 +225,55 @@ Removes documents you put. An unknown id is skipped. A document indexed from the
 ```sh
 gidx public red lantern --licence by --licence cc0 --limit 5
 gidx public red lantern --like photo.png --provider commons
+gidx public rain on a tin roof --media audio --like rain.wav
+gidx public lantern festival --media video
 gidx public red lantern --provider unsplash --provider brave --dry-run
 ```
 
-Searches public image libraries live, embeds their thumbnails here, and ranks the hits. Nothing enters the index; [`gidx save`](#gidx-save) copies a hit in. Thumbnails and vectors are kept for the query only.
+Searches public images, sounds and videos live and ranks the hits here. Images are ranked by their thumbnails in the image space. Sounds (`--media audio`, Openverse) are ranked by embedding each hit's preview clip in the audio–text space, which needs `gidx setup audio`; previews that are not WAV need FFmpeg. Videos (`--media video`, Commons) are ranked by their poster in the image space and by their title and description. Nothing enters the index; [`gidx save`](#gidx-save) copies a hit in. Thumbnails, previews and vectors are kept for the query only.
 
-| Provider    | Key variable                           | Called                | Rules                                                                         |
-| ----------- | -------------------------------------- | --------------------- | ----------------------------------------------------------------------------- |
-| `openverse` | none (optional app credentials, below) | by default            | thumbnails for one query only; link the landing page, do not hotlink          |
-| `commons`   | none                                   | by default            | may be linked from `upload.wikimedia.org` with attribution                    |
-| `unsplash`  | `UNSPLASH_ACCESS_KEY`                  | only when named       | may be hotlinked; saving first calls the photo's `download_location`          |
-| `pexels`    | `PEXELS_API_KEY`                       | only when named       | may be hotlinked; show a link back to Pexels                                  |
-| `pixabay`   | `PIXABAY_API_KEY`                      | only when named       | API replies kept in memory for 24 hours, as its terms require; do not hotlink |
-| `brave`     | `BRAVE_SEARCH_API_KEY`                 | only when named; paid | licence `unknown`; keeps nothing beyond the query, so a hit cannot be saved   |
-| `serpapi`   | `SERPAPI_API_KEY`                      | only when named; paid | licence `unknown`                                                             |
+| Provider    | Key variable                           | Called                | Rules                                                                                                                            |
+| ----------- | -------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `openverse` | none (optional app credentials, below) | by default            | images and audio; thumbnails and previews for one query only; link the landing page, show "made using Openverse", do not hotlink |
+| `commons`   | none                                   | by default            | images and video; may be linked from `upload.wikimedia.org` with attribution                                                     |
+| `unsplash`  | `UNSPLASH_ACCESS_KEY`                  | only when named       | may be hotlinked; saving first calls the photo's `download_location`                                                             |
+| `pexels`    | `PEXELS_API_KEY`                       | only when named       | may be hotlinked; show a link back to Pexels                                                                                     |
+| `pixabay`   | `PIXABAY_API_KEY`                      | only when named       | API replies kept in memory for 24 hours, as its terms require; do not hotlink                                                    |
+| `brave`     | `BRAVE_SEARCH_API_KEY`                 | only when named; paid | licence `unknown`; keeps nothing beyond the query, so a hit cannot be saved                                                      |
+| `serpapi`   | `SERPAPI_API_KEY`                      | only when named; paid | licence `unknown`                                                                                                                |
 
-Keys come only from the environment. A named provider whose key is not set fails with `credential_missing`, naming the variable. Each call to a paid provider is billed by that provider.
+The keyed providers search images only; naming a provider that does not search the `--media` kind is `invalid_input`. Keys come only from the environment. A named provider whose key is not set fails with `credential_missing`, naming the variable. Each call to a paid provider is billed by that provider.
 
 | Option             | What it does                                                                                                                                                                   |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--like <file>`    | An example image. It re-ranks the hits the words found and adds none. It never leaves the machine.                                                                             |
+| `--media <kind>`   | `image` (default), `audio` or `video`.                                                                                                                                         |
+| `--like <file>`    | An example image, or a sound with `--media audio`. It re-ranks the hits the words found and adds none. It never leaves the machine.                                            |
 | `--provider <id>`  | A provider from the table above. Repeatable. Default: `openverse` and `commons`, the providers that are neither keyed nor paid.                                                |
 | `--licence <code>` | Keep only this licence: `cc0`, `pdm`, `by`, `by-sa`, `by-nc`, `by-nd`, `by-nc-sa`, `by-nc-nd`, the site licences `unsplash`, `pexels` and `pixabay`, or `unknown`. Repeatable. |
 | `--limit <n>`      | The most hits. Default 10.                                                                                                                                                     |
 | `--dry-run`        | Check the query and report the calls it would make, without any request or embedding. Needs no model.                                                                          |
 
-Each hit prints its provider, title, licence and version, landing page, and attribution line:
+Each hit prints its provider, title, licence and version, duration in seconds when reported, landing page, attribution line and, for Openverse, its credit line:
 
 ```text
-1. [openverse] <title>  by 2.0  <landing page>
+1. [openverse] <title>  by 2.0  12.5s  <landing page>
    <attribution>
+   made using Openverse
 ```
 
 A provider call that failed adds a `note:` line. When any call went to a paid provider, a last line prints `paid calls: <n>`. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx public` runs only on this machine, so `--remote` is refused.
 
-`--dry-run` still checks that each named provider's key is set. It prints one line per provider, then the total. Each provider is asked for up to 20 candidates, so up to 20 thumbnails:
+`--dry-run` still checks that each named provider's key is set. It prints one line per provider, then the total. Each provider is asked for up to 20 candidates, so up to 20 thumbnails, or with `--media audio` up to 20 previews and no thumbnails:
 
 ```text
 unsplash: 1 search, up to 20 thumbnails
 brave (paid): 1 search, up to 20 thumbnails
 planned calls: 42
+```
+
+```text
+openverse: 1 search, up to 0 thumbnails, up to 20 previews
+planned calls: 21
 ```
 
 With `--json`, the result has `hits`, `calls`, `providers` (each with its `paid` flag and `rules`), `paidCalls`, `planned`, `plannedCalls` and `dryRun`.
@@ -277,7 +286,7 @@ jq '.hits[0]' hits.json > hit.json
 gidx save hit.json --folder ~/photos
 ```
 
-Takes one hit as `gidx public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the image to `<folder>/public/<provider>/<id>.<ext>`, writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
+Takes one hit as `gidx public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the hit to `<folder>/public/<provider>/<id>.<ext>` (an image hit's image, an audio hit's clip, a video hit's poster image, which the folder indexes as a still), writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, plus `mediaUrl` (the image, clip or video's own URL) and, for a video, `media: video`, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
 
 ```text
 saved public/unsplash/<id>.jpg

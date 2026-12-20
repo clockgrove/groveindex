@@ -197,8 +197,8 @@ importers:
         specifier: 15.1.0
         version: 15.1.0
       csv-parse:
-        specifier: 6.2.1
-        version: 6.2.1
+        specifier: 7.0.2
+        version: 7.0.2
       defuddle:
         specifier: 0.19.13
         version: 0.19.13
@@ -860,8 +860,8 @@ packages:
   cssom@0.5.0:
     resolution: {integrity: sha512-iKuQcq+NdHqlAcwUY0o/HL69XQrUaQdMjmStJ8JFmUaiiQErlhrmuigkg/CU4E2J0IyUKUrMAgl36TvN67MqTw==}
 
-  csv-parse@6.2.1:
-    resolution: {integrity: sha512-LRLMV+UCyfMokp8Wb411duBf1gaBKJfOfBWU9eHMJ+b+cJYZsNu3AFmjJf3+yPGd59Exz1TsMjaSFyxnYB9+IQ==}
+  csv-parse@7.0.2:
+    resolution: {integrity: sha512-uKZghv9UmPkMVLYy//KZ9HFAIJsl7wkhoEdIL0+rhuSY9pZQlhaeGEDPIe+/w7eh81MOql8Q/9+inAGWG6ZHYA==}
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -1804,7 +1804,7 @@ snapshots:
 
   cssom@0.5.0: {}
 
-  csv-parse@6.2.1: {}
+  csv-parse@7.0.2: {}
 
   debug@4.4.3:
     dependencies:
