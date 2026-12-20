@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { blobSourceOptions, main } from "../src/cli.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -108,8 +109,37 @@ describe("gidx over a folder with audio", () => {
   test("status reports a missing FFmpeg and the built-in WAV decoder", async () => {
     const r = await gidx(["status", ...common(folder), "--ffmpeg", join(folder, "no-ffmpeg")]);
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /^decoder ffmpeg: missing \(every audio format but WAV/m);
+    assert.match(
+      r.stdout,
+      /^decoder ffmpeg: missing \(video and every audio format but WAV are indexed by text and fields\)$/m,
+    );
     assert.match(r.stdout, /^decoder wav: built in$/m);
+  });
+});
+
+describe("gidx over a folder with video", () => {
+  test("--scene-threshold reaches FFmpeg and an out-of-range value is invalid_input", async () => {
+    const folder = await tempDir("cli-video");
+    const stand = await videoStandIn({
+      "clip.mp4": { durationS: 4, video: true, frames: [{ t: 0, caption: "a red door" }] },
+    });
+    try {
+      await writeFile(join(folder, "clip.mp4"), "video bytes");
+      const base = ["index", ...common(folder), "--ffmpeg", stand.ffmpeg];
+      const ok = await gidx([...base, "--scene-threshold", "0.35", "--frame-every", "5"]);
+      assert.equal(ok.code, 0, ok.stderr);
+      const calls = await stand.log();
+      const vf = calls.find((a) => a.includes("-vf"));
+      assert.ok(vf?.[vf.indexOf("-vf") + 1]?.includes("gt(scene,0.35)"), JSON.stringify(vf));
+
+      for (const bad of ["2", "abc"]) {
+        const r = await gidx([...base, "--scene-threshold", bad, "--json"]);
+        assert.equal(r.code, 1);
+        assert.equal(JSON.parse(r.stderr).error.code, "invalid_input");
+      }
+    } finally {
+      await cleanup(folder, stand.dir);
+    }
   });
 });
 

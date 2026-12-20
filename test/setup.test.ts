@@ -11,8 +11,9 @@ import { GroveIndexError } from "../src/errors.ts";
 import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
 import { loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
-import { installedAudioModels } from "../src/surface.ts";
-import { CLAP_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import { chooseSpeech } from "../src/speech.ts";
+import { installedAudioModels, setup } from "../src/surface.ts";
+import { CLAP_MANIFEST, MOONSHINE_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
 
 const REV = "a".repeat(40);
 const contents: Record<string, string> = {
@@ -293,7 +294,7 @@ describe("audio setup", () => {
     const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
     const clap = { id: "clap" } as never;
     const whisper = { id: "whisper" } as never;
-    const loaders = { clap: async () => clap, whisper: async () => whisper };
+    const loaders = { clap: async () => clap, speech: async () => whisper };
     assert.deepEqual(await installedAudioModels(dir, loaders), {});
     const place = async (m: ModelManifest) => {
       for (const f of m.files) {
@@ -308,6 +309,41 @@ describe("audio setup", () => {
       spaces: [clap],
       transcriber: whisper,
     });
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("loads the chosen speech model once its files are present", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const loaded: string[] = [];
+    const loaders = {
+      speech: async (id: string) => {
+        loaded.push(id);
+        return { id } as never;
+      },
+    };
+    await chooseSpeech(dir, "moonshine-base");
+    assert.deepEqual(await installedAudioModels(dir, loaders), {});
+    for (const f of MOONSHINE_MANIFEST.files) {
+      await mkdir(dirname(join(modelFolder(dir, MOONSHINE_MANIFEST), f.path)), { recursive: true });
+      await writeFile(join(modelFolder(dir, MOONSHINE_MANIFEST), f.path), "");
+    }
+    assert.deepEqual(await installedAudioModels(dir, loaders), {
+      transcriber: { id: "moonshine-base" },
+    });
+    assert.deepEqual(loaded, ["moonshine-base"]);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("refuses an unknown speech model and a speech model for the image target", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    await assert.rejects(
+      setup({ models: dir }, undefined, "audio", { speech: "nope" }),
+      (e: GroveIndexError) => e.code === "invalid_input" && /moonshine-base/.test(e.hint ?? ""),
+    );
+    await assert.rejects(
+      setup({ models: dir }, undefined, "image", { speech: "moonshine-base" }),
+      (e: GroveIndexError) => e.code === "invalid_input",
+    );
     await rm(dir, { recursive: true, force: true });
   });
 });

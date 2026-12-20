@@ -37,6 +37,7 @@ import { GroveIndexError } from "./errors.ts";
 import {
   bestViewPerDocument,
   documentOf,
+  fullTextAt,
   hitRow,
   type ExampleVector,
   outliers,
@@ -45,6 +46,7 @@ import {
   rankAcross,
   rankedLists,
   rankingsFor,
+  RRF_K,
   rrf,
   SearchIndex,
   type SearchIndexOptions,
@@ -174,6 +176,7 @@ export class LocalIndex implements Index {
       source: index.wrapped,
       fields: o.fields,
       tree: index.collection,
+      ...(index.language !== undefined && { language: index.language }),
       store,
       platform: o.platform,
       importLance: o.importLance,
@@ -669,7 +672,10 @@ export class LocalIndex implements Index {
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
       const lists = await rankedLists(asked, rankings, fields);
-      ranked = lists.length === 1 ? bestViewPerDocument(lists[0] as Hit[]) : rrf(lists);
+      ranked =
+        lists.length === 1
+          ? bestViewPerDocument(lists[0] as Hit[])
+          : rrf(lists, RRF_K, fullTextAt(rankings));
       lists.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {
@@ -840,9 +846,7 @@ export class LocalIndex implements Index {
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
     // The decoders are the source's: it decodes, so the report describes what runs.
-    const decoders = (await this.describe()).media.includes("audio")
-      ? this.o.source?.decoders?.()
-      : undefined;
+    const decoders = this.o.source?.decoders?.();
     return {
       collection: this.collection,
       backend: "local",
