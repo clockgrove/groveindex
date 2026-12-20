@@ -68,31 +68,56 @@ export function imagePixels(bytes: Uint8Array): number | undefined {
 const ascii = (b: Uint8Array, from: number, to: number) =>
   String.fromCharCode(...b.subarray(from, to));
 
-/** The Bedrock audio format of mp3, wav or ogg bytes, read from their signature; anything else is `invalid_input`. */
+/**
+ * The Bedrock audio format of mp3, wav or ogg bytes, read from their signature; anything else is
+ * `invalid_input`. An MPEG frame counts as mp3 only when its header says Layer III with a valid
+ * version and bitrate, so ADTS AAC (`FF F1`, `FF F9`) and Layer I/II streams are refused.
+ */
 export function audioFormat(bytes: Uint8Array): "mp3" | "wav" | "ogg" {
   if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WAVE") return "wav";
   if (ascii(bytes, 0, 4) === "OggS") return "ogg";
   if (ascii(bytes, 0, 3) === "ID3") return "mp3";
-  if (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0) return "mp3";
+  const b1 = bytes[1] ?? 0;
+  const b2 = bytes[2] ?? 0;
+  const layer3 = (b1 & 0x06) === 0x02;
+  const version = (b1 >> 3) & 0x03;
+  const bitrate = b2 >> 4;
+  const rate = (b2 >> 2) & 0x03;
+  if (bytes[0] === 0xff && (b1 & 0xe0) === 0xe0 && layer3 && version !== 1) {
+    if (bitrate !== 0x0f && rate !== 0x03) return "mp3";
+  }
   throw new GroveIndexError("invalid_input", "audio must be mp3, wav or ogg");
 }
 
-export type VideoFormat = "mp4" | "mov" | "mkv" | "webm" | "flv" | "mpeg" | "mpg" | "wmv" | "3gp";
+export type VideoFormat = "mp4" | "mov" | "mkv" | "webm" | "flv" | "mpeg" | "wmv" | "3gp";
+
+/** QuickTime top-level atoms a .mov may open with instead of `ftyp`. */
+const QUICKTIME_ATOMS = new Set(["moov", "mdat", "wide", "free", "skip", "pnot"]);
 
 /** The Bedrock video format of the container's signature; anything else is `invalid_input`. */
 export function videoFormat(bytes: Uint8Array): VideoFormat {
-  if (ascii(bytes, 4, 8) === "ftyp") {
+  const box = ascii(bytes, 4, 8);
+  if (box === "ftyp") {
     const brand = ascii(bytes, 8, 12);
     if (brand === "qt  ") return "mov";
     if (brand.startsWith("3g")) return "3gp";
     return "mp4";
   }
+  if (QUICKTIME_ATOMS.has(box)) return "mov";
   if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
     const head = ascii(bytes, 0, Math.min(bytes.length, 64));
     return head.includes("webm") ? "webm" : "mkv";
   }
   if (ascii(bytes, 0, 3) === "FLV") return "flv";
-  if (bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0xba) return "mpeg";
+  // MPEG program stream pack header (BA) or an elementary video stream's sequence header (B3).
+  if (
+    bytes[0] === 0 &&
+    bytes[1] === 0 &&
+    bytes[2] === 1 &&
+    (bytes[3] === 0xba || bytes[3] === 0xb3)
+  ) {
+    return "mpeg";
+  }
   const asf = [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11];
   if (asf.every((v, i) => bytes[i] === v)) return "wmv";
   throw new GroveIndexError("invalid_input", "video format is not one Bedrock accepts");
