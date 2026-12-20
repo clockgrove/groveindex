@@ -673,8 +673,12 @@ export class LocalIndex implements Index {
     return storedVector(found, space.id) ?? null;
   }
 
-  async exampleVector(ex: Example, space?: string): Promise<number[] | null> {
-    const vec = await this.vectorIn(ex, this.spaceNamed(space));
+  async exampleVector(
+    ex: Example,
+    space?: string,
+    options?: { embedQuery?: boolean },
+  ): Promise<number[] | null> {
+    const vec = await this.vectorIn(ex, this.spaceNamed(space), options?.embedQuery === true);
     return vec === null ? null : Array.from(vec);
   }
 

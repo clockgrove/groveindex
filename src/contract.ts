@@ -322,8 +322,12 @@ export interface Index {
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   find(query: FindQuery): Promise<FindResult>;
-  /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). */
-  exampleVector(example: Example, space?: string): Promise<number[] | null>;
+  /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
+  exampleVector(
+    example: Example,
+    space?: string,
+    options?: { embedQuery?: boolean },
+  ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
   status(options?: StatusOptions): Promise<IndexStatus>;
@@ -424,7 +428,11 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     let found = false;
     for (const space of base.spaces) {
       for (const index of indexes) {
-        const vector = await index.exampleVector(example, space.id);
+        const vector = await index.exampleVector(
+          example,
+          space.id,
+          query.embedQuery === true ? { embedQuery: true } : undefined,
+        );
         if (vector === null) continue;
         resolved.push({ vector, space: space.id });
         callerOf.push(position);

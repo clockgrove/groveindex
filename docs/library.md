@@ -51,22 +51,24 @@ const index = await openIndex({
 
 `RemoteIndex.open(options)` does the same without `backend`. A remote index rethrows the server's errors as the same `GroveIndexError`. A transport failure is `remote_failed`.
 
+A remote index holds no vendor key. The server embeds audio and its hosted spaces from its own environment, and `pending()` prices their image and audio work as a local index does. See [Audio and hosted spaces](server.md#audio-and-hosted-spaces).
+
 ## The Index contract
 
 Every backend implements these methods. Everything they take and return survives a JSON round trip.
 
-| Method                           | Returns            | What it does                                                                                                                                                       |
-| -------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `find(query)`                    | `FindResult`       | Ranks documents by words, examples or both, narrowed by filters                                                                                                    |
-| `put(documents, options?)`       | `PutResult`        | Indexes documents you hand over, by id                                                                                                                             |
-| `remove(ids)`                    | `{ removed }`      | Removes pushed documents. Unknown ids are skipped; another origin's documents are refused.                                                                         |
-| `rank({ ids })`                  | `RankResult`       | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty. |
-| `status({ checkDrift? })`        | `IndexStatus`      | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift`                                        |
-| `describe()`                     | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields                                                                           |
-| `sync(request)`                  | `SyncResult`       | One step of a sync. `syncSource` drives it.                                                                                                                        |
-| `pending(request)`               | `PendingResult`    | Counts what a sync would embed, per space, without embedding                                                                                                       |
-| `heldViews({ views, kind? })`    | `{ views }`        | Which view hashes of one kind (`image` default, or `audio`) already have vectors                                                                                   |
-| `exampleVector(example, space?)` | `number[] \| null` | The vector an example ranks by in one space, or `null` when there is none                                                                                          |
+| Method                                            | Returns            | What it does                                                                                                                                                                                 |
+| ------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `find(query)`                                     | `FindResult`       | Ranks documents by words, examples or both, narrowed by filters                                                                                                                              |
+| `put(documents, options?)`                        | `PutResult`        | Indexes documents you hand over, by id                                                                                                                                                       |
+| `remove(ids)`                                     | `{ removed }`      | Removes pushed documents. Unknown ids are skipped; another origin's documents are refused.                                                                                                   |
+| `rank({ ids })`                                   | `RankResult`       | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty.                           |
+| `status({ checkDrift? })`                         | `IndexStatus`      | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift`                                                                  |
+| `describe()`                                      | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields                                                                                                     |
+| `sync(request)`                                   | `SyncResult`       | One step of a sync. `syncSource` drives it.                                                                                                                                                  |
+| `pending(request)`                                | `PendingResult`    | Counts what a sync would embed, per space, without embedding                                                                                                                                 |
+| `heldViews({ views, kind? })`                     | `{ views }`        | Which view hashes of one kind (`image` default, or `audio`) already have vectors                                                                                                             |
+| `exampleVector(example, space?, { embedQuery? })` | `number[] \| null` | The vector an example ranks by in one space, or `null` when there is none. A hosted space embeds an image or audio example only with `embedQuery`; otherwise it answers from stored vectors. |
 
 ### find
 
