@@ -4,8 +4,7 @@ import { LocalIndex, type LocalIndexOptions } from "./local.ts";
 import { RemoteIndex, type RemoteIndexOptions } from "./remote-index.ts";
 
 export type OpenIndexOptions =
-  | ({ backend: "local" } & LocalIndexOptions)
-  | ({ backend: "remote" } & RemoteIndexOptions);
+  ({ backend: "local" } & LocalIndexOptions) | ({ backend: "remote" } & RemoteIndexOptions);
 
 export async function openIndex(o: OpenIndexOptions): Promise<Index> {
   const backend = (o as { backend?: unknown }).backend;
