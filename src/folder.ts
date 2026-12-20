@@ -5,6 +5,11 @@
  * GroveIndex's own code; any other format decodes through FFmpeg, and without FFmpeg it yields no
  * views and is indexed by its text and fields alone. Such a file's version says so, so it is loaded
  * again once FFmpeg is found.
+ * A video file (by extension) has media `video`. FFmpeg keeps its scene-change frames, with a
+ * fixed-rate floor, as `image` views `f0`, `f1`, ... each running to the next kept frame, and its
+ * first audio stream is cut into `w0`, `w1`, ... like an audio file, on the video's own timeline.
+ * The scene threshold and the floor are options and are part of the version and the loaded hash.
+ * Without FFmpeg a video yields no views and is indexed by its text and fields alone.
  */
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -22,6 +27,7 @@ import { GroveIndexError } from "./errors.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
 import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
 import type { Fields } from "./store.ts";
+import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
 
 export const FOLDER_FIELDS: Fields = {
   ...FORMAT_FIELDS,
@@ -104,8 +110,15 @@ export function resolveInside(dir: string, file: string): string {
 
 export function folderSource(
   dir: string,
-  options: { ffmpeg?: string; env?: NodeJS.ProcessEnv } = {},
+  options: {
+    ffmpeg?: string;
+    env?: NodeJS.ProcessEnv;
+    sceneThreshold?: number;
+    frameEveryS?: number;
+  } = {},
 ): Source {
+  const { sceneThreshold, frameEveryS } = checkVideoOptions(options);
+  const videoStamp = `scene=${sceneThreshold}:every=${frameEveryS}`;
   const root = resolve(dir);
 
   async function walk(
@@ -126,18 +139,20 @@ export function folderSource(
         const sidecar = await readSidecar(abs);
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
-        const undecoded = AUDIO_EXTENSIONS.has(ext) && ext !== "wav" && ffmpeg() === null;
+        const isVideo = VIDEO_EXTENSIONS.has(ext);
+        const undecoded =
+          (isVideo || (AUDIO_EXTENSIONS.has(ext) && ext !== "wav")) && ffmpeg() === null;
         out.push({
           id: relPath,
           path: relPath,
           uri: pathToFileURL(abs).href,
-          version: `${s.size}:${s.mtimeMs}${undecoded ? ":no-ffmpeg" : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
+          version: `${s.size}:${s.mtimeMs}${isVideo ? `:${videoStamp}` : ""}${undecoded ? ":no-ffmpeg" : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
           fields: {
             folder: rel,
             name: basename(e.name),
             ext,
             size: s.size,
-            media: AUDIO_EXTENSIONS.has(ext) ? "audio" : "image",
+            media: isVideo ? "video" : AUDIO_EXTENSIONS.has(ext) ? "audio" : "image",
             ...sidecar?.fields,
           },
         });
@@ -168,7 +183,35 @@ export function folderSource(
     },
     async load(doc: SourceDocument): Promise<LoadedDocument> {
       const bytes = new Uint8Array(await readFile(resolveInside(root, doc.path)));
-      if (!AUDIO_EXTENSIONS.has(extname(doc.path).slice(1).toLowerCase())) {
+      const ext = extname(doc.path).slice(1).toLowerCase();
+      if (VIDEO_EXTENSIONS.has(ext)) {
+        const ffmpeg = resolveFfmpeg(options);
+        if (ffmpeg === null) {
+          return { bytes, sha256: sha256Hex(`no-ffmpeg:${sha256Hex(bytes)}`), views: [] };
+        }
+        const video = await decodeVideo(ffmpeg, resolveInside(root, doc.path), {
+          sceneThreshold,
+          frameEveryS,
+        });
+        return {
+          bytes,
+          sha256: sha256Hex(`video:${sceneThreshold}:${frameEveryS}:${sha256Hex(bytes)}`),
+          views: [
+            ...video.frames.map((f, i) => ({
+              view: `f${i}`,
+              anchor: { startS: f.startS, endS: f.endS },
+              image: f.image,
+            })),
+            ...audioWindows(video.audio ?? new Float32Array()).map((w, i) => ({
+              view: `w${i}`,
+              kind: "audio" as const,
+              anchor: { startS: w.startS, endS: w.endS },
+              audio: encodeWav(w.samples),
+            })),
+          ],
+        };
+      }
+      if (!AUDIO_EXTENSIONS.has(ext)) {
         return { bytes, views: [{ view: "", image: bytes }] };
       }
       const ffmpeg = isWav(bytes) ? null : resolveFfmpeg(options);

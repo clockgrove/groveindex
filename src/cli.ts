@@ -39,6 +39,8 @@ export interface Io {
 
 interface Globals extends SurfaceOptions {
   json?: boolean;
+  /** Commander's name for `--frame-every`. */
+  frameEvery?: number;
   embedderKeyEnv?: string;
   embedderProfile?: string;
   dimension?: string;
@@ -60,6 +62,19 @@ function parseCount(name: string, text: string): number {
     throw invalid(`${name} must be a whole number, not "${text}".`);
   return n;
 }
+
+function parseNumber(name: string, text: string): number {
+  const n = Number(text);
+  if (text.trim() === "" || !Number.isFinite(n))
+    throw invalid(`${name} must be a number, not "${text}".`);
+  return n;
+}
+
+const folderOptions = (g: Globals) => ({
+  ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+  ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
+  ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
+});
 
 const CREDENTIAL_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
 
@@ -137,7 +152,7 @@ export async function serveCommand(
         folder: o.folder,
         index: async () => index,
         ...(allowedRoots.length > 0 && { allowedRoots }),
-        ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+        ...folderOptions(o),
       })),
       ...(blobSource !== undefined && { blobSource }),
     });
@@ -192,7 +207,7 @@ async function hitFromFile(file: string): Promise<PublicHit> {
 
 function build(io: Io): Command {
   const program = new Command("gidx")
-    .description("Index and search a folder of images and audio.")
+    .description("Index and search a folder of images, audio and video.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
@@ -219,6 +234,18 @@ function build(io: Io): Command {
     .option(
       "--ffmpeg <path>",
       "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
+    )
+    .option(
+      "--scene-threshold <x>",
+      "the scene-change threshold for video frames, 0 to 1 (default 0.4)",
+      (t) => parseNumber("--scene-threshold", t),
+    )
+    .option("--frame-every <seconds>", "the longest gap between video frames (default 10)", (t) =>
+      parseNumber("--frame-every", t),
+    )
+    .option(
+      "--language <code>",
+      "the collection's speech language (default: detected per document)",
     )
     .option("--json", "print JSON")
     .exitOverride()
@@ -293,7 +320,7 @@ function build(io: Io): Command {
         ),
       ];
     }
-    return g;
+    return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
   };
   const print = (g: Globals, data: unknown, readable: string): void =>
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
@@ -301,10 +328,16 @@ function build(io: Io): Command {
 
   sub("setup")
     .description("download and verify the pinned models: image (default) or audio")
-    .argument("[target]", "image (SigLIP2, the default) or audio (CLAP and Whisper)")
-    .action(async (target: string | undefined, _o, cmd: Command) => {
+    .argument("[target]", "image (SigLIP2, the default) or audio (CLAP and a speech model)")
+    .option("--speech <model>", "whisper-base (default), whisper-large-v3-turbo or moonshine-base")
+    .action(async (target: string | undefined, o: { speech?: string }, cmd: Command) => {
       const g = globals(cmd);
-      const done = await setup(g, g.json ? undefined : (m) => io.stderr(`${m}\n`), target);
+      const done = await setup(
+        g,
+        g.json ? undefined : (m) => io.stderr(`${m}\n`),
+        target,
+        o.speech === undefined ? {} : { speech: o.speech },
+      );
       print(g, done, "dirs" in done ? done.dirs.join("\n") : done.dir);
     });
 
@@ -318,7 +351,7 @@ function build(io: Io): Command {
       try {
         const r = await indexFolder(index, g.folder, {
           ...(o.rebuild && { rebuild: true }),
-          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          ...folderOptions(g),
         });
         print(
           g,
@@ -582,7 +615,7 @@ function build(io: Io): Command {
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
         const s = await folderStatus(index, g.folder, {
-          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          ...folderOptions(g),
           ...(o.checkDrift === true && { checkDrift: true }),
         });
         print(
@@ -603,7 +636,7 @@ function build(io: Io): Command {
             ...(s.decoders ?? []).map((d) =>
               d.found
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`
-                : `decoder ${d.name}: missing (every audio format but WAV is indexed by text and fields)`,
+                : `decoder ${d.name}: missing (${d.formats} are indexed by text and fields)`,
             ),
           ].join("\n"),
         );
@@ -670,7 +703,7 @@ function build(io: Io): Command {
         folder: g.folder,
         readsFiles: true,
         index: openShared,
-        ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+        ...folderOptions(g),
         ...(g.remote === undefined && { setup: () => setup(g) }),
         ...(surface !== undefined && {
           public: surface.search,

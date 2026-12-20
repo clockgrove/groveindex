@@ -28,14 +28,14 @@ gidx find --like beach.jpg --where ext=jpg   # by example, with a filter
 - **Embeds through a hosted service if you ask.** Name a hosted embedder (`hostedEmbedder(...)` or `--embedder route/vendor/model`) and `pending()` prices a sync before it sends anything.
 - **Runs remote when you need it.** `gidx serve` puts an index behind an API key, and the same `Index` contract works against it.
 
-`gidx setup` installs the image model, which ranks images and text. `gidx setup audio` adds CLAP, which ranks audio by its sound, and Whisper, which transcribes speech so it can be searched as text. Until the audio models are installed, audio files are found by their name and fields ([concepts](docs/concepts.md#spaces-embedders-and-transcribers)).
+`gidx setup` installs the image model, which ranks images and text. `gidx setup audio` adds CLAP, which ranks audio by its sound, and a speech model (Whisper base by default; `--speech whisper-large-v3-turbo` or `--speech moonshine-base` chooses another), which transcribes speech so it can be searched as text. Video is indexed as image frames, chosen at scene changes, and its audio track. Until the audio models are installed, audio files and video soundtracks are found by their name and fields ([concepts](docs/concepts.md#spaces-embedders-and-transcribers)).
 
 ## Requirements
 
 - Node 24 or later. Corepack, which ships with Node, provides pnpm.
 - A platform that LanceDB and the ONNX runtime build for. Intel Macs are not one: `gidx setup` refuses with `platform_unsupported`.
 - About 690 MB of disk for the image model (689,657,771 bytes). The audio models add about 385 MB: CLAP is 246,243,365 bytes and Whisper base 138,930,955 bytes.
-- Optional: [FFmpeg](https://ffmpeg.org) on `PATH`, to decode audio formats other than WAV.
+- Optional: [FFmpeg](https://ffmpeg.org) on `PATH`, to decode audio formats other than WAV and video.
 
 ## Install
 
@@ -99,7 +99,7 @@ put: 1 written, 0 unchanged
 ```sh
 gidx setup                     # once: downloads the image model and checks every file's hash
 gidx setup audio               # optional, once: the CLAP and Whisper audio models
-gidx index ~/photos            # embeds every image, and every audio file once the audio models are installed
+gidx index ~/photos            # embeds every image and video frame, and audio once the audio models are installed
 gidx find red lantern --folder ~/photos
 gidx find --like ~/photos/lantern.png --limit 5 --folder ~/photos
 gidx status --folder ~/photos
@@ -111,7 +111,9 @@ gidx status --folder ~/photos
 indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0 s transcribed
 ```
 
-Run it again after the folder changes. It embeds only new and changed files. An index built before `gidx setup audio` needs `gidx index --rebuild` to take the audio models. Keep only images and audio in the folder: every other file is read as an image.
+Run it again after the folder changes. It embeds only new and changed files. An index built before `gidx setup audio` needs `gidx index --rebuild` to take the audio models. Keep only images, audio and video in the folder: every other file is read as an image.
+
+The folder's audio files (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) carry the field `media` = `audio` and are cut into 10-second mono windows at 48 kHz, each an `audio` view with its start and end. WAV decodes in GroveIndex's own code; every other format decodes through FFmpeg: the binary `--ffmpeg <path>` or `GROVEINDEX_FFMPEG` names, else `ffmpeg` on `PATH`. Video files (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`, `mpg`, `mpeg`, `ts`, `m2ts`, `mts`, `3gp`, `flv`, `ogv`; `webm` is video, not audio) carry `media` = `video`. FFmpeg keeps the frames where `select='gt(scene,X)'` holds (`--scene-threshold`, default 0.4) and at least one frame every `--frame-every` seconds (default 10); each frame is an image view from its `showinfo` time to the next kept frame's. The audio track goes through the same audio windows, CLAP and the transcriber, in the video's timeline. Without FFmpeg, audio other than WAV and all video are indexed by their text and fields, and decoded at the next `gidx index` once FFmpeg is found; `gidx status` lists the decoders this machine decodes the folder with, also under `--remote`, and names a missing FFmpeg. With the default `siglip2`, gidx adds the CLAP audio space and the speech transcriber, each once all of its files are in the models folder (`gidx setup audio`). The speech model is `gidx setup audio --speech whisper-base|whisper-large-v3-turbo|moonshine-base` (default `whisper-base`), recorded in the models folder. `--language <code>` names the collection's speech language; without it Whisper detects the language per document. Moonshine base is English-only. `gidx find` prints each hit's moment (`transcript 0:10.0–0:15.0`), and `--like` takes an audio file as an `{ audio }` example, decoded as the folder's audio is.
 
 The [command-line guide](docs/cli.md) covers every command and option.
 

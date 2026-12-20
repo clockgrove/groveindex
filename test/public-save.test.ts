@@ -16,6 +16,7 @@ const routes = [
   { path: "/clip", contentType: "audio/wav", body: encodeWav(new Float32Array(160)) },
   { path: "/poster", contentType: "image/jpeg", body: "poster-bytes" },
   { path: "/movie", contentType: "video/mp4", body: "movie-bytes" },
+  { path: "/sound.webm", contentType: "application/octet-stream", body: "webm-bytes" },
   { path: "/plain/pic", contentType: "image/png; charset=binary", body: "png-bytes" },
 ];
 
@@ -178,6 +179,25 @@ test("an audio hit saves its clip and the document carries its licence and media
     assert.equal(doc?.fields?.landing, licence.landing);
     assert.equal(doc?.fields?.creator, "Someone");
     assert.equal(doc?.fields?.mediaUrl, `${server.base}/clip`);
+  });
+});
+
+test("an audio hit in a video container keeps its extension, so the folder decodes it", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    const saved = await savePublic(
+      {
+        provider: "openverse",
+        id: "snd2",
+        title: "t",
+        url: `${server.base}/sound.webm`,
+        ...licence,
+        media: "audio",
+      },
+      { folder, providers },
+    );
+    assert.equal(saved.id, "public/openverse/snd2.webm");
+    const [doc] = await folderSource(folder).list();
+    assert.notEqual(doc?.fields?.media, "image");
   });
 });
 

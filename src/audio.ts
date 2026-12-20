@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, extname, join } from "node:path";
 import type { DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 
@@ -19,7 +19,6 @@ export const AUDIO_EXTENSIONS: ReadonlySet<string> = new Set([
   "wma",
   "aif",
   "aiff",
-  "webm",
   "mka",
   "caf",
 ]);
@@ -184,9 +183,19 @@ export function audioWindows(
   return windows;
 }
 
+const SCRIPT_EXTENSIONS = new Set([".js", ".mjs", ".cjs"]);
+const isScript = (path: string): boolean => SCRIPT_EXTENSIONS.has(extname(path).toLowerCase());
+
+/** The command and leading arguments that run `ffmpeg`: a `.js`, `.mjs` or `.cjs` path runs under this Node. */
+export function ffmpegCommand(ffmpeg: string): { command: string; args: string[] } {
+  return isScript(ffmpeg)
+    ? { command: process.execPath, args: [ffmpeg] }
+    : { command: ffmpeg, args: [] };
+}
+
 const isExecutable = (path: string): boolean => {
   try {
-    accessSync(path, constants.X_OK);
+    if (!isScript(path)) accessSync(path, constants.X_OK);
     return statSync(path).isFile();
   } catch {
     return false;
@@ -218,31 +227,43 @@ export function audioDecoders(
       name: "ffmpeg",
       found: ffmpeg !== null,
       ...(ffmpeg !== null && { path: ffmpeg }),
-      formats: "every audio format but WAV",
+      formats: "video and every audio format but WAV",
     },
   ];
 }
 
 const STDERR_KEEP = 4096;
+const STDERR_CAP = 16 * 1024 * 1024;
 
-export function decodeWithFfmpeg(
+export interface FfmpegRun {
+  code: number | null;
+  stdout: Uint8Array;
+  stderr: string;
+}
+
+/** Runs FFmpeg with `args` (no shell), feeding `stdin` when given; resolves with its exit code and output, rejects with `decode_failed` when it cannot start or times out. */
+export function runFfmpeg(
   ffmpeg: string,
-  bytes: Uint8Array,
-  o: { timeoutMs?: number } = {},
-): Promise<Uint8Array> {
+  args: string[],
+  o: { stdin?: Uint8Array; timeoutMs?: number } = {},
+): Promise<FfmpegRun> {
   return new Promise((resolve, reject) => {
     const out: Buffer[] = [];
     let stderr = "";
     let settled = false;
     let timedOut = false;
-    const finish = (error: GroveIndexError | null, value?: Uint8Array) => {
+    const finish = (error: GroveIndexError | null, value?: FfmpegRun) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       if (error) reject(error);
-      else resolve(value as Uint8Array);
+      else resolve(value as FfmpegRun);
     };
-    const child = spawn(ffmpeg, FFMPEG_ARGS, { stdio: ["pipe", "pipe", "pipe"], shell: false });
+    const cmd = ffmpegCommand(ffmpeg);
+    const child = spawn(cmd.command, [...cmd.args, ...args], {
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: false,
+    });
     const timer = setTimeout(
       () => {
         timedOut = true;
@@ -252,25 +273,42 @@ export function decodeWithFfmpeg(
     );
     child.stdout.on("data", (c: Buffer) => out.push(c));
     child.stderr.on("data", (c: Buffer) => {
-      stderr = (stderr + c.toString("utf8")).slice(-STDERR_KEEP);
+      stderr = (stderr + c.toString("utf8")).slice(-STDERR_CAP);
     });
     child.stdin.on("error", () => {});
     child.on("error", (cause) =>
       finish(
         fail(`FFmpeg could not be started: ${cause.message}`, {
-          details: { ffmpeg, exitCode: null, stderr },
+          details: { ffmpeg, exitCode: null, stderr: stderr.slice(-STDERR_KEEP) },
           cause,
         }),
       ),
     );
     child.on("close", (code) => {
-      if (code === 0 && !timedOut) return finish(null, new Uint8Array(Buffer.concat(out)));
-      const why = timedOut ? "timed out" : `exited with code ${code}`;
-      finish(
-        fail(`FFmpeg ${why}: ${stderr.trim()}`, { details: { ffmpeg, exitCode: code, stderr } }),
-      );
+      if (timedOut) {
+        const tail = stderr.slice(-STDERR_KEEP);
+        return finish(
+          fail(`FFmpeg timed out: ${tail.trim()}`, {
+            details: { ffmpeg, exitCode: code, stderr: tail },
+          }),
+        );
+      }
+      finish(null, { code, stdout: new Uint8Array(Buffer.concat(out)), stderr });
     });
-    child.stdin.end(bytes);
+    child.stdin.end(o.stdin);
+  });
+}
+
+export async function decodeWithFfmpeg(
+  ffmpeg: string,
+  bytes: Uint8Array,
+  o: { timeoutMs?: number } = {},
+): Promise<Uint8Array> {
+  const run = await runFfmpeg(ffmpeg, FFMPEG_ARGS, { stdin: bytes, ...o });
+  if (run.code === 0) return run.stdout;
+  const tail = run.stderr.slice(-STDERR_KEEP);
+  throw fail(`FFmpeg exited with code ${run.code}: ${tail.trim()}`, {
+    details: { ffmpeg, exitCode: run.code, stderr: tail },
   });
 }
 

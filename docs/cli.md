@@ -23,14 +23,17 @@ Every command takes these. Put them before or after the command name.
 | `--space-key-env <name>`    | none                                         | The environment variable that holds the hosted space's key.                                                                   |
 | `--space-dimension <n>`     | the model's                                  | The hosted space's vector dimension.                                                                                          |
 | `--space-region <region>`   | none                                         | The hosted space's region (`bedrock`).                                                                                        |
-| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for audio other than WAV.                                                                                   |
+| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for video and for audio other than WAV.                                                                     |
+| `--scene-threshold <x>`     | `0.4`                                        | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames.                                  |
+| `--frame-every <seconds>`   | `10`                                         | The longest gap between kept video frames, so a still shot still yields frames.                                               |
+| `--language <code>`         | detected per document                        | The language of the collection's speech, such as `fr`. Without it, the speech model detects each document's.                  |
 | `--json`                    | off                                          | Print JSON. Errors go to stderr as JSON.                                                                                      |
 | `-V`, `--version`           |                                              | Print the version.                                                                                                            |
 | `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                        |
 
 The models folder is the first of: `--models`, `$GIDX_MODELS`, `$XDG_CACHE_HOME/groveindex/models`, `%LOCALAPPDATA%\groveindex\models` on Windows, and `~/.cache/groveindex/models`.
 
-With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the Whisper transcriber, each once all of its files are in the models folder (`gidx setup audio`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
+With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup audio`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
 ## Commands
 
@@ -55,15 +58,19 @@ gidx setup          # the image model; the same as `gidx setup image`
 gidx setup audio    # the audio models
 ```
 
-| Target            | Model                                           | Size              |
-| ----------------- | ----------------------------------------------- | ----------------- |
-| `image` (default) | SigLIP2 base, which embeds images and text      | 689,657,771 bytes |
-| `audio`           | CLAP htsat-unfused, which embeds audio and text | 246,243,365 bytes |
-|                   | Whisper base, which transcribes speech          | 138,930,955 bytes |
+| Target            | Model                                           | Size                |
+| ----------------- | ----------------------------------------------- | ------------------- |
+| `image` (default) | SigLIP2 base, which embeds images and text      | 689,657,771 bytes   |
+| `audio`           | CLAP htsat-unfused, which embeds audio and text | 246,243,365 bytes   |
+|                   | Whisper base, which transcribes speech          | 138,930,955 bytes   |
+|                   | or, with `--speech whisper-large-v3-turbo`      | 2,991,020,839 bytes |
+|                   | or, with `--speech moonshine-base` (English)    | 127,216,337 bytes   |
 
 Each model is pinned to a Hugging Face revision, with a sha256 and size per file. Setup downloads from Hugging Face. When that host fails, it uses the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. Prints the model folder, one per line for `audio`. Any other target is `invalid_input`.
 
-Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Whisper transcribes speech as English.
+`gidx setup audio --speech <model>` chooses the speech model: `whisper-base` (the default), `whisper-large-v3-turbo` or `moonshine-base`. The choice is recorded in the models folder as `speech.json`; a record that cannot be read or names no speech model is `invalid_input`, and `gidx setup audio --speech <model>` records one again. `--speech` with any other target is `invalid_input`.
+
+Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Speech is transcribed in the language `--language` names; without it, Whisper detects each document's language from its first 30 seconds. Moonshine base is English-only.
 
 ### gidx index
 
@@ -75,14 +82,16 @@ gidx index ~/photos --rebuild    # embed everything again
 The folder argument does the same as `--folder`. Each non-hidden file in the folder and its subfolders is a document:
 
 - Its id is its path relative to the folder, `/`-separated, such as `lamps/lantern.png`.
-- Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image` or `audio`). There is nothing to configure.
+- Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image`, `audio` or `video`). There is nothing to configure.
 - A file [`gidx save`](#gidx-save) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
 - Its text is its string fields, so words in a path match.
 - Its version is its size and modification time, and its sidecar's when it has one.
 
-A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `webm`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window and Whisper turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. WAV decodes in GroveIndex's own code. Every other format decodes through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
+A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window and Whisper turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. WAV decodes in GroveIndex's own code. Every other format decodes through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
 
-Every other file is read as an image, so keep only images and audio in the folder.
+A file with a video extension (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`, `mpg`, `mpeg`, `ts`, `m2ts`, `mts`, `3gp`, `flv`, `ogv`) is video, with `media` `video`. FFmpeg keeps its scene-change frames (`select='gt(scene,X)'`, `X` from `--scene-threshold`), its first frame, and a frame at least every `--frame-every` seconds; `showinfo` gives each frame's time. Each kept frame is one `image` view, anchored from its time to the next kept frame's (the last to the video's end). The audio track goes through the audio path above, anchored in the video's own timeline. Without FFmpeg, a video is indexed by its text and fields, `gidx status` says FFmpeg is missing, and the video is decoded at the next `gidx index` once FFmpeg is found.
+
+Every other file is read as an image, so keep only images, audio and video in the folder.
 
 Output:
 
@@ -151,7 +160,7 @@ builtFrom: {"head":"","at":"<time of the last index>"}
 
 `gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
 
-When the index takes audio (the CLAP model is installed, or `--embedder scripted`), it also lists the audio decoders on this machine, also under `--remote`: `decoder wav: built in`, and `decoder ffmpeg:` with its path or `missing`.
+It also lists the decoders on this machine, also under `--remote`: `decoder wav: built in`, and `decoder ffmpeg:` with its path, or `missing` with the formats that are then indexed by text and fields (video and every audio format but WAV).
 
 ### gidx put
 

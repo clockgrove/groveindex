@@ -100,7 +100,15 @@ export class ScriptedTranscriber implements Transcriber {
     this.segmentS = options.segmentS ?? 5;
   }
 
-  async transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
+  /** The `xx` of a `[lang:xx]` marker in what the clip says; the marker stays in the segment text. */
+  async detectLanguage(audio: Uint8Array): Promise<string | undefined> {
+    return /\[lang:([^[\]\s]+)\]/.exec(heardText(audio))?.[1];
+  }
+
+  async transcribe(
+    audio: Uint8Array,
+    _options?: { language?: string },
+  ): Promise<TranscriptSegment[]> {
     return heardText(audio)
       .split("\n")
       .map((l) => l.trim())

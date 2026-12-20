@@ -32,6 +32,10 @@ export interface McpContext {
   allowedRoots?: string[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
+  /** The scene-change threshold for video frames. */
+  sceneThreshold?: number;
+  /** The longest gap, in seconds, between video frames. */
+  frameEveryS?: number;
   /** Searches public image libraries; the `find_public` tool exists only with it. */
   public?: (query: PublicQuery) => Promise<PublicResult>;
   /** Saves a hit that `public` returned into the folder and indexes it; the `save_public` tool exists only with it. */
@@ -200,6 +204,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
         ...(await indexFolder(await index(), ctx.folder, {
           ...(rebuild && { rebuild: true }),
           ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+          ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
+          ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
         })),
       })),
   );
@@ -483,11 +489,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
     { description: "Show the index's state.", inputSchema: {}, outputSchema: loose },
     () =>
       run(async () => ({
-        ...(await folderStatus(
-          await index(),
-          ctx.folder,
-          ctx.ffmpeg === undefined ? {} : { ffmpeg: ctx.ffmpeg },
-        )),
+        ...(await folderStatus(await index(), ctx.folder, {
+          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+          ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
+          ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
+        })),
       })),
   );
 

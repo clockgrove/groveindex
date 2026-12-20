@@ -21,9 +21,9 @@ export function to16k(samples: Float32Array): Float32Array {
 }
 
 /**
- * Whisper base on Transformers.js: encoder fp32, decoder int8, remote models off. Loads on the first call.
- * Transformers.js detects no language, so speech is transcribed as `options.language` (default `"en"`):
- * name the language of the folder's speech.
+ * Whisper on Transformers.js (default dtypes: encoder fp32, decoder int8), remote models off. Loads on the first call.
+ * A call transcribes as its `language`, else the loader's `options.language`, else names none and
+ * Transformers.js assumes English. `detectLanguage` reads the model's own language token from the first 30 s.
  */
 export async function loadWhisper(
   modelsDir: string,
@@ -43,7 +43,10 @@ export async function loadWhisper(
       tjs.env.useBrowserCache = false;
       return tjs.pipeline("automatic-speech-recognition", manifest.id, {
         local_files_only: true,
-        dtype: { encoder_model: "fp32", decoder_model_merged: "q8" },
+        dtype: (manifest as { dtype?: Record<string, string> }).dtype ?? {
+          encoder_model: "fp32",
+          decoder_model_merged: "q8",
+        },
       } as never);
     })();
     pipe.catch(() => {
@@ -55,7 +58,7 @@ export async function loadWhisper(
   return {
     id: manifest.id,
     revision: manifest.revision,
-    async transcribe(audio) {
+    async transcribe(audio, call = {}) {
       if (!isWav(audio)) {
         throw new GroveIndexError("invalid_input", "Whisper transcribes WAV audio only.", {
           hint: "Decode the clip to WAV first.",
@@ -64,11 +67,12 @@ export async function loadWhisper(
       const samples = to16k(toMono48k(decodeWav(audio)));
       const duration = samples.length / WHISPER_RATE;
       const run = await load();
+      const language = call.language ?? options.language;
       const out = await run(samples, {
         return_timestamps: true,
         chunk_length_s: 30,
         task: "transcribe",
-        language: options.language ?? "en",
+        ...(language !== undefined && { language }),
       });
       const chunks: { timestamp: [number, number | null]; text: string }[] = out.chunks ?? [];
       const clamp = (s: number) => Math.min(Math.max(s, 0), duration);
@@ -80,6 +84,36 @@ export async function loadWhisper(
         segments.push({ startS: clamp(start), endS: clamp(end ?? duration), text });
       }
       return segments;
+    },
+    async detectLanguage(audio) {
+      if (!isWav(audio)) return undefined;
+      const samples = to16k(toMono48k(decodeWav(audio))).subarray(0, 30 * WHISPER_RATE);
+      const run = await load();
+      const gen = run.model.generation_config;
+      const langs: Record<string, number> | undefined = gen?.lang_to_id;
+      if (!langs || gen.is_multilingual === false) return undefined;
+      const { Tensor } = await import("@huggingface/transformers");
+      const { input_features } = await run.processor(samples);
+      const out = await run.model({
+        input_features,
+        decoder_input_ids: new Tensor(
+          "int64",
+          BigInt64Array.from([BigInt(gen.decoder_start_token_id)]),
+          [1, 1],
+        ),
+      });
+      const vocab = out.logits.dims[2] as number;
+      const logits = out.logits.data as ArrayLike<number>;
+      let best: string | undefined;
+      let top = Number.NEGATIVE_INFINITY;
+      for (const [token, id] of Object.entries(langs)) {
+        const score = logits[id] as number;
+        if (id < vocab && score > top) {
+          top = score;
+          best = token;
+        }
+      }
+      return best?.replace(/^<\|/, "").replace(/\|>$/, "");
     },
   };
 }

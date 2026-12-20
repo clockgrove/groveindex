@@ -50,7 +50,13 @@ export interface IndexDescription {
   embedder: EmbedderIdentity;
   spaces: SpaceDescription[];
   media: MediaKind[];
-  transcriber?: { id: string; revision: string; paid?: true; leavesMachine?: true };
+  transcriber?: {
+    id: string;
+    revision: string;
+    paid?: true;
+    leavesMachine?: true;
+    language?: string;
+  };
   fields: Fields;
 }
 
