@@ -1,5 +1,5 @@
 {
-  "name": "groveindex",
+  "name": "@clockgrove/groveindex",
   "version": "0.0.0",
   "private": true,
   "description": "Local-first search for any media library, by words or by example, for people and agents.",
