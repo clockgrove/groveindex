@@ -131,22 +131,33 @@ export function bestViewPerDocument(hits: Hit[]): Hit[] {
   });
 }
 
+/** The index of the `words-fulltext` ranking, -1 when there is none. */
+export const fullTextAt = (rankings: { signal: string }[]): number =>
+  rankings.findIndex((r) => r.signal === "words-fulltext");
+
 /**
  * Reciprocal Rank Fusion over documents: each list is first cut to one row per document, its
  * best view there, and a document scores Σ 1 / (k + rank), rank from 1. A document keeps the
  * view of its best rank, earlier lists winning ties, so with the image-vector list first a
  * multi-view document answers at the view that looks most like the words. On a tie of rank a
  * text or transcript view replaces an image view, and any real view replaces the document's own
- * text row, so a hit names the page, section or moment that matched.
+ * text row, so a hit names the page, section or moment that matched; and where the words occur
+ * literally in one of its views (a transcript segment, a section, a page) and the list at index
+ * `fullText` ranks the document at least as high as any other list, that list names the view,
+ * since it locates the moment.
  */
-export function rrf(lists: Hit[][], k = RRF_K): Hit[] {
-  const fused = new Map<string, { row: Row; score: number; best: number }>();
-  for (const list of lists) {
+export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
+  const fused = new Map<string, { row: Row; score: number; best: number; exact: boolean }>();
+  lists.forEach((list, at) => {
     bestViewPerDocument(list).forEach((h, i) => {
+      const exact =
+        at === fullText &&
+        !isDocumentTextRow(h.row) &&
+        (h.row.viewKind === "text" || h.row.viewKind === "transcript");
       const doc = documentOf(h);
       const had = fused.get(doc);
       const add = 1 / (k + i + 1);
-      if (!had) fused.set(doc, { row: h.row, score: add, best: i });
+      if (!had) fused.set(doc, { row: h.row, score: add, best: i, exact });
       else {
         had.score += add;
         const better =
@@ -156,10 +167,12 @@ export function rrf(lists: Hit[][], k = RRF_K): Hit[] {
             ((had.row.viewKind === "image" &&
               (h.row.viewKind === "text" || h.row.viewKind === "transcript")) ||
               isDocumentTextRow(had.row)));
-        if (better) Object.assign(had, { row: h.row, best: i });
+        if (exact && i <= had.best) Object.assign(had, { row: h.row, best: i, exact: true });
+        else if (better && (!had.exact || i < had.best))
+          Object.assign(had, { row: h.row, best: i, exact: false });
       }
     });
-  }
+  });
   return [...fused.values()]
     .map(({ row, score }) => ({ row, score }))
     .sort(
@@ -324,7 +337,9 @@ export async function rankAcross(
     return rows.flat();
   }
   const merged = await rankedLists(asked, rankings, fields);
-  return merged.length === 1 ? bestViewPerDocument(merged[0] as Hit[]) : rrf(merged);
+  return merged.length === 1
+    ? bestViewPerDocument(merged[0] as Hit[])
+    : rrf(merged, RRF_K, fullTextAt(rankings));
 }
 
 /**
@@ -378,6 +393,8 @@ export interface SearchIndexOptions {
   source: Source;
   /** The collection's field declaration. */
   fields: Fields;
+  /** The collection's speech language; detected per document when absent. */
+  language?: string;
   /** The key of the rows this index keeps; any string, such as `treeKey(folder)`. */
   tree: string;
   /** An already open store; otherwise LanceDB is opened at `dir`. */
@@ -530,6 +547,7 @@ export class SearchIndex {
         source: this.o.source,
         fields: this.o.fields,
         tree: this.tree,
+        ...(this.o.language !== undefined && { language: this.o.language }),
         onProgress: this.o.onProgress,
       });
       if (recordHead) {

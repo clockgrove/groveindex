@@ -10,7 +10,6 @@ const DEFAULT_VARS = [
   "GOOGLE_GENERATIVE_AI_API_KEY",
   "MISTRAL_API_KEY",
   "AI_GATEWAY_API_KEY",
-  "OPENROUTER_API_KEY",
   "AWS_BEARER_TOKEN_BEDROCK",
   "AWS_ACCESS_KEY_ID",
   "AWS_SECRET_ACCESS_KEY",
@@ -67,20 +66,6 @@ const CASES: Case[] = [
     }),
   },
   {
-    route: "openrouter",
-    vendor: "mistral",
-    model: "mistral-embed",
-    dim: 1024,
-    limit: 32,
-    host: "openrouter.ai",
-    count: inputCount,
-    respond: (n, dim) => ({
-      ...dataShape(n, dim),
-      model: "mistralai/mistral-embed",
-      provider: "Mistral",
-    }),
-  },
-  {
     route: "openai",
     vendor: "openai",
     model: "text-embedding-3-small",
@@ -101,27 +86,6 @@ const CASES: Case[] = [
     respond: (n, dim) => ({
       embeddings: Array.from({ length: n }, (_, i) => ({ values: vec(dim, i) })),
     }),
-  },
-  {
-    route: "mistral",
-    vendor: "mistral",
-    model: "mistral-embed",
-    dim: 1024,
-    limit: 32,
-    host: "api.mistral.ai",
-    count: inputCount,
-    respond: dataShape,
-  },
-  {
-    route: "bedrock",
-    vendor: "amazon",
-    model: "amazon.titan-embed-text-v2:0",
-    dim: 256,
-    limit: 1,
-    host: "bedrock-runtime.eu-west-1.amazonaws.com",
-    region: "eu-west-1",
-    count: () => 1,
-    respond: (_n, dim) => ({ embedding: vec(dim, 0), inputTextTokenCount: 3 }),
   },
 ];
 
@@ -261,66 +225,17 @@ describe("hosted embedders through the AI SDK routes", () => {
     assert.ok(!opts.includes("models"));
   });
 
-  it("pins OpenRouter to one provider with fallbacks off", async () => {
-    const c = CASES[1]!;
-    const rec = recorder((s) => json(c.respond(c.count(s.body), c.dim)));
-    await hostedEmbedder({
-      route: "openrouter",
-      vendor: "mistral",
-      model: "mistral-embed",
-      key: { keyEnv: "TEST_KEY" },
-      env: { TEST_KEY: KEY },
-      fetch: rec.fn,
-    }).embedTexts(["a"]);
-    const s = rec.seen[0]!;
-    assert.equal(s.body.model, "mistral/mistral-embed");
-    assert.deepEqual(s.body.provider, { only: ["mistral"], allow_fallbacks: false });
-  });
-
   it("asks openai and google for the configured dimension", async () => {
-    const openai = recorder((s) => json(CASES[2]!.respond(CASES[2]!.count(s.body), 512)));
-    await make2(CASES[2]!, openai.fn).embedTexts(["a"]);
+    const openai = recorder((s) => json(CASES[1]!.respond(CASES[1]!.count(s.body), 512)));
+    await make2(CASES[1]!, openai.fn).embedTexts(["a"]);
     assert.equal(openai.seen[0]!.body.dimensions, 512);
-    const google = recorder((s) => json(CASES[3]!.respond(CASES[3]!.count(s.body), 768)));
-    await make2(CASES[3]!, google.fn).embedTexts(["a", "b"]);
+    const google = recorder((s) => json(CASES[2]!.respond(CASES[2]!.count(s.body), 768)));
+    await make2(CASES[2]!, google.fn).embedTexts(["a", "b"]);
     assert.equal(
       (google.seen[0]!.body.requests as { outputDimensionality: number }[])[0]
         ?.outputDimensionality,
       768,
     );
-  });
-
-  it("bedrock sends to the caller's baseURL over the region's host", async () => {
-    const c = CASES.find((x) => x.route === "bedrock")!;
-    const rec = recorder((s) => json(c.respond(c.count(s.body), c.dim)));
-    await hostedEmbedder({
-      route: "bedrock",
-      vendor: c.vendor,
-      model: c.model,
-      dimension: c.dim,
-      region: "eu-west-1",
-      baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
-      key: { keyEnv: "TEST_KEY" },
-      env: { TEST_KEY: KEY },
-      fetch: rec.fn,
-    }).embedTexts(["a"]);
-    assert.equal(rec.seen[0]?.url.host, "bedrock-runtime.us-east-1.amazonaws.com");
-  });
-
-  it("bedrock without a region is invalid_input", async () => {
-    const rec = recorder(() => json({}));
-    await assert.rejects(
-      hostedEmbedder({
-        route: "bedrock",
-        vendor: "amazon",
-        model: "amazon.titan-embed-text-v2:0",
-        key: { keyEnv: "TEST_KEY" },
-        env: { TEST_KEY: KEY },
-        fetch: rec.fn,
-      }).embedTexts(["a"]),
-      (e: unknown) => (e as { code: string }).code === "invalid_input",
-    );
-    assert.equal(rec.seen.length, 0);
   });
 });
 

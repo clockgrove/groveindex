@@ -12,8 +12,10 @@ import {
   toBase64,
 } from "./contract.ts";
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
+import { VIDEO_EXTENSIONS } from "./video.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Embedder } from "./embedder.ts";
+import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
 import { publicProviders } from "./public/providers.ts";
@@ -22,9 +24,15 @@ import type { PublicHit } from "./public/provider.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
-import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "./model-manifest.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { loadClap } from "./clap.ts";
-import { loadWhisper } from "./whisper.ts";
+import {
+  DEFAULT_SPEECH_MODEL,
+  chooseSpeech,
+  chosenSpeech,
+  loadSpeech,
+  speechManifest,
+} from "./speech.ts";
 import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder, setupModel, setupModels } from "./setup.ts";
 import type { Anchor } from "./source.ts";
@@ -32,7 +40,7 @@ import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
 import { ScriptedCapture } from "./web/scripted-capture.ts";
-import { type BrowserChoice, defaultStateDir, readBrowserChoice, setupWeb } from "./web/setup.ts";
+import { type BrowserChoice, readBrowserChoice, setupWeb } from "./web/setup.ts";
 import { WEB_FIELDS, webSource } from "./web/source.ts";
 
 export interface SurfaceOptions {
@@ -46,24 +54,48 @@ export interface SurfaceOptions {
   /** The environment variable holding the remote's API key. */
   keyEnv?: string;
   models?: string;
+  /** GroveIndex's state directory: the feed cache, web captures and the browser choice; see `defaultStateDir`. */
+  state?: string;
   /** A named local embedder, or a ready one such as a hosted embedder. */
   embedder?: "siglip2" | "scripted" | Embedder;
+  /** Further hosted spaces, after the audio ones. */
+  spaces?: Embedder[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
-  /** GroveIndex's state directory: web captures and the browser choice; `defaultStateDir()` when absent. */
-  state?: string;
+  /** The scene-change threshold for video frames (0 to 1). */
+  sceneThreshold?: number;
+  /** The longest gap, in seconds, between video frames. */
+  frameEveryS?: number;
+  /** The collection's speech language; detected per document when absent. */
+  language?: string;
 }
 
-/** The fields the surface's index declares: those of a folder's documents and of a web page's. */
-export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...WEB_FIELDS };
+function userCacheDir(env: NodeJS.ProcessEnv): string {
+  if (env.XDG_CACHE_HOME) return join(env.XDG_CACHE_HOME, "groveindex");
+  if (process.platform === "win32" && env.LOCALAPPDATA) return join(env.LOCALAPPDATA, "groveindex");
+  return join(homedir(), ".cache", "groveindex");
+}
+
+/** GroveIndex's state directory: GIDX_STATE, else the user cache folder's `groveindex`. */
+export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.GIDX_STATE ? env.GIDX_STATE : userCacheDir(env);
+}
+
+type FolderOptions = Pick<SurfaceOptions, "ffmpeg" | "sceneThreshold" | "frameEveryS">;
+
+const folderSourceFor = (folder: string, o: FolderOptions) =>
+  folderSource(folder, {
+    ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+    ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
+    ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
+  });
+
+/** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
+export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...FEED_FIELDS, ...WEB_FIELDS };
 
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.GIDX_MODELS) return env.GIDX_MODELS;
-  if (env.XDG_CACHE_HOME) return join(env.XDG_CACHE_HOME, "groveindex", "models");
-  if (process.platform === "win32" && env.LOCALAPPDATA) {
-    return join(env.LOCALAPPDATA, "groveindex", "models");
-  }
-  return join(homedir(), ".cache", "groveindex", "models");
+  return join(defaultStateDir(env), "models");
 }
 
 export async function loadEmbedder(
@@ -151,30 +183,34 @@ export async function openSurfaceIndex(
   const embedder = await loadEmbedder(o);
   const audio =
     o.embedder === "scripted" ? {} : await installedAudioModels(o.models ?? defaultModelsDir());
+  const spaces = [
+    ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
+    ...(o.spaces ?? []),
+  ];
+  const { spaces: _audioSpaces, ...audioRest } = audio;
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),
     collection,
     embedder,
-    ...(o.embedder === "scripted" && {
-      spaces: [new ScriptedAudioEmbedder()],
-      transcriber: new ScriptedTranscriber(),
-    }),
-    ...audio,
+    ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
+    ...audioRest,
+    ...(spaces.length > 0 && { spaces }),
+    ...(o.language !== undefined && { language: o.language }),
     fields: SURFACE_FIELDS,
     ...(readOnly === true && { readOnly }),
   });
 }
 
-/** The CLAP space and the Whisper transcriber, each only when all of its files are in the models folder. */
+/** The CLAP space and the chosen speech model, each only when all of its files are in the models folder. */
 export async function installedAudioModels(
   modelsDir: string,
   loaders: {
     clap?: typeof loadClap;
-    whisper?: typeof loadWhisper;
+    speech?: typeof loadSpeech;
   } = {},
 ): Promise<{ spaces?: Embedder[]; transcriber?: Transcriber }> {
-  const present = async (m: typeof CLAP_MANIFEST): Promise<boolean> => {
+  const present = async (m: ModelManifest): Promise<boolean> => {
     for (const f of m.files) {
       if (!(await exists(join(modelFolder(modelsDir, m), f.path)))) return false;
     }
@@ -183,20 +219,22 @@ export async function installedAudioModels(
   const clap = (await present(CLAP_MANIFEST))
     ? await (loaders.clap ?? loadClap)(modelsDir)
     : undefined;
-  const whisper = (await present(WHISPER_MANIFEST))
-    ? await (loaders.whisper ?? loadWhisper)(modelsDir)
+  const chosen = await chosenSpeech(modelsDir);
+  const speech = (await present(speechManifest(chosen)))
+    ? await (loaders.speech ?? loadSpeech)(chosen, modelsDir)
     : undefined;
   return {
     ...(clap !== undefined && { spaces: [clap] }),
-    ...(whisper !== undefined && { transcriber: whisper }),
+    ...(speech !== undefined && { transcriber: speech }),
   };
 }
 
-/** The image model (no target or `image`) or the audio models (`audio`). */
+/** The image model (no target or `image`), the audio models (`audio`) or the browser web pages are captured with (`web`). */
 export function setup(
   o: Pick<SurfaceOptions, "models">,
   onProgress?: (message: string) => void,
   target?: "image",
+  choices?: { speech?: string },
 ): Promise<{ dir: string }>;
 export function setup(
   o: Pick<SurfaceOptions, "models" | "state">,
@@ -205,24 +243,37 @@ export function setup(
   web?: BrowserChoice,
 ): Promise<Awaited<ReturnType<typeof setupWeb>>>;
 export function setup(
-  o: Pick<SurfaceOptions, "models">,
+  o: Pick<SurfaceOptions, "models" | "state">,
   onProgress?: (message: string) => void,
   target?: string,
-  web?: BrowserChoice,
+  choices?: { speech?: string } & BrowserChoice,
 ): Promise<{ dir: string } | { dirs: string[] } | Awaited<ReturnType<typeof setupWeb>>>;
 export async function setup(
   o: Pick<SurfaceOptions, "models" | "state">,
   onProgress?: (message: string) => void,
   target?: string,
-  web: BrowserChoice = {},
+  { speech, ...web }: { speech?: string } & BrowserChoice = {},
 ): Promise<{ dir: string } | { dirs: string[] } | Awaited<ReturnType<typeof setupWeb>>> {
   const modelsDir = o.models ?? defaultModelsDir();
   const progress = onProgress !== undefined && { onProgress };
+  if (speech !== undefined && target !== "audio") {
+    throw new GroveIndexError("invalid_input", "A speech model is chosen for the audio target.", {
+      hint: "Run setup audio --speech <model>.",
+    });
+  }
   if (target === undefined || target === "image") {
     return setupModel({ modelsDir, manifest: MODEL_MANIFEST, ...progress });
   }
   if (target === "audio") {
-    return setupModels({ modelsDir, manifests: [CLAP_MANIFEST, WHISPER_MANIFEST], ...progress });
+    const id = speech ?? DEFAULT_SPEECH_MODEL;
+    const manifest = speechManifest(id);
+    const done = await setupModels({
+      modelsDir,
+      manifests: [CLAP_MANIFEST, manifest],
+      ...progress,
+    });
+    await chooseSpeech(modelsDir, id);
+    return done;
   }
   if (target === "web") {
     return setupWeb({ stateDir: o.state ?? defaultStateDir(), ...web, ...progress });
@@ -235,9 +286,43 @@ export async function setup(
 export function indexFolder(
   index: Index,
   folder: string,
-  { ffmpeg, ...o }: { rebuild?: boolean; ffmpeg?: string } = {},
+  { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
 ): Promise<SyncResult> {
-  return syncSource(index, folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }), o);
+  return syncSource(index, folderSourceFor(folder, o), rebuild === undefined ? {} : { rebuild });
+}
+
+export function indexFeeds(
+  index: Index,
+  {
+    feeds,
+    opml,
+    state,
+    ffmpeg,
+    publicOnly,
+    rebuild,
+    sceneThreshold,
+    frameEveryS,
+  }: {
+    sceneThreshold?: number;
+    frameEveryS?: number;
+    feeds?: string[];
+    opml?: string;
+    state?: string;
+    ffmpeg?: string;
+    publicOnly?: boolean;
+    rebuild?: boolean;
+  },
+): Promise<SyncResult> {
+  const source = feedSource({
+    ...(feeds !== undefined && { feeds }),
+    ...(opml !== undefined && { opml }),
+    cacheDir: join(state ?? defaultStateDir(), "feeds"),
+    ...(publicOnly !== undefined && { publicOnly }),
+    ...(ffmpeg !== undefined && { ffmpeg }),
+    ...(sceneThreshold !== undefined && { sceneThreshold }),
+    ...(frameEveryS !== undefined && { frameEveryS }),
+  });
+  return syncSource(index, source, rebuild === true ? { rebuild } : {});
 }
 
 export interface WebIndexOptions {
@@ -289,18 +374,19 @@ export function surfaceCapture(
 export async function folderStatus(
   index: Index,
   folder: string,
-  { ffmpeg }: { ffmpeg?: string } = {},
+  { checkDrift, ...o }: FolderOptions & { checkDrift?: boolean } = {},
 ): Promise<IndexStatus> {
-  const { decoders: _theirs, ...status } = await index.status();
-  if (!(await index.describe()).media.includes("audio")) return status;
-  const decoders = folderSource(folder, ffmpeg === undefined ? {} : { ffmpeg }).decoders?.();
+  const { decoders: _theirs, ...status } = await index.status(
+    checkDrift === true ? { checkDrift } : {},
+  );
+  const decoders = folderSourceFor(folder, o).decoders?.();
   return { ...status, ...(decoders !== undefined && { decoders }) };
 }
 
 /**
  * Reads an example file; a file that cannot be read is `invalid_input` naming the path. An audio
- * file is decoded as the folder source decodes it (FFmpeg for all but WAV) and sent as a 48 kHz
- * mono 16-bit WAV, the form every indexed window has.
+ * file, or a video file's audio track, is decoded as the folder source decodes it (FFmpeg for all
+ * but WAV) and sent as a 48 kHz mono 16-bit WAV, the form every indexed window has.
  */
 export async function exampleFromFile(
   path: string,
@@ -316,7 +402,8 @@ export async function exampleFromFile(
       cause: e,
     });
   }
-  if (!AUDIO_EXTENSIONS.has(extname(path).slice(1).toLowerCase())) {
+  const ext = extname(path).slice(1).toLowerCase();
+  if (!AUDIO_EXTENSIONS.has(ext) && !VIDEO_EXTENSIONS.has(ext)) {
     return { image: bytes.toString("base64") };
   }
   const data = new Uint8Array(bytes);

@@ -17,7 +17,10 @@ export interface Transcriber {
   readonly paid?: boolean;
   /** The audio is sent off this machine. */
   readonly leavesMachine?: boolean;
-  transcribe(audio: Uint8Array): Promise<TranscriptSegment[]>;
+  /** Transcribes the clip; `language` is the code spoken in it (e.g. "en"), when known. */
+  transcribe(audio: Uint8Array, options?: { language?: string }): Promise<TranscriptSegment[]>;
+  /** The language code spoken in the clip (e.g. "en"), or undefined when the model cannot tell. */
+  detectLanguage?(audio: Uint8Array): Promise<string | undefined>;
 }
 
 /** Whether the transcriber runs only when the caller names it. */

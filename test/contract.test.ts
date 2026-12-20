@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import {
   findAcross,
   type Index,
+  type IndexDescription,
   type SyncDocument,
   pendingSource,
   syncSource,
@@ -10,10 +11,20 @@ import {
 } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { MemoryStore } from "../src/memory-store.ts";
 import { RemoteIndex } from "../src/remote-index.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir, writeFixture } from "./helpers/fixture.ts";
+import {
+  hostedSource,
+  hostedSpace,
+  HOSTED_KEY,
+  HOSTED_KEY_VARIABLE,
+  PNG,
+  scriptedRoute,
+} from "./helpers/hosted.ts";
 import { jsonIndex } from "./helpers/json-index.ts";
 import {
   CountingEmbedder,
@@ -439,6 +450,140 @@ for (const backend of ["local", "json", "remote"] as const) {
       ]);
       assert.equal(results.length, 2);
       assert.equal((await f.index.status()).documents, Object.keys(PROJECT).length);
+    });
+  });
+}
+
+for (const backend of ["local", "json", "remote"] as const) {
+  describe(`the index contract with a scripted hosted space over the ${backend} backend`, () => {
+    const dirs: string[] = [];
+    const locals: LocalIndex[] = [];
+    const servers: GroveIndexServer[] = [];
+    const bodies: string[] = [];
+    const route = scriptedRoute();
+
+    const recordingFetch: typeof fetch = async (input, init) => {
+      if (typeof init?.body === "string") bodies.push(init.body);
+      return fetch(input, init);
+    };
+
+    async function open(collection: string, withSpace = true) {
+      const dir = await tempDir("contract-hosted");
+      dirs.push(dir);
+      const fields = {};
+      const local = await LocalIndex.open({
+        dir,
+        collection,
+        embedder: new ScriptedEmbedder(16, { paid: true, inputs: ["text", "image"] }),
+        spaces: withSpace ? [hostedSpace(route.factory)] : [],
+        fields,
+        store: new MemoryStore(fields),
+      });
+      locals.push(local);
+      if (backend === "remote") {
+        const server = await startServer({ indexes: [local], key: TEST_KEY, host: "127.0.0.1" });
+        servers.push(server);
+        const remote = await RemoteIndex.open({
+          url: server.url,
+          keyVariable: KEY_VARIABLE,
+          collection,
+          fetch: recordingFetch,
+        });
+        return { local, index: remote as Index };
+      }
+      return { local, index: backend === "json" ? jsonIndex(local) : (local as Index) };
+    }
+
+    const hostedId = (d: IndexDescription) => d.spaces.find((s) => s.hosted)?.id as string;
+
+    after(async () => {
+      for (const s of servers) await s.close();
+      for (const l of locals) await l.close();
+      await cleanup(...dirs);
+    });
+
+    it("names the key variable and prices, never the key, and the caller sends no key", async () => {
+      const { index } = await open("keys");
+      const d = await index.describe();
+      const hosted = d.spaces.find((s) => s.hosted)?.hosted;
+      assert.equal(hosted?.keyEnv, HOSTED_KEY_VARIABLE);
+      assert.ok(hosted?.prices.some((p) => typeof p.usd === "number"));
+      await syncSource(index, hostedSource);
+      assert.ok(route.keys.length > 0);
+      assert.ok(route.keys.every((k) => k === HOSTED_KEY));
+      assert.ok(!JSON.stringify(d).includes(HOSTED_KEY));
+      assert.ok(!JSON.stringify(await index.status()).includes(HOSTED_KEY));
+      if (backend === "remote") {
+        assert.ok(bodies.length > 0);
+        assert.ok(bodies.every((b) => !b.includes(HOSTED_KEY)));
+      }
+    });
+
+    it("reports pending hosted prices as a local index does, embedding nothing", async () => {
+      const { index } = await open("pending");
+      const { local: reference } = await open("pending-reference");
+      route.sent.length = 0;
+      const got = await pendingSource(index, hostedSource);
+      const expected = await pendingSource(reference, hostedSource);
+      assert.equal(route.sent.length, 0);
+      assert.ok(typeof got.price === "object" && got.price.usd > 0);
+      assert.deepEqual(got.price, expected.price);
+      const id = hostedId(await index.describe());
+      const space = got.spaces.find((s) => s.space === id);
+      assert.ok(typeof space?.price === "object" && space.price.usd > 0);
+      assert.deepEqual(
+        space,
+        expected.spaces.find((s) => s.space === space?.space),
+      );
+    });
+
+    it("embeds on sync, and sends words to the space only when asked", async () => {
+      const { index } = await open("find");
+      route.sent.length = 0;
+      await syncSource(index, hostedSource);
+      assert.ok(route.sent.some((s) => s.kind === "image"));
+      assert.ok(route.texts().includes("an old stone bridge"));
+
+      route.sent.length = 0;
+      await index.find({ words: "quiet harbour at dusk" });
+      assert.equal(route.sent.length, 0);
+
+      const found = await index.find({ words: "quiet harbour at dusk", embedQuery: true });
+      assert.deepEqual(route.texts(), ["quiet harbour at dusk"]);
+      const space = hostedId(await index.describe());
+      assert.ok(found.hits.some((h) => h.signals.some((s) => s.space === space)));
+    });
+
+    it("embeds an image example for a find across two indexes only with embedQuery", async () => {
+      const a = await open("across-a");
+      const b = await open("across-b");
+      await syncSource(a.index, hostedSource);
+      await syncSource(b.index, hostedSource);
+      const like = { image: toBase64(PNG) };
+
+      route.sent.length = 0;
+      await findAcross([a.index, b.index], { like }).then(
+        () => undefined,
+        (e) => assert.equal(e.code, "invalid_input"),
+      );
+      assert.ok(!route.sent.some((s) => s.kind === "image"));
+
+      const found = await findAcross([a.index, b.index], { like, embedQuery: true });
+      assert.ok(route.sent.some((s) => s.kind === "image"));
+      assert.ok(found.hits.length > 0);
+    });
+
+    it("checks drift of the hosted space across the wire only when asked", async () => {
+      const { index } = await open("drift");
+      await syncSource(index, hostedSource);
+      route.sent.length = 0;
+      assert.equal((await index.status()).drift, undefined);
+      assert.equal(route.sent.length, 0);
+      const { drift } = await index.status({ checkDrift: true });
+      assert.equal(drift?.length, 1);
+      assert.equal(drift?.[0]?.space, hostedId(await index.describe()));
+      assert.ok((drift?.[0]?.cosine ?? 0) > 0.999);
+      assert.ok(route.sent.length > 0);
     });
   });
 }

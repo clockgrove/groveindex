@@ -50,6 +50,8 @@ export interface LoadedView {
   text?: string;
   /** An image's width times height when the caller already read it; otherwise read from `image`'s header. */
   pixels?: number;
+  /** An audio or video view's length in seconds, as measured where its bytes are (its time anchor wins). */
+  seconds?: number;
   /** The hash of the view's image, audio or text when the caller already took it; otherwise taken of that. */
   sha256?: string;
 }
@@ -78,6 +80,11 @@ export interface Source {
   clean?(): Promise<boolean>;
   /** The audio decoders the source's `load` uses, as `status()` reports them. */
   decoders?(): DecoderStatus[];
+  /**
+   * Its documents' content stays on this machine: `syncSource` refuses an index that would send it
+   * elsewhere (a remote backend, or a hosted space). A transcriber the caller names still runs.
+   */
+  staysLocal?: boolean;
 }
 
 export const originOf = (source: Source): string => source.origin ?? DEFAULT_ORIGIN;

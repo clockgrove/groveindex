@@ -8,6 +8,7 @@ import type {
   PutDocument,
   PutOptions,
   RankRequest,
+  StatusOptions,
   SyncRequest,
 } from "./contract.ts";
 import type { GroveIndexErrorCode } from "./errors.ts";
@@ -78,6 +79,7 @@ const syncDocument = z.object({
           sha256: z.string(),
           mediaType: z.string().optional(),
           pixels: z.number().int().nonnegative().optional(),
+          seconds: z.number().nonnegative().optional(),
           image: z.string().optional(),
           audio: z.string().optional(),
           video: z.string().optional(),
@@ -126,11 +128,16 @@ const findQuery = z.object({
 });
 
 const empty = z.object({});
+const statusOptions = z.object({ checkDrift: z.boolean().optional() });
 const heldViews = z.object({
   views: z.array(z.string()),
   kind: z.enum(["image", "audio", "video"]).optional(),
 });
-const exampleVector = z.object({ example, space: z.string().optional() });
+const exampleVector = z.object({
+  example,
+  space: z.string().optional(),
+  embedQuery: z.boolean().optional(),
+});
 const rank = z.object({ ids: z.array(z.string()) });
 
 /** A document put over the wire: the server reads no path, so it has no `file`. */
@@ -163,12 +170,12 @@ const remove = z.object({ ids: z.union([z.string(), z.array(z.string())]) });
 
 export interface RequestBodies {
   describe: Record<string, never>;
-  status: Record<string, never>;
+  status: StatusOptions;
   sync: SyncRequest;
   pending: SyncRequest;
   "held-views": HeldViewsRequest;
   find: FindQuery;
-  "example-vector": { example: Example; space?: string };
+  "example-vector": { example: Example; space?: string; embedQuery?: boolean };
   rank: RankRequest;
   put: { documents: PutDocument | PutDocument[] } & PutOptions;
   remove: { ids: string | string[] };
@@ -176,7 +183,7 @@ export interface RequestBodies {
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
   describe: empty,
-  status: empty,
+  status: statusOptions,
   sync: syncRequest,
   pending: syncRequest,
   "held-views": heldViews,
@@ -199,6 +206,7 @@ export interface ErrorBody {
 const STATUS: Record<GroveIndexErrorCode, number> = {
   unauthorized: 401,
   invalid_input: 400,
+  payload_too_large: 413,
   store_settings_invalid: 400,
   source_unclean: 400,
   store_locked: 409,
@@ -213,6 +221,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   platform_unsupported: 500,
   remote_failed: 500,
   credential_missing: 500,
+  dependency_missing: 500,
   rate_limited: 429,
   unsupported_media: 415,
 };

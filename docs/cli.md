@@ -6,29 +6,35 @@
 
 Every command takes these. Put them before or after the command name.
 
-| Option                      | Default                                      | What it does                                                                                                           |
-| --------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--folder <dir>`            | the current folder                           | The folder to index. The local index goes in it.                                                                       |
-| `--index <dir>`             | `<folder>/.gidx`                             | Where the local index is kept.                                                                                         |
-| `--collection <name>`       | `default`                                    | The collection to use.                                                                                                 |
-| `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                    |
-| `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                              |
-| `--models <dir>`            | see below                                    | Where the models are kept.                                                                                             |
-| `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`. |
-| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Required with a hosted embedder.                        |
-| `--dimension <n>`           | the model's                                  | The hosted embedder's vector dimension.                                                                                |
-| `--region <region>`         | none                                         | The hosted embedder's region (`bedrock`).                                                                              |
-| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for audio other than WAV.                                                                            |
-| `--state <dir>`             | `GIDX_STATE`, then see below                 | GroveIndex's state folder: web captures and the browser choice.                                                        |
-| `--json`                    | off                                          | Print JSON. Errors go to stderr as JSON.                                                                               |
-| `-V`, `--version`           |                                              | Print the version.                                                                                                     |
-| `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                 |
+| Option                      | Default                                      | What it does                                                                                                                  |
+| --------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `--folder <dir>`            | the current folder                           | The folder to index. The local index goes in it.                                                                              |
+| `--index <dir>`             | `<folder>/.gidx`                             | Where the local index is kept.                                                                                                |
+| `--collection <name>`       | `default`                                    | The collection to use.                                                                                                        |
+| `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                           |
+| `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                                     |
+| `--models <dir>`            | see below                                    | Where the models are kept.                                                                                                    |
+| `--state <dir>`             | see below                                    | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice.                                    |
+| `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.        |
+| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                  |
+| `--embedder-profile <name>` | none                                         | The AWS profile for a `bedrock` embedder, in place of a key variable.                                                         |
+| `--dimension <n>`           | the model's                                  | The hosted embedder's vector dimension.                                                                                       |
+| `--region <region>`         | none                                         | The hosted embedder's region. Required for `bedrock`.                                                                         |
+| `--space <name>`            | none                                         | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`. |
+| `--space-key-env <name>`    | none                                         | The environment variable that holds the hosted space's key.                                                                   |
+| `--space-dimension <n>`     | the model's                                  | The hosted space's vector dimension.                                                                                          |
+| `--space-region <region>`   | none                                         | The hosted space's region (`bedrock`).                                                                                        |
+| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for video and for audio other than WAV.                                                                     |
+| `--scene-threshold <x>`     | `0.4`                                        | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames.                                  |
+| `--frame-every <seconds>`   | `10`                                         | The longest gap between kept video frames, so a still shot still yields frames.                                               |
+| `--language <code>`         | detected per document                        | The language of the collection's speech, such as `fr`. Without it, the speech model detects each document's.                  |
+| `--json`                    | off                                          | Print JSON. Errors go to stderr as JSON.                                                                                      |
+| `-V`, `--version`           |                                              | Print the version.                                                                                                            |
+| `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                        |
 
-The models folder is the first of: `--models`, `$GIDX_MODELS`, `$XDG_CACHE_HOME/groveindex/models`, `%LOCALAPPDATA%\groveindex\models` on Windows, and `~/.cache/groveindex/models`.
+The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
-The state folder is the first of: `--state`, `$GIDX_STATE`, `$XDG_STATE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex\state` on Windows, and `~/.local/state/groveindex`.
-
-With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the Whisper transcriber, each once all of its files are in the models folder (`gidx setup audio`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
+With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup audio`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
 ## Commands
 
@@ -53,13 +59,17 @@ gidx setup          # the image model; the same as `gidx setup image`
 gidx setup audio    # the audio models
 ```
 
-| Target            | Model                                           | Size              |
-| ----------------- | ----------------------------------------------- | ----------------- |
-| `image` (default) | SigLIP2 base, which embeds images and text      | 689,657,771 bytes |
-| `audio`           | CLAP htsat-unfused, which embeds audio and text | 246,243,365 bytes |
-|                   | Whisper base, which transcribes speech          | 138,930,955 bytes |
+| Target            | Model                                           | Size                |
+| ----------------- | ----------------------------------------------- | ------------------- |
+| `image` (default) | SigLIP2 base, which embeds images and text      | 689,657,771 bytes   |
+| `audio`           | CLAP htsat-unfused, which embeds audio and text | 246,243,365 bytes   |
+|                   | Whisper base, which transcribes speech          | 138,930,955 bytes   |
+|                   | or, with `--speech whisper-large-v3-turbo`      | 2,991,020,839 bytes |
+|                   | or, with `--speech moonshine-base` (English)    | 127,216,337 bytes   |
 
 Each model is pinned to a Hugging Face revision, with a sha256 and size per file. Setup downloads from Hugging Face. When that host fails, it uses the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. Prints the model folder, one per line for `audio`. Any other target is `invalid_input`.
+
+`gidx setup audio --speech <model>` chooses the speech model: `whisper-base` (the default), `whisper-large-v3-turbo` or `moonshine-base`. The choice is recorded in the models folder as `speech.json`; a record that cannot be read or names no speech model is `invalid_input`, and `gidx setup audio --speech <model>` records one again. `--speech` with any other target is `invalid_input`.
 
 ```sh
 gidx setup web                                  # the Chromium headless shell
@@ -70,7 +80,7 @@ gidx setup web --cdp http://host:9222           # Chrome DevTools Protocol
 
 `gidx setup web` chooses the browser that [web indexing](#index-web-pages) captures with. With no option it installs the Chromium headless shell through playwright-core's installer; GroveIndex depends on `playwright-core`, so installing GroveIndex downloads no browser. `--channel chrome` uses an installed Chrome. `--connect <ws-endpoint>` uses a Playwright browser server and `--cdp <url>` a Chrome DevTools Protocol endpoint; both are remote browsers. Nothing is installed for `--channel`, `--connect` or `--cdp`. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it. An unreachable browser is `browser_missing`.
 
-Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Whisper transcribes speech as English.
+Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Speech is transcribed in the language `--language` names; without it, Whisper detects each document's language from its first 30 seconds. Moonshine base is English-only.
 
 ### gidx index
 
@@ -82,14 +92,16 @@ gidx index ~/photos --rebuild    # embed everything again
 The folder argument does the same as `--folder`. Each non-hidden file in the folder and its subfolders is a document:
 
 - Its id is its path relative to the folder, `/`-separated, such as `lamps/lantern.png`.
-- Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image` or `audio`). There is nothing to configure.
+- Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image`, `audio` or `video`). There is nothing to configure.
 - A file [`gidx save`](#gidx-save) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
 - Its text is its string fields, so words in a path match.
 - Its version is its size and modification time, and its sidecar's when it has one.
 
-A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `webm`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window and Whisper turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. WAV decodes in GroveIndex's own code. Every other format decodes through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
+A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window and Whisper turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. WAV decodes in GroveIndex's own code. Every other format decodes through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
 
-Every other file is read as an image, so keep only images and audio in the folder.
+A file with a video extension (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`, `mpg`, `mpeg`, `ts`, `m2ts`, `mts`, `3gp`, `flv`, `ogv`) is video, with `media` `video`. FFmpeg keeps its scene-change frames (`select='gt(scene,X)'`, `X` from `--scene-threshold`), its first frame, and a frame at least every `--frame-every` seconds; `showinfo` gives each frame's time. Each kept frame is one `image` view, anchored from its time to the next kept frame's (the last to the video's end). The audio track goes through the audio path above, anchored in the video's own timeline. Without FFmpeg, a video is indexed by its text and fields, `gidx status` says FFmpeg is missing, and the video is decoded at the next `gidx index` once FFmpeg is found.
+
+Every other file is read as an image, so keep only images, audio and video in the folder.
 
 Output:
 
@@ -133,6 +145,27 @@ skipped: https://example.com/private (robots.txt)
 ```
 
 With `--json`, the result is the sync result plus `skipped: [{ url, reason }]`.
+
+#### Podcast feeds
+
+```sh
+gidx index --feed https://example.com/feed.xml --feed https://example.org/atom.xml
+gidx index --opml subscriptions.opml
+```
+
+`--feed <url>` (repeatable) and `--opml <file>` index the episodes of RSS 2.0 and Atom feeds, given by URL or listed in an OPML file, instead of the folder. The feeds are parsed with the iTunes and Podcast Index namespaces. Each run makes the feed documents match the feeds given; folder documents are untouched. Each item with an enclosure is one document:
+
+- Its id is the feed URL, `#`, and the item's `guid` (the enclosure URL when it has none).
+- Its `uri` is the episode's link, or else the enclosure URL.
+- Its text is the title and the show notes as plain text.
+- Its fields are `feed` (the feed's title), `published` (ISO 8601), `duration` (seconds), `enclosureType` and `media` (`audio`, `video`, or the enclosure type's first part).
+- Its version is its `guid`, enclosure URL and enclosure length.
+
+Only the feeds are fetched to list the episodes. An episode's enclosure downloads only when the index asks for that episode, streamed into a content-addressed cache at `<state>/feeds`. Feeds and enclosures are fetched with their `ETag` and `Last-Modified`, so a second run downloads nothing new. An `audio/*` enclosure takes the audio path above. A `video/*` enclosure takes the video path above; without FFmpeg it is never downloaded, and is indexed by its text and fields.
+
+A publisher's timed `podcast:transcript` (VTT, SRT, Podcast Index JSON, or one marked `rel="captions"`) becomes the episode's `transcript` views, anchored by its cues, and the transcriber does not run on that episode. An untimed transcript (plain text or HTML) joins the episode's text, and the transcriber still runs.
+
+Cached enclosures and publisher transcripts stay in the state directory. They go to no service except a transcriber you name: indexing feeds into a remote index (`--remote`), or into one with a hosted embedder or space, is refused with `invalid_input`. You must hold the rights to the episodes and transcripts to send them there.
 
 ### gidx find
 
@@ -191,7 +224,9 @@ fresh: true
 builtFrom: {"head":"","at":"<time of the last index>"}
 ```
 
-When the index takes audio (the CLAP model is installed, or `--embedder scripted`), it also lists the audio decoders on this machine, also under `--remote`: `decoder wav: built in`, and `decoder ffmpeg:` with its path or `missing`.
+`gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
+
+It also lists the decoders on this machine, also under `--remote`: `decoder wav: built in`, and `decoder ffmpeg:` with its path, or `missing` with the formats that are then indexed by text and fields (video and every audio format but WAV).
 
 ### gidx put
 
@@ -201,6 +236,7 @@ gidx put note.md                   # markdown whose YAML frontmatter has an id
 gidx put docs.json                 # one JSON document, or a JSON array of them
 cat docs.jsonl | gidx put          # JSONL on standard input
 gidx put audio.json --transcriber <id>
+gidx put --format firecrawl crawl.json   # a saved tool result, mapped to documents
 ```
 
 Reads the file, or standard input when no file or `-` is given. The body can be:
@@ -213,6 +249,8 @@ A JSON document's keys are those of [`PutDocument`](library.md#put-and-remove). 
 ```text
 put: 2 written, 0 unchanged
 ```
+
+`--format firecrawl|workiq` reads the file, or standard input, as a tool result's JSON and maps it to documents, one per page or item ([Agent push](agents.md)). `--id` with `--format` is `invalid_input`. With `--remote`, the result is mapped on this machine.
 
 Putting an unchanged document again writes nothing. A changed one is replaced.
 
@@ -311,14 +349,15 @@ GROVEINDEX_API_KEY=change-me gidx --remote http://127.0.0.1:7700 find red lanter
 
 Serves the folder's local index until SIGINT or SIGTERM, and prints `GroveIndex server at http://127.0.0.1:7700`. `index`, `find`, `rank`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
 
-| Option                               | Default     | What it does                                                                                                                          |
-| ------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `--host <host>`                      | `127.0.0.1` | The address to listen on.                                                                                                             |
-| `--port <n>`                         | `7700`      | The port. `0` picks a free one.                                                                                                       |
-| `--blob-source <uri>`                | none        | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                      |
-| `--blob-endpoint <url>`              | none        | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                  |
-| `--blob-region <name>`               | none        | An `s3://` source's region.                                                                                                           |
-| `--blob-credential <field=VARIABLE>` | none        | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable. |
+| Option                               | Default     | What it does                                                                                                                                                           |
+| ------------------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--host <host>`                      | `127.0.0.1` | The address to listen on.                                                                                                                                              |
+| `--port <n>`                         | `7700`      | The port. `0` picks a free one.                                                                                                                                        |
+| `--allow-root <dir>`                 | none        | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root. |
+| `--blob-source <uri>`                | none        | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                                                       |
+| `--blob-endpoint <url>`              | none        | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                   |
+| `--blob-region <name>`               | none        | An `s3://` source's region.                                                                                                                                            |
+| `--blob-credential <field=VARIABLE>` | none        | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                  |
 
 The server needs its key in the variable `--key-env` names. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
 
@@ -338,8 +377,8 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 | Variable                                                                                                                                   | Read by                          | What it holds                                              |
 | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ---------------------------------------------------------- |
 | `GROVEINDEX_API_KEY`                                                                                                                       | `serve`, `--remote`              | The server's API key (rename with `--key-env`)             |
-| `GIDX_STATE`                                                                                                                               | every command                    | The state folder, when `--state` is not given              |
 | `GIDX_MODELS`                                                                                                                              | every command                    | The model folder, when `--models` is not given             |
+| `GIDX_STATE`                                                                                                                               | every command                    | The state directory, when `--state` is not given           |
 | `GROVEINDEX_FFMPEG`                                                                                                                        | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given            |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                           | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits          |
 | `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`, `BRAVE_SEARCH_API_KEY`, `SERPAPI_API_KEY`                                      | `public`, `save`, `mcp --public` | The key of each keyed provider, read only when it is named |

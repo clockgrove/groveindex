@@ -190,6 +190,49 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
         await close();
       }
     });
+    it("keeps a job ledger per embedder and drops it with the vector cache", async () => {
+      const { store, close } = await open();
+      try {
+        const keys = [
+          { sha256: "a", view: "" },
+          { sha256: "a", view: "#video" },
+          { sha256: "b", view: "#audio" },
+        ];
+        assert.deepEqual(await store.jobs("e@1", []), []);
+        await store.recordJobs("e@1", []);
+        assert.deepEqual(await store.jobs("e@1", keys), []);
+        const ready = {
+          sha256: "a",
+          view: "#video",
+          job: "j2",
+          segments: [{ startS: 0, endS: 6 }, {}],
+        };
+        await store.recordJobs("e@1", [{ sha256: "a", view: "", job: "j1" }, ready]);
+        const byView = async (e: string) =>
+          (await store.jobs(e, keys)).sort((x, y) => x.view.localeCompare(y.view));
+        assert.deepEqual(await byView("e@1"), [{ sha256: "a", view: "", job: "j1" }, ready]);
+        assert.deepEqual(await byView("e@2"), []);
+        await store.recordJobs("e@1", [{ sha256: "a", view: "", job: "j3" }]);
+        assert.deepEqual(
+          (await store.jobs("e@1", [keys[0] as (typeof keys)[0]])).map((j) => j.job),
+          ["j3"],
+        );
+        await store.removeJobs("e@1", []);
+        await store.removeJobs("e@1", [keys[0] as (typeof keys)[0]]);
+        assert.deepEqual(await byView("e@1"), [ready]);
+        await store.reset({ keepVectors: true });
+        assert.deepEqual(await byView("e@1"), [ready]);
+        await store.resetTree("t", { keepVectors: true });
+        assert.deepEqual(await byView("e@1"), [ready]);
+        await store.resetTree("t", { keepVectors: false });
+        assert.deepEqual(await byView("e@1"), []);
+        await store.recordJobs("e@1", [ready]);
+        await store.reset({ keepVectors: false });
+        assert.deepEqual(await byView("e@1"), []);
+      } finally {
+        await close();
+      }
+    });
   });
 }
 
@@ -374,6 +417,21 @@ suite("LanceDB store, declared fields", async () => {
 });
 
 describe("LanceDB store tables", () => {
+  it("keeps recorded jobs when the store is reopened", async () => {
+    const dir = await tempDir("lance");
+    const job = { sha256: "a", view: "#video", job: "j", segments: [{ startS: 1 }] };
+    const first = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    await first.recordJobs("e@1", [job]);
+    first.close();
+    const second = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    try {
+      assert.deepEqual(await second.jobs("e@1", [{ sha256: "a", view: "#video" }]), [job]);
+    } finally {
+      second.close();
+      await cleanup(dir);
+    }
+  });
+
   it("keeps two declarations in different tables, so a changed declaration starts empty", async () => {
     const dir = await tempDir("lance");
     const a = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });

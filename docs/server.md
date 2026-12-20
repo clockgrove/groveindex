@@ -34,6 +34,14 @@ console.log(server.url); // http://127.0.0.1:7700
 
 A server without a key fails to start with `invalid_input`. There are no accounts, quotas or TLS. Put the server behind your own TLS terminator before it leaves the machine.
 
+## Audio and hosted spaces
+
+`gidx serve` opens the folder's index with the audio models installed by `gidx setup audio` and any hosted text space given with `--space`. `--space` is refused with `--remote`. The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --remote` does, and embeds hosted spaces itself.
+
+A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A caller of the remote sends only the server's API key, no vendor key.
+
+Hosted embedders run only when named. A words or example query reaches a hosted space only with `embedQuery` (`--embed-query`), and `example-vector` takes the same `embedQuery` flag. `pending` returns each space's `pixels` and `seconds` and its `price`, and the total, as a local index does. `status` with `checkDrift` has the server re-embed each hosted space's canary.
+
 ## Call it
 
 Every request needs `Authorization: Bearer <key>`. A missing or wrong key gets 401 with code `unauthorized` before any work.
@@ -57,16 +65,16 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `put`            | `{ documents, client?, transcriber? }` | `PutResult`        |
 | `remove`         | `{ ids }`                              | `{ removed }`      |
 | `rank`           | `{ ids }`                              | `RankResult`       |
-| `status`         | `{}`                                   | `IndexStatus`      |
+| `status`         | `{ checkDrift? }`                      | `IndexStatus`      |
 | `describe`       | `{}`                                   | `IndexDescription` |
 | `sync`           | a `SyncRequest`                        | `SyncResult`       |
 | `pending`        | a `SyncRequest`                        | `PendingResult`    |
 | `held-views`     | `{ views, kind? }`                     | `{ views }`        |
-| `example-vector` | `{ example, space? }`                  | `{ vector }`       |
+| `example-vector` | `{ example, space?, embedQuery? }`     | `{ vector }`       |
 
 `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`: whether the server has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
-An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413, naming the limit.
+An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 
 Writes (`sync`, `put`, `remove`) run one at a time across the whole server. Reads run alongside them.
 
@@ -91,7 +99,7 @@ In both modes, an unchanged document sends no content.
 
 ## Put and files
 
-The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes.
+The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
 
 ## Read media by hash
 

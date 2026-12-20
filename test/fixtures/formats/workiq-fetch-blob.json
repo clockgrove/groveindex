@@ -1,0 +1,14 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "Fetched blob notes.txt"
+    }
+  ],
+  "structuredContent": {
+    "blobName": "notes.txt",
+    "contentType": "text/plain",
+    "base64Content": "SGFyYm91ciBpbnNwZWN0aW9uIG5vdGVzOiB0aGUgcXVheSBsaWdodHMgd2VyZSByZXBsYWNlZCBsYXN0IHdlZWsu",
+    "sensitivityLabel": "Confidential"
+  }
+}

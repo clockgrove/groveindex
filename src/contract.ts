@@ -6,7 +6,7 @@ import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
-import { imagePixels } from "./hosted/media.ts";
+import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import type { PriceRow, Units } from "./hosted/prices.ts";
 import { poolFor, RRF_K, type SignalName } from "./find.ts";
 import {
@@ -50,7 +50,13 @@ export interface IndexDescription {
   embedder: EmbedderIdentity;
   spaces: SpaceDescription[];
   media: MediaKind[];
-  transcriber?: { id: string; revision: string; paid?: true; leavesMachine?: true };
+  transcriber?: {
+    id: string;
+    revision: string;
+    paid?: true;
+    leavesMachine?: true;
+    language?: string;
+  };
   fields: Fields;
 }
 
@@ -78,6 +84,8 @@ export interface SyncView {
   mediaType?: string;
   /** An image's width times height, read from its header, so pending work can be priced without the bytes. */
   pixels?: number;
+  /** An audio or video view's length in seconds, read from its header, so pending work can be priced without the bytes. */
+  seconds?: number;
   image?: string;
   audio?: string;
   video?: string;
@@ -281,6 +289,18 @@ export interface DecoderStatus {
   formats: string;
 }
 
+/** What `status` reports about one hosted space's canary. */
+export interface SpaceDrift {
+  space: string;
+  /** Cosine between the stored canary and a fresh embedding of it; null when no canary is stored. */
+  cosine: number | null;
+}
+
+export interface StatusOptions {
+  /** Re-embed each hosted space's canary and report the cosine; sends the canary to each hosted service. */
+  checkDrift?: boolean;
+}
+
 export interface IndexStatus {
   collection: string;
   backend: string;
@@ -291,6 +311,8 @@ export interface IndexStatus {
   fresh: boolean;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
+  /** One entry per hosted space, only when `checkDrift` was asked. */
+  drift?: SpaceDrift[];
 }
 
 export interface Index {
@@ -300,11 +322,15 @@ export interface Index {
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   find(query: FindQuery): Promise<FindResult>;
-  /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). */
-  exampleVector(example: Example, space?: string): Promise<number[] | null>;
+  /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
+  exampleVector(
+    example: Example,
+    space?: string,
+    options?: { embedQuery?: boolean },
+  ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
-  status(): Promise<IndexStatus>;
+  status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
   /** Removes pushed documents by id; an unknown id is skipped, a document of another origin is refused. */
@@ -402,7 +428,11 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     let found = false;
     for (const space of base.spaces) {
       for (const index of indexes) {
-        const vector = await index.exampleVector(example, space.id);
+        const vector = await index.exampleVector(
+          example,
+          space.id,
+          query.embedQuery === true ? { embedQuery: true } : undefined,
+        );
         if (vector === null) continue;
         resolved.push({ vector, space: space.id });
         callerOf.push(position);
@@ -497,11 +527,35 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (v.anchor !== undefined) out.anchor = v.anchor;
   const pixels = v.pixels ?? (v.image === undefined ? undefined : imagePixels(v.image));
   if (pixels !== undefined) out.pixels = pixels;
+  const media = v.audio ?? v.video;
+  const seconds =
+    v.anchor !== undefined && "startS" in v.anchor
+      ? undefined
+      : (v.seconds ??
+        (media === undefined || media.length === 0 ? undefined : mediaSeconds(media)));
+  if (seconds !== undefined) out.seconds = seconds;
   if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
   return out;
+}
+
+/** Refuses an index that would send a document's content off this machine: a remote one, or one with a hosted space. */
+function assertKeepsLocal(d: IndexDescription): void {
+  const hosted = d.spaces.filter((s) => s.hosted !== undefined).map((s) => s.id);
+  if (d.backend !== "local" || hosted.length > 0) {
+    throw new GroveIndexError(
+      "invalid_input",
+      d.backend !== "local"
+        ? "This source's content stays on this machine; it is not sent to a remote index."
+        : `This source's content stays on this machine; it is not sent to the hosted space ${hosted.join(", ")}.`,
+      {
+        hint: "Index it into a local index whose spaces are all local.",
+        details: { backend: d.backend, hosted },
+      },
+    );
+  }
 }
 
 /** Syncs a source: lists it, then loads and sends only the documents the backend asks for. */
@@ -517,9 +571,11 @@ export async function syncSource(
       { hint: "Commit or stash the changes, then index again." },
     );
   }
+  const described = await index.describe();
+  if (source.staysLocal === true) assertKeepsLocal(described);
   // The first request carries no content, so a gated transcriber's refusal could come only after
   // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
-  const t = (await index.describe()).transcriber;
+  const t = described.transcriber;
   if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
     const work = await pendingSource(
       index,

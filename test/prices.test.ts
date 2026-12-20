@@ -34,6 +34,36 @@ describe("the price table", () => {
     }
   });
 
+  it("prices the multimodal and newer models it names", () => {
+    for (const [route, vendor, model, inputs] of [
+      ["google", "google", "gemini-embedding-2", ["text", "image", "audio", "video"]],
+      ["cohere", "cohere", "embed-v5.0-pro", ["text", "image"]],
+      ["cohere", "cohere", "embed-v5.0-fast", ["text", "image"]],
+      ["voyage", "voyage", "voyage-multimodal-3.5", ["text", "image"]],
+      ["voyage", "voyage", "voyage-4", ["text"]],
+      ["gateway", "openai", "text-embedding-3-large", ["text"]],
+      ["gateway", "voyage", "voyage-4", ["text"]],
+      ["openrouter", "google", "gemini-embedding-2", ["text", "image", "audio", "video"]],
+      ["openrouter", "cohere", "embed-5-pro", ["text", "image"]],
+    ] as const) {
+      const rows = pricesFor(route, vendor, model);
+      for (const i of inputs)
+        assert.ok(
+          rows.some((r) => r.input === i),
+          `${model} ${i}`,
+        );
+    }
+  });
+
+  it("pins a provider on every openrouter model and prices it from OpenRouter's API", () => {
+    const rows = CATALOG.filter((c) => c.route === "openrouter");
+    assert.ok(rows.length > 0);
+    for (const c of rows) assert.ok(c.provider, `${c.vendor}/${c.model}`);
+    for (const r of PRICES.filter((p) => p.route === "openrouter")) {
+      assert.equal(r.source, "https://openrouter.ai/api/v1/embeddings/models");
+    }
+  });
+
   it("has no row for a model outside the catalog, and a source on the route's host", () => {
     for (const r of PRICES) {
       assert.ok(
@@ -66,8 +96,13 @@ describe("the price table", () => {
   });
 
   it("reports an unknown price as unknown, never zero", () => {
-    const clip = pricesFor("jina", "jina", "jina-clip-v2");
-    assert.equal(priceOf({ ...none, texts: 1, tokens: 10 }, clip), "unknown");
+    const mm = pricesFor("mistral", "mistral", "mistral-multimodal-embed");
+    assert.equal(priceOf({ ...none, texts: 1, tokens: 10 }, mm), "unknown");
+    assert.equal(priceOf({ ...none, images: 1 }, mm), "unknown");
+    for (const model of ["jina-embeddings-v4", "jina-clip-v2"]) {
+      const jina = pricesFor("jina", "jina", model);
+      assert.equal(priceOf({ ...none, images: 1 }, jina), "unknown");
+    }
     const tl = pricesFor("twelvelabs", "twelvelabs", "marengo3.0");
     assert.equal(priceOf({ ...none, videoSeconds: 30 }, tl), "unknown");
   });

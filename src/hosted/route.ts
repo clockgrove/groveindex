@@ -1,6 +1,9 @@
 import type { EmbedderInput } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
 
+/** What a hosted model may take: the engine's inputs, and document pages (each a page image). */
+export type HostedInput = EmbedderInput | "document";
+
 export type RouteName =
   | "gateway"
   | "openrouter"
@@ -26,6 +29,12 @@ export const ROUTE_NAMES: readonly RouteName[] = [
   "twelvelabs",
 ];
 
+/** What one response reported it cost: `usd` in US dollars as the route's response states it; `billedUnits` the vendor's billed units, e.g. `{ inputTokens, imageTokens }`. */
+export interface RouteCost {
+  usd?: number;
+  billedUnits?: Record<string, number>;
+}
+
 /** What a route needs to build a client; the key is handed over explicitly, never read from a default variable. */
 export interface RouteContext {
   key: string;
@@ -35,28 +44,63 @@ export interface RouteContext {
   baseURL: string;
   fetch: typeof fetch;
   region?: string;
+  /** Route only to zero-data-retention endpoints (openrouter only). */
+  zdr?: boolean;
+  /** Route only to providers that do not collect data (openrouter only). */
+  dataCollection?: "deny";
+  /** The OpenRouter provider slug to pin (openrouter only). */
+  provider?: string;
+  /** A named AWS profile (bedrock only); `key` is then empty. */
+  profile?: string;
+  /** Test seam: the SDK's HTTP handler, for routes whose SDK takes one. */
+  requestHandler?: unknown;
+  /** The kinds the embedder declared it takes; a route falls back to the catalog's, then text only. */
+  inputs?: readonly EmbedderInput[];
+  /** A route calls it once per successful response that reports a cost. */
+  record?: (cost: RouteCost) => void;
 }
 
 /** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */
 export interface RouteClient {
-  embed(kind: EmbedderInput, items: (string | Uint8Array)[]): Promise<number[][]>;
+  embed(
+    kind: HostedInput,
+    items: (string | Uint8Array)[],
+  ): Promise<number[][] | { vectors: number[][]; usage?: RouteUsage }>;
+  jobs?: {
+    submit(kind: EmbedderInput, media: Uint8Array): Promise<string>;
+    poll(job: string): Promise<RouteJobStatus>;
+  };
 }
+
+/** What a service reports for one request; never estimated. */
+export interface RouteUsage {
+  promptTokens?: number;
+  cost?: number;
+  isByok?: boolean;
+}
+
+/** A job's state with raw (not yet normalised) segment vectors. */
+export type RouteJobStatus =
+  | { status: "processing" }
+  | { status: "ready"; segments: { startS?: number; endS?: number; vector: number[] }[] }
+  | { status: "failed"; reason: string };
 
 export type RouteFactory = (ctx: RouteContext) => RouteClient;
 
 export async function loadRoute(name: RouteName): Promise<RouteFactory> {
   switch (name) {
     case "gateway":
-    case "openrouter":
     case "openai":
     case "google":
-    case "mistral":
-    case "bedrock":
-      return (await import("./routes/ai-sdk.ts"))[name];
     case "cohere":
-      return (await import("./routes/cohere.ts")).cohere;
     case "voyage":
-      return (await import("./routes/voyage.ts")).voyage;
+      return (await import("./routes/ai-sdk.ts"))[name];
+    case "openrouter":
+      return (await import("./routes/openrouter.ts")).openrouter;
+    case "bedrock":
+      return (await import("./routes/bedrock.ts")).bedrock;
+    case "mistral":
+      return (await import("./routes/mistral.ts")).mistral;
     case "jina":
       return (await import("./routes/jina.ts")).jina;
     case "twelvelabs":

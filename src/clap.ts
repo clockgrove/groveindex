@@ -9,11 +9,11 @@ import { assertModelFiles, requireDimension } from "./siglip2.ts";
 // biome-ignore lint/suspicious/noExplicitAny: Transformers.js is loaded untyped
 type Tjs = Record<string, any>;
 
-/** CLAP htsat-unfused: audio part fp32, text part int8, remote models off. */
+/** CLAP: audio part fp32 by default or q8 with `audioDtype`, text part int8, remote models off. */
 export async function loadClap(
   modelsDir: string,
   manifest: ModelManifest = CLAP_MANIFEST,
-  options: { platform?: { platform: string; arch: string } } = {},
+  options: { platform?: { platform: string; arch: string }; audioDtype?: "fp32" | "q8" } = {},
 ): Promise<Embedder> {
   assertSupportedPlatform(options.platform);
   const dimension = requireDimension(manifest);
@@ -33,7 +33,7 @@ export async function loadClap(
   });
   const audioModel = await tjs.ClapAudioModelWithProjection.from_pretrained(name, {
     ...opts,
-    dtype: "fp32",
+    dtype: options.audioDtype ?? "fp32",
   });
 
   const rows = (t: { data: Float32Array; dims: number[] }): Float32Array[] => {

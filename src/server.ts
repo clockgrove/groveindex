@@ -10,6 +10,7 @@ import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob
 import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
+import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import type { ViewKind } from "./source.ts";
 import {
   CAPABILITIES_PATH,
@@ -181,19 +182,15 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }
     await next();
   });
+  const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   app.use(
     "*",
     bodyLimit({
-      maxSize: o.bodyLimit ?? 256 * 1024 * 1024,
+      maxSize: limit,
       onError: () =>
-        fail(
-          "invalid_input",
-          `The request body is over the limit of ${o.bodyLimit ?? 256 * 1024 * 1024} bytes.`,
-          413,
-          {
-            limit: o.bodyLimit ?? 256 * 1024 * 1024,
-          },
-        ),
+        fail("payload_too_large", `The request body is over the limit of ${limit} bytes.`, 413, {
+          limit,
+        }),
     }),
   );
   app.get(CAPABILITIES_PATH, (c) =>
@@ -245,7 +242,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "describe":
         return c.json(await index.describe());
       case "status":
-        return c.json(await index.status());
+        return c.json(await index.status(body));
       case "sync": {
         const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
         return c.json(await queued(() => index.sync(request)));
@@ -261,6 +258,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           vector: await index.exampleVector(
             (body as { example: never }).example,
             (body as { space?: string }).space,
+            (body as { embedQuery?: boolean }).embedQuery === true
+              ? { embedQuery: true }
+              : undefined,
           ),
         });
       case "rank":

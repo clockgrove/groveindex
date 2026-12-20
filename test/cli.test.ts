@@ -3,8 +3,18 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { CANARY_TEXT } from "../src/canary.ts";
 import { blobSourceOptions, main } from "../src/cli.ts";
+import { syncSource } from "../src/contract.ts";
+import { hostedEmbedder } from "../src/hosted/embedder.ts";
+import type { RouteFactory } from "../src/hosted/route.ts";
+import { LocalIndex } from "../src/local.ts";
+import { MemoryStore } from "../src/memory-store.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { type GroveIndexServer, startServer } from "../src/server.ts";
+import type { Source } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -108,8 +118,37 @@ describe("gidx over a folder with audio", () => {
   test("status reports a missing FFmpeg and the built-in WAV decoder", async () => {
     const r = await gidx(["status", ...common(folder), "--ffmpeg", join(folder, "no-ffmpeg")]);
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /^decoder ffmpeg: missing \(every audio format but WAV/m);
+    assert.match(
+      r.stdout,
+      /^decoder ffmpeg: missing \(video and every audio format but WAV are indexed by text and fields\)$/m,
+    );
     assert.match(r.stdout, /^decoder wav: built in$/m);
+  });
+});
+
+describe("gidx over a folder with video", () => {
+  test("--scene-threshold reaches FFmpeg and an out-of-range value is invalid_input", async () => {
+    const folder = await tempDir("cli-video");
+    const stand = await videoStandIn({
+      "clip.mp4": { durationS: 4, video: true, frames: [{ t: 0, caption: "a red door" }] },
+    });
+    try {
+      await writeFile(join(folder, "clip.mp4"), "video bytes");
+      const base = ["index", ...common(folder), "--ffmpeg", stand.ffmpeg];
+      const ok = await gidx([...base, "--scene-threshold", "0.35", "--frame-every", "5"]);
+      assert.equal(ok.code, 0, ok.stderr);
+      const calls = await stand.log();
+      const vf = calls.find((a) => a.includes("-vf"));
+      assert.ok(vf?.[vf.indexOf("-vf") + 1]?.includes("gt(scene,0.35)"), JSON.stringify(vf));
+
+      for (const bad of ["2", "abc"]) {
+        const r = await gidx([...base, "--scene-threshold", bad, "--json"]);
+        assert.equal(r.code, 1);
+        assert.equal(JSON.parse(r.stderr).error.code, "invalid_input");
+      }
+    } finally {
+      await cleanup(folder, stand.dir);
+    }
   });
 });
 
@@ -302,6 +341,155 @@ describe("gidx against gidx serve", () => {
     const wrong = await gidx(["status", ...r, "--json"], { [KEY_VAR]: "wrong" });
     assert.equal(wrong.code, 1);
     assert.equal(JSON.parse(wrong.stderr).error.code, "unauthorized");
+  });
+});
+
+describe("gidx against gidx serve with audio", () => {
+  let folder: string;
+  let server: ChildProcess;
+  let url = "";
+  before(async () => {
+    folder = await tempDir("cli-remote-audio");
+    await writeFile(join(folder, "talk.wav"), spokenWav("hello grove", { leadS: 12 }));
+    server = spawn(
+      process.execPath,
+      ["src/cli.ts", "serve", "--port", "0", ...common(folder), "--key-env", KEY_VAR],
+      { cwd: ROOT, env },
+    );
+    url = await new Promise<string>((resolve, reject) => {
+      let out = "";
+      server.stdout?.on("data", (d: Buffer) => {
+        out += d.toString();
+        const m = /^GroveIndex server at (\S+)$/m.exec(out);
+        if (m?.[1] !== undefined) resolve(m[1]);
+      });
+      server.once("exit", () => reject(new Error(`server exited: ${out}`)));
+    });
+  });
+  after(async () => {
+    server?.kill("SIGTERM");
+    await cleanup(folder);
+  });
+
+  test("audio windows are sent as WAV, embedded by the server and found by example", async () => {
+    const r = ["--remote", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
+    const indexed = await json(["index", ...r]);
+    assert.ok(
+      Number((indexed as Record<string, unknown>).embeddedAudio) > 0,
+      JSON.stringify(indexed),
+    );
+
+    const like = await json(["find", "--like", join(folder, "talk.wav"), ...r]);
+    const first = (like.hits as { id: string; anchor?: { startS: number } }[])[0];
+    assert.equal(first?.id, "talk.wav");
+    assert.equal(typeof first?.anchor?.startS, "number");
+  });
+});
+
+describe("gidx against a remote index with a hosted space", () => {
+  const VAR = "GIDX_TEST_HOSTED_KEY";
+  const sent: string[] = [];
+  const factory: RouteFactory = (ctx) => ({
+    async embed(_kind, items) {
+      return items.map((item) => {
+        const text = String(item);
+        sent.push(text);
+        const v = new Array<number>(ctx.dimension).fill(0);
+        v[text.length % ctx.dimension] = 1;
+        return v;
+      });
+    },
+  });
+  const texts: Record<string, string> = {
+    lantern: "red lantern glowing on a wooden porch",
+    crystal: "blue crystal cluster inside a dark cave",
+  };
+  const source: Source = {
+    async list() {
+      return Object.entries(texts).map(([id, text]) => ({
+        id,
+        uri: `doc://${id}`,
+        path: `${id}.txt`,
+        version: text,
+        text,
+        fields: {},
+      }));
+    },
+    async load() {
+      return { bytes: new Uint8Array([1]), views: [] };
+    },
+  };
+  process.env[VAR] = "sk-test";
+  const space = hostedEmbedder(
+    {
+      route: "openai",
+      vendor: "openai",
+      model: "text-embedding-3-small",
+      key: { keyEnv: VAR },
+      countTokens: (t) => t.split(" ").length,
+    },
+    { factory },
+  );
+  let dir: string;
+  let local: LocalIndex;
+  let server: GroveIndexServer;
+  before(async () => {
+    process.env[KEY_VAR] = "secret-key";
+    dir = await tempDir("cli-hosted");
+    const fields = {};
+    local = await LocalIndex.open({
+      dir,
+      collection: "c",
+      embedder: new ScriptedEmbedder(16, { paid: true, inputs: ["text"] }),
+      spaces: [space],
+      fields,
+      store: new MemoryStore(fields),
+    });
+    await syncSource(local, source);
+    server = await startServer({ indexes: [local], key: "secret-key", host: "127.0.0.1" });
+  });
+  after(async () => {
+    await server.close();
+    await local.close();
+    await cleanup(dir);
+  });
+
+  const run = async (args: string[]) => {
+    let stdout = "";
+    let stderr = "";
+    const code = await main(
+      [...args, "--remote", server.url, "--key-env", KEY_VAR, "--collection", "c"],
+      { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) },
+    );
+    return { code, stdout, stderr };
+  };
+
+  test("--embed-query sends the words to the hosted space and plain find does not", async () => {
+    sent.length = 0;
+    const plain = await run(["find", "red", "lantern", "--json"]);
+    assert.equal(plain.code, 0, plain.stderr);
+    assert.equal(sent.length, 0);
+
+    const embedded = await run(["find", "red", "lantern", "--embed-query", "--json"]);
+    assert.equal(embedded.code, 0, embedded.stderr);
+    assert.ok(
+      sent.some((t) => t.includes("red lantern")),
+      JSON.stringify(sent),
+    );
+  });
+
+  test("status --check-drift reports the hosted space", async () => {
+    const r = await run(["status", "--folder", dir, "--check-drift", "--json"]);
+    assert.equal(r.code, 0, r.stderr);
+    const drift = JSON.parse(r.stdout).drift as { space: string; cosine: number }[];
+    assert.equal(drift.length, 1);
+    assert.equal(drift[0]?.space, space.id);
+    assert.ok(Math.abs((drift[0]?.cosine ?? 0) - 1) < 1e-6);
+    assert.ok(sent.includes(CANARY_TEXT));
+
+    const text = await run(["status", "--folder", dir, "--check-drift"]);
+    assert.equal(text.code, 0, text.stderr);
+    assert.ok(text.stdout.includes(`drift ${space.id}: cosine`), text.stdout);
   });
 });
 
