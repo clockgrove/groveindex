@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { inspect } from "node:util";
+import { GroveIndexError } from "../src/errors.ts";
+import { hostedEmbedder } from "../src/hosted/embedder.ts";
+import {
+  HttpStatusError,
+  rateLimitedFrom,
+  type RouteClient,
+  type RouteContext,
+  type RouteFactory,
+} from "../src/hosted/route.ts";
+
+const KEY = "sk-secret-0123456789";
+const env = { HOSTED_KEY: KEY };
+const base = {
+  route: "openai",
+  vendor: "openai",
+  model: "text-embedding-3-small",
+  key: { keyEnv: "HOSTED_KEY" },
+  env,
+} as const;
+
+function fake(embed: RouteClient["embed"]) {
+  const seen: RouteContext[] = [];
+  const factory: RouteFactory = (ctx) => {
+    seen.push(ctx);
+    return { embed };
+  };
+  return { factory, seen };
+}
+const vec = (n: number, v = 3) => Array.from({ length: n }, () => v);
+
+const rejection = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    return e as GroveIndexError;
+  }
+  assert.fail("expected a rejection");
+};
+
+describe("a hosted embedder", () => {
+  it("fails credential_missing before any client is built", async () => {
+    let built = 0;
+    const factory: RouteFactory = () => {
+      built++;
+      return { embed: async () => [] };
+    };
+    for (const e of [{}, { HOSTED_KEY: "" }]) {
+      assert.throws(
+        () => hostedEmbedder({ ...base, env: e }, { factory }),
+        (err: GroveIndexError) =>
+          err.code === "credential_missing" && err.details.keyEnv === "HOSTED_KEY",
+      );
+    }
+    assert.equal(built, 0);
+  });
+
+  it("never shows its key", async () => {
+    const { factory } = fake(async () => [vec(1536)]);
+    const e = hostedEmbedder(base, { factory });
+    await e.embedTexts(["a"]);
+    for (const s of [
+      JSON.stringify(e),
+      Object.keys(e).join(),
+      inspect(e, { depth: 9, showHidden: true }),
+      JSON.stringify(Object.getOwnPropertyNames(e)),
+    ]) {
+      assert.ok(!s.includes(KEY), s);
+    }
+    assert.deepEqual(e.hosted, {
+      route: "openai",
+      vendor: "openai",
+      model: "text-embedding-3-small",
+      keyEnv: "HOSTED_KEY",
+      inputs: ["text"],
+    });
+  });
+
+  it("has id, revision, dimension and paid from the catalog", () => {
+    const e = hostedEmbedder(base, { factory: fake(async () => []).factory });
+    assert.equal(e.id, "openai/openai/text-embedding-3-small");
+    assert.equal(e.revision, "text-embedding-3-small+d1536+float32");
+    assert.equal(e.dimension, 1536);
+    assert.equal(e.paid, true);
+    const g = hostedEmbedder(
+      {
+        ...base,
+        route: "gateway",
+        vendor: "google",
+        model: "gemini-embedding-001",
+        dimension: 768,
+      },
+      { factory: fake(async () => []).factory },
+    );
+    assert.equal(g.id, "gateway/google/gemini-embedding-001");
+    assert.equal(g.revision, "gemini-embedding-001+d768+float32");
+    assert.throws(() => hostedEmbedder({ ...base, dimension: 99 }), { code: "invalid_input" });
+    assert.throws(() => hostedEmbedder({ ...base, model: "unheard-of" }), {
+      code: "invalid_input",
+    });
+  });
+
+  it("offers image and video methods only for the inputs it takes", () => {
+    const f = fake(async () => []).factory;
+    const t = hostedEmbedder(base, { factory: f });
+    assert.equal(t.embedImages, undefined);
+    const m = hostedEmbedder(
+      { ...base, route: "twelvelabs", vendor: "twelvelabs", model: "marengo3.0" },
+      { factory: f },
+    );
+    assert.deepEqual(m.inputs, ["text", "image", "audio", "video"]);
+    assert.equal(typeof m.embedVideo, "function");
+    assert.equal(typeof m.embedAudio, "function");
+  });
+
+  it("builds the client lazily with the key and the route's base URL", async () => {
+    const { factory, seen } = fake(async (_k, items) => items.map(() => vec(1536)));
+    const e = hostedEmbedder(base, { factory });
+    assert.equal(seen.length, 0);
+    await e.embedTexts(["a"]);
+    await e.embedTexts(["b"]);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0]?.key, KEY);
+    assert.equal(seen[0]?.baseURL, "https://api.openai.com/v1");
+  });
+
+  it("splits batches at the route's limit and normalises", async () => {
+    const sizes: number[] = [];
+    const { factory } = fake(async (_k, items) => {
+      sizes.push(items.length);
+      return items.map(() => vec(1024));
+    });
+    const e = hostedEmbedder(
+      { ...base, route: "cohere", vendor: "cohere", model: "embed-english-v3.0" },
+      { factory },
+    );
+    const out = await e.embedTexts(Array.from({ length: 200 }, (_, i) => `t${i}`));
+    assert.deepEqual(sizes, [96, 96, 8]);
+    assert.equal(out.length, 200);
+    assert.ok(out[0] instanceof Float32Array);
+    assert.ok(Math.abs(Math.hypot(...(out[0] as Float32Array)) - 1) < 1e-6);
+    const b = hostedEmbedder(
+      { ...base, route: "bedrock", vendor: "amazon", model: "amazon.titan-embed-text-v2:0" },
+      {
+        factory: fake(async (_k, items) => (sizes.push(items.length), items.map(() => vec(1024))))
+          .factory,
+      },
+    );
+    sizes.length = 0;
+    await b.embedTexts(["a", "b", "c"]);
+    assert.deepEqual(sizes, [1, 1, 1]);
+  });
+
+  it("fails embedder_changed when a vector is not the configured dimension", async () => {
+    const e = hostedEmbedder(base, { factory: fake(async () => [vec(1024)]).factory });
+    const err = await rejection(e.embedTexts(["a"]));
+    assert.equal(err.code, "embedder_changed");
+    assert.deepEqual(err.details, { expected: 1536, got: 1024 });
+  });
+
+  it("surfaces a 429 as rate_limited with retryAfterMs", async () => {
+    const e = hostedEmbedder(base, {
+      factory: fake(async () => {
+        throw Object.assign(new Error("Too Many Requests"), {
+          statusCode: 429,
+          responseHeaders: { "retry-after": "7" },
+        });
+      }).factory,
+    });
+    const err = await rejection(e.embedTexts(["a"]));
+    assert.equal(err.code, "rate_limited");
+    assert.equal(err.details.retryAfterMs, 7000);
+  });
+
+  it("scrubs the key from other failures and keeps no raw cause", async () => {
+    const e = hostedEmbedder(base, {
+      factory: fake(async () => {
+        throw new Error(`401 for Bearer ${KEY}`, { cause: new Error(KEY) });
+      }).factory,
+    });
+    const err = await rejection(e.embedTexts(["a"]));
+    assert.equal(err.code, "remote_failed");
+    assert.ok(err.message.includes("[redacted]"));
+    assert.equal(err.cause, undefined);
+    assert.ok(!JSON.stringify(err.details).includes(KEY));
+    assert.ok(!inspect(err, { depth: 9 }).includes(KEY));
+    const own = hostedEmbedder(base, {
+      factory: fake(async () => {
+        throw new GroveIndexError("invalid_input", `bad ${KEY}`, { details: { k: KEY } });
+      }).factory,
+    });
+    const e2 = await rejection(own.embedTexts(["a"]));
+    assert.equal(e2.code, "invalid_input");
+    assert.ok(!inspect(e2, { depth: 9 }).includes(KEY));
+  });
+
+  it("loads a real route lazily, sending only through the injected fetch", async () => {
+    const seen: string[] = [];
+    const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+      const req = new Request(input, init);
+      seen.push(req.url);
+      return new Response(
+        JSON.stringify({
+          object: "list",
+          data: [
+            { object: "embedding", embedding: Array.from({ length: 1024 }, () => 1), index: 0 },
+          ],
+          model: "voyage-3.5",
+          usage: { total_tokens: 1 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    const e = hostedEmbedder({
+      ...base,
+      route: "voyage",
+      vendor: "voyage",
+      model: "voyage-3.5",
+      fetch: fetchFn,
+    });
+    assert.equal(seen.length, 0);
+    await e.embedTexts(["a"]);
+    assert.equal(seen.length, 1);
+  });
+});
+
+describe("rateLimitedFrom", () => {
+  it("reads 429 from common error shapes", () => {
+    assert.equal(rateLimitedFrom({ status: 429 })?.details.retryAfterMs, undefined);
+    assert.equal(rateLimitedFrom({ status: 429 })?.code, "rate_limited");
+    assert.equal(
+      rateLimitedFrom({ response: { status: 429, headers: { "retry-after-ms": "250" } } })?.details
+        .retryAfterMs,
+      250,
+    );
+    assert.equal(
+      rateLimitedFrom({ lastError: { statusCode: 429, responseHeaders: { "retry-after": "2" } } })
+        ?.details.retryAfterMs,
+      2000,
+    );
+    assert.equal(rateLimitedFrom({ status: 500 }), undefined);
+    assert.equal(rateLimitedFrom(new Error("x")), undefined);
+    const h = new HttpStatusError(429, new Headers({ "Retry-After": "3" }));
+    assert.equal(rateLimitedFrom(h)?.details.retryAfterMs, 3000);
+  });
+});

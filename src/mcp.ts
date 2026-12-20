@@ -218,10 +218,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ),
         where: z.array(z.string()).optional().describe("field filters"),
         limit: z.number().int().min(0).optional(),
+        embedQuery: z
+          .boolean()
+          .optional()
+          .describe("embed the query with a hosted embedder (sends it to that service)"),
       },
       outputSchema: loose,
     },
-    ({ words, examples, where, limit }) =>
+    ({ words, examples, where, limit, embedQuery }) =>
       run(async () => {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
@@ -232,6 +236,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ...(like.length > 0 && { like }),
           ...(where !== undefined && { where }),
           ...(limit !== undefined && { limit }),
+          ...(embedQuery === true && { embedQuery }),
         };
         const r = await (await index()).find(query);
         return {
@@ -267,32 +272,41 @@ export function createMcpServer(ctx: McpContext): McpServer {
     server.registerTool(
       "find_public",
       {
-        description: `Search public image libraries by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
+        description: `Search public images, sounds and videos by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
         inputSchema: {
           words: z.string(),
+          media: z.enum(["image", "audio", "video"]).optional(),
           example: z
             .object({ file: z.string() })
             .strict()
             .optional()
-            .describe("a file in the server's folder; it never leaves the machine"),
+            .describe("an image or audio file in the server's folder; it never leaves the machine"),
           providers: z.array(z.string()).optional(),
           licences: z.array(z.string()).optional(),
           limit: z.number().int().min(0).optional(),
           dryRun: z.boolean().optional(),
+          embedQuery: z
+            .boolean()
+            .optional()
+            .describe(
+              "with a hosted embedder, send it the words, thumbnails or previews and example to rank them",
+            ),
         },
         outputSchema: loose,
       },
-      ({ words, example, providers, licences, limit, dryRun }) =>
+      ({ words, media, example, providers, licences, limit, dryRun, embedQuery }) =>
         run(async () => {
           const query: PublicQuery = {
             words,
+            ...(media !== undefined && { media }),
             ...(example !== undefined && {
-              example: (await toExample(ctx, example)) as { image: string },
+              example: (await toExample(ctx, example)) as PublicQuery["example"],
             }),
             ...(providers !== undefined && { providers }),
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
             ...(limit !== undefined && { limit }),
             ...(dryRun !== undefined && { dryRun }),
+            ...(embedQuery === true && { embedQuery }),
           };
           const r = await searchPublic(query);
           const savable = new Set(r.providers.filter((p) => p.rules.save).map((p) => p.id));
@@ -309,6 +323,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
               rank: h.rank,
               score: h.score,
               provider: h.provider,
+              media: h.media,
+              ...(h.duration !== undefined && { duration: h.duration }),
+              ...(h.preview !== undefined && { preview: h.preview }),
+              ...(h.credit !== undefined && { credit: h.credit }),
+              ...(h.backlink !== undefined && { backlink: h.backlink }),
               licence: h.licence,
               ...(h.licenceVersion !== undefined && { licenceVersion: h.licenceVersion }),
               signals: h.signals,

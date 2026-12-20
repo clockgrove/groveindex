@@ -1,7 +1,7 @@
 /** What an embedder takes in. */
-export type EmbedderInput = "image" | "text" | "audio";
+export type EmbedderInput = "image" | "text" | "audio" | "video";
 
-/** An embedder turns images, text and audio into vectors of one space. */
+/** An embedder turns images, text, audio and video into vectors of one space. */
 export interface Embedder {
   /** Stable name, e.g. `siglip2-base`. */
   readonly id: string;
@@ -18,15 +18,18 @@ export interface Embedder {
   embedTexts(texts: string[]): Promise<Float32Array[]>;
   /** Each clip is encoded audio bytes. Returns unit vectors. */
   embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>;
+  /** Each clip is encoded video bytes. Returns unit vectors. */
+  embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>;
 }
 
-/** The inputs an embedder takes: its `inputs`, else those its methods provide, in the order image, text, audio. */
+/** The inputs an embedder takes: its `inputs`, else those its methods provide, in the order image, text, audio, video. */
 export function inputsOf(e: Embedder): EmbedderInput[] {
   if (e.inputs) return [...e.inputs];
   const out: EmbedderInput[] = [];
   if (e.embedImages) out.push("image");
   out.push("text");
   if (e.embedAudio) out.push("audio");
+  if (e.embedVideo) out.push("video");
   return out;
 }
 

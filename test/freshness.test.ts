@@ -537,8 +537,8 @@ describe("two spaces and a transcriber", () => {
     const pending = await pendingWork(o);
     assert.deepEqual([calls.embed, calls.transcribe], [0, 0], "counting calls nothing");
     assert.deepEqual(pending.spaces, [
-      { space: "scripted", images: 0, texts: 2, audio: 0 },
-      { space: "scripted-audio", images: 0, texts: 2, audio: 2 },
+      { space: "scripted", images: 0, texts: 2, audio: 0, video: 0 },
+      { space: "scripted-audio", images: 0, texts: 2, audio: 2, video: 0 },
     ]);
     assert.deepEqual([pending.images, pending.texts, pending.audio], [0, 4, 2]);
     assert.equal(pending.audioWindows, 2);

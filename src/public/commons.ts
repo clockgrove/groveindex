@@ -22,6 +22,7 @@ interface MetaValue {
 interface ImageInfo {
   thumburl?: string;
   url?: string;
+  duration?: number;
   descriptionurl?: string;
   extmetadata?: Record<string, MetaValue | undefined>;
 }
@@ -36,7 +37,7 @@ const RULES: PublicRules = {
   cache: "query",
   save: true,
   hotlink: true,
-  note: "Wikimedia Commons files may be linked directly from upload.wikimedia.org with attribution as the licence asks; thumbnails are fetched for one query and never kept.",
+  note: "Wikimedia Commons images and videos may be linked directly from upload.wikimedia.org with attribution as the licence asks; thumbnails and video posters are fetched for one query and never kept.",
 };
 
 const NAMED: Record<string, string> = {
@@ -132,7 +133,7 @@ export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
     return typeof v === "string" && v !== "" ? v : undefined;
   };
 
-  const toCandidate = (page: Page): PublicCandidate | undefined => {
+  const toCandidate = (page: Page, video: boolean): PublicCandidate | undefined => {
     const info = page.imageinfo?.[0];
     if (!info?.descriptionurl) return undefined;
     const title =
@@ -151,6 +152,12 @@ export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
       title,
       ...(info.url ? { url: info.url } : {}),
       ...(info.thumburl ? { thumbnail: info.thumburl } : {}),
+      ...(video &&
+      typeof info.duration === "number" &&
+      Number.isFinite(info.duration) &&
+      info.duration > 0
+        ? { duration: info.duration }
+        : {}),
       landing: info.descriptionurl,
       licence,
       ...(version ? { licenceVersion: version } : {}),
@@ -165,17 +172,19 @@ export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
     id: "commons",
     paid: false,
     rules: RULES,
+    media: ["image", "video"],
     search(request, ctx: PublicContext) {
+      const video = request.media === "video";
       const params = new URLSearchParams({
         action: "query",
         format: "json",
         formatversion: "2",
         generator: "search",
-        gsrsearch: `${request.words} filetype:bitmap`,
+        gsrsearch: `${request.words} filetype:${video ? "video" : "bitmap"}`,
         gsrnamespace: "6",
         gsrlimit: String(Math.min(request.limit, 50)),
         prop: "imageinfo",
-        iiprop: "url|extmetadata",
+        iiprop: video ? "url|size|mime|extmetadata" : "url|extmetadata",
         iiurlwidth: "320",
         iiextmetadatafilter:
           "ObjectName|LicenseShortName|License|LicenseUrl|Artist|Credit|AttributionRequired|ImageDescription",
@@ -198,7 +207,7 @@ export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
         const pages = [...(body.query?.pages ?? [])].sort(
           (a, b) => (a.index ?? 0) - (b.index ?? 0),
         );
-        let candidates = pages.flatMap((p) => toCandidate(p) ?? []);
+        let candidates = pages.flatMap((p) => toCandidate(p, video) ?? []);
         const wanted = request.licences;
         if (wanted) candidates = candidates.filter((c) => wanted.includes(c.licence));
         return candidates.slice(0, request.limit);

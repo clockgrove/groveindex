@@ -41,7 +41,8 @@ export interface SurfaceOptions {
   /** The environment variable holding the remote's API key. */
   keyEnv?: string;
   models?: string;
-  embedder?: "siglip2" | "scripted";
+  /** A named local embedder, or a ready one such as a hosted embedder. */
+  embedder?: "siglip2" | "scripted" | Embedder;
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
 }
@@ -58,9 +59,22 @@ export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
 export async function loadEmbedder(
   o: Pick<SurfaceOptions, "embedder" | "models">,
 ): Promise<Embedder> {
+  if (typeof o.embedder === "object") return o.embedder;
   return o.embedder === "scripted"
     ? new ScriptedEmbedder()
     : await loadSiglip2(o.models ?? defaultModelsDir());
+}
+
+/** The audio–text space public audio is ranked in; without it an audio search cannot run. */
+async function loadAudioSpace(g: SurfaceOptions): Promise<Embedder> {
+  if (g.embedder === "scripted") return new ScriptedAudioEmbedder();
+  const space = (await installedAudioModels(g.models ?? defaultModelsDir())).spaces?.[0];
+  if (space === undefined) {
+    throw new GroveIndexError("model_missing", "The audio model is not installed.", {
+      hint: "Run gidx setup audio",
+    });
+  }
+  return space;
 }
 
 export interface PublicSurface {
@@ -69,20 +83,33 @@ export interface PublicSurface {
   save: (hit: PublicHit) => Promise<{ saved: SavedPublic; indexed: SyncResult }>;
 }
 
-/** Searching and saving public images over one set of providers; the embedder loads on the first query and is kept. */
+/** Searching and saving public images, sounds and videos over one set of providers; the embedder loads on the first query and is kept. */
 export function publicSurface(
   g: SurfaceOptions,
   /** The index to sync after a save, left open; a new one is opened and closed when absent. */
   shared?: () => Promise<Index>,
 ): PublicSurface {
   let embedder: Promise<Embedder> | undefined;
+  let audio: Promise<Embedder> | undefined;
   const providers = publicProviders();
   return {
     search: async (query) => {
       // a dry run makes no request and embeds nothing: it needs no model
       if (query.dryRun === true) return searchPublic(query, { providers });
+      // audio is ranked in the audio space alone: the image model is not loaded for it
+      if (query.media === "audio") {
+        return searchPublic(query, {
+          audioEmbedder: await (audio ??= loadAudioSpace(g)),
+          ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          providers,
+        });
+      }
       embedder ??= loadEmbedder(g);
-      return searchPublic(query, { embedder: await embedder, providers });
+      // image and video rank stills and text: no audio is decoded, so no FFmpeg is passed
+      return searchPublic(query, {
+        embedder: await embedder,
+        providers,
+      });
     },
     save: async (hit) => {
       const saved = await savePublic(hit, { folder: g.folder, providers });

@@ -189,9 +189,11 @@ export class RemoteIndex implements Index {
     return this.call("sync", await this.prepared(request, withContent));
   }
 
-  private async held(documents: SyncDocument[]): Promise<Record<"image" | "audio", Set<string>>> {
-    const held = { image: new Set<string>(), audio: new Set<string>() };
-    for (const kind of ["image", "audio"] as const) {
+  private async held(
+    documents: SyncDocument[],
+  ): Promise<Record<"image" | "audio" | "video", Set<string>>> {
+    const held = { image: new Set<string>(), audio: new Set<string>(), video: new Set<string>() };
+    for (const kind of ["image", "audio", "video"] as const) {
       const hashes = [
         ...new Set(
           documents.flatMap((d) =>
@@ -219,13 +221,15 @@ export class RemoteIndex implements Index {
                 content: {
                   ...d.content,
                   views: d.content.views.map((v): SyncView => {
-                    const { image, audio, ...rest } = v;
+                    const { image, audio, video, ...rest } = v;
                     const keepImage = image !== undefined && !held.image.has(v.sha256);
                     const keepAudio = audio !== undefined && !held.audio.has(v.sha256);
+                    const keepVideo = video !== undefined && !held.video.has(v.sha256);
                     return {
                       ...rest,
                       ...(keepImage && { image }),
                       ...(keepAudio && { audio }),
+                      ...(keepVideo && { video }),
                     };
                   }),
                 },
@@ -251,12 +255,16 @@ export class RemoteIndex implements Index {
     }
     const held = await this.held(withContent);
 
-    const media = { image: new Map<string, string>(), audio: new Map<string, string>() };
+    const media = {
+      image: new Map<string, string>(),
+      audio: new Map<string, string>(),
+      video: new Map<string, string>(),
+    };
     const texts = new Set<string>();
     for (const d of withContent) {
       texts.add(documentText(sourceDocument(d), served.fields));
       for (const v of d.content?.views ?? []) {
-        for (const kind of ["image", "audio"] as const) {
+        for (const kind of ["image", "audio", "video"] as const) {
           const bytes = v[kind];
           if (bytes !== undefined && !held[kind].has(v.sha256)) media[kind].set(v.sha256, bytes);
         }
@@ -291,6 +299,16 @@ export class RemoteIndex implements Index {
           audioHashes,
         );
       }
+      const videoHashes = [...media.video.keys()];
+      if (takes.includes("video") && videoHashes.length > 0) {
+        const bytes = videoHashes.map((h) => fromBase64(media.video.get(h) as string));
+        put(
+          space,
+          "video",
+          await (space.embedVideo as NonNullable<Embedder["embedVideo"]>)(bytes),
+          videoHashes,
+        );
+      }
       const all = [...texts];
       if (takes.includes("text") && all.length > 0) {
         put(space, "text", await space.embedTexts(all), all);
@@ -310,7 +328,7 @@ export class RemoteIndex implements Index {
       const content: SyncContent = {
         sha256: d.content.sha256,
         views: d.content.views.map((v): SyncView => {
-          const { image: _image, audio: _audio, vectors: _sent, ...rest } = v;
+          const { image: _image, audio: _audio, video: _video, vectors: _sent, ...rest } = v;
           const modality = modalityOf(v.kind);
           const vectors: Record<string, number[]> = {};
           for (const space of spaces) {

@@ -2,12 +2,14 @@ import { GroveIndexError } from "../errors.ts";
 import {
   type KnownLicence,
   normaliseLicence,
+  PREVIEW_MAX_BYTES,
   PUBLIC_USER_AGENT,
   type PublicCandidate,
   type PublicContext,
   type PublicProvider,
   type PublicSearchRequest,
   providerFetch,
+  readCapped,
 } from "./provider.ts";
 
 export interface OpenverseOptions {
@@ -28,6 +30,7 @@ interface OpenverseItem {
   license_version?: string | null;
   license_url?: string | null;
   attribution?: string | null;
+  duration?: number | null;
 }
 
 const LICENCE_NAMES: Record<KnownLicence, string> = {
@@ -43,7 +46,7 @@ const LICENCE_NAMES: Record<KnownLicence, string> = {
 
 const text = (v: string | null | undefined): string | undefined => (v ? v : undefined);
 
-function toCandidate(item: OpenverseItem): PublicCandidate | undefined {
+function toCandidate(item: OpenverseItem, media: "image" | "audio"): PublicCandidate | undefined {
   if (!item.id) return undefined;
   const normalised = normaliseLicence(item.license);
   const licenceVersion =
@@ -69,12 +72,20 @@ function toCandidate(item: OpenverseItem): PublicCandidate | undefined {
   const candidate: PublicCandidate = {
     id: item.id,
     title,
-    landing: text(item.foreign_landing_url) ?? `https://openverse.org/image/${item.id}`,
+    landing: text(item.foreign_landing_url) ?? `https://openverse.org/${media}/${item.id}`,
     licence: normalised.licence,
     attribution,
+    credit: "made using Openverse",
+    backlink: "https://openverse.org",
   };
   const url = text(item.url);
   if (url) candidate.url = url;
+  if (media === "audio") {
+    if (url) candidate.preview = url;
+    if (typeof item.duration === "number" && Number.isFinite(item.duration)) {
+      candidate.duration = item.duration / 1000;
+    }
+  }
   const thumbnail = text(item.thumbnail);
   if (thumbnail) candidate.thumbnail = thumbnail;
   if (licenceVersion) candidate.licenceVersion = licenceVersion;
@@ -124,11 +135,12 @@ export function openverseProvider(o: OpenverseOptions = {}): PublicProvider {
   return {
     id: "openverse",
     paid: false,
+    media: ["image", "audio"],
     rules: {
       cache: "query",
       save: true,
       hotlink: false,
-      note: "Openverse thumbnails are previews served through its API: fetched for one query and never kept. Link the landing page and credit the work; do not hotlink.",
+      note: 'Openverse thumbnails and audio previews are served through its API: fetched for one query and never kept. Link the landing page, credit the work, and show "made using Openverse" with every result; do not hotlink.',
     },
     async search(request: PublicSearchRequest, ctx) {
       const auth = await authorization(ctx);
@@ -142,13 +154,19 @@ export function openverseProvider(o: OpenverseOptions = {}): PublicProvider {
       if (wanted.length > 0 && !wanted.includes("unknown")) {
         params.set("license", wanted.join(","));
       }
-      const res = await providerFetch(ctx, "search", `${base}/v1/images/?${params}`, {
-        headers: { "User-Agent": PUBLIC_USER_AGENT, Accept: "application/json", ...auth },
-      });
+      const media = request.media === "audio" ? "audio" : "image";
+      const res = await providerFetch(
+        ctx,
+        "search",
+        `${base}/v1/${media === "audio" ? "audio" : "images"}/?${params}`,
+        {
+          headers: { "User-Agent": PUBLIC_USER_AGENT, Accept: "application/json", ...auth },
+        },
+      );
       const body = (await res.json()) as { results?: OpenverseItem[] };
       const out: PublicCandidate[] = [];
       for (const item of body.results ?? []) {
-        const c = toCandidate(item);
+        const c = toCandidate(item, media);
         if (c) out.push(c);
       }
       return out;
@@ -162,6 +180,17 @@ export function openverseProvider(o: OpenverseOptions = {}): PublicProvider {
         headers: { "User-Agent": PUBLIC_USER_AGENT, ...auth },
       });
       return new Uint8Array(await res.arrayBuffer());
+    },
+    async preview(candidate, ctx) {
+      if (!candidate.preview) {
+        throw new GroveIndexError("invalid_input", `candidate ${candidate.id} has no preview`);
+      }
+      const auth = candidate.preview.startsWith(`${base}/`) ? await authorization(ctx) : {};
+      const res = await providerFetch(ctx, "preview", candidate.preview, {
+        headers: { "User-Agent": PUBLIC_USER_AGENT, Accept: "audio/*", ...auth },
+      });
+      // the preview is the start of the file: a long recording is never downloaded whole
+      return readCapped(res, PREVIEW_MAX_BYTES);
     },
   };
 }

@@ -79,13 +79,14 @@ const result = await index.find({
 });
 ```
 
-| Query key | What it is                                                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `words`   | Words to search by.                                                                                                                   |
-| `like`    | One example or a list. See the table below.                                                                                           |
-| `where`   | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
-| `filter`  | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
-| `limit`   | The most hits. Default 20.                                                                                                            |
+| Query key    | What it is                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `words`      | Words to search by.                                                                                                                   |
+| `like`       | One example or a list. See the table below.                                                                                           |
+| `where`      | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
+| `filter`     | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
+| `limit`      | The most hits. Default 20.                                                                                                            |
+| `embedQuery` | Embed the query with a paid or hosted embedder. Without it no request is made.                                                        |
 
 | Example              | Means                                             |
 | -------------------- | ------------------------------------------------- |
@@ -103,7 +104,7 @@ Each hit (`IndexHit`) has:
 | ------------------------- | ------------------------------------------------------------------------------------------ |
 | `collection`, `id`, `uri` | Which document                                                                             |
 | `rank`, `score`           | Its place and fused score                                                                  |
-| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `transcript`, `text`)               |
+| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
 | `anchor`                  | Where that view lies, when anchored                                                        |
 | `fields`                  | The document's field values                                                                |
 | `text`                    | The document's text, when it has one                                                       |
@@ -196,17 +197,18 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Embedders and transcribers
 
-| Export                                             | What it is                                                                                                                           |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                |
-| `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.   |
-| `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper base transcriber. Pass it as `transcriber`. Transcribes as `language`, default `"en"`; it detects none itself.           |
-| `assertModelFiles(modelsDir, manifest?)`           | The model folder, or `model_missing` naming the missing files                                                                        |
-| `ScriptedEmbedder(dimension?, { paid? })`          | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text. |
-| `ScriptedAudioEmbedder(dimension?, { paid? })`     | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                 |
-| `ScriptedTranscriber({ segmentS? })`               | Deterministic transcriber for tests. Each line of a clip's heard text is one segment.                                                |
-| `inputsOf(embedder)`                               | What an embedder takes: its `inputs`, else what its methods provide                                                                  |
-| `normalize(vector)`, `cosine(a, b)`                | Vector helpers                                                                                                                       |
+| Export                                             | What it is                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                                                                                                                                                                                                |
+| `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.                                                                                                                                                                                   |
+| `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper base transcriber. Pass it as `transcriber`. Transcribes as `language`, default `"en"`; it detects none itself.                                                                                                                                                                                           |
+| `assertModelFiles(modelsDir, manifest?)`           | The model folder, or `model_missing` naming the missing files                                                                                                                                                                                                                                                        |
+| `ScriptedEmbedder(dimension?, { paid? })`          | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text.                                                                                                                                                                                 |
+| `ScriptedAudioEmbedder(dimension?, { paid? })`     | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                                                                                                                                                                                                 |
+| `ScriptedTranscriber({ segmentS? })`               | Deterministic transcriber for tests. Each line of a clip's heard text is one segment.                                                                                                                                                                                                                                |
+| `hostedEmbedder(options)`                          | A paid embedder served by a hosted route: `{ route, vendor, model, key: { keyEnv }, dimension?, region?, baseURL?, countTokens? }`. Its id is `<route>/<vendor>/<model>`. Bedrock sends to `baseURL` when given, else to the region's runtime host. See [Use a hosted embedder](../README.md#use-a-hosted-embedder). |
+| `inputsOf(embedder)`                               | What an embedder takes: its `inputs`, else what its methods provide                                                                                                                                                                                                                                                  |
+| `normalize(vector)`, `cosine(a, b)`                | Vector helpers                                                                                                                                                                                                                                                                                                       |
 
 To plug in your own model, implement `Embedder`:
 
@@ -216,12 +218,15 @@ interface Embedder {
   readonly revision: string; // pinned weights revision
   readonly dimension: number;
   readonly paid?: boolean; // each call costs money
-  readonly inputs?: readonly ("image" | "text" | "audio")[];
+  readonly inputs?: readonly ("image" | "text" | "audio" | "video")[];
   embedTexts(texts: string[]): Promise<Float32Array[]>; // unit vectors
   embedImages?(images: Uint8Array[]): Promise<Float32Array[]>; // encoded image bytes
   embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded audio bytes
+  embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded video bytes
 }
 ```
+
+For a hosted space, `pending()` reports `units` and `price` per space, and a total `price`: a figure in US dollars `{ usd }`, or `"unknown"` where the price is unpublished or the work is not measured. `units` is `{ texts, tokens?, images, pixels?, audio, audioSeconds?, video, videoSeconds? }`: `tokens` only when `hostedEmbedder` was given `countTokens` (the model's tokenizer), `pixels` when every image's header gives its size, and seconds when every clip's view has a time anchor. `describe()` lists a hosted space's `hosted` route, model, key variable name and published `prices`.
 
 A `Transcriber` is `{ id, revision, paid?, leavesMachine?, transcribe(audio) }`, where `transcribe` returns `[{ startS, endS, text }]`.
 
@@ -291,26 +296,27 @@ A missing field or unset variable is `store_settings_invalid`. A store is never 
 | `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
 | `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
 
-## Public image search
+## Public image, audio and video search
 
-| Export                                                                                      | What it does                                                                                                                                         |
-| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `searchPublic(query, { embedder?, providers, fetch? })`                                     | Searches providers by words, ranks their thumbnails here. `embedder` is needed unless `dryRun`.                                                      |
-| `fusePublic(indexHits, publicHits, limit?)`                                                 | One list of index and public hits by Reciprocal Rank Fusion, each tagged `source: "index"` or `"public"`                                             |
-| `publicProviders({ env? })`                                                                 | All seven providers: Openverse, Wikimedia Commons, Unsplash, Pexels, Pixabay, Brave and SerpApi                                                      |
-| `openverseProvider({ env?, baseUrl? })`, `commonsProvider({ env?, apiUrl? })`               | One provider each                                                                                                                                    |
-| `unsplashProvider`, `pexelsProvider`, `pixabayProvider`, `braveProvider`, `serpapiProvider` | One keyed provider each, taking `{ env?, baseUrl? }`. The key is read from `env` (default `process.env`).                                            |
-| `savePublic(hit, { folder, providers, fetch? })`                                            | Copies a hit into `<folder>/public/<provider>/` with its sidecar, as `gidx save` does, and returns `{ id, path, fields, calls }`. It does not index. |
-| `LICENCES`, `SITE_LICENCES`, `isLicence`, `normaliseLicence`                                | The Creative Commons codes, the site licences (`unsplash`, `pexels`, `pixabay`) and the parser                                                       |
-| `requireCredential(provider)`, `credentialMissing(provider, variable)`                      | Throw, or build, the `credential_missing` error for a keyed provider whose key is not set                                                            |
-| `PUBLIC_POOL_MAX`                                                                           | The most candidates asked of each provider, 20                                                                                                       |
-| `PUBLIC_USER_AGENT`, `providerFetch`                                                        | For writing a provider of your own                                                                                                                   |
+| Export                                                                                      | What it does                                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `searchPublic(query, { embedder?, audioEmbedder?, ffmpeg?, providers, fetch? })`            | Searches providers by words and ranks the hits here: images and video posters with `embedder`, audio previews with `audioEmbedder` (an embedder of the audio–text space). The one the media kind needs is required unless `dryRun`. `ffmpeg` decodes previews that are not WAV. |
+| `fusePublic(indexHits, publicHits, limit?)`                                                 | One list of index and public hits by Reciprocal Rank Fusion, each tagged `source: "index"` or `"public"`                                                                                                                                                                        |
+| `publicProviders({ env? })`                                                                 | All seven providers: Openverse, Wikimedia Commons, Unsplash, Pexels, Pixabay, Brave and SerpApi                                                                                                                                                                                 |
+| `openverseProvider({ env?, baseUrl? })`, `commonsProvider({ env?, apiUrl? })`               | One provider each                                                                                                                                                                                                                                                               |
+| `unsplashProvider`, `pexelsProvider`, `pixabayProvider`, `braveProvider`, `serpapiProvider` | One keyed provider each, taking `{ env?, baseUrl? }`. The key is read from `env` (default `process.env`).                                                                                                                                                                       |
+| `savePublic(hit, { folder, providers, fetch? })`                                            | Copies a hit into `<folder>/public/<provider>/` with its sidecar, as `gidx save` does (an image hit's image, an audio hit's clip, a video hit's poster), and returns `{ id, path, fields, calls }`. It does not index.                                                          |
+| `LICENCES`, `SITE_LICENCES`, `isLicence`, `normaliseLicence`                                | The Creative Commons codes, the site licences (`unsplash`, `pexels`, `pixabay`) and the parser                                                                                                                                                                                  |
+| `requireCredential(provider)`, `credentialMissing(provider, variable)`                      | Throw, or build, the `credential_missing` error for a keyed provider whose key is not set                                                                                                                                                                                       |
+| `PUBLIC_POOL_MAX`                                                                           | The most candidates asked of each provider, 20                                                                                                                                                                                                                                  |
+| `PUBLIC_USER_AGENT`, `providerFetch`                                                        | For writing a provider of your own                                                                                                                                                                                                                                              |
+| `PUBLIC_MEDIA`, `mediaOf(provider)`                                                         | The media kinds (`image`, `audio`, `video`), and those a provider searches (its `media`, default `["image"]`)                                                                                                                                                                   |
 
-A `PublicQuery` is `{ words, example?, providers?, limit?, licences?, dryRun? }`. `words` is required. `example` (`{ image }` or `{ vector }`) only re-ranks. `limit` defaults to 10. A provider that is paid or has a key is called only when `providers` names it, and a named one whose key is not set fails with `credential_missing`. `dryRun` checks the query and fills `planned` without any request or embedding.
+A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dryRun?, embedQuery? }`. With a paid (hosted) `embedder` (or `audioEmbedder` for `audio`), `searchPublic` is `invalid_input` before any request unless `embedQuery` is set, since it would send the words, every thumbnail or preview, and the example to that embedder. `words` is required. `media` is `image` (the default), `audio` or `video`: Openverse searches images and audio, Commons images and video, the keyed providers images only; naming a provider that does not search the kind is `invalid_input`. `example` (`{ image }`, `{ audio }` or `{ vector }`) only re-ranks; `{ audio }` fits only `audio`, `{ image }` only `image` and `video`. `limit` defaults to 10. A provider that is paid or has a key is called only when `providers` names it, and a named one whose key is not set fails with `credential_missing`. `dryRun` checks the query and fills `planned` without any request or embedding.
 
-`searchPublic` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`. `calls` lists every HTTP request made, with its purpose and status. `providers` lists each called provider's `paid` flag and `rules` (`cache`, `save`, `hotlink` and a `note`). `paidCalls` counts the calls to paid providers. `planned` gives, per provider, the `search` requests and the most `thumbnails` a search would fetch; `plannedCalls` is their sum.
+`searchPublic` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`. `calls` lists every HTTP request made, with its purpose and status. `providers` lists each called provider's `paid` flag and `rules` (`cache`, `save`, `hotlink` and a `note`). `paidCalls` counts the calls to paid providers. `planned` gives, per provider, the `search` requests and the most `thumbnails` and audio `previews` a search would fetch; `plannedCalls` is their sum. Previews, thumbnails and vectors are kept for the query only.
 
-A `PublicHit` has `provider`, `id`, `title`, `landing`, `licence` (`"unknown"` when the provider reports none it recognises), `licenceVersion?`, `licenceUrl?`, `creator?`, `attribution`, `description?`, `backlink?`, `url?`, `thumbnail?`, `rank`, `score` and `signals`.
+A `PublicHit` has `provider`, `media`, `id`, `title`, `landing`, `licence` (`"unknown"` when the provider reports none it recognises), `licenceVersion?`, `licenceUrl?`, `creator?`, `attribution`, `description?`, `backlink?`, `url?` (the image, audio or video file), `thumbnail?` (for video, its poster), `preview?` (an audio hit's clip), `duration?` (seconds), `credit?` (Openverse's `made using Openverse`), `rank`, `score` and `signals`. Titles, attribution and descriptions are the provider's text: `find_public` returns them under `shared`, as data.
 
 ## Audio helpers
 
