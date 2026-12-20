@@ -116,7 +116,18 @@ test("parseUrlList: comments, blanks, fragments and duplicates", () => {
   const listed = parseUrlList(
     "# pages\n\nhttp://example.test/a#top\r\n  https://example.test/b  \nhttp://example.test/a\n",
   );
-  assert.deepEqual(listed, [{ url: "http://example.test/a" }, { url: "https://example.test/b" }]);
+  assert.deepEqual(listed, [
+    { url: "http://example.test/a#top" },
+    { url: "https://example.test/b" },
+    { url: "http://example.test/a" },
+  ]);
+});
+
+test("parseUrlList: hash-routed pages stay two pages, fragment kept", () => {
+  assert.deepEqual(parseUrlList("https://app.example/#/docs/a\nhttps://app.example/#/docs/b\n"), [
+    { url: "https://app.example/#/docs/a" },
+    { url: "https://app.example/#/docs/b" },
+  ]);
 });
 
 test("parseUrlList: a bad line is refused with its number", () => {
@@ -166,7 +177,7 @@ test("readSitemap: a urlset with lastmod, entities and CDATA; no page is request
     assert.deepEqual(listed, [
       { url: "http://example.test/a?x=1&y=2", lastmod: "2026-01-02" },
       { url: "http://example.test/b?p=1&q=2" },
-      { url: "http://example.test/c&d", lastmod: "2026-02-03T00:00:00Z" },
+      { url: "http://example.test/c&d#frag", lastmod: "2026-02-03T00:00:00Z" },
     ]);
     assert.deepEqual(
       server.seen.map((s) => s.path),
@@ -206,6 +217,45 @@ test("readSitemap: a sitemapindex is read one level deep", async () => {
   }
 });
 
+test("readSitemap: comments are skipped and a namespace prefix is read", async () => {
+  const server = await serve({
+    "/sitemap.xml": {
+      body: `<?xml version="1.0"?><sm:urlset xmlns:sm="http://www.sitemaps.org/schemas/sitemap/0.9">
+<!-- <sm:url><sm:loc>http://example.test/retired</sm:loc></sm:url> -->
+<sm:url><sm:loc>http://example.test/live</sm:loc><sm:lastmod>2026-04-05</sm:lastmod></sm:url>
+</sm:urlset>`,
+    },
+    "/plain.xml": {
+      body: `<urlset><!-- <url><loc>http://example.test/retired</loc></url> --><url><loc>http://example.test/x</loc></url></urlset>`,
+    },
+  });
+  try {
+    assert.deepEqual(await readSitemap(`${server.base}/sitemap.xml`), [
+      { url: "http://example.test/live", lastmod: "2026-04-05" },
+    ]);
+    assert.deepEqual(await readSitemap(`${server.base}/plain.xml`), [
+      { url: "http://example.test/x" },
+    ]);
+  } finally {
+    await server.close();
+  }
+});
+
+test("readSitemap: a document that is no sitemap is refused, never an empty list", async () => {
+  const server = await serve({ "/sitemap.xml": { body: "<html><body>Not found</body></html>" } });
+  try {
+    await assert.rejects(
+      readSitemap(`${server.base}/sitemap.xml`),
+      (error: unknown) =>
+        error instanceof GroveIndexError &&
+        error.code === "invalid_input" &&
+        error.details.root === "html",
+    );
+  } finally {
+    await server.close();
+  }
+});
+
 test("readSitemap: a missing sitemap is refused with its status", async () => {
   const server = await serve({});
   try {
@@ -231,7 +281,10 @@ test("listWeb: urls, URL file then sitemap, each once; none given is refused", a
   });
   try {
     const path = join(dir, "urls.txt");
-    await writeFile(path, "http://example.test/b\nhttp://example.test/a#x\n");
+    await writeFile(
+      path,
+      "http://example.test/b\nhttp://example.test/a#x\nhttp://example.test/a\n",
+    );
     const listed = await listWeb({
       urls: ["http://example.test/a"],
       urlFile: path,
@@ -240,6 +293,7 @@ test("listWeb: urls, URL file then sitemap, each once; none given is refused", a
     assert.deepEqual(listed, [
       { url: "http://example.test/a" },
       { url: "http://example.test/b" },
+      { url: "http://example.test/a#x" },
       { url: "http://example.test/c", lastmod: "2026-03-04" },
     ]);
     await assert.rejects(

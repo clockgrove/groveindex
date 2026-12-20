@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { Parser } from "htmlparser2";
 import { GroveIndexError } from "../errors.ts";
 import { WEB_USER_AGENT } from "./robots.ts";
 
@@ -16,7 +17,7 @@ function normalise(value: string, where: string): string {
     throw invalid(where, value);
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw invalid(where, value);
-  parsed.hash = "";
+  // The fragment is kept: on a hash-routed site it names the page, so two fragments are two pages.
   return parsed.href;
 }
 
@@ -63,40 +64,67 @@ export async function readUrlFile(path: string): Promise<ListedUrl[]> {
   return parseUrlList(text);
 }
 
-function decode(value: string): string {
-  const cdata = /^<!\[CDATA\[([\s\S]*?)\]\]>$/.exec(value.trim());
-  if (cdata) return (cdata[1] ?? "").trim();
-  return value
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&")
-    .trim();
+interface Sitemap {
+  /** The root element's local name: `urlset`, `sitemapindex`, or anything else for a document that is no sitemap. */
+  root: string | undefined;
+  entries: { loc: string; lastmod?: string }[];
 }
 
-function tag(block: string, name: string): string | undefined {
-  const match = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`).exec(block);
-  if (!match) return undefined;
-  const value = decode(match[1] ?? "");
-  return value === "" ? undefined : value;
+/** A sitemap read with htmlparser2 in XML mode: comments are skipped, CDATA and entities decoded, and a namespace prefix (`<sm:url>`) ignored. */
+function parseSitemap(xml: string): Sitemap {
+  const local = (name: string) => (name.split(":").pop() ?? name).toLowerCase();
+  let root: string | undefined;
+  let entry: { loc?: string; lastmod?: string } | undefined;
+  let field: "loc" | "lastmod" | undefined;
+  let text = "";
+  const entries: { loc: string; lastmod?: string }[] = [];
+  const parser = new Parser(
+    {
+      onopentag(raw) {
+        const name = local(raw);
+        if (root === undefined) {
+          root = name;
+          return;
+        }
+        if (name === "url" || name === "sitemap") entry = {};
+        else if (entry !== undefined && (name === "loc" || name === "lastmod")) {
+          field = name;
+          text = "";
+        }
+      },
+      ontext(value) {
+        if (field !== undefined) text += value;
+      },
+      onclosetag(raw) {
+        const name = local(raw);
+        if (entry !== undefined && field !== undefined && name === field) {
+          const value = text.trim();
+          if (value !== "") entry[field] = value;
+          field = undefined;
+        } else if (entry !== undefined && (name === "url" || name === "sitemap")) {
+          if (entry.loc !== undefined) {
+            entries.push(
+              entry.lastmod === undefined
+                ? { loc: entry.loc }
+                : { loc: entry.loc, lastmod: entry.lastmod },
+            );
+          }
+          entry = undefined;
+        }
+      },
+    },
+    { xmlMode: true, decodeEntities: true, recognizeCDATA: true },
+  );
+  parser.write(xml);
+  parser.end();
+  return { root, entries };
 }
 
-function entries(xml: string, name: string): { loc: string; lastmod?: string }[] {
-  const out: { loc: string; lastmod?: string }[] = [];
-  for (const match of xml.matchAll(
-    new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, "g"),
-  )) {
-    const loc = tag(match[1] ?? "", "loc");
-    if (loc === undefined) continue;
-    const lastmod = tag(match[1] ?? "", "lastmod");
-    out.push(lastmod === undefined ? { loc } : { loc, lastmod });
-  }
-  return out;
+function notSitemap(url: string, root: string | undefined): GroveIndexError {
+  return new GroveIndexError("invalid_input", `${url} is not a sitemap`, {
+    hint: "A sitemap's root element is <urlset> or <sitemapindex>.",
+    details: { sitemap: url, root: root ?? null },
+  });
 }
 
 async function fetchSitemap(url: string, doFetch: typeof fetch): Promise<string> {
@@ -122,7 +150,7 @@ async function fetchSitemap(url: string, doFetch: typeof fetch): Promise<string>
   return response.text();
 }
 
-/** The pages a sitemap lists: a urlset's <url> entries with <loc> and <lastmod>; a sitemapindex's child sitemaps are read one level deep (a child that is itself an index adds nothing). No page is fetched and no link followed. */
+/** The pages a sitemap lists: a urlset's <url> entries with <loc> and <lastmod>; a sitemapindex's child sitemaps are read one level deep (a child that is itself an index adds nothing). A document whose root is neither is invalid_input. No page is fetched and no link followed. */
 export async function readSitemap(
   url: string,
   options: { fetch?: typeof fetch } = {},
@@ -135,17 +163,20 @@ export async function readSitemap(
         ? { url: normalise(e.loc, "A sitemap entry") }
         : { url: normalise(e.loc, "A sitemap entry"), lastmod: e.lastmod },
     );
-  const xml = await fetchSitemap(start, doFetch);
-  if (/<sitemapindex[\s>]/.test(xml)) {
+  const top = parseSitemap(await fetchSitemap(start, doFetch));
+  if (top.root === "sitemapindex") {
     const items: ListedUrl[] = [];
-    for (const child of entries(xml, "sitemap")) {
-      const childXml = await fetchSitemap(normalise(child.loc, "A sitemap entry"), doFetch);
-      if (/<sitemapindex[\s>]/.test(childXml)) continue;
-      items.push(...toListed(entries(childXml, "url")));
+    for (const child of top.entries) {
+      const childUrl = normalise(child.loc, "A sitemap entry");
+      const sub = parseSitemap(await fetchSitemap(childUrl, doFetch));
+      if (sub.root === "sitemapindex") continue;
+      if (sub.root !== "urlset") throw notSitemap(childUrl, sub.root);
+      items.push(...toListed(sub.entries));
     }
     return dedupe(items);
   }
-  return dedupe(toListed(entries(xml, "url")));
+  if (top.root !== "urlset") throw notSitemap(start, top.root);
+  return dedupe(toListed(top.entries));
 }
 
 /** Every URL of the given list, URL file and sitemap, in that order, each once (the first occurrence wins). None given → invalid_input. */

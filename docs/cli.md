@@ -118,7 +118,7 @@ gidx index --urls pages.txt
 gidx index --sitemap https://example.com/sitemap.xml
 ```
 
-`--urls <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. `--sitemap <url>` reads a urlset, or a sitemap index one level deep. Either indexes those pages instead of the folder. No link is followed.
+`--urls <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. A URL keeps its fragment, so `https://app.example/#/docs/a` and `https://app.example/#/docs/b` are two pages. `--sitemap <url>` reads a urlset, or a sitemap index one level deep; commented-out entries are skipped, a namespace prefix (`<sm:url>`) is read, and a document whose root is neither `<urlset>` nor `<sitemapindex>` is refused, so it never empties the index. Either indexes those pages instead of the folder. No link is followed.
 
 | Option            | What it does                                                                                                               |
 | ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
