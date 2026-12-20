@@ -33,14 +33,21 @@ export function mistralRoute(sleep: Sleep): RouteFactory {
               imageUrl: `data:${imageMime(bytes)};base64,${Buffer.from(bytes).toString("base64")}`,
             }));
       const { HTTPClient, Mistral } = await import("@mistralai/mistralai");
+      // The SDK appends `v1/embeddings` to its server URL; the configured base already names the
+      // API root (the default is https://api.mistral.ai/v1), so its own path is kept as given and
+      // only `/embeddings` follows it, whatever that path is.
+      const base = ctx.baseURL.replace(/\/+$/, "");
+      const server = new URL(base).origin;
+      const toBase = (url: string) =>
+        url.startsWith(`${server}/v1/`) ? `${base}/${url.slice(server.length + 4)}` : url;
       const client = new Mistral({
         apiKey: ctx.key,
-        serverURL: ctx.baseURL.replace(/\/+$/, "").replace(/\/v1$/, ""),
+        serverURL: server,
         httpClient: new HTTPClient({
           fetcher: async (input, init) => {
-            if (!(input instanceof Request)) return ctx.fetch(input, init);
+            if (!(input instanceof Request)) return ctx.fetch(toBase(String(input)), init);
             const body = input.body === null ? undefined : await input.text();
-            return ctx.fetch(input.url, {
+            return ctx.fetch(toBase(input.url), {
               method: input.method,
               headers: input.headers,
               signal: input.signal,

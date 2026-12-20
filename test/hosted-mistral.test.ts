@@ -136,6 +136,29 @@ describe("mistral route", () => {
     assert.equal(seen.length, 0);
   });
 
+  it("keeps a configured base path as given and appends only /embeddings", async () => {
+    for (const [baseURL, url] of [
+      ["https://api.mistral.ai/v1", "https://api.mistral.ai/v1/embeddings"],
+      ["https://proxy.example/mistral", "https://proxy.example/mistral/embeddings"],
+      ["https://proxy.example/mistral/v1/", "https://proxy.example/mistral/v1/embeddings"],
+    ] as const) {
+      const { seen, fetchFn } = recorder(reply(text));
+      const client = mistralRoute(async () => {})({
+        key: KEY,
+        vendor: text.vendor,
+        model: text.model,
+        dimension: text.dimension,
+        baseURL,
+        fetch: fetchFn,
+      });
+      await client.embed("text", ["a"]);
+      assert.deepEqual(
+        seen.map((s) => s.url),
+        [url],
+      );
+    }
+  });
+
   it("splits batches at 32", async () => {
     const { seen, fetchFn } = recorder(reply(text));
     const e = hostedEmbedder(options(text, fetchFn));
