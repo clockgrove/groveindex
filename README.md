@@ -42,12 +42,13 @@ GROVEINDEX_API_KEY=secret gidx --remote http://host:7700 find red lantern
 
 `--blob-source <uri>` gives the server a read-only, content-addressed blob source: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash, which is the only contract between the source and the server. A view sent as `{ sha256, mediaType }` with no image or vector is read from there and checked against the hash.
 
-| `--blob-source`                                                                      | Credentials (`--blob-credential field=VARIABLE`, repeatable)                           |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| a folder (path or `file://`)                                                         | none                                                                                   |
-| `s3://bucket[/prefix]` (any S3-compatible store; `--blob-endpoint`, `--blob-region`) | `accessKeyId`, `secretAccessKey`, optional `sessionToken`                              |
-| `az://container[/prefix]`                                                            | `accountName`, `accountKey`                                                            |
-| `gs://bucket[/prefix]`                                                               | `serviceAccountKey`: the variable holds the service-account key JSON (read-only scope) |
+| `--blob-source`                                                                                        | Credentials (`--blob-credential field=VARIABLE`, repeatable) |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| a folder (path or `file://`)                                                                           | none                                                         |
+| `https://host[/base]`                                                                                  | none                                                         |
+| `s3://bucket[/prefix]` (AWS or any S3-compatible store such as R2; `--blob-endpoint`, `--blob-region`) | `accessKeyId`, `secretAccessKey`, optional `sessionToken`    |
+
+An `s3://` source needs GroveStore's optional peers `@aws-sdk/client-s3` and `@aws-sdk/lib-storage` 3.1194.0 installed beside GroveIndex; `az://` and `gs://` are refused.
 
 `VARIABLE` is the name of an environment variable, never the value; a cloud source is not opened without its credentials. The server only reads one object by key: it never writes, lists or deletes. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`.
 
@@ -72,7 +73,7 @@ Local mode with the model installed sends nothing. These modes send data off the
 - `gidx setup` fetches the model from Hugging Face (`huggingface.co`), then from the mirror (GitHub releases) if that fails. It only downloads.
 - `--remote` sends the server the documents' ids and fields, the media bytes it asks for, your query words and example images.
 - `gidx serve` with a `--host` other than loopback serves indexed content, over MCP too, to anyone holding the key.
-- `gidx serve` with `--blob-source` reads media from that store (for `gs://`, also from the token endpoint named in the key), one object by hash.
+- `gidx serve` with `--blob-source` reads media from that store, one object by hash; an https source follows redirects.
 - `openStore` with `s3://`, `gs://` or `az://` (library use) sends the index's data to that object store.
 
 ## Use

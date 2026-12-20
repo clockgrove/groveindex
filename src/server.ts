@@ -6,7 +6,12 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
+import {
+  type BlobRead,
+  type BlobSource,
+  type BlobSourceSettings,
+  openBlobSource,
+} from "./blob-source.ts";
 import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
@@ -31,8 +36,8 @@ export interface ServerOptions {
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
   bodyLimit?: number;
-  /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
-  blobSource?: BlobSourceSettings;
+  /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`; settings, or a source already opened. */
+  blobSource?: BlobSourceSettings | BlobSource;
   /** Serves `/mcp` (every method) behind the same API key and body limit: a web-standard handler, such as an MCP Streamable HTTP transport's. */
   mcp?: (request: Request) => Promise<Response>;
 }
@@ -80,7 +85,18 @@ async function resolveViews(
   for (const p of pending) {
     const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
     if (held.has(mine) || blobs.has(p.sha256)) continue;
-    const read = await source.read(p.sha256);
+    let read: BlobRead;
+    try {
+      read = await source.read(p.sha256);
+    } catch (e) {
+      if (e instanceof GroveIndexError && e.code === "hash_mismatch") {
+        throw new GroveIndexError("hash_mismatch", e.message, {
+          details: { ...e.details, id: p.id, view: p.view },
+          cause: e,
+        });
+      }
+      throw e;
+    }
     if (!read.found) {
       throw new GroveIndexError(
         "hash_unresolvable",
@@ -143,7 +159,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       details: { keyVariable: variable },
     });
   }
-  const blobs = o.blobSource === undefined ? undefined : openBlobSource(o.blobSource);
+  const blobs =
+    o.blobSource === undefined
+      ? undefined
+      : "read" in o.blobSource
+        ? o.blobSource
+        : await openBlobSource(o.blobSource);
   const indexes = new Map<string, Index>();
   for (const index of o.indexes) {
     const { collection } = await index.describe();
