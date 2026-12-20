@@ -594,4 +594,38 @@ describe("two spaces and a transcriber", () => {
     assert.deepEqual([none.images, none.texts, none.audio, none.audioWindows], [0, 0, 0, 0]);
     assert.deepEqual([calls.embed, calls.transcribe], [0, 0], "an unchanged version does nothing");
   });
+
+  it("keys the document's text and transcript segments apart from source views of the same name", async () => {
+    const store = new MemoryStore();
+    const named: Source = {
+      list: async () => [
+        { id: "book", uri: "doc://book", path: "book.md", version: "v1", text: "summary" },
+      ],
+      load: async () => ({
+        bytes: bytes("book"),
+        views: [
+          { view: "a0", kind: "audio", anchor: { startS: 0, endS: 10 }, audio: bytes("red") },
+          { view: "#text", kind: "text", anchor: { section: ["One"] }, text: "chapter one" },
+          { view: "a0#t0", kind: "text", anchor: { section: ["Two"] }, text: "chapter two" },
+        ],
+      }),
+    };
+    await refreshTree({
+      store,
+      embedders: [new ScriptedEmbedder(768), new ScriptedAudioEmbedder(512)],
+      transcriber: new ScriptedTranscriber({ segmentS: 5 }),
+      source: named,
+      fields: {},
+      tree: "t",
+    });
+    const rows = (await store.query({ limit: 100 })).map((h) => h.row);
+    assert.equal(new Set(rows.map((r) => r.key)).size, rows.length, "every row keyed apart");
+    const one = rows.find(
+      (r) => r.view === "#text" && r.viewKind === "text" && r.text !== "summary",
+    );
+    assert.deepEqual([one?.text, one?.anchor], ["chapter one", { section: ["One"] }]);
+    const two = rows.find((r) => r.view === "a0#t0" && r.viewKind === "text");
+    assert.deepEqual([two?.text, two?.anchor], ["chapter two", { section: ["Two"] }]);
+    assert.ok(rows.some((r) => r.view === "a0#t0" && r.viewKind === "transcript"));
+  });
 });

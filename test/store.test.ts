@@ -321,6 +321,39 @@ spacesSuite("LanceDB store, two spaces", async () => {
   };
 });
 
+describe("LanceDB store, spaces whose ids differ only in punctuation", () => {
+  it("keeps one vector column per space, so neither space's vectors overwrite the other's", async () => {
+    const dir = await tempDir("lance");
+    const dashed = Object.assign(new ScriptedEmbedder(8), { id: "model-a" });
+    const underscored = Object.assign(new ScriptedEmbedder(16), { id: "model_a" });
+    const store = await LanceStore.open(dir, { embedders: [dashed, underscored], fields: {} });
+    try {
+      const [a] = await dashed.embedTexts(["red lantern"]);
+      const [b] = await underscored.embedTexts(["red lantern"]);
+      await store.upsert([
+        {
+          key: "k",
+          tree: "t",
+          id: "k",
+          uri: "doc://k",
+          path: "k",
+          sha256: "k",
+          view: "",
+          viewKind: "text",
+          fields: {},
+          vectors: { "model-a": a as Float32Array, model_a: b as Float32Array },
+        },
+      ]);
+      const [hit] = await store.query({ limit: 1 });
+      assert.equal(hit?.row.vectors["model-a"]?.length, 8);
+      assert.equal(hit?.row.vectors.model_a?.length, 16);
+    } finally {
+      store.close();
+      await cleanup(dir);
+    }
+  });
+});
+
 suite("memory store, declared fields", async () => ({
   store: new MemoryStore(FIELDS),
   close: async () => {},

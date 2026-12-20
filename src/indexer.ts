@@ -28,7 +28,18 @@ export const TEXT_VIEW = "#text";
  * the document's first view, so a hit it ranks answers at a view the source loaded.
  */
 export const isDocumentTextRow = (r: Pick<Row, "key" | "tree" | "path">): boolean =>
-  r.key === `${r.tree}:${r.path}#${TEXT_VIEW}`;
+  r.key === rowKey(r.tree, r.path, TEXT_VIEW);
+
+/** Escapes the characters a row key separates its parts with, so a source's names never collide with them. */
+const keyPart = (s: string): string =>
+  s.replace(/[%:#]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/**
+ * A row's key: its tree, path and view part. Tree and path are escaped; `view` is a part already
+ * built from escaped names, so a synthetic row's `#` suffix never equals a source view's name.
+ */
+const rowKey = (tree: string, path: string, view: string): string =>
+  `${keyPart(tree)}:${keyPart(path)}#${view}`;
 /** The `view` under which an audio clip's vector is cached. */
 export const AUDIO_VIEW = "#audio";
 const BATCH = 64;
@@ -111,8 +122,8 @@ export const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
 /** One row to write: a view, a transcript segment or the document's text, with what its vectors are made of. */
 interface Piece {
   view: string;
-  /** The row key's view part when it differs from `view`: the document's own text row. */
-  keyView?: string;
+  /** The row key's view part: the escaped source view, with a `#` suffix on a synthetic row. */
+  keyView: string;
   kind: ViewKind;
   anchor?: Anchor;
   modality: EmbedderInput;
@@ -131,6 +142,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
     const modality = modalityOf(kind);
     return {
       view: v.view,
+      keyView: keyPart(v.view),
       kind,
       ...(v.anchor && { anchor: v.anchor }),
       modality,
@@ -145,7 +157,8 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
   });
   pieces.push({
     view: views[0]?.view ?? "",
-    ...(views.length > 0 && { keyView: TEXT_VIEW }),
+    // A document without views has only this row, keyed by the empty view.
+    keyView: views.length > 0 ? TEXT_VIEW : "",
     kind: "text",
     modality: "text",
     sha256: sha256Hex(text),
@@ -381,6 +394,7 @@ async function refreshBatch(
         segments.forEach((seg, i) => {
           pieces.push({
             view: `${v.view}#t${i}`,
+            keyView: `${keyPart(v.view)}#t${i}`,
             kind: "transcript",
             anchor: { startS: base + seg.startS, endS: base + seg.endS },
             modality: "text",
@@ -444,7 +458,7 @@ async function refreshBatch(
         if (vec) vectors[space.id] = vec;
       }
       return {
-        key: `${tree}:${item.path}#${p.keyView ?? p.view}`,
+        key: rowKey(tree, item.path, p.keyView),
         tree,
         id: item.id,
         uri: item.uri,

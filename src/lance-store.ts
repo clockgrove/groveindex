@@ -66,8 +66,9 @@ const LAYOUT = "2";
 
 const safe = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
-/** The rows table's vector column of the space `id`. */
-const vectorColumn = (id: string): string => `${VECTOR_COLUMN_PREFIX}${safe(id)}`;
+/** The rows table's vector column of the space `id`: readable, and unique per id through its hash. */
+const vectorColumn = (id: string): string =>
+  `${VECTOR_COLUMN_PREFIX}${safe(id)}_${sha256Hex(id).slice(0, 12)}`;
 
 type TableKey = { id: string; revision: string };
 
