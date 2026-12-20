@@ -4,6 +4,7 @@ import { catalogModel, defaultBaseURL, maxInputsFor } from "./catalog.ts";
 import {
   loadRoute,
   type RouteClient,
+  type RouteCost,
   type RouteFactory,
   type RouteName,
   rateLimitedFrom,
@@ -41,6 +42,17 @@ export interface HostedEmbedder extends Embedder {
   readonly hosted: HostedDescriptor;
   /** The caller's token counter (`HostedOptions.countTokens`), if given. */
   readonly countTokens?: (text: string) => number;
+  /** What this embedder's responses have reported costing so far. */
+  spent(): HostedSpend;
+}
+
+/** What the responses reported, summed; never estimated from the price table. */
+export interface HostedSpend {
+  /** Route responses that came back with vectors. */
+  requests: number;
+  /** Dollars the responses reported, or `"unknown"` once any counted response reported none. */
+  usd: number | "unknown";
+  billedUnits: Record<string, number>;
 }
 
 /** Test seam: replaces the route registry. */
@@ -66,6 +78,10 @@ class Hosted implements HostedEmbedder {
   #factory: RouteFactory | undefined;
   #limit: number;
   #client: RouteClient | undefined;
+  #requests = 0;
+  #usdRecords = 0;
+  #usd = 0;
+  #units: Record<string, number> = {};
 
   constructor(options: HostedOptions, seam: HostedSeam) {
     const { route, vendor, model } = options;
@@ -132,6 +148,24 @@ class Hosted implements HostedEmbedder {
     return this.#embed("text", texts);
   }
 
+  spent(): HostedSpend {
+    return {
+      requests: this.#requests,
+      usd: this.#usdRecords < this.#requests ? "unknown" : this.#usd,
+      billedUnits: { ...this.#units },
+    };
+  }
+
+  #record = (cost: RouteCost): void => {
+    if (typeof cost.usd === "number" && Number.isFinite(cost.usd)) {
+      this.#usd += cost.usd;
+      this.#usdRecords++;
+    }
+    for (const [k, n] of Object.entries(cost.billedUnits ?? {})) {
+      if (Number.isFinite(n)) this.#units[k] = (this.#units[k] ?? 0) + n;
+    }
+  };
+
   #scrub(text: string): string {
     return this.#key === "" ? text : text.split(this.#key).join(REDACTED);
   }
@@ -163,6 +197,7 @@ class Hosted implements HostedEmbedder {
         this.#client ??= await this.#build();
         const batch = items.slice(i, i + this.#limit);
         const raw = await this.#client.embed(kind, batch);
+        this.#requests++;
         if (raw.length !== batch.length) {
           throw new GroveIndexError(
             "remote_failed",
@@ -200,6 +235,7 @@ class Hosted implements HostedEmbedder {
       dimension: this.dimension,
       baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
       fetch: o.fetch ?? globalThis.fetch,
+      record: this.#record,
       ...(o.region === undefined ? {} : { region: o.region }),
     });
   }
