@@ -72,11 +72,11 @@ function bodyKind(id: string, mediaType: string): "text" | "image" | "audio" {
 
 function checkSize(id: string, size: number, limit: number): void {
   if (size > limit) {
-    throw invalid(`Document "${id}" is ${size} bytes, over the limit of ${limit} bytes.`, {
-      id,
-      size,
-      limit,
-    });
+    throw new GroveIndexError(
+      "payload_too_large",
+      `Document "${id}" is ${size} bytes, over the limit of ${limit} bytes.`,
+      { details: { id, size, limit } },
+    );
   }
 }
 
