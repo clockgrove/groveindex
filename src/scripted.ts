@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { decodeWav, isWav } from "./audio.ts";
-import { normalize, type Embedder } from "./embedder.ts";
+import { normalize, type Embedder, type EmbedderInput } from "./embedder.ts";
 import type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 
 function hashedVector(seed: string, dimension: number, weight: number, into: Float32Array): void {
@@ -19,12 +19,31 @@ function hashedVector(seed: string, dimension: number, weight: number, into: Flo
 export class ScriptedEmbedder implements Embedder {
   readonly id = "scripted";
   readonly revision = "1";
-  readonly inputs = ["image", "text"] as const;
+  readonly inputs: readonly EmbedderInput[];
   readonly dimension: number;
   readonly paid?: boolean;
-  constructor(dimension = 768, options: { paid?: boolean } = {}) {
+  constructor(
+    dimension = 768,
+    options: { paid?: boolean; inputs?: readonly EmbedderInput[] } = {},
+  ) {
     this.dimension = dimension;
     if (options.paid !== undefined) this.paid = options.paid;
+    this.inputs = options.inputs ?? ["image", "text"];
+    // A method the inputs do not name is absent, as on a real embedder that lacks it.
+    for (const [input, method] of [
+      ["image", "embedImages"],
+      ["video", "embedVideo"],
+    ] as const) {
+      if (!this.inputs.includes(input)) Object.defineProperty(this, method, { value: undefined });
+    }
+  }
+
+  async embedImages(images: Uint8Array[]): Promise<Float32Array[]> {
+    return images.map((b) => this.embedText(Buffer.from(b).toString("utf8")));
+  }
+
+  async embedVideo(clips: Uint8Array[]): Promise<Float32Array[]> {
+    return clips.map((b) => this.embedText(Buffer.from(b).toString("utf8")));
   }
 
   private embedText(text: string): Float32Array {
@@ -37,10 +56,6 @@ export class ScriptedEmbedder implements Embedder {
 
   async embedTexts(texts: string[]): Promise<Float32Array[]> {
     return texts.map((t) => this.embedText(t));
-  }
-
-  async embedImages(images: Uint8Array[]): Promise<Float32Array[]> {
-    return images.map((b) => this.embedText(Buffer.from(b).toString("utf8")));
   }
 }
 

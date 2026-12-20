@@ -14,6 +14,7 @@ export type GroveIndexErrorCode =
   | "unauthorized"
   | "remote_failed"
   | "credential_missing"
+  | "rate_limited"
   | "unsupported_media"
   | "decode_failed";
 

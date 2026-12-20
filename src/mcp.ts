@@ -158,10 +158,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ),
         where: z.array(z.string()).optional().describe("field filters"),
         limit: z.number().int().min(0).optional(),
+        embedQuery: z
+          .boolean()
+          .optional()
+          .describe("embed the query with a hosted embedder (sends it to that service)"),
       },
       outputSchema: loose,
     },
-    ({ words, examples, where, limit }) =>
+    ({ words, examples, where, limit, embedQuery }) =>
       run(async () => {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
@@ -172,6 +176,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ...(like.length > 0 && { like }),
           ...(where !== undefined && { where }),
           ...(limit !== undefined && { limit }),
+          ...(embedQuery === true && { embedQuery }),
         };
         const r = await (await index()).find(query);
         return {
@@ -220,10 +225,16 @@ export function createMcpServer(ctx: McpContext): McpServer {
           licences: z.array(z.string()).optional(),
           limit: z.number().int().min(0).optional(),
           dryRun: z.boolean().optional(),
+          embedQuery: z
+            .boolean()
+            .optional()
+            .describe(
+              "with a hosted embedder, send it the words, thumbnails or previews and example to rank them",
+            ),
         },
         outputSchema: loose,
       },
-      ({ words, media, example, providers, licences, limit, dryRun }) =>
+      ({ words, media, example, providers, licences, limit, dryRun, embedQuery }) =>
         run(async () => {
           const query: PublicQuery = {
             words,
@@ -235,6 +246,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
             ...(limit !== undefined && { limit }),
             ...(dryRun !== undefined && { dryRun }),
+            ...(embedQuery === true && { embedQuery }),
           };
           const r = await searchPublic(query);
           const savable = new Set(r.providers.filter((p) => p.rules.save).map((p) => p.id));

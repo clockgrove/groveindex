@@ -106,6 +106,50 @@ const rejects = (p: Promise<unknown>) =>
   assert.rejects(p, (e) => e instanceof GroveIndexError && e.code === "invalid_input" && !!e.hint);
 
 describe("searchPublic", () => {
+  it("refuses a paid embedder before any request unless embedQuery is set", async () => {
+    const { providers } = await setup();
+    const sent: string[] = [];
+    const scripted = new ScriptedEmbedder();
+    const paid = Object.assign(Object.create(scripted) as ScriptedEmbedder, {
+      paid: true,
+      embedTexts: async (texts: string[]) => {
+        sent.push(...texts);
+        return scripted.embedTexts(texts);
+      },
+      embedImages: async (images: Uint8Array[]) => {
+        sent.push(`${images.length} images`);
+        return scripted.embedImages(images);
+      },
+    });
+    const calls: string[] = [];
+    const counted = providers.map((p) => ({
+      ...p,
+      search: (
+        req: Parameters<PublicProvider["search"]>[0],
+        ctx: Parameters<PublicProvider["search"]>[1],
+      ) => {
+        calls.push(p.id);
+        return p.search(req, ctx);
+      },
+    }));
+    const q = {
+      words: "blue sea",
+      providers: ["alpha"],
+      example: { image: Buffer.from("green forest").toString("base64") },
+    };
+    await rejects(searchPublic(q, { embedder: paid, providers: counted }));
+    assert.equal(calls.length, 0);
+    assert.equal(sent.length, 0);
+
+    const r = await searchPublic(
+      { ...q, embedQuery: true },
+      { embedder: paid, providers: counted },
+    );
+    assert.deepEqual(calls, ["alpha"]);
+    assert.ok(sent.includes("blue sea"));
+    assert.ok(r.hits.length > 0);
+  });
+
   it("ranks by the words against the thumbnails and fuses with the provider order", async () => {
     const { providers, embedder } = await setup();
     const r = await searchPublic(

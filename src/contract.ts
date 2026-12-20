@@ -5,6 +5,9 @@
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
+import type { HostedDescriptor } from "./hosted/embedder.ts";
+import { imagePixels } from "./hosted/media.ts";
+import type { PriceRow, Units } from "./hosted/prices.ts";
 import { poolFor, RRF_K, type SignalName } from "./find.ts";
 import {
   type Anchor,
@@ -31,7 +34,11 @@ export interface EmbedderIdentity {
 }
 
 /** One vector space of an index: its embedder and what it takes in. */
-export type SpaceDescription = EmbedderIdentity & { inputs: EmbedderInput[] };
+export type SpaceDescription = EmbedderIdentity & {
+  inputs: EmbedderInput[];
+  /** A hosted space's route, model, key variable name (never the key) and published prices. */
+  hosted?: HostedDescriptor & { prices: Pick<PriceRow, "input" | "unit" | "usd" | "source">[] };
+};
 
 /**
  * What an index is: its backend, collection, embedder (the first space, which takes images and
@@ -69,8 +76,11 @@ export interface SyncView {
   anchor?: Anchor;
   sha256: string;
   mediaType?: string;
+  /** An image's width times height, read from its header, so pending work can be priced without the bytes. */
+  pixels?: number;
   image?: string;
   audio?: string;
+  video?: string;
   text?: string;
   vectors?: Record<string, number[]>;
 }
@@ -111,7 +121,7 @@ export interface SyncRequest {
 export interface HeldViewsRequest {
   views: string[];
   /** Whose vectors are asked after: `image` when absent. */
-  kind?: "image" | "audio";
+  kind?: "image" | "audio" | "video";
 }
 
 /** The requested hashes whose vectors the index already holds in every space taking the kind, in request order. */
@@ -127,16 +137,31 @@ export interface SyncResult {
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
+  embeddedVideo: number;
   transcribedSeconds: number;
 }
 
-/** The work a sync would do, counted without embedding anything; totals are over spaces. */
+/** What a hosted space's pending work costs: a figure, or `"unknown"` where the price is unpublished or the work unmeasured; never 0 for lack of knowledge. */
+export type Price = { usd: number } | "unknown";
+
+/** The work a sync would do, counted without embedding anything; totals are over spaces. `price` totals the hosted spaces, `"unknown"` if any is. */
 export interface PendingResult {
   needed: string[];
   images: number;
   texts: number;
   audio: number;
-  spaces: { space: string; images: number; texts: number; audio: number }[];
+  video: number;
+  spaces: {
+    space: string;
+    images: number;
+    texts: number;
+    audio: number;
+    video: number;
+    /** Hosted spaces only. */
+    units?: Units;
+    price?: Price;
+  }[];
+  price: Price;
   audioWindows: number;
   transcribeSeconds: number;
   fingerprint: string;
@@ -148,6 +173,8 @@ export interface FindQuery {
   where?: string | string[];
   filter?: FilterTerm[];
   limit?: number;
+  /** Embed the query with a hosted embedder, which sends it to that service; off by default. */
+  embedQuery?: boolean;
 }
 
 export type { SignalName } from "./find.ts";
@@ -468,8 +495,11 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
 function syncView(v: LoadedView, withMedia: boolean): SyncView {
   const out: SyncView = { view: v.view, kind: viewKind(v), sha256: viewSha256(v) };
   if (v.anchor !== undefined) out.anchor = v.anchor;
+  const pixels = v.pixels ?? (v.image === undefined ? undefined : imagePixels(v.image));
+  if (pixels !== undefined) out.pixels = pixels;
   if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
+  if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
   return out;
 }
@@ -547,6 +577,7 @@ export async function syncSource(
     total.embeddedImages += result.embeddedImages;
     total.embeddedTexts += result.embeddedTexts;
     total.embeddedAudio += result.embeddedAudio;
+    total.embeddedVideo += result.embeddedVideo;
     total.transcribedSeconds += result.transcribedSeconds;
     if (ids.every((id) => result.needed.includes(id))) {
       throw new GroveIndexError(
