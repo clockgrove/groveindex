@@ -114,14 +114,17 @@ An index without a source is fresh once any sync has run. `gidx find` prints `no
 
 Each document records where it came from:
 
-| Origin          | Written by                      |
-| --------------- | ------------------------------- |
-| `"push"`        | `put`                           |
-| `"folder"`      | `gidx index` and `folderSource` |
-| your own string | a `Source` with an `origin`     |
-| `"source"`      | a `Source` without one          |
+| Origin          | Written by                                          |
+| --------------- | --------------------------------------------------- |
+| `"push"`        | `put`                                               |
+| `"folder"`      | `gidx index` and `folderSource`                     |
+| `"web"`         | `gidx index --urls` or `--sitemap`, and `webSource` |
+| your own string | a `Source` with an `origin`                         |
+| `"source"`      | a `Source` without one                              |
 
-A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `invalid_input`. A rebuild keeps other origins' documents unless the embedders changed. Hits carry their `provenance`: `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt` and the MCP `client`.
+A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `invalid_input`. A rebuild keeps other origins' documents unless the embedders changed. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). Hosted capture services are not built in; their markdown and screenshots arrive through `put`.
+
+Hits carry their `provenance`: `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt` and the MCP `client`.
 
 ## Backends and stores
 

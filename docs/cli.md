@@ -16,11 +16,14 @@ Every command takes these. Put them before or after the command name.
 | `--models <dir>`      | see below                                    | Where the models are kept.                                                        |
 | `--embedder <name>`   | `siglip2`                                    | `siglip2`, or `scripted` for an offline deterministic embedder (tests and demos). |
 | `--ffmpeg <path>`     | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for audio other than WAV.                                       |
+| `--state <dir>`       | `GIDX_STATE`, then see below                 | GroveIndex's state folder: web captures and the browser choice.                   |
 | `--json`              | off                                          | Print JSON. Errors go to stderr as JSON.                                          |
 | `-V`, `--version`     |                                              | Print the version.                                                                |
 | `-h`, `--help`        |                                              | Print help, for `gidx` or one command.                                            |
 
 The models folder is the first of: `--models`, `$GIDX_MODELS`, `$XDG_CACHE_HOME/groveindex/models`, `%LOCALAPPDATA%\groveindex\models` on Windows, and `~/.cache/groveindex/models`.
+
+The state folder is the first of: `--state`, `$GIDX_STATE`, `$XDG_STATE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex\state` on Windows, and `~/.local/state/groveindex`.
 
 With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the Whisper transcriber, each once all of its files are in the models folder (`gidx setup audio`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
@@ -55,6 +58,15 @@ gidx setup audio    # the audio models
 
 Each model is pinned to a Hugging Face revision, with a sha256 and size per file. Setup downloads from Hugging Face. When that host fails, it uses the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. Prints the model folder, one per line for `audio`. Any other target is `invalid_input`.
 
+```sh
+gidx setup web                                  # the Chromium headless shell
+gidx setup web --channel chrome                 # an installed Chrome
+gidx setup web --connect ws://host:3000/        # a Playwright browser server
+gidx setup web --cdp http://host:9222           # Chrome DevTools Protocol
+```
+
+`gidx setup web` chooses the browser that [web indexing](#index-web-pages) captures with. With no option it installs the Chromium headless shell through playwright-core's installer; GroveIndex depends on `playwright-core`, so installing GroveIndex downloads no browser. `--channel chrome` uses an installed Chrome. `--connect <ws-endpoint>` uses a Playwright browser server and `--cdp <url>` a Chrome DevTools Protocol endpoint; both are remote browsers. Nothing is installed for `--channel`, `--connect` or `--cdp`. The choice is recorded in `<state>/web/browser.json`, and `gidx index` and `gidx mcp` use it. An unreachable browser is `browser_missing`.
+
 Once installed, the audio models are used by every command that opens the local index. An index built before they were installed needs `gidx index --rebuild`. Whisper transcribes speech as English.
 
 ### gidx index
@@ -83,6 +95,41 @@ indexed: 3 written, 0 removed, 3 images, 0 audio windows and 6 texts embedded, 0
 ```
 
 `gidx find` does not re-index. Run `gidx index` after the folder changes.
+
+#### Index web pages
+
+```sh
+gidx index --urls pages.txt
+gidx index --sitemap https://example.com/sitemap.xml
+```
+
+`--urls <file>` reads one http(s) URL per line; blank lines and lines starting with `#` are skipped. `--sitemap <url>` reads a urlset, or a sitemap index one level deep. Either indexes those pages instead of the folder. No link is followed.
+
+| Option            | What it does                                                                                                               |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `--ignore-robots` | Index pages that robots.txt disallows. By default robots.txt is honoured, for the user-agent token `GroveIndex`, else `*`. |
+| `--rebuild`       | Also capture every page again.                                                                                             |
+
+Each page is one document:
+
+- Its id and `uri` are the URL.
+- Its text is the page's main content as markdown, in `text` views anchored by section (`m0`, `m1`, ...).
+- Its image views are `viewport` (the first screen) and `tile1` to `tileN` (the full page cut into viewport-height tiles, at most 20), at a viewport of 1280×800, in the image space. A hit's `view` names the tile, and `gidx find` prints it as `image tile2`.
+- Its fields are `title`, `host`, `finalUrl` and `capturedAt`.
+
+The pages have origin `web`. Indexing another list replaces the web pages of the index, as indexing a folder replaces its files; documents put by agents are untouched. With `--remote`, pages are captured on this machine and sent to the remote index.
+
+A page with a stored `ETag` or `Last-Modified` gets a conditional request, and a `304` skips its capture. Otherwise the sitemap `lastmod`, else a hash of the page's visible text, decides. The browser starts only when some page needs capture. `--embedder scripted` also captures with a scripted capture, with no browser, so offline runs need nothing installed.
+
+Captures are kept in `<state>/web/pages/<sha256 of the URL>/`: `page.md`, `page.json`, `viewport.png` and `tileN.png`. Screenshots go nowhere else, except to a hosted embedder you pass and, with `--remote`, to your server like any media.
+
+A page that is not indexed is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`:
+
+```text
+skipped: https://example.com/private (robots.txt)
+```
+
+With `--json`, the result is the sync result plus `skipped: [{ url, reason }]`.
 
 ### gidx find
 
@@ -270,13 +317,14 @@ gidx mcp --folder ~/photos
 gidx mcp --folder ~/photos --public
 ```
 
-Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. See [MCP server](mcp.md).
+Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. It uses the browser that `gidx setup web` chose. See [MCP server](mcp.md).
 
 ## Environment variables
 
 | Variable                                                                                                                                   | Read by                          | What it holds                                              |
 | ------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------- | ---------------------------------------------------------- |
 | `GROVEINDEX_API_KEY`                                                                                                                       | `serve`, `--remote`              | The server's API key (rename with `--key-env`)             |
+| `GIDX_STATE`                                                                                                                               | every command                    | The state folder, when `--state` is not given              |
 | `GIDX_MODELS`                                                                                                                              | every command                    | The model folder, when `--models` is not given             |
 | `GROVEINDEX_FFMPEG`                                                                                                                        | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given            |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                           | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits          |

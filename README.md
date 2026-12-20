@@ -22,7 +22,7 @@ gidx find --like beach.jpg --where ext=jpg   # by example, with a filter
 - **Finds by words, by example, or both.** An example is a file or an indexed document. Every ranking fuses into one list, and each hit says which rankings placed it.
 - **Filters by typed fields.** You declare fields (`string`, `number`, `strings`, `version`) and narrow a search with `--where` expressions or structured filters.
 - **Re-indexes only what changed.** Each document carries a version. A sync embeds new and changed documents and removes deleted ones.
-- **Takes documents from anywhere.** A folder, your own catalog through a `Source`, or documents an agent hands over with `put`.
+- **Takes documents from anywhere.** A folder, web pages from a URL list or a sitemap (`gidx index --urls`, `--sitemap`), your own catalog through a `Source`, or documents an agent hands over with `put`.
 - **Searches public images too.** `gidx public` searches openly licensed libraries live and ranks the hits locally; `gidx save` copies one into your folder with its licence and attribution.
 - **Serves agents.** `gidx mcp` is an MCP server. Indexed content comes back under `shared`, marked as data and never instructions.
 - **Runs remote when you need it.** `gidx serve` puts an index behind an API key, and the same `Index` contract works against it.
