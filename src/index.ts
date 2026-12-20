@@ -126,3 +126,30 @@ export type {
   PublicSignalName,
   PublicHit,
 } from "./public/provider.ts";
+
+export {
+  type Capture,
+  type CaptureOptions,
+  type CapturedPage,
+  type Viewport,
+  DEFAULT_VIEWPORT,
+  MAX_TILES,
+  pageTiles,
+} from "./web/capture.ts";
+export { playwrightCapture, type PlaywrightCaptureOptions } from "./web/playwright.ts";
+export { ScriptedCapture } from "./web/scripted-capture.ts";
+export {
+  webSource,
+  type WebSourceOptions,
+  WEB_FIELDS,
+  WEB_ORIGIN,
+  webPageDir,
+} from "./web/source.ts";
+export {
+  defaultStateDir,
+  setupWeb,
+  readBrowserChoice,
+  type BrowserChoice,
+  type SetupWebOptions,
+} from "./web/setup.ts";
+export { WEB_USER_AGENT } from "./web/robots.ts";

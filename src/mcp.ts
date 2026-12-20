@@ -8,7 +8,8 @@ import { GroveIndexError } from "./errors.ts";
 import { resolveInside } from "./folder.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
-import { exampleFromFile, folderStatus, indexFolder, momentOf } from "./surface.ts";
+import { exampleFromFile, folderStatus, indexFolder, indexWeb, momentOf } from "./surface.ts";
+import type { Capture } from "./web/capture.ts";
 import { packageVersion } from "./version.ts";
 import { putDocument as wirePutDocument } from "./wire.ts";
 
@@ -22,6 +23,11 @@ export interface McpContext {
   index: () => Promise<Index>;
   /** Downloads and verifies the model; the `setup` tool exists only with it. */
   setup?: () => Promise<{ dir: string }>;
+  /**
+   * Indexes web pages for the `index` tool's `urls` and `sitemap`; only the stdio server, run as
+   * the agent's own user, offers them, so a key holder cannot make a server browse URLs it chooses.
+   */
+  web?: { state?: string; capture?: () => Capture | Promise<Capture> };
   /** Whether `put` may read a path the request names; only a server running as the agent's own user may. */
   readsFiles?: boolean;
   /** The FFmpeg binary for audio other than WAV. */
@@ -128,20 +134,56 @@ export function createMcpServer(ctx: McpContext): McpServer {
     );
   }
 
+  const web = ctx.web;
   server.registerTool(
     "index",
     {
-      description: "Index the server's own folder: add, change and remove documents to match it.",
-      inputSchema: { rebuild: z.boolean().optional().describe("embed everything again") },
+      description:
+        web === undefined
+          ? "Index the server's own folder: add, change and remove documents to match it."
+          : "Index the server's own folder: add, change and remove documents to match it. With `urls` or `sitemap`, index those web pages instead, one document each; no link is followed.",
+      inputSchema: {
+        rebuild: z
+          .boolean()
+          .optional()
+          .describe(
+            web === undefined
+              ? "embed everything again"
+              : "embed everything, or capture every page, again",
+          ),
+        ...(web !== undefined && {
+          urls: z
+            .array(z.string())
+            .optional()
+            .describe("page URLs to index, one document each; no link is followed"),
+          sitemap: z.string().optional().describe("a sitemap URL whose pages to index"),
+          ignoreRobots: z.boolean().optional().describe("index pages robots.txt disallows"),
+        }),
+      },
       outputSchema: loose,
     },
-    ({ rebuild }) =>
-      run(async () => ({
-        ...(await indexFolder(await index(), ctx.folder, {
-          ...(rebuild && { rebuild: true }),
-          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
-        })),
-      })),
+    (args: { rebuild?: boolean; urls?: string[]; sitemap?: string; ignoreRobots?: boolean }) =>
+      run(async () => {
+        const { rebuild, urls, sitemap, ignoreRobots } = args;
+        if (web !== undefined && (urls !== undefined || sitemap !== undefined)) {
+          return {
+            ...(await indexWeb(await index(), {
+              ...(urls !== undefined && { urls }),
+              ...(sitemap !== undefined && { sitemap }),
+              ...(rebuild && { rebuild: true }),
+              ...(ignoreRobots && { ignoreRobots: true }),
+              ...(web.state !== undefined && { state: web.state }),
+              ...(web.capture !== undefined && { capture: web.capture }),
+            })),
+          };
+        }
+        return {
+          ...(await indexFolder(await index(), ctx.folder, {
+            ...(rebuild && { rebuild: true }),
+            ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+          })),
+        };
+      }),
   );
 
   server.registerTool(
