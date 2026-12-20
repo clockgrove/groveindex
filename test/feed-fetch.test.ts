@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
-import { isPublicAddress, urlCache } from "../src/feed-fetch.ts";
+import { urlCache } from "../src/feed-fetch.ts";
 
 const body = Buffer.from("episode bytes ".repeat(100));
 const sha = createHash("sha256").update(body).digest("hex");
@@ -85,9 +85,6 @@ describe("urlCache", () => {
     assert.equal(seen[1]?.["if-modified-since"], lastModified);
     assert.equal(seen[1]?.["user-agent"], "GroveIndex");
 
-    const third = await cache.get(`${base}/file`, { revalidate: false });
-    assert.equal(third.fetched, false);
-    assert.equal(seen.length, 2);
     await rm(root, { recursive: true });
   });
 
@@ -131,39 +128,4 @@ describe("urlCache", () => {
     assert.equal(seen.length, 0);
     await rm(root, { recursive: true });
   });
-});
-
-describe("isPublicAddress", () => {
-  const table: [string, boolean][] = [
-    ["8.8.8.8", true],
-    ["2606:4700::1111", true],
-    ["0.0.0.0", false],
-    ["127.0.0.1", false],
-    ["10.0.0.1", false],
-    ["172.16.0.1", false],
-    ["172.32.0.1", true],
-    ["192.168.0.1", false],
-    ["169.254.169.254", false],
-    ["100.64.0.1", false],
-    ["224.0.0.1", false],
-    ["255.255.255.255", false],
-    ["::", false],
-    ["::1", false],
-    ["fe80::1", false],
-    ["fc00::1", false],
-    ["ff02::1", false],
-    ["2001:db8::1", false],
-    ["::ffff:127.0.0.1", false],
-    ["::ffff:7f00:1", false],
-    ["::ffff:8.8.8.8", true],
-    ["64:ff9b::8.8.8.8", true],
-    ["64:ff9b::7f00:1", false],
-    ["not an ip", false],
-    ["", false],
-  ];
-  for (const [ip, expected] of table) {
-    it(`${JSON.stringify(ip)} is ${expected ? "public" : "not public"}`, () => {
-      assert.equal(isPublicAddress(ip), expected);
-    });
-  }
 });

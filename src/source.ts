@@ -80,6 +80,11 @@ export interface Source {
   clean?(): Promise<boolean>;
   /** The audio decoders the source's `load` uses, as `status()` reports them. */
   decoders?(): DecoderStatus[];
+  /**
+   * Its documents' content stays on this machine: `syncSource` refuses an index that would send it
+   * elsewhere (a remote backend, or a hosted space). A transcriber the caller names still runs.
+   */
+  staysLocal?: boolean;
 }
 
 export const originOf = (source: Source): string => source.origin ?? DEFAULT_ORIGIN;

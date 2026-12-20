@@ -5,9 +5,10 @@ import { lookup as dnsLookup } from "node:dns";
 import type { LookupAddress } from "node:dns";
 import http from "node:http";
 import https from "node:https";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
 import { join } from "node:path";
 import { GroveIndexError } from "./errors.ts";
+import { isPublicAddress } from "./formats.ts";
 
 /** A URL's body in the content-addressed cache. `fetched` is true only when bytes were transferred. */
 export interface CachedBody {
@@ -29,59 +30,6 @@ interface UrlRecord {
 }
 
 const MAX_REDIRECTS = 5;
-
-const blocked = new BlockList();
-for (const [net, prefix] of [
-  ["0.0.0.0", 8],
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],
-  ["127.0.0.0", 8],
-  ["169.254.0.0", 16],
-  ["172.16.0.0", 12],
-  ["192.0.0.0", 24],
-  ["192.0.2.0", 24],
-  ["192.168.0.0", 16],
-  ["198.18.0.0", 15],
-  ["198.51.100.0", 24],
-  ["203.0.113.0", 24],
-  ["224.0.0.0", 4],
-  ["240.0.0.0", 4],
-] as const) {
-  blocked.addSubnet(net, prefix, "ipv4");
-}
-for (const [net, prefix] of [
-  ["::", 128],
-  ["::1", 128],
-  ["fc00::", 7],
-  ["fe80::", 10],
-  ["ff00::", 8],
-  ["2001:db8::", 32],
-] as const) {
-  blocked.addSubnet(net, prefix, "ipv6");
-}
-
-function embeddedIPv4(ip: string): string | undefined {
-  const lower = ip.toLowerCase();
-  const dotted = /^(?:::ffff:|64:ff9b::)(\d+\.\d+\.\d+\.\d+)$/.exec(lower);
-  if (dotted) return dotted[1];
-  const hex = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (!hex) return undefined;
-  const high = Number.parseInt(hex[1] ?? "", 16);
-  const low = Number.parseInt(hex[2] ?? "", 16);
-  return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`;
-}
-
-/** True for a globally routable IPv4 or IPv6 address; false for private, loopback, link-local, reserved ranges and garbage. */
-export function isPublicAddress(ip: string): boolean {
-  const family = isIP(ip);
-  if (family === 0) return false;
-  if (family === 6) {
-    const inner = embeddedIPv4(ip);
-    if (inner !== undefined) return isPublicAddress(inner);
-    if (/^64:ff9b::/i.test(ip)) return false;
-  }
-  return !blocked.check(ip, family === 4 ? "ipv4" : "ipv6");
-}
 
 function refuse(url: string, reason: string): GroveIndexError {
   return new GroveIndexError("invalid_input", `Refusing ${url}: ${reason}.`, {
@@ -142,7 +90,7 @@ export function urlCache(
   dir: string,
   options: { publicOnly?: boolean; timeoutMs?: number } = {},
 ): {
-  get(url: string, o?: { maxBytes?: number; revalidate?: boolean }): Promise<CachedBody>;
+  get(url: string, o?: { maxBytes?: number }): Promise<CachedBody>;
   read(body: CachedBody): Promise<Uint8Array>;
 } {
   const publicOnly = options.publicOnly === true;
@@ -212,10 +160,7 @@ export function urlCache(
     });
   }
 
-  async function get(
-    url: string,
-    o: { maxBytes?: number; revalidate?: boolean } = {},
-  ): Promise<CachedBody> {
+  async function get(url: string, o: { maxBytes?: number } = {}): Promise<CachedBody> {
     const first = parse(url);
     if (first.protocol !== "http:" && first.protocol !== "https:") {
       throw new GroveIndexError("invalid_input", `Only http and https URLs are fetched: ${url}.`, {
@@ -223,7 +168,6 @@ export function urlCache(
       });
     }
     const record = await readRecord(url);
-    if (record && o.revalidate === false) return cached(record, false);
 
     const headers: Record<string, string> = {};
     if (record?.etag) headers["if-none-match"] = record.etag;

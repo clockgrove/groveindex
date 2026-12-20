@@ -5,8 +5,8 @@ import type { AddressInfo } from "node:net";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { type IndexHit, syncSource } from "../src/contract.ts";
-import { FEED_FIELDS, feedSource } from "../src/feed.ts";
+import { type Index, type IndexDescription, type IndexHit, syncSource } from "../src/contract.ts";
+import { FEED_FIELDS, feedSource, plainText } from "../src/feed.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
@@ -15,12 +15,16 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
-const OTTER = spokenWav("the otter crossed the river");
+const OTTER = spokenWav("welcome to river notes\nthe otter crossed the river");
 const SECRET = spokenWav("secret words never heard");
 const PLAIN = spokenWav("a kettle whistles");
 const ATOM_AUDIO = spokenWav("the heron waits patiently");
 
 const FILM = "not really video";
+const WALRUS = spokenWav("a walrus sings loudly from the ice shelf");
+// The episode at /r.wav: the publisher replaces it at the same URL during a test.
+let replaced = OTTER;
+let replacedTag = '"r1"';
 
 const VTT = `WEBVTT
 
@@ -44,6 +48,9 @@ class Recording implements Transcriber {
     return segments;
   }
 }
+
+// The scripted transcriber hears one line each 5 s: the otter is said in the second.
+const OTTER_MOMENT = { startS: 5, endS: 10 };
 
 interface Hit {
   path: string;
@@ -85,6 +92,12 @@ describe("a podcast feed source", () => {
           return send(200, "application/atom+xml", feedBXml());
         case "/1.wav":
           return send(200, "audio/wav", OTTER);
+        case "/r.xml":
+          return send(200, "application/rss+xml", feedRXml());
+        case "/r.wav":
+          return req.headers["if-none-match"] === replacedTag
+            ? send(304, "audio/wav", "", { etag: replacedTag })
+            : send(200, "audio/wav", replaced, { etag: replacedTag });
         case "/2.wav":
           return send(200, "audio/wav", SECRET);
         case "/4.wav":
@@ -138,6 +151,11 @@ describe("a podcast feed source", () => {
 <item><title>No enclosure</title><guid>g5</guid><description>skipped</description></item>
 </channel></rss>`;
 
+  const feedRXml = () => `<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Replaced</title>
+<item><title>Same URL</title><guid>r1</guid><enclosure url="${base}/r.wav" length="${replaced.length}" type="audio/wav"/></item>
+</channel></rss>`;
+
   const feedBXml = () => `<?xml version="1.0"?>
 <feed xmlns="http://www.w3.org/2005/Atom"><title>Wetlands</title><id>b</id><updated>2024-01-01T00:00:00Z</updated>
 <entry><title>Herons</title><id>urn:b1</id><updated>2024-02-01T00:00:00Z</updated><link rel="alternate" href="${base}/ep/b1"/>
@@ -176,8 +194,7 @@ describe("a podcast feed source", () => {
       const hit = hits[0] as IndexHit;
       assert.equal(hit.id, idOf("g1"));
       assert.equal(hit.media, "transcript");
-      const a = hit.anchor as { startS: number; endS: number };
-      assert.ok(a.startS >= 0 && a.endS > a.startS);
+      assert.deepEqual(hit.anchor, OTTER_MOMENT);
     });
 
     it("keeps the title, plain show notes, uri and fields", async () => {
@@ -281,6 +298,65 @@ describe("a podcast feed source", () => {
     assert.equal(bell.hits[0]?.id, `${feedA}#g3`);
     const a = bell.hits[0]?.anchor as { startS: number; endS: number };
     assert.ok(a.startS >= 10 && a.endS > a.startS);
+  });
+
+  it("revalidates an enclosure the index asks for, and takes the publisher's new audio at the same URL", async () => {
+    const dir = await tempDir("feed-replaced-cache");
+    dirs.push(dir);
+    const local = await open(new Recording());
+    const source = () =>
+      feedSource({ feeds: [`${base}/r.xml`], cacheDir: dir, env: { PATH: noPath } });
+    await syncSource(local, source());
+    assert.equal((await local.find({ words: "otter", limit: 3 })).hits[0]?.id, `${base}/r.xml#r1`);
+    replaced = WALRUS;
+    replacedTag = '"r2"';
+    requests.length = 0;
+    const r = await syncSource(local, source());
+    assert.ok(r.written > 0);
+    assert.ok(requests.some((q) => q.path === "/r.wav" && q.status === 200));
+    const walrus = await local.find({ words: "walrus", limit: 3 });
+    assert.equal(walrus.hits[0]?.id, `${base}/r.xml#r1`);
+    assert.equal(walrus.hits[0]?.media, "transcript");
+  });
+
+  it("sends nothing to a remote index or one with a hosted space", async () => {
+    const local: IndexDescription = {
+      backend: "local",
+      collection: "c",
+      embedder: { id: "e", revision: "1", dimension: 4, paid: false },
+      spaces: [],
+      media: [],
+      fields: {},
+    };
+    const hostedSpace = {
+      id: "h",
+      revision: "1",
+      dimension: 4,
+      paid: true,
+      inputs: [],
+      hosted: {},
+    } as unknown as IndexDescription["spaces"][number];
+    for (const d of [
+      { ...local, backend: "remote" },
+      { ...local, spaces: [hostedSpace] },
+    ]) {
+      requests.length = 0;
+      const index = { describe: async () => d } as unknown as Index;
+      await assert.rejects(
+        syncSource(index, sourceA()),
+        (e: { code?: string }) => e.code === "invalid_input",
+      );
+      assert.deepEqual(requests, []);
+    }
+  });
+
+  it("reads show notes as HTML and keeps a < that opens no tag", () => {
+    assert.equal(plainText("if a < b then c > d"), "if a < b then c > d");
+    assert.equal(plainText("x &lt; y &amp;&amp; z &gt; w"), "x < y && z > w");
+    assert.equal(
+      plainText("<p>One <b>two</b></p><script>evil()</script><style>p{}</style>three<br>four"),
+      "One two\nthree\nfour",
+    );
   });
 
   it("needs feeds or an OPML file", () => {

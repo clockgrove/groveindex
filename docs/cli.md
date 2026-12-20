@@ -121,7 +121,7 @@ Only the feeds are fetched to list the episodes. An episode's enclosure download
 
 A publisher's timed `podcast:transcript` (VTT, SRT, Podcast Index JSON, or one marked `rel="captions"`) becomes the episode's `transcript` views, anchored by its cues, and the transcriber does not run on that episode. An untimed transcript (plain text or HTML) joins the episode's text, and the transcriber still runs.
 
-Cached enclosures and publisher transcripts stay in the state directory. They go to no service except a transcriber you name. You must hold the rights to the episodes and transcripts to send them there.
+Cached enclosures and publisher transcripts stay in the state directory. They go to no service except a transcriber you name: indexing feeds into a remote index (`--remote`), or into one with a hosted embedder or space, is refused with `invalid_input`. You must hold the rights to the episodes and transcripts to send them there.
 
 ### gidx find
 

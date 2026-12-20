@@ -3,13 +3,15 @@
  * item with an enclosure is one document, id `<feed URL>#<guid>`. An `audio/*` enclosure takes the
  * audio path; a `video/*` enclosure is media `video` and takes the video path (frames and audio,
  * through FFmpeg), or, with no FFmpeg found, is indexed by its text and fields and never fetched.
- * Only feeds are fetched when listing; an enclosure or transcript downloads when its episode is
- * loaded.
+ * Only feeds are fetched when listing; an enclosure or transcript downloads, or is revalidated with
+ * its `ETag` and `Last-Modified`, when its episode is loaded.
  * A timed transcript (VTT, SRT, or any marked `rel="captions"`) becomes the episode's transcript
  * views, so the transcriber does not run; an untimed one joins its text as one text view.
  */
 import { readFile } from "node:fs/promises";
+import { parse as parseSubtitles } from "@plussub/srt-vtt-parser";
 import { parseFeed, parseOpml } from "feedsmith";
+import { Parser } from "htmlparser2";
 import { resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { audioDocument, videoDocument } from "./folder.ts";
@@ -54,6 +56,7 @@ const WAV_TYPES = new Set(["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.
 const VTT_TYPES = ["text/vtt"];
 const SRT_TYPES = ["application/x-subrip", "application/srt", "text/srt"];
 const JSON_TYPES = ["application/json"];
+const HTML_TYPES = ["text/html", "application/xhtml+xml"];
 
 interface TranscriptRef {
   url: string;
@@ -68,38 +71,60 @@ interface EpisodeMeta {
   transcripts: TranscriptRef[];
 }
 
-const ENTITIES: Record<string, string> = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  apos: "'",
-  nbsp: " ",
-};
+const BLOCK_TAGS = new Set([
+  "p",
+  "div",
+  "li",
+  "ul",
+  "ol",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "tr",
+  "pre",
+]);
+const SKIPPED_TAGS = new Set(["script", "style"]);
 
-/** Plain text of an HTML fragment: scripts and styles dropped, block tags as line breaks, entities decoded, whitespace collapsed. */
-export function plainText(html: string): string {
-  const text = html
-    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<\s*br\s*\/?>|<\/\s*(p|div|li|ul|ol|h[1-6]|blockquote|tr|pre)\s*>/gi, "\n")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e: string) => {
-      if (e[0] === "#") {
-        const code =
-          e[1]?.toLowerCase() === "x" ? Number.parseInt(e.slice(2), 16) : Number(e.slice(1));
-        return Number.isInteger(code) && code > 0 && code <= 0x10ffff
-          ? String.fromCodePoint(code)
-          : m;
-      }
-      return ENTITIES[e.toLowerCase()] ?? m;
-    });
+/** Collapses each line's runs of spaces and drops empty runs of lines. */
+function tidy(text: string): string {
   return text
-    .split("\n")
+    .split(/\r?\n/)
     .map((l) => l.replace(/[ \t\r\f\v\u00a0]+/g, " ").trim())
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/**
+ * Plain text of an HTML fragment, read with htmlparser2: scripts and styles dropped, block tags as
+ * line breaks, entities decoded, whitespace collapsed. A `<` that opens no tag stays text.
+ */
+export function plainText(html: string): string {
+  let out = "";
+  let skipping = 0;
+  const parser = new Parser(
+    {
+      onopentag(name) {
+        if (SKIPPED_TAGS.has(name)) skipping++;
+        else if (name === "br" || BLOCK_TAGS.has(name)) out += "\n";
+      },
+      onclosetag(name) {
+        if (SKIPPED_TAGS.has(name)) skipping = Math.max(0, skipping - 1);
+        else if (BLOCK_TAGS.has(name)) out += "\n";
+      },
+      ontext(text) {
+        if (skipping === 0) out += text;
+      },
+    },
+    { decodeEntities: true },
+  );
+  parser.write(html);
+  parser.end();
+  return tidy(out);
 }
 
 const mimeType = (t: string | undefined): string =>
@@ -143,38 +168,29 @@ function bad(what: string, details: Record<string, unknown>): GroveIndexError {
   });
 }
 
-function clockS(t: string): number | undefined {
-  const m = /^(?:(\d+):)?(\d+):(\d+)(?:[.,](\d+))?$/.exec(t.trim());
-  if (!m) return undefined;
-  return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(`0.${m[4] ?? 0}`);
-}
-
 interface Cue {
   startS: number;
   endS: number;
   text: string;
 }
 
-/** The cues of a WebVTT or SubRip body; markup tags are dropped and empty cues skipped. */
-function parseCues(body: string): Cue[] {
+/**
+ * The cues of a WebVTT or SubRip body, read with @plussub/srt-vtt-parser; a cue's markup (voice,
+ * class and timestamp tags) is read as HTML for its text, and empty cues are skipped.
+ */
+function parseCues(body: string, url: string): Cue[] {
+  let entries: { from: number; to: number; text: string }[];
+  try {
+    entries = parseSubtitles(body.replace(/^\uFEFF/, "")).entries;
+  } catch (cause) {
+    throw bad(`The transcript ${url} is not WebVTT or SubRip.`, { url, error: String(cause) });
+  }
   const cues: Cue[] = [];
-  for (const block of body.replace(/^\uFEFF/, "").split(/\r?\n\r?\n/)) {
-    const lines = block.split(/\r?\n/);
-    const first = lines[0]?.trim() ?? "";
-    if (/^(NOTE|STYLE|REGION)(\s|$)/.test(first)) continue;
-    const at = lines.findIndex((l) => l.includes("-->"));
-    if (at < 0) continue;
-    const [from, rest] = (lines[at] ?? "").split("-->");
-    const startS = clockS(from ?? "");
-    const endS = clockS((rest ?? "").trim().split(/\s+/)[0] ?? "");
-    if (startS === undefined || endS === undefined) continue;
-    const text = plainText(
-      lines
-        .slice(at + 1)
-        .join("\n")
-        .replace(/<[^>]*>/g, ""),
-    );
-    if (text !== "") cues.push({ startS, endS, text });
+  for (const e of entries) {
+    // A WebVTT timestamp tag (`<00:00:01.000>`) does not open an HTML tag: drop it first.
+    const text = plainText(e.text.replace(/<\d[\d:.]*>/g, ""));
+    if (text !== "" && Number.isFinite(e.from) && Number.isFinite(e.to))
+      cues.push({ startS: e.from / 1000, endS: e.to / 1000, text });
   }
   return cues;
 }
@@ -250,7 +266,7 @@ export function feedSource(o: FeedSourceOptions): Source {
   };
 
   async function episodes(feedUrl: string, ffmpeg: () => string | null): Promise<SourceDocument[]> {
-    const body = await cache.get(feedUrl, { maxBytes: MAX_BYTES, revalidate: true });
+    const body = await cache.get(feedUrl, { maxBytes: MAX_BYTES });
     let parsed: ReturnType<typeof parseFeed>;
     try {
       parsed = parseFeed(Buffer.from(await cache.read(body)).toString("utf8"));
@@ -350,7 +366,7 @@ export function feedSource(o: FeedSourceOptions): Source {
     };
     const pick = [...timed].sort((a, b) => rank(a) - rank(b))[0];
     if (pick) {
-      const got = await cache.get(pick.t.url, { maxBytes: MAX_BYTES, revalidate: false });
+      const got = await cache.get(pick.t.url, { maxBytes: MAX_BYTES });
       const text = Buffer.from(await cache.read(got)).toString("utf8");
       const sniffed =
         pick.t.rel === "captions" && rank(pick) === 3
@@ -360,7 +376,8 @@ export function feedSource(o: FeedSourceOptions): Source {
               ? "json"
               : "srt"
           : pick.kind;
-      const cues = sniffed === "json" ? parseJsonCues(text, pick.t.url) : parseCues(text);
+      const cues =
+        sniffed === "json" ? parseJsonCues(text, pick.t.url) : parseCues(text, pick.t.url);
       return {
         hashes: [got.sha256],
         views: cues.map((c, i) => ({
@@ -373,9 +390,10 @@ export function feedSource(o: FeedSourceOptions): Source {
     }
     const plain = refs[0];
     if (!plain) return { views: [], hashes: [] };
-    const got = await cache.get(plain.url, { maxBytes: MAX_BYTES, revalidate: false });
+    const got = await cache.get(plain.url, { maxBytes: MAX_BYTES });
     const raw = Buffer.from(await cache.read(got)).toString("utf8");
-    const text = plainText(raw);
+    // Only an HTML transcript has markup to read; any other is kept as its text.
+    const text = HTML_TYPES.includes(mimeType(plain.type)) ? plainText(raw) : tidy(raw);
     return {
       hashes: [got.sha256],
       views: text === "" ? [] : [{ view: "transcript", kind: "text" as const, text }],
@@ -384,6 +402,8 @@ export function feedSource(o: FeedSourceOptions): Source {
 
   return {
     origin: "feed",
+    // Cached enclosures and publisher transcripts go to no service but a named transcriber.
+    staysLocal: true,
     async list() {
       let opml: string | undefined;
       if (o.opml !== undefined) {
@@ -413,14 +433,14 @@ export function feedSource(o: FeedSourceOptions): Source {
       let base: LoadedDocument = { bytes: new Uint8Array(), views: [] };
       let enclosureSha = "";
       if (meta.enclosure.type.startsWith("audio/")) {
-        const got = await cache.get(meta.enclosure.url, { revalidate: false });
+        const got = await cache.get(meta.enclosure.url);
         base = await audioDocument(await cache.read(got), decodeOptions);
         enclosureSha = base.sha256 ?? got.sha256;
       } else if (meta.enclosure.type.startsWith("video/")) {
         // With no FFmpeg the video is never fetched: its text, fields and transcript index it.
         const ffmpeg = resolveFfmpeg(decodeOptions);
         if (ffmpeg !== null) {
-          const got = await cache.get(meta.enclosure.url, { revalidate: false });
+          const got = await cache.get(meta.enclosure.url);
           base = await videoDocument(ffmpeg, got.path, await cache.read(got), {
             sceneThreshold,
             frameEveryS,
