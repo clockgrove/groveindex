@@ -80,7 +80,7 @@ Local mode with the model installed sends nothing. These modes send data off the
 An app declares its collection's fields (`string`, `number`, `strings` for a string list, `version` for a string whose `<` and `>` order as versions), and hands GroveIndex its documents through its own `Source`: each with an id, a URI, the media's path, size and modification time, text, and field values.
 
 ```ts
-import { openIndex, syncSource, toBase64, ScriptedEmbedder } from "groveindex";
+import { openIndex, syncSource, toBase64, ScriptedEmbedder } from "@clockgrove/groveindex";
 
 const index = await openIndex({
   backend: "local",
@@ -111,7 +111,7 @@ Model setup (`setupModel`) downloads the pinned model through the download funct
 `startServer` serves indexes over HTTP, and `openIndex` with the remote backend returns the same `Index` against it.
 
 ```ts
-import { openIndex, startServer } from "groveindex";
+import { openIndex, startServer } from "@clockgrove/groveindex";
 
 const server = await startServer({ indexes: [index], port: 0 }); // key from GROVEINDEX_API_KEY
 const remote = await openIndex({ backend: "remote", url: server.url, collection: "images" });
