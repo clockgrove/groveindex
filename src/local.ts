@@ -12,6 +12,7 @@ import type {
   HeldViewsResult,
   Index,
   IndexDescription,
+  SpaceDescription,
 } from "./contract.ts";
 import type {
   IndexHit,
@@ -26,34 +27,45 @@ import type {
   SyncResult,
 } from "./contract.ts";
 import { fromBase64, sourceDocument } from "./contract.ts";
-import type { Embedder } from "./embedder.ts";
+import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   bestViewPerDocument,
   documentOf,
+  type ExampleVector,
   outliers,
   poolFor,
+  type QueryVectors,
   rankAcross,
   rankedLists,
-  rankingQueries,
+  rankingsFor,
   rrf,
   SearchIndex,
-  startOver,
-  storedImageVector,
-  type QueryVectors,
   type SearchIndexOptions,
+  startOver,
+  storedVector,
 } from "./find.ts";
-import { embedderKey, pendingWork, TEXT_VIEW, refreshTree, staleDocuments } from "./indexer.ts";
+import {
+  AUDIO_VIEW,
+  embedderKey,
+  pendingWork,
+  refreshTree,
+  staleDocuments,
+  TEXT_VIEW,
+} from "./indexer.ts";
 import { acquireWriteLock } from "./lock.ts";
 import { openStore, type StoreSpec } from "./open-store.ts";
 import {
   documentText,
-  sha256Hex,
   type LoadedDocument,
+  type LoadedView,
+  sha256Hex,
   type Source,
   type SourceDocument,
+  type ViewKind,
 } from "./source.ts";
 import type { Fields, Hit, Store } from "./store.ts";
+import type { Transcriber } from "./transcriber.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 
 export interface LocalIndexOptions {
@@ -61,7 +73,12 @@ export interface LocalIndexOptions {
   dir: string;
   /** The collection's key, chosen by the caller; "default" when absent. */
   collection?: string;
+  /** The image-text space: the first of the index's spaces. */
   embedder: Embedder;
+  /** Further spaces, each its own embedder; ids are distinct. */
+  spaces?: Embedder[];
+  /** Transcribes the audio of changed documents into transcript views. */
+  transcriber?: Transcriber;
   fields: Fields;
   /** Where the rows live: a StoreSpec for openStore (default { dir }), or an open Store. */
   store?: StoreSpec | Store;
@@ -77,6 +94,11 @@ export interface LocalIndexOptions {
 const isStore = (s: StoreSpec | Store): s is Store =>
   typeof (s as Store).query === "function" && typeof (s as Store).sources === "function";
 
+const TAG_OF: Record<EmbedderInput, string> = { image: "", audio: AUDIO_VIEW, text: TEXT_VIEW };
+
+const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
+  kind === "audio" ? "audio" : kind === undefined || kind === "image" ? "image" : "text";
+
 const invalid = (message: string, details?: Record<string, unknown>): GroveIndexError =>
   new GroveIndexError("invalid_input", message, details === undefined ? {} : { details });
 
@@ -85,6 +107,7 @@ export class LocalIndex implements Index {
   readonly collection: string;
   private readonly o: LocalIndexOptions;
   private readonly store: Store;
+  private readonly spaces: Embedder[];
   private engine!: SearchIndex;
   private listed = new Map<string, SourceDocument>();
 
@@ -92,6 +115,7 @@ export class LocalIndex implements Index {
     this.o = o;
     this.collection = o.collection ?? "default";
     this.store = store;
+    this.spaces = [o.embedder, ...(o.spaces ?? [])];
     const source = o.source;
     const wrapped: Source = {
       list: async () => {
@@ -121,6 +145,7 @@ export class LocalIndex implements Index {
       ? spec
       : await openStore(spec, {
           embedder: o.embedder,
+          ...(o.spaces && { spaces: o.spaces }),
           fields: o.fields,
           platform: o.platform,
           importLance: o.importLance,
@@ -129,6 +154,8 @@ export class LocalIndex implements Index {
     index.engine = await SearchIndex.open({
       dir: o.dir,
       embedder: o.embedder,
+      ...(o.spaces && { spaces: o.spaces }),
+      ...(o.transcriber && { transcriber: o.transcriber }),
       source: index.wrapped,
       fields: o.fields,
       tree: index.collection,
@@ -142,16 +169,31 @@ export class LocalIndex implements Index {
     return index;
   }
 
-  private identity(): EmbedderIdentity {
-    const e = this.o.embedder;
+  private identity(e: Embedder = this.o.embedder): EmbedderIdentity {
     return { id: e.id, revision: e.revision, dimension: e.dimension, paid: e.paid === true };
   }
 
+  private anyPaid(): boolean {
+    return this.spaces.some((e) => e.paid === true);
+  }
+
   async describe(): Promise<IndexDescription> {
+    const spaces: SpaceDescription[] = this.spaces.map((e) => ({
+      ...this.identity(e),
+      inputs: inputsOf(e),
+    }));
+    const t = this.o.transcriber;
+    const media: IndexDescription["media"] = [];
+    if (spaces.some((x) => x.inputs.includes("image"))) media.push("image");
+    if (spaces.some((x) => x.inputs.includes("audio")) || t !== undefined) media.push("audio");
+    media.push("text");
     return {
       backend: "local",
       collection: this.collection,
       embedder: this.identity(),
+      spaces,
+      media,
+      ...(t && { transcriber: { id: t.id, revision: t.revision } }),
       fields: { ...this.o.fields },
     };
   }
@@ -176,11 +218,19 @@ export class LocalIndex implements Index {
         return {
           bytes: new Uint8Array(),
           sha256: c.sha256,
-          views: c.views.map((v) => ({
-            view: v.view,
-            sha256: v.sha256,
-            image: withImages && v.image !== undefined ? fromBase64(v.image) : new Uint8Array(),
-          })),
+          views: c.views.map((v): LoadedView => {
+            const kind = modalityOf(v.kind);
+            const view: LoadedView = { view: v.view, sha256: v.sha256 };
+            if (v.kind !== undefined) view.kind = v.kind;
+            if (v.anchor !== undefined) view.anchor = v.anchor;
+            if (kind === "text") view.text = v.text ?? "";
+            else {
+              const bytes =
+                withImages && v[kind] !== undefined ? fromBase64(v[kind]) : new Uint8Array();
+              view[kind] = bytes;
+            }
+            return view;
+          }),
         };
       },
     };
@@ -195,7 +245,7 @@ export class LocalIndex implements Index {
     if (!req.rebuild) await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
-      if (req.rebuild) await startOver(this.store, this.o.embedder, this.collection);
+      if (req.rebuild) await startOver(this.store, this.spaces, this.collection);
       await this.cacheSent(req, docs);
       const known = new Map((await this.store.sources(this.collection)).map((s) => [s.path, s]));
       const stale = staleDocuments(known, docs, this.o.fields);
@@ -204,7 +254,8 @@ export class LocalIndex implements Index {
       await this.requireVectors(stale, contents, known);
       const stats = await refreshTree({
         store: this.store,
-        embedder: this.o.embedder,
+        embedders: this.spaces,
+        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
         source: this.pushed(req, docs, true),
         fields: this.o.fields,
         tree: this.collection,
@@ -225,6 +276,8 @@ export class LocalIndex implements Index {
         removed: stats.removed,
         embeddedImages: stats.embeddedImages,
         embeddedTexts: stats.embeddedTexts,
+        embeddedAudio: stats.embeddedAudio,
+        transcribedSeconds: stats.transcribedSeconds,
       };
     } finally {
       await lock.release();
@@ -232,40 +285,51 @@ export class LocalIndex implements Index {
   }
 
   private checkVectors(req: SyncRequest): void {
-    const { id, revision, dimension } = this.o.embedder;
+    const byId = new Map(this.spaces.map((e) => [e.id, e]));
+    const asked = (vs: Record<string, number[]> | undefined): [string, number[]][] =>
+      Object.entries(vs ?? {});
     const sent = req.documents.some(
       (d) =>
-        d.content?.textVector !== undefined || d.content?.views.some((v) => v.vector !== undefined),
+        asked(d.content?.textVectors).length > 0 ||
+        d.content?.views.some((v) => asked(v.vectors).length > 0),
     );
     if (!sent) return;
-    if (req.vectorsBy?.id !== id || req.vectorsBy?.revision !== revision) {
-      throw new GroveIndexError(
-        "embedder_changed",
-        `The request's vectors were made by a different embedder than this index's "${id}".`,
-        { details: { expected: { id, revision }, got: req.vectorsBy ?? null } },
-      );
-    }
-    const bad = (vec: number[]) =>
+    const bad = (vec: number[], dimension: number) =>
       !Array.isArray(vec) || vec.length !== dimension || !vec.every(Number.isFinite);
-    for (const d of req.documents) {
-      if (d.content?.textVector !== undefined && bad(d.content.textVector)) {
-        throw invalid(
-          `Document "${d.id}" has a text vector that is not ${dimension} finite numbers.`,
+    const check = (
+      space: string,
+      vec: number[],
+      what: string,
+      where: Record<string, unknown>,
+    ): void => {
+      const e = byId.get(space);
+      const by = req.vectorsBy?.find((x) => x.id === space);
+      if (e === undefined || by === undefined || by.revision !== e.revision) {
+        throw new GroveIndexError(
+          "embedder_changed",
+          `The request's vectors name the space "${space}", which this index does not have as such.`,
           {
-            id: d.id,
-            view: TEXT_VIEW,
+            details: {
+              expected: this.spaces.map(({ id, revision }) => ({ id, revision })),
+              got: req.vectorsBy ?? null,
+            },
           },
         );
       }
+      if (bad(vec, e.dimension)) {
+        throw invalid(
+          `${what} has a ${space} vector that is not ${e.dimension} finite numbers.`,
+          where,
+        );
+      }
+    };
+    for (const d of req.documents) {
+      for (const [space, vec] of asked(d.content?.textVectors)) {
+        check(space, vec, `Document "${d.id}"`, { id: d.id, view: TEXT_VIEW });
+      }
       for (const v of d.content?.views ?? []) {
-        if (v.vector !== undefined && bad(v.vector)) {
-          throw invalid(
-            `Document "${d.id}" view "${v.view}" has a vector that is not ${dimension} finite numbers.`,
-            {
-              id: d.id,
-              view: v.view,
-            },
-          );
+        for (const [space, vec] of asked(v.vectors)) {
+          check(space, vec, `Document "${d.id}" view "${v.view}"`, { id: d.id, view: v.view });
         }
       }
     }
@@ -273,36 +337,48 @@ export class LocalIndex implements Index {
 
   private async cacheSent(req: SyncRequest, docs: SourceDocument[]): Promise<void> {
     const byId = new Map(docs.map((d) => [d.id, d]));
-    const rows: { sha256: string; view: string; vec: Float32Array }[] = [];
+    const rows = new Map<string, { sha256: string; view: string; vec: Float32Array }[]>();
+    const add = (space: string, sha256: string, view: string, vec: number[]) => {
+      const e = this.spaces.find((x) => x.id === space);
+      if (e === undefined) return;
+      const key = embedderKey(e);
+      rows.set(key, [...(rows.get(key) ?? []), { sha256, view, vec: Float32Array.from(vec) }]);
+    };
     for (const d of req.documents) {
       const doc = byId.get(d.id);
       if (d.content === undefined || doc === undefined) continue;
       for (const v of d.content.views) {
-        if (v.vector !== undefined) {
-          rows.push({ sha256: v.sha256, view: "", vec: Float32Array.from(v.vector) });
+        for (const [space, vec] of Object.entries(v.vectors ?? {})) {
+          add(space, v.sha256, TAG_OF[modalityOf(v.kind)], vec);
         }
       }
-      if (d.content.textVector !== undefined) {
-        rows.push({
-          sha256: sha256Hex(documentText(doc, this.o.fields)),
-          view: TEXT_VIEW,
-          vec: Float32Array.from(d.content.textVector),
-        });
+      for (const [space, vec] of Object.entries(d.content.textVectors ?? {})) {
+        add(space, sha256Hex(documentText(doc, this.o.fields)), TEXT_VIEW, vec);
       }
     }
-    if (rows.length > 0) await this.store.cacheVectors(embedderKey(this.o.embedder), rows);
+    for (const [key, vectors] of rows) await this.store.cacheVectors(key, vectors);
   }
 
   async heldViews(req: HeldViewsRequest): Promise<HeldViewsResult> {
     if (!req || !Array.isArray(req.views) || !req.views.every((h) => typeof h === "string")) {
       throw invalid("heldViews needs views: an array of view content hashes.");
     }
+    const kind = req.kind ?? "image";
+    if (kind !== "image" && kind !== "audio") {
+      throw invalid(`heldViews asks after "image" or "audio", not ${JSON.stringify(kind)}.`);
+    }
     const hashes = [...new Set(req.views)];
-    const hits = await this.store.cachedVectors(
-      embedderKey(this.o.embedder),
-      hashes.map((sha256) => ({ sha256, view: "" })),
-    );
-    const held = new Set(hits.map((h) => h.sha256));
+    const taking = this.spaces.filter((e) => inputsOf(e).includes(kind));
+    if (taking.length === 0) return { views: [] };
+    let held = new Set(hashes);
+    for (const space of taking) {
+      const hits = await this.store.cachedVectors(
+        embedderKey(space),
+        hashes.map((sha256) => ({ sha256, view: TAG_OF[kind] })),
+      );
+      const here = new Set(hits.map((h) => h.sha256));
+      held = new Set([...held].filter((h) => here.has(h)));
+    }
     return { views: hashes.filter((h) => held.has(h)) };
   }
 
@@ -311,20 +387,24 @@ export class LocalIndex implements Index {
     contents: Map<string, SyncContent | undefined>,
     known: Map<string, { sha256: string; meta: string }>,
   ): Promise<void> {
-    const ek = embedderKey(this.o.embedder);
     for (const d of stale) {
       const c = contents.get(d.id);
       if (c === undefined) continue;
       const was = known.get(d.path);
       if (was?.sha256 === c.sha256) continue;
       for (const v of c.views) {
-        if (v.image !== undefined) continue;
-        const [hit] = await this.store.cachedVectors(ek, [{ sha256: v.sha256, view: "" }]);
-        if (!hit) {
-          throw invalid(`Document "${d.id}" view "${v.view}" has no image and no cached vector.`, {
-            id: d.id,
-            view: v.view,
-          });
+        const modality = modalityOf(v.kind);
+        if (modality === "text" || v[modality] !== undefined) continue;
+        for (const space of this.spaces.filter((e) => inputsOf(e).includes(modality))) {
+          const [hit] = await this.store.cachedVectors(embedderKey(space), [
+            { sha256: v.sha256, view: TAG_OF[modality] },
+          ]);
+          if (!hit) {
+            throw invalid(
+              `Document "${d.id}" view "${v.view}" has no ${modality} and no cached ${space.id} vector.`,
+              { id: d.id, view: v.view },
+            );
+          }
         }
       }
     }
@@ -339,46 +419,98 @@ export class LocalIndex implements Index {
     const stale = staleDocuments(known, docs, this.o.fields);
     const contents = new Map(req.documents.map((d) => [d.id, d.content]));
     const needed = stale.filter((d) => contents.get(d.id) === undefined).map((d) => d.id);
-    if (needed.length > 0) return { needed, images: 0, texts: 0, fingerprint: "" };
+    if (needed.length > 0) {
+      return {
+        needed,
+        images: 0,
+        texts: 0,
+        audio: 0,
+        spaces: this.spaces.map((e) => ({ space: e.id, images: 0, texts: 0, audio: 0 })),
+        audioWindows: 0,
+        transcribeSeconds: 0,
+        fingerprint: "",
+      };
+    }
     const work = await pendingWork({
       store: this.store,
-      embedder: this.o.embedder,
+      embedders: this.spaces,
+      ...(this.o.transcriber && { transcriber: this.o.transcriber }),
       source: this.pushed(req, docs, false),
       fields: this.o.fields,
       tree: this.collection,
       ...(req.rebuild !== undefined && { rebuild: req.rebuild }),
     });
-    return { needed: [], images: work.images, texts: work.texts, fingerprint: work.fingerprint };
+    return { needed: [], ...work };
   }
 
   private async fresh(): Promise<boolean> {
     if (this.o.source === undefined) {
       return (await this.store.builtFrom(this.collection)) !== undefined;
     }
-    if (this.o.embedder.paid === true && !this.o.readOnly) return false;
+    if (this.anyPaid() && !this.o.readOnly) return false;
     return (await this.engine.refresh()).fresh;
   }
 
-  private async vectorOf(ex: Example): Promise<Float32Array | null> {
+  private spaceNamed(name: string | undefined): Embedder {
+    const space = name === undefined ? this.o.embedder : this.spaces.find((e) => e.id === name);
+    if (space === undefined) {
+      throw invalid(`This index has no space "${name}".`, {
+        space: name,
+        spaces: this.spaces.map((e) => e.id),
+      });
+    }
+    return space;
+  }
+
+  /** A stored vector in one space of media by content hash: the vector cache, then the rows holding it. */
+  private async storedByHash(
+    space: Embedder,
+    modality: "image" | "audio",
+    bytes: Uint8Array,
+  ): Promise<Float32Array | null> {
+    const sha256 = sha256Hex(bytes);
+    const [cached] = await this.store.cachedVectors(embedderKey(space), [
+      { sha256, view: TAG_OF[modality] },
+    ]);
+    if (cached) return cached.vec;
+    const found = await this.store.query({
+      filter: [
+        { field: "tree", op: "=", value: this.collection },
+        { field: "sha256", op: "=", value: sha256 },
+      ],
+      limit: 1000,
+    });
+    return (
+      storedVector(
+        found.filter((h) => h.row.kind === modality),
+        space.id,
+      ) ?? null
+    );
+  }
+
+  /** The vector of an example in one space, or null when the space has none for it. */
+  private async vectorIn(ex: Example, space: Embedder): Promise<Float32Array | null> {
     if ("vector" in ex) {
       const v = ex.vector;
       if (
         !Array.isArray(v) ||
-        v.length !== this.o.embedder.dimension ||
+        v.length !== space.dimension ||
         !v.every((x) => typeof x === "number" && Number.isFinite(x))
       ) {
-        throw invalid(`A vector example needs ${this.o.embedder.dimension} finite numbers.`, {
-          dimension: this.o.embedder.dimension,
+        throw invalid(`A vector example needs ${space.dimension} finite numbers in ${space.id}.`, {
+          space: space.id,
+          dimension: space.dimension,
         });
       }
       return Float32Array.from(v);
     }
-    if ("image" in ex) {
-      const bytes = fromBase64(ex.image);
-      if (this.o.embedder.paid !== true) {
-        return (await this.o.embedder.embedImages([bytes]))[0] as Float32Array;
-      }
-      return (await storedImageVector([this.engine], bytes)) ?? null;
+    if ("image" in ex || "audio" in ex) {
+      const modality = "image" in ex ? "image" : "audio";
+      if (!inputsOf(space).includes(modality)) return null;
+      const bytes = fromBase64("image" in ex ? ex.image : ex.audio);
+      if (space.paid === true) return this.storedByHash(space, modality, bytes);
+      const embed = modality === "image" ? space.embedImages : space.embedAudio;
+      return ((await embed?.call(space, [bytes])) ?? [])[0] ?? null;
     }
     const field = "id" in ex ? "id" : "uri";
     const value = "id" in ex ? ex.id : ex.uri;
@@ -387,14 +519,40 @@ export class LocalIndex implements Index {
         { field: "tree", op: "=", value: this.collection },
         { field, op: "=", value },
       ],
-      limit: 50,
+      limit: 1000,
     });
-    return found.find((h) => h.row.imageVec)?.row.imageVec ?? null;
+    return (
+      storedVector(
+        found.filter((h) => h.row.kind === "image" || h.row.kind === "audio"),
+        space.id,
+      ) ?? null
+    );
   }
 
-  async exampleVector(ex: Example): Promise<number[] | null> {
-    const vec = await this.vectorOf(ex);
+  async exampleVector(ex: Example, space?: string): Promise<number[] | null> {
+    const vec = await this.vectorIn(ex, this.spaceNamed(space));
     return vec === null ? null : Array.from(vec);
+  }
+
+  /** The vectors an example ranks by, one per space that has one; none at all is a refusal. */
+  private async exampleVectors(ex: Example, position: number): Promise<ExampleVector[]> {
+    const spaces = "vector" in ex ? [this.spaceNamed(ex.space)] : this.spaces;
+    const out: ExampleVector[] = [];
+    for (const space of spaces) {
+      const value = await this.vectorIn(ex, space);
+      if (value !== null) out.push({ space: space.id, value, example: position });
+    }
+    if (out.length > 0) return out;
+    const media = "image" in ex ? "image" : "audio" in ex ? "audio" : undefined;
+    if (media !== undefined && spaces.some((e) => e.paid === true && inputsOf(e).includes(media))) {
+      const bytes = fromBase64("image" in ex ? ex.image : (ex as { audio: string }).audio);
+      throw new GroveIndexError(
+        "invalid_input",
+        `This ${media} is not in the index, and a paid embedder embeds nothing for a query.`,
+        { details: { sha256: sha256Hex(bytes), reason: "not_indexed" } },
+      );
+    }
+    throw invalid(`No indexed media for ${JSON.stringify(ex)}.`, { example: ex });
   }
 
   async find(q: FindQuery): Promise<FindResult> {
@@ -409,61 +567,42 @@ export class LocalIndex implements Index {
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
     const fresh = await this.fresh();
     const builtFrom = (await this.store.builtFrom(this.collection)) ?? null;
-    const paid = this.o.embedder.paid === true;
 
     const words = q.words?.trim() ?? "";
-    const wordsVec =
-      words !== "" && !paid
-        ? ((await this.o.embedder.embedTexts([words]))[0] as Float32Array)
-        : undefined;
-    const exampleVecs: Float32Array[] = [];
-    for (const ex of examples) {
-      const vec = await this.vectorOf(ex);
-      if (vec === null) {
-        if ("image" in ex && paid) {
-          throw new GroveIndexError(
-            "invalid_input",
-            "This image is not in the index, and a paid embedder embeds nothing for a query.",
-            {
-              details: {
-                sha256: sha256Hex(fromBase64(ex.image)),
-                reason: "not_indexed",
-              },
-            },
-          );
-        }
-        throw invalid(`No indexed image for ${JSON.stringify(ex)}.`, { example: ex });
+    const vectors: QueryVectors = {};
+    if (words !== "") {
+      const free = this.spaces.filter((e) => e.paid !== true);
+      const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
+      if (free.length > 0) {
+        vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
+          string,
+          Float32Array
+        >;
       }
-      exampleVecs.push(vec);
+    }
+    if (examples.length > 0) {
+      vectors.examples = (
+        await Promise.all(examples.map((ex, i) => this.exampleVectors(ex, i)))
+      ).flat();
     }
 
-    const pool = poolFor(limit);
-    const queries = rankingQueries(words, wordsVec ? { words: wordsVec } : {}, pool);
-    const names: { signal: SignalName; example?: number }[] = queries.map((_, i) => ({
-      signal: wordsVec
-        ? (["words-image", "words-text", "words-fulltext"] as const)[i]!
-        : "words-fulltext",
-    }));
-    for (const [i, value] of exampleVecs.entries()) {
-      const vectors: QueryVectors = { like: value };
-      queries.push(...rankingQueries("", vectors, pool));
-      names.push({ signal: "example", example: i });
-    }
-
+    const rankings = rankingsFor(this.spaces, words, vectors, poolFor(limit));
     const asked = [{ store: this.store, filter: terms }];
     let ranked: Hit[];
     const signals = new Map<string, Signal[]>();
-    if (queries.length === 0) {
-      const rows = await rankAcross(asked, { limit }, {}, fields);
+    if (rankings.length === 0) {
+      const rows = await rankAcross(asked, { limit }, {}, fields, this.spaces);
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
-      const lists = await rankedLists(asked, queries, fields);
+      const lists = await rankedLists(asked, rankings, fields);
       ranked = lists.length === 1 ? bestViewPerDocument(lists[0] as Hit[]) : rrf(lists);
       lists.forEach((list, li) => {
-        const name = names[li] as { signal: SignalName; example?: number };
+        const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {
           const doc = documentOf(h);
           const signal: Signal = { signal: name.signal, rank: i + 1, score: h.score };
+          if (name.space !== undefined && name.signal !== "words-fulltext")
+            signal.space = name.space;
           if (name.example !== undefined) signal.example = name.example;
           signals.set(doc, [...(signals.get(doc) ?? []), signal]);
         });
@@ -479,9 +618,11 @@ export class LocalIndex implements Index {
           rank: i + 1,
           score,
           view: row.view,
+          media: row.kind,
           fields: { ...row.fields },
           signals: signals.get(documentOf({ row, score })) ?? [],
         };
+        if (row.anchor !== undefined) hit.anchor = row.anchor;
         if (row.text !== undefined) hit.text = row.text;
         return hit;
       });

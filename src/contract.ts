@@ -3,8 +3,19 @@
  * it takes and returns is plain data that survives a JSON round trip.
  */
 import { GroveIndexError } from "./errors.ts";
-import { poolFor, RRF_K } from "./find.ts";
-import { type Source, type SourceDocument, sha256Hex } from "./source.ts";
+import type { EmbedderInput } from "./embedder.ts";
+import { poolFor, RRF_K, type SignalName } from "./find.ts";
+import {
+  type Anchor,
+  type LoadedView,
+  type MediaKind,
+  type Source,
+  type SourceDocument,
+  sha256Hex,
+  type ViewKind,
+  viewKind,
+  viewSha256,
+} from "./source.ts";
 import type { BuiltFrom, FieldValue, Fields, FilterTerm } from "./store.ts";
 
 /** Which embedder built the vectors. */
@@ -15,41 +26,66 @@ export interface EmbedderIdentity {
   paid: boolean;
 }
 
-/** What an index is: its backend, collection, embedder and declared fields. */
+/** One vector space of an index: its embedder and what it takes in. */
+export type SpaceDescription = EmbedderIdentity & { inputs: EmbedderInput[] };
+
+/**
+ * What an index is: its backend, collection, embedder (the first space, which takes images and
+ * text), every space, the media it ranks, its transcriber if any, and declared fields.
+ */
 export interface IndexDescription {
   backend: string;
   collection: string;
   embedder: EmbedderIdentity;
+  spaces: SpaceDescription[];
+  media: MediaKind[];
+  transcriber?: { id: string; revision: string };
   fields: Fields;
 }
 
-/** A stored document by id or URI, an image's encoded bytes as base64, or a vector. */
-export type Example = { id: string } | { uri: string } | { image: string } | { vector: number[] };
+/**
+ * A stored document by id or URI, an image's or an audio clip's encoded bytes as base64, or a
+ * vector in the named space (the first space when absent).
+ */
+export type Example =
+  | { id: string }
+  | { uri: string }
+  | { image: string }
+  | { audio: string }
+  | { vector: number[]; space?: string };
 
 /**
- * A document's content hash and views; `image` is base64 and is sent only to sync, never to pending.
- * A caller that embedded a view sends its `vector` instead of the image, and may send `textVector`,
- * the vector of the document's text as the index composes it. A view may be sent as its `sha256` and
- * `mediaType` alone, for a server with a blob source to read.
+ * One view of a document. `image` and `audio` are base64 and are sent only to sync, never to
+ * pending. A caller that embedded a view sends its `vectors` by space instead of the bytes. A view
+ * may be sent as its `sha256` and `mediaType` alone, for a server with a blob source to read.
+ */
+export interface SyncView {
+  view: string;
+  kind?: ViewKind;
+  anchor?: Anchor;
+  sha256: string;
+  mediaType?: string;
+  image?: string;
+  audio?: string;
+  text?: string;
+  vectors?: Record<string, number[]>;
+}
+
+/**
+ * A document's content hash and views; `textVectors` are, by space, the vectors of the document's
+ * text as the index composes it, from a caller that embeds.
  */
 export interface SyncContent {
   sha256: string;
-  views: {
-    view: string;
-    sha256: string;
-    mediaType?: string;
-    image?: string;
-    vector?: number[];
-  }[];
-  textVector?: number[];
+  views: SyncView[];
+  textVectors?: Record<string, number[]>;
 }
 
 /** A listed document; `content` is present only once the backend asked for it. */
 export interface SyncDocument {
   id: string;
   uri: string;
-  size: number;
-  mtimeMs: number;
+  version: string;
   text?: string;
   fields?: Record<string, FieldValue>;
   content?: SyncContent;
@@ -59,16 +95,18 @@ export interface SyncRequest {
   documents: SyncDocument[];
   head?: string;
   rebuild?: boolean;
-  /** The embedder that made any vectors in the request. */
-  vectorsBy?: { id: string; revision: string };
+  /** The embedder of each space whose vectors the request carries. */
+  vectorsBy?: { id: string; revision: string }[];
 }
 
-/** View content hashes. */
+/** View content hashes of one kind. */
 export interface HeldViewsRequest {
   views: string[];
+  /** Whose vectors are asked after: `image` when absent. */
+  kind?: "image" | "audio";
 }
 
-/** The requested hashes whose image vectors the index already holds, in request order. */
+/** The requested hashes whose vectors the index already holds in every space taking the kind, in request order. */
 export interface HeldViewsResult {
   views: string[];
 }
@@ -80,13 +118,19 @@ export interface SyncResult {
   removed: number;
   embeddedImages: number;
   embeddedTexts: number;
+  embeddedAudio: number;
+  transcribedSeconds: number;
 }
 
-/** The work a sync would do, counted without embedding anything. */
+/** The work a sync would do, counted without embedding anything; totals are over spaces. */
 export interface PendingResult {
   needed: string[];
   images: number;
   texts: number;
+  audio: number;
+  spaces: { space: string; images: number; texts: number; audio: number }[];
+  audioWindows: number;
+  transcribeSeconds: number;
   fingerprint: string;
 }
 
@@ -98,11 +142,12 @@ export interface FindQuery {
   limit?: number;
 }
 
-export type SignalName = "words-image" | "words-text" | "words-fulltext" | "example";
+export type { SignalName } from "./find.ts";
 
-/** One ranking that placed a hit; `example` is the example's position in `like`. */
+/** One ranking that placed a hit; `space` names a vector ranking's space, `example` the example's position in `like`. */
 export interface Signal {
   signal: SignalName;
+  space?: string;
   example?: number;
   rank: number;
   score: number;
@@ -115,6 +160,10 @@ export interface IndexHit {
   rank: number;
   score: number;
   view: string;
+  /** The kind of the view that matched best. */
+  media: ViewKind;
+  /** Where in the document that view lies. */
+  anchor?: Anchor;
   fields: Record<string, FieldValue>;
   text?: string;
   signals: Signal[];
@@ -156,11 +205,11 @@ export interface Index {
   describe(): Promise<IndexDescription>;
   sync(request: SyncRequest): Promise<SyncResult>;
   pending(request: SyncRequest): Promise<PendingResult>;
-  /** Which of the given view hashes this index already holds image vectors for, so they need not be sent. */
+  /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   find(query: FindQuery): Promise<FindResult>;
-  /** The vector an example ranks by, or null when this index has no such document (or, under a paid embedder, no such image). */
-  exampleVector(example: Example): Promise<number[] | null>;
+  /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). */
+  exampleVector(example: Example, space?: string): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
   status(): Promise<IndexStatus>;
@@ -170,7 +219,7 @@ export const toBase64 = (bytes: Uint8Array): string => Buffer.from(bytes).toStri
 
 export const fromBase64 = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "base64"));
 
-const signalKey = (s: Signal): string => `${s.signal}:${s.example ?? ""}`;
+const signalKey = (s: Signal): string => `${s.signal}:${s.space ?? ""}:${s.example ?? ""}`;
 
 /** Reciprocal Rank Fusion over hits of any collections; a document is its collection and id. */
 export function fuseHits(lists: IndexHit[][], k = RRF_K): IndexHit[] {
@@ -218,10 +267,14 @@ export function fuseHits(lists: IndexHit[][], k = RRF_K): IndexHit[] {
 
 const SIGNAL_ORDER: Record<SignalName, number> = {
   "words-image": 0,
-  "words-text": 1,
-  "words-fulltext": 2,
-  example: 3,
+  "words-audio": 1,
+  "words-text": 2,
+  "words-fulltext": 3,
+  example: 4,
 };
+
+const spaceLabels = (d: IndexDescription): string[] =>
+  d.spaces.map((x) => `${x.id}@${x.revision}`).sort();
 
 /** One query across several indexes, each any implementation; their rankings fuse per signal. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
@@ -230,42 +283,44 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   if (indexes.length === 1) return first.find(query);
 
   const described = await Promise.all(indexes.map((i) => i.describe()));
-  const base = described[0]?.embedder;
+  const base = described[0] as IndexDescription;
   for (const d of described) {
-    if (
-      base !== undefined &&
-      (d.embedder.id !== base.id || d.embedder.revision !== base.revision)
-    ) {
+    if (JSON.stringify(spaceLabels(d)) !== JSON.stringify(spaceLabels(base))) {
       throw new GroveIndexError(
         "embedder_changed",
-        `The indexes were built by different embedders: ${base.id}@${base.revision} and ${d.embedder.id}@${d.embedder.revision}.`,
-        { details: { embedders: described.map((x) => `${x.embedder.id}@${x.embedder.revision}`) } },
+        `The indexes were built by different embedders: ${spaceLabels(base).join(", ")} and ${spaceLabels(d).join(", ")}.`,
+        { details: { embedders: described.map((x) => spaceLabels(x).join(", ")) } },
       );
     }
   }
 
   const examples = query.like === undefined ? [] : [query.like].flat();
   const resolved: Example[] = [];
-  for (const example of examples) {
+  const callerOf: number[] = [];
+  for (const [position, example] of examples.entries()) {
     if ("vector" in example) {
       resolved.push(example);
+      callerOf.push(position);
       continue;
     }
-    let vector: number[] | null = null;
-    for (const index of indexes) {
-      vector = await index.exampleVector(example);
-      if (vector !== null) break;
+    let found = false;
+    for (const space of base.spaces) {
+      for (const index of indexes) {
+        const vector = await index.exampleVector(example, space.id);
+        if (vector === null) continue;
+        resolved.push({ vector, space: space.id });
+        callerOf.push(position);
+        found = true;
+        break;
+      }
     }
-    if (vector === null) {
+    if (!found) {
       throw new GroveIndexError(
         "invalid_input",
-        `No indexed image for ${JSON.stringify(example)}.`,
-        {
-          details: { example },
-        },
+        `No indexed media for ${JSON.stringify(example)}.`,
+        { details: { example } },
       );
     }
-    resolved.push({ vector });
   }
 
   const limit = query.limit ?? 20;
@@ -281,7 +336,14 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
 
-  const all = results.flatMap((r) => r.hits);
+  const all = results.flatMap((r) =>
+    r.hits.map((h) => ({
+      ...h,
+      signals: h.signals.map((s) =>
+        s.example === undefined ? s : { ...s, example: callerOf[s.example] ?? s.example },
+      ),
+    })),
+  );
   if (!all.some((h) => h.signals.length > 0)) {
     const hits = all.slice(0, limit).map((h, i) => ({ ...h, rank: i + 1, signals: [] }));
     return { hits, fresh, indexes: freshness };
@@ -289,9 +351,13 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
 
   const keys = new Map<string, Signal>();
   for (const h of all) for (const s of h.signals) keys.set(signalKey(s), s);
+  const spaceIndex = (name: string | undefined): number =>
+    base.spaces.findIndex((x) => x.id === name);
   const ordered = [...keys.values()].sort(
     (a, b) =>
-      SIGNAL_ORDER[a.signal] - SIGNAL_ORDER[b.signal] || (a.example ?? 0) - (b.example ?? 0),
+      SIGNAL_ORDER[a.signal] - SIGNAL_ORDER[b.signal] ||
+      spaceIndex(a.space) - spaceIndex(b.space) ||
+      (a.example ?? 0) - (b.example ?? 0),
   );
   const lists = ordered.map((key) => {
     const carrying: { hit: IndexHit; signal: Signal }[] = [];
@@ -314,8 +380,7 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     id: d.id,
     uri: d.uri,
     path: d.id,
-    size: d.size,
-    mtimeMs: d.mtimeMs,
+    version: d.version,
     ...(d.text !== undefined && { text: d.text }),
     ...(d.fields !== undefined && { fields: d.fields }),
   };
@@ -323,11 +388,21 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
 
 function listing(docs: SourceDocument[]): SyncDocument[] {
   return docs.map((d) => {
-    const entry: SyncDocument = { id: d.id, uri: d.uri, size: d.size, mtimeMs: d.mtimeMs };
+    const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
     if (d.text !== undefined) entry.text = d.text;
     if (d.fields !== undefined) entry.fields = d.fields;
     return entry;
   });
+}
+
+/** A loaded view as sent: its media as base64 only when `withMedia`; its text and anchor always. */
+function syncView(v: LoadedView, withMedia: boolean): SyncView {
+  const out: SyncView = { view: v.view, kind: viewKind(v), sha256: viewSha256(v) };
+  if (v.anchor !== undefined) out.anchor = v.anchor;
+  if (withMedia && v.image !== undefined) out.image = toBase64(v.image);
+  if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
+  if (v.text !== undefined) out.text = v.text;
+  return out;
 }
 
 /** Syncs a source: lists it, then loads and sends only the documents the backend asks for. */
@@ -372,11 +447,7 @@ export async function syncSource(
       const loaded = await source.load(doc);
       content.set(id, {
         sha256: (loaded as { sha256?: string }).sha256 ?? sha256Hex(loaded.bytes),
-        views: loaded.views.map((v) => ({
-          view: v.view,
-          sha256: v.sha256 ?? sha256Hex(v.image),
-          image: toBase64(v.image),
-        })),
+        views: loaded.views.map((v) => syncView(v, true)),
       });
     }
     const request: SyncRequest = {
@@ -391,6 +462,8 @@ export async function syncSource(
     total.removed += result.removed;
     total.embeddedImages += result.embeddedImages;
     total.embeddedTexts += result.embeddedTexts;
+    total.embeddedAudio += result.embeddedAudio;
+    total.transcribedSeconds += result.transcribedSeconds;
     if (ids.every((id) => result.needed.includes(id))) {
       throw new GroveIndexError(
         "invalid_input",
@@ -404,7 +477,7 @@ export async function syncSource(
   return { ...total, needed: result.needed };
 }
 
-/** Counts a source's pending work: sends hashes and view names, never image bytes. */
+/** Counts a source's pending work: sends hashes, view names, anchors and texts, never image or audio bytes. */
 export async function pendingSource(
   index: Index,
   source: Source,
@@ -430,7 +503,7 @@ export async function pendingSource(
       ...entry,
       content: {
         sha256: (loaded as { sha256?: string }).sha256 ?? sha256Hex(loaded.bytes),
-        views: loaded.views.map((v) => ({ view: v.view, sha256: v.sha256 ?? sha256Hex(v.image) })),
+        views: loaded.views.map((v) => syncView(v, false)),
       },
     });
   }

@@ -15,10 +15,11 @@ import {
   type SyncContent,
   type SyncDocument,
   type SyncRequest,
+  type SyncView,
   type SyncResult,
   sourceDocument,
 } from "./contract.ts";
-import type { Embedder } from "./embedder.ts";
+import { type Embedder, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { documentText } from "./source.ts";
 import { DEFAULT_KEY_VARIABLE, isErrorCode, type Operation, operationPath } from "./wire.ts";
@@ -32,6 +33,8 @@ export interface RemoteIndexOptions {
   collection?: string;
   /** When given, this caller embeds and sends vectors, never media; otherwise the server embeds. */
   embedder?: Embedder;
+  /** Further spaces after `embedder`; with `embedder`, the caller's spaces must equal the server's. */
+  spaces?: Embedder[];
   fetch?: typeof fetch;
 }
 
@@ -42,7 +45,7 @@ export class RemoteIndex implements Index {
   private readonly url: string;
   private readonly key: string;
   private readonly collection: string;
-  private readonly embedder: Embedder | undefined;
+  private readonly spaces: Embedder[];
   private readonly fetcher: typeof fetch;
   private description: Promise<IndexDescription> | undefined;
 
@@ -52,7 +55,7 @@ export class RemoteIndex implements Index {
     this.url = o.url.slice(0, end);
     this.key = key;
     this.collection = o.collection ?? "default";
-    this.embedder = o.embedder;
+    this.spaces = o.embedder === undefined ? [] : [o.embedder, ...(o.spaces ?? [])];
     this.fetcher = o.fetch ?? globalThis.fetch;
   }
 
@@ -146,8 +149,13 @@ export class RemoteIndex implements Index {
     };
   }
 
-  async exampleVector(example: Example): Promise<number[] | null> {
-    return (await this.call<{ vector: number[] | null }>("example-vector", { example })).vector;
+  async exampleVector(example: Example, space?: string): Promise<number[] | null> {
+    return (
+      await this.call<{ vector: number[] | null }>("example-vector", {
+        example,
+        ...(space !== undefined && { space }),
+      })
+    ).vector;
   }
 
   rank(request: RankRequest): Promise<RankResult> {
@@ -156,27 +164,31 @@ export class RemoteIndex implements Index {
 
   async sync(request: SyncRequest): Promise<SyncResult> {
     const withContent = request.documents.filter((d) => d.content !== undefined);
-    if (withContent.length === 0 && this.embedder === undefined) {
+    if (withContent.length === 0 && this.spaces.length === 0) {
       return this.call("sync", request);
     }
     return this.call("sync", await this.prepared(request, withContent));
   }
 
-  private async held(documents: SyncDocument[]): Promise<Set<string>> {
-    const hashes = [
-      ...new Set(
-        documents.flatMap((d) =>
-          (d.content?.views ?? []).filter((v) => v.image !== undefined).map((v) => v.sha256),
+  private async held(documents: SyncDocument[]): Promise<Record<"image" | "audio", Set<string>>> {
+    const held = { image: new Set<string>(), audio: new Set<string>() };
+    for (const kind of ["image", "audio"] as const) {
+      const hashes = [
+        ...new Set(
+          documents.flatMap((d) =>
+            (d.content?.views ?? []).filter((v) => v[kind] !== undefined).map((v) => v.sha256),
+          ),
         ),
-      ),
-    ];
-    if (hashes.length === 0) return new Set();
-    return new Set((await this.heldViews({ views: hashes })).views);
+      ];
+      if (hashes.length > 0)
+        held[kind] = new Set((await this.heldViews({ views: hashes, kind })).views);
+    }
+    return held;
   }
 
   private async prepared(request: SyncRequest, withContent: SyncDocument[]): Promise<SyncRequest> {
-    const embedder = this.embedder;
-    if (embedder === undefined) {
+    const spaces = this.spaces;
+    if (spaces.length === 0) {
       const held = await this.held(withContent);
       return {
         ...request,
@@ -187,10 +199,15 @@ export class RemoteIndex implements Index {
                 ...d,
                 content: {
                   ...d.content,
-                  views: d.content.views.map((v) => {
-                    if (v.image === undefined || !held.has(v.sha256)) return v;
-                    const { image: _image, ...rest } = v;
-                    return rest;
+                  views: d.content.views.map((v): SyncView => {
+                    const { image, audio, ...rest } = v;
+                    const keepImage = image !== undefined && !held.image.has(v.sha256);
+                    const keepAudio = audio !== undefined && !held.audio.has(v.sha256);
+                    return {
+                      ...rest,
+                      ...(keepImage && { image }),
+                      ...(keepAudio && { audio }),
+                    };
                   }),
                 },
               },
@@ -199,52 +216,101 @@ export class RemoteIndex implements Index {
     }
 
     const served = await this.describeServer();
-    if (served.embedder.id !== embedder.id || served.embedder.revision !== embedder.revision) {
+    const label = (xs: { id: string; revision: string }[]) =>
+      xs.map((x) => `${x.id}@${x.revision}`).sort();
+    if (JSON.stringify(label(served.spaces)) !== JSON.stringify(label(spaces))) {
       throw new GroveIndexError(
         "embedder_changed",
-        `The remote index was built by ${served.embedder.id}@${served.embedder.revision}, not ${embedder.id}@${embedder.revision}.`,
+        `The remote index was built by ${label(served.spaces).join(", ")}, not ${label(spaces).join(", ")}.`,
         {
           details: {
-            remote: { id: served.embedder.id, revision: served.embedder.revision },
-            local: { id: embedder.id, revision: embedder.revision },
+            remote: served.spaces.map(({ id, revision }) => ({ id, revision })),
+            local: spaces.map(({ id, revision }) => ({ id, revision })),
           },
         },
       );
     }
     const held = await this.held(withContent);
-    const toEmbed = new Map<string, string>();
+
+    const media = { image: new Map<string, string>(), audio: new Map<string, string>() };
+    const texts = new Set<string>();
     for (const d of withContent) {
+      texts.add(documentText(sourceDocument(d), served.fields));
       for (const v of d.content?.views ?? []) {
-        if (v.image !== undefined && !held.has(v.sha256) && !toEmbed.has(v.sha256)) {
-          toEmbed.set(v.sha256, v.image);
+        for (const kind of ["image", "audio"] as const) {
+          const bytes = v[kind];
+          if (bytes !== undefined && !held[kind].has(v.sha256)) media[kind].set(v.sha256, bytes);
         }
+        if (v.text !== undefined) texts.add(v.text);
       }
     }
-    const hashes = [...toEmbed.keys()];
-    const imageVectors =
-      hashes.length === 0
-        ? []
-        : await embedder.embedImages(hashes.map((h) => fromBase64(toEmbed.get(h) as string)));
-    const vectorOf = new Map(hashes.map((h, i) => [h, Array.from(imageVectors[i] ?? [])]));
-
-    const texts = withContent.map((d) => documentText(sourceDocument(d), served.fields));
-    const textVectors = texts.length === 0 ? [] : await embedder.embedTexts(texts);
-    const textVectorOf = new Map(
-      withContent.map((d, i) => [d.id, Array.from(textVectors[i] ?? [])]),
-    );
+    const vectorsBy = new Map<string, Map<string, number[]>>();
+    const put = (space: Embedder, key: string, vecs: Float32Array[], keys: string[]) => {
+      const mine = vectorsBy.get(space.id) ?? new Map<string, number[]>();
+      keys.forEach((k, i) => mine.set(`${key}\0${k}`, Array.from(vecs[i] ?? [])));
+      vectorsBy.set(space.id, mine);
+    };
+    for (const space of spaces) {
+      const takes = inputsOf(space);
+      const imageHashes = [...media.image.keys()];
+      if (takes.includes("image") && imageHashes.length > 0) {
+        const bytes = imageHashes.map((h) => fromBase64(media.image.get(h) as string));
+        put(
+          space,
+          "image",
+          await (space.embedImages as NonNullable<Embedder["embedImages"]>)(bytes),
+          imageHashes,
+        );
+      }
+      const audioHashes = [...media.audio.keys()];
+      if (takes.includes("audio") && audioHashes.length > 0) {
+        const bytes = audioHashes.map((h) => fromBase64(media.audio.get(h) as string));
+        put(
+          space,
+          "audio",
+          await (space.embedAudio as NonNullable<Embedder["embedAudio"]>)(bytes),
+          audioHashes,
+        );
+      }
+      const all = [...texts];
+      if (takes.includes("text") && all.length > 0) {
+        put(space, "text", await space.embedTexts(all), all);
+      }
+    }
+    const vectorFor = (space: Embedder, key: string, k: string) =>
+      vectorsBy.get(space.id)?.get(`${key}\0${k}`);
 
     const documents = request.documents.map((d): SyncDocument => {
       if (d.content === undefined) return d;
+      const text = documentText(sourceDocument(d), served.fields);
+      const textVectors: Record<string, number[]> = {};
+      for (const space of spaces) {
+        const vec = vectorFor(space, "text", text);
+        if (vec !== undefined) textVectors[space.id] = vec;
+      }
       const content: SyncContent = {
         sha256: d.content.sha256,
-        views: d.content.views.map((v) => {
-          if (v.image === undefined) return v;
-          const vector = vectorOf.get(v.sha256);
-          return vector === undefined
-            ? { view: v.view, sha256: v.sha256 }
-            : { view: v.view, sha256: v.sha256, vector };
+        views: d.content.views.map((v): SyncView => {
+          const { image: _image, audio: _audio, vectors: _sent, ...rest } = v;
+          const modality =
+            v.kind === "audio"
+              ? "audio"
+              : v.kind === undefined || v.kind === "image"
+                ? "image"
+                : "text";
+          const vectors: Record<string, number[]> = {};
+          for (const space of spaces) {
+            const vec =
+              modality === "text"
+                ? v.text === undefined
+                  ? undefined
+                  : vectorFor(space, "text", v.text)
+                : vectorFor(space, modality, v.sha256);
+            if (vec !== undefined) vectors[space.id] = vec;
+          }
+          return Object.keys(vectors).length > 0 ? { ...rest, vectors } : rest;
         }),
-        textVector: textVectorOf.get(d.id) as number[],
+        textVectors,
       };
       return { ...d, content };
     });
@@ -252,7 +318,7 @@ export class RemoteIndex implements Index {
       ...request,
       documents,
       ...(withContent.length > 0 && {
-        vectorsBy: { id: embedder.id, revision: embedder.revision },
+        vectorsBy: spaces.map(({ id, revision }) => ({ id, revision })),
       }),
     };
   }

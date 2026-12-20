@@ -167,16 +167,15 @@ describe("a GroveIndex server over loopback HTTP", () => {
         {
           id: "x/doc",
           uri: "doc://x/doc",
-          size: 1,
-          mtimeMs: 1,
+          version: "1:1",
           content: {
             sha256: "abc",
             views: [{ view: "", sha256: "abc" }],
-            textVector: new Array(embedder.dimension).fill(0.1),
+            textVectors: { scripted: new Array(embedder.dimension).fill(0.1) },
           },
         },
       ],
-      vectorsBy: { id: "scripted", revision: "other-revision" },
+      vectorsBy: [{ id: "scripted", revision: "other-revision" }],
     };
     const calls: [string, (i: Index) => Promise<unknown>][] = [
       ["unknown field", (i) => i.find({ where: "nosuchfield = 1" })],
@@ -258,15 +257,14 @@ describe("a GroveIndex server over loopback HTTP", () => {
       for (const view of contentViews(r)) assert.equal("image" in view, false);
     }
     for (const r of withContent) {
-      assert.deepEqual(r.body.vectorsBy, {
-        id: callerEmbedder.id,
-        revision: callerEmbedder.revision,
-      });
+      assert.deepEqual(r.body.vectorsBy, [
+        { id: callerEmbedder.id, revision: callerEmbedder.revision },
+      ]);
       for (const d of r.body.documents.filter((x) => x.content)) {
-        assert.equal(d.content?.textVector?.length, callerEmbedder.dimension);
+        assert.equal(d.content?.textVectors?.[callerEmbedder.id]?.length, callerEmbedder.dimension);
         assert.ok(d.content?.views.length);
         for (const v of d.content?.views ?? []) {
-          assert.equal(v.vector?.length, callerEmbedder.dimension);
+          assert.equal(v.vectors?.[callerEmbedder.id]?.length, callerEmbedder.dimension);
         }
       }
     }

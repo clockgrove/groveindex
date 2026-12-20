@@ -129,6 +129,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
             rank: h.rank,
             score: h.score,
             view: h.view,
+            media: h.media,
+            ...(h.anchor !== undefined && { anchor: h.anchor }),
             signals: h.signals,
             shared: {
               id: h.id,

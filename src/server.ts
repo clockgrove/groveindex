@@ -7,7 +7,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
-import { type Index, type SyncRequest, toBase64 } from "./contract.ts";
+import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { sha256Hex } from "./source.ts";
 import {
@@ -43,7 +43,14 @@ export interface GroveIndexServer {
 
 const digest = (s: string): Buffer => createHash("sha256").update(s).digest();
 
-/** The request with each byte-less view's image read from the source and checked against its hash. */
+/** Whether a view is sent as its hash and media type alone, for the blob source to fill in. */
+const byteless = (v: SyncView): boolean =>
+  v.mediaType !== undefined &&
+  v.image === undefined &&
+  v.audio === undefined &&
+  v.vectors === undefined;
+
+/** The request with each byte-less view's bytes read from the source and checked against its hash. */
 async function resolveViews(
   request: SyncRequest,
   index: Index,
@@ -51,16 +58,28 @@ async function resolveViews(
 ): Promise<SyncRequest> {
   const pending = request.documents.flatMap((d) =>
     (d.content?.views ?? [])
-      .filter((v) => v.mediaType !== undefined && v.image === undefined && v.vector === undefined)
-      .map((v) => ({ id: d.id, view: v.view, sha256: v.sha256 })),
+      .filter(byteless)
+      .map((v) => ({ id: d.id, view: v.view, sha256: v.sha256, kind: v.kind ?? "image" })),
   );
   if (pending.length === 0) return request;
-  const held = new Set(
-    (await index.heldViews({ views: [...new Set(pending.map((p) => p.sha256))] })).views,
-  );
-  const images = new Map<string, string>();
+  const held = new Set<string>();
+  for (const kind of ["image", "audio"] as const) {
+    const hashes = [
+      ...new Set(
+        pending
+          .filter((p) => (p.kind === "audio" ? "audio" : "image") === kind)
+          .map((p) => p.sha256),
+      ),
+    ];
+    if (hashes.length === 0) continue;
+    for (const h of (await index.heldViews({ views: hashes, kind })).views)
+      held.add(`${kind}\0${h}`);
+  }
+  const blobKindOf = (kind: string): "image" | "audio" => (kind === "audio" ? "audio" : "image");
+  const blobs = new Map<string, string>();
   for (const p of pending) {
-    if (held.has(p.sha256) || images.has(p.sha256)) continue;
+    const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
+    if (held.has(mine) || blobs.has(p.sha256)) continue;
     const read = await source.read(p.sha256);
     if (!read.found) {
       throw new GroveIndexError(
@@ -82,7 +101,7 @@ async function resolveViews(
         },
       );
     }
-    images.set(p.sha256, toBase64(read.bytes));
+    blobs.set(p.sha256, toBase64(read.bytes));
   }
   return {
     ...request,
@@ -94,13 +113,9 @@ async function resolveViews(
             content: {
               ...d.content,
               views: d.content.views.map((v) => {
-                const image = images.get(v.sha256);
-                return v.mediaType !== undefined &&
-                  v.image === undefined &&
-                  v.vector === undefined &&
-                  image !== undefined
-                  ? { ...v, image }
-                  : v;
+                const bytes = blobs.get(v.sha256);
+                if (!byteless(v) || bytes === undefined) return v;
+                return v.kind === "audio" ? { ...v, audio: bytes } : { ...v, image: bytes };
               }),
             },
           },
@@ -224,7 +239,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "find":
         return c.json(await index.find(body));
       case "example-vector":
-        return c.json({ vector: await index.exampleVector((body as { example: never }).example) });
+        return c.json({
+          vector: await index.exampleVector(
+            (body as { example: never }).example,
+            (body as { space?: string }).space,
+          ),
+        });
       case "rank":
         return c.json(await index.rank(body));
     }
