@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -52,7 +53,7 @@ describe("gidx --allow-retention", () => {
     new Promise((resolve) => {
       execFile(
         process.execPath,
-        ["--import", preload, "src/cli.ts", ...args, "--folder", at],
+        ["--import", pathToFileURL(preload).href, "src/cli.ts", ...args, "--folder", at],
         { cwd: ROOT, env: { ...process.env, GIDX_TEST_KEY: "sk-retention-SECRET" } },
         (error, stdout, stderr) => {
           const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
@@ -117,7 +118,7 @@ describe("the MCP server's retention settings", () => {
           command: process.execPath,
           args: [
             "--import",
-            fetchStub,
+            pathToFileURL(fetchStub).href,
             "src/cli.ts",
             "mcp",
             "--allow-retention",
