@@ -158,6 +158,19 @@ describe("searchPublic", () => {
     assert.equal(server.requests.length, 0);
   });
 
+  it("rejects an embedder that takes no images and makes no request", async () => {
+    const { server, providers } = await setup();
+    const textOnly = new ScriptedEmbedder();
+    const embedder = {
+      id: "text-only",
+      revision: textOnly.revision,
+      dimension: textOnly.dimension,
+      embedTexts: (t: string[]) => textOnly.embedTexts(t),
+    };
+    await rejects(searchPublic({ words: "red fox" }, { embedder, providers }));
+    assert.equal(server.requests.length, 0);
+  });
+
   it("records every request, survives a failing provider and a missing thumbnail", async () => {
     const beta = BETA.map((b) => (b.id === "b2" ? { ...b, thumb404: true } : b));
     const { server, providers, embedder } = await setup([], ALPHA, beta);

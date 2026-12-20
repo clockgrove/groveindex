@@ -64,6 +64,15 @@ export async function searchPublic(
   if (typeof query.words !== "string" || query.words.trim() === "") {
     invalid("words are empty", "Words are required; an example only re-ranks.");
   }
+  const embedImagesOf = o.embedder.embedImages;
+  if (!embedImagesOf) {
+    invalid(
+      "the embedder takes no images",
+      "Public search ranks thumbnails: pass an embedder of the image-text space.",
+      { space: o.embedder.id },
+    );
+  }
+  const embedImages = (images: Uint8Array[]) => embedImagesOf.call(o.embedder, images);
   const limit = query.limit ?? 10;
   if (!Number.isInteger(limit) || limit < 0) {
     invalid("limit must be a non-negative integer", "Pass a whole number of hits, 0 or more.", {
@@ -193,7 +202,7 @@ export async function searchPublic(
   if (withBytes.length > 0) {
     let vectors: Float32Array[] | undefined;
     try {
-      vectors = await o.embedder.embedImages(withBytes.map((c) => c.bytes as Uint8Array));
+      vectors = await embedImages(withBytes.map((c) => c.bytes as Uint8Array));
     } catch {
       // one undecodable thumbnail rejects the batch: embed each alone to find it
     }
@@ -204,7 +213,7 @@ export async function searchPublic(
     } else {
       for (const c of withBytes) {
         try {
-          [c.vector] = await o.embedder.embedImages([c.bytes as Uint8Array]);
+          [c.vector] = await embedImages([c.bytes as Uint8Array]);
         } catch (e) {
           // a thumbnail the image model cannot read is ranked by the provider's order only
           recordFailure(c.provider, "thumbnail", c.candidate.thumbnail, e);
@@ -216,7 +225,7 @@ export async function searchPublic(
   if (query.example) {
     if ("vector" in query.example) example = Float32Array.from(query.example.vector);
     else {
-      const [v] = await o.embedder.embedImages([Buffer.from(query.example.image, "base64")]);
+      const [v] = await embedImages([Buffer.from(query.example.image, "base64")]);
       example = v;
     }
   }
