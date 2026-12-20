@@ -380,16 +380,19 @@ describe("bedrock route", () => {
     assert.equal(h.seen.length, 0);
   });
 
-  it("maps a throttling response to rate_limited", async () => {
+  it("retries a throttling response, then maps it to rate_limited with retryAfterMs", async () => {
     const h = handler(() => ({
       statusCode: 429,
-      headers: { "x-amzn-errortype": "ThrottlingException" },
+      headers: { "x-amzn-errortype": "ThrottlingException", "retry-after": "2" },
       json: THROTTLED,
     }));
     await assert.rejects(
       embedder(TITAN, h).embedTexts(["a"]),
-      (err: unknown) => (err as { code: string }).code === "rate_limited",
+      (err: unknown) =>
+        (err as { code: string }).code === "rate_limited" &&
+        (err as { details: { retryAfterMs?: number } }).details.retryAfterMs === 2000,
     );
+    assert.equal(h.seen.length, 3);
   });
 
   it("a model with no request shape or a missing region is invalid_input", async () => {
