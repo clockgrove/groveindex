@@ -10,6 +10,7 @@ import type { PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
 import { exampleFromFile, indexFolder } from "./surface.ts";
 import { packageVersion } from "./version.ts";
+import { putDocument as wirePutDocument } from "./wire.ts";
 
 export interface McpContext {
   /** The folder `index` indexes and example files are read from. */
@@ -58,46 +59,27 @@ async function toExample(folder: string, e: z.infer<typeof exampleInput>): Promi
   return e;
 }
 
-const anchorSchema = z.union([
-  z.object({ startS: z.number(), endS: z.number() }),
-  z.object({
-    page: z.number(),
-    bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
-  }),
-  z.object({ section: z.array(z.string()) }),
-  z.object({ sheet: z.string(), range: z.string() }),
-  z.object({ slide: z.number() }),
-  z.object({ fragment: z.string() }),
-]);
+const wire = wirePutDocument.shape;
 
-const putDocument = z
-  .object({
-    id: z.string().describe("the id you choose; putting the same id again replaces the document"),
-    markdown: z.string().optional().describe("the document's text, as markdown"),
-    bytes: z.string().optional().describe("the file's bytes, base64; give mediaType with it"),
-    mediaType: z
-      .string()
-      .optional()
-      .describe("the media type of bytes, e.g. image/png or text/markdown"),
+/** The wire's document, described for an agent, with `file`: a path the MCP server reads. */
+const putDocument = wirePutDocument
+  .extend({
+    id: wire.id.describe("the id you choose; putting the same id again replaces the document"),
+    markdown: wire.markdown.describe("the document's text, as markdown"),
+    bytes: wire.bytes.describe("the file's bytes, base64; give mediaType with it"),
+    mediaType: wire.mediaType.describe("the media type of bytes, e.g. image/png or text/markdown"),
     file: z
       .string()
       .optional()
       .describe("a path to a saved tool result, so a large result is not re-emitted"),
-    uri: z.string().optional().describe("where the document lives, if anywhere"),
-    fields: z
-      .record(z.string(), z.union([z.string(), z.number(), z.array(z.string())]))
-      .optional()
-      .describe("values to filter by with `where`"),
-    metadata: z.record(z.string(), z.unknown()).optional().describe("anything else to keep"),
-    anchors: z
-      .array(z.object({ anchor: anchorSchema, text: z.string() }))
-      .optional()
-      .describe("passages of the document with where each lies"),
-    screenshot: z.string().optional().describe("an image of the document, base64"),
-    collection: z.string().optional(),
-    via: z.string().optional().describe("the tool that supplied it"),
-    sourceUri: z.string().optional().describe("the URL or path it was fetched from"),
-    retrievedAt: z.string().optional().describe("when it was fetched, ISO 8601"),
+    uri: wire.uri.describe("where the document lives, if anywhere"),
+    fields: wire.fields.describe("values to filter by with `where`"),
+    metadata: wire.metadata.describe("anything else to keep"),
+    anchors: wire.anchors.describe("passages of the document with where each lies"),
+    screenshot: wire.screenshot.describe("an image of the document, base64"),
+    via: wire.via.describe("the tool that supplied it"),
+    sourceUri: wire.sourceUri.describe("the URL or path it was fetched from"),
+    retrievedAt: wire.retrievedAt.describe("when it was fetched, ISO 8601"),
   })
   .strict();
 

@@ -157,6 +157,8 @@ export function parsePutBody(raw: string, id?: string): PutDocument[] {
     }
     return [doc as unknown as PutDocument];
   }
+  // --id says the body is one markdown document, whatever its first character.
+  if (id !== undefined) return [{ id, markdown: text }];
   const json = (source: string, where: string): unknown => {
     try {
       return JSON.parse(source);
@@ -188,8 +190,7 @@ export function parsePutBody(raw: string, id?: string): PutDocument[] {
     });
     return docs;
   }
-  if (id === undefined) throw badInput("give --id or an id in the frontmatter");
-  return [{ id, markdown: text }];
+  throw badInput("give --id or an id in the frontmatter");
 }
 
 export async function readStdin(): Promise<string> {

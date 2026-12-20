@@ -111,6 +111,26 @@ function suite(
       assert.equal(JSON.parse(none.stderr).error.code, "invalid_input");
     });
 
+    test("--id takes the body as markdown whatever it starts with", async () => {
+      const link = await run(
+        ["put", "--id", "notes/link"],
+        "[Skip to content](#main)\n# Kestrels\nKestrels hover over verges.",
+      );
+      assert.equal(link.code, 0, link.stderr);
+      const brace = await run(["put", "--id", "notes/brace"], "{curly} herons wade.");
+      assert.equal(brace.code, 0, brace.stderr);
+      assert.equal((await find("kestrels hover verges"))[0]?.id, "notes/link");
+      assert.equal((await find("curly herons wade"))[0]?.id, "notes/brace");
+    });
+
+    test("a frontmatter key outside the document is refused, on either backend", async () => {
+      const r = await run(["put", "--json"], "---\nid: notes/t\ntitle: Swifts\n---\nSwifts.");
+      assert.equal(r.code, 1);
+      const error = JSON.parse(r.stderr).error;
+      assert.equal(error.code, "invalid_input");
+      assert.match(error.message, /title/);
+    });
+
     test("canonical JSON: one document, an array, and JSONL", async () => {
       const one = await run(
         ["put"],

@@ -66,9 +66,37 @@ function checkSize(id: string, size: number, limit: number): void {
   }
 }
 
+/** Every key a put document may carry; any other is refused, as the wire and MCP schemas refuse it. */
+const PUT_KEYS = [
+  "id",
+  "markdown",
+  "bytes",
+  "mediaType",
+  "file",
+  "uri",
+  "fields",
+  "metadata",
+  "anchors",
+  "screenshot",
+  "collection",
+  "via",
+  "sourceUri",
+  "retrievedAt",
+] as const satisfies readonly (keyof PutDocument)[];
+type MissingPutKey = Exclude<keyof PutDocument, (typeof PUT_KEYS)[number]>;
+const _allPutKeys: [MissingPutKey] extends [never] ? true : MissingPutKey = true;
+const PUT_KEY_SET: ReadonlySet<string> = new Set(PUT_KEYS);
+
 function checkShape(doc: PutDocument): void {
   if (typeof doc?.id !== "string" || doc.id === "") {
     throw invalid("A document needs a non-empty id.");
+  }
+  const unknown = Object.keys(doc).filter((k) => !PUT_KEY_SET.has(k));
+  if (unknown.length > 0) {
+    throw invalid(`Document "${doc.id}" has unrecognized keys: ${unknown.join(", ")}.`, {
+      id: doc.id,
+      keys: unknown,
+    });
   }
   const bodies = [doc.markdown, doc.bytes, doc.file].filter((b) => b !== undefined).length;
   if (bodies !== 1) {

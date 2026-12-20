@@ -47,7 +47,8 @@ const scalar = z.union([z.string(), z.number(), z.boolean()]);
 
 const vectorsBySpace = z.record(z.string(), vector);
 
-const anchor = z.union([
+/** An anchor: where a passage lies in its document. */
+export const anchor = z.union([
   z.object({ startS: z.number(), endS: z.number() }),
   z.object({
     page: z.number(),
@@ -127,7 +128,8 @@ const heldViews = z.object({
 const exampleVector = z.object({ example, space: z.string().optional() });
 const rank = z.object({ ids: z.array(z.string()) });
 
-const putDocument = z
+/** A document put over the wire: the server reads no path, so it has no `file`. */
+export const putDocument = z
   .object({
     id: z.string(),
     markdown: z.string().optional(),

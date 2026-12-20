@@ -219,7 +219,11 @@ async function missingBy(
 }
 
 /** Throws `invalid_input` when an item's path is held by a document of another origin. */
-function assertNotHeldElsewhere(held: SourceRow[], items: SourceDocument[], origin: string): void {
+export function assertNotHeldElsewhere(
+  held: SourceRow[],
+  items: SourceDocument[],
+  origin: string,
+): void {
   const byPath = new Map(held.map((s) => [s.path, s.origin]));
   for (const item of items) {
     const other = byPath.get(item.path);

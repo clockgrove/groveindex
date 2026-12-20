@@ -51,6 +51,7 @@ import {
   storedVector,
 } from "./find.ts";
 import {
+  assertNotHeldElsewhere,
   embedderKey,
   modalityOf,
   pendingWork,
@@ -222,19 +223,7 @@ export class LocalIndex implements Index {
   }
 
   private async heldElsewhere(docs: SourceDocument[], origin: string): Promise<void> {
-    const held = new Map(
-      (await this.store.sources(this.collection)).map((s) => [s.path, s.origin]),
-    );
-    for (const d of docs) {
-      const other = held.get(d.path);
-      if (other !== undefined && other !== origin) {
-        throw invalid(`Document "${d.id}" is held by origin "${other}".`, {
-          id: d.id,
-          origin: other,
-          by: origin,
-        });
-      }
-    }
+    assertNotHeldElsewhere(await this.store.sources(this.collection), docs, origin);
   }
 
   private async knownOf(origin: string): Promise<Map<string, SourceRow>> {

@@ -262,6 +262,10 @@ describe("put and remove", () => {
     );
     await assert.rejects(index.put({ id: "", markdown: "x" }), code("invalid_input"));
     await assert.rejects(
+      index.put({ id: "a", markdown: "x", title: "T" } as PutDocument),
+      code("invalid_input", "title"),
+    );
+    await assert.rejects(
       index.put([
         { id: "a", markdown: "x" },
         { id: "a", markdown: "y" },
