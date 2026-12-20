@@ -3,6 +3,7 @@ import { after, before, describe, it } from "node:test";
 import type { Embedder } from "../src/embedder.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { outliers, type SearchIndex } from "../src/find.ts";
+import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, openProject, projectRoot, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
@@ -105,19 +106,20 @@ describe("the search index", () => {
     await index.index({ rebuild: true });
   });
 
-  it("a lone find refuses another route or model on the same tables", async () => {
-    await index.index();
+  it("a lone find refuses another embedder on a store without per-revision tables", async () => {
+    const store = new MemoryStore();
+    const built = await openProject({ root, dir, embedder, store });
+    await built.index();
+    built.close();
     const inner = new ScriptedEmbedder();
-    const routed: Embedder = {
+    const other: Embedder = {
       id: "scripted",
-      revision: "1",
-      route: "elsewhere",
-      model: "other-model",
+      revision: "2",
       dimension: inner.dimension,
       embedImages: (images) => inner.embedImages(images),
       embedTexts: (texts) => inner.embedTexts(texts),
     };
-    const changed = await openProject({ root, dir, embedder: routed });
+    const changed = await openProject({ root, dir, embedder: other, store });
     try {
       await assert.rejects(
         changed.find({ words: "lantern" }),

@@ -219,10 +219,10 @@ export interface SearchIndexOptions {
 }
 
 const sameEmbedder = (a: EmbedderRecord, b: EmbedderRecord): boolean =>
-  a.id === b.id && a.revision === b.revision && a.route === b.route && a.model === b.model;
+  a.id === b.id && a.revision === b.revision;
 
-const embedderLabel = (r: Pick<EmbedderRecord, "id" | "revision" | "route" | "model">): string =>
-  r.route !== undefined ? `${r.id} ${r.route}/${r.model}` : `${r.id}@${r.revision}`;
+const embedderLabel = (r: Pick<EmbedderRecord, "id" | "revision">): string =>
+  `${r.id}@${r.revision}`;
 
 /**
  * Whether a shared store is fresh for its source: built at the source's head, or at a commit since
@@ -420,8 +420,8 @@ export class SearchIndex {
   /**
    * One embedder per index: a store built by another embedder is rebuilt, never mixed. With
    * `sameTablesOnly`, a LanceDB store whose recorded embedder has another `id@revision` passes,
-   * as that revision ranks in tables of its own; a route or model change on the same tables, or
-   * any change on a store without per-revision tables, still refuses.
+   * as that revision ranks in tables of its own; any change on a store without per-revision
+   * tables still refuses.
    */
   async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<void> {
     const built = await this.store.embedder();
@@ -442,21 +442,16 @@ export class SearchIndex {
   }
 
   async status(): Promise<{
-    embedder: Pick<EmbedderRecord, "id" | "revision" | "route" | "model">;
+    embedder: Pick<EmbedderRecord, "id" | "revision">;
     recordedEmbedder: EmbedderRecord | null;
     files: number;
     builtFrom: BuiltFrom | null;
     fresh: boolean;
   }> {
-    const { id, revision, route, model } = this.embedder;
+    const { id, revision } = this.embedder;
     const builtFrom = await this.store.builtFrom(this.tree);
     return {
-      embedder: {
-        id,
-        revision,
-        ...(route !== undefined && { route }),
-        ...(model !== undefined && { model }),
-      },
+      embedder: { id, revision },
       recordedEmbedder: (await this.store.embedder()) ?? null,
       files: (await this.store.sources(this.tree)).length,
       builtFrom: builtFrom ?? null,

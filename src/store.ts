@@ -114,8 +114,6 @@ export interface CachedVector {
 export interface EmbedderRecord {
   id: string;
   revision: string;
-  route?: string;
-  model?: string;
   dimension: number;
 }
 

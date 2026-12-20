@@ -175,13 +175,7 @@ export class LanceStore implements Store {
       ]);
     }
     if (name === EMBEDDER_TABLE) {
-      return new Schema([
-        str("id", false),
-        str("revision", false),
-        str("route"),
-        str("model"),
-        num("dimension"),
-      ]);
+      return new Schema([str("id", false), str("revision", false), num("dimension")]);
     }
     return new Schema([str("tree", false), str("head", false), str("at", false)]);
   }
@@ -357,8 +351,6 @@ export class LanceStore implements Store {
       revision: o.revision as string,
       dimension: o.dimension as number,
     };
-    if (typeof o.route === "string") record.route = o.route;
-    if (typeof o.model === "string") record.model = o.model;
     return record;
   }
 
@@ -368,8 +360,6 @@ export class LanceStore implements Store {
     const row = {
       id: record.id,
       revision: record.revision,
-      route: record.route ?? null,
-      model: record.model ?? null,
       dimension: record.dimension,
     };
     await t.add(this.m.lancedb.makeArrowTable([row], { schema: this.schemas(EMBEDDER_TABLE) }));

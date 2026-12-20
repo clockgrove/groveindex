@@ -39,8 +39,6 @@ export interface RefreshOptions {
 export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   id: e.id,
   revision: e.revision,
-  ...(e.route !== undefined && { route: e.route }),
-  ...(e.model !== undefined && { model: e.model }),
   dimension: e.dimension,
 });
 
