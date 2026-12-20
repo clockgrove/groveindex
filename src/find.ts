@@ -8,6 +8,7 @@ import { GroveIndexError } from "./errors.ts";
 import {
   embedderKey,
   embedderRecord,
+  widenedRecords,
   pendingWork,
   refreshTree,
   type PendingWork,
@@ -378,7 +379,7 @@ export async function startOver(
       await store.putSources(others);
     }
   }
-  await store.recordEmbedders(current);
+  await store.recordEmbedders(widenedRecords(built, current) ?? current);
 }
 
 export interface SearchIndexOptions {
@@ -640,15 +641,18 @@ export class SearchIndex {
   async status(): Promise<{
     embedder: Pick<EmbedderRecord, "id" | "revision">;
     recordedEmbedder: EmbedderRecord | null;
+    recordedEmbedders: EmbedderRecord[];
     files: number;
     builtFrom: BuiltFrom | null;
     fresh: boolean;
   }> {
     const { id, revision } = this.embedder;
     const builtFrom = await this.store.builtFrom(this.tree);
+    const recordedEmbedders = await this.store.embedders();
     return {
       embedder: { id, revision },
-      recordedEmbedder: (await this.store.embedders())[0] ?? null,
+      recordedEmbedder: recordedEmbedders[0] ?? null,
+      recordedEmbedders,
       files: (await this.store.sources(this.tree)).length,
       builtFrom: builtFrom ?? null,
       fresh: this.o.readOnly ? await this.sharedFreshness() : builtFrom !== undefined,

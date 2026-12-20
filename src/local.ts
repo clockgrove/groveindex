@@ -931,6 +931,18 @@ export class LocalIndex implements Index {
     // The decoders are the source's: it decodes, so the report describes what runs.
     const decoders = this.o.source?.decoders?.();
     const conversion = await this.o.source?.conversionStatus?.();
+    const retention: NonNullable<IndexStatus["retention"]> = [
+      ...engine.recordedEmbedders.flatMap((r) =>
+        r.retention === undefined
+          ? []
+          : [{ kind: "embedder" as const, id: r.id, retention: r.retention }],
+      ),
+      ...(conversion?.retention ?? []).map((r) => ({
+        kind: "converter" as const,
+        id: r.converter,
+        retention: r.retention,
+      })),
+    ];
     return {
       collection: this.collection,
       backend: "local",
@@ -944,6 +956,7 @@ export class LocalIndex implements Index {
       fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
       ...(decoders !== undefined && { decoders }),
       ...(conversion !== undefined && { conversion }),
+      ...(retention.length > 0 && { retention }),
       ...(options?.checkDrift === true && { drift: await checkDrift(this.store, this.spaces) }),
     };
   }

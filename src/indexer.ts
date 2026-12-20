@@ -10,6 +10,7 @@ import {
   type Embedder,
   type EmbedderInput,
   embedderKey,
+  hostedOf,
   inputsOf,
   type JobSegment,
 } from "./embedder.ts";
@@ -113,9 +114,36 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   id: e.id,
   revision: e.revision,
   dimension: e.dimension,
+  ...(hostedOf(e) ? { retention: hostedOf(e)?.retention } : {}),
 });
 
 export { embedderKey } from "./embedder.ts";
+
+/**
+ * The records to store when the recorded embedders are the current ones (same id@revision set) and
+ * a term differs: a space made under "provider-terms" stays so, else the current terms. Undefined
+ * when the sets differ or nothing changes.
+ */
+export function widenedRecords(
+  recorded: EmbedderRecord[],
+  current: EmbedderRecord[],
+): EmbedderRecord[] | undefined {
+  const label = (r: EmbedderRecord) => `${r.id}@${r.revision}`;
+  const now = new Map(current.map((r) => [label(r), r]));
+  if (recorded.length !== current.length || recorded.some((r) => !now.has(label(r)))) {
+    return undefined;
+  }
+  let changed = false;
+  const widened = recorded.map((r) => {
+    const c = now.get(label(r)) as EmbedderRecord;
+    const retention = r.retention === "provider-terms" ? "provider-terms" : c.retention;
+    if (retention === r.retention) return r;
+    changed = true;
+    const { retention: _dropped, ...rest } = r;
+    return retention === undefined ? rest : { ...rest, retention };
+  });
+  return changed ? widened : undefined;
+}
 
 /**
  * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
@@ -376,8 +404,12 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     const head = (await source.head?.()) ?? "";
     await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
   }
-  if ((await store.embedders()).length === 0) {
-    await store.recordEmbedders(o.embedders.map(embedderRecord));
+  const recorded = await store.embedders();
+  const current = o.embedders.map(embedderRecord);
+  if (recorded.length === 0) await store.recordEmbedders(current);
+  else {
+    const widened = widenedRecords(recorded, current);
+    if (widened) await store.recordEmbedders(widened);
   }
   stats.embeddedTexts += await storeCanaries(store, o.embedders);
   return stats;

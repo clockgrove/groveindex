@@ -12,6 +12,7 @@ import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
+import type { Retention } from "./hosted/route.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { sha256Hex } from "./source.ts";
 import { checkFields, FIXED_COLUMNS, VECTOR_COLUMN_PREFIX } from "./store.ts";
@@ -210,6 +211,7 @@ export class LanceStore implements Store {
         str("id", false),
         str("revision", false),
         num("dimension"),
+        str("retention"),
       ]);
     }
     return new Schema([str("tree", false), str("head", false), str("at", false)]);
@@ -413,13 +415,24 @@ export class LanceStore implements Store {
         id: o.id as string,
         revision: o.revision as string,
         dimension: o.dimension as number,
+        ...(typeof o.retention === "string" ? { retention: o.retention as Retention } : {}),
       }));
   }
 
   async recordEmbedders(records: EmbedderRecord[]): Promise<void> {
-    const t = (await this.table(EMBEDDER_TABLE, "write")) as Lance.Table;
+    let t = (await this.table(EMBEDDER_TABLE, "write")) as Lance.Table;
+    // A table from before retention was recorded lacks the column: it is recreated, as every record is rewritten here.
+    if (!(await t.schema()).fields.some((f) => f.name === "retention")) {
+      this.tables.delete(EMBEDDER_TABLE);
+      t = await (await this.connection()).createEmptyTable(
+        EMBEDDER_TABLE,
+        this.schemas(EMBEDDER_TABLE),
+        { mode: "overwrite" },
+      );
+      this.tables.set(EMBEDDER_TABLE, t);
+    }
     await t.delete("id IS NOT NULL");
-    const rows = records.map((r, position) => ({ position, ...r }));
+    const rows = records.map((r, position) => ({ position, ...r, retention: r.retention ?? null }));
     if (rows.length === 0) return;
     await t.add(this.m.lancedb.makeArrowTable(rows, { schema: this.schemas(EMBEDDER_TABLE) }));
   }
