@@ -1,6 +1,6 @@
 /**
  * `node bench/media/run.ts [--fixture] [--manifest p] [--clips dir] [--bars p] [--embedder scripted|siglip2]
- * [--models dir] [--clap htsat-unfused|larger-general] [--clap-dtype fp32|q8] [--speech id]
+ * [--models dir] [--clap htsat-unfused] [--clap-dtype fp32|q8] [--speech id]
  * [--scene-threshold n] [--json p]`. Syncs the clips through the index contract and measures words queries per
  * media kind. A bar slot that is not set prints "no bar set" and never fails; a set bar that is missed exits 1.
  */

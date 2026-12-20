@@ -1,10 +1,10 @@
 name: Media bench
 
 # The media bench on the sound, speech and video set, run by hand only. Each matrix entry is one run:
-# a CLAP variant (htsat-unfused or larger-general) at fp32 or q8, and a scene threshold. It syncs the
-# clips through the index contract on a LanceDB store with the pinned SigLIP2 model, the chosen CLAP
-# variant and the chosen speech model, then measures the bars in docs/bench.md and fails the run when
-# it misses a set bar. A slot reading `not set` neither passes nor fails.
+# CLAP htsat-unfused at fp32 or q8, and a scene threshold. It syncs the clips through the index
+# contract on a LanceDB store with the pinned SigLIP2 model, CLAP and the chosen speech model, then
+# measures the bars in docs/bench.md and fails the run when it misses a set bar. A slot reading
+# `not set` neither passes nor fails.
 run-name: "Media bench: ${{ inputs.speech }}"
 on:
   workflow_dispatch:
@@ -40,14 +40,6 @@ jobs:
             threshold: "0.4"
           - name: htsat-unfused-q8-0.4
             variant: htsat-unfused
-            dtype: q8
-            threshold: "0.4"
-          - name: larger-general-fp32-0.4
-            variant: larger-general
-            dtype: fp32
-            threshold: "0.4"
-          - name: larger-general-q8-0.4
-            variant: larger-general
             dtype: q8
             threshold: "0.4"
           - name: htsat-unfused-fp32-0.3

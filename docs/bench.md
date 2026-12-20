@@ -41,15 +41,15 @@ Quality bars are the original spike's measured values minus two standard errors,
 | search-10k            | Search over 10,000 documents, fresh                     | < 1000 ms | reference box |
 | indexing              | Indexing, per image                                     | <= 150 ms | reference box |
 | freshness-2000        | Freshness, no changes, 2,000 files                      | <= 100 ms | reference box |
-| media-sound-recall10  | Sound: recall@10                                        | not set   | dispatch      |
-| media-sound-mrr       | Sound: mean reciprocal rank                             | not set   | dispatch      |
-| media-sound-moment    | Sound: moment accuracy                                  | not set   | dispatch      |
-| media-speech-recall10 | Speech: recall@10                                       | not set   | dispatch      |
-| media-speech-mrr      | Speech: mean reciprocal rank                            | not set   | dispatch      |
-| media-speech-moment   | Speech: moment accuracy                                 | not set   | dispatch      |
-| media-video-recall10  | Video: recall@10                                        | not set   | dispatch      |
-| media-video-mrr       | Video: mean reciprocal rank                             | not set   | dispatch      |
-| media-video-moment    | Video: moment accuracy                                  | not set   | dispatch      |
+| media-sound-recall10  | Sound: recall@10                                        | >= 1.00   | dispatch      |
+| media-sound-mrr       | Sound: mean reciprocal rank                             | >= 0.55   | dispatch      |
+| media-sound-moment    | Sound: moment accuracy                                  | >= 1.00   | dispatch      |
+| media-speech-recall10 | Speech: recall@10                                       | >= 1.00   | dispatch      |
+| media-speech-mrr      | Speech: mean reciprocal rank                            | >= 0.50   | dispatch      |
+| media-speech-moment   | Speech: moment accuracy                                 | >= 1.00   | dispatch      |
+| media-video-recall10  | Video: recall@10                                        | >= 1.00   | dispatch      |
+| media-video-mrr       | Video: mean reciprocal rank                             | >= 0.80   | dispatch      |
+| media-video-moment    | Video: moment accuracy                                  | >= 0.65   | dispatch      |
 
 `words-shipped-p5` was set from the first run on the judged labels: 0.736, standard error 0.036, so 0.65.
 
@@ -131,7 +131,7 @@ Options:
 - `--bars <path>`: the file the bar slots are read from, `docs/bench.md` by default.
 - `--embedder scripted|siglip2`: the image embedder.
 - `--models <dir>`: where the models are installed.
-- `--clap htsat-unfused|larger-general`: the CLAP variant.
+- `--clap htsat-unfused`: the CLAP variant.
 - `--clap-dtype fp32|q8`: the precision of the CLAP audio model.
 - `--speech whisper-large-v3-turbo`: the speech model.
 - `--scene-threshold <n>`: the scene threshold for video frames.
@@ -147,9 +147,25 @@ This runs offline with a scripted embedder, a scripted audio embedder, a scripte
 
 ### Media bars
 
-The slots are the `media-*` rows of the Bars table above, read by `bench/bars.ts`. A slot reading `not set` is reported as "no bar set" and neither passes nor fails. No media bar is set yet; each slot reads `not set`.
+The slots are the `media-*` rows of the Bars table above, read by `bench/bars.ts`. A slot reading `not set` is reported as "no bar set" and neither passes nor fails.
 
-The maintainer sets the values from the hand-run workflow `.github/workflows/media-bench.yml` (Actions → Media bench → Run workflow). It compares CLAP htsat-unfused and Larger CLAP general (`Xenova/larger_clap_general`), fp32 and quantized, and scene thresholds 0.3, 0.4 and 0.5. The values are committed in that table, which then holds the bench to them.
+All nine media bars are set from one run of the hand-run workflow `.github/workflows/media-bench.yml` (Actions → Media bench → Run workflow) in the shipped configuration: CLAP htsat-unfused with its audio model at fp32, scene threshold 0.4, speech model `whisper-large-v3-turbo`. Each bar follows the rule above the Bars table: the measured value minus two standard errors, rounded down to 0.05. Recall@10 and mean reciprocal rank take the standard error of the per-query values (sample standard deviation over the square root of the query count). Moment accuracy takes the binomial standard error over the judged clips found, the square root of p(1 − p)/n.
+
+| Id                      | Measured | Count     | Standard error | Bar  |
+| ----------------------- | -------- | --------- | -------------- | ---- |
+| `media-sound-recall10`  | 1.000    | 8 queries | 0.000          | 1.00 |
+| `media-sound-mrr`       | 0.830    | 8 queries | 0.116          | 0.55 |
+| `media-sound-moment`    | 1.000    | 11 clips  | 0.000          | 1.00 |
+| `media-speech-recall10` | 1.000    | 8 queries | 0.000          | 1.00 |
+| `media-speech-mrr`      | 0.688    | 8 queries | 0.092          | 0.50 |
+| `media-speech-moment`   | 1.000    | 8 clips   | 0.000          | 1.00 |
+| `media-video-recall10`  | 1.000    | 9 queries | 0.000          | 1.00 |
+| `media-video-mrr`       | 0.944    | 9 queries | 0.056          | 0.80 |
+| `media-video-moment`    | 0.889    | 9 clips   | 0.105          | 0.65 |
+
+With 8 to 11 queries or clips, a measure where every query or clip succeeded has a standard error of zero, so the rule as written sets its bar at 1.00 and a single miss fails it.
+
+The workflow's matrix runs CLAP htsat-unfused at fp32 and q8 and scene thresholds 0.3, 0.4 and 0.5, each held to these bars.
 
 ## Store
 
@@ -177,4 +193,4 @@ The workflow `.github/workflows/search-remote.yml` runs this round trip by hand 
 
 ## Hand-run workflows
 
-`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Two hand-run workflows are installed under `.github/workflows/`: `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), and `media-bench.yml` runs the media bench once per CLAP variant, dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Two hand-run workflows are installed under `.github/workflows/`: `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), and `media-bench.yml` runs the media bench once per CLAP dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
