@@ -634,17 +634,19 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
 
     // Speed: pad the labelled collection to padTo rows, then time the find, which checks
     // freshness before it answers.
-    const padCount = Math.max(0, padTo - images);
+    // The speed bars are set on a store of padTo rows: the timed finds search that and no more.
+    // Each image is a document of an image row and a text row.
+    const rowsIn = async (): Promise<number> =>
+      (await bench.store.query({ limit: Number.MAX_SAFE_INTEGER })).length;
+    const synced = await rowsIn();
+    const padCount = Math.max(0, padTo - synced);
     await bench.store.upsert(
       paddingRows(padCount, embedder.dimension, words.collection, embedder.id),
     );
     await bench.store.optimize();
-    // The speed bars are set on a store of padTo rows: the timed finds search that and no more.
-    const rowsIn = async (): Promise<number> =>
-      (await bench.store.query({ limit: Number.MAX_SAFE_INTEGER })).length;
     const stored = await rowsIn();
-    if (stored !== Math.max(padTo, images))
-      throw new Error(`the timed store holds ${stored} rows, not ${Math.max(padTo, images)}`);
+    if (stored !== Math.max(padTo, synced))
+      throw new Error(`the timed store holds ${stored} rows, not ${Math.max(padTo, synced)}`);
     const queries = manifest.writtenQueries.map((q) => q.text);
     const textMs: number[] = [];
     for (let i = 0; i < timed; i++) {
@@ -664,7 +666,7 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
 
     // Freshness files: unchanged files the source lists beside the images. The search over
     // padTo documents stats them with the images; the freshness bar checks them alone, in a
-    // collection of their own. Each file adds one text row, so as many padding rows go.
+    // collection of their own. As many padding rows go as the files add.
     const count = o.freshnessFiles ?? 2000;
     const freshDir = join(words.worktree, "fresh");
     await mkdir(freshDir, { recursive: true });
@@ -675,12 +677,13 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
       await utimes(f, when, when);
     }
     await syncSource(words.index, words.source, { batch: Math.max(1, count) });
-    const removing = Math.min(count, padCount);
+    const added = (await rowsIn()) - stored;
+    const removing = Math.min(added, padCount);
     await bench.store.remove(
       Array.from({ length: removing }, (_, i) => paddingKey(words.collection, i)),
     );
     await bench.store.optimize();
-    const expected = Math.max(padTo, images) + count - removing;
+    const expected = stored + added - removing;
     const grown = await rowsIn();
     if (grown !== expected)
       throw new Error(`the store holds ${grown} rows with the freshness files, not ${expected}`);
