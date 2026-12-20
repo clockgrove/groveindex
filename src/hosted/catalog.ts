@@ -143,7 +143,8 @@ export const CATALOG: readonly CatalogModel[] = [
     [768, 1536],
   ),
   m("mistral", "mistral", "mistral-embed", 1024),
-  // Mistral's API reference takes strings and image_url chunks for embeddings and no video input, so this route offers text and image.
+  // Mistral's API reference takes strings and image_url chunks for embeddings and no video input, so this route offers text and
+  // image and refuses video (maintainer decision on #53, 2026-12-20); video joins when Mistral documents a request shape.
   m("mistral", "mistral", "mistral-multimodal-embed", 1024, both),
   m("cohere", "cohere", "embed-v4.0", 1536, both, [256, 512, 1024]),
   m("cohere", "cohere", "embed-v5.0-pro", 2048, both, [256, 512, 768, 1024, 1536]),

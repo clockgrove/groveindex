@@ -113,6 +113,29 @@ describe("mistral route", () => {
     assert.equal((m as any).embedAudio, undefined);
   });
 
+  it("refuses video with a typed error before any request", async () => {
+    const mm = fixture.cases[2];
+    const { seen, fetchFn } = recorder(reply(mm));
+    assert.throws(
+      () => hostedEmbedder({ ...options(mm, fetchFn), inputs: ["text", "image", "video"] }),
+      (e: unknown) => e instanceof GroveIndexError && e.code === "invalid_input",
+    );
+    const client = mistralRoute(async () => {})({
+      key: KEY,
+      vendor: mm.vendor,
+      model: mm.model,
+      dimension: mm.dimension,
+      baseURL: "https://api.mistral.ai/v1",
+      fetch: fetchFn,
+      inputs: ["text", "image", "video"],
+    });
+    await assert.rejects(
+      client.embed("video", [new Uint8Array([0, 0, 0, 24])]),
+      (e: unknown) => e instanceof GroveIndexError && e.code === "invalid_input",
+    );
+    assert.equal(seen.length, 0);
+  });
+
   it("splits batches at 32", async () => {
     const { seen, fetchFn } = recorder(reply(text));
     const e = hostedEmbedder(options(text, fetchFn));
