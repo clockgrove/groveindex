@@ -12,7 +12,9 @@ export type GroveIndexErrorCode =
   | "embedder_changed"
   | "source_unclean"
   | "unauthorized"
-  | "remote_failed";
+  | "remote_failed"
+  | "credential_missing"
+  | "rate_limited";
 
 export class GroveIndexError extends Error {
   readonly code: GroveIndexErrorCode;

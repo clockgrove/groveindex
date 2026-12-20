@@ -1,0 +1,202 @@
+import { type Embedder, type EmbedderInput, normalize } from "../embedder.ts";
+import { GroveIndexError } from "../errors.ts";
+import { catalogModel, maxInputsFor, ROUTES } from "./catalog.ts";
+import {
+  loadRoute,
+  type RouteClient,
+  type RouteFactory,
+  type RouteName,
+  rateLimitedFrom,
+} from "./route.ts";
+
+export interface HostedOptions {
+  route: RouteName;
+  vendor: string;
+  model: string;
+  /** The environment variable that holds the API key; the key itself is never passed in. */
+  key: { keyEnv: string };
+  dimension?: number;
+  inputs?: EmbedderInput[];
+  env?: Record<string, string | undefined>;
+  fetch?: typeof fetch;
+  baseURL?: string;
+  region?: string;
+}
+
+/** What a hosted embedder says about itself; holds the variable's name, never the key. */
+export interface HostedDescriptor {
+  route: RouteName;
+  vendor: string;
+  model: string;
+  keyEnv: string;
+  inputs: EmbedderInput[];
+}
+
+export interface HostedEmbedder extends Embedder {
+  readonly hosted: HostedDescriptor;
+}
+
+/** Test seam: replaces the route registry. */
+export interface HostedSeam {
+  factory?: RouteFactory;
+}
+
+const REDACTED = "[redacted]";
+
+class Hosted implements HostedEmbedder {
+  readonly id: string;
+  readonly revision: string;
+  readonly dimension: number;
+  readonly paid = true;
+  readonly inputs: EmbedderInput[];
+  readonly hosted: HostedDescriptor;
+  embedImages?: (images: Uint8Array[]) => Promise<Float32Array[]>;
+  embedAudio?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
+  embedVideo?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
+  #key: string;
+  #options: HostedOptions;
+  #factory: RouteFactory | undefined;
+  #limit: number;
+  #client: RouteClient | undefined;
+
+  constructor(options: HostedOptions, seam: HostedSeam) {
+    const { route, vendor, model } = options;
+    const keyEnv = options.key?.keyEnv;
+    if (typeof keyEnv !== "string" || keyEnv === "") {
+      throw new GroveIndexError("invalid_input", "a hosted embedder needs key: { keyEnv: NAME }");
+    }
+    const key = (options.env ?? process.env)[keyEnv];
+    if (key === undefined || key === "") {
+      throw new GroveIndexError(
+        "credential_missing",
+        `the environment variable ${keyEnv} is not set`,
+        { details: { keyEnv }, hint: `set ${keyEnv} to the ${route} API key` },
+      );
+    }
+    const known = catalogModel(route, vendor, model);
+    const dimension = options.dimension ?? known?.dims;
+    if (dimension === undefined) {
+      throw new GroveIndexError(
+        "invalid_input",
+        `${route}/${vendor}/${model} is not in the catalog; give its dimension`,
+      );
+    }
+    if (
+      !Number.isInteger(dimension) ||
+      dimension <= 0 ||
+      (known && !known.allowedDims.includes(dimension))
+    ) {
+      throw new GroveIndexError("invalid_input", `${model} does not give ${dimension} dimensions`, {
+        details: { dimension, allowed: known?.allowedDims },
+      });
+    }
+    const inputs = options.inputs ?? known?.inputs ?? ["text"];
+    if (known) {
+      const bad = inputs.filter((i) => !known.inputs.includes(i));
+      if (bad.length > 0) {
+        throw new GroveIndexError("invalid_input", `${model} does not take ${bad.join(", ")}`);
+      }
+    }
+    if (!inputs.includes("text")) {
+      throw new GroveIndexError("invalid_input", "a hosted embedder must take text");
+    }
+    this.#key = key;
+    this.#options = options;
+    this.#factory = seam.factory;
+    this.#limit = maxInputsFor(route, vendor);
+    this.id = `${route}/${vendor}/${model}`;
+    this.revision = `${known?.version ?? model}+d${dimension}+${known?.dtype ?? "float32"}`;
+    this.dimension = dimension;
+    this.inputs = [...inputs];
+    this.hosted = { route, vendor, model, keyEnv, inputs: [...inputs] };
+    const kinds = {
+      embedImages: "image",
+      embedAudio: "audio",
+      embedVideo: "video",
+    } as const;
+    for (const [method, kind] of Object.entries(kinds) as [keyof typeof kinds, EmbedderInput][]) {
+      if (inputs.includes(kind)) this[method] = (items) => this.#embed(kind, items);
+    }
+  }
+
+  embedTexts(texts: string[]): Promise<Float32Array[]> {
+    return this.#embed("text", texts);
+  }
+
+  #scrub(text: string): string {
+    return this.#key === "" ? text : text.split(this.#key).join(REDACTED);
+  }
+
+  #scrubbed(err: unknown): GroveIndexError {
+    const o = this.#options;
+    if (err instanceof GroveIndexError) {
+      let details: Record<string, unknown> = {};
+      try {
+        details = JSON.parse(this.#scrub(JSON.stringify(err.details)));
+      } catch {}
+      return new GroveIndexError(err.code, this.#scrub(err.message), {
+        hint: err.hint === undefined ? undefined : this.#scrub(err.hint),
+        details,
+      } as { hint?: string; details?: Record<string, unknown> });
+    }
+    const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    return new GroveIndexError(
+      "remote_failed",
+      this.#scrub(`${o.route}/${o.vendor}/${o.model} failed: ${text}`),
+      { details: { route: o.route, vendor: o.vendor, model: o.model } },
+    );
+  }
+
+  async #embed(kind: EmbedderInput, items: (string | Uint8Array)[]): Promise<Float32Array[]> {
+    const out: Float32Array[] = [];
+    try {
+      for (let i = 0; i < items.length; i += this.#limit) {
+        this.#client ??= await this.#build();
+        const batch = items.slice(i, i + this.#limit);
+        const raw = await this.#client.embed(kind, batch);
+        if (raw.length !== batch.length) {
+          throw new GroveIndexError(
+            "remote_failed",
+            `${this.id} returned ${raw.length} vectors for ${batch.length} inputs`,
+          );
+        }
+        for (const v of raw) {
+          if (v.length !== this.dimension) {
+            throw new GroveIndexError(
+              "embedder_changed",
+              `${this.id} returned ${v.length} dimensions, expected ${this.dimension}`,
+              {
+                details: { expected: this.dimension, got: v.length },
+                hint: "the hosted model changed or the configured dimension is wrong",
+              },
+            );
+          }
+          out.push(normalize(Float32Array.from(v)));
+        }
+      }
+    } catch (err) {
+      const limited = rateLimitedFrom(err);
+      throw this.#scrubbed(limited ?? err);
+    }
+    return out;
+  }
+
+  async #build(): Promise<RouteClient> {
+    const o = this.#options;
+    const factory = this.#factory ?? (await loadRoute(o.route));
+    return factory({
+      key: this.#key,
+      vendor: o.vendor,
+      model: o.model,
+      dimension: this.dimension,
+      baseURL: o.baseURL ?? ROUTES[o.route].baseURL,
+      fetch: o.fetch ?? globalThis.fetch,
+      ...(o.region === undefined ? {} : { region: o.region }),
+    });
+  }
+}
+
+/** A hosted embedder: its key comes from the named environment variable, its client is built on first use. */
+export function hostedEmbedder(options: HostedOptions, seam: HostedSeam = {}): HostedEmbedder {
+  return new Hosted(options, seam);
+}
