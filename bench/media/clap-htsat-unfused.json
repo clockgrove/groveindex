@@ -1,0 +1,50 @@
+{
+  "id": "clap-htsat-unfused",
+  "repo": "Xenova/clap-htsat-unfused",
+  "revision": "c28f2883575e590e04d3146ff0713c2448d691ba",
+  "dimension": 512,
+  "primaryBase": "https://huggingface.co",
+  "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-clap-htsat-unfused",
+  "files": [
+    {
+      "path": "config.json",
+      "sha256": "39c6d90fe29cf2cce650dd5c92c38a1e35b130d9ce0bb98585222ad687ad979b",
+      "bytes": 699
+    },
+    {
+      "path": "preprocessor_config.json",
+      "sha256": "9739f58296aa6f9ac18008fd0150fb2649bc554985fbde86d0a4041c882ac753",
+      "bytes": 541
+    },
+    {
+      "path": "special_tokens_map.json",
+      "sha256": "06e405a36dfe4b9604f484f6a1e619af1a7f7d09e34a8555eb0b77b66318067f",
+      "bytes": 280
+    },
+    {
+      "path": "tokenizer.json",
+      "sha256": "dc239041d98de27ffc3975473a1a23e3db4c937b23c138c38bbc66588bd247e5",
+      "bytes": 2108774
+    },
+    {
+      "path": "tokenizer_config.json",
+      "sha256": "2c964a338683aec3695ea37687271e75b40905233f5d2a5bbb9be8cb40c4d0a0",
+      "bytes": 1392
+    },
+    {
+      "path": "onnx/audio_model.onnx",
+      "sha256": "a1c2b43c44f71e0fa841a4b86700886c199bf87699ea45632c4d831bc6c88957",
+      "bytes": 117528416
+    },
+    {
+      "path": "onnx/audio_model_quantized.onnx",
+      "sha256": "3fcff2c8824e7bcb83a983f2a49edab3b60cbcf4872ac70efee517355173bd1f",
+      "bytes": 34301667
+    },
+    {
+      "path": "onnx/text_model_quantized.onnx",
+      "sha256": "1a3df8b197e249816e08415fd040434c44762b2eea7eb7bf8a48a0f0bf3c14e5",
+      "bytes": 126603263
+    }
+  ]
+}

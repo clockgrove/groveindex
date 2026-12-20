@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseBars, readBars } from "../bench/bars.ts";
 
-// The bars of docs/bench.md.
+// The image bars of docs/bench.md; the media slots are filled by the maintainer and tested in bench-media.test.ts.
 const DESIGN: Record<string, [string, number]> = {
   "look-category": [">=", 0.85],
   "look-recall10": [">=", 0.65],
@@ -20,7 +20,8 @@ const DESIGN: Record<string, [string, number]> = {
 describe("bars in docs/bench.md", () => {
   it("list every bar with its value", async () => {
     const bars = await readBars();
-    assert.deepEqual(Object.fromEntries([...bars].map(([id, b]) => [id, [b.op, b.value]])), DESIGN);
+    const image = [...bars].filter(([id]) => !id.startsWith("media-"));
+    assert.deepEqual(Object.fromEntries(image.map(([id, b]) => [id, [b.op, b.value]])), DESIGN);
   });
 
   it("states the precision, and the one re-run rule", async () => {

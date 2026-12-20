@@ -28,19 +28,28 @@ It exits 1 when a bar is missed. `--fixture` runs offline on a 20-image syntheti
 
 Quality bars are the original spike's measured values minus two standard errors, rounded down to 0.05. Speed bars are measured on the 24-thread reference box. "Shipped mode" means the fused ranking `find` returns. `bench/bars.ts` parses this table. A row is `| id | measure | bar | where |`.
 
-| Id               | Measure                                                 | Bar       | Where         |
-| ---------------- | ------------------------------------------------------- | --------- | ------------- |
-| look-category    | By look: at least 3 of the top 5 share the category     | >= 0.85   | dispatch      |
-| look-recall10    | By look: recall@10, same pack and category              | >= 0.65   | dispatch      |
-| look-pixel16     | By look: recall@10 on 16-px pixel art                   | >= 0.50   | dispatch      |
-| words-image-p5   | By words, P@5: image vector only                        | >= 0.45   | dispatch      |
-| words-shipped-p5 | By words, P@5: shipped mode                             | >= 0.65   | dispatch      |
-| filters-rebuild  | Filters return only matching rows; rebuild is identical | = 100%    | test          |
-| text-query-p95   | Text query p95                                          | <= 150 ms | reference box |
-| image-query-p95  | Image query p95                                         | <= 500 ms | reference box |
-| search-10k       | Search over 10,000 documents, fresh                     | < 1000 ms | reference box |
-| indexing         | Indexing, per image                                     | <= 150 ms | reference box |
-| freshness-2000   | Freshness, no changes, 2,000 files                      | <= 100 ms | reference box |
+| Id                    | Measure                                                 | Bar       | Where         |
+| --------------------- | ------------------------------------------------------- | --------- | ------------- |
+| look-category         | By look: at least 3 of the top 5 share the category     | >= 0.85   | dispatch      |
+| look-recall10         | By look: recall@10, same pack and category              | >= 0.65   | dispatch      |
+| look-pixel16          | By look: recall@10 on 16-px pixel art                   | >= 0.50   | dispatch      |
+| words-image-p5        | By words, P@5: image vector only                        | >= 0.45   | dispatch      |
+| words-shipped-p5      | By words, P@5: shipped mode                             | >= 0.65   | dispatch      |
+| filters-rebuild       | Filters return only matching rows; rebuild is identical | = 100%    | test          |
+| text-query-p95        | Text query p95                                          | <= 150 ms | reference box |
+| image-query-p95       | Image query p95                                         | <= 500 ms | reference box |
+| search-10k            | Search over 10,000 documents, fresh                     | < 1000 ms | reference box |
+| indexing              | Indexing, per image                                     | <= 150 ms | reference box |
+| freshness-2000        | Freshness, no changes, 2,000 files                      | <= 100 ms | reference box |
+| media-sound-recall10  | Sound: recall@10                                        | not set   | dispatch      |
+| media-sound-mrr       | Sound: mean reciprocal rank                             | not set   | dispatch      |
+| media-sound-moment    | Sound: moment accuracy                                  | not set   | dispatch      |
+| media-speech-recall10 | Speech: recall@10                                       | not set   | dispatch      |
+| media-speech-mrr      | Speech: mean reciprocal rank                            | not set   | dispatch      |
+| media-speech-moment   | Speech: moment accuracy                                 | not set   | dispatch      |
+| media-video-recall10  | Video: recall@10                                        | not set   | dispatch      |
+| media-video-mrr       | Video: mean reciprocal rank                             | not set   | dispatch      |
+| media-video-moment    | Video: moment accuracy                                  | not set   | dispatch      |
 
 `words-shipped-p5` was set from the first run on the judged labels: 0.736, standard error 0.036, so 0.65.
 
@@ -74,6 +83,62 @@ The manifest, `bench/manifest.json`, has the format `groveindex-bench/1`. It hol
 - the look queries;
 - the written queries, each with its candidates, `pooledBy` and judgements.
 
+## Media bench
+
+The media bench measures GroveIndex search on sounds, speech and short videos. Each clip has a kind: `sound`, `speech` or `video`. It lives in `bench/media/`.
+
+### Set
+
+The set is CC0 or CC BY clips from Openverse and Wikimedia Commons. The bench reads it from `bench/media/manifest.json`, format `groveindex-media-bench/1`, which holds the clips and the written queries; `bench/media/manifest.ts` checks it and refuses any other licence. `bench/media/ATTRIBUTION.md` credits each clip. The manifest and the attribution file are not committed yet, so only the fixture runs.
+
+- Each clip has its kind, url, sha256, byte count, duration, licence, creator, title and landing page.
+- Clips are fetched on demand into `bench/.cache/media/`, each checked against its byte count and sha256, and never committed.
+- Each written query names a kind. It judges each relevant clip with the moment, in the clip's own timeline, that a hit should land on.
+
+### Method
+
+Each run syncs the clip folder with `syncSource` into `openIndex({ backend: "local" })` on its default LanceDB store in a temporary folder. Image frames go through SigLIP2, sound through CLAP and speech through the speech model. Every query is answered with `Index.find`, limit 10, over the whole set.
+
+Measures, per kind:
+
+- **recall@10**: judged clips in the top 10, over judged clips.
+- **Mean reciprocal rank**: the mean over queries of 1 over the rank of the first judged clip.
+- **Moment accuracy**: the share of judged clips found in the top 10 whose hit anchor overlaps the judged moment. A hit without an anchor misses.
+
+Run it:
+
+```sh
+node bench/media/run.ts --embedder siglip2 --models <dir>
+```
+
+Options:
+
+- `--fixture`: the scripted offline run, below.
+- `--manifest <path>`: the manifest to read.
+- `--clips <dir>`: the folder the clips are fetched into.
+- `--bars <path>`: the file the bar slots are read from, `docs/bench.md` by default.
+- `--embedder scripted|siglip2`: the image embedder.
+- `--models <dir>`: where the models are installed.
+- `--clap htsat-unfused|larger-general`: the CLAP variant.
+- `--clap-dtype fp32|q8`: the precision of the CLAP audio model.
+- `--speech whisper-base|whisper-large-v3-turbo|moonshine-base`: the speech model.
+- `--scene-threshold <n>`: the scene threshold for video frames.
+- `--json <path>`: writes the report as JSON.
+
+It exits 1 when a set bar is missed.
+
+```sh
+node bench/media/run.ts --fixture
+```
+
+This runs offline with a scripted embedder, a scripted audio embedder, a scripted transcriber and a stand-in FFmpeg.
+
+### Media bars
+
+The slots are the `media-*` rows of the Bars table above, read by `bench/bars.ts`. A slot reading `not set` is reported as "no bar set" and neither passes nor fails. No media bar is set yet; each slot reads `not set`.
+
+The maintainer sets the values from the hand-run workflow `bench/workflows/media-bench.yml`. It compares CLAP htsat-unfused and Larger CLAP general (`Xenova/larger_clap_general`), fp32 and quantized, and scene thresholds 0.3, 0.4 and 0.5. The values are committed in that table, which then holds the bench to them.
+
 ## Store
 
 The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 0.42.1 with its `apache-arrow` peer pinned exactly (see `package.json`). It is the store callers get from `openIndex` by default. Nothing in the bench uses another store.
@@ -97,4 +162,4 @@ Environment:
 
 ## Hand-run workflows
 
-`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. `bench/workflows/search-remote.yml` runs the remote-store round trip against a real bucket. Each is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`. They read the secrets `AI_GATEWAY_API_KEY`, `BENCH_REMOTE_BUCKET`, `BENCH_REMOTE_ENDPOINT`, `BENCH_REMOTE_ACCESS_KEY_ID` and `BENCH_REMOTE_SECRET_ACCESS_KEY`.
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. `bench/workflows/search-remote.yml` runs the remote-store round trip against a real bucket. `bench/workflows/media-bench.yml` runs the media bench once per CLAP variant, dtype and scene threshold in its matrix, with the speech model chosen at dispatch (`whisper-base`, `whisper-large-v3-turbo` or `moonshine-base`), and fails a run on a missed bar. Each is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`. They read the secrets `AI_GATEWAY_API_KEY`, `BENCH_REMOTE_BUCKET`, `BENCH_REMOTE_ENDPOINT`, `BENCH_REMOTE_ACCESS_KEY_ID` and `BENCH_REMOTE_SECRET_ACCESS_KEY`.

@@ -1,0 +1,121 @@
+# Ready to add as .github/workflows/media-bench.yml (a protected path this branch cannot write).
+# Kept here so the maintainer's hand-run check has its exact file in review.
+name: Media bench
+
+# The media bench on the sound, speech and video set, run by hand only. Each matrix entry is one run:
+# a CLAP variant (htsat-unfused or larger-general) at fp32 or q8, and a scene threshold. It syncs the
+# clips through the index contract on a LanceDB store with the pinned SigLIP2 model, the chosen CLAP
+# variant and the chosen speech model, then measures the bars in docs/bench.md and fails the run when
+# it misses a set bar. A slot reading `not set` neither passes nor fails.
+run-name: "Media bench: ${{ inputs.speech }}"
+on:
+  workflow_dispatch:
+    inputs:
+      speech:
+        description: The speech model that transcribes the clips
+        type: choice
+        options: [whisper-base, whisper-large-v3-turbo, moonshine-base]
+        default: whisper-base
+
+concurrency:
+  group: media-bench
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  media-bench:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: htsat-unfused-fp32-0.4
+            variant: htsat-unfused
+            dtype: fp32
+            threshold: "0.4"
+          - name: htsat-unfused-q8-0.4
+            variant: htsat-unfused
+            dtype: q8
+            threshold: "0.4"
+          - name: larger-general-fp32-0.4
+            variant: larger-general
+            dtype: fp32
+            threshold: "0.4"
+          - name: larger-general-q8-0.4
+            variant: larger-general
+            dtype: q8
+            threshold: "0.4"
+          - name: htsat-unfused-fp32-0.3
+            variant: htsat-unfused
+            dtype: fp32
+            threshold: "0.3"
+          - name: htsat-unfused-fp32-0.5
+            variant: htsat-unfused
+            dtype: fp32
+            threshold: "0.5"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      # The pinned models, each file checked against the hash GroveIndex records.
+      - name: Download the pinned models
+        env:
+          CLAP_VARIANT: ${{ matrix.variant }}
+          SPEECH: ${{ inputs.speech }}
+        run: >-
+          node --input-type=module -e
+          "const { setupModel, pinnedDownload, speechManifest } = await import('./src/index.ts');
+          const { CLAP_VARIANTS } = await import('./bench/media/clap.ts');
+          const modelsDir = process.env.RUNNER_TEMP + '/models';
+          const download = pinnedDownload(modelsDir);
+          const manifests = [undefined, CLAP_VARIANTS[process.env.CLAP_VARIANT], speechManifest(process.env.SPEECH)];
+          for (const manifest of manifests) {
+            const out = await setupModel({ modelsDir, download, manifest });
+            console.log('installed', out.dir);
+          }"
+
+      - name: Run the bench
+        env:
+          CLAP_VARIANT: ${{ matrix.variant }}
+          CLAP_DTYPE: ${{ matrix.dtype }}
+          SCENE_THRESHOLD: ${{ matrix.threshold }}
+          SPEECH: ${{ inputs.speech }}
+          RUN_NAME: ${{ matrix.name }}
+        shell: bash
+        run: |
+          set -o pipefail
+          node bench/media/run.ts --embedder siglip2 --models "$RUNNER_TEMP/models" \
+            --clap "$CLAP_VARIANT" --clap-dtype "$CLAP_DTYPE" --speech "$SPEECH" \
+            --scene-threshold "$SCENE_THRESHOLD" --json "media-bench-$RUN_NAME.json" \
+            | tee "media-bench-$RUN_NAME.txt"
+
+      - name: Upload the bench report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: media-bench-${{ matrix.name }}
+          path: |
+            media-bench-${{ matrix.name }}.json
+            media-bench-${{ matrix.name }}.txt
+          if-no-files-found: warn
