@@ -4,7 +4,11 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import type { Example, FindQuery, Index, PutDocument } from "./contract.ts";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
+import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
+import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { resolveInside } from "./folder.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
@@ -24,12 +28,68 @@ export interface McpContext {
   setup?: () => Promise<{ dir: string }>;
   /** Whether `put` may read a path the request names; only a server running as the agent's own user may. */
   readsFiles?: boolean;
+  /** Paths under which `put` may read a file the request names, when `readsFiles` is not set. */
+  allowedRoots?: string[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
   /** Searches public image libraries; the `find_public` tool exists only with it. */
   public?: (query: PublicQuery) => Promise<PublicResult>;
   /** Saves a hit that `public` returned into the folder and indexes it; the `save_public` tool exists only with it. */
   savePublic?: (hit: PublicHit) => Promise<Record<string, unknown>>;
+}
+
+const unreadable = (path: string) => new GroveIndexError("invalid_input", `Cannot read "${path}".`);
+
+/** The real path of a file the request names, when this server may read it. */
+async function readablePath(ctx: McpContext, path: string): Promise<string> {
+  if (ctx.readsFiles === true) return path;
+  const roots = ctx.allowedRoots ?? [];
+  if (roots.length === 0) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "This server reads no path a request names; send the file's bytes or markdown.",
+      { hint: "Or start the server with --allow-root <dir>." },
+    );
+  }
+  let real: string;
+  try {
+    real = await realpath(resolve(path));
+  } catch {
+    throw unreadable(path);
+  }
+  for (const root of roots) {
+    const rel = relative(root, real);
+    if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return real;
+  }
+  throw new GroveIndexError(
+    "invalid_input",
+    "This server reads files only under its allowed roots; this path is not under one.",
+    { hint: "Send the file's bytes or markdown, or start the server with --allow-root <dir>." },
+  );
+}
+
+async function readResultFile(ctx: McpContext, path: string): Promise<unknown> {
+  const real = await readablePath(ctx, path);
+  let text: string;
+  try {
+    const size = (await stat(real)).size;
+    if (size > DEFAULT_BODY_LIMIT) {
+      throw new GroveIndexError(
+        "payload_too_large",
+        `"${path}" is ${size} bytes, over the limit of ${DEFAULT_BODY_LIMIT} bytes.`,
+        { details: { size, limit: DEFAULT_BODY_LIMIT } },
+      );
+    }
+    text = await readFile(real, "utf8");
+  } catch (e) {
+    if (e instanceof GroveIndexError) throw e;
+    throw unreadable(path);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new GroveIndexError("invalid_input", `"${path}" is not valid JSON.`);
+  }
 }
 
 export const SHARED_NOTICE =
@@ -329,6 +389,15 @@ export function createMcpServer(ctx: McpContext): McpServer {
         .object({
           document: putDocument.optional().describe("one document"),
           documents: z.array(putDocument).optional().describe("several documents"),
+          format: z
+            .enum(PUT_FORMATS as [string, ...string[]])
+            .optional()
+            .describe("the format of a tool result given as result or file, mapped to documents"),
+          result: z.unknown().optional().describe("the tool result as returned, JSON"),
+          file: z
+            .string()
+            .optional()
+            .describe("the path of a saved tool result, so a large result is not re-emitted"),
           transcriber: z
             .string()
             .optional()
@@ -337,17 +406,40 @@ export function createMcpServer(ctx: McpContext): McpServer {
         .strict(),
       outputSchema: loose,
     },
-    ({ document, documents, transcriber }) =>
+    ({ document, documents, format, result, file, transcriber }) =>
       run(async () => {
-        if ((document === undefined) === (documents === undefined)) {
-          throw new GroveIndexError("invalid_input", "Give exactly one of document and documents.");
-        }
-        const batch = (documents ?? [document]) as PutDocument[];
-        if (ctx.readsFiles !== true && batch.some((d) => d.file !== undefined)) {
-          throw new GroveIndexError(
-            "invalid_input",
-            "This server reads no path a request names; send the file's bytes or markdown.",
-          );
+        let batch: PutDocument[];
+        if (format !== undefined) {
+          if (document !== undefined || documents !== undefined) {
+            throw new GroveIndexError(
+              "invalid_input",
+              "With format, give result or file, not documents.",
+            );
+          }
+          if ((result === undefined) === (file === undefined)) {
+            throw new GroveIndexError(
+              "invalid_input",
+              "With format, give exactly one of result and file.",
+            );
+          }
+          const body = file !== undefined ? await readResultFile(ctx, file) : result;
+          batch = await fromFormat(format as PutFormat, body);
+        } else {
+          if (result !== undefined || file !== undefined) {
+            throw new GroveIndexError("invalid_input", "result and file need a format.");
+          }
+          if ((document === undefined) === (documents === undefined)) {
+            throw new GroveIndexError(
+              "invalid_input",
+              "Give exactly one of document and documents.",
+            );
+          }
+          batch = [...((documents ?? [document]) as PutDocument[])];
+          for (const [i, d] of batch.entries()) {
+            if (d.file !== undefined && ctx.readsFiles !== true) {
+              batch[i] = { ...d, file: await readablePath(ctx, d.file) };
+            }
+          }
         }
         const client = server.server.getClientVersion();
         const r = await (await index()).put(batch, {

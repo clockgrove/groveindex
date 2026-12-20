@@ -66,7 +66,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`: whether the server has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
-An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413, naming the limit.
+An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 
 Writes (`sync`, `put`, `remove`) run one at a time across the whole server. Reads run alongside them.
 
@@ -91,7 +91,7 @@ In both modes, an unchanged document sends no content.
 
 ## Put and files
 
-The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes.
+The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
 
 ## Read media by hash
 

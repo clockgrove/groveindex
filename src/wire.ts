@@ -201,6 +201,7 @@ export interface ErrorBody {
 const STATUS: Record<GroveIndexErrorCode, number> = {
   unauthorized: 401,
   invalid_input: 400,
+  payload_too_large: 413,
   store_settings_invalid: 400,
   source_unclean: 400,
   store_locked: 409,

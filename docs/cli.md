@@ -160,6 +160,7 @@ gidx put note.md                   # markdown whose YAML frontmatter has an id
 gidx put docs.json                 # one JSON document, or a JSON array of them
 cat docs.jsonl | gidx put          # JSONL on standard input
 gidx put audio.json --transcriber <id>
+gidx put --format firecrawl crawl.json   # a saved tool result, mapped to documents
 ```
 
 Reads the file, or standard input when no file or `-` is given. The body can be:
@@ -172,6 +173,8 @@ A JSON document's keys are those of [`PutDocument`](library.md#put-and-remove). 
 ```text
 put: 2 written, 0 unchanged
 ```
+
+`--format firecrawl|workiq` reads the file, or standard input, as a tool result's JSON and maps it to documents, one per page or item ([Agent push](agents.md)). `--id` with `--format` is `invalid_input`. With `--remote`, the result is mapped on this machine.
 
 Putting an unchanged document again writes nothing. A changed one is replaced.
 
@@ -270,14 +273,15 @@ GROVEINDEX_API_KEY=change-me gidx --remote http://127.0.0.1:7700 find red lanter
 
 Serves the folder's local index until SIGINT or SIGTERM, and prints `GroveIndex server at http://127.0.0.1:7700`. `index`, `find`, `rank`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
 
-| Option                               | Default     | What it does                                                                                                                          |
-| ------------------------------------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `--host <host>`                      | `127.0.0.1` | The address to listen on.                                                                                                             |
-| `--port <n>`                         | `7700`      | The port. `0` picks a free one.                                                                                                       |
-| `--blob-source <uri>`                | none        | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                      |
-| `--blob-endpoint <url>`              | none        | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                  |
-| `--blob-region <name>`               | none        | An `s3://` source's region.                                                                                                           |
-| `--blob-credential <field=VARIABLE>` | none        | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable. |
+| Option                               | Default     | What it does                                                                                                                                                           |
+| ------------------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--host <host>`                      | `127.0.0.1` | The address to listen on.                                                                                                                                              |
+| `--port <n>`                         | `7700`      | The port. `0` picks a free one.                                                                                                                                        |
+| `--allow-root <dir>`                 | none        | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root. |
+| `--blob-source <uri>`                | none        | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                                                       |
+| `--blob-endpoint <url>`              | none        | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                   |
+| `--blob-region <name>`               | none        | An `s3://` source's region.                                                                                                                                            |
+| `--blob-credential <field=VARIABLE>` | none        | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                  |
 
 The server needs its key in the variable `--key-env` names. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
 
