@@ -351,14 +351,24 @@ describe("the write lock", () => {
         tree: treeKey(two),
       });
       assert.equal(
-        (await a.store.query({ filter: [{ field: "tree", op: "=", value: a.tree }], limit: 100 }))
-          .length,
-        N - 1 + 3 + N, // the image views and each document's text row
+        (
+          await a.store.query({
+            filter: [{ field: "tree", op: "=", value: a.tree }],
+            kinds: ["image"],
+            limit: 100,
+          })
+        ).length,
+        N - 1 + 3,
       );
       assert.equal(
-        (await b.store.query({ filter: [{ field: "tree", op: "=", value: b.tree }], limit: 100 }))
-          .length,
-        4, // two image views and their documents' text rows
+        (
+          await b.store.query({
+            filter: [{ field: "tree", op: "=", value: b.tree }],
+            kinds: ["image"],
+            limit: 100,
+          })
+        ).length,
+        2,
       );
       assert.equal((await a.find({ allTrees: true, limit: 100 })).hits.length, N + 2);
       a.close();

@@ -26,6 +26,7 @@ async function rowsFor(): Promise<Row[]> {
   const rows: Row[] = [];
   for (const [caption, f] of Object.entries(captions)) {
     const [imageVec] = await emb.embedImages([Buffer.from(caption)]);
+    const [textVec] = await emb.embedTexts([caption]);
     rows.push({
       key: caption,
       tree: "t",
@@ -36,7 +37,7 @@ async function rowsFor(): Promise<Row[]> {
       view: "",
       viewKind: "image",
       text: caption,
-      vectors: { scripted: imageVec as Float32Array },
+      vectors: { imageVec: imageVec as Float32Array, textVec: textVec as Float32Array },
       fields: { ...f, ...(widths[caption] !== undefined && { widthPx: widths[caption] }) },
     });
   }
@@ -68,12 +69,11 @@ describe("memory store", () => {
   it("answers vector queries exactly", async () => {
     const store = await filled();
     const [q] = await emb.embedTexts(["red lantern"]);
-    const hits = await store.query({
-      vector: { space: "scripted", value: q as Float32Array },
-      limit: 2,
-    });
-    assert.equal(hits[0]?.row.id, "red lantern on a porch");
-    assert.equal(hits.length, 2);
+    for (const space of ["imageVec", "textVec"] as const) {
+      const hits = await store.query({ vector: { space, value: q as Float32Array }, limit: 2 });
+      assert.equal(hits[0]?.row.id, "red lantern on a porch");
+      assert.equal(hits.length, 2);
+    }
   });
 
   it("answers full-text queries", async () => {
@@ -104,7 +104,7 @@ describe("memory store", () => {
     );
     const [q] = await emb.embedTexts(["lantern"]);
     const c = await store.query({
-      vector: { space: "scripted", value: q as Float32Array },
+      vector: { space: "textVec", value: q as Float32Array },
       filter: [{ field: "state", op: "!=", value: "approved" }],
       limit: 10,
     });

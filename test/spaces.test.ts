@@ -269,7 +269,10 @@ for (const backend of ["local", "json", "remote"] as const) {
           if (hit.id.startsWith("img/")) {
             assert.deepEqual([hit.view, hit.media], ["", "image"], `${words}: ${hit.id}`);
           }
-          if (hit.id === "talk/interview") assert.match(hit.view, /^window-\d/);
+          if (hit.id === "talk/interview") {
+            assert.match(hit.view, /^window-\d/);
+            assert.equal(hit.media, "audio", `${words}: ${hit.id}`);
+          }
           if (hit.id === "notes/handbook") assert.ok(["ladders", "page-3"].includes(hit.view));
         }
       }
