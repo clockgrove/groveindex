@@ -110,6 +110,8 @@ export {
   normaliseLicence,
   PUBLIC_USER_AGENT,
   providerFetch,
+  PUBLIC_MEDIA,
+  mediaOf,
 } from "./public/provider.ts";
 export type {
   KnownLicence,
@@ -125,4 +127,5 @@ export type {
   PublicSignal,
   PublicSignalName,
   PublicHit,
+  PublicMedia,
 } from "./public/provider.ts";
