@@ -1,7 +1,6 @@
 {
   "name": "@clockgrove/groveindex",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "description": "Local-first search for any media library, by words or by example, for people and agents.",
   "license": "MIT",
   "repository": {
@@ -22,6 +21,7 @@
     "README.md"
   ],
   "publishConfig": {
+    "access": "public",
     "bin": {
       "gidx": "./dist/cli.js"
     },
