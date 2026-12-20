@@ -1,0 +1,751 @@
+/**
+ * The search bench: runs the confirmed bars on the search that ships. The labelled library is
+ * synced through GroveIndex's index contract (`syncSource`) into a local-backend index on a
+ * `LanceStore` in a temporary folder, every words and look query is answered by that index's own
+ * `find`, and the speed and freshness bars time those calls.
+ */
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { arch, availableParallelism, cpus, platform, tmpdir, totalmem } from "node:os";
+import { extname, join } from "node:path";
+import { performance } from "node:perf_hooks";
+import { type FindQuery, type Index, pendingSource, syncSource, toBase64 } from "../src/index.ts";
+import { type Embedder, normalize } from "../src/embedder.ts";
+import { LanceStore } from "../src/lance-store.ts";
+import { openIndex } from "../src/local.ts";
+import type { Source, SourceDocument } from "../src/source.ts";
+import type { Fields, FieldValue, Row, Store } from "../src/store.ts";
+import { type Bar, passes } from "./bars.ts";
+import type { ImageSource } from "./fetch.ts";
+import type { LookLibrary } from "./library.ts";
+import {
+  droppedQueries,
+  type Label,
+  type Manifest,
+  type ManifestImage,
+  relevantOf,
+  wordsLabelProblems,
+} from "./manifest.ts";
+import { mean, percentile, precisionAt5 } from "./metrics.ts";
+
+export interface BenchEntry {
+  bar: string;
+  measured: number;
+  /** The bar as the decisions record states it, e.g. ">= 0.85". */
+  target: string;
+  pass: boolean;
+  unit: "" | "ms";
+  n: number;
+  /** Speed bars count only on the reference box. */
+  reference?: boolean;
+}
+
+export interface Machine {
+  platform: string;
+  arch: string;
+  cpu: string;
+  threads: number;
+  memoryGb: number;
+  node: string;
+  /** True on a box with the reference 24 threads. */
+  referenceBox: boolean;
+}
+
+/**
+ * Where the time of one `syncSource` of the labelled library went: embedding images, embedding
+ * card texts, writing to the store (rows, sources, the vector cache, the optimize), and the rest
+ * (lock, listing, reading and hashing files).
+ */
+export interface IndexingSplit {
+  images: number;
+  totalMs: number;
+  perImageMs: number;
+  embedImagesMs: number;
+  embedTextsMs: number;
+  writeMs: number;
+  otherMs: number;
+  /** What the embedder was asked for: images and distinct card texts. */
+  embeddedImages: number;
+  embeddedTexts: number;
+}
+
+export interface BenchReport {
+  entries: BenchEntry[];
+  machine: Machine;
+  /** The embedder that made the vectors; a scripted one never measures real look or words. */
+  embedder: { id: string; revision: string; scripted: boolean };
+  images: number;
+  paddedTo: number;
+  /** Written queries left out of the by-words score: fewer than `MIN_RELEVANT` judged relevant. */
+  dropped: { id: string; text: string; relevant: number }[];
+  indexing: IndexingSplit;
+}
+
+export interface BenchOptions {
+  manifest: Manifest;
+  source: ImageSource;
+  embedder: Embedder;
+  bars: Map<string, Bar>;
+  /**
+   * The library the by-look measures search: the full library their bars were set on. The
+   * manifest's look queries must be in it. Defaults to the manifest's own images and labels.
+   */
+  lookLibrary?: LookLibrary;
+  padTo?: number;
+  /** Count of timed queries per speed measure. */
+  timedQueries?: number;
+  freshnessFiles?: number;
+  /**
+   * Accept relevance judged by the offline scripted judge: the fixture run and tests only. The
+   * real manifest's judgements must come from a model shown the image.
+   */
+  scriptedJudgements?: boolean;
+}
+
+export function machine(): Machine {
+  const threads = availableParallelism();
+  return {
+    platform: platform(),
+    arch: arch(),
+    cpu: cpus()[0]?.model ?? "unknown",
+    threads,
+    memoryGb: Math.round(totalmem() / 2 ** 30),
+    node: process.version,
+    referenceBox: threads >= 24,
+  };
+}
+
+/** Time spent in each part of the measured calls, added up as they run. */
+export interface Timings {
+  embedImagesMs: number;
+  embedTextsMs: number;
+  writeMs: number;
+  embeddedImages: number;
+  embeddedTexts: number;
+}
+
+const newTimings = (): Timings => ({
+  embedImagesMs: 0,
+  embedTextsMs: 0,
+  writeMs: 0,
+  embeddedImages: 0,
+  embeddedTexts: 0,
+});
+
+/** The embedder as given, its two calls timed. */
+function timedEmbedder(e: Embedder, t: Timings): Embedder {
+  return {
+    id: e.id,
+    revision: e.revision,
+    dimension: e.dimension,
+    ...(e.paid !== undefined && { paid: e.paid }),
+    async embedImages(images) {
+      const t0 = performance.now();
+      try {
+        return await e.embedImages(images);
+      } finally {
+        t.embedImagesMs += performance.now() - t0;
+        t.embeddedImages += images.length;
+      }
+    },
+    async embedTexts(texts) {
+      const t0 = performance.now();
+      try {
+        return await e.embedTexts(texts);
+      } finally {
+        t.embedTextsMs += performance.now() - t0;
+        t.embeddedTexts += texts.length;
+      }
+    },
+  };
+}
+
+const WRITES = new Set<string | symbol>([
+  "recordEmbedder",
+  "upsert",
+  "remove",
+  "removePaths",
+  "recordBuiltFrom",
+  "putSources",
+  "removeSources",
+  "cacheVectors",
+  "reset",
+  "resetTree",
+  "optimize",
+]);
+
+/** The store as given, every write timed. */
+function timedStore(store: Store, t: Timings): Store {
+  return new Proxy(store, {
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target) as unknown;
+      if (typeof v !== "function") return v;
+      if (!WRITES.has(prop)) return v.bind(target);
+      return async (...args: unknown[]) => {
+        const t0 = performance.now();
+        try {
+          return await v.apply(target, args);
+        } finally {
+          t.writeMs += performance.now() - t0;
+        }
+      };
+    },
+  });
+}
+
+/** The fields of every bench collection. */
+export const BENCH_FIELDS = {
+  category: "string",
+  pack: "string",
+  tags: "strings",
+} as const satisfies Fields;
+
+/** The bench's folder: one `LanceStore` (`store/`) and the work trees it indexes. */
+export interface Bench {
+  root: string;
+  /** The store folder: it holds the tables and `write.lock`. */
+  dir: string;
+  store: Store;
+  embedder: Embedder;
+  timings: Timings;
+  close(): Promise<void>;
+}
+
+/** A temporary folder with an empty `LanceStore`, the embedder and store timed. */
+export async function openBench(embedder: Embedder): Promise<Bench> {
+  const root = realpathSync(await mkdtemp(join(tmpdir(), "bench-")));
+  const dir = join(root, "store");
+  const timings = newTimings();
+  const lance = await LanceStore.open(dir, { embedder, fields: BENCH_FIELDS });
+  return {
+    root,
+    dir,
+    store: timedStore(lance, timings),
+    embedder: timedEmbedder(embedder, timings),
+    timings,
+    async close() {
+      lance.close();
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+/** One work tree of the bench: its folder, its source, and the index of it. */
+export interface BenchTree {
+  worktree: string;
+  collection: string;
+  index: Index;
+  source: Source;
+  store: Store;
+  embedder: Embedder;
+  /** The ids of the images; a hit with another id (a freshness file) is not one of them. */
+  imageIds: Set<string>;
+}
+
+interface Listed {
+  path: string;
+  id: string;
+  uri: string;
+  text?: string;
+  fields?: Record<string, FieldValue>;
+}
+
+/**
+ * A folder source, listed with a stat per file and loaded from disk: the images with their labels
+ * as fields, and every file under `folder` as a document with no image view, which the freshness
+ * check stats but which adds no image.
+ */
+function folderSource(
+  worktree: string,
+  collection: string,
+  images: Map<string, Listed>,
+  folder?: string,
+): Source {
+  return {
+    async list() {
+      const docs: SourceDocument[] = [];
+      for (const [path, item] of images) {
+        const s = statSync(join(worktree, path));
+        docs.push({ ...item, size: s.size, mtimeMs: s.mtimeMs });
+      }
+      if (folder !== undefined) {
+        const abs = join(worktree, folder);
+        let names: string[];
+        try {
+          names = readdirSync(abs).sort();
+        } catch {
+          names = [];
+        }
+        for (const name of names) {
+          const path = folder === "" ? name : `${folder}/${name}`;
+          const s = statSync(join(abs, name));
+          if (!s.isFile()) continue;
+          docs.push({
+            path,
+            id: path,
+            uri: `bench://${collection}/${path}`,
+            size: s.size,
+            mtimeMs: s.mtimeMs,
+            text: "freshness file",
+            fields: {},
+          });
+        }
+      }
+      return docs;
+    },
+    async load(doc) {
+      const bytes = new Uint8Array(await readFile(join(worktree, doc.path)));
+      return { bytes, views: images.has(doc.path) ? [{ view: "", image: bytes }] : [] };
+    },
+    head: async () => "bench",
+  };
+}
+
+/**
+ * Writes `images` into a new work tree `<root>/<name>` and opens an index of it, collection
+ * `name`, in the bench's store. Each image carries its label's category and pack as fields and
+ * tags; with `cardText` its written card text is its text.
+ */
+export async function benchTree(
+  bench: Bench,
+  o: {
+    name: string;
+    images: ManifestImage[];
+    labels: Label[];
+    source: ImageSource;
+    cardText: boolean;
+    /** A folder inside the work tree whose files the source lists too (freshness files). */
+    folder?: string;
+    /** False when the work tree already holds the images (an index rebuilt from it). */
+    write?: boolean;
+    /** The collection's name when it is not the work tree's name. */
+    collection?: string;
+  },
+): Promise<BenchTree> {
+  const worktree = join(bench.root, o.name);
+  const collection = o.collection ?? o.name;
+  await mkdir(worktree, { recursive: true });
+  const label = new Map(o.labels.map((l) => [l.image, l]));
+  const items = new Map<string, Listed>();
+  for (const image of o.images) {
+    const l = label.get(image.id);
+    if (!l) throw new Error(`image ${image.id} has no label`);
+    const path = `${image.id}${extname(image.file)}`;
+    if (o.write !== false) await writeFile(join(worktree, path), await o.source.bytes(image));
+    items.set(path, {
+      path,
+      id: image.id,
+      uri: `bench://${collection}/${image.id}`,
+      fields: { category: l.category, pack: l.pack, tags: [l.category, l.pack] },
+      ...(o.cardText && { text: image.card?.text ?? "" }),
+    });
+  }
+  const source = folderSource(worktree, collection, items, o.folder);
+  const index = await openIndex({
+    backend: "local",
+    dir: bench.dir,
+    collection,
+    embedder: bench.embedder,
+    fields: BENCH_FIELDS,
+    store: bench.store,
+    source,
+  });
+  return {
+    worktree,
+    collection,
+    index,
+    source,
+    store: bench.store,
+    embedder: bench.embedder,
+    imageIds: new Set(o.images.map((i) => i.id)),
+  };
+}
+
+/** The index's find over one bench tree; the image ids it returns, best first. */
+export async function find(tree: BenchTree, q: FindQuery): Promise<string[]> {
+  const r = await tree.index.find(q);
+  return r.hits.map((h) => h.id).filter((id) => tree.imageIds.has(id));
+}
+
+/** The rankings the bench scores by words, each a list of image ids, best first. */
+export const RANKINGS = ["image-vector", "card-text-vector", "full-text", "fused"] as const;
+export type Ranking = (typeof RANKINGS)[number];
+
+const SIGNALS = {
+  "image-vector": "words-image",
+  "card-text-vector": "words-text",
+  "full-text": "words-fulltext",
+} as const;
+
+/**
+ * The top `depth` of every ranking the bench scores, for one written query: the find's three
+ * rankings (image vector, card-text vector, full text), read off the signals one find over the
+ * whole tree reports, and the find itself, which fuses them. The relevance pool is taken from
+ * these, so it favours none of them.
+ */
+export async function rankingsFor(
+  tree: BenchTree,
+  text: string,
+  depth: number,
+): Promise<Record<Ranking, string[]>> {
+  const all = await tree.index.find({ words: text, limit: Math.max(1, tree.imageIds.size) });
+  const ranked = (signal: (typeof SIGNALS)[keyof typeof SIGNALS]): string[] =>
+    all.hits
+      .flatMap((h) => {
+        const s = h.signals.find((x) => x.signal === signal);
+        return s !== undefined && tree.imageIds.has(h.id) ? [{ id: h.id, rank: s.rank }] : [];
+      })
+      .sort((a, b) => a.rank - b.rank)
+      .map((x) => x.id)
+      .slice(0, depth);
+  return {
+    "image-vector": ranked(SIGNALS["image-vector"]),
+    "card-text-vector": ranked(SIGNALS["card-text-vector"]),
+    "full-text": ranked(SIGNALS["full-text"]),
+    fused: await find(tree, { words: text, limit: depth }),
+  };
+}
+
+/** Small deterministic generator for padding rows. */
+function prng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
+}
+
+const VOCAB = ["stone", "wood", "gold", "red", "blue", "sprite", "tile", "icon", "forest", "ruin"];
+
+const paddingKey = (collection: string, i: number): string => `${collection}:pad-${i}#`;
+
+/** Rows standing in for the rest of the documents: in the collection searched, not under test. */
+function paddingRows(count: number, dimension: number, collection: string): Row[] {
+  const rand = prng(42);
+  const rows: Row[] = [];
+  for (let i = 0; i < count; i++) {
+    const unit = (): Float32Array =>
+      normalize(Float32Array.from({ length: dimension }, () => rand() - 0.5));
+    rows.push({
+      key: paddingKey(collection, i),
+      tree: collection,
+      id: `pad-${i}`,
+      uri: `bench://${collection}/pad-${i}`,
+      path: `pad-${i}`,
+      sha256: `pad-${i}`,
+      view: "",
+      text: `${VOCAB[i % 10]} ${VOCAB[(i * 7) % 10]} padding ${i}`,
+      fields: { category: "pad", pack: "pad", tags: [] },
+      imageVec: unit(),
+      textVec: unit(),
+    });
+  }
+  return rows;
+}
+
+const round = (ms: number): number => Math.round(ms * 1000) / 1000;
+
+export async function runBench(o: BenchOptions): Promise<BenchReport> {
+  const { manifest, embedder } = o;
+  const padTo = o.padTo ?? 10_000;
+  const timed = o.timedQueries ?? 50;
+  // By words reads only judged relevance: refuse a manifest whose labels are rule-made, unjudged,
+  // scripted outside the fixture, or pooled by another embedder than the one scored here.
+  const labelProblems = wordsLabelProblems(manifest, {
+    embedder,
+    scriptedJudgements: o.scriptedJudgements === true,
+  });
+  if (labelProblems.length > 0)
+    throw new Error(
+      `the written queries cannot be scored by words:\n${labelProblems.slice(0, 10).join("\n")}`,
+    );
+  const look = o.lookLibrary ?? { images: manifest.images, labels: manifest.labels };
+  const lookLabel = new Map<string, Label>(look.labels.map((l) => [l.image, l]));
+  for (const id of manifest.lookQueries) {
+    if (!lookLabel.has(id)) throw new Error(`look query ${id} is not in the look library`);
+  }
+  const dropped = droppedQueries(manifest);
+  const droppedIds = new Set(dropped.map((q) => q.id));
+  const entries: BenchEntry[] = [];
+  const mach = machine();
+  const entry = (id: string, measured: number, n: number, speed = false) => {
+    const bar = o.bars.get(id);
+    if (!bar) throw new Error(`bar ${id} is not in the decisions record`);
+    const e: BenchEntry = {
+      bar: id,
+      measured: round(measured),
+      target: `${bar.op} ${bar.value}${bar.unit === "ms" ? " ms" : ""}`,
+      pass: passes(bar, measured),
+      unit: bar.unit,
+      n,
+    };
+    if (speed) e.reference = mach.referenceBox;
+    entries.push(e);
+  };
+
+  const bench = await openBench(embedder);
+  let rebuilt: Bench | undefined;
+  let lookBench: Bench | undefined;
+  let freshBench: Bench | undefined;
+  try {
+    // Sync the labelled library through the index contract, timed as it runs.
+    const t = bench.timings;
+    const before = { ...t };
+    const words = await benchTree(bench, {
+      name: "bench",
+      images: manifest.images,
+      labels: manifest.labels,
+      source: o.source,
+      cardText: true,
+      folder: "fresh",
+    });
+    const t0 = performance.now();
+    await syncSource(words.index, words.source);
+    const totalMs = performance.now() - t0;
+    const images = manifest.images.length;
+    const embedImagesMs = t.embedImagesMs - before.embedImagesMs;
+    const embedTextsMs = t.embedTextsMs - before.embedTextsMs;
+    const writeMs = t.writeMs - before.writeMs;
+    const indexing: IndexingSplit = {
+      images,
+      totalMs: round(totalMs),
+      perImageMs: round(totalMs / Math.max(1, images)),
+      embedImagesMs: round(embedImagesMs),
+      embedTextsMs: round(embedTextsMs),
+      writeMs: round(writeMs),
+      otherMs: round(totalMs - embedImagesMs - embedTextsMs - writeMs),
+      embeddedImages: t.embeddedImages - before.embeddedImages,
+      embeddedTexts: t.embeddedTexts - before.embeddedTexts,
+    };
+
+    // By look, in the look library: the full library the by-look bars were set on
+    // (docs/bench.md), synced in a store of its own so that the speed bars below time a store of
+    // exactly padTo rows. Each query is a find like the image's id; the query image is left out
+    // of its own results.
+    lookBench = await openBench(embedder);
+    const lookTree = await benchTree(lookBench, {
+      name: "bench-look",
+      images: look.images,
+      labels: look.labels,
+      source: o.source,
+      cardText: false,
+    });
+    await syncSource(lookTree.index, lookTree.source);
+    const shareCategory: number[] = [];
+    const pixelRecall: number[] = [];
+    const recall: number[] = [];
+    for (const id of manifest.lookQueries) {
+      const l = lookLabel.get(id) as Label;
+      const ranked = (await find(lookTree, { like: { id }, limit: 11 })).filter((n) => n !== id);
+      const top5 = ranked.slice(0, 5);
+      const ok = top5.filter((n) => lookLabel.get(n)?.category === l.category).length >= 3 ? 1 : 0;
+      shareCategory.push(ok);
+      // Relevant: the other images of the same pack and category, as the spike measured it.
+      const relevant = look.labels.filter(
+        (x) => x.image !== id && x.category === l.category && x.pack === l.pack,
+      );
+      if (relevant.length > 0) {
+        const top10 = new Set(ranked.slice(0, 10));
+        const found = relevant.filter((r) => top10.has(r.image)).length;
+        const r = found / Math.min(10, relevant.length);
+        recall.push(r);
+        if (l.pixel === 16) pixelRecall.push(r);
+      }
+    }
+    entry("look-category", mean(shareCategory), shareCategory.length);
+    entry("look-recall10", mean(recall), recall.length);
+    entry("look-pixel16", mean(pixelRecall), pixelRecall.length);
+    await lookBench.close();
+    lookBench = undefined;
+
+    // By words: the image-vector ranking alone, and the find.
+    const p5 = async (run: (text: string) => Promise<string[]>): Promise<number[]> => {
+      const out: number[] = [];
+      for (const q of manifest.writtenQueries) {
+        // A query judged to have fewer than MIN_RELEVANT relevant images is dropped and reported.
+        if (droppedIds.has(q.id)) continue;
+        const top = await run(q.text);
+        // An image ranked here that was never judged counts as not relevant (the pooling rule).
+        out.push(precisionAt5(top, relevantOf(q)));
+      }
+      return out;
+    };
+    const imgP = await p5(async (text) => (await rankingsFor(words, text, 5))["image-vector"]);
+    const shipP = await p5((text) => find(words, { words: text, limit: 5 }));
+    entry("words-image-p5", mean(imgP), imgP.length);
+    entry("words-shipped-p5", mean(shipP), shipP.length);
+
+    // Filters return only matching documents; an index rebuilt from the same source answers
+    // identically. Both ranked by the first image's look.
+    rebuilt = await openBench(embedder);
+    const again = await benchTree(
+      { ...rebuilt, root: bench.root },
+      {
+        name: "bench",
+        images: manifest.images,
+        labels: manifest.labels,
+        source: o.source,
+        cardText: true,
+        folder: "fresh",
+        write: false,
+      },
+    );
+    await syncSource(again.index, again.source);
+    const categories = [...new Set(manifest.labels.map((l) => l.category))];
+    const categoryOf = new Map(manifest.labels.map((l) => [l.image, l.category]));
+    const first = manifest.images[0];
+    let checks = 0;
+    let good = 0;
+    for (const category of first ? categories : []) {
+      for (const op of ["=", "!="] as const) {
+        checks++;
+        const q: FindQuery = {
+          like: { id: (first as ManifestImage).id },
+          where: [`category${op}${category}`],
+          limit: 1000,
+        };
+        const hits = await find(words, q);
+        const same = await find(again, q);
+        const matches = (id: string) =>
+          op === "=" ? categoryOf.get(id) === category : categoryOf.get(id) !== category;
+        const expected = manifest.images.filter((i) => matches(i.id)).length;
+        if (
+          hits.every(matches) &&
+          JSON.stringify(hits) === JSON.stringify(same) &&
+          hits.length === expected
+        )
+          good++;
+      }
+    }
+    entry("filters-rebuild", checks === 0 ? 0 : good / checks, checks);
+    await rebuilt.close();
+    rebuilt = undefined;
+
+    // Speed: pad the labelled collection to padTo rows, then time the find, which checks
+    // freshness before it answers.
+    const padCount = Math.max(0, padTo - images);
+    await bench.store.upsert(paddingRows(padCount, embedder.dimension, words.collection));
+    await bench.store.optimize();
+    // The speed bars are set on a store of padTo rows: the timed finds search that and no more.
+    const rowsIn = async (): Promise<number> =>
+      (await bench.store.query({ limit: Number.MAX_SAFE_INTEGER })).length;
+    const stored = await rowsIn();
+    if (stored !== Math.max(padTo, images))
+      throw new Error(`the timed store holds ${stored} rows, not ${Math.max(padTo, images)}`);
+    const queries = manifest.writtenQueries.map((q) => q.text);
+    const textMs: number[] = [];
+    for (let i = 0; i < timed; i++) {
+      const t1 = performance.now();
+      await find(words, { words: queries[i % queries.length] ?? "tile", limit: 10 });
+      textMs.push(performance.now() - t1);
+    }
+    const imageMs: number[] = [];
+    if (first) {
+      const image = toBase64(await o.source.bytes(first));
+      for (let i = 0; i < timed; i++) {
+        const t1 = performance.now();
+        await find(words, { like: { image }, limit: 10 });
+        imageMs.push(performance.now() - t1);
+      }
+    }
+
+    // Freshness files: unchanged files the source lists beside the images. The search over
+    // padTo documents stats them with the images; the freshness bar checks them alone, in a
+    // collection of their own. Each file adds one text row, so as many padding rows go.
+    const count = o.freshnessFiles ?? 2000;
+    const freshDir = join(words.worktree, "fresh");
+    await mkdir(freshDir, { recursive: true });
+    const when = new Date(1_700_000_000_000);
+    for (let i = 0; i < count; i++) {
+      const f = join(freshDir, `f${i}.png`);
+      await writeFile(f, `file ${i}`);
+      await utimes(f, when, when);
+    }
+    await syncSource(words.index, words.source, { batch: Math.max(1, count) });
+    const removing = Math.min(count, padCount);
+    await bench.store.remove(
+      Array.from({ length: removing }, (_, i) => paddingKey(words.collection, i)),
+    );
+    await bench.store.optimize();
+    const expected = Math.max(padTo, images) + count - removing;
+    const grown = await rowsIn();
+    if (grown !== expected)
+      throw new Error(`the store holds ${grown} rows with the freshness files, not ${expected}`);
+    const freshMs: number[] = [];
+    for (let i = 0; i < timed; i++) {
+      const t1 = performance.now();
+      await find(words, { words: queries[i % queries.length] ?? "tile", limit: 10 });
+      freshMs.push(performance.now() - t1);
+    }
+    entry("text-query-p95", percentile(textMs, 0.95), textMs.length, true);
+    entry("image-query-p95", percentile(imageMs, 0.95), imageMs.length, true);
+    entry("search-10k", Math.max(...freshMs), freshMs.length, true);
+    entry("indexing", indexing.perImageMs, images, true);
+
+    // Freshness: no changes, many files, the index's own check on a find.
+    freshBench = await openBench(embedder);
+    const files = await benchTree(
+      { ...freshBench, root: bench.root },
+      {
+        name: join("bench", "fresh"),
+        collection: "bench-files",
+        images: [],
+        labels: [],
+        source: o.source,
+        cardText: false,
+        folder: "",
+      },
+    );
+    await syncSource(files.index, files.source, { batch: Math.max(1, count) });
+    const t2 = performance.now();
+    await files.index.find({ limit: 1 });
+    const ms = performance.now() - t2;
+    const pending = await pendingSource(files.index, files.source);
+    if (pending.needed.length !== 0 || pending.images !== 0 || pending.texts !== 0)
+      throw new Error("the freshness check saw changes in an unchanged folder");
+    entry("freshness-2000", ms, count, true);
+
+    const embedderInfo = {
+      id: embedder.id,
+      revision: embedder.revision,
+      scripted: embedder.id.startsWith("scripted"),
+    };
+    return {
+      entries,
+      machine: mach,
+      embedder: embedderInfo,
+      images,
+      paddedTo: padTo,
+      dropped: dropped.map((q) => ({ id: q.id, text: q.text, relevant: relevantOf(q).length })),
+      indexing,
+    };
+  } finally {
+    if (freshBench) await freshBench.close();
+    if (rebuilt) await rebuilt.close();
+    if (lookBench) await lookBench.close();
+    await bench.close();
+  }
+}
+
+/**
+ * The bars a run missed that count on this machine: every quality bar, and a speed bar only on the
+ * reference box (a speed entry off it carries `reference: false`).
+ */
+export function missedBars(r: BenchReport): BenchEntry[] {
+  return r.entries.filter((e) => !e.pass && e.reference !== false);
+}
+
+/** One JSON line per bar, then the dropped written queries, the indexing split and the machine. */
+export function formatReport(r: BenchReport): string[] {
+  return [
+    ...r.entries.map((e) => JSON.stringify(e)),
+    JSON.stringify({ dropped: r.dropped }),
+    JSON.stringify({ indexing: r.indexing }),
+    JSON.stringify({
+      embedder: r.embedder,
+      machine: r.machine,
+      images: r.images,
+      paddedTo: r.paddedTo,
+    }),
+  ];
+}
