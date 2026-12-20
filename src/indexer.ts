@@ -3,6 +3,7 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
+import { AUDIO_RATE, decodeWav, encodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
 import {
@@ -65,6 +66,8 @@ export interface RefreshOptions {
   transcriber?: Transcriber;
   /** Whether the caller named the transcriber, which a paid or off-machine one needs to run. */
   transcriberNamed?: boolean;
+  /** The collection's speech language; detected per document when absent. */
+  language?: string;
   source: Source;
   fields: Fields;
   tree: string;
@@ -388,6 +391,26 @@ export async function pendingWork(o: {
   };
 }
 
+const LEAD_S = 30;
+
+/** The document's audio views in order as one 48 kHz mono WAV of up to 30 s; the first view's bytes when none is a WAV. */
+function leadAudio(views: LoadedView[]): Uint8Array {
+  const clips = views
+    .filter((v) => viewKind(v) === "audio" && v.audio?.length)
+    .map((v) => v.audio as Uint8Array);
+  const wavs = clips.filter(isWav);
+  if (wavs.length === 0) return clips[0] as Uint8Array;
+  const lead = new Float32Array(LEAD_S * AUDIO_RATE);
+  let at = 0;
+  for (const wav of wavs) {
+    if (at >= lead.length) break;
+    const samples = toMono48k(decodeWav(wav)).subarray(0, lead.length - at);
+    lead.set(samples, at);
+    at += samples.length;
+  }
+  return encodeWav(lead.subarray(0, at), AUDIO_RATE);
+}
+
 async function refreshBatch(
   o: RefreshOptions,
   batch: SourceDocument[],
@@ -420,12 +443,21 @@ async function refreshBatch(
     if (identical(sha256)) continue;
     const pieces = piecesOf(loaded.views, documentText(item, fields));
     if (o.transcriber) {
+      let language = o.language;
+      let detected = language !== undefined;
       for (const v of loaded.views) {
         if (viewKind(v) !== "audio" || !v.audio?.length) continue;
         if (gate && gated(gate) && !o.transcriberNamed) {
           throw transcriberNotNamed(gate);
         }
-        const segments = await o.transcriber.transcribe(v.audio);
+        if (!detected) {
+          detected = true;
+          language = await o.transcriber.detectLanguage?.(leadAudio(loaded.views));
+        }
+        const segments = await o.transcriber.transcribe(
+          v.audio,
+          language === undefined ? {} : { language },
+        );
         const base = startOf(v.anchor);
         segments.forEach((seg, i) => {
           pieces.push({

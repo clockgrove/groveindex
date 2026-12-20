@@ -91,6 +91,8 @@ export interface LocalIndexOptions {
   spaces?: Embedder[];
   /** Transcribes the audio of changed documents into transcript views. */
   transcriber?: Transcriber;
+  /** The language the collection's speech is in; detected per document when absent. */
+  language?: string;
   fields: Fields;
   /** Where the rows live: a StoreSpec for openStore (default { dir }), or an open Store. */
   store?: StoreSpec | Store;
@@ -160,6 +162,9 @@ export class LocalIndex implements Index {
           platform: o.platform,
           importLance: o.importLance,
         });
+    if (o.language !== undefined && o.language.trim() === "") {
+      throw invalid("The language must be a non-empty language code.", { language: o.language });
+    }
     const index = new LocalIndex(o, store);
     index.engine = await SearchIndex.open({
       dir: o.dir,
@@ -181,6 +186,10 @@ export class LocalIndex implements Index {
 
   private identity(e: Embedder = this.o.embedder): EmbedderIdentity {
     return { id: e.id, revision: e.revision, dimension: e.dimension, paid: e.paid === true };
+  }
+
+  private get language(): string | undefined {
+    return this.o.language?.trim();
   }
 
   private gatedTranscriber(): boolean {
@@ -213,6 +222,7 @@ export class LocalIndex implements Index {
           revision: t.revision,
           ...(t.paid === true && { paid: true as const }),
           ...(t.leavesMachine === true && { leavesMachine: true as const }),
+          ...(this.language !== undefined && { language: this.language }),
         },
       }),
       fields: { ...this.o.fields },
@@ -302,6 +312,7 @@ export class LocalIndex implements Index {
         ...(this.o.transcriber && {
           transcriber: this.o.transcriber,
           transcriberNamed: req.transcriber === this.o.transcriber.id,
+          ...(this.language !== undefined && { language: this.language }),
         }),
         source: this.pushed(req, docs, true),
         fields: this.o.fields,
@@ -759,7 +770,11 @@ export class LocalIndex implements Index {
       const stats = await refreshTree({
         store: this.store,
         embedders: this.spaces,
-        ...(t && { transcriber: t, transcriberNamed: named }),
+        ...(t && {
+          transcriber: t,
+          transcriberNamed: named,
+          ...(this.language !== undefined && { language: this.language }),
+        }),
         source: {
           origin: PUSH_ORIGIN,
           list: async () => docs,
