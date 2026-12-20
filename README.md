@@ -312,7 +312,7 @@ Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` 
 
 ## Run a GroveIndex server
 
-`gidx serve` puts an index behind an API key, and the server embeds. In `notes-demo`, with the server left running:
+`gidx serve` puts an index behind an API key, and the server embeds. In `notes-demo`, with the server left running, search it from the CLI and over HTTP:
 
 <!-- checked -->
 
@@ -320,12 +320,18 @@ Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` 
 export GROVEINDEX_API_KEY=change-me
 gidx serve --folder media --embedder scripted &
 gidx --remote http://127.0.0.1:7700 find red lantern
+curl -s http://127.0.0.1:7700/v1/indexes/default/find \
+  -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"words": "red lantern", "limit": 2}' | jq -c '.hits[] | {rank, id, score}'
 ```
 
 ```text
 1. notes/lantern  0.0492  text Red lantern
 2. https://example.com/harbour  0.0320  text Harbour at dawn
 3. notes/bridge  0.0320  text Stone bridge
+{"rank":1,"id":"notes/lantern","score":0.04918032786885246}
+{"rank":2,"id":"https://example.com/harbour","score":0.03200204813108039}
 ```
 
 From TypeScript, the same `Index` contract:
@@ -336,15 +342,6 @@ const index = await openIndex({
   url: "http://127.0.0.1:7700",
   collection: "default",
 });
-```
-
-Or over HTTP:
-
-```sh
-curl -s http://127.0.0.1:7700/v1/indexes/default/find \
-  -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"words": "red lantern", "limit": 5}'
 ```
 
 The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).

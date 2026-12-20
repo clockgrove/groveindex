@@ -1,6 +1,6 @@
 # Command line
 
-`gidx` indexes and searches a plain folder, and serves it over HTTP or MCP. The [README](../README.md#install) shows how to install it.
+`gidx` indexes and searches a plain folder, and serves it over HTTP or MCP. The [README](../README.md#quick-start) shows how to install it.
 
 ## Global options
 
