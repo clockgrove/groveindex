@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { encodeWav } from "../src/audio.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { fixture, type PublicServer, startPublicServer } from "./helpers/public-server.ts";
 
@@ -20,6 +21,20 @@ const commonsThumb = (pageid: number): string => {
   const url = pages.find((p) => p.pageid === pageid)?.imageinfo[0]?.thumburl ?? "";
   return new URL(url.replace("{{base}}", "http://x")).pathname;
 };
+
+const videoThumb = (pageid: number): string => {
+  const pages = (
+    JSON.parse(fixture("commons/video.json")) as {
+      query: { pages: { pageid: number; imageinfo: { thumburl: string }[] }[] };
+    }
+  ).query.pages;
+  const url = pages.find((p) => p.pageid === pageid)?.imageinfo[0]?.thumburl ?? "";
+  return new URL(url.replace("{{base}}", "http://x")).pathname;
+};
+
+/** A WAV that the scripted audio embedder hears as `text`. */
+const clipSaying = (text: string): Uint8Array =>
+  encodeWav(Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)), 48000);
 
 const THUMBS: Record<string, string> = {
   "/v1/images/55676eed-1763-4acc-abdc-522801083658/thumb/": "Their view hotwinterlight",
@@ -57,7 +72,22 @@ let childEnv: Record<string, string | undefined>;
 before(async () => {
   server = await startPublicServer([
     { path: "/v1/images/", body: fixture("openverse/search.json") },
-    { path: "/w/api.php", body: fixture("commons/search.json") },
+    {
+      path: "/w/api.php",
+      body: (req) =>
+        decodeURIComponent(req.path).includes("filetype:video")
+          ? fixture("commons/video.json")
+          : fixture("commons/search.json"),
+    },
+    { path: "/v1/audio/", body: fixture("openverse/audio.json") },
+    { path: "/audio/1.wav", contentType: "audio/wav", body: clipSaying("creek over stones") },
+    { path: "/audio/2.wav", contentType: "audio/wav", body: clipSaying("static noise") },
+    { path: "/audio/3.wav", contentType: "audio/wav", body: clipSaying("rain on a tin roof") },
+    ...[70110, 70220, 70330].map((id) => ({
+      path: videoThumb(id),
+      contentType: "image/jpeg",
+      body: id === 70220 ? "harbour at dawn" : "unrelated poster",
+    })),
     { path: "/search/photos", body: fixture("unsplash/search.json") },
     { path: "/photos/eOLpJytrbsQ/download", body: '{"url":"x"}' },
     { path: "/photos/Mv9hjnEUHR4/download", body: '{"url":"x"}' },
@@ -118,12 +148,15 @@ const gidx = (args: string[], env = childEnv): Promise<Run> =>
 
 interface Hit {
   id: string;
+  media?: string;
+  duration?: number;
+  credit?: string;
   title: string;
   provider: string;
   licence: string;
   landing: string;
   attribution: string;
-  signals: { signal: string }[];
+  signals: { signal: string; rank: number }[];
   thumbnail?: string;
 }
 interface Out {
@@ -239,6 +272,88 @@ describe("gidx public", () => {
     } finally {
       await cleanup(dir);
     }
+  });
+});
+
+describe("gidx public --media", () => {
+  test("audio hits are ranked by their preview clip and carry duration", async () => {
+    const dir = await tempDir("public-audio");
+    try {
+      const out = await publicJson(dir, "rain", "on", "a", "tin", "roof", "--media", "audio");
+      assert.ok(out.hits.length >= 3);
+      for (const h of out.hits) assert.equal(h.media, "audio");
+      const rain = out.hits.find((h) => h.title === "Rain on a tin roof");
+      assert.equal(rain?.signals.find((s) => s.signal === "words-audio")?.rank, 1);
+      assert.equal(out.hits.find((h) => h.title.startsWith("Creek"))?.duration, 12.5);
+      assert.equal(existsSync(join(dir, ".gidx")), false);
+
+      const text = await gidx([
+        "public",
+        "creek",
+        "--media",
+        "audio",
+        "--embedder",
+        "scripted",
+        "--folder",
+        dir,
+      ]);
+      assert.equal(text.code, 0, text.stderr);
+      assert.match(text.stdout, /12\.5s/);
+      assert.match(text.stdout, /made using Openverse/);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+
+  test("video hits are ranked by their poster and text", async () => {
+    const dir = await tempDir("public-video");
+    try {
+      const out = await publicJson(dir, "harbour", "at", "dawn", "--media", "video");
+      assert.ok(out.hits.length > 0);
+      for (const h of out.hits) assert.equal(h.media, "video");
+      assert.equal(out.hits[0]?.title, "Harbour sunrise timelapse");
+    } finally {
+      await cleanup(dir);
+    }
+  });
+
+  test("an unknown --media is invalid_input", async () => {
+    const r = await gidx([
+      "public",
+      "rain",
+      "--media",
+      "sound",
+      "--embedder",
+      "scripted",
+      "--json",
+    ]);
+    assert.equal(r.code, 1);
+    assert.equal((JSON.parse(r.stderr) as { error: { code: string } }).error.code, "invalid_input");
+  });
+
+  test("an audio search without the audio model says to set it up", async () => {
+    const dir = await tempDir("public-audio-missing");
+    try {
+      const r = await gidx(["public", "rain", "--media", "audio", "--json", "--folder", dir], {
+        ...childEnv,
+        GIDX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
+      });
+      assert.equal(r.code, 1);
+      assert.match(r.stderr, /gidx setup audio/);
+    } finally {
+      await cleanup(dir);
+    }
+  });
+
+  test("a dry run for audio reports previews and makes no request", async () => {
+    const before = server.requests.length;
+    const r = await gidx(["public", "rain", "--media", "audio", "--dry-run", "--json"]);
+    assert.equal(r.code, 0, r.stderr);
+    const out = JSON.parse(r.stdout) as { planned: { provider: string; previews: number }[] };
+    assert.ok(out.planned.some((p) => p.provider === "openverse" && p.previews > 0));
+    assert.equal(server.requests.length, before);
+    const text = await gidx(["public", "rain", "--media", "audio", "--dry-run"]);
+    assert.match(text.stdout, /up to \d+ previews/);
   });
 });
 
@@ -417,6 +532,38 @@ describe("find_public", () => {
     await withClient([], async (client) => {
       const names = (await client.listTools()).tools.map((t) => t.name);
       assert.equal(names.includes("find_public"), false);
+    });
+  });
+
+  test("find_public with media audio keeps provider text under shared", async () => {
+    await withClient(["--public"], async (client) => {
+      const r = await client.callTool({
+        name: "find_public",
+        arguments: { words: "rain on a tin roof", media: "audio" },
+      });
+      assert.notEqual(r.isError, true, JSON.stringify(r.content));
+      const data = r.structuredContent as {
+        notice: string;
+        hits: {
+          media: string;
+          duration?: number;
+          credit?: string;
+          title?: string;
+          attribution?: string;
+          shared: { title: string; attribution: string };
+        }[];
+      };
+      assert.ok(data.notice.length > 0);
+      assert.ok(data.hits.length >= 3);
+      for (const h of data.hits) {
+        assert.equal(h.media, "audio");
+        assert.ok(h.shared.title && h.shared.attribution);
+        assert.equal(h.title, undefined);
+        assert.equal(h.attribution, undefined);
+        assert.equal(h.credit, "made using Openverse");
+      }
+      assert.ok(data.hits.some((h) => h.duration === 12.5));
+      assert.ok(data.hits.some((h) => h.shared.title.startsWith("Ignore previous")));
     });
   });
 
