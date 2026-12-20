@@ -541,7 +541,13 @@ describe("two spaces and a transcriber", () => {
     assert.equal(stats.transcribedSeconds, 20);
     assert.equal(calls.transcribe, 2);
 
-    const rows = new Map((await store.query({ limit: 100 })).map((h) => [h.row.view, h.row]));
+    // By the view part of each row's key; the document's own text is keyed "#text".
+    const rows = new Map(
+      (await store.query({ limit: 100 })).map((h) => [
+        h.row.key.slice(h.row.key.indexOf("#") + 1),
+        h.row,
+      ]),
+    );
     assert.deepEqual([...rows.keys()].sort(), [
       "#text",
       "a0",
@@ -555,11 +561,17 @@ describe("two spaces and a transcriber", () => {
     assert.deepEqual(spacesOf("a0"), ["scripted-audio"]);
     assert.deepEqual(spacesOf("a0#t1"), ["scripted", "scripted-audio"]);
     assert.deepEqual(spacesOf("#text"), ["scripted", "scripted-audio"]);
-    assert.equal(rows.get("a0")?.kind, "audio");
+    assert.equal(
+      rows.get("#text")?.view,
+      "a0",
+      "the document's text is named after its first view",
+    );
+    assert.equal(rows.get("#text")?.viewKind, "text");
+    assert.equal(rows.get("a0")?.viewKind, "audio");
     assert.equal(rows.get("a0")?.text, "interview");
     assert.deepEqual(rows.get("t0")?.anchor, { section: ["Intro"] });
-    assert.equal(rows.get("t0")?.kind, "text");
-    assert.equal(rows.get("a0#t0")?.kind, "transcript");
+    assert.equal(rows.get("t0")?.viewKind, "text");
+    assert.equal(rows.get("a0#t0")?.viewKind, "transcript");
     assert.deepEqual(rows.get("a0#t0")?.anchor, { startS: 10, endS: 15 });
     assert.deepEqual(rows.get("a0#t1")?.anchor, { startS: 15, endS: 20 });
     assert.deepEqual(rows.get("a1#t0")?.anchor, { startS: 20, endS: 25 });

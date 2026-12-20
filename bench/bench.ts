@@ -445,7 +445,7 @@ function paddingRows(
       path: `pad-${i}`,
       sha256: `pad-${i}`,
       view: "",
-      kind: "image",
+      viewKind: "image",
       text: `${VOCAB[i % 10]} ${VOCAB[(i * 7) % 10]} padding ${i}`,
       fields: { category: "pad", pack: "pad", tags: [] },
       vectors: { [embedderId]: unit() },

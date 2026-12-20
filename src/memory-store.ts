@@ -83,7 +83,7 @@ export class MemoryStore implements Store {
 
   async query(q: StoreQuery): Promise<Hit[]> {
     const rows = [...this.rows.values()]
-      .filter((r) => !q.kinds || q.kinds.includes(r.kind))
+      .filter((r) => !q.kinds || q.kinds.includes(r.viewKind))
       .filter((r) => (q.filter ?? []).every((t) => matches(r, t, this.fields)))
       .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     let hits: Hit[];

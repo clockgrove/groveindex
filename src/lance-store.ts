@@ -281,7 +281,7 @@ export class LanceStore implements Store {
         path: r.path,
         sha256: r.sha256,
         view: r.view,
-        viewKind: r.kind,
+        viewKind: r.viewKind,
         viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
         text: r.text ?? null,
       };
@@ -321,7 +321,7 @@ export class LanceStore implements Store {
       fields[n] = type === "strings" ? Array.from(list(o[n])) : o[n];
     }
     r.fields = fields;
-    if (present(o.viewKind)) r.kind = o.viewKind;
+    if (present(o.viewKind)) r.viewKind = o.viewKind;
     if (present(o.viewAnchor)) r.anchor = JSON.parse(o.viewAnchor as string);
     const vectors: Record<string, Float32Array> = {};
     for (const s of this.spaces) {

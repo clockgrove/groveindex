@@ -34,7 +34,7 @@ async function rowsFor(): Promise<Row[]> {
       path: `${caption}.png`,
       sha256: "x",
       view: "",
-      kind: "image",
+      viewKind: "image",
       text: caption,
       vectors: { scripted: imageVec as Float32Array },
       fields: { ...f, ...(widths[caption] !== undefined && { widthPx: widths[caption] }) },
@@ -199,7 +199,7 @@ function spacesSuite(
   describe(name, () => {
     const row = (
       key: string,
-      kind: Row["kind"],
+      kind: Row["viewKind"],
       vectors: Row["vectors"],
       extra: Partial<Row> = {},
     ): Row => ({
@@ -210,7 +210,7 @@ function spacesSuite(
       path: key,
       sha256: key,
       view: "",
-      kind,
+      viewKind: kind,
       fields: {},
       vectors,
       ...extra,

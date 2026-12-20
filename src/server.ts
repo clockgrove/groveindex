@@ -9,7 +9,8 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
 import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
-import { sha256Hex } from "./source.ts";
+import { modalityOf } from "./indexer.ts";
+import { sha256Hex, type ViewKind } from "./source.ts";
 import {
   CAPABILITIES_PATH,
   type Capabilities,
@@ -50,6 +51,10 @@ const byteless = (v: SyncView): boolean =>
   v.audio === undefined &&
   v.vectors === undefined;
 
+/** The blob a byte-less view's bytes are read as: audio for an audio view, else an image. */
+const blobKindOf = (kind: ViewKind | undefined): "image" | "audio" =>
+  modalityOf(kind) === "audio" ? "audio" : "image";
+
 /** The request with each byte-less view's bytes read from the source and checked against its hash. */
 async function resolveViews(
   request: SyncRequest,
@@ -65,17 +70,12 @@ async function resolveViews(
   const held = new Set<string>();
   for (const kind of ["image", "audio"] as const) {
     const hashes = [
-      ...new Set(
-        pending
-          .filter((p) => (p.kind === "audio" ? "audio" : "image") === kind)
-          .map((p) => p.sha256),
-      ),
+      ...new Set(pending.filter((p) => blobKindOf(p.kind) === kind).map((p) => p.sha256)),
     ];
     if (hashes.length === 0) continue;
     for (const h of (await index.heldViews({ views: hashes, kind })).views)
       held.add(`${kind}\0${h}`);
   }
-  const blobKindOf = (kind: string): "image" | "audio" => (kind === "audio" ? "audio" : "image");
   const blobs = new Map<string, string>();
   for (const p of pending) {
     const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
@@ -115,7 +115,9 @@ async function resolveViews(
               views: d.content.views.map((v) => {
                 const bytes = blobs.get(v.sha256);
                 if (!byteless(v) || bytes === undefined) return v;
-                return v.kind === "audio" ? { ...v, audio: bytes } : { ...v, image: bytes };
+                return blobKindOf(v.kind) === "audio"
+                  ? { ...v, audio: bytes }
+                  : { ...v, image: bytes };
               }),
             },
           },

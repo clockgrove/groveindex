@@ -21,6 +21,7 @@ import {
 } from "./contract.ts";
 import { type Embedder, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import { modalityOf } from "./indexer.ts";
 import { documentText } from "./source.ts";
 import { DEFAULT_KEY_VARIABLE, isErrorCode, type Operation, operationPath } from "./wire.ts";
 
@@ -292,12 +293,7 @@ export class RemoteIndex implements Index {
         sha256: d.content.sha256,
         views: d.content.views.map((v): SyncView => {
           const { image: _image, audio: _audio, vectors: _sent, ...rest } = v;
-          const modality =
-            v.kind === "audio"
-              ? "audio"
-              : v.kind === undefined || v.kind === "image"
-                ? "image"
-                : "text";
+          const modality = modalityOf(v.kind);
           const vectors: Record<string, number[]> = {};
           for (const space of spaces) {
             const vec =

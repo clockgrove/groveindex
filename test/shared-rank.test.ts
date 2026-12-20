@@ -21,7 +21,7 @@ function row(tree: string, id: string, v: Float32Array, text: string): Row {
     path: `${id}.png`,
     sha256: id,
     view: "",
-    kind: "image",
+    viewKind: "image",
     text,
     fields: {},
     vectors: { scripted: v },

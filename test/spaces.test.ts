@@ -254,6 +254,37 @@ for (const backend of ["local", "json", "remote"] as const) {
       assert.ok(found.hits[0]?.signals.some((s) => s.signal === "words-image"));
     });
 
+    it("answers every hit at a view its source loaded, even when the document's text ranked it", async () => {
+      const { index } = await synced();
+      for (const words of [
+        "lantern photograph",
+        "boat photograph",
+        "interview recording",
+        "handbook",
+      ]) {
+        const found = await index.find({ words, limit: 10 });
+        assert.ok(found.hits.length > 0);
+        for (const hit of found.hits) {
+          assert.ok(!hit.view.includes("#text"), `${words}: ${hit.id} answers at ${hit.view}`);
+          if (hit.id.startsWith("img/")) {
+            assert.deepEqual([hit.view, hit.media], ["", "image"], `${words}: ${hit.id}`);
+          }
+          if (hit.id === "talk/interview") assert.match(hit.view, /^window-\d/);
+          if (hit.id === "notes/handbook") assert.ok(["ladders", "page-3"].includes(hit.view));
+        }
+      }
+    });
+
+    it("ranks and gives example vectors only by stored image or audio vectors", async () => {
+      const { index } = await synced();
+      const r = await index.rank({
+        ids: ["img/lantern", "img/boat", "notes/handbook", "talk/interview"],
+      });
+      assert.equal(r.members, 2, "only the images hold an image-space media vector");
+      assert.equal(await index.exampleVector({ id: "notes/handbook" }, IMAGE_SPACE), null);
+      assert.equal(await index.exampleVector({ id: "talk/interview" }, IMAGE_SPACE), null);
+    });
+
     it("ranks by an audio example, a vector naming its space and a stored document", async () => {
       const { index } = await synced();
       const clip = Buffer.from(WINDOW_LINES[0].join("\n"));

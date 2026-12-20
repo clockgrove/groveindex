@@ -60,7 +60,8 @@ export interface Row {
   path: string;
   sha256: string;
   view: string;
-  kind: ViewKind;
+  /** The view's kind; named apart from `kind` so a declared field of that name never meets it. */
+  viewKind: ViewKind;
   /** Where in the document the view lies. */
   anchor?: Anchor;
   /** Full-text searched. */

@@ -11,7 +11,7 @@ import { FIELDS, folderSource } from "./helpers/source.ts";
 const precedes = (field: string, a: string, b: string): boolean =>
   (FIELDS as Record<string, string>)[field] === "version" ? compareVersions(a, b) < 0 : a < b;
 const valueOf = (row: Row, field: string): string | undefined =>
-  (field in row.fields ? row.fields[field] : (row as unknown as Record<string, unknown>)[field]) as
+  (field in row ? (row as unknown as Record<string, unknown>)[field] : row.fields[field]) as
     | string
     | undefined;
 const isVersion = (field: string): boolean =>

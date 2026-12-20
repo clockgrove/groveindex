@@ -12,6 +12,7 @@ import {
   refreshTree,
   type PendingWork,
   type RefreshStats,
+  isDocumentTextRow,
 } from "./indexer.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
 import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
@@ -76,6 +77,27 @@ export interface FindResult {
 }
 
 export const documentOf = (h: Hit): string => `${h.row.tree}\0${h.row.id}`;
+
+/**
+ * The row a hit answers at. A document's own text row is named after its first view; the hit
+ * takes that view's kind as its media, and no anchor, since the whole text matched.
+ */
+export async function hitRow(stores: Store[], row: Row): Promise<Row> {
+  if (!isDocumentTextRow(row)) return row;
+  for (const store of stores) {
+    const found = await store.query({
+      filter: [
+        { field: "tree", op: "=", value: row.tree },
+        { field: "id", op: "=", value: row.id },
+        { field: "view", op: "=", value: row.view },
+      ],
+      limit: 10,
+    });
+    const view = found.find((h) => !isDocumentTextRow(h.row));
+    if (view) return { ...row, viewKind: view.row.viewKind };
+  }
+  return row;
+}
 
 /** Keeps each document's first row, in the order given: its best view in that ranking. */
 export function bestViewPerDocument(hits: Hit[]): Hit[] {
@@ -339,14 +361,14 @@ export async function sharedFresh(
 }
 
 /**
- * The stored vector in one space of the first of these rows holding one, those of media views
- * first.
+ * The stored vector in one space of the first of these rows that is an image or audio view and
+ * holds one. A text or transcript row's vector is never taken for the document's media: with no
+ * media vector in the space, the answer is undefined.
  */
 export function storedVector(hits: Hit[], space: string): Float32Array | undefined {
-  const media = hits.find(
-    (h) => (h.row.kind === "image" || h.row.kind === "audio") && h.row.vectors[space],
-  );
-  return (media ?? hits.find((h) => h.row.vectors[space]))?.row.vectors[space];
+  return hits.find(
+    (h) => (h.row.viewKind === "image" || h.row.viewKind === "audio") && h.row.vectors[space],
+  )?.row.vectors[space];
 }
 
 /**
@@ -674,22 +696,31 @@ export class SearchIndex {
       this.o.fields,
       this.embedders,
     );
-    const hits = bestViewPerDocument(ranked) // one row per document already after fusion
-      .slice(0, limit)
-      .map(
-        ({ row, score }, i): FindHit => ({
-          id: row.id,
-          uri: row.uri,
-          rank: i + 1,
-          score,
-          path: row.path,
-          view: row.view,
-          media: row.kind,
-          ...(row.anchor && { anchor: row.anchor }),
-          fields: row.fields,
-          ...(row.text !== undefined && { text: row.text }),
-        }),
-      );
+    const top = await Promise.all(
+      bestViewPerDocument(ranked) // one row per document already after fusion
+        .slice(0, limit)
+        .map(async (h) => ({
+          row: await hitRow(
+            indexes.map((ix) => ix.store),
+            h.row,
+          ),
+          score: h.score,
+        })),
+    );
+    const hits = top.map(
+      ({ row, score }, i): FindHit => ({
+        id: row.id,
+        uri: row.uri,
+        rank: i + 1,
+        score,
+        path: row.path,
+        view: row.view,
+        media: row.viewKind,
+        ...(row.anchor && { anchor: row.anchor }),
+        fields: row.fields,
+        ...(row.text !== undefined && { text: row.text }),
+      }),
+    );
     return {
       hits,
       fresh: stores.every((s) => s.fresh),

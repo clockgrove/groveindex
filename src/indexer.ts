@@ -20,8 +20,15 @@ import {
 import type { CachedVector, EmbedderRecord, Fields, Row, SourceRow, Store } from "./store.ts";
 import type { Transcriber } from "./transcriber.ts";
 
-/** The `view` under which a text's vector is cached, and the name of a document's own text row. */
+/** The `view` under which a text's vector is cached, and the key suffix of a document's own text row. */
 export const TEXT_VIEW = "#text";
+
+/**
+ * Whether a row is a document's own text beside its views. It is keyed apart, but named after
+ * the document's first view, so a hit it ranks answers at a view the source loaded.
+ */
+export const isDocumentTextRow = (r: Pick<Row, "key" | "tree" | "path">): boolean =>
+  r.key === `${r.tree}:${r.path}#${TEXT_VIEW}`;
 /** The `view` under which an audio clip's vector is cached. */
 export const AUDIO_VIEW = "#audio";
 const BATCH = 64;
@@ -91,13 +98,21 @@ const hashKey = (tree: string, item: SourceDocument) => `${tree}\0${item.path}\0
 
 const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
 
-const TAGS: Record<EmbedderInput, string> = { image: "", audio: AUDIO_VIEW, text: TEXT_VIEW };
-const modalityOf = (kind: ViewKind): EmbedderInput =>
-  kind === "image" ? "image" : kind === "audio" ? "audio" : "text";
+/** The `view` an input's vector is cached under. Every reader and writer of the vector cache keys by it. */
+export const VECTOR_TAG: Record<EmbedderInput, string> = {
+  image: "",
+  audio: AUDIO_VIEW,
+  text: TEXT_VIEW,
+};
+/** The input a view of this kind is embedded as; a view without a kind is an image. */
+export const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
+  kind === "audio" ? "audio" : kind === undefined || kind === "image" ? "image" : "text";
 
 /** One row to write: a view, a transcript segment or the document's text, with what its vectors are made of. */
 interface Piece {
   view: string;
+  /** The row key's view part when it differs from `view`: the document's own text row. */
+  keyView?: string;
   kind: ViewKind;
   anchor?: Anchor;
   modality: EmbedderInput;
@@ -129,7 +144,8 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
     };
   });
   pieces.push({
-    view: views.length > 0 ? TEXT_VIEW : "",
+    view: views[0]?.view ?? "",
+    ...(views.length > 0 && { keyView: TEXT_VIEW }),
     kind: "text",
     modality: "text",
     sha256: sha256Hex(text),
@@ -156,7 +172,7 @@ function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
     if (!takes.includes(p.modality) || p.content === undefined) continue;
-    const view = TAGS[p.modality];
+    const view = VECTOR_TAG[p.modality];
     out.set(vecKey(p.sha256, view), {
       sha256: p.sha256,
       view,
@@ -424,18 +440,18 @@ async function refreshBatch(
       const vectors: Row["vectors"] = {};
       for (const space of embedders) {
         if (p.content === undefined || !inputsOf(space).includes(p.modality)) continue;
-        const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, TAGS[p.modality]));
+        const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
         if (vec) vectors[space.id] = vec;
       }
       return {
-        key: `${tree}:${item.path}#${p.view}`,
+        key: `${tree}:${item.path}#${p.keyView ?? p.view}`,
         tree,
         id: item.id,
         uri: item.uri,
         path: item.path,
         sha256,
         view: p.view,
-        kind: p.kind,
+        viewKind: p.kind,
         ...(p.anchor && { anchor: p.anchor }),
         text: p.text,
         fields: Object.fromEntries(

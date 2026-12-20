@@ -32,6 +32,7 @@ import { GroveIndexError } from "./errors.ts";
 import {
   bestViewPerDocument,
   documentOf,
+  hitRow,
   type ExampleVector,
   outliers,
   poolFor,
@@ -46,12 +47,13 @@ import {
   storedVector,
 } from "./find.ts";
 import {
-  AUDIO_VIEW,
   embedderKey,
+  modalityOf,
   pendingWork,
   refreshTree,
   staleDocuments,
   TEXT_VIEW,
+  VECTOR_TAG,
 } from "./indexer.ts";
 import { acquireWriteLock } from "./lock.ts";
 import { openStore, type StoreSpec } from "./open-store.ts";
@@ -93,11 +95,6 @@ export interface LocalIndexOptions {
 
 const isStore = (s: StoreSpec | Store): s is Store =>
   typeof (s as Store).query === "function" && typeof (s as Store).sources === "function";
-
-const TAG_OF: Record<EmbedderInput, string> = { image: "", audio: AUDIO_VIEW, text: TEXT_VIEW };
-
-const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
-  kind === "audio" ? "audio" : kind === undefined || kind === "image" ? "image" : "text";
 
 const invalid = (message: string, details?: Record<string, unknown>): GroveIndexError =>
   new GroveIndexError("invalid_input", message, details === undefined ? {} : { details });
@@ -349,7 +346,7 @@ export class LocalIndex implements Index {
       if (d.content === undefined || doc === undefined) continue;
       for (const v of d.content.views) {
         for (const [space, vec] of Object.entries(v.vectors ?? {})) {
-          add(space, v.sha256, TAG_OF[modalityOf(v.kind)], vec);
+          add(space, v.sha256, VECTOR_TAG[modalityOf(v.kind)], vec);
         }
       }
       for (const [space, vec] of Object.entries(d.content.textVectors ?? {})) {
@@ -377,7 +374,7 @@ export class LocalIndex implements Index {
     for (const space of taking) {
       const hits = await this.store.cachedVectors(
         embedderKey(space),
-        hashes.map((sha256) => ({ sha256, view: TAG_OF[kind] })),
+        hashes.map((sha256) => ({ sha256, view: VECTOR_TAG[kind] })),
       );
       const here = new Set(hits.map((h) => h.sha256));
       held = new Set([...held].filter((h) => here.has(h)));
@@ -400,7 +397,7 @@ export class LocalIndex implements Index {
         if (modality === "text" || v[modality] !== undefined) continue;
         for (const space of this.spaces.filter((e) => inputsOf(e).includes(modality))) {
           const [hit] = await this.store.cachedVectors(embedderKey(space), [
-            { sha256: v.sha256, view: TAG_OF[modality] },
+            { sha256: v.sha256, view: VECTOR_TAG[modality] },
           ]);
           if (!hit) {
             throw invalid(
@@ -473,7 +470,7 @@ export class LocalIndex implements Index {
   ): Promise<Float32Array | null> {
     const sha256 = sha256Hex(bytes);
     const [cached] = await this.store.cachedVectors(embedderKey(space), [
-      { sha256, view: TAG_OF[modality] },
+      { sha256, view: VECTOR_TAG[modality] },
     ]);
     if (cached) return cached.vec;
     const found = await this.store.query({
@@ -485,7 +482,7 @@ export class LocalIndex implements Index {
     });
     return (
       storedVector(
-        found.filter((h) => h.row.kind === modality),
+        found.filter((h) => h.row.viewKind === modality),
         space.id,
       ) ?? null
     );
@@ -524,12 +521,7 @@ export class LocalIndex implements Index {
       ],
       limit: 1000,
     });
-    return (
-      storedVector(
-        found.filter((h) => h.row.kind === "image" || h.row.kind === "audio"),
-        space.id,
-      ) ?? null
-    );
+    return storedVector(found, space.id) ?? null;
   }
 
   async exampleVector(ex: Example, space?: string): Promise<number[] | null> {
@@ -611,24 +603,27 @@ export class LocalIndex implements Index {
         });
       });
     }
-    const hits = bestViewPerDocument(ranked)
-      .slice(0, limit)
-      .map(({ row, score }, i): IndexHit => {
-        const hit: IndexHit = {
-          collection: this.collection,
-          id: row.id,
-          uri: row.uri,
-          rank: i + 1,
-          score,
-          view: row.view,
-          media: row.kind,
-          fields: { ...row.fields },
-          signals: signals.get(documentOf({ row, score })) ?? [],
-        };
-        if (row.anchor !== undefined) hit.anchor = row.anchor;
-        if (row.text !== undefined) hit.text = row.text;
-        return hit;
-      });
+    const top = await Promise.all(
+      bestViewPerDocument(ranked)
+        .slice(0, limit)
+        .map(async (h) => ({ row: await hitRow([this.store], h.row), score: h.score })),
+    );
+    const hits = top.map(({ row, score }, i): IndexHit => {
+      const hit: IndexHit = {
+        collection: this.collection,
+        id: row.id,
+        uri: row.uri,
+        rank: i + 1,
+        score,
+        view: row.view,
+        media: row.viewKind,
+        fields: { ...row.fields },
+        signals: signals.get(documentOf({ row, score })) ?? [],
+      };
+      if (row.anchor !== undefined) hit.anchor = row.anchor;
+      if (row.text !== undefined) hit.text = row.text;
+      return hit;
+    });
     return {
       hits,
       fresh,
