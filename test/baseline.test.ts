@@ -191,6 +191,18 @@ describe("baseline", () => {
     assert.ok(installedFfmpegPath("/m", PLATFORM).endsWith("ffmpeg/b6.1.1/ffmpeg"));
   });
 
+  it("pins every supported platform's FFmpeg and browser by sha256 and size", async () => {
+    for (const key of ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]) {
+      const ff = BASELINE_PINS.ffmpeg.builds[key];
+      const br = BASELINE_PINS.browser.builds[key];
+      assert.match(ff?.sha256 ?? "", /^[0-9a-f]{64}$/, `ffmpeg ${key}`);
+      assert.match(br?.sha256 ?? "", /^[0-9a-f]{64}$/, `browser ${key}`);
+      assert.ok((br?.bytes ?? 0) > 0 && (br?.diskBytes ?? 0) > (br?.bytes ?? 0), key);
+    }
+    const r = await baselineReadiness(await tmp(), { platform: PLATFORM });
+    assert.equal(r.pieces.browser.bytes, BASELINE_PINS.browser.builds["linux-x64"]?.diskBytes);
+  });
+
   it("refuses darwin-x64", async () => {
     await assert.rejects(
       setupBaseline({ modelsDir: await tmp(), platform: { platform: "darwin", arch: "x64" } }),

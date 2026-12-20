@@ -35,9 +35,11 @@ export interface FfmpegBuild {
 export interface BrowserBuild {
   /** Relative to `<modelsDir>/browsers`. */
   executable: string;
-  /** Filled from the downloaded build; empty while not pinned. */
+  /** sha256 and size of the executable, from the downloaded build; empty while not pinned. */
   sha256: string;
   bytes: number;
+  /** Size of the whole unpacked build on disk, reported as the piece's size. */
+  diskBytes?: number;
 }
 
 export interface BaselinePins {
@@ -65,8 +67,9 @@ const OCR_COMMIT = "e12c65a915945e4c28e237a9b52bc4a8f39a0cec";
 // The headless shell's sha256 and size are filled from the downloaded build.
 const BROWSER_WIN64: BrowserBuild = {
   executable: "chromium_headless_shell-1260/chrome-headless-shell-win64/chrome-headless-shell.exe",
-  sha256: "",
-  bytes: 0,
+  sha256: "d5bdc79c2460b0b3019e206886dee7a8ae7a42f89121d0bc0a26579642ecd5bc",
+  bytes: 232057856,
+  diskBytes: 339175159,
 };
 
 export const BASELINE_PINS: BaselinePins = {
@@ -113,20 +116,23 @@ export const BASELINE_PINS: BaselinePins = {
       "linux-x64": {
         executable:
           "chromium_headless_shell-1260/chrome-headless-shell-linux64/chrome-headless-shell",
-        sha256: "",
-        bytes: 0,
+        sha256: "f97d08df3502f909fdcaec1d608ae12b3e0e9b461aa9414e6335a43aa1c764ad",
+        bytes: 226835792,
+        diskBytes: 304187483,
       },
       "linux-arm64": {
         executable:
           "chromium_headless_shell-1260/chrome-headless-shell-linux-arm64/chrome-headless-shell",
-        sha256: "",
-        bytes: 0,
+        sha256: "bbef7a14b8e220df7948bbb6679dce49d0471b578047e12dde729b6fdb2c5300",
+        bytes: 210570640,
+        diskBytes: 300806374,
       },
       "darwin-arm64": {
         executable:
           "chromium_headless_shell-1260/chrome-headless-shell-mac-arm64/chrome-headless-shell",
-        sha256: "",
-        bytes: 0,
+        sha256: "b2385885acf7cf1ce8623b8e47eb8512b148a5ba48faa821f2da0bbaad70fb3b",
+        bytes: 184091072,
+        diskBytes: 220507190,
       },
       "win32-x64": BROWSER_WIN64,
     },
@@ -249,9 +255,9 @@ export async function baselineReadiness(
     installed:
       br !== undefined &&
       br.sha256 !== "" &&
-      (await sizeOf(join(modelsDir, "browsers", br.executable))) !== undefined,
+      (await sizeOf(join(modelsDir, "browsers", br.executable))) === br.bytes,
     version: pins.browser.version,
-    bytes: br?.bytes ?? 0,
+    bytes: br?.diskBytes ?? br?.bytes ?? 0,
     title: BASELINE_TITLES.browser,
     hosts: [
       "cdn.playwright.dev",

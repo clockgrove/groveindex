@@ -404,7 +404,7 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 | CLAP                   | sound           | 246,243,365 bytes   | Apache 2.0 |
 | Whisper large-v3-turbo | speech          | 2,991,020,839 bytes | MIT        |
 
-`gidx setup` installs the three models, English OCR data, FFmpeg (46 to 83 MB, by platform) and a headless browser: about 4 GB in all. Every piece is pinned by version and sha256, and checked on setup. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
+`gidx setup` installs the three models, English OCR data, FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB, by platform): about 4.3 GB in all. Every piece is pinned by version and sha256, and checked on setup. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
 
 - Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - FFmpeg, for audio other than WAV and for video: installed by `gidx setup`, unless one is on `PATH` or named.
