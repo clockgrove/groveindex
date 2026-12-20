@@ -38,7 +38,7 @@ describe("a plain folder as a source", () => {
     const lantern = docs[1];
     assert.equal(lantern?.path, "lamps/red-lantern.PNG");
     assert.equal(lantern?.uri, pathToFileURL(join(root, "lamps", "red-lantern.PNG")).href);
-    assert.equal(lantern?.size, 19);
+    assert.match(lantern?.version ?? "", /^19:\d+(\.\d+)?$/);
     assert.deepEqual(lantern?.fields, {
       folder: "lamps",
       name: "red-lantern.PNG",

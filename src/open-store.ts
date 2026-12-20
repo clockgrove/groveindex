@@ -110,7 +110,10 @@ export function storageOptions(settings: RemoteStoreSettings, env: Env): Record<
 export type StoreSpec = { memory: true } | { dir: string } | (RemoteStoreSettings & { env?: Env });
 
 export interface OpenStoreOptions {
+  /** The first vector space (image and text). */
   embedder: Embedder;
+  /** Further vector spaces, after `embedder`. */
+  spaces?: Embedder[];
   fields: Fields;
   platform?: LanceStoreOptions["platform"];
   importLance?: LanceStoreOptions["importLance"];
@@ -119,7 +122,7 @@ export interface OpenStoreOptions {
 export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
   if ("memory" in spec) return new MemoryStore(o.fields);
   const lance = {
-    embedder: o.embedder,
+    embedders: [o.embedder, ...(o.spaces ?? [])],
     fields: o.fields,
     platform: o.platform,
     importLance: o.importLance,

@@ -64,8 +64,7 @@ function folderSource(root: string): Source {
           id,
           uri: `img://${id}`,
           path: name,
-          size: s.size,
-          mtimeMs: s.mtimeMs,
+          version: `${s.size}:${s.mtimeMs}`,
           text: (await readFile(join(root, name), "utf8")).trim(),
           fields: sidecar[id],
         });

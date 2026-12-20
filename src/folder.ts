@@ -44,8 +44,7 @@ export function folderSource(dir: string): Source {
           id: relPath,
           path: relPath,
           uri: pathToFileURL(abs).href,
-          size: s.size,
-          mtimeMs: s.mtimeMs,
+          version: `${s.size}:${s.mtimeMs}`,
           fields: {
             folder: rel,
             name: basename(e.name),

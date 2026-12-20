@@ -35,11 +35,24 @@ const vector = z.array(z.number());
 const fieldValue = z.union([z.string(), z.number(), z.array(z.string())]);
 const scalar = z.union([z.string(), z.number(), z.boolean()]);
 
+const vectorsBySpace = z.record(z.string(), vector);
+
+const anchor = z.union([
+  z.object({ startS: z.number(), endS: z.number() }),
+  z.object({
+    page: z.number(),
+    bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  }),
+  z.object({ section: z.array(z.string()) }),
+  z.object({ sheet: z.string(), range: z.string() }),
+  z.object({ slide: z.number() }),
+  z.object({ fragment: z.string() }),
+]);
+
 const syncDocument = z.object({
   id: z.string(),
   uri: z.string(),
-  size: z.number(),
-  mtimeMs: z.number(),
+  version: z.string(),
   text: z.string().optional(),
   fields: z.record(z.string(), fieldValue).optional(),
   content: z
@@ -48,13 +61,17 @@ const syncDocument = z.object({
       views: z.array(
         z.object({
           view: z.string(),
+          kind: z.enum(["image", "audio", "transcript", "text"]).optional(),
+          anchor: anchor.optional(),
           sha256: z.string(),
           mediaType: z.string().optional(),
           image: z.string().optional(),
-          vector: vector.optional(),
+          audio: z.string().optional(),
+          text: z.string().optional(),
+          vectors: vectorsBySpace.optional(),
         }),
       ),
-      textVector: vector.optional(),
+      textVectors: vectorsBySpace.optional(),
     })
     .optional(),
 });
@@ -63,14 +80,15 @@ const syncRequest = z.object({
   documents: z.array(syncDocument),
   head: z.string().optional(),
   rebuild: z.boolean().optional(),
-  vectorsBy: z.object({ id: z.string(), revision: z.string() }).optional(),
+  vectorsBy: z.array(z.object({ id: z.string(), revision: z.string() })).optional(),
 });
 
 const example = z.union([
   z.object({ id: z.string() }),
   z.object({ uri: z.string() }),
   z.object({ image: z.string() }),
-  z.object({ vector }),
+  z.object({ audio: z.string() }),
+  z.object({ vector, space: z.string().optional() }),
 ]);
 
 const filterTerm = z.union([
@@ -91,8 +109,11 @@ const findQuery = z.object({
 });
 
 const empty = z.object({});
-const heldViews = z.object({ views: z.array(z.string()) });
-const exampleVector = z.object({ example });
+const heldViews = z.object({
+  views: z.array(z.string()),
+  kind: z.enum(["image", "audio"]).optional(),
+});
+const exampleVector = z.object({ example, space: z.string().optional() });
 const rank = z.object({ ids: z.array(z.string()) });
 
 export interface RequestBodies {
@@ -102,7 +123,7 @@ export interface RequestBodies {
   pending: SyncRequest;
   "held-views": HeldViewsRequest;
   find: FindQuery;
-  "example-vector": { example: Example };
+  "example-vector": { example: Example; space?: string };
   rank: RankRequest;
 }
 

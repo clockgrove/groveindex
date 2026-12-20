@@ -119,9 +119,11 @@ test("the memory store matches in, and resolveOrdered orders values as versions"
     id: key,
     uri: key,
     view: "",
+    viewKind: "image" as const,
     fields: { source, release },
     path: key,
     sha256: key,
+    vectors: {},
   });
   await store.upsert([row("a", "pick", "1"), row("b", "candidate", "2"), row("c", "folder", "10")]);
   const keys = async (filter: Parameters<typeof store.query>[0]["filter"]) =>
@@ -164,8 +166,10 @@ test("measured dimensions parse as numbers and unavailable dimensions never sati
       id: String(i),
       uri: String(i),
       view: "",
+      viewKind: "image" as const,
       path: String(i),
       sha256: "a",
+      vectors: {},
       fields: width === undefined ? ({} as Row["fields"]) : { width },
     })),
   );

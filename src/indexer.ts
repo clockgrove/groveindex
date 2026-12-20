@@ -3,33 +3,64 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
-import type { Embedder } from "./embedder.ts";
+import { type Embedder, type EmbedderInput, inputsOf } from "./embedder.ts";
 import {
+  type Anchor,
   checkDocument,
   documentMeta,
   documentText,
+  type LoadedView,
   sha256Hex,
   type Source,
   type SourceDocument,
+  type ViewKind,
+  viewKind,
+  viewSha256,
 } from "./source.ts";
 import type { CachedVector, EmbedderRecord, Fields, Row, SourceRow, Store } from "./store.ts";
+import type { Transcriber } from "./transcriber.ts";
 
-/** The `view` under which a text's vector is cached. */
+/** The `view` under which a text's vector is cached, and the key suffix of a document's own text row. */
 export const TEXT_VIEW = "#text";
+
+/**
+ * Whether a row is a document's own text beside its views. It is keyed apart, but named after
+ * the document's first view, so a hit it ranks answers at a view the source loaded.
+ */
+export const isDocumentTextRow = (r: Pick<Row, "key" | "tree" | "path">): boolean =>
+  r.key === rowKey(r.tree, r.path, TEXT_VIEW);
+
+/** Escapes the characters a row key separates its parts with, so a source's names never collide with them. */
+const keyPart = (s: string): string =>
+  s.replace(/[%:#]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/**
+ * A row's key: its tree, path and view part. Tree and path are escaped; `view` is a part already
+ * built from escaped names, so a synthetic row's `#` suffix never equals a source view's name.
+ */
+const rowKey = (tree: string, path: string, view: string): string =>
+  `${keyPart(tree)}:${keyPart(path)}#${view}`;
+/** The `view` under which an audio clip's vector is cached. */
+export const AUDIO_VIEW = "#audio";
 const BATCH = 64;
 
 export interface RefreshStats {
   /** Documents whose rows were written: added, changed, or with changed fields. */
   written: number;
   removed: number;
-  /** Content the embedder was asked for. */
+  /** Content the embedders were asked for, summed over spaces. */
   embeddedImages: number;
   embeddedTexts: number;
+  embeddedAudio: number;
+  /** Seconds of audio the transcriber was given. */
+  transcribedSeconds: number;
 }
 
 export interface RefreshOptions {
   store: Store;
-  embedder: Embedder;
+  /** The spaces, one embedder each; the first is the image-text space. */
+  embedders: Embedder[];
+  transcriber?: Transcriber;
   source: Source;
   fields: Fields;
   tree: string;
@@ -40,7 +71,7 @@ export interface RefreshOptions {
   recordBuiltFrom?: boolean;
 }
 
-/** The items whose size, mtime or meta differ from what `known` holds, or that it lacks. */
+/** The items whose version or meta differ from what `known` holds, or that it lacks. */
 export function staleDocuments(
   known: Map<string, SourceRow>,
   items: SourceDocument[],
@@ -48,12 +79,7 @@ export function staleDocuments(
 ): SourceDocument[] {
   return items.filter((item) => {
     const s = known.get(item.path);
-    return (
-      !s ||
-      s.size !== item.size ||
-      s.mtimeMs !== item.mtimeMs ||
-      s.meta !== documentMeta(item, fields)
-    );
+    return !s || s.version !== item.version || s.meta !== documentMeta(item, fields);
   });
 }
 
@@ -68,7 +94,7 @@ export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
 /**
  * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
  * and the source object, so neither another index nor another request's content can answer for
- * this one; within that, keyed by the stat the index already trusts, so a changed file misses.
+ * this one; within that, keyed by the version the index already trusts, so a changed file misses.
  * Each tree's entries are replaced by its next `pendingWork` and deleted as `refreshTree` consumes them.
  */
 const memos = new WeakMap<Store, WeakMap<Source, Map<string, string>>>();
@@ -79,15 +105,128 @@ function memoFor(store: Store, source: Source): Map<string, string> {
   if (!m) bySource.set(source, (m = new Map()));
   return m;
 }
-const hashKey = (tree: string, item: SourceDocument) =>
-  `${tree}\0${item.path}\0${item.size}\0${item.mtimeMs}`;
+const hashKey = (tree: string, item: SourceDocument) => `${tree}\0${item.path}\0${item.version}`;
 
 const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
+
+/** The `view` an input's vector is cached under. Every reader and writer of the vector cache keys by it. */
+export const VECTOR_TAG: Record<EmbedderInput, string> = {
+  image: "",
+  audio: AUDIO_VIEW,
+  text: TEXT_VIEW,
+};
+/** The input a view of this kind is embedded as; a view without a kind is an image. */
+export const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
+  kind === "audio" ? "audio" : kind === undefined || kind === "image" ? "image" : "text";
+
+/** One row to write: a view, a transcript segment or the document's text, with what its vectors are made of. */
+interface Piece {
+  view: string;
+  /** The row key's view part: the escaped source view, with a `#` suffix on a synthetic row. */
+  keyView: string;
+  kind: ViewKind;
+  anchor?: Anchor;
+  modality: EmbedderInput;
+  /** The hash its vectors are cached under. */
+  sha256: string;
+  /** What is embedded: bytes for an image or audio, a string for text; none when the view carries none. */
+  content?: Uint8Array | string;
+  /** The row's full-text column. */
+  text: string;
+}
+
+/** With `counting`, a media view without bytes still counts as content to embed. */
+function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] {
+  const pieces: Piece[] = views.map((v) => {
+    const kind = viewKind(v);
+    const modality = modalityOf(kind);
+    return {
+      view: v.view,
+      keyView: keyPart(v.view),
+      kind,
+      ...(v.anchor && { anchor: v.anchor }),
+      modality,
+      sha256: viewSha256(v),
+      content:
+        modality === "text"
+          ? (v.text ?? "")
+          : ((modality === "image" ? v.image : v.audio) ??
+            (counting ? new Uint8Array() : undefined)),
+      text: modality === "text" ? (v.text ?? "") : text,
+    };
+  });
+  pieces.push({
+    view: views[0]?.view ?? "",
+    // A document without views has only this row, keyed by the empty view.
+    keyView: views.length > 0 ? TEXT_VIEW : "",
+    kind: "text",
+    modality: "text",
+    sha256: sha256Hex(text),
+    content: text,
+    text,
+  });
+  return pieces;
+}
+
+const startOf = (a: Anchor | undefined): number => (a && "startS" in a ? a.startS : 0);
+const secondsOf = (a: Anchor | undefined): number | undefined =>
+  a && "startS" in a ? a.endS - a.startS : undefined;
+
+interface Wanted {
+  sha256: string;
+  view: string;
+  modality: EmbedderInput;
+  content: Uint8Array | string;
+}
+
+/** The distinct content one space embeds from these pieces, by cache key. */
+function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
+  const takes = inputsOf(space);
+  const out = new Map<string, Wanted>();
+  for (const p of pieces) {
+    if (!takes.includes(p.modality) || p.content === undefined) continue;
+    const view = VECTOR_TAG[p.modality];
+    out.set(vecKey(p.sha256, view), {
+      sha256: p.sha256,
+      view,
+      modality: p.modality,
+      content: p.content,
+    });
+  }
+  return out;
+}
+
+/** What the cache lacks for each space: its wanted content by key. */
+async function missingBy(
+  store: Store,
+  spaces: Embedder[],
+  pieces: Piece[],
+): Promise<{ space: Embedder; wanted: Map<string, Wanted>; cached: Map<string, Float32Array> }[]> {
+  return Promise.all(
+    spaces.map(async (space) => {
+      const wanted = wantedBy(space, pieces);
+      const cached = new Map<string, Float32Array>();
+      if (wanted.size > 0) {
+        for (const c of await store.cachedVectors(embedderKey(space), [...wanted.values()])) {
+          cached.set(vecKey(c.sha256, c.view), c.vec);
+        }
+      }
+      return { space, wanted, cached };
+    }),
+  );
+}
 
 /** Brings one tree's rows up to date. Returns what it did; writes nothing when nothing changed. */
 export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   const { store, source, fields, tree } = o;
-  const stats: RefreshStats = { written: 0, removed: 0, embeddedImages: 0, embeddedTexts: 0 };
+  const stats: RefreshStats = {
+    written: 0,
+    removed: 0,
+    embeddedImages: 0,
+    embeddedTexts: 0,
+    embeddedAudio: 0,
+    transcribedSeconds: 0,
+  };
   const skip = o.skip ?? new Set<string>();
   const items = (await source.list()).filter((i) => !skip.has(i.path));
   const known = new Map(
@@ -115,33 +254,50 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     const head = (await source.head?.()) ?? "";
     await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
   }
-  if (!(await store.embedder())) await store.recordEmbedder(embedderRecord(o.embedder));
+  if ((await store.embedders()).length === 0) {
+    await store.recordEmbedders(o.embedders.map(embedderRecord));
+  }
   return stats;
 }
 
-export interface PendingWork {
+export interface SpaceWork {
+  space: string;
   images: number;
   texts: number;
-  /** sha256 hex over the stale documents, the removed paths and the embedder key. */
+  audio: number;
+}
+
+export interface PendingWork {
+  /** Embeddings still to make, totalled over spaces. */
+  images: number;
+  texts: number;
+  audio: number;
+  spaces: SpaceWork[];
+  /** Distinct audio views still to embed in at least one space. */
+  audioWindows: number;
+  /** Seconds of time-anchored audio a sync would transcribe; 0 without a transcriber. */
+  transcribeSeconds: number;
+  /** sha256 hex over the stale documents' versions, the removed paths and every space's key. */
   fingerprint: string;
 }
 
 /**
- * What `refreshTree` would embed, decided the same way and without embedding or writing: stale
- * items are loaded and hashed, touched-but-identical ones skipped, and content already in the
- * vector cache or shared within the pending work counted once or not at all. With `rebuild`
- * the tree's rows are taken as gone, so every document is stale; the vector cache still answers.
+ * What `refreshTree` would embed, decided the same way and without embedding, transcribing or
+ * writing: stale items are loaded and hashed, touched-but-identical ones skipped, and content
+ * already in a space's vector cache or shared within the pending work counted once or not at all.
+ * With `rebuild` the tree's rows are taken as gone, so every document is stale; the vector cache
+ * still answers.
  */
 export async function pendingWork(o: {
   store: Store;
-  embedder: Embedder;
+  embedders: Embedder[];
+  transcriber?: Transcriber;
   source: Source;
   fields: Fields;
   tree: string;
   rebuild?: boolean;
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
-  const ek = embedderKey(o.embedder);
   const items = await source.list();
   const known = new Map((o.rebuild ? [] : await store.sources(tree)).map((s) => [s.path, s]));
   const listed = new Set(items.map((i) => i.path));
@@ -150,37 +306,53 @@ export async function pendingWork(o: {
 
   const hashed = memoFor(store, source);
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
-  const wanted = new Map<string, { sha256: string; view: string; image: boolean }>();
+  const pieces: Piece[] = [];
   const changed: string[][] = [];
+  let transcribeSeconds = 0;
   for (const item of stale) {
     const loaded = await source.load(item);
     const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
     hashed.set(hashKey(tree, item), sha256);
     const meta = documentMeta(item, fields);
     const was = known.get(item.path);
-    changed.push([item.path, String(item.size), String(item.mtimeMs), meta]);
+    changed.push([item.path, item.version, meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
-    for (const v of loaded.views) {
-      const viewSha = v.sha256 ?? sha256Hex(v.image);
-      wanted.set(vecKey(viewSha, ""), { sha256: viewSha, view: "", image: true });
+    pieces.push(...piecesOf(loaded.views, documentText(item, fields), true));
+    if (o.transcriber) {
+      for (const v of loaded.views) {
+        if (viewKind(v) === "audio") transcribeSeconds += secondsOf(v.anchor) ?? 0;
+      }
     }
-    const text = documentText(item, fields);
-    wanted.set(vecKey(sha256Hex(text), TEXT_VIEW), {
-      sha256: sha256Hex(text),
-      view: TEXT_VIEW,
-      image: false,
-    });
   }
-  const cached = new Set(
-    (await store.cachedVectors(ek, [...wanted.values()])).map((c) => vecKey(c.sha256, c.view)),
-  );
-  const missing = [...wanted.entries()].filter(([k]) => !cached.has(k)).map(([, v]) => v);
+  const spaces: SpaceWork[] = [];
+  const windows = new Set<string>();
+  for (const { space, wanted, cached } of await missingBy(store, o.embedders, pieces)) {
+    const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0 };
+    for (const [k, w] of wanted) {
+      if (cached.has(k)) continue;
+      if (w.modality === "image") work.images++;
+      else if (w.modality === "audio") {
+        work.audio++;
+        windows.add(w.sha256);
+      } else work.texts++;
+    }
+    spaces.push(work);
+  }
   const fingerprint = sha256Hex(
-    JSON.stringify({ changed: changed.sort(), gone, embedder: ek, rebuild: o.rebuild ?? false }),
+    JSON.stringify({
+      changed: changed.sort(),
+      gone,
+      embedders: o.embedders.map(embedderKey),
+      rebuild: o.rebuild ?? false,
+    }),
   );
   return {
-    images: missing.filter((m) => m.image).length,
-    texts: missing.filter((m) => !m.image).length,
+    images: spaces.reduce((n, s) => n + s.images, 0),
+    texts: spaces.reduce((n, s) => n + s.texts, 0),
+    audio: spaces.reduce((n, s) => n + s.audio, 0),
+    spaces,
+    audioWindows: windows.size,
+    transcribeSeconds,
     fingerprint,
   };
 }
@@ -191,16 +363,9 @@ async function refreshBatch(
   known: Map<string, SourceRow>,
   stats: RefreshStats,
 ): Promise<void> {
-  const { store, embedder, source, fields, tree } = o;
-  const ek = embedderKey(embedder);
+  const { store, embedders, source, fields, tree } = o;
   const sources: SourceRow[] = [];
-  const toWrite: {
-    item: SourceDocument;
-    sha256: string;
-    text: string;
-    textSha: string;
-    views: { view: string; image: Uint8Array; sha256: string }[];
-  }[] = [];
+  const toWrite: { item: SourceDocument; sha256: string; pieces: Piece[] }[] = [];
 
   const hashed = memoFor(store, source);
   for (const item of batch) {
@@ -211,94 +376,102 @@ async function refreshBatch(
     const meta = documentMeta(item, fields);
     const was = known.get(item.path);
     const identical = (sha: string) => was !== undefined && was.sha256 === sha && was.meta === meta;
-    // Touched but identical: only the stat changes, and the file need not be read again.
+    // Touched but identical: only the version changes, and the file need not be read again.
     if (memo !== undefined && identical(memo)) {
-      sources.push({
-        tree,
-        path: item.path,
-        size: item.size,
-        mtimeMs: item.mtimeMs,
-        sha256: memo,
-        meta,
-      });
+      sources.push({ tree, path: item.path, version: item.version, sha256: memo, meta });
       continue;
     }
     const loaded = await source.load(item);
     const sha256 = loaded.sha256 ?? memo ?? sha256Hex(loaded.bytes);
-    sources.push({ tree, path: item.path, size: item.size, mtimeMs: item.mtimeMs, sha256, meta });
+    sources.push({ tree, path: item.path, version: item.version, sha256, meta });
     if (identical(sha256)) continue;
-    const text = documentText(item, fields);
-    toWrite.push({
-      item,
-      sha256,
-      text,
-      textSha: sha256Hex(text),
-      views: loaded.views.map((v) => ({ ...v, sha256: v.sha256 ?? sha256Hex(v.image) })),
+    const pieces = piecesOf(loaded.views, documentText(item, fields));
+    if (o.transcriber) {
+      for (const v of loaded.views) {
+        if (viewKind(v) !== "audio" || !v.audio?.length) continue;
+        const segments = await o.transcriber.transcribe(v.audio);
+        const base = startOf(v.anchor);
+        segments.forEach((seg, i) => {
+          pieces.push({
+            view: `${v.view}#t${i}`,
+            keyView: `${keyPart(v.view)}#t${i}`,
+            kind: "transcript",
+            anchor: { startS: base + seg.startS, endS: base + seg.endS },
+            modality: "text",
+            sha256: sha256Hex(seg.text),
+            content: seg.text,
+            text: seg.text,
+          });
+        });
+        stats.transcribedSeconds += secondsOf(v.anchor) ?? segments[segments.length - 1]?.endS ?? 0;
+      }
+    }
+    toWrite.push({ item, sha256, pieces });
+  }
+
+  // Vectors by content: each space's cache first, its embedder only for what it has never seen.
+  const bySpace = new Map<string, Map<string, Float32Array>>();
+  const asked = await missingBy(
+    store,
+    embedders,
+    toWrite.flatMap((w) => w.pieces),
+  );
+  const calls = asked.flatMap(({ space, wanted, cached }) => {
+    bySpace.set(space.id, cached);
+    const missing = [...wanted.entries()].filter(([k]) => !cached.has(k)).map(([, w]) => w);
+    return (["image", "text", "audio"] as const).flatMap((modality) => {
+      const todo = missing.filter((w) => w.modality === modality);
+      if (todo.length === 0) return [];
+      const run =
+        modality === "image"
+          ? () => space.embedImages!(todo.map((w) => w.content as Uint8Array))
+          : modality === "audio"
+            ? () => space.embedAudio!(todo.map((w) => w.content as Uint8Array))
+            : () => space.embedTexts(todo.map((w) => w.content as string));
+      return [{ space, modality, todo, result: run() }];
     });
-  }
+  });
+  const settled = await Promise.allSettled(calls.map((c) => c.result));
+  for (const s of settled) if (s.status === "rejected") throw s.reason;
+  const fresh = new Map<string, CachedVector[]>();
+  calls.forEach((c, i) => {
+    const vecs = (settled[i] as PromiseFulfilledResult<Float32Array[]>).value;
+    const mine = fresh.get(embedderKey(c.space)) ?? [];
+    c.todo.forEach((w, j) => {
+      const vec = vecs[j] as Float32Array;
+      mine.push({ sha256: w.sha256, view: w.view, vec });
+      bySpace.get(c.space.id)?.set(vecKey(w.sha256, w.view), vec);
+    });
+    fresh.set(embedderKey(c.space), mine);
+    if (c.modality === "image") stats.embeddedImages += c.todo.length;
+    else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
+    else stats.embeddedTexts += c.todo.length;
+  });
+  for (const [ek, vectors] of fresh) await store.cacheVectors(ek, vectors);
 
-  // Vectors by content: the cache first, the embedder only for what it has never seen.
-  const wanted = new Map<
-    string,
-    { sha256: string; view: string; image?: Uint8Array; text?: string }
-  >();
-  for (const w of toWrite) {
-    for (const v of w.views)
-      wanted.set(vecKey(v.sha256, ""), { sha256: v.sha256, view: "", image: v.image });
-    wanted.set(vecKey(w.textSha, TEXT_VIEW), { sha256: w.textSha, view: TEXT_VIEW, text: w.text });
-  }
-  const vectors = new Map<string, Float32Array>();
-  for (const c of await store.cachedVectors(ek, [...wanted.values()])) {
-    vectors.set(vecKey(c.sha256, c.view), c.vec);
-  }
-  const missing = [...wanted.entries()].filter(([k]) => !vectors.has(k)).map(([, v]) => v);
-  const images = missing.filter((m) => m.image !== undefined);
-  const texts = missing.filter((m) => m.text !== undefined);
-  const [imageVecs, textVecs] = await Promise.allSettled([
-    images.length > 0
-      ? embedder.embedImages(images.map((m) => m.image as Uint8Array))
-      : Promise.resolve([]),
-    texts.length > 0
-      ? embedder.embedTexts(texts.map((m) => m.text as string))
-      : Promise.resolve([]),
-  ]);
-  if (imageVecs.status === "rejected") throw imageVecs.reason;
-  if (textVecs.status === "rejected") throw textVecs.reason;
-  const fresh: CachedVector[] = [
-    ...images.map((m, i) => ({
-      sha256: m.sha256,
-      view: m.view,
-      vec: imageVecs.value[i] as Float32Array,
-    })),
-    ...texts.map((m, i) => ({
-      sha256: m.sha256,
-      view: m.view,
-      vec: textVecs.value[i] as Float32Array,
-    })),
-  ];
-  stats.embeddedImages += images.length;
-  stats.embeddedTexts += texts.length;
-  if (fresh.length > 0) {
-    await store.cacheVectors(ek, fresh);
-    for (const f of fresh) vectors.set(vecKey(f.sha256, f.view), f.vec);
-  }
-
-  const rows: Row[] = toWrite.flatMap(({ item, sha256, text, textSha, views }) =>
-    (views.length ? views : [{ view: "", sha256: undefined }]).map((v) => {
+  const rows: Row[] = toWrite.flatMap(({ item, sha256, pieces }) =>
+    pieces.map((p) => {
+      const vectors: Row["vectors"] = {};
+      for (const space of embedders) {
+        if (p.content === undefined || !inputsOf(space).includes(p.modality)) continue;
+        const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
+        if (vec) vectors[space.id] = vec;
+      }
       return {
-        key: `${tree}:${item.path}#${v.view}`,
+        key: rowKey(tree, item.path, p.keyView),
         tree,
         id: item.id,
         uri: item.uri,
         path: item.path,
         sha256,
-        view: v.view,
-        text,
+        view: p.view,
+        viewKind: p.kind,
+        ...(p.anchor && { anchor: p.anchor }),
+        text: p.text,
         fields: Object.fromEntries(
           Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),
         ) as Row["fields"],
-        imageVec: v.sha256 === undefined ? undefined : vectors.get(vecKey(v.sha256, "")),
-        textVec: vectors.get(vecKey(textSha, TEXT_VIEW)),
+        vectors,
       };
     }),
   );

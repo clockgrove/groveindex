@@ -1,5 +1,6 @@
 /** The store interface: one place for the vector database vendor. */
 import { GroveIndexError } from "./errors.ts";
+import type { Anchor, ViewKind } from "./source.ts";
 
 export type Scalar = string | number | boolean;
 
@@ -20,11 +21,14 @@ export const FIXED_COLUMNS = [
   "path",
   "sha256",
   "view",
+  "viewKind",
+  "viewAnchor",
   "text",
-  "imageVec",
-  "textVec",
   "fields",
 ] as const;
+
+/** Every vector column of a rows table starts with this; a declared field never does. */
+export const VECTOR_COLUMN_PREFIX = "vec_";
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const FIELD_TYPES: readonly string[] = ["string", "number", "strings", "version"];
@@ -36,15 +40,17 @@ export function checkFields(fields: Fields): Fields {
       ? `Field name "${name}" must match ${FIELD_NAME.source}.`
       : (FIXED_COLUMNS as readonly string[]).includes(name)
         ? `Field name "${name}" is a fixed column.`
-        : !FIELD_TYPES.includes(type)
-          ? `Field "${name}" has unknown type "${String(type)}"; use ${FIELD_TYPES.join(", ")}.`
-          : undefined;
+        : name.startsWith(VECTOR_COLUMN_PREFIX)
+          ? `Field name "${name}" starts with "${VECTOR_COLUMN_PREFIX}", which is reserved for vector columns.`
+          : !FIELD_TYPES.includes(type)
+            ? `Field "${name}" has unknown type "${String(type)}"; use ${FIELD_TYPES.join(", ")}.`
+            : undefined;
     if (why) throw new GroveIndexError("invalid_input", why, { details: { field: name } });
   }
   return fields;
 }
 
-/** One row per view of a document. Vector columns are `imageVec` and `textVec`. */
+/** One row per view of a document, with one vector per space (an embedder's id) that embeds it. */
 export interface Row {
   /** Unique key within a table. */
   key: string;
@@ -54,12 +60,16 @@ export interface Row {
   path: string;
   sha256: string;
   view: string;
+  /** The view's kind; named apart from `kind` so a declared field of that name never meets it. */
+  viewKind: ViewKind;
+  /** Where in the document the view lies. */
+  anchor?: Anchor;
   /** Full-text searched. */
   text?: string;
   /** The values of the collection's declared fields. */
   fields: Record<string, FieldValue>;
-  imageVec?: Float32Array;
-  textVec?: Float32Array;
+  /** The row's vectors by space; a row has none in a space that does not embed its view. */
+  vectors: Record<string, Float32Array>;
 }
 
 export type FilterOp = "=" | "!=" | "<" | ">" | "<=" | ">=" | "has" | "in";
@@ -72,8 +82,10 @@ export type FilterTerm =
   | { field: string; op: "in"; value: Scalar[] };
 
 export interface StoreQuery {
-  /** Rank by cosine similarity of this vector against `column`. */
-  vector?: { column: "imageVec" | "textVec"; value: Float32Array };
+  /** Rank by cosine similarity of this vector against the rows' vectors in `space`; rows with none there are skipped. */
+  vector?: { space: string; value: Float32Array };
+  /** Keep only rows of these kinds (any query); absent keeps every kind. */
+  kinds?: ViewKind[];
   /** Rank by full-text match against `text`. */
   text?: string;
   filter?: FilterTerm[];
@@ -95,22 +107,22 @@ export interface SourceRow {
   tree: string;
   /** The media's path inside the source, `/`-separated. */
   path: string;
-  size: number;
-  mtimeMs: number;
+  /** The source document's `version`. */
+  version: string;
   /** sha256 of the file's bytes. */
   sha256: string;
   /** sha256 of the document's id, uri, text and fields, so a field edit alone re-embeds only its text. */
   meta: string;
 }
 
-/** A cached vector, keyed by content: `view` is `""` for an image (keyed by its own bytes) and `#text` for a text. */
+/** A cached vector, keyed by content: `view` is `""` for an image (keyed by its own bytes), `#audio` for audio and `#text` for a text. */
 export interface CachedVector {
   sha256: string;
   view: string;
   vec: Float32Array;
 }
 
-/** What made an index's vectors; one per store. */
+/** What made one space's vectors; a store holds one per space. */
 export interface EmbedderRecord {
   id: string;
   revision: string;
@@ -118,9 +130,10 @@ export interface EmbedderRecord {
 }
 
 export interface Store {
-  /** The embedder that made this store's vectors, or undefined before its first write. */
-  embedder(): Promise<EmbedderRecord | undefined>;
-  recordEmbedder(record: EmbedderRecord): Promise<void>;
+  /** The embedders that made this store's vectors, in the order recorded; empty before the first write. */
+  embedders(): Promise<EmbedderRecord[]>;
+  /** Replaces the recorded embedders. */
+  recordEmbedders(records: EmbedderRecord[]): Promise<void>;
   upsert(rows: Row[]): Promise<void>;
   remove(keys: string[]): Promise<void>;
   /** Removes every row of these paths in one tree. */

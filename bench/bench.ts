@@ -12,6 +12,7 @@ import { extname, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { type FindQuery, type Index, openIndex, syncSource, toBase64 } from "../src/index.ts";
 import { type Embedder, normalize } from "../src/embedder.ts";
+import { embedderRecord } from "../src/indexer.ts";
 import { SearchIndex } from "../src/find.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
@@ -140,15 +141,17 @@ function timedEmbedder(e: Embedder, t: Timings): Embedder {
     revision: e.revision,
     dimension: e.dimension,
     ...(e.paid !== undefined && { paid: e.paid }),
-    async embedImages(images) {
-      const t0 = performance.now();
-      try {
-        return await e.embedImages(images);
-      } finally {
-        t.embedImagesMs += performance.now() - t0;
-        t.embeddedImages += images.length;
-      }
-    },
+    ...(e.embedImages && {
+      async embedImages(images: Uint8Array[]) {
+        const t0 = performance.now();
+        try {
+          return await (e.embedImages as NonNullable<Embedder["embedImages"]>)(images);
+        } finally {
+          t.embedImagesMs += performance.now() - t0;
+          t.embeddedImages += images.length;
+        }
+      },
+    }),
     async embedTexts(texts) {
       const t0 = performance.now();
       try {
@@ -217,7 +220,10 @@ export async function openBench(embedder: Embedder): Promise<Bench> {
   const root = realpathSync(await mkdtemp(join(tmpdir(), "bench-")));
   const dir = join(root, "store");
   const timings = newTimings();
-  const lance = await LanceStore.open(dir, { embedder, fields: BENCH_FIELDS });
+  const lance = await LanceStore.open(dir, {
+    embedders: [embedderRecord(embedder)],
+    fields: BENCH_FIELDS,
+  });
   return {
     root,
     dir,
@@ -267,7 +273,7 @@ function folderSource(
       const docs: SourceDocument[] = [];
       for (const [path, item] of images) {
         const s = statSync(join(worktree, path));
-        docs.push({ ...item, size: s.size, mtimeMs: s.mtimeMs });
+        docs.push({ ...item, version: `${s.size}:${s.mtimeMs}` });
       }
       if (folder !== undefined) {
         const abs = join(worktree, folder);
@@ -285,8 +291,7 @@ function folderSource(
             path,
             id: path,
             uri: `bench://${collection}/${path}`,
-            size: s.size,
-            mtimeMs: s.mtimeMs,
+            version: `${s.size}:${s.mtimeMs}`,
             text: "freshness file",
             fields: {},
           });
@@ -421,7 +426,12 @@ const VOCAB = ["stone", "wood", "gold", "red", "blue", "sprite", "tile", "icon",
 const paddingKey = (collection: string, i: number): string => `${collection}:pad-${i}#`;
 
 /** Rows standing in for the rest of the documents: in the collection searched, not under test. */
-function paddingRows(count: number, dimension: number, collection: string): Row[] {
+function paddingRows(
+  count: number,
+  dimension: number,
+  collection: string,
+  embedderId: string,
+): Row[] {
   const rand = prng(42);
   const rows: Row[] = [];
   for (let i = 0; i < count; i++) {
@@ -435,10 +445,10 @@ function paddingRows(count: number, dimension: number, collection: string): Row[
       path: `pad-${i}`,
       sha256: `pad-${i}`,
       view: "",
+      viewKind: "image",
       text: `${VOCAB[i % 10]} ${VOCAB[(i * 7) % 10]} padding ${i}`,
       fields: { category: "pad", pack: "pad", tags: [] },
-      imageVec: unit(),
-      textVec: unit(),
+      vectors: { [embedderId]: unit() },
     });
   }
   return rows;
@@ -624,15 +634,19 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
 
     // Speed: pad the labelled collection to padTo rows, then time the find, which checks
     // freshness before it answers.
-    const padCount = Math.max(0, padTo - images);
-    await bench.store.upsert(paddingRows(padCount, embedder.dimension, words.collection));
-    await bench.store.optimize();
     // The speed bars are set on a store of padTo rows: the timed finds search that and no more.
+    // Each image is a document of an image row and a text row.
     const rowsIn = async (): Promise<number> =>
       (await bench.store.query({ limit: Number.MAX_SAFE_INTEGER })).length;
+    const synced = await rowsIn();
+    const padCount = Math.max(0, padTo - synced);
+    await bench.store.upsert(
+      paddingRows(padCount, embedder.dimension, words.collection, embedder.id),
+    );
+    await bench.store.optimize();
     const stored = await rowsIn();
-    if (stored !== Math.max(padTo, images))
-      throw new Error(`the timed store holds ${stored} rows, not ${Math.max(padTo, images)}`);
+    if (stored !== Math.max(padTo, synced))
+      throw new Error(`the timed store holds ${stored} rows, not ${Math.max(padTo, synced)}`);
     const queries = manifest.writtenQueries.map((q) => q.text);
     const textMs: number[] = [];
     for (let i = 0; i < timed; i++) {
@@ -652,7 +666,7 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
 
     // Freshness files: unchanged files the source lists beside the images. The search over
     // padTo documents stats them with the images; the freshness bar checks them alone, in a
-    // collection of their own. Each file adds one text row, so as many padding rows go.
+    // collection of their own. As many padding rows go as the files add.
     const count = o.freshnessFiles ?? 2000;
     const freshDir = join(words.worktree, "fresh");
     await mkdir(freshDir, { recursive: true });
@@ -663,12 +677,13 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
       await utimes(f, when, when);
     }
     await syncSource(words.index, words.source, { batch: Math.max(1, count) });
-    const removing = Math.min(count, padCount);
+    const added = (await rowsIn()) - stored;
+    const removing = Math.min(added, padCount);
     await bench.store.remove(
       Array.from({ length: removing }, (_, i) => paddingKey(words.collection, i)),
     );
     await bench.store.optimize();
-    const expected = Math.max(padTo, images) + count - removing;
+    const expected = stored + added - removing;
     const grown = await rowsIn();
     if (grown !== expected)
       throw new Error(`the store holds ${grown} rows with the freshness files, not ${expected}`);
