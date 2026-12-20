@@ -26,6 +26,8 @@ export interface ServerOptions {
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
   bodyLimit?: number;
+  /** Serves `/mcp` (every method) behind the same API key and body limit: a web-standard handler, such as an MCP Streamable HTTP transport's. */
+  mcp?: (request: Request) => Promise<Response>;
 }
 
 export interface GroveIndexServer {
@@ -150,6 +152,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         return c.json(await index.rank(body));
     }
   });
+  const mcp = o.mcp;
+  if (mcp !== undefined) app.all("/mcp", (c) => mcp(c.req.raw));
   app.notFound(() => fail("invalid_input", "No such route.", 404));
   app.onError((e, c) => {
     if (e instanceof GroveIndexError) {

@@ -422,3 +422,58 @@ describe("a GroveIndex server over loopback HTTP", () => {
     assert.deepEqual([...new Set(byExample.hits.map((h) => h.collection))].sort(), ["a", "b"]);
   });
 });
+
+describe("a GroveIndex server's /mcp route", () => {
+  const servers: GroveIndexServer[] = [];
+  after(async () => {
+    for (const s of servers) await s.close();
+  });
+
+  async function start(withMcp: boolean) {
+    const seen: { method: string; body: string }[] = [];
+    const server = await startServer({
+      indexes: [],
+      keyVariable: KEY_VARIABLE,
+      port: 0,
+      ...(withMcp && {
+        mcp: async (request: Request) => {
+          seen.push({ method: request.method, body: await request.text() });
+          return Response.json({ ok: true, method: request.method });
+        },
+      }),
+    });
+    servers.push(server);
+    return { url: server.url, seen };
+  }
+
+  const auth = { authorization: `Bearer ${TEST_KEY}` };
+
+  it("refuses a request without the key before the handler", async () => {
+    const { url, seen } = await start(true);
+    const response = await fetch(`${url}/mcp`, { method: "POST", body: "{}" });
+    assert.equal(response.status, 401);
+    assert.equal(
+      ((await response.json()) as { error: { code: string } }).error.code,
+      "unauthorized",
+    );
+    assert.deepEqual(seen, []);
+  });
+
+  it("hands GET and POST requests with the key to the handler", async () => {
+    const { url, seen } = await start(true);
+    const get = await fetch(`${url}/mcp`, { headers: auth });
+    assert.deepEqual(await get.json(), { ok: true, method: "GET" });
+    const post = await fetch(`${url}/mcp`, { method: "POST", headers: auth, body: '{"a":1}' });
+    assert.deepEqual(await post.json(), { ok: true, method: "POST" });
+    assert.deepEqual(seen, [
+      { method: "GET", body: "" },
+      { method: "POST", body: '{"a":1}' },
+    ]);
+  });
+
+  it("is a 404 when no handler is given", async () => {
+    const { url } = await start(false);
+    const response = await fetch(`${url}/mcp`, { headers: auth });
+    assert.equal(response.status, 404);
+  });
+});
