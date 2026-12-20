@@ -3,7 +3,7 @@
  * unless another process holds the write lock, in which case the query answers at once from the
  * current table with `fresh: false` and writes nothing.
  */
-import type { Embedder } from "./embedder.ts";
+import { type Embedder, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   embedderKey,
@@ -15,7 +15,8 @@ import {
 } from "./indexer.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
 import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
-import { sha256Hex, type Source } from "./source.ts";
+import { sha256Hex, type Anchor, type Source, type ViewKind } from "./source.ts";
+import type { Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
 import type {
   BuiltFrom,
@@ -56,6 +57,10 @@ export interface FindHit {
   score: number;
   path: string;
   view: string;
+  /** The best view's kind. */
+  media: ViewKind;
+  /** Where in the document the best view lies. */
+  anchor?: Anchor;
   fields: Row["fields"];
   text?: string;
 }
@@ -110,9 +115,33 @@ export function rrf(lists: Hit[][], k = RRF_K): Hit[] {
     );
 }
 
+/** An example's vector in one space; `example` is its position among the examples (default its place in the list). */
+export interface ExampleVector {
+  space: string;
+  value: Float32Array;
+  example?: number;
+}
+
 export interface QueryVectors {
-  words?: Float32Array;
-  like?: Float32Array;
+  /** The words embedded by each space that embeds queries, by space id. */
+  words?: Record<string, Float32Array>;
+  examples?: ExampleVector[];
+}
+
+/** The signal a ranking carries. */
+export type SignalName =
+  | "words-image"
+  | "words-audio"
+  | "words-text"
+  | "words-fulltext"
+  | "example";
+
+/** One ranking: the store query and the signal, space and example it stands for. */
+export interface Ranking {
+  query: StoreQuery;
+  signal: SignalName;
+  space?: string;
+  example?: number;
 }
 
 /** One store searched, with the filter its rows must match (its tree, the query's where terms). */
@@ -125,26 +154,58 @@ export interface Searched {
 export const poolFor = (limit: number): number => Math.max(4 * limit, 100);
 
 /**
- * The store queries a query ranks by, in fusion order: for words the image vector, the text
- * vector and the full text (the full text alone without a words vector); for an image, its image
- * vector. No filter set.
+ * The rankings a query runs, in fusion order: for each space with a words vector, its image views,
+ * audio views, then text and transcript views as its inputs allow; then the full text when there
+ * are words; then each example vector over image and audio views. No filter set.
  */
-export function rankingQueries(words: string, vectors: QueryVectors, limit: number): StoreQuery[] {
-  const queries: StoreQuery[] = [];
-  if (vectors.words) {
-    const value = vectors.words;
-    queries.push(
-      { vector: { column: "imageVec", value }, limit },
-      { vector: { column: "textVec", value }, limit },
-      { text: words, limit },
-    );
-  } else if (words !== "") {
-    queries.push({ text: words, limit });
+export function rankingsFor(
+  spaces: Embedder[],
+  words: string,
+  vectors: QueryVectors,
+  limit: number,
+): Ranking[] {
+  const rankings: Ranking[] = [];
+  for (const space of spaces) {
+    const value = vectors.words?.[space.id];
+    if (!value) continue;
+    const takes = inputsOf(space);
+    const vector = { space: space.id, value };
+    if (takes.includes("image")) {
+      rankings.push({
+        query: { vector, kinds: ["image"], limit },
+        signal: "words-image",
+        space: space.id,
+      });
+    }
+    if (takes.includes("audio")) {
+      rankings.push({
+        query: { vector, kinds: ["audio"], limit },
+        signal: "words-audio",
+        space: space.id,
+      });
+    }
+    if (takes.includes("text")) {
+      rankings.push({
+        query: { vector, kinds: ["text", "transcript"], limit },
+        signal: "words-text",
+        space: space.id,
+      });
+    }
   }
-  if (vectors.like) {
-    queries.push({ vector: { column: "imageVec", value: vectors.like }, limit });
-  }
-  return queries;
+  if (words !== "") rankings.push({ query: { text: words, limit }, signal: "words-fulltext" });
+  (vectors.examples ?? []).forEach((e, i) => {
+    rankings.push({
+      query: {
+        vector: { space: e.space, value: e.value },
+        kinds: ["image", "audio"],
+        limit,
+      },
+      signal: "example",
+      space: e.space,
+      example: e.example ?? i,
+    });
+  });
+  return rankings;
 }
 
 /**
@@ -169,21 +230,21 @@ async function ordered(s: Searched, fields: Fields): Promise<FilterTerm[]> {
 }
 
 /**
- * Each query asked of every store with that store's filter (version-ordered terms resolved), the
- * answers merged by the query's own score: one list per query, in order.
+ * Each ranking asked of every store with that store's filter (version-ordered terms resolved), the
+ * answers merged by the ranking's own score: one list per ranking, in order.
  */
 export async function rankedLists(
   asked: Searched[],
-  queries: StoreQuery[],
+  rankings: Ranking[],
   fields: Fields,
 ): Promise<Hit[][]> {
   const searched = await Promise.all(
     asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
   );
   return Promise.all(
-    queries.map(async (r) =>
+    rankings.map(async (r) =>
       mergeByScore(
-        await Promise.all(searched.map((s) => s.store.query({ ...r, filter: s.filter }))),
+        await Promise.all(searched.map((s) => s.store.query({ ...r.query, filter: s.filter }))),
       ),
     ),
   );
@@ -198,8 +259,9 @@ export async function rankAcross(
   q: { words?: string; limit: number },
   vectors: QueryVectors,
   fields: Fields,
+  spaces: Embedder[],
 ): Promise<Hit[]> {
-  const rankings = rankingQueries(q.words?.trim() ?? "", vectors, poolFor(q.limit));
+  const rankings = rankingsFor(spaces, q.words?.trim() ?? "", vectors, poolFor(q.limit));
   if (rankings.length === 0) {
     const searched = await Promise.all(
       asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
@@ -214,23 +276,28 @@ export async function rankAcross(
 }
 
 /**
- * A rebuild's reset: the whole store when another embedder built it, else only this tree (other
- * trees sharing the store keep their rows); a paid embedder keeps its vector cache. Then the
- * embedder is recorded.
+ * A rebuild's reset: the whole store when other embedders built it, else only this tree (other
+ * trees sharing the store keep their rows); a paid space keeps the vector cache. Then the
+ * embedders are recorded.
  */
-export async function startOver(store: Store, embedder: Embedder, tree: string): Promise<void> {
-  const keepVectors = embedder.paid === true;
-  const built = await store.embedder();
-  const current = embedderRecord(embedder);
-  if (built && !sameEmbedder(built, current)) await store.reset({ keepVectors });
+export async function startOver(store: Store, embedders: Embedder[], tree: string): Promise<void> {
+  const keepVectors = embedders.some((e) => e.paid === true);
+  const built = await store.embedders();
+  const current = embedders.map(embedderRecord);
+  if (built.length > 0 && !sameEmbedders(built, current)) await store.reset({ keepVectors });
   else await store.resetTree(tree, { keepVectors });
-  await store.recordEmbedder(current);
+  await store.recordEmbedders(current);
 }
 
 export interface SearchIndexOptions {
   /** The store folder; it holds `write.lock`. */
   dir: string;
+  /** The image-text space: the first of the index's spaces. */
   embedder: Embedder;
+  /** Further spaces, each its own embedder. */
+  spaces?: Embedder[];
+  /** Transcribes the audio of changed documents into transcript views. */
+  transcriber?: Transcriber;
   source: Source;
   /** The collection's field declaration. */
   fields: Fields;
@@ -247,11 +314,14 @@ export interface SearchIndexOptions {
   readOnly?: boolean;
 }
 
-const sameEmbedder = (a: EmbedderRecord, b: EmbedderRecord): boolean =>
-  a.id === b.id && a.revision === b.revision;
-
 const embedderLabel = (r: Pick<EmbedderRecord, "id" | "revision">): string =>
   `${r.id}@${r.revision}`;
+
+const labels = (rs: Pick<EmbedderRecord, "id" | "revision">[]): string[] =>
+  rs.map(embedderLabel).sort();
+
+const sameEmbedders = (a: EmbedderRecord[], b: EmbedderRecord[]): boolean =>
+  JSON.stringify(labels(a)) === JSON.stringify(labels(b));
 
 /**
  * Whether a shared store is fresh for its source: built at the source's head, or at a commit since
@@ -266,6 +336,17 @@ export async function sharedFresh(
   if (built === undefined) return false;
   if (head !== undefined && built.head === (await head())) return true;
   return changedSince !== undefined && !(await changedSince(built.head));
+}
+
+/**
+ * The stored vector in one space of the first of these rows holding one, those of media views
+ * first.
+ */
+export function storedVector(hits: Hit[], space: string): Float32Array | undefined {
+  const media = hits.find(
+    (h) => (h.row.kind === "image" || h.row.kind === "audio") && h.row.vectors[space],
+  );
+  return (media ?? hits.find((h) => h.row.vectors[space]))?.row.vectors[space];
 }
 
 /**
@@ -290,7 +371,7 @@ export async function storedImageVector(
       ],
       limit: 50,
     });
-    const vec = found.find((h) => h.row.imageVec)?.row.imageVec;
+    const vec = storedVector(found, ix.embedder.id);
     if (vec) return vec;
   }
   return undefined;
@@ -315,7 +396,7 @@ export async function outliers(
         ],
         limit: 50,
       });
-      const vector = found.find((h) => h.row.imageVec)?.row.imageVec;
+      const vector = storedVector(found, ix.embedder.id);
       if (vector) {
         members.push({ id, vector });
         break;
@@ -329,7 +410,10 @@ export class SearchIndex {
   readonly dir: string;
   readonly tree: string;
   readonly store: Store;
+  /** The image-text space. */
   readonly embedder: Embedder;
+  /** Every space, the image-text space first. */
+  readonly embedders: Embedder[];
   private readonly o: SearchIndexOptions;
 
   private constructor(o: SearchIndexOptions, store: Store) {
@@ -338,6 +422,7 @@ export class SearchIndex {
     this.tree = o.tree;
     this.store = store;
     this.embedder = o.embedder;
+    this.embedders = [o.embedder, ...(o.spaces ?? [])];
   }
 
   /** Opens without writing. Refuses on darwin-x64 before LanceDB is imported. */
@@ -345,7 +430,7 @@ export class SearchIndex {
     const store =
       o.store ??
       (await LanceStore.open(o.dir, {
-        embedder: o.embedder,
+        embedders: [o.embedder, ...(o.spaces ?? [])].map(embedderRecord),
         fields: o.fields,
         platform: o.platform,
         importLance: o.importLance,
@@ -363,7 +448,8 @@ export class SearchIndex {
       if (before) await before(this.store);
       const stats = await refreshTree({
         store: this.store,
-        embedder: this.o.embedder,
+        embedders: this.embedders,
+        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
         source: this.o.source,
         fields: this.o.fields,
         tree: this.tree,
@@ -428,7 +514,7 @@ export class SearchIndex {
       lock,
       rebuild || before
         ? async (store) => {
-            if (rebuild) await startOver(store, this.embedder, this.tree);
+            if (rebuild) await startOver(store, this.embedders, this.tree);
             await before?.(store);
           }
         : undefined,
@@ -437,22 +523,18 @@ export class SearchIndex {
   }
 
   /**
-   * One embedder per index: a store built by another embedder is rebuilt, never mixed. With
-   * `sameTablesOnly`, a LanceDB store whose recorded embedder has another `id@revision` passes,
-   * as that revision ranks in tables of its own; any change on a store without per-revision
-   * tables still refuses.
+   * One set of spaces per index: a store built by other embedders is rebuilt, never mixed. With
+   * `sameTablesOnly`, a LanceDB store whose recorded set differs passes, as each set of spaces
+   * ranks in tables of its own; any change on a store without such tables still refuses.
    */
   async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<void> {
-    const built = await this.store.embedder();
-    const current = embedderRecord(this.embedder);
-    if (!built || sameEmbedder(built, current)) return;
-    const ownTables =
-      this.store instanceof LanceStore &&
-      (built.id !== current.id || built.revision !== current.revision);
-    if (o.sameTablesOnly && ownTables) return;
+    const built = await this.store.embedders();
+    const current = this.embedders.map(embedderRecord);
+    if (built.length === 0 || sameEmbedders(built, current)) return;
+    if (o.sameTablesOnly && this.store instanceof LanceStore) return;
     throw new GroveIndexError(
       "embedder_changed",
-      `The index at ${this.dir} was built by ${embedderLabel(built)} and this request uses ${embedderLabel(current)}.`,
+      `The index at ${this.dir} was built by ${labels(built).join(", ")} and this request uses ${labels(current).join(", ")}.`,
       {
         hint: "Rebuild the index: index({ rebuild: true }).",
         details: { built, current },
@@ -471,7 +553,7 @@ export class SearchIndex {
     const builtFrom = await this.store.builtFrom(this.tree);
     return {
       embedder: { id, revision },
-      recordedEmbedder: (await this.store.embedder()) ?? null,
+      recordedEmbedder: (await this.store.embedders())[0] ?? null,
       files: (await this.store.sources(this.tree)).length,
       builtFrom: builtFrom ?? null,
       fresh: this.o.readOnly ? await this.sharedFreshness() : builtFrom !== undefined,
@@ -483,7 +565,8 @@ export class SearchIndex {
     if (!options.rebuild) await this.assertSameEmbedder();
     return pendingWork({
       store: this.store,
-      embedder: this.embedder,
+      embedders: this.embedders,
+      ...(this.o.transcriber && { transcriber: this.o.transcriber }),
       source: this.o.source,
       fields: this.o.fields,
       tree: this.tree,
@@ -502,6 +585,11 @@ export class SearchIndex {
   ): Promise<Float32Array> {
     if ("image" in like) {
       if (this.embedder.paid !== true) {
+        if (!this.embedder.embedImages) {
+          throw new GroveIndexError("invalid_input", "The image-text space takes no images.", {
+            details: { space: this.embedder.id },
+          });
+        }
         return (await this.embedder.embedImages([like.image]))[0] as Float32Array;
       }
       const stored = await storedImageVector(indexes, like.image, { allTrees });
@@ -522,7 +610,7 @@ export class SearchIndex {
         ],
         limit: 50,
       });
-      const vec = found.find((h) => h.row.imageVec)?.row.imageVec;
+      const vec = storedVector(found, ix.embedder.id);
       if (vec) return vec;
     }
     throw new GroveIndexError("invalid_input", `No indexed image for ${field} ${value}.`, {
@@ -546,7 +634,7 @@ export class SearchIndex {
     // would rank in the same tables; indexes ranked together must all match.
     if (o.also?.length) for (const ix of indexes) await ix.assertSameEmbedder();
     else await this.assertSameEmbedder({ sameTablesOnly: true });
-    const paid = this.embedder.paid === true;
+    const paid = this.embedders.some((e) => e.paid === true);
     const stores: FindResult["stores"] = [];
     for (const ix of indexes) {
       const fresh = ix.o.readOnly || !paid ? (await ix.refresh()).fresh : false;
@@ -555,10 +643,24 @@ export class SearchIndex {
 
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
-    if (words !== "" && !paid) {
-      vectors.words = (await this.embedder.embedTexts([words]))[0] as Float32Array;
+    if (words !== "") {
+      const free = this.embedders.filter((e) => e.paid !== true);
+      const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
+      if (free.length > 0) {
+        vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
+          string,
+          Float32Array
+        >;
+      }
     }
-    if (q.like) vectors.like = await this.likeVector(q.like, indexes, q.allTrees === true);
+    if (q.like) {
+      vectors.examples = [
+        {
+          space: this.embedder.id,
+          value: await this.likeVector(q.like, indexes, q.allTrees === true),
+        },
+      ];
+    }
 
     const ranked = await rankAcross(
       indexes.map((ix) => ({
@@ -570,6 +672,7 @@ export class SearchIndex {
       { words, limit },
       vectors,
       this.o.fields,
+      this.embedders,
     );
     const hits = bestViewPerDocument(ranked) // one row per document already after fusion
       .slice(0, limit)
@@ -581,6 +684,8 @@ export class SearchIndex {
           score,
           path: row.path,
           view: row.view,
+          media: row.kind,
+          ...(row.anchor && { anchor: row.anchor }),
           fields: row.fields,
           ...(row.text !== undefined && { text: row.text }),
         }),

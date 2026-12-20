@@ -7,7 +7,9 @@ import { describe, it } from "node:test";
 import { SearchIndex } from "../src/find.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
 import { GroveIndexError } from "../src/errors.ts";
-import { ScriptedEmbedder } from "../src/scripted.ts";
+import { MemoryStore } from "../src/memory-store.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
+import type { Source } from "../src/source.ts";
 import {
   cleanup,
   fixtureRepo,
@@ -40,7 +42,13 @@ describe("freshness", () => {
       await appendFile(join(repo, "sprites/quoted.png"), "");
       const touched = new Date(Date.now() + 5000);
       await utimes(join(repo, "sprites/quoted.png"), touched, touched);
-      const o = { store: index.store, embedder, source, fields: FIELDS, tree: index.tree };
+      const o = {
+        store: index.store,
+        embedders: [embedder],
+        source,
+        fields: FIELDS,
+        tree: index.tree,
+      };
       await pendingWork(o);
       assert.equal(loads, 2, "the plan loads both stale files");
       await refreshTree(o);
@@ -77,7 +85,7 @@ describe("freshness", () => {
       assert.equal(embedder.texts, 1); // the query; the card text is cached
       const [canyon] = await embedder.inner.embedImages([Buffer.from("canyon dusk")]);
       const byLook = await index.store.query({
-        vector: { column: "imageVec", value: canyon! },
+        vector: { space: embedder.id, value: canyon! },
         limit: 1,
       });
       assert.equal(byLook[0]?.row.uri, "doc://tiles/stone-bridge");
@@ -225,7 +233,7 @@ describe("freshness", () => {
         Buffer.from("wooden bridge over a canyon at dusk"),
       ]);
       const byLook = await again.index.store.query({
-        vector: { column: "imageVec", value: canyon! },
+        vector: { space: again.embedder.id, value: canyon! },
         limit: 1,
       });
       assert.equal(byLook[0]?.row.uri, "doc://tiles/stone-bridge");
@@ -345,12 +353,12 @@ describe("the write lock", () => {
       assert.equal(
         (await a.store.query({ filter: [{ field: "tree", op: "=", value: a.tree }], limit: 100 }))
           .length,
-        N - 1 + 3,
+        N - 1 + 3 + N, // the image views and each document's text row
       );
       assert.equal(
         (await b.store.query({ filter: [{ field: "tree", op: "=", value: b.tree }], limit: 100 }))
           .length,
-        2,
+        4, // two image views and their documents' text rows
       );
       assert.equal((await a.find({ allTrees: true, limit: 100 })).hits.length, N + 2);
       a.close();
@@ -454,5 +462,114 @@ describe("rebuild and platform", () => {
       (e) => e instanceof GroveIndexError && e.code === "platform_unsupported",
     );
     assert.equal(imported, false);
+  });
+});
+
+describe("two spaces and a transcriber", () => {
+  const bytes = (s: string) => new Uint8Array(Buffer.from(s));
+  const calls = { embed: 0, transcribe: 0 };
+  const counted = <E extends ScriptedEmbedder | ScriptedAudioEmbedder>(e: E): E =>
+    new Proxy(e, {
+      get(target, name, receiver) {
+        const v = Reflect.get(target, name, receiver);
+        if (typeof name === "string" && name.startsWith("embed")) {
+          return (...args: unknown[]) => {
+            calls.embed++;
+            return (v as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        }
+        return v;
+      },
+    });
+  const transcriber = new ScriptedTranscriber({ segmentS: 5 });
+  const transcribing = {
+    id: transcriber.id,
+    revision: transcriber.revision,
+    transcribe: (audio: Uint8Array) => (calls.transcribe++, transcriber.transcribe(audio)),
+  };
+  const source: Source = {
+    list: async () => [
+      { id: "talk", uri: "doc://talk", path: "talk.wav", version: "v1", text: "interview" },
+    ],
+    load: async () => ({
+      bytes: bytes("talk"),
+      views: [
+        {
+          view: "a0",
+          kind: "audio",
+          anchor: { startS: 10, endS: 20 },
+          audio: bytes("red lantern\nstone bridge"),
+        },
+        {
+          view: "a1",
+          kind: "audio",
+          anchor: { startS: 20, endS: 30 },
+          audio: bytes("wooden door"),
+        },
+        { view: "t0", kind: "text", anchor: { section: ["Intro"] }, text: "A welcome" },
+      ],
+    }),
+  };
+
+  it("embeds each view in the spaces taking it, transcribes audio, and counts work first", async () => {
+    const image = counted(new ScriptedEmbedder(768));
+    const audio = counted(new ScriptedAudioEmbedder(512));
+    const store = new MemoryStore();
+    const o = {
+      store,
+      embedders: [image, audio],
+      transcriber: transcribing,
+      source,
+      fields: {},
+      tree: "t",
+    };
+
+    const pending = await pendingWork(o);
+    assert.deepEqual([calls.embed, calls.transcribe], [0, 0], "counting calls nothing");
+    assert.deepEqual(pending.spaces, [
+      { space: "scripted", images: 0, texts: 2, audio: 0 },
+      { space: "scripted-audio", images: 0, texts: 2, audio: 2 },
+    ]);
+    assert.deepEqual([pending.images, pending.texts, pending.audio], [0, 4, 2]);
+    assert.equal(pending.audioWindows, 2);
+    assert.equal(pending.transcribeSeconds, 20);
+
+    const stats = await refreshTree(o);
+    assert.equal(stats.embeddedAudio, 2);
+    assert.equal(stats.embeddedImages, 0);
+    assert.equal(stats.embeddedTexts, 10, "five texts in each of the two spaces");
+    assert.equal(stats.transcribedSeconds, 20);
+    assert.equal(calls.transcribe, 2);
+
+    const rows = new Map((await store.query({ limit: 100 })).map((h) => [h.row.view, h.row]));
+    assert.deepEqual([...rows.keys()].sort(), [
+      "#text",
+      "a0",
+      "a0#t0",
+      "a0#t1",
+      "a1",
+      "a1#t0",
+      "t0",
+    ]);
+    const spacesOf = (view: string) => Object.keys(rows.get(view)?.vectors ?? {}).sort();
+    assert.deepEqual(spacesOf("a0"), ["scripted-audio"]);
+    assert.deepEqual(spacesOf("a0#t1"), ["scripted", "scripted-audio"]);
+    assert.deepEqual(spacesOf("#text"), ["scripted", "scripted-audio"]);
+    assert.equal(rows.get("a0")?.kind, "audio");
+    assert.equal(rows.get("a0")?.text, "interview");
+    assert.deepEqual(rows.get("t0")?.anchor, { section: ["Intro"] });
+    assert.equal(rows.get("t0")?.kind, "text");
+    assert.equal(rows.get("a0#t0")?.kind, "transcript");
+    assert.deepEqual(rows.get("a0#t0")?.anchor, { startS: 10, endS: 15 });
+    assert.deepEqual(rows.get("a0#t1")?.anchor, { startS: 15, endS: 20 });
+    assert.deepEqual(rows.get("a1#t0")?.anchor, { startS: 20, endS: 25 });
+    assert.equal(rows.get("a1#t0")?.text, "wooden door");
+
+    calls.embed = calls.transcribe = 0;
+    const again = await refreshTree(o);
+    assert.deepEqual([again.written, again.embeddedTexts, again.embeddedAudio], [0, 0, 0]);
+    const none = await pendingWork(o);
+    assert.deepEqual([none.images, none.texts, none.audio, none.audioWindows], [0, 0, 0, 0]);
+    assert.deepEqual([calls.embed, calls.transcribe], [0, 0], "an unchanged version does nothing");
   });
 });

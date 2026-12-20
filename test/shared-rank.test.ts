@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import { mergeByScore, rankAcross, rankingQueries, rrf, type SearchIndex } from "../src/find.ts";
+import { mergeByScore, rankAcross, rankingsFor, rrf, type SearchIndex } from "../src/find.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { openStore } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -21,14 +21,15 @@ function row(tree: string, id: string, v: Float32Array, text: string): Row {
     path: `${id}.png`,
     sha256: id,
     view: "",
+    kind: "image",
     text,
     fields: {},
-    imageVec: v,
-    textVec: v,
+    vectors: { scripted: v },
   };
 }
 
 describe("rankings merged across stores by their own score", () => {
+  const embedder = new ScriptedEmbedder();
   const local = new MemoryStore();
   const remote = new MemoryStore();
   const words = vec(1, 0);
@@ -47,7 +48,13 @@ describe("rankings merged across stores by their own score", () => {
   ];
 
   it("lists the relevant remote rows before the unrelated local ones", async () => {
-    const ranked = await rankAcross(searched(), { words: "mossy rock", limit: 20 }, { words }, {});
+    const ranked = await rankAcross(
+      searched(),
+      { words: "mossy rock", limit: 20 },
+      { words: { scripted: words } },
+      {},
+      [embedder],
+    );
     assert.ok(ranked.slice(0, 20).every((h) => h.row.id.startsWith("rock")));
   });
 
@@ -66,10 +73,18 @@ describe("rankings merged across stores by their own score", () => {
     const q = { words: "mossy rock", limit: 20 };
     const filter = [{ field: "tree", op: "=" as const, value: "t" }];
     const lists = await Promise.all(
-      rankingQueries("mossy rock", { words }, 100).map((r) => remote.query({ ...r, filter })),
+      rankingsFor([embedder], "mossy rock", { words: { scripted: words } }, 100).map((r) =>
+        remote.query({ ...r.query, filter }),
+      ),
     );
     assert.equal(lists.length, 3);
-    const got = await rankAcross([{ store: remote, filter }], q, { words }, {});
+    const got = await rankAcross(
+      [{ store: remote, filter }],
+      q,
+      { words: { scripted: words } },
+      {},
+      [embedder],
+    );
     assert.deepEqual(got, rrf(lists));
   });
 });

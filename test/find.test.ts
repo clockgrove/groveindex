@@ -11,7 +11,7 @@ import { FIELDS, folderSource } from "./helpers/source.ts";
 const precedes = (field: string, a: string, b: string): boolean =>
   (FIELDS as Record<string, string>)[field] === "version" ? compareVersions(a, b) < 0 : a < b;
 const valueOf = (row: Row, field: string): string | undefined =>
-  (field in row ? (row as unknown as Record<string, unknown>)[field] : row.fields[field]) as
+  (field in row.fields ? row.fields[field] : (row as unknown as Record<string, unknown>)[field]) as
     | string
     | undefined;
 const isVersion = (field: string): boolean =>
@@ -42,8 +42,18 @@ describe("find over the LanceDB store", () => {
     const [value] = await embedder.inner.embedTexts([words]);
     const filter = [{ field: "tree", op: "=" as const, value: index.tree }];
     const lists = await Promise.all([
-      index.store.query({ vector: { column: "imageVec", value: value! }, filter, limit: 100 }),
-      index.store.query({ vector: { column: "textVec", value: value! }, filter, limit: 100 }),
+      index.store.query({
+        vector: { space: "scripted", value: value! },
+        kinds: ["image"],
+        filter,
+        limit: 100,
+      }),
+      index.store.query({
+        vector: { space: "scripted", value: value! },
+        kinds: ["text"],
+        filter,
+        limit: 100,
+      }),
       index.store.query({ text: words, filter, limit: 100 }),
     ]);
     assert.ok(
