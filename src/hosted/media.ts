@@ -64,3 +64,80 @@ export function imagePixels(bytes: Uint8Array): number | undefined {
   }
   return undefined;
 }
+
+const tag = (bytes: Uint8Array, at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+
+/** A clip's length in seconds from a WAV or ISO-BMFF (MP4, MOV, M4A) header; undefined when the header does not say. */
+export function mediaSeconds(bytes: Uint8Array): number | undefined {
+  try {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.length >= 12 && tag(bytes, 0) === "RIFF" && tag(bytes, 8) === "WAVE")
+      return wavSeconds(bytes, view);
+    return isoSeconds(bytes, view);
+  } catch {
+    return undefined;
+  }
+}
+
+function wavSeconds(bytes: Uint8Array, view: DataView): number | undefined {
+  let byteRate: number | undefined;
+  let at = 12;
+  while (at + 8 <= bytes.length) {
+    const type = tag(bytes, at);
+    const size = view.getUint32(at + 4, true);
+    const body = at + 8;
+    if (type === "fmt ") {
+      if (body + 12 > bytes.length) return undefined;
+      byteRate = view.getUint32(body + 8, true);
+    } else if (type === "data") {
+      if (!byteRate || size === 0xffffffff) return undefined;
+      return size / byteRate;
+    }
+    at = body + size + (size % 2);
+  }
+  return undefined;
+}
+
+function isoSeconds(bytes: Uint8Array, view: DataView): number | undefined {
+  const find = (start: number, end: number, want: string): [number, number] | undefined => {
+    let at = start;
+    while (at + 8 <= end) {
+      let size = view.getUint32(at);
+      let head = 8;
+      if (size === 1) {
+        if (at + 16 > end) return undefined;
+        const big = view.getBigUint64(at + 8);
+        if (big > BigInt(Number.MAX_SAFE_INTEGER)) return undefined;
+        size = Number(big);
+        head = 16;
+      } else if (size === 0) {
+        size = end - at;
+      }
+      if (size < head || at + size > end) return undefined;
+      if (tag(bytes, at + 4) === want) return [at + head, at + size];
+      at += size;
+    }
+    return undefined;
+  };
+  const moov = find(0, bytes.length, "moov");
+  const mvhd = moov && find(moov[0], moov[1], "mvhd");
+  if (!mvhd) return undefined;
+  const [body, end] = mvhd;
+  const version = bytes[body];
+  let timescale: number;
+  let duration: number;
+  if (version === 0) {
+    if (body + 20 > end) return undefined;
+    timescale = view.getUint32(body + 12);
+    const d = view.getUint32(body + 16);
+    if (d === 0xffffffff) return undefined;
+    duration = d;
+  } else if (version === 1) {
+    if (body + 32 > end) return undefined;
+    timescale = view.getUint32(body + 20);
+    const d = view.getBigUint64(body + 24);
+    if (d === 0xffffffffffffffffn) return undefined;
+    duration = Number(d);
+  } else return undefined;
+  return timescale > 0 ? duration / timescale : undefined;
+}
