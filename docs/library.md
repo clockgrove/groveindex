@@ -79,13 +79,14 @@ const result = await index.find({
 });
 ```
 
-| Query key | What it is                                                                                                                            |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `words`   | Words to search by.                                                                                                                   |
-| `like`    | One example or a list. See the table below.                                                                                           |
-| `where`   | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
-| `filter`  | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
-| `limit`   | The most hits. Default 20.                                                                                                            |
+| Query key    | What it is                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `words`      | Words to search by.                                                                                                                   |
+| `like`       | One example or a list. See the table below.                                                                                           |
+| `where`      | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
+| `filter`     | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
+| `limit`      | The most hits. Default 20.                                                                                                            |
+| `embedQuery` | Embed the query with a paid or hosted embedder. Without it no request is made.                                                        |
 
 | Example              | Means                                             |
 | -------------------- | ------------------------------------------------- |
@@ -103,7 +104,7 @@ Each hit (`IndexHit`) has:
 | ------------------------- | ------------------------------------------------------------------------------------------ |
 | `collection`, `id`, `uri` | Which document                                                                             |
 | `rank`, `score`           | Its place and fused score                                                                  |
-| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `transcript`, `text`)               |
+| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
 | `anchor`                  | Where that view lies, when anchored                                                        |
 | `fields`                  | The document's field values                                                                |
 | `text`                    | The document's text, when it has one                                                       |
@@ -184,17 +185,18 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Embedders and transcribers
 
-| Export                                             | What it is                                                                                                                           |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                |
-| `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.   |
-| `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper base transcriber. Pass it as `transcriber`. Transcribes as `language`, default `"en"`; it detects none itself.           |
-| `assertModelFiles(modelsDir, manifest?)`           | The model folder, or `model_missing` naming the missing files                                                                        |
-| `ScriptedEmbedder(dimension?, { paid? })`          | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text. |
-| `ScriptedAudioEmbedder(dimension?, { paid? })`     | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                 |
-| `ScriptedTranscriber({ segmentS? })`               | Deterministic transcriber for tests. Each line of a clip's heard text is one segment.                                                |
-| `inputsOf(embedder)`                               | What an embedder takes: its `inputs`, else what its methods provide                                                                  |
-| `normalize(vector)`, `cosine(a, b)`                | Vector helpers                                                                                                                       |
+| Export                                             | What it is                                                                                                                                                                                                         |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                                                                                              |
+| `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.                                                                                 |
+| `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper base transcriber. Pass it as `transcriber`. Transcribes as `language`, default `"en"`; it detects none itself.                                                                                         |
+| `assertModelFiles(modelsDir, manifest?)`           | The model folder, or `model_missing` naming the missing files                                                                                                                                                      |
+| `ScriptedEmbedder(dimension?, { paid? })`          | Deterministic images and text for tests. Text is a bag of hashed words. An "image" is embedded through its bytes read as UTF-8 text.                                                                               |
+| `ScriptedAudioEmbedder(dimension?, { paid? })`     | Deterministic audio and text for tests. A WAV's samples are read as character codes.                                                                                                                               |
+| `ScriptedTranscriber({ segmentS? })`               | Deterministic transcriber for tests. Each line of a clip's heard text is one segment.                                                                                                                              |
+| `hostedEmbedder(options)`                          | A paid embedder served by a hosted route: `{ route, vendor, model, key: { keyEnv }, dimension?, region? }`. Its id is `<route>/<vendor>/<model>`. See [Use a hosted embedder](../README.md#use-a-hosted-embedder). |
+| `inputsOf(embedder)`                               | What an embedder takes: its `inputs`, else what its methods provide                                                                                                                                                |
+| `normalize(vector)`, `cosine(a, b)`                | Vector helpers                                                                                                                                                                                                     |
 
 To plug in your own model, implement `Embedder`:
 
@@ -204,12 +206,15 @@ interface Embedder {
   readonly revision: string; // pinned weights revision
   readonly dimension: number;
   readonly paid?: boolean; // each call costs money
-  readonly inputs?: readonly ("image" | "text" | "audio")[];
+  readonly inputs?: readonly ("image" | "text" | "audio" | "video")[];
   embedTexts(texts: string[]): Promise<Float32Array[]>; // unit vectors
   embedImages?(images: Uint8Array[]): Promise<Float32Array[]>; // encoded image bytes
   embedAudio?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded audio bytes
+  embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>; // encoded video bytes
 }
 ```
+
+For a hosted space, `pending()` reports `units` and `price` per space, and a total `price`: a figure in US dollars `{ usd }`, or `"unknown"` where the price is unpublished or the work is not measured. `describe()` lists a hosted space's `hosted` route, model, key variable name and published `prices`.
 
 A `Transcriber` is `{ id, revision, paid?, leavesMachine?, transcribe(audio) }`, where `transcribe` returns `[{ startS, endS, text }]`.
 

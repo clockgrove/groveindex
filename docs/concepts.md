@@ -21,12 +21,13 @@ A hit never carries a file path. On the local backend, `localPaths(ids)` maps id
 
 A document has one or more views. Each view is embedded and ranked on its own, and a hit reports the view that matched best.
 
-| View kind    | Holds                                                     |
-| ------------ | --------------------------------------------------------- |
-| `image`      | Encoded image bytes. A still image has one view, `""`.    |
-| `audio`      | Encoded audio bytes, such as one 10-second window.        |
-| `transcript` | Text a transcriber heard in an audio view, with its time. |
-| `text`       | A passage of text, such as a section of a note.           |
+| View kind    | Holds                                                                   |
+| ------------ | ----------------------------------------------------------------------- |
+| `image`      | Encoded image bytes. A still image has one view, `""`.                  |
+| `audio`      | Encoded audio bytes, such as one 10-second window.                      |
+| `video`      | Encoded video bytes. Only a space whose embedder takes video embeds it. |
+| `transcript` | Text a transcriber heard in an audio view, with its time.               |
+| `text`       | A passage of text, such as a section of a note.                         |
 
 A view can carry an anchor that says where in the document it lies. The hit returns it, so a caller can open the right place.
 
@@ -64,6 +65,8 @@ An embedder turns images, text or audio into vectors. Each embedder defines one 
 
 - The first space comes from `embedder`. It must take images and text. The default is SigLIP2 (`siglip2-base`, 768 dimensions), pinned to one revision and checked by hash.
 - `spaces: [...]` adds more embedders, such as an audio embedder. Each ranks the words and the views of the kinds it takes.
+- A hosted embedder can serve a space. See [Use a hosted embedder](../README.md#use-a-hosted-embedder) and the [library reference](library.md#embedders-and-transcribers).
+- Each embedder declares its `inputs` (`image`, `text`, `audio`, `video`). A space only gets views of those kinds.
 - A `transcriber` turns each audio view of a changed document into `transcript` views, anchored in time, which are then searchable as text.
 
 GroveIndex pins three local models, each downloaded once and checked by hash:
@@ -78,7 +81,7 @@ GroveIndex pins three local models, each downloaded once and checked by hash:
 
 Two flags guard cost and privacy:
 
-- An embedder marked `paid` embeds nothing at query time. Words rank by full text, and an example image is found by its content hash.
+- An embedder marked `paid` embeds nothing at query time unless the query asks (`embedQuery: true`). Otherwise words rank by full text, and an example image is found by its content hash.
 - A transcriber marked `paid` or `leavesMachine` runs only when the sync or put names it (`transcriber: "<id>"`). Otherwise the request fails with `invalid_input` and `details.reason: "transcriber_not_named"`, before anything is written. `pending()` reports its `transcribeSeconds` first, so you can see the work before you allow it.
 
 ## How a search ranks

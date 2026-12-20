@@ -6,19 +6,22 @@
 
 Every command takes these. Put them before or after the command name.
 
-| Option                | Default                                      | What it does                                                                      |
-| --------------------- | -------------------------------------------- | --------------------------------------------------------------------------------- |
-| `--folder <dir>`      | the current folder                           | The folder to index. The local index goes in it.                                  |
-| `--index <dir>`       | `<folder>/.gidx`                             | Where the local index is kept.                                                    |
-| `--collection <name>` | `default`                                    | The collection to use.                                                            |
-| `--remote <url>`      | none                                         | Use a GroveIndex server instead of the local index.                               |
-| `--key-env <name>`    | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                         |
-| `--models <dir>`      | see below                                    | Where the models are kept.                                                        |
-| `--embedder <name>`   | `siglip2`                                    | `siglip2`, or `scripted` for an offline deterministic embedder (tests and demos). |
-| `--ffmpeg <path>`     | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for audio other than WAV.                                       |
-| `--json`              | off                                          | Print JSON. Errors go to stderr as JSON.                                          |
-| `-V`, `--version`     |                                              | Print the version.                                                                |
-| `-h`, `--help`        |                                              | Print help, for `gidx` or one command.                                            |
+| Option                      | Default                                      | What it does                                                                                                           |
+| --------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `--folder <dir>`            | the current folder                           | The folder to index. The local index goes in it.                                                                       |
+| `--index <dir>`             | `<folder>/.gidx`                             | Where the local index is kept.                                                                                         |
+| `--collection <name>`       | `default`                                    | The collection to use.                                                                                                 |
+| `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                    |
+| `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                              |
+| `--models <dir>`            | see below                                    | Where the models are kept.                                                                                             |
+| `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`. |
+| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Required with a hosted embedder.                        |
+| `--dimension <n>`           | the model's                                  | The hosted embedder's vector dimension.                                                                                |
+| `--region <region>`         | none                                         | The hosted embedder's region (`bedrock`).                                                                              |
+| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for audio other than WAV.                                                                            |
+| `--json`                    | off                                          | Print JSON. Errors go to stderr as JSON.                                                                               |
+| `-V`, `--version`           |                                              | Print the version.                                                                                                     |
+| `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                 |
 
 The models folder is the first of: `--models`, `$GIDX_MODELS`, `$XDG_CACHE_HOME/groveindex/models`, `%LOCALAPPDATA%\groveindex\models` on Windows, and `~/.cache/groveindex/models`.
 
@@ -93,12 +96,13 @@ gidx find --like-id lamps/lantern.png --limit 2    # by an indexed document
 gidx find lamp --where folder=lamps --where 'size<16000'
 ```
 
-| Option           | What it does                                   |
-| ---------------- | ---------------------------------------------- |
-| `--like <file>`  | An example image or audio file. Repeatable.    |
-| `--like-id <id>` | An indexed document as an example. Repeatable. |
-| `--where <expr>` | A field filter. Repeatable; all must hold.     |
-| `--limit <n>`    | The most hits to return. Default 20.           |
+| Option           | What it does                                                            |
+| ---------------- | ----------------------------------------------------------------------- |
+| `--like <file>`  | An example image or audio file. Repeatable.                             |
+| `--like-id <id>` | An indexed document as an example. Repeatable.                          |
+| `--where <expr>` | A field filter. Repeatable; all must hold.                              |
+| `--limit <n>`    | The most hits to return. Default 20.                                    |
+| `--embed-query`  | Embed the query with a hosted embedder, which sends it to that service. |
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
