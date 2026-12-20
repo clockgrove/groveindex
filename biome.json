@@ -5,6 +5,7 @@
     "includes": [
       "**",
       "!pnpm-lock.yaml",
+      "!bench/manifest.json",
       "!!**/node_modules",
       "!!**/dist",
 
