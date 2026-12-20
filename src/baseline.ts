@@ -406,3 +406,14 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
   );
   return baselineReadiness(modelsDir, options);
 }
+
+/** What an error caused by a missing baseline piece carries: the fix in its message, and the piece and the fix in its `details`. */
+export function missingPiece(piece: BaselinePieceName): {
+  fix: string;
+  details: { piece: BaselinePieceName; title: string; setup: string; mcpTool: string };
+} {
+  return {
+    fix: `Run \`gidx setup\` (or the MCP \`setup\` tool) to install ${BASELINE_TITLES[piece]} (${piece}).`,
+    details: { piece, title: BASELINE_TITLES[piece], setup: "gidx setup", mcpTool: "setup" },
+  };
+}
