@@ -92,6 +92,7 @@ const make = (
 ) =>
   hostedEmbedder({
     route,
+    retention: "provider-terms" as const,
     vendor: route,
     model,
     ...(dimension === undefined ? {} : { dimension }),
@@ -168,6 +169,7 @@ describe("a model outside the catalog", () => {
     const { seen, fetchFn } = recorder(cohereReply(512));
     const e: any = hostedEmbedder({
       route: "cohere",
+      retention: "provider-terms" as const,
       vendor: "cohere",
       model: "embed-v9.9-preview",
       dimension: 512,
@@ -186,6 +188,7 @@ describe("a model outside the catalog", () => {
     const { seen, fetchFn } = recorder(voyageReply(1024));
     const e: any = hostedEmbedder({
       route: "voyage",
+      retention: "provider-terms" as const,
       vendor: "voyage",
       model: "voyage-multimodal-9-preview",
       dimension: 1024,

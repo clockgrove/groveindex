@@ -43,7 +43,7 @@ function statusError(err: unknown): unknown {
 export const openrouter: RouteFactory = (ctx) => {
   const info = catalogModel("openrouter", ctx.vendor, ctx.model);
   const resizable = (info?.allowedDims.length ?? 0) !== 1;
-  const pinned = ctx.provider ?? openrouterProvider(ctx.vendor, ctx.model);
+  const pinned = ctx.provider ?? openrouterProvider(ctx.vendor, ctx.model, ctx.retention);
   if (pinned === undefined) {
     throw new GroveIndexError("invalid_input", `give provider for ${ctx.vendor}/${ctx.model}`);
   }
@@ -81,7 +81,7 @@ export const openrouter: RouteFactory = (ctx) => {
             provider: {
               only: [pinned],
               allowFallbacks: false,
-              zdr: true,
+              ...(ctx.retention === "zero" ? { zdr: true } : {}),
               ...(ctx.dataCollection === "deny" ? { dataCollection: "deny" as const } : {}),
             },
           },

@@ -1,5 +1,5 @@
 import type { EmbedderInput } from "../embedder.ts";
-import type { HostedInput, RouteName } from "./route.ts";
+import type { HostedInput, Retention, RouteName } from "./route.ts";
 
 export interface RouteInfo {
   baseURL: string;
@@ -99,12 +99,19 @@ export const GATEWAY_LIMITS: Record<string, number> = {
  * `google-vertex` takes one input per request for `google/gemini-embedding-2`.
  */
 const OPENROUTER_MODEL_LIMITS: Record<string, number> = {
-  "google/gemini-embedding-2": 1,
+  "google/gemini-embedding-2@google-vertex": 1,
 };
 
-export function maxInputsFor(route: RouteName, vendor: string, model?: string): number {
+/** On openrouter a per-provider limit applies only to that provider; `provider` defaults to the zero-retention pin. */
+export function maxInputsFor(
+  route: RouteName,
+  vendor: string,
+  model?: string,
+  provider?: string,
+): number {
   if (route === "openrouter" && model !== undefined) {
-    const own = OPENROUTER_MODEL_LIMITS[`${vendor}/${model}`];
+    const pinned = provider ?? openrouterProvider(vendor, model);
+    const own = OPENROUTER_MODEL_LIMITS[`${vendor}/${model}@${pinned}`];
     if (own !== undefined) return own;
   }
   if (route === "gateway" || route === "openrouter") {
@@ -128,6 +135,8 @@ export interface CatalogModel {
   jobInputs?: EmbedderInput[];
   /** OpenRouter's provider slug the openrouter route pins. */
   provider?: string;
+  /** The OpenRouter provider slug pinned under `retention: "provider-terms"`, where it differs from `provider`. */
+  retainingProvider?: string;
 }
 
 const m = (
@@ -154,10 +163,18 @@ const both: HostedInput[] = ["text", "image"];
 
 // OpenRouter's model id split at the first "/"; dimensions come from the native catalog row of
 // the same model or from OpenRouter's model description.
-const OPENROUTER: [string, string, number, EmbedderInput[], number[], string][] = [
+const OPENROUTER: [string, string, number, EmbedderInput[], number[], string, string?][] = [
   ["cohere", "embed-5-fast", 2048, ["text", "image"], [256, 512, 768, 1024, 1536], "cohere"],
   ["cohere", "embed-5-pro", 2048, ["text", "image"], [256, 512, 768, 1024, 1536], "cohere"],
-  ["google", "gemini-embedding-2", 3072, ["text", "image"], [768, 1536], "google-vertex"],
+  [
+    "google",
+    "gemini-embedding-2",
+    3072,
+    ["text", "image"],
+    [768, 1536],
+    "google-vertex",
+    "google-ai-studio",
+  ],
   ["mongodb", "voyage-multimodal-3.5", 1024, ["text", "image"], [], "voyageai"],
   ["mongodb", "voyage-4", 1024, ["text"], [256, 512, 2048], "voyageai"],
   ["openai", "text-embedding-3-large", 3072, ["text"], [256, 1024], "openai"],
@@ -200,9 +217,10 @@ export const CATALOG: readonly CatalogModel[] = [
   ),
   m("gateway", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m("gateway", "google", "gemini-embedding-2", 3072, ["text"], [768, 1536]),
-  ...OPENROUTER.map(([vendor, model, dims, inputs, more, provider]) => ({
+  ...OPENROUTER.map(([vendor, model, dims, inputs, more, provider, retainingProvider]) => ({
     ...m("openrouter", vendor, model, dims, inputs, more),
     provider,
+    ...(retainingProvider === undefined ? {} : { retainingProvider }),
   })),
 ];
 
@@ -230,9 +248,14 @@ const OPENROUTER_PROVIDERS: Record<string, string> = {
 };
 
 /** The OpenRouter provider slug listed for a model, catalogued or not; undefined for a model OpenRouter's list did not have. */
-export function openrouterProvider(vendor: string, model: string): string | undefined {
-  return (
-    catalogModel("openrouter", vendor, model)?.provider ??
-    OPENROUTER_PROVIDERS[`${vendor}/${model}`]
-  );
+export function openrouterProvider(
+  vendor: string,
+  model: string,
+  retention: Retention = "zero",
+): string | undefined {
+  const row = catalogModel("openrouter", vendor, model);
+  if (retention === "provider-terms" && row?.retainingProvider !== undefined) {
+    return row.retainingProvider;
+  }
+  return row?.provider ?? OPENROUTER_PROVIDERS[`${vendor}/${model}`];
 }

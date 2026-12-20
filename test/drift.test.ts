@@ -75,6 +75,7 @@ describe("status reports drift only when asked", () => {
     const space = hostedEmbedder(
       {
         route: "openai",
+        retention: "provider-terms",
         vendor: "openai",
         model: "text-embedding-3-large",
         key: { keyEnv: "K" },

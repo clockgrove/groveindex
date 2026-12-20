@@ -119,6 +119,7 @@ describe("a hosted text space beside a local image-text space", () => {
     dir = await tempDir("text-space");
     const hosted = hostedEmbedder({
       route: "openai",
+      retention: "provider-terms",
       vendor: "openai",
       model: "text-embedding-3-large",
       dimension: 256,

@@ -74,6 +74,7 @@ describe("a hosted space stores a canary and reports drift only when asked", () 
     const hosted = hostedEmbedder(
       {
         route: "openai",
+        retention: "provider-terms",
         vendor: "openai",
         model: "text-embedding-3-large",
         key: { keyEnv: "K" },
