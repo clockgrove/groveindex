@@ -6,7 +6,8 @@
  * `node bench/remote.ts [--fixture] [--keep] [--models dir] [--images dir]`. The bucket comes from
  * `BENCH_REMOTE_BUCKET` (a bucket name, or a `file://` folder for an offline run),
  * `BENCH_REMOTE_ENDPOINT` (required for a bucket name), `BENCH_REMOTE_REGION` (default "auto"),
- * and the keys from `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, which are never printed.
+ * `BENCH_REMOTE_PREFIX` (optional: the prefix to write under, default a fresh one), and the keys
+ * from `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`, which are never printed.
  * Once compared, the run drops every table it wrote under its prefix (and, for a `file://` folder,
  * removes the prefix's folder), whether it passed or not; `--keep` leaves them for a look.
  */
@@ -36,12 +37,16 @@ import { buildFixtureManifest, fixtureSource } from "./fixture.ts";
 import { checkManifest, type Manifest, readManifest } from "./manifest.ts";
 
 const BUCKET_NAME = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+/** Path segments of letters, digits, `.`, `_` and `-`, joined by `/`; none empty, `.` or `..`. */
+const PREFIX = /^(?!\.{1,2}(?:\/|$))[A-Za-z0-9._-]+(?:\/(?!\.{1,2}(?:\/|$))[A-Za-z0-9._-]+)*$/;
 
 /** Where the remote index lives: a bucket name with its endpoint, or a `file://` folder. */
 export interface RemoteTarget {
   bucket: string;
   endpoint?: string;
   region?: string;
+  /** The prefix the run writes under; a fresh one (freshPrefix) when unset. */
+  prefix?: string;
   env: Record<string, string | undefined>;
 }
 
@@ -49,7 +54,13 @@ export interface RemoteTarget {
 export function targetFromEnv(env: Record<string, string | undefined>): RemoteTarget {
   const bucket = env.BENCH_REMOTE_BUCKET;
   if (!bucket) throw new Error("Set BENCH_REMOTE_BUCKET to a bucket name or a file:// folder");
-  if (bucket.startsWith("file://")) return { bucket, env };
+  const prefix = env.BENCH_REMOTE_PREFIX || undefined;
+  if (prefix !== undefined && !PREFIX.test(prefix)) {
+    throw new Error(
+      "BENCH_REMOTE_PREFIX must be path segments of letters, digits, '.', '_' and '-' joined by '/'",
+    );
+  }
+  if (bucket.startsWith("file://")) return { bucket, prefix, env };
   if (!BUCKET_NAME.test(bucket)) {
     throw new Error("BENCH_REMOTE_BUCKET is neither a bucket name nor a file:// URL");
   }
@@ -61,7 +72,7 @@ export function targetFromEnv(env: Record<string, string | undefined>): RemoteTa
   for (const name of ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]) {
     if (!env[name]) throw new Error(`Set ${name}`);
   }
-  return { bucket, endpoint, region: env.BENCH_REMOTE_REGION || "auto", env };
+  return { bucket, endpoint, region: env.BENCH_REMOTE_REGION || "auto", prefix, env };
 }
 
 export function storeSpec(target: RemoteTarget, prefix: string): StoreSpec & { uri: string } {
@@ -150,7 +161,7 @@ export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
   const bench = await openBench(o.embedder);
   const scratch = await mkdtemp(join(tmpdir(), "bench-remote-"));
   const stores: Store[] = [];
-  const prefix = freshPrefix();
+  const prefix = o.target.prefix ?? freshPrefix();
   try {
     const { manifest } = o;
     const tree = await benchTree(bench, {

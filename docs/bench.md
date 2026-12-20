@@ -161,17 +161,20 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 node bench/remote.ts
 ```
 
-This writes the labelled library's index to an object-store bucket under a fresh prefix, `groveindex-bench/<UTC time>-<random>`. It rebuilds the index, then reads it back from a fresh read-only index. It fails if any search differs from a local index, including a search that throws on either side. Once it has compared, it drops every table it wrote under the prefix, whether it passed or failed; `--keep` leaves them for a look.
+This writes the labelled library's index to an object-store bucket under a prefix, by default a fresh one, `groveindex-bench/<UTC time>-<random>`. It rebuilds the index, then reads it back from a fresh read-only index. It fails if any search differs from a local index, including a search that throws on either side. Once it has compared, it drops every table it wrote under the prefix, whether it passed or failed; `--keep` leaves them for a look.
 
 Environment:
 
 - `BENCH_REMOTE_BUCKET`: a bucket name, or a `file://` folder.
 - `BENCH_REMOTE_ENDPOINT`: the endpoint.
 - `BENCH_REMOTE_REGION`: optional, default `auto`.
+- `BENCH_REMOTE_PREFIX`: optional, the prefix to write under: path segments of letters, digits, `.`, `_` and `-` joined by `/`.
 - `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`: the credentials.
 
 `--fixture` runs on the fixture with the scripted embedder.
 
+The workflow `.github/workflows/search-remote.yml` runs this round trip by hand (`workflow_dispatch`) against a Cloudflare R2 bucket. It reads the secrets `R2_ACCOUNT_ID` (the endpoint is `https://<account id>.r2.cloudflarestorage.com`, region `auto`), `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`; the key needs object read and write on the bucket. It writes under `groveindex-ci/<run id>-<run attempt>`. Its last step runs whether the round trip passed or failed: it deletes every object left under that prefix and fails if any remains.
+
 ## Hand-run workflows
 
-`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. `bench/workflows/search-remote.yml` runs the remote-store round trip against a real bucket. Each is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`. `.github/workflows/media-bench.yml` is installed: it runs the media bench once per CLAP variant, dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. It reads no secrets. They read the secrets `AI_GATEWAY_API_KEY`, `BENCH_REMOTE_BUCKET`, `BENCH_REMOTE_ENDPOINT`, `BENCH_REMOTE_ACCESS_KEY_ID` and `BENCH_REMOTE_SECRET_ACCESS_KEY`.
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Two hand-run workflows are installed under `.github/workflows/`: `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), and `media-bench.yml` runs the media bench once per CLAP variant, dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
