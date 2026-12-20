@@ -134,6 +134,14 @@ export class RemoteIndex implements Index {
     return { ...(await this.call<IndexStatus>("status", {})), backend: "remote" };
   }
 
+  async put(): Promise<never> {
+    throw new GroveIndexError("invalid_input", "not yet");
+  }
+
+  async remove(): Promise<never> {
+    throw new GroveIndexError("invalid_input", "not yet");
+  }
+
   pending(request: SyncRequest): Promise<PendingResult> {
     return this.call("pending", request);
   }

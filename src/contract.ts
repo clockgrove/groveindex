@@ -16,7 +16,9 @@ import {
   viewKind,
   viewSha256,
 } from "./source.ts";
-import type { BuiltFrom, FieldValue, Fields, FilterTerm } from "./store.ts";
+import type { BuiltFrom, FieldValue, Fields, FilterTerm, Provenance } from "./store.ts";
+
+export type { Provenance } from "./store.ts";
 
 /** Which embedder built the vectors. */
 export interface EmbedderIdentity {
@@ -95,6 +97,8 @@ export interface SyncRequest {
   documents: SyncDocument[];
   head?: string;
   rebuild?: boolean;
+  /** The origin of the listed documents; "source" when absent. "push" is refused. */
+  origin?: string;
   /** The embedder of each space whose vectors the request carries. */
   vectorsBy?: { id: string; revision: string }[];
 }
@@ -153,6 +157,46 @@ export interface Signal {
   score: number;
 }
 
+/** A document an agent hands over: exactly one of `markdown`, `bytes` (with `mediaType`) and `file`. */
+export interface PutDocument {
+  id: string;
+  markdown?: string;
+  /** base64 */
+  bytes?: string;
+  mediaType?: string;
+  /** A path on the machine of the index it is put to. */
+  file?: string;
+  uri?: string;
+  fields?: Record<string, FieldValue>;
+  metadata?: Record<string, unknown>;
+  anchors?: { anchor: Anchor; text: string }[];
+  /** base64 image */
+  screenshot?: string;
+  collection?: string;
+  /** The tool that supplied it. */
+  via?: string;
+  sourceUri?: string;
+  retrievedAt?: string;
+}
+
+export interface PutOptions {
+  /** The MCP client as read from the handshake, never from a document. */
+  client?: { name: string; version: string };
+}
+
+export interface PutResult {
+  written: string[];
+  unchanged: string[];
+  embeddedImages: number;
+  embeddedTexts: number;
+  embeddedAudio: number;
+  transcribedSeconds: number;
+}
+
+export interface RemoveResult {
+  removed: number;
+}
+
 export interface IndexHit {
   collection: string;
   id: string;
@@ -166,6 +210,8 @@ export interface IndexHit {
   anchor?: Anchor;
   fields: Record<string, FieldValue>;
   text?: string;
+  provenance: Provenance;
+  metadata?: Record<string, unknown>;
   signals: Signal[];
 }
 
@@ -213,6 +259,10 @@ export interface Index {
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
   status(): Promise<IndexStatus>;
+  /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
+  put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
+  /** Removes pushed documents by id; an unknown id is skipped, a document of another origin is refused. */
+  remove(ids: string | string[]): Promise<RemoveResult>;
 }
 
 export const toBase64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
@@ -427,6 +477,7 @@ export async function syncSource(
   const first: SyncRequest = { documents };
   if (head !== undefined) first.head = head;
   if (o.rebuild !== undefined) first.rebuild = o.rebuild;
+  if (source.origin !== undefined) first.origin = source.origin;
   let result = await index.sync(first);
   const total: SyncResult = { ...result };
 
@@ -457,6 +508,7 @@ export async function syncSource(
       }),
     };
     if (head !== undefined) request.head = head;
+    if (source.origin !== undefined) request.origin = source.origin;
     result = await index.sync(request);
     total.written += result.written;
     total.removed += result.removed;
@@ -487,6 +539,7 @@ export async function pendingSource(
   const documents = listing(docs);
   const request: SyncRequest = { documents };
   if (o.rebuild !== undefined) request.rebuild = o.rebuild;
+  if (source.origin !== undefined) request.origin = source.origin;
   const first = await index.pending(request);
   if (first.needed.length === 0) return first;
 
@@ -509,5 +562,6 @@ export async function pendingSource(
   }
   const second: SyncRequest = { documents: withContent };
   if (o.rebuild !== undefined) second.rebuild = o.rebuild;
+  if (source.origin !== undefined) second.origin = source.origin;
   return index.pending(second);
 }
