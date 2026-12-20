@@ -117,6 +117,7 @@ function embedderFor(
 ) {
   return hostedEmbedder({
     route: c.route,
+    retention: c.route === "gateway" ? "zero" : "provider-terms",
     vendor: c.vendor,
     model: c.model,
     dimension: c.dimension,

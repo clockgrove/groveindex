@@ -6,6 +6,8 @@ import { z } from "zod";
 import type { BaselineReadiness, Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import type { Converter } from "@clockgrove/groveconvert";
+import type { Retention } from "./hosted/route.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
@@ -51,6 +53,10 @@ export interface McpContext {
   state?: string;
   /** Fetch feed, enclosure and transcript URLs only from public https addresses. */
   publicFetchOnly?: boolean;
+  /** Converters beyond GroveConvert's built-ins, such as a hosted one; one that leaves the machine runs only when named. */
+  converters?: Converter[];
+  /** `"provider-terms"` lets a hosted converter send documents under its service's own retention terms; zero retention when absent. */
+  retention?: Retention;
   /** The scene-change threshold for video frames. */
   sceneThreshold?: number;
   /** The longest gap, in seconds, between video frames. */
@@ -283,6 +289,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
               ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
               ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
               ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
+              ...(ctx.converters !== undefined && { converters: ctx.converters }),
+              ...(ctx.retention !== undefined && { retention: ctx.retention }),
             })),
           };
         }
@@ -587,6 +595,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
           ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
           ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
           ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
+          ...(ctx.converters !== undefined && { converters: ctx.converters }),
+          ...(ctx.retention !== undefined && { retention: ctx.retention }),
         })),
       })),
   );

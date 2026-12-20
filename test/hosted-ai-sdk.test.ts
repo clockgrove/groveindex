@@ -131,6 +131,7 @@ describe("hosted embedders through the AI SDK routes", () => {
     const make = (fetchFn: typeof fetch) =>
       hostedEmbedder({
         route: c.route,
+        retention: c.route === "gateway" ? "zero" : "provider-terms",
         vendor: c.vendor,
         model: c.model,
         dimension: c.dim,
@@ -167,6 +168,7 @@ describe("hosted embedders through the AI SDK routes", () => {
         const factory = (await import("../src/hosted/routes/ai-sdk.ts"))[c.route as "gateway"];
         const client = factory({
           key: KEY,
+          retention: c.route === "gateway" ? "zero" : "provider-terms",
           vendor: c.vendor,
           model: c.model,
           dimension: c.dim,
@@ -230,6 +232,25 @@ describe("hosted embedders through the AI SDK routes", () => {
     assert.ok(!opts.includes("models"));
   });
 
+  it('omits zeroDataRetention under retention "provider-terms" and keeps disallowPromptTraining', async () => {
+    const c = CASES[0]!;
+    const rec = recorder((s) => json(c.respond(c.count(s.body), c.dim)));
+    await hostedEmbedder({
+      route: "gateway",
+      retention: "provider-terms",
+      vendor: "openai",
+      model: "text-embedding-3-large",
+      dimension: c.dim,
+      key: { keyEnv: "TEST_KEY" },
+      env: { TEST_KEY: KEY },
+      fetch: rec.fn,
+    }).embedTexts(["a"]);
+    const s = rec.seen[0]!;
+    const opts = JSON.stringify(s.body) + JSON.stringify(s.headers);
+    assert.ok(!opts.includes("zeroDataRetention"));
+    assert.ok(opts.includes('"disallowPromptTraining":true'));
+  });
+
   it("turns a rejected key into credential_missing naming the caller's variable", async () => {
     const rec = recorder(() =>
       json({ error: { message: "Invalid API key", type: "authentication_error" } }, 401),
@@ -275,6 +296,7 @@ describe("hosted embedders through the AI SDK routes", () => {
 function make2(c: Case, fetchFn: typeof fetch) {
   return hostedEmbedder({
     route: c.route,
+    retention: c.route === "gateway" ? "zero" : "provider-terms",
     vendor: c.vendor,
     model: c.model,
     dimension: c.dim,

@@ -6,31 +6,32 @@
 
 Every command takes these. Put them before or after the command name.
 
-| Option                      | Default                                      | What it does                                                                                                                  |
-| --------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `--folder <dir>`            | the current folder                           | The folder to index. The local index goes in it.                                                                              |
-| `--index <dir>`             | `<folder>/.gidx`                             | Where the local index is kept.                                                                                                |
-| `--collection <name>`       | `default`                                    | The collection to use.                                                                                                        |
-| `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                           |
-| `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                                     |
-| `--models <dir>`            | see below                                    | Where the models are kept.                                                                                                    |
-| `--state <dir>`             | see below                                    | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice.                                    |
-| `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.        |
-| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                  |
-| `--embedder-profile <name>` | none                                         | The AWS profile for a `bedrock` embedder, in place of a key variable.                                                         |
-| `--dimension <n>`           | the model's                                  | The hosted embedder's vector dimension.                                                                                       |
-| `--region <region>`         | none                                         | The hosted embedder's region. Required for `bedrock`.                                                                         |
-| `--space <name>`            | none                                         | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`. |
-| `--space-key-env <name>`    | none                                         | The environment variable that holds the hosted space's key.                                                                   |
-| `--space-dimension <n>`     | the model's                                  | The hosted space's vector dimension.                                                                                          |
-| `--space-region <region>`   | none                                         | The hosted space's region (`bedrock`).                                                                                        |
-| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for video and for audio other than WAV.                                                                     |
-| `--scene-threshold <x>`     | `0.4`                                        | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames.                                  |
-| `--frame-every <seconds>`   | `10`                                         | The longest gap between kept video frames, so a still shot still yields frames.                                               |
-| `--language <code>`         | detected per document                        | The language of the collection's speech, such as `fr`. Without it, the speech model detects each document's.                  |
-| `--json`                    | off                                          | Print JSON. Errors go to stderr as JSON.                                                                                      |
-| `-V`, `--version`           |                                              | Print the version.                                                                                                            |
-| `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                        |
+| Option                      | Default                                      | What it does                                                                                                                                                                                                                                                                                         |
+| --------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--folder <dir>`            | the current folder                           | The folder to index. The local index goes in it.                                                                                                                                                                                                                                                     |
+| `--index <dir>`             | `<folder>/.gidx`                             | Where the local index is kept.                                                                                                                                                                                                                                                                       |
+| `--collection <name>`       | `default`                                    | The collection to use.                                                                                                                                                                                                                                                                               |
+| `--remote <url>`            | none                                         | Use a GroveIndex server instead of the local index.                                                                                                                                                                                                                                                  |
+| `--key-env <name>`          | `GROVEINDEX_API_KEY`                         | The environment variable that holds the server's API key.                                                                                                                                                                                                                                            |
+| `--models <dir>`            | see below                                    | Where the models are kept.                                                                                                                                                                                                                                                                           |
+| `--state <dir>`             | see below                                    | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice.                                                                                                                                                                                                           |
+| `--embedder <name>`         | `siglip2`                                    | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.                                                                                                                                                                               |
+| `--embedder-key-env <name>` | none                                         | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                                                                                                                                                                                         |
+| `--embedder-profile <name>` | none                                         | The AWS profile for a `bedrock` embedder, in place of a key variable.                                                                                                                                                                                                                                |
+| `--dimension <n>`           | the model's                                  | The hosted embedder's vector dimension.                                                                                                                                                                                                                                                              |
+| `--region <region>`         | none                                         | The hosted embedder's region. Required for `bedrock`.                                                                                                                                                                                                                                                |
+| `--space <name>`            | none                                         | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`.                                                                                                                                                                        |
+| `--space-key-env <name>`    | none                                         | The environment variable that holds the hosted space's key.                                                                                                                                                                                                                                          |
+| `--space-dimension <n>`     | the model's                                  | The hosted space's vector dimension.                                                                                                                                                                                                                                                                 |
+| `--space-region <region>`   | none                                         | The hosted space's region (`bedrock`).                                                                                                                                                                                                                                                               |
+| `--ffmpeg <path>`           | `GROVEINDEX_FFMPEG`, then `ffmpeg` on `PATH` | The FFmpeg binary for video and for audio other than WAV.                                                                                                                                                                                                                                            |
+| `--scene-threshold <x>`     | `0.4`                                        | The scene-change threshold for video frames, above 0 and below 1. Higher keeps fewer frames.                                                                                                                                                                                                         |
+| `--frame-every <seconds>`   | `10`                                         | The longest gap between kept video frames, so a still shot still yields frames.                                                                                                                                                                                                                      |
+| `--language <code>`         | detected per document                        | The language of the collection's speech, such as `fr`. Without it, the speech model detects each document's.                                                                                                                                                                                         |
+| `--allow-retention`         | off                                          | Let a hosted model run under its provider's retention terms (`"provider-terms"`): the hosted embedder (`--embedder`), the hosted space (`--space`) and the hosted converters `index --convert-with` names. Without it, a hosted model that needs it fails with a message naming `--allow-retention`. |
+| `--json`                    | off                                          | Print JSON. Errors go to stderr as JSON.                                                                                                                                                                                                                                                             |
+| `-V`, `--version`           |                                              | Print the version.                                                                                                                                                                                                                                                                                   |
+| `-h`, `--help`              |                                              | Print help, for `gidx` or one command.                                                                                                                                                                                                                                                               |
 
 The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
@@ -199,13 +200,13 @@ gidx find --like-id lamps/lantern.png --limit 2    # by an indexed document
 gidx find lamp --where folder=lamps --where 'size<16000'
 ```
 
-| Option           | What it does                                                            |
-| ---------------- | ----------------------------------------------------------------------- |
-| `--like <file>`  | An example image or audio file. Repeatable.                             |
-| `--like-id <id>` | An indexed document as an example. Repeatable.                          |
-| `--where <expr>` | A field filter. Repeatable; all must hold.                              |
-| `--limit <n>`    | The most hits to return. Default 20.                                    |
-| `--embed-query`  | Embed the query with a hosted embedder, which sends it to that service. |
+| Option           | What it does                                                                                                                                                            |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--like <file>`  | An example image or audio file. Repeatable.                                                                                                                             |
+| `--like-id <id>` | An indexed document as an example. Repeatable.                                                                                                                          |
+| `--where <expr>` | A field filter. Repeatable; all must hold.                                                                                                                              |
+| `--limit <n>`    | The most hits to return. Default 20.                                                                                                                                    |
+| `--embed-query`  | Embed the query with a hosted embedder, which sends it to that service. With `--allow-retention`, the index records the query under `provider-terms` before it is sent. |
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
@@ -247,9 +248,12 @@ fresh: true
 builtFrom: {"head":"","at":"<time of the last index>"}
 baseline siglip2: installed
 baseline browser: missing (run gidx setup)
+retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
 There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). `--json` carries the same object that `gidx setup --json` prints, as `baseline`.
+
+There is one `retention embedder <id>: <terms>` or `retention converter <id>: <terms>` line per hosted embedder (space) and hosted converter the index used, with the terms (`zero` or `provider-terms`) that applied; once any run or query (`gidx find --embed-query`) sent data under `provider-terms`, the record stays `provider-terms` while the index holds that embedder's vectors, a rebuild included. `--json` carries `retention: [{ kind: "embedder" | "converter", id, retention }]`, absent when the index used no hosted model.
 
 `gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
 
@@ -401,7 +405,7 @@ gidx mcp --folder ~/photos
 gidx mcp --folder ~/photos --public
 ```
 
-Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. It uses the browser that `gidx setup` chose. See [MCP server](mcp.md).
+Runs the MCP server over stdio. `--public` adds the `find_public` and `save_public` tools. `--allow-retention` sets `"provider-terms"` for the hosted models the server's tools use; the `status` tool carries the same `retention` record as `gidx status --json`. It uses the browser that `gidx setup` chose. See [MCP server](mcp.md).
 
 ## Environment variables
 

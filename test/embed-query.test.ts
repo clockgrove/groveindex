@@ -97,6 +97,7 @@ describe("a hosted space embeds a query only when asked", () => {
     const embedder = hostedEmbedder(
       {
         route,
+        retention: "provider-terms",
         vendor,
         model,
         key: { keyEnv: "K" },
@@ -270,6 +271,7 @@ describe("pending() prices hosted work from the price table", () => {
     vendor: string;
     model: string;
     region?: string;
+    retention?: "provider-terms";
     countTokens?: (text: string) => number;
   }) {
     const dir = await tempDir("pending-price");
@@ -287,6 +289,7 @@ describe("pending() prices hosted work from the price table", () => {
   it("prices texts per token with the model's token counter", async () => {
     const index = await open({
       route: "openai",
+      retention: "provider-terms",
       vendor: "openai",
       model: "text-embedding-3-large",
       countTokens: words,
@@ -302,6 +305,7 @@ describe("pending() prices hosted work from the price table", () => {
   it("counts image pixels from their headers and prices each image", async () => {
     const index = await open({
       route: "bedrock",
+      retention: "provider-terms",
       vendor: "amazon",
       model: "amazon.nova-2-multimodal-embeddings-v1:0",
       region: "us-east-1",
@@ -324,7 +328,12 @@ describe("pending() prices hosted work from the price table", () => {
   });
 
   it("reports audio and video seconds, and unknown where they are unpriced or unmeasured", async () => {
-    const index = await open({ route: "twelvelabs", vendor: "twelvelabs", model: "marengo3.5" });
+    const index = await open({
+      route: "twelvelabs",
+      retention: "provider-terms",
+      vendor: "twelvelabs",
+      model: "marengo3.5",
+    });
     const anchored = await pendingSource(
       index,
       mediaSource([

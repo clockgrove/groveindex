@@ -16,6 +16,7 @@ const KEY = "sk-secret-0123456789";
 const env = { HOSTED_KEY: KEY };
 const base = {
   route: "openai",
+  retention: "provider-terms" as const,
   vendor: "openai",
   model: "text-embedding-3-large",
   key: { keyEnv: "HOSTED_KEY" },
@@ -72,6 +73,7 @@ describe("a hosted embedder", () => {
     }
     assert.deepEqual(e.hosted, {
       route: "openai",
+      retention: "provider-terms" as const,
       vendor: "openai",
       model: "text-embedding-3-large",
       keyEnv: "HOSTED_KEY",
@@ -146,6 +148,7 @@ describe("a hosted embedder", () => {
       {
         ...base,
         route: "bedrock",
+        retention: "provider-terms" as const,
         vendor: "amazon",
         model: "amazon.nova-2-multimodal-embeddings-v1:0",
         dimension: 1024,
@@ -165,6 +168,7 @@ describe("a hosted embedder", () => {
     const cohere = {
       ...base,
       route: "cohere",
+      retention: "provider-terms" as const,
       vendor: "cohere",
       model: "embed-v5.0-pro",
       dimension: 1024,
@@ -274,6 +278,7 @@ describe("a hosted embedder", () => {
     const e = hostedEmbedder({
       ...base,
       route: "voyage",
+      retention: "provider-terms" as const,
       vendor: "voyage",
       model: "voyage-4",
       fetch: fetchFn,
@@ -302,5 +307,61 @@ describe("rateLimitedFrom", () => {
     assert.equal(rateLimitedFrom(new Error("x")), undefined);
     const h = new HttpStatusError(429, new Headers({ "Retry-After": "3" }));
     assert.equal(rateLimitedFrom(h)?.details.retryAfterMs, 3000);
+  });
+});
+
+describe("retention", () => {
+  const direct = [
+    ["openai", "openai", "text-embedding-3-large"],
+    ["google", "google", "gemini-embedding-2"],
+    ["cohere", "cohere", "embed-v5.0-pro"],
+    ["voyage", "voyage", "voyage-4"],
+    ["jina", "jina", "jina-embeddings-v4"],
+    ["mistral", "mistral", "mistral-embed"],
+    ["twelvelabs", "twelvelabs", "marengo3.5"],
+    ["bedrock", "amazon", "amazon.nova-2-multimodal-embeddings-v1:0"],
+  ] as const;
+
+  for (const [route, vendor, model] of direct) {
+    it(`refuses the ${route} route without retention "provider-terms", naming the option`, () => {
+      const key = route === "bedrock" ? { profile: "p" } : { keyEnv: "HOSTED_KEY" };
+      const options = { route, vendor, model, dimension: 1024, key, env, region: "us-east-1" };
+      for (const retention of [undefined, "zero" as const]) {
+        assert.throws(
+          () => hostedEmbedder({ ...options, ...(retention ? { retention } : {}) }),
+          (e: unknown) =>
+            e instanceof GroveIndexError &&
+            e.code === "invalid_input" &&
+            e.message.includes("retention") &&
+            e.message.includes(route),
+        );
+      }
+    });
+  }
+
+  it('defaults to "zero" on gateway and openrouter and reports it', () => {
+    for (const route of ["gateway", "openrouter"] as const) {
+      const e = hostedEmbedder(
+        { ...base, route, vendor: "openai", model: "text-embedding-3-large", retention: undefined },
+        { factory: fake(async () => []).factory },
+      );
+      assert.equal(e.hosted.retention, "zero");
+    }
+  });
+
+  it("passes the retention to the route", async () => {
+    const f = fake(async () => [new Array(3072).fill(0).map((_, i) => (i === 0 ? 1 : 0))]);
+    await hostedEmbedder(base, { factory: f.factory }).embedTexts(["a"]);
+    assert.equal(f.seen[0]?.retention, "provider-terms");
+  });
+
+  it("refuses a value that is neither", () => {
+    assert.throws(
+      () => hostedEmbedder({ ...base, retention: "none" as never }),
+      (e: unknown) =>
+        e instanceof GroveIndexError &&
+        e.code === "invalid_input" &&
+        e.message.includes('retention must be "zero" or "provider-terms"'),
+    );
   });
 });

@@ -54,6 +54,7 @@ interface Globals extends SurfaceOptions {
   spaceKeyEnv?: string;
   spaceDimension?: string;
   spaceRegion?: string;
+  allowRetention?: boolean;
 }
 
 const collect = (value: string, previous: string[] = []): string[] => [...previous, value];
@@ -84,6 +85,7 @@ const folderOptions = (g: Globals) => ({
   ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
   ...(g.sceneThreshold !== undefined && { sceneThreshold: g.sceneThreshold }),
   ...(g.frameEveryS !== undefined && { frameEveryS: g.frameEveryS }),
+  ...(g.allowRetention === true && { retention: "provider-terms" as const }),
 });
 
 const CREDENTIAL_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
@@ -262,6 +264,10 @@ function build(io: Io): Command {
       "--language <code>",
       "the collection's speech language (default: detected per document)",
     )
+    .option(
+      "--allow-retention",
+      "let hosted embedders and converters send data under their service's own retention terms (retention: provider-terms)",
+    )
     .option("--json", "print JSON")
     .exitOverride()
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
@@ -272,6 +278,7 @@ function build(io: Io): Command {
     profile: [flag: string, value: string | undefined] | undefined,
     dimension: [flag: string, value: string | undefined],
     region: string | undefined,
+    allowRetention: boolean | undefined,
     inputs?: EmbedderInput[],
   ): Embedder => {
     const parts = name.split("/");
@@ -294,18 +301,29 @@ function build(io: Io): Command {
         `The hosted embedder ${name} needs exactly one of ${keyEnv[0]} and ${profile[0]}.`,
       );
     }
-    return hostedEmbedder({
-      route: route as RouteName,
-      vendor,
-      model,
-      key:
-        keyEnv[1] !== undefined
-          ? { keyEnv: keyEnv[1] }
-          : { profile: (profile as [string, string])[1] },
-      ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
-      ...(region !== undefined && { region }),
-      ...(inputs !== undefined && { inputs }),
-    });
+    try {
+      return hostedEmbedder({
+        route: route as RouteName,
+        vendor,
+        model,
+        key:
+          keyEnv[1] !== undefined
+            ? { keyEnv: keyEnv[1] }
+            : { profile: (profile as [string, string])[1] },
+        ...(dimension[1] !== undefined && { dimension: parseCount(dimension[0], dimension[1]) }),
+        ...(region !== undefined && { region }),
+        ...(inputs !== undefined && { inputs }),
+        retention: allowRetention === true ? "provider-terms" : "zero",
+      });
+    } catch (e) {
+      if (e instanceof GroveIndexError && e.details.option === "retention") {
+        throw invalid(
+          `The hosted embedder ${name} sends data under ${route}'s own retention terms; pass --allow-retention.`,
+          "--allow-retention accepts the service's retention terms in place of zero data retention.",
+        );
+      }
+      throw e;
+    }
   };
 
   const globals = (cmd: Command): Globals => {
@@ -318,6 +336,7 @@ function build(io: Io): Command {
         ["--embedder-profile", g.embedderProfile],
         ["--dimension", g.dimension],
         g.region,
+        g.allowRetention,
       );
     }
     const space: unknown = g.space;
@@ -330,6 +349,7 @@ function build(io: Io): Command {
           undefined,
           ["--space-dimension", g.spaceDimension],
           g.spaceRegion,
+          g.allowRetention,
           // A text space: images, audio and video stay in the image-text space, even with a multimodal model.
           ["text"],
         ),
@@ -449,6 +469,14 @@ function build(io: Io): Command {
                 ...folderOptions(g),
                 ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
                 converters: [mistralOcrConverter({ keyEnv: "MISTRAL_API_KEY" })],
+              }).catch((e: unknown) => {
+                if (e instanceof GroveIndexError && e.details.option === "retention") {
+                  throw invalid(
+                    `The converter ${String(e.details.converter)} sends documents under the service's own retention terms; pass --allow-retention.`,
+                    "--allow-retention accepts the service's retention terms in place of zero data retention.",
+                  );
+                }
+                throw e;
               });
           print(
             g,
@@ -567,7 +595,10 @@ function build(io: Io): Command {
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
           ...(o.embedQuery && { embedQuery: true }),
         };
-        const index = await openSurfaceIndex(g, { readOnly: true });
+        // a query sent under "provider-terms" is recorded in the index, so the index opens writable
+        const index = await openSurfaceIndex(g, {
+          readOnly: !(o.embedQuery === true && g.allowRetention === true),
+        });
         try {
           const r = await index.find(query);
           const lines = r.hits.map((h) => {
@@ -721,6 +752,7 @@ function build(io: Io): Command {
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
+            ...(s.retention ?? []).map((r) => `retention ${r.kind} ${r.id}: ${r.retention}`),
             ...(s.drift ?? []).map((d) =>
               d.cosine === null
                 ? `drift ${d.space}: no canary stored yet`

@@ -1,5 +1,6 @@
 /** The store interface: one place for the vector database vendor. */
 import { GroveIndexError } from "./errors.ts";
+import type { Retention } from "./hosted/route.ts";
 import type { Anchor, ViewKind } from "./source.ts";
 
 export type Scalar = string | number | boolean;
@@ -164,6 +165,8 @@ export interface EmbedderRecord {
   id: string;
   revision: string;
   dimension: number;
+  /** The retention terms a hosted space's vectors were made under; absent for a local space. */
+  retention?: Retention;
 }
 
 export interface Store {

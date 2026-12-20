@@ -5,6 +5,7 @@
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
+import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import type { PriceRow, Units } from "./hosted/prices.ts";
@@ -204,6 +205,8 @@ export interface ConversionStatus {
   missing: MissingConverter[];
   warnings: ConversionWarning[];
   stale: StaleConversion[];
+  /** The retention terms each hosted converter that converted documents worked under: "provider-terms" if any of its conversions did. Absent when none ran. */
+  retention?: { converter: string; retention: Retention }[];
 }
 
 /** The work a sync would do, counted without embedding anything; totals are over spaces. `price` totals the hosted spaces, `"unknown"` if any is. */
@@ -392,6 +395,8 @@ export interface IndexStatus {
   baseline?: BaselineReadiness;
   /** The source's conversions, when it converts. */
   conversion?: ConversionStatus;
+  /** The retention terms each hosted embedder and converter this index used worked under; absent when none is hosted. */
+  retention?: { kind: "embedder" | "converter"; id: string; retention: Retention }[];
   /** One entry per hosted space, only when `checkDrift` was asked. */
   drift?: SpaceDrift[];
 }
