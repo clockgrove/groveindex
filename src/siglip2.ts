@@ -5,26 +5,29 @@ import { GroveIndexError } from "./errors.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { flattenRgba, type RgbImage } from "./flatten.ts";
 import { MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import { missingPiece } from "./pieces.ts";
 import { exists, modelFolder } from "./setup.ts";
 import { fitTokens } from "./tokens.ts";
 
 const MAX_TEXT_TOKENS = 64;
 const NEEDS_SETUP =
-  "Call setupModel({ modelsDir }) from @clockgrove/groveindex to download the model.";
+  "Run `gidx setup`, or call setupModel({ modelsDir }) from @clockgrove/groveindex.";
 
-/** Throws a structured error naming `setupModel` when any model file is missing. No network call. */
+/** Throws a structured error naming `setupModel` and the baseline piece the caller loads when any model file is missing. No network call. */
 export async function assertModelFiles(
   modelsDir: string,
   manifest: ModelManifest = MODEL_MANIFEST,
+  piece: "siglip2" | "clap" | "whisper" = "siglip2",
 ): Promise<string> {
   const dir = modelFolder(modelsDir, manifest);
   const missing: string[] = [];
   for (const f of manifest.files) if (!(await exists(join(dir, f.path)))) missing.push(f.path);
   if (missing.length > 0) {
+    const fix = missingPiece(piece);
     throw new GroveIndexError(
       "model_missing",
-      `The ${manifest.id} model is not installed (missing ${missing.join(", ")}). ${NEEDS_SETUP}`,
-      { hint: NEEDS_SETUP, details: { missing, dir } },
+      `The ${manifest.id} model is not installed (missing ${missing.join(", ")}). ${fix.fix}`,
+      { hint: NEEDS_SETUP, details: { missing, dir, ...fix.details } },
     );
   }
   return dir;
@@ -57,7 +60,7 @@ export async function loadSiglip2(
 ): Promise<Embedder> {
   assertSupportedPlatform(options.platform);
   const dimension = requireDimension(manifest);
-  await assertModelFiles(modelsDir, manifest);
+  await assertModelFiles(modelsDir, manifest, "siglip2");
   const tjs: Tjs = await import("@huggingface/transformers");
   tjs.env.allowRemoteModels = false;
   tjs.env.allowLocalModels = true;

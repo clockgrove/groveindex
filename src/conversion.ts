@@ -26,6 +26,7 @@ import {
 } from "@clockgrove/groveconvert";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { convert as readText } from "./canonical.ts";
+import { missingPiece } from "./pieces.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { ConversionForecast, ConversionStatus, Price } from "./contract.ts";
 import { sha256Hex } from "./source.ts";
@@ -39,11 +40,14 @@ export interface ConversionOptions {
   convertWith?: string[];
   /** Called once per file actually converted (not on a cache hit). */
   onConvert?: (path: string, converter: string) => void;
+  /** Tesseract data the `liteparse` converter may OCR with; without it scanned pages and images yield no text. Nothing is downloaded. */
+  ocr?: { tessdataPath: string; language?: string };
 }
 
 interface Problem {
   code: string;
   message: string;
+  details?: Record<string, unknown>;
 }
 
 interface LedgerEntry {
@@ -75,6 +79,8 @@ export interface FilePlan {
   size: number;
   converter?: ChosenConverter;
   key?: string;
+  /** True when the converter OCRs this file: `liteparse` with OCR data given. */
+  ocr?: boolean;
   error?: Problem;
 }
 
@@ -90,6 +96,7 @@ export interface FileStat {
   mtimeMs: number;
 }
 
+const LITEPARSE = "liteparse";
 const TEXT_READER: ChosenConverter = { id: "text", revision: "1", leavesMachine: false };
 const TEXT_TYPES = new Set(["text/plain", "application/json"]);
 
@@ -98,6 +105,16 @@ const problem = (e: unknown): Problem =>
     ? { code: e.code, message: e.message }
     : { code: "convert_failed", message: e instanceof Error ? e.message : String(e) };
 
+/** A liteparse that cannot load its native engine is a missing OCR piece, not a broken file. */
+const failure = (e: unknown, converterId: string): Problem => {
+  const p = problem(e);
+  if (converterId !== LITEPARSE || !(e instanceof ConvertError) || e.code !== "unavailable") {
+    return p;
+  }
+  const ocr = missingPiece("ocr");
+  return { code: p.code, message: `${p.message} ${ocr.fix}`, details: ocr.details };
+};
+
 const sortedJson = (v: unknown): string =>
   JSON.stringify(v, (_k, x) =>
     x && typeof x === "object" && !Array.isArray(x)
@@ -105,9 +122,16 @@ const sortedJson = (v: unknown): string =>
       : x,
   );
 
-const optionsHashOf = (c: Converter | undefined): string =>
+/** Only the OCRing converter's options carry the OCR setting, so other conversions keep their keys. */
+const optionsHashOf = (c: Converter | undefined, ocr?: ConversionOptions["ocr"]): string =>
   createHash("sha256")
-    .update(sortedJson(c?.options ?? {}))
+    .update(
+      sortedJson(
+        c?.id === LITEPARSE && ocr
+          ? { ...c.options, ocr: ocr.language ?? "eng" }
+          : (c?.options ?? {}),
+      ),
+    )
     .digest("hex");
 
 export function folderConversions(root: string, options: ConversionOptions = {}) {
@@ -228,8 +252,9 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       source: sha,
       converter: converter.id,
       revision: converter.revision,
-      options: optionsHashOf(impl),
+      options: optionsHashOf(impl, options.ocr),
     });
+    if (impl?.id === LITEPARSE && options.ocr) result.ocr = true;
     const entry = entries[relPath];
     if (
       entry?.error &&
@@ -306,6 +331,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
             assets: true,
             converter: converter.id,
             converters: extra,
+            ...(options.ocr ? { ocr: options.ocr } : {}),
           });
           document = done.document;
           assetBytes = done.assets;
@@ -314,7 +340,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         options.onConvert?.(relPath, converter.id);
       }
     } catch (e) {
-      const error = problem(e);
+      const error = failure(e, converter.id);
       entry.error = error;
       entry.warnings = [];
       entry.converter = converter.id;
@@ -331,7 +357,12 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     entry.converter = converter.id;
     entry.revision = converter.revision;
     entry.key = key;
-    entry.warnings = (document.warnings ?? []).map((w) => ({ code: w.code, message: w.message }));
+    const ocrPiece = missingPiece("ocr");
+    entry.warnings = (document.warnings ?? []).map((w) =>
+      w.code === "needs_ocr" && !options.ocr
+        ? { code: w.code, message: `${w.message} ${ocrPiece.fix}`, details: ocrPiece.details }
+        : { code: w.code, message: w.message },
+    );
     delete entry.error;
     dirty = true;
     return { document, assets, key, plan: p };
@@ -412,7 +443,9 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     const recorded = new Set(
       Object.values(entries).flatMap((e) => (e.mediaType ? [e.mediaType] : [])),
     );
+    const nativeLiteparse = converters.includes(LITEPARSE);
     const missing = avail.missing
+      .filter((m) => !(nativeLiteparse && m.converter === "liteparse-wasm"))
       .filter((m) => {
         const accepts = registry.get(m.converter)?.accepts ?? [];
         return accepts.some((t) => recorded.has(t));

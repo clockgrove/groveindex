@@ -183,6 +183,8 @@ export interface ConversionWarning {
   code: string;
   message: string;
   converter?: string;
+  /** Structured facts about the warning, e.g. the baseline piece a fix needs. */
+  details?: Record<string, unknown>;
 }
 
 /** A kept conversion made by an older revision of its converter. */
@@ -355,6 +357,27 @@ export interface StatusOptions {
   checkDrift?: boolean;
 }
 
+export type BaselinePieceName = "siglip2" | "clap" | "whisper" | "ocr" | "ffmpeg" | "browser";
+
+export interface BaselinePiece {
+  /** Present with its pinned size; not hashed. */
+  installed: boolean;
+  /** The pinned version. */
+  version: string;
+  /** Pinned size on disk once installed. */
+  bytes: number;
+  title: string;
+  /** Download hosts. */
+  hosts: string[];
+  /** Where it lives, a folder or a file. */
+  path: string;
+}
+
+export interface BaselineReadiness {
+  ready: boolean;
+  pieces: Record<BaselinePieceName, BaselinePiece>;
+}
+
 export interface IndexStatus {
   collection: string;
   backend: string;
@@ -365,6 +388,8 @@ export interface IndexStatus {
   fresh: boolean;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
+  /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */
+  baseline?: BaselineReadiness;
   /** The source's conversions, when it converts. */
   conversion?: ConversionStatus;
   /** One entry per hosted space, only when `checkDrift` was asked. */

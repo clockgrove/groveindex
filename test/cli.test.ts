@@ -115,6 +115,32 @@ describe("gidx over a folder with audio", () => {
     assert.equal(typeof first.anchor.endS, "number");
   });
 
+  test("status reports each baseline piece, installed or missing", async () => {
+    const models = await tempDir("cli-models");
+    try {
+      const args = ["status", ...common(folder), "--models", models];
+      const s = JSON.parse((await gidx([...args, "--json"])).stdout);
+      assert.equal(s.baseline.ready, false);
+      assert.deepEqual(Object.keys(s.baseline.pieces), [
+        "siglip2",
+        "clap",
+        "whisper",
+        "ocr",
+        "ffmpeg",
+        "browser",
+      ]);
+      for (const p of Object.values(s.baseline.pieces) as { installed: boolean }[]) {
+        assert.equal(p.installed, false);
+      }
+      const r = await gidx(args);
+      for (const name of ["siglip2", "clap", "whisper", "ocr", "ffmpeg", "browser"]) {
+        assert.match(r.stdout, new RegExp(`^baseline ${name}: missing \\(run gidx setup\\)$`, "m"));
+      }
+    } finally {
+      await cleanup(models);
+    }
+  });
+
   test("status reports a missing FFmpeg and the built-in WAV decoder", async () => {
     const r = await gidx(["status", ...common(folder), "--ffmpeg", join(folder, "no-ffmpeg")]);
     assert.equal(r.code, 0, r.stderr);
@@ -512,12 +538,15 @@ describe("gidx serve blob source flags", () => {
     assert.equal(blobSourceOptions({}), undefined);
   });
 
-  test("an unknown setup target is invalid_input naming image and audio", async () => {
-    const r = await gidx(["setup", "video", "--json"]);
-    assert.equal(r.code, 1);
-    const e = JSON.parse(r.stderr).error;
-    assert.equal(e.code, "invalid_input");
-    assert.match(e.hint, /image.*audio/);
+  test("gidx setup takes no target and no --speech", async () => {
+    for (const args of [
+      ["setup", "audio", "--json"],
+      ["setup", "--speech", "whisper-large-v3-turbo", "--json"],
+    ]) {
+      const r = await gidx(args);
+      assert.equal(r.code, 1);
+      assert.match(r.stderr, /unknown (argument|option)|too many arguments/i);
+    }
   });
 
   test("an unknown field, a missing = and flags without a source are invalid_input", () => {

@@ -1,9 +1,9 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { extname, join } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import {
+  type BaselineReadiness,
   type Example,
   type Index,
   type IndexStatus,
@@ -21,29 +21,31 @@ import type { Embedder } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
+import { defaultModelsDir, defaultStateDir } from "./paths.ts";
 import { publicProviders } from "./public/providers.ts";
 import { type SavedPublic, savePublic } from "./public/save.ts";
 import type { PublicHit } from "./public/provider.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
-import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import { CLAP_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { loadClap } from "./clap.ts";
-import {
-  DEFAULT_SPEECH_MODEL,
-  chooseSpeech,
-  chosenSpeech,
-  loadSpeech,
-  speechManifest,
-} from "./speech.ts";
+import { chosenSpeech, loadSpeech, speechManifest } from "./speech.ts";
 import type { Transcriber } from "./transcriber.ts";
-import { exists, modelFolder, setupModel, setupModels } from "./setup.ts";
+import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
 import { ScriptedCapture } from "./web/scripted-capture.ts";
-import { type BrowserChoice, readBrowserChoice, setupWeb } from "./web/setup.ts";
+import { type BrowserChoice, readBrowserChoice, recordBrowserChoice } from "./web/setup.ts";
+import {
+  type SetupBaselineOptions,
+  baselineReadiness,
+  browserExecutable,
+  missingPiece,
+  setupBaseline,
+} from "./baseline.ts";
 import { WEB_FIELDS, webSource } from "./web/source.ts";
 
 export interface SurfaceOptions {
@@ -75,18 +77,12 @@ export interface SurfaceOptions {
   convertWith?: string[];
 }
 
-function userCacheDir(env: NodeJS.ProcessEnv): string {
-  if (env.XDG_CACHE_HOME) return join(env.XDG_CACHE_HOME, "groveindex");
-  if (process.platform === "win32" && env.LOCALAPPDATA) return join(env.LOCALAPPDATA, "groveindex");
-  return join(homedir(), ".cache", "groveindex");
-}
+export { defaultModelsDir, defaultStateDir };
 
-/** GroveIndex's state directory: GIDX_STATE, else the user cache folder's `groveindex`. */
-export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.GIDX_STATE ? env.GIDX_STATE : userCacheDir(env);
-}
-
-type FolderOptions = Pick<SurfaceOptions, "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state"> & {
+type FolderOptions = Pick<
+  SurfaceOptions,
+  "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state" | "models"
+> & {
   /** Converters besides the built-in ones, such as a hosted one; each runs only when named by `convertWith`. */
   converters?: Converter[];
   /** The ids of the converters this call names. */
@@ -99,17 +95,13 @@ const folderSourceFor = (folder: string, o: FolderOptions) =>
     ...(o.converters !== undefined && { converters: o.converters }),
     ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
+    modelsDir: o.models ?? defaultModelsDir(),
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
     ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
   });
 
 /** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
 export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...FEED_FIELDS, ...WEB_FIELDS };
-
-export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.GIDX_MODELS) return env.GIDX_MODELS;
-  return join(defaultStateDir(env), "models");
-}
 
 export async function loadEmbedder(
   o: Pick<SurfaceOptions, "embedder" | "models">,
@@ -125,8 +117,10 @@ async function loadAudioSpace(g: SurfaceOptions): Promise<Embedder> {
   if (g.embedder === "scripted") return new ScriptedAudioEmbedder();
   const space = (await installedAudioModels(g.models ?? defaultModelsDir())).spaces?.[0];
   if (space === undefined) {
-    throw new GroveIndexError("model_missing", "The audio model is not installed.", {
-      hint: "Run gidx setup audio",
+    const piece = missingPiece("clap");
+    throw new GroveIndexError("model_missing", `The audio model is not installed. ${piece.fix}`, {
+      hint: piece.fix,
+      details: piece.details,
     });
   }
   return space;
@@ -156,6 +150,7 @@ export function publicSurface(
         return searchPublic(query, {
           audioEmbedder: await (audio ??= loadAudioSpace(g)),
           ...(g.ffmpeg !== undefined && { ffmpeg: g.ffmpeg }),
+          modelsDir: g.models ?? defaultModelsDir(),
           providers,
         });
       }
@@ -243,58 +238,29 @@ export async function installedAudioModels(
   };
 }
 
-/** The image model (no target or `image`), the audio models (`audio`) or the browser web pages are captured with (`web`). */
-export function setup(
-  o: Pick<SurfaceOptions, "models">,
-  onProgress?: (message: string) => void,
-  target?: "image",
-  choices?: { speech?: string },
-): Promise<{ dir: string }>;
-export function setup(
-  o: Pick<SurfaceOptions, "models" | "state">,
-  onProgress: ((message: string) => void) | undefined,
-  target: "web",
-  web?: BrowserChoice,
-): Promise<Awaited<ReturnType<typeof setupWeb>>>;
-export function setup(
-  o: Pick<SurfaceOptions, "models" | "state">,
-  onProgress?: (message: string) => void,
-  target?: string,
-  choices?: { speech?: string } & BrowserChoice,
-): Promise<{ dir: string } | { dirs: string[] } | Awaited<ReturnType<typeof setupWeb>>>;
+/** Records the browser pages are captured with when one is chosen (no choice keeps the recorded one), then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
   o: Pick<SurfaceOptions, "models" | "state">,
   onProgress?: (message: string) => void,
-  target?: string,
-  { speech, ...web }: { speech?: string } & BrowserChoice = {},
-): Promise<{ dir: string } | { dirs: string[] } | Awaited<ReturnType<typeof setupWeb>>> {
-  const modelsDir = o.models ?? defaultModelsDir();
-  const progress = onProgress !== undefined && { onProgress };
-  if (speech !== undefined && target !== "audio") {
-    throw new GroveIndexError("invalid_input", "A speech model is chosen for the audio target.", {
-      hint: "Run setup audio --speech <model>.",
-    });
+  browser: BrowserChoice = {},
+  seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
+): Promise<BaselineReadiness> {
+  if (Object.keys(browser).length > 0) {
+    await recordBrowserChoice(o.state ?? defaultStateDir(), browser);
   }
-  if (target === undefined || target === "image") {
-    return setupModel({ modelsDir, manifest: MODEL_MANIFEST, ...progress });
-  }
-  if (target === "audio") {
-    const id = speech ?? DEFAULT_SPEECH_MODEL;
-    const manifest = speechManifest(id);
-    const done = await setupModels({
-      modelsDir,
-      manifests: [CLAP_MANIFEST, manifest],
-      ...progress,
-    });
-    await chooseSpeech(modelsDir, id);
-    return done;
-  }
-  if (target === "web") {
-    return setupWeb({ stateDir: o.state ?? defaultStateDir(), ...web, ...progress });
-  }
-  throw new GroveIndexError("invalid_input", `Unknown setup target "${target}".`, {
-    hint: "Use image, audio or web.",
+  return setupBaseline({
+    modelsDir: o.models ?? defaultModelsDir(),
+    ...(onProgress !== undefined && { onProgress }),
+    ...seams,
   });
+}
+
+/** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser choice, so the recorded one is kept. */
+export function mcpSetup(
+  o: Pick<SurfaceOptions, "models" | "state">,
+  seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
+): () => Promise<BaselineReadiness> {
+  return () => setup(o, undefined, {}, seams);
 }
 
 /** The converters a call names and those the collection's settings name, each once. */
@@ -335,6 +301,7 @@ export function indexFeeds(
     opml,
     state,
     ffmpeg,
+    models,
     publicOnly,
     rebuild,
     sceneThreshold,
@@ -346,6 +313,7 @@ export function indexFeeds(
     opml?: string;
     state?: string;
     ffmpeg?: string;
+    models?: string;
     publicOnly?: boolean;
     rebuild?: boolean;
   },
@@ -356,6 +324,7 @@ export function indexFeeds(
     cacheDir: join(state ?? defaultStateDir(), "feeds"),
     ...(publicOnly !== undefined && { publicOnly }),
     ...(ffmpeg !== undefined && { ffmpeg }),
+    modelsDir: models ?? defaultModelsDir(),
     ...(sceneThreshold !== undefined && { sceneThreshold }),
     ...(frameEveryS !== undefined && { frameEveryS }),
   });
@@ -372,6 +341,8 @@ export interface WebIndexOptions {
   /** Index pages robots.txt disallows. */
   ignoreRobots?: boolean;
   state?: string;
+  /** The models folder holding the browser `gidx setup` installed. */
+  models?: string;
   /** Renders changed pages; the recorded browser choice when absent. */
   capture?: () => Capture | Promise<Capture>;
 }
@@ -391,7 +362,17 @@ export async function indexWeb(
     robots: o.ignoreRobots !== true,
     force: o.rebuild === true,
     onSkip: (url, reason) => skipped.push({ url, reason }),
-    capture: o.capture ?? (async () => playwrightCapture(await readBrowserChoice(stateDir))),
+    capture:
+      o.capture ??
+      (async () => {
+        const choice = await readBrowserChoice(stateDir);
+        const own = Object.keys(choice).length === 0;
+        const executablePath = own ? browserExecutable(o.models ?? defaultModelsDir()) : undefined;
+        return playwrightCapture({
+          ...choice,
+          ...(executablePath !== undefined && { executablePath }),
+        });
+      }),
   });
   const result = await syncSource(index, source, o.rebuild === true ? { rebuild: true } : {});
   return { ...result, skipped };
@@ -425,6 +406,7 @@ export async function folderStatus(
     ...status,
     ...(decoders !== undefined && { decoders }),
     ...(conversion !== undefined && { conversion }),
+    baseline: await baselineReadiness(o.models ?? defaultModelsDir()),
   };
 }
 
@@ -435,7 +417,7 @@ export async function folderStatus(
  */
 export async function exampleFromFile(
   path: string,
-  { ffmpeg }: { ffmpeg?: string } = {},
+  { ffmpeg, models }: { ffmpeg?: string; models?: string } = {},
 ): Promise<Example> {
   let bytes: Buffer;
   try {
@@ -452,7 +434,12 @@ export async function exampleFromFile(
     return { image: bytes.toString("base64") };
   }
   const data = new Uint8Array(bytes);
-  const found = isWav(data) ? null : resolveFfmpeg(ffmpeg === undefined ? {} : { ffmpeg });
+  const found = isWav(data)
+    ? null
+    : resolveFfmpeg({
+        ...(ffmpeg === undefined ? {} : { ffmpeg }),
+        modelsDir: models ?? defaultModelsDir(),
+      });
   return { audio: toBase64(encodeWav(await decodeAudio(data, { ffmpeg: found }))) };
 }
 

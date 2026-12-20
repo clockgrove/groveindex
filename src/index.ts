@@ -172,8 +172,19 @@ export {
 export { defaultStateDir, folderStatus, indexFolder, pendingFolder } from "./surface.ts";
 export type { ConversionOptions } from "./conversion.ts";
 export {
+  BASELINE_PIECES,
+  baselineReadiness,
+  browserExecutable,
+  installedFfmpegPath,
+  setupBaseline,
+  tessdataDir,
+} from "./baseline.ts";
+export type { SetupBaselineOptions } from "./baseline.ts";
+export { defaultModelsDir } from "./paths.ts";
+export {
   setupWeb,
   readBrowserChoice,
+  recordBrowserChoice,
   type BrowserChoice,
   type SetupWebOptions,
 } from "./web/setup.ts";

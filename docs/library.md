@@ -316,7 +316,7 @@ A `Transcriber` is `{ id, revision, paid?, leavesMachine?, transcribe(audio) }`,
 | `pinnedDownload(modelsDir, { fetch? })`                        | The default downloader. Tries each URL in order, stops on a hash mismatch, skips a file already present.                  |
 | `MODEL_MANIFEST`, `CLAP_MANIFEST`, `WHISPER_MANIFEST`          | Each model's pinned repository, revision, files, sizes and hashes. `manifest` defaults to `MODEL_MANIFEST` (SigLIP2).     |
 
-To install the audio models, call `setupModel` once with `manifest: CLAP_MANIFEST` and once with `manifest: WHISPER_MANIFEST`:
+`gidx setup` installs more than these models; see [the CLI](cli.md#gidx-setup) for every piece. To install the audio models alone, call `setupModel` once with `manifest: CLAP_MANIFEST` and once with `manifest: WHISPER_MANIFEST`:
 
 ```ts
 import {

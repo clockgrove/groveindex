@@ -6,13 +6,25 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { gzipSync } from "node:zlib";
+import {
+  BASELINE_PINS,
+  BASELINE_PIECES,
+  type BaselinePins,
+  baselineReadiness,
+} from "../src/baseline.ts";
+import { browserChoiceFile, readBrowserChoice } from "../src/web/setup.ts";
 import { type PinnedDownload, pinnedDownload } from "../src/download.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
 import { loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
 import { chooseSpeech } from "../src/speech.ts";
-import { installedAudioModels, setup } from "../src/surface.ts";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { BaselineReadiness } from "../src/contract.ts";
+import { createMcpServer } from "../src/mcp.ts";
+import { installedAudioModels, mcpSetup, setup } from "../src/surface.ts";
 import { CLAP_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
 
 const REV = "a".repeat(40);
@@ -235,7 +247,7 @@ describe("the shipped manifest", () => {
 });
 
 describe("offline loading", () => {
-  it("fails with an error naming setupModel and makes no network call", async () => {
+  it("fails with an error naming the piece and gidx setup, and makes no network call", async () => {
     const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
     const real = globalThis.fetch;
     let calls = 0;
@@ -252,7 +264,10 @@ describe("offline loading", () => {
       await assert.rejects(loadSiglip2(dir), (e: unknown) => {
         assert.ok(e instanceof GroveIndexError);
         assert.equal(e.code, "model_missing");
-        assert.match(e.message, /setupModel/);
+        assert.match(e.message, /siglip2/);
+        assert.match(e.message, /gidx setup/);
+        assert.match(e.hint ?? "", /setupModel/);
+        assert.equal(e.details.piece, "siglip2");
         return true;
       });
     } finally {
@@ -333,18 +348,188 @@ describe("audio setup", () => {
     assert.deepEqual(loaded, ["whisper-large-v3-turbo"]);
     await rm(dir, { recursive: true, force: true });
   });
+});
 
-  it("refuses an unknown speech model and a speech model for the image target", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "gi-setup-"));
-    await assert.rejects(
-      setup({ models: dir }, undefined, "audio", { speech: "nope" }),
-      (e: GroveIndexError) =>
-        e.code === "invalid_input" && /whisper-large-v3-turbo/.test(e.hint ?? ""),
+describe("setup", () => {
+  const baselineFiles: Record<string, Buffer> = {};
+  const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
+  const ffmpegBinary = Buffer.from("fake-ffmpeg-binary");
+  const tess = Buffer.from("fake-tessdata");
+  const browserBinary = Buffer.from("fake-browser");
+
+  async function loopback(): Promise<string> {
+    const server = createServer((req, res) => {
+      const body = baselineFiles[req.url ?? ""];
+      if (body === undefined) res.statusCode = 404;
+      res.end(body);
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
+  function fakeModel(id: string, base: string): ModelManifest {
+    const content = Buffer.from(`${id}-weights`);
+    baselineFiles[`/${id}/resolve/${"b".repeat(40)}/w.bin`] = content;
+    return {
+      id,
+      repo: id,
+      revision: "b".repeat(40),
+      primaryBase: base,
+      mirrorBase: base,
+      files: [{ path: "w.bin", sha256: sha256(content), bytes: content.length }],
+    };
+  }
+
+  async function seams(calls: string[][]) {
+    const base = await loopback();
+    const gz = gzipSync(ffmpegBinary);
+    baselineFiles["/tess"] = tess;
+    baselineFiles["/ffmpeg-linux-x64.gz"] = gz;
+    const pins: BaselinePins = {
+      models: {
+        siglip2: fakeModel("siglip2", base),
+        clap: fakeModel("clap", base),
+        whisper: fakeModel("whisper", base),
+      },
+      ocr: { ...BASELINE_PINS.ocr, url: `${base}/tess`, sha256: sha256(tess), bytes: tess.length },
+      ffmpeg: {
+        release: "b6.1.1",
+        base,
+        builds: {
+          "linux-x64": {
+            gzSha256: sha256(gz),
+            gzBytes: gz.length,
+            sha256: sha256(ffmpegBinary),
+            bytes: ffmpegBinary.length,
+          },
+        },
+      },
+      browser: {
+        version: "161.0.8219.4",
+        builds: {
+          "linux-x64": {
+            executable: "shell/chrome-headless-shell",
+            sha256: sha256(browserBinary),
+            bytes: browserBinary.length,
+          },
+        },
+      },
+    };
+    return {
+      pins,
+      platform: { platform: "linux", arch: "x64" },
+      installBrowser: async (args: string[], env: NodeJS.ProcessEnv) => {
+        calls.push(args);
+        const target = join(env.PLAYWRIGHT_BROWSERS_PATH ?? "", "shell/chrome-headless-shell");
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, browserBinary);
+      },
+    };
+  }
+
+  it("installs the whole baseline, returns its readiness, and installs the browser whatever the choice", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    const calls: string[][] = [];
+    const messages: string[] = [];
+    const done = await setup(
+      { models, state },
+      (m) => messages.push(m),
+      { channel: "chrome" },
+      await seams(calls),
     );
-    await assert.rejects(
-      setup({ models: dir }, undefined, "image", { speech: "whisper-large-v3-turbo" }),
-      (e: GroveIndexError) => e.code === "invalid_input",
+    assert.equal(done.ready, true);
+    assert.deepEqual(Object.keys(done.pieces), BASELINE_PIECES);
+    assert.equal(calls.length, 1);
+    assert.ok(messages.length > 0);
+    assert.deepEqual(await readBrowserChoice(state), { channel: "chrome" });
+    assert.deepEqual(await baselineReadiness(models, await seams([])), done);
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  });
+
+  it("keeps the recorded browser when none is chosen, and records nothing without one", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    await setup({ models, state }, undefined, undefined, await seams([]));
+    await assert.rejects(readFile(browserChoiceFile(state), "utf8"), { code: "ENOENT" });
+    await setup({ models, state }, undefined, { channel: "chrome" }, await seams([]));
+    await setup({ models, state }, undefined, undefined, await seams([]));
+    assert.deepEqual(await readBrowserChoice(state), { channel: "chrome" });
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  });
+
+  it("the MCP setup tool installs the same baseline gidx setup does, and keeps the recorded browser", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    await setup(
+      { models: await mkdtemp(join(tmpdir(), "gi-setup-")), state },
+      undefined,
+      {
+        connect: "ws://127.0.0.1:1",
+      },
+      await seams([]),
     );
-    await rm(dir, { recursive: true, force: true });
+    const fetched: string[] = [];
+    const counted = async () => {
+      const s = await seams([]);
+      const download = pinnedDownload(models);
+      return {
+        ...s,
+        download: (f: PinnedDownload) => {
+          fetched.push(f.path);
+          return download(f);
+        },
+      };
+    };
+    const server = createMcpServer({
+      folder: "/unused",
+      index: async () => assert.fail("no index"),
+      setup: mcpSetup({ models, state }, await counted()),
+    });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "0" });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    try {
+      const r = await client.callTool({ name: "setup", arguments: {} });
+      assert.notEqual(r.isError, true);
+      const viaMcp = r.structuredContent as unknown as BaselineReadiness;
+      assert.equal(viaMcp.ready, true);
+      assert.deepEqual(Object.keys(viaMcp.pieces), BASELINE_PIECES);
+      for (const p of Object.values(viaMcp.pieces)) assert.equal(p.installed, true);
+      assert.ok(fetched.length > 0);
+      fetched.length = 0;
+      const viaCli = await setup({ models, state }, undefined, undefined, await counted());
+      assert.deepEqual(fetched, [], "gidx setup after the MCP tool downloads nothing");
+      assert.deepEqual(JSON.parse(JSON.stringify(viaCli)), viaMcp);
+      assert.deepEqual(await readBrowserChoice(state), { connect: "ws://127.0.0.1:1" });
+    } finally {
+      await client.close();
+    }
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  });
+
+  it("refuses an invalid browser choice before installing anything", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    for (const choice of [
+      { channel: "chrome", connect: "ws://x" },
+      { channel: " " },
+      { connect: "http://x" },
+      { connectOverCDP: "ftp://x" },
+    ]) {
+      await assert.rejects(
+        setup({ models, state }, undefined, choice, {
+          download: async () => assert.fail("downloaded"),
+          installBrowser: async () => assert.fail("installed"),
+        }),
+        (e: GroveIndexError) => e.code === "invalid_input",
+      );
+    }
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
   });
 });

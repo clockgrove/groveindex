@@ -54,16 +54,21 @@ export interface SetupWebOptions extends BrowserChoice {
 }
 
 const RETRY_HINT =
-  "Retry `gidx setup web`, or use an installed Chrome with `gidx setup web --channel chrome`.";
+  "Retry `gidx setup`, or use an installed Chrome with `gidx setup --channel chrome`.";
 
-function playwrightInstaller(onProgress?: (message: string) => void) {
-  return (args: string[]): Promise<void> => {
+export function playwrightInstaller(
+  onProgress?: (message: string) => void,
+): (args: string[], env?: NodeJS.ProcessEnv) => Promise<void> {
+  return (args, env) => {
     const cli = join(
       dirname(createRequire(import.meta.url).resolve("playwright-core/package.json")),
       "cli.js",
     );
     return new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [cli, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(process.execPath, [cli, ...args], {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: env === undefined ? process.env : { ...process.env, ...env },
+      });
       const forward = (chunk: Buffer) => {
         const text = chunk.toString().trim();
         if (text) onProgress?.(text);
@@ -99,16 +104,16 @@ function playwrightInstaller(onProgress?: (message: string) => void) {
   };
 }
 
-/** With no choice, installs the Chromium headless shell through playwright-core's installer; with a channel or a remote browser, installs nothing. Records the choice either way. */
-export async function setupWeb(
-  o: SetupWebOptions,
-): Promise<{ browser: BrowserChoice; file: string; installed: string[] }> {
+/** Validates the browser choice and records it in `<stateDir>/web/browser.json`; no choice records {}. */
+export async function recordBrowserChoice(
+  stateDir: string,
+  choice: BrowserChoice,
+): Promise<{ browser: BrowserChoice; file: string }> {
   const browser: BrowserChoice = {};
-  if (o.channel !== undefined) browser.channel = o.channel;
-  if (o.connect !== undefined) browser.connect = o.connect;
-  if (o.connectOverCDP !== undefined) browser.connectOverCDP = o.connectOverCDP;
-  const keys = Object.keys(browser);
-  if (keys.length > 1) {
+  if (choice.channel !== undefined) browser.channel = choice.channel;
+  if (choice.connect !== undefined) browser.connect = choice.connect;
+  if (choice.connectOverCDP !== undefined) browser.connectOverCDP = choice.connectOverCDP;
+  if (Object.keys(browser).length > 1) {
     throw new GroveIndexError(
       "invalid_input",
       "Choose one of channel, connect and connectOverCDP.",
@@ -126,14 +131,22 @@ export async function setupWeb(
       "connectOverCDP must be an http(s):// or ws(s):// endpoint.",
     );
   }
+  const file = browserChoiceFile(stateDir);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${JSON.stringify(browser, null, 2)}\n`);
+  return { browser, file };
+}
+
+/** With no choice, installs the Chromium headless shell through playwright-core's installer; with a channel or a remote browser, installs nothing. Records the choice either way. */
+export async function setupWeb(
+  o: SetupWebOptions,
+): Promise<{ browser: BrowserChoice; file: string; installed: string[] }> {
+  const { browser, file } = await recordBrowserChoice(o.stateDir, o);
   const installed: string[] = [];
-  if (keys.length === 0) {
+  if (Object.keys(browser).length === 0) {
     o.onProgress?.("Installing the Chromium headless shell");
     await (o.install ?? playwrightInstaller(o.onProgress))(["install", "chromium-headless-shell"]);
     installed.push("chromium-headless-shell");
   }
-  const file = browserChoiceFile(o.stateDir);
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, `${JSON.stringify(browser, null, 2)}\n`);
   return { browser, file, installed };
 }

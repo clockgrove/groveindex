@@ -15,11 +15,9 @@ Any app can use GroveIndex: from the command line, from TypeScript through one `
 
 ```sh
 npm install -g @clockgrove/groveindex   # puts gidx on your PATH
-gidx setup                              # once: downloads the image model and checks its hash
+gidx setup                              # once: installs and verifies the whole local baseline, about 4 GB
 gidx index ~/photos                     # indexes the folder; run it again after changes
 gidx find red lantern at night --folder ~/photos
-gidx find --like ~/photos/lantern.png --folder ~/photos
-gidx find lamp --where 'size<16000' --folder ~/photos
 ```
 
 `gidx index` prints what it did, in this form:
@@ -87,10 +85,9 @@ alias gidx="node $PWD/src/cli.ts"
 
 A hit names the moment that matched, so you land on the frame, the sentence or the section.
 
-Audio by its sound and by its speech. `gidx setup audio` adds CLAP and a speech model:
+Audio by its sound and by its speech. `gidx setup` installed CLAP and the speech model:
 
 ```sh
-gidx setup audio
 gidx find --like rain.wav
 gidx find dog barking
 gidx find "the boats leave at five"
@@ -100,7 +97,7 @@ gidx find "the boats leave at five"
 1. talks/harbour.mp3  0.0656  transcript 0:10.0–0:20.0
 ```
 
-Video is indexed as frames at scene changes, plus its audio track (FFmpeg is needed). A hit is a frame and its time span:
+Video is indexed as frames at scene changes, plus its audio track (with the FFmpeg that `gidx setup` installed, or one on `PATH`). A hit is a frame and its time span:
 
 ```text
 1. clips/market.mp4  0.0656  image 1:12.0–1:20.0
@@ -124,10 +121,9 @@ gidx find the boats leave at five
 1. https://example.com/feed.xml#episode-12  0.0656  transcript 12:05.0–12:15.0
 ```
 
-Web pages, by their text and by a screenshot. `gidx setup web` chooses a browser:
+Web pages, by their text and by a screenshot, captured with the headless browser `gidx setup` installed (`gidx setup --channel chrome` chooses another):
 
 ```sh
-gidx setup web
 gidx index --urls pages.txt
 gidx find red lantern
 ```
@@ -361,9 +357,9 @@ In local mode with the models installed, GroveIndex sends nothing. Each row belo
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Folder images, audio and video          | Nothing. Local models rank them.                                                                                                                                                                                  |
 | Folder documents                        | Nothing, unless you name a hosted converter with `--convert-with`; then the document goes to that service.                                                                                                        |
-| Model setup                             | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails.                                                                                                                        |
+| `gidx setup`                            | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails, and to `github.com`, `raw.githubusercontent.com` and `cdn.playwright.dev`. Indexing afterwards sends nothing.          |
 | Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                        |
-| Web pages                               | The local browser loads each page, from the page's own hosts. `gidx setup web` downloads the browser.                                                                                                             |
+| Web pages                               | The local browser loads each page, from the page's own hosts. `gidx setup` downloads the browser.                                                                                                                 |
 | Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. The example image never leaves. |
 | Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--remote`.                                                                                                                                      |
 | A paid transcriber or a hosted embedder | The media it embeds, only when you name it.                                                                                                                                                                       |
@@ -408,11 +404,11 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 | CLAP                   | sound           | 246,243,365 bytes   | Apache 2.0 |
 | Whisper large-v3-turbo | speech          | 2,991,020,839 bytes | MIT        |
 
-SigLIP 2 is about 690 MB and Whisper large-v3-turbo about 3 GB. Every file is pinned by commit and sha256, and checked on setup.
+`gidx setup` installs the three models, English OCR data, FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB, by platform): about 4.3 GB in all. Every piece is pinned by version and sha256, and checked on setup. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
 
 - Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
-- Optional: [FFmpeg](https://ffmpeg.org) on `PATH`, for audio other than WAV and for video.
-- Optional: a browser for web pages, chosen by `gidx setup web`.
+- FFmpeg, for audio other than WAV and for video: installed by `gidx setup`, unless one is on `PATH` or named.
+- A browser for web pages: the headless shell `gidx setup` installs, or the one `--channel`, `--connect` or `--cdp` chooses.
 
 ## Documentation
 

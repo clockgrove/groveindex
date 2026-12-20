@@ -187,6 +187,10 @@ GROVEINDEX_API_KEY=change-me gidx serve --folder ~/photos --allow-root /work/sav
 
 The REST `put` route never reads a file. Use `--remote` from the command line to send the bytes instead.
 
+## Before indexing
+
+An agent that indexes a folder runs the MCP `setup` tool first, or reads `baseline.ready` from `status` and runs `setup` when it is false. Setup installs the whole local baseline once, and later runs download nothing. A missing piece is reported by name, with the same advice: run `gidx setup` (or the MCP `setup` tool).
+
 ## From the command line
 
 `gidx put --format` reads a file, or standard input, as the tool result JSON:

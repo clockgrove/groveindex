@@ -1,3 +1,5 @@
+import { access } from "node:fs/promises";
+import { missingPiece } from "../pieces.ts";
 import { GroveIndexError } from "../errors.ts";
 import type { Capture, CapturedPage, CaptureOptions } from "./capture.ts";
 
@@ -23,7 +25,11 @@ export interface BrowserLike {
 }
 
 export interface ChromiumLike {
-  launch(options: { headless: boolean; channel?: string }): Promise<BrowserLike>;
+  launch(options: {
+    headless: boolean;
+    channel?: string;
+    executablePath?: string;
+  }): Promise<BrowserLike>;
   connect(wsEndpoint: string): Promise<BrowserLike>;
   connectOverCDP(endpointURL: string): Promise<BrowserLike>;
 }
@@ -31,6 +37,8 @@ export interface ChromiumLike {
 export interface PlaywrightCaptureOptions {
   /** A browser channel to launch instead of the headless shell, e.g. "chrome" for an installed Chrome. */
   channel?: string;
+  /** The installed headless shell to launch (`browserExecutable`); Playwright's own lookup when absent. */
+  executablePath?: string;
   /** A Playwright browser server's WebSocket endpoint (`chromium.connect`). */
   connect?: string;
   /** A Chrome DevTools Protocol endpoint (`chromium.connectOverCDP`). */
@@ -56,11 +64,35 @@ export function playwrightCapture(options: PlaywrightCaptureOptions = {}): Captu
     const chromium =
       options.chromium ?? ((await import("playwright-core")).chromium as unknown as ChromiumLike);
     const remote = connect ?? connectOverCDP;
+    const shell = channel === undefined && remote === undefined;
+    const missing = (detail: string, cause?: unknown): GroveIndexError => {
+      const piece = missingPiece("browser");
+      return new GroveIndexError(
+        "browser_missing",
+        `The browser (headless Chromium shell) is not available: ${detail} ${piece.fix}`,
+        {
+          hint: "Run `gidx setup`, or choose an installed Chrome with `gidx setup --channel chrome`.",
+          details: piece.details,
+          ...(cause !== undefined && { cause }),
+        },
+      );
+    };
+    if (shell && options.executablePath !== undefined) {
+      const present = await access(options.executablePath).then(
+        () => true,
+        () => false,
+      );
+      if (!present) throw missing(`${options.executablePath} does not exist.`);
+    }
     try {
       if (connect !== undefined) return await chromium.connect(connect);
       if (connectOverCDP !== undefined) return await chromium.connectOverCDP(connectOverCDP);
       return await chromium.launch(
-        channel === undefined ? { headless: true } : { headless: true, channel },
+        channel !== undefined
+          ? { headless: true, channel }
+          : options.executablePath !== undefined
+            ? { headless: true, executablePath: options.executablePath }
+            : { headless: true },
       );
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -74,11 +106,12 @@ export function playwrightCapture(options: PlaywrightCaptureOptions = {}): Captu
           },
         );
       }
+      if (shell) throw missing(detail, error);
       throw new GroveIndexError(
         "browser_missing",
         `Could not launch ${channel === undefined ? "the Chromium headless shell" : `the "${channel}" browser`}: ${detail}`,
         {
-          hint: "Run `gidx setup web`, or choose an installed Chrome with `gidx setup web --channel chrome`.",
+          hint: "Run `gidx setup --channel <name>` to choose another installed browser.",
           cause: error,
         },
       );

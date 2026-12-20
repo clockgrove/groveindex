@@ -71,6 +71,8 @@ export interface SearchPublicOptions {
   audioEmbedder?: Embedder;
   /** The FFmpeg binary that decodes previews that are not WAV. */
   ffmpeg?: string;
+  /** Where `gidx setup` installed FFmpeg; the default models folder when absent. */
+  modelsDir?: string;
   /** default globalThis.fetch */
   fetch?: typeof fetch;
 }
@@ -214,7 +216,11 @@ export async function searchPublic(
   // a preview is cut to its first PREVIEW_MAX_SECONDS; the caller's own example is kept whole
   const clipWav = async (bytes: Uint8Array, maxSeconds?: number): Promise<Uint8Array> => {
     const wav = isWav(bytes);
-    if (!wav) ffmpeg ??= resolveFfmpeg(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg });
+    if (!wav)
+      ffmpeg ??= resolveFfmpeg({
+        ...(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg }),
+        ...(o.modelsDir === undefined ? {} : { modelsDir: o.modelsDir }),
+      });
     const samples = await decodeAudio(bytes, { ffmpeg: ffmpeg ?? null });
     const max = maxSeconds === undefined ? Infinity : maxSeconds * AUDIO_RATE;
     if (samples.length > max) return encodeWav(samples.subarray(0, max));

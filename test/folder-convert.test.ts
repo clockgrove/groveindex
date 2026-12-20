@@ -79,7 +79,7 @@ const MEDIA_TYPES: Record<string, string> = {
   "talk.srt": "application/x-subrip",
 };
 const CONVERTERS: Record<string, string> = {
-  "report.pdf": "pdf",
+  "report.pdf": "liteparse",
   "notes.docx": "anydoc",
   "deck.pptx": "anydoc",
   "budget.xlsx": "xlsx",
@@ -121,7 +121,11 @@ describe("a folder of documents, converted through GroveConvert", () => {
         const { hits } = await index.find({ words, limit: 3 });
         const top = hits[0];
         assert.equal(top?.id, file);
-        assert.deepEqual(top?.anchor, anchor);
+        // LiteParse locates a PDF's text on its page.
+        const { bbox, ...at } = (top?.anchor ?? {}) as Record<string, unknown>;
+        assert.deepEqual(at, anchor);
+        if (file === "report.pdf") assert.equal((bbox as number[]).length, 4);
+        else assert.equal(bbox, undefined);
         assert.equal(top?.fields.media, "text");
         assert.deepEqual(top?.provenance, {
           origin: "folder",
@@ -360,12 +364,12 @@ describe("what a folder's conversions report", () => {
     }
   });
 
-  it("lists a missing converter with its install command and a broken file's warning", async () => {
+  it("does not list the wasm alternative as missing while native liteparse is available, and keeps a broken file's warning", async () => {
     const index = await openSurfaceIndex({ folder, index: indexDir, state, embedder: "scripted" });
     try {
       const status = await folderStatus(index, folder, { state });
-      const missing = status.conversion?.missing.find((m) => m.converter === "liteparse");
-      assert.match(missing?.install ?? "", /^npm install /);
+      const missing = status.conversion?.missing.find((m) => m.converter === "liteparse-wasm");
+      assert.equal(missing, undefined);
       const warning = status.conversion?.warnings.find((w) => w.id === "broken.pdf");
       assert.ok(warning?.code);
     } finally {
@@ -391,7 +395,7 @@ describe("what a folder's conversions report", () => {
       { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) },
     );
     assert.equal(code, 0, stderr);
-    assert.match(stdout, /^converter liteparse: missing .*\(install: npm install .*\)$/m);
+    assert.doesNotMatch(stdout, /^converter liteparse-wasm: missing/m);
     assert.match(stdout, /^warning broken\.pdf: \S+: /m);
   });
 
