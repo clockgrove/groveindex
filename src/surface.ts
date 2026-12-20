@@ -263,12 +263,19 @@ export async function setup(
   });
 }
 
-/** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser choice, so the recorded one is kept. */
+/** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser or speech choice, so the recorded ones are kept and installed. */
 export function mcpSetup(
-  o: Pick<SurfaceOptions, "models" | "state" | "speech">,
+  o: Pick<SurfaceOptions, "models" | "state">,
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
 ): () => Promise<BaselineReadiness> {
-  return () => setup(o, undefined, {}, seams);
+  const { models, state } = o;
+  return () =>
+    setup(
+      { ...(models !== undefined && { models }), ...(state !== undefined && { state }) },
+      undefined,
+      {},
+      seams,
+    );
 }
 
 /** The converters a call names and those the collection's settings name, each once. */

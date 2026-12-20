@@ -19,13 +19,18 @@ import { GroveIndexError } from "../src/errors.ts";
 import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
 import { loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
-import { chooseSpeech, chosenSpeech } from "../src/speech.ts";
+import { chooseSpeech, chosenSpeech, speechManifests } from "../src/speech.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BaselineReadiness } from "../src/contract.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { installedAudioModels, mcpSetup, setup } from "../src/surface.ts";
-import { CLAP_MANIFEST, PARAKEET_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import {
+  CLAP_MANIFEST,
+  PARAKEET_MANIFEST,
+  SILERO_VAD_MANIFEST,
+  WHISPER_MANIFEST,
+} from "../src/model-manifest.ts";
 
 const REV = "a".repeat(40);
 const contents: Record<string, string> = {
@@ -512,29 +517,58 @@ describe("setup", () => {
   it("records the speech choice, installs exactly its manifests' files and reports its piece", async () => {
     const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
     const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    const chosen = speechManifests("parakeet-tdt-0.6b-v2");
+    const ids = chosen.map((m) => `${m.id}/`);
     const requested: string[] = [];
-    const stop = new Error("stop after the first speech file");
     const base = await seams([]);
     const fake = pinnedDownload(models);
     const download = async (f: PinnedDownload) => {
-      if (f.path.startsWith("siglip2/") || f.path.startsWith("clap/")) return fake(f);
+      if (!ids.some((id) => f.path.startsWith(id))) return fake(f);
       requested.push(f.path);
-      throw stop;
+      return join(models, f.path);
     };
     const { speech: _own, ...models2 } = base.pins.models;
     const seam = { ...base, download, pins: { ...base.pins, models: models2 } };
-    await assert.rejects(
-      setup({ models, state, speech: "parakeet-tdt-0.6b-v2" }, undefined, {}, seam),
-      stop,
-    );
+    await setup({ models, state, speech: "parakeet-tdt-0.6b-v2" }, undefined, {}, seam);
     assert.equal(await chosenSpeech(models), "parakeet-tdt-0.6b-v2");
-    assert.equal(requested.length, 1);
-    assert.ok(requested[0]?.startsWith(`${PARAKEET_MANIFEST.id}/`), requested[0]);
+    assert.deepEqual(
+      requested,
+      chosen.flatMap((m) => m.files.map((f) => `${m.id}/${f.path}`)),
+    );
+    assert.ok(requested.some((p) => p.startsWith(`${PARAKEET_MANIFEST.id}/`)));
+    assert.ok(requested.some((p) => p.startsWith(`${SILERO_VAD_MANIFEST.id}/`)));
     const ready = await baselineReadiness(models, { pins: { ...base.pins, models: models2 } });
     assert.equal(ready.pieces.speech.title, "Parakeet TDT 0.6B v2 speech model (English)");
     assert.equal(ready.pieces.speech.version, PARAKEET_MANIFEST.revision);
     assert.equal(ready.pieces.speech.bytes, 661288526 + 1807522);
     assert.equal(ready.pieces.speech.installed, false);
+    await rm(models, { recursive: true, force: true });
+    await rm(state, { recursive: true, force: true });
+  });
+
+  it("the MCP setup tool given the CLI's --speech installs the recorded choice without recording it", async () => {
+    const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
+    const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
+    const speechIds = [WHISPER_MANIFEST, PARAKEET_MANIFEST, SILERO_VAD_MANIFEST].map(
+      (m) => `${m.id}/`,
+    );
+    const requested: string[] = [];
+    const base = await seams([]);
+    const fake = pinnedDownload(models);
+    const download = async (f: PinnedDownload) => {
+      if (!speechIds.some((id) => f.path.startsWith(id))) return fake(f);
+      requested.push(f.path);
+      return join(models, f.path);
+    };
+    const { speech: _own, ...models2 } = base.pins.models;
+    const seam = { ...base, download, pins: { ...base.pins, models: models2 } };
+    const globals = { models, state, speech: "parakeet-tdt-0.6b-v2" };
+    await mcpSetup(globals, seam)();
+    await assert.rejects(readFile(join(models, "speech.json")), { code: "ENOENT" });
+    assert.deepEqual(
+      requested,
+      WHISPER_MANIFEST.files.map((f) => `${WHISPER_MANIFEST.id}/${f.path}`),
+    );
     await rm(models, { recursive: true, force: true });
     await rm(state, { recursive: true, force: true });
   });
