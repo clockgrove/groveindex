@@ -23,7 +23,8 @@ export const ROUTES: Record<RouteName, RouteInfo> = {
   mistral: {
     baseURL: "https://api.mistral.ai/v1",
     maxInputs: 32,
-    source: "the @ai-sdk/mistral embedding model's maxEmbeddingsPerCall is 32",
+    source:
+      "https://docs.mistral.ai/api/endpoint/embeddings (Mistral's API reference states no per-request limit; 32 is kept as the route's batch size)",
   },
   bedrock: {
     baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
@@ -45,7 +46,8 @@ export const ROUTES: Record<RouteName, RouteInfo> = {
   jina: {
     baseURL: "https://api.jina.ai/v1",
     maxInputs: 2048,
-    source: "https://jina.ai/embeddings (up to 2048 sentences per request)",
+    source:
+      "https://jina.ai/embeddings (up to 2048 sentences per request); https://api.jina.ai/openapi.json (POST /v1/embeddings)",
   },
   twelvelabs: {
     baseURL: "https://api.twelvelabs.io/v1.3",
@@ -145,6 +147,9 @@ export const CATALOG: readonly CatalogModel[] = [
     [768, 1536],
   ),
   m("mistral", "mistral", "mistral-embed", 1024),
+  // Mistral's API reference takes strings and image_url chunks for embeddings and no video input, so this route offers text and
+  // image and refuses video (maintainer decision on #53, 2026-12-20); video joins when Mistral documents a request shape.
+  m("mistral", "mistral", "mistral-multimodal-embed", 1024, both),
   m("cohere", "cohere", "embed-v4.0", 1536, both, [256, 512, 1024]),
   m("cohere", "cohere", "embed-v5.0-pro", 2048, both, [256, 512, 768, 1024, 1536]),
   m("cohere", "cohere", "embed-v5.0-fast", 2048, both, [256, 512, 768, 1024, 1536]),
@@ -155,7 +160,7 @@ export const CATALOG: readonly CatalogModel[] = [
   m("voyage", "voyage", "voyage-multimodal-3", 1024, both),
   m("voyage", "voyage", "voyage-multimodal-3.5", 1024, both),
   m("jina", "jina", "jina-embeddings-v4", 2048, both, [128, 256, 512, 1024]),
-  m("jina", "jina", "jina-clip-v2", 1024, both, [64, 128, 256, 512]),
+  m("jina", "jina", "jina-clip-v2", 1024, both, [64, 128, 256, 512, 768]),
   m("bedrock", "amazon", "amazon.titan-embed-text-v2:0", 1024, ["text"], [256, 512]),
   // The AI SDK's Bedrock provider embeds text only, so this route offers the image model's text side.
   m("bedrock", "amazon", "amazon.titan-embed-image-v1", 1024, ["text"], [256, 384]),

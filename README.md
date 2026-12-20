@@ -173,19 +173,21 @@ A hosted embedder sends its route the key from the variable named and the inputs
 
 - `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off. Every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options.
 - `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
-- `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts to `api.mistral.ai`.
+- `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.
 - `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
 - `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for the multimodal models, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`, media as embedding tasks.
 
 OpenAI, Google, Cohere and Voyage document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it.
 
-The `gateway`, `google`, `cohere`, `voyage`, `openai`, `mistral`, `bedrock` and `openrouter` routes go through the AI SDK. Its packages are optional peer dependencies pinned exactly: `ai` 7.1.1, `@ai-sdk/gateway` 4.0.163, `@ai-sdk/google` 4.0.146, `@ai-sdk/cohere` 4.0.101, `@ai-sdk/openai` 4.0.141 and `voyage-ai-provider` 5.0.0. Install `ai` and the one your route needs, for example `npm install ai@7.1.1 @ai-sdk/google@4.0.146`. A route whose package is missing fails as `dependency_missing`, and its details name the package, the version and the install command. Models:
+The `gateway`, `google`, `cohere`, `voyage`, `openai`, `bedrock` and `openrouter` routes go through the AI SDK. Its packages are optional peer dependencies pinned exactly: `ai` 7.1.1, `@ai-sdk/gateway` 4.0.163, `@ai-sdk/google` 4.0.146, `@ai-sdk/cohere` 4.0.101, `@ai-sdk/openai` 4.0.141 and `voyage-ai-provider` 5.0.0. Install `ai` and the one your route needs, for example `npm install ai@7.1.1 @ai-sdk/google@4.0.146`. A route whose package is missing fails as `dependency_missing`, and its details name the package, the version and the install command. The `mistral` route goes through Mistral's official SDK, `@mistralai/mistralai`, which is a dependency, and `jina` goes over plain fetch to Jina's REST API. Models:
 
 - `google`: `gemini-embedding-2` (text, image, audio, video; 3072, or 768 or 1536) and `gemini-embedding-001` (text).
 - `cohere`: `embed-v4.0` (text, image), `embed-v5.0-pro` and `embed-v5.0-fast` (Cohere's v5.0; text, image; 2048, or 256, 512, 768, 1024 or 1536) and `embed-english-v3.0`.
 - `voyage`: `voyage-multimodal-3.5` (text, image; 1024 only), `voyage-multimodal-3`, `voyage-3.5`, `voyage-3.5-lite` and `voyage-4` (text).
 - `openai`: `text-embedding-3-small` and `text-embedding-3-large` (text).
+- `mistral`: `mistral-embed` (text; 1024) and `mistral-multimodal-embed` (text, image; 1024). Mistral's reference documents no video input for embeddings.
+- `jina`: `jina-embeddings-v4` (text, image; 2048, or 128, 256, 512 or 1024) and `jina-clip-v2` (text, image; 1024, or 64, 128, 256, 512 or 768).
 - `gateway`, text only: OpenAI `text-embedding-3-small` and `-large`, Google `gemini-embedding-001` and `gemini-embedding-2`, Mistral `mistral-embed`, Cohere `embed-v4.0`, Voyage `voyage-3.5` and `voyage-4`. The gateway route sends text only; whether the Gateway accepts image input for `gemini-embedding-2` is not verified.
 
 Each SDK retries a 429 twice, honouring `retry-after`. `embedder.spent()` returns what the requests cost; see [the library reference](docs/library.md).

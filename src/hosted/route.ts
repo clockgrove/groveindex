@@ -70,11 +70,12 @@ export async function loadRoute(name: RouteName): Promise<RouteFactory> {
     case "openrouter":
     case "openai":
     case "google":
-    case "mistral":
     case "bedrock":
     case "cohere":
     case "voyage":
       return (await import("./routes/ai-sdk.ts"))[name];
+    case "mistral":
+      return (await import("./routes/mistral.ts")).mistral;
     case "jina":
       return (await import("./routes/jina.ts")).jina;
     case "twelvelabs":
