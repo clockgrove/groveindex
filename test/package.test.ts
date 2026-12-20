@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { after, before, describe, it } from "node:test";
+
+const repo = join(import.meta.dirname, "..");
+
+function pnpm(args: string[], cwd: string): void {
+  const execPath = process.env.npm_execpath;
+  assert.ok(execPath, "npm_execpath is not set: run this test with `pnpm test`");
+  const script = /\.[cm]?js$/.test(execPath);
+  execFileSync(script ? process.execPath : execPath, script ? [execPath, ...args] : args, {
+    cwd,
+    stdio: "pipe",
+  });
+}
+
+function npmInstall(tarball: string, cwd: string, cache: string): void {
+  const nodeDir = dirname(process.execPath);
+  const npmCli = [
+    join(nodeDir, "node_modules/npm/bin/npm-cli.js"),
+    join(nodeDir, "../lib/node_modules/npm/bin/npm-cli.js"),
+  ].find((candidate) => existsSync(candidate));
+  assert.ok(npmCli, `npm-cli.js not found next to ${process.execPath}`);
+  execFileSync(
+    process.execPath,
+    [
+      npmCli,
+      "install",
+      tarball,
+      "--omit=dev",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+      "--cache",
+      cache,
+    ],
+    { cwd, stdio: "pipe" },
+  );
+}
+
+function node(args: string[], cwd: string): string {
+  return execFileSync(process.execPath, args, { cwd, encoding: "utf8", stdio: "pipe" });
+}
+
+async function listFiles(dir: string, prefix = ""): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true })) {
+    const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) found.push(...(await listFiles(join(dir, entry.name), rel)));
+    else found.push(rel);
+  }
+  return found;
+}
+
+describe("published tarball", { timeout: 600_000 }, () => {
+  let scratch = "";
+  let project = "";
+  let installed = "";
+
+  before(async () => {
+    scratch = await mkdtemp(join(tmpdir(), "groveindex-package-"));
+    let tarball = process.env.GROVEINDEX_TARBALL;
+    if (!tarball) {
+      const packDir = join(scratch, "pack");
+      await mkdir(packDir);
+      pnpm(["pack", "--pack-destination", packDir], repo);
+      const packed = (await readdir(packDir)).filter((name) => name.endsWith(".tgz"));
+      assert.equal(packed.length, 1, `expected one tarball, got ${packed.join(", ")}`);
+      tarball = join(packDir, packed[0] as string);
+    }
+    project = join(scratch, "project");
+    await mkdir(project);
+    await writeFile(
+      join(project, "package.json"),
+      JSON.stringify({ name: "tarball-check", private: true, type: "module" }),
+    );
+    npmInstall(resolve(tarball), project, join(scratch, "npm-cache"));
+    installed = join(project, "node_modules", "@clockgrove", "groveindex");
+  });
+
+  after(async () => {
+    if (scratch) await rm(scratch, { recursive: true, force: true, maxRetries: 5 });
+  });
+
+  it("ships only built JavaScript", async () => {
+    const files = await listFiles(installed);
+    for (const file of files) {
+      assert.ok(
+        ["package.json", "LICENSE", "README.md"].includes(file) || file.startsWith("dist/"),
+        `unexpected file ${file}`,
+      );
+      if (file.startsWith("dist/") && file.endsWith(".ts")) {
+        assert.ok(file.endsWith(".d.ts"), `TypeScript source in dist: ${file}`);
+      }
+    }
+    for (const required of ["dist/index.js", "dist/index.d.ts", "dist/cli.js"]) {
+      assert.ok(files.includes(required), `${required} missing`);
+    }
+  });
+
+  it("has a public 0.x manifest pointing at dist", async () => {
+    const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
+    assert.equal("private" in manifest, false);
+    assert.match(manifest.version, /^0\.\d+\.\d+$/);
+    assert.deepEqual(manifest.exports["."], {
+      types: "./dist/index.d.ts",
+      default: "./dist/index.js",
+    });
+    assert.equal(manifest.bin.gidx, "./dist/cli.js");
+    assert.deepEqual(manifest.files, ["dist", "LICENSE", "README.md"]);
+  });
+
+  it("links the gidx binary", () => {
+    const bin = process.platform === "win32" ? "gidx.cmd" : "gidx";
+    assert.ok(existsSync(join(project, "node_modules", ".bin", bin)));
+  });
+
+  it("runs the CLI", async () => {
+    const cli = join(installed, "dist", "cli.js");
+    assert.ok(node([cli, "--help"], project).startsWith("Usage: gidx"));
+    const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
+    assert.equal(node([cli, "--version"], project).trim(), manifest.version);
+  });
+
+  it("imports the library by name", async () => {
+    await writeFile(
+      join(project, "check.mjs"),
+      [
+        'import * as m from "@clockgrove/groveindex";',
+        "console.log(JSON.stringify(Object.keys(m).sort()));",
+        "",
+      ].join("\n"),
+    );
+    const names = JSON.parse(node(["check.mjs"], project)) as string[];
+    for (const name of ["openIndex", "LocalIndex", "startServer"]) {
+      assert.ok(names.includes(name), `${name} not exported`);
+    }
+    await writeFile(
+      join(project, "resolve.mjs"),
+      'console.log(import.meta.resolve("@clockgrove/groveindex"));\n',
+    );
+    // Real paths on both sides: macOS's temporary directory sits behind a symlink.
+    assert.equal(
+      realpathSync(fileURLToPath(node(["resolve.mjs"], project).trim())),
+      realpathSync(join(installed, "dist", "index.js")),
+    );
+  });
+});
