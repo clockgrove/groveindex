@@ -6,6 +6,7 @@ import {
   type RouteClient,
   type RouteFactory,
   type RouteName,
+  type RouteUsage,
   rateLimitedFrom,
 } from "./route.ts";
 
@@ -26,7 +27,29 @@ export interface HostedOptions {
    * counts tokens and prices text from the table; without it text has no price (`"unknown"`).
    */
   countTokens?: (text: string) => number;
+  /** Route only to zero-data-retention endpoints; openrouter only. */
+  zdr?: boolean;
+  /** Route only to providers that do not collect data; openrouter only. */
+  dataCollection?: "deny";
+  /** Called after each successful request with what it used and cost. */
+  onUsage?: (usage: HostedUsage) => void;
 }
+
+/** One successful request: its size and what the service reported, never an estimate and never the key. */
+export interface HostedUsage {
+  route: RouteName;
+  vendor: string;
+  model: string;
+  input: EmbedderInput;
+  /** Inputs in the request. */
+  count: number;
+  promptTokens?: number;
+  /** As the service reports it (openrouter: credits). */
+  cost?: number;
+  isByok?: boolean;
+}
+
+const USAGE_KEPT = 1000;
 
 /** What a hosted embedder says about itself; holds the variable's name, never the key. */
 export interface HostedDescriptor {
@@ -41,6 +64,8 @@ export interface HostedEmbedder extends Embedder {
   readonly hosted: HostedDescriptor;
   /** The caller's token counter (`HostedOptions.countTokens`), if given. */
   readonly countTokens?: (text: string) => number;
+  /** The last 1000 successful requests, oldest first. */
+  readonly usage: readonly HostedUsage[];
 }
 
 /** Test seam: replaces the route registry. */
@@ -58,6 +83,7 @@ class Hosted implements HostedEmbedder {
   readonly inputs: EmbedderInput[];
   readonly hosted: HostedDescriptor;
   readonly countTokens?: (text: string) => number;
+  readonly usage: HostedUsage[] = [];
   embedImages?: (images: Uint8Array[]) => Promise<Float32Array[]>;
   embedAudio?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
   embedVideo?: (clips: Uint8Array[]) => Promise<Float32Array[]>;
@@ -80,6 +106,18 @@ class Hosted implements HostedEmbedder {
         `the environment variable ${keyEnv} is not set`,
         { details: { keyEnv }, hint: `set ${keyEnv} to the ${route} API key` },
       );
+    }
+    if (
+      (options.zdr !== undefined || options.dataCollection !== undefined) &&
+      route !== "openrouter"
+    ) {
+      throw new GroveIndexError(
+        "invalid_input",
+        "zdr and dataCollection apply to the openrouter route only",
+      );
+    }
+    if (options.dataCollection !== undefined && options.dataCollection !== "deny") {
+      throw new GroveIndexError("invalid_input", 'dataCollection must be "deny"');
     }
     const known = catalogModel(route, vendor, model);
     const dimension = options.dimension ?? known?.dims;
@@ -162,7 +200,8 @@ class Hosted implements HostedEmbedder {
       for (let i = 0; i < items.length; i += this.#limit) {
         this.#client ??= await this.#build();
         const batch = items.slice(i, i + this.#limit);
-        const raw = await this.#client.embed(kind, batch);
+        const res = await this.#client.embed(kind, batch);
+        const raw = Array.isArray(res) ? res : res.vectors;
         if (raw.length !== batch.length) {
           throw new GroveIndexError(
             "remote_failed",
@@ -182,12 +221,26 @@ class Hosted implements HostedEmbedder {
           }
           out.push(normalize(Float32Array.from(v)));
         }
+        this.#record(kind, batch.length, Array.isArray(res) ? undefined : res.usage);
       }
     } catch (err) {
       const limited = rateLimitedFrom(err);
       throw this.#scrubbed(limited ?? err);
     }
     return out;
+  }
+
+  #record(input: EmbedderInput, count: number, reported: RouteUsage | undefined): void {
+    const o = this.#options;
+    const entry: HostedUsage = { route: o.route, vendor: o.vendor, model: o.model, input, count };
+    if (reported?.promptTokens !== undefined) entry.promptTokens = reported.promptTokens;
+    if (reported?.cost !== undefined) entry.cost = reported.cost;
+    if (reported?.isByok !== undefined) entry.isByok = reported.isByok;
+    this.usage.push(entry);
+    if (this.usage.length > USAGE_KEPT) this.usage.splice(0, this.usage.length - USAGE_KEPT);
+    try {
+      o.onUsage?.({ ...entry });
+    } catch {}
   }
 
   async #build(): Promise<RouteClient> {
@@ -201,6 +254,8 @@ class Hosted implements HostedEmbedder {
       baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
       fetch: o.fetch ?? globalThis.fetch,
       ...(o.region === undefined ? {} : { region: o.region }),
+      ...(o.zdr === undefined ? {} : { zdr: o.zdr }),
+      ...(o.dataCollection === undefined ? {} : { dataCollection: o.dataCollection }),
     });
   }
 }

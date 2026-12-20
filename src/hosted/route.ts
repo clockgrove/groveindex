@@ -35,11 +35,25 @@ export interface RouteContext {
   baseURL: string;
   fetch: typeof fetch;
   region?: string;
+  /** Route only to zero-data-retention endpoints (openrouter only). */
+  zdr?: boolean;
+  /** Route only to providers that do not collect data (openrouter only). */
+  dataCollection?: "deny";
 }
 
 /** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */
 export interface RouteClient {
-  embed(kind: EmbedderInput, items: (string | Uint8Array)[]): Promise<number[][]>;
+  embed(
+    kind: EmbedderInput,
+    items: (string | Uint8Array)[],
+  ): Promise<number[][] | { vectors: number[][]; usage?: RouteUsage }>;
+}
+
+/** What a service reports for one request; never estimated. */
+export interface RouteUsage {
+  promptTokens?: number;
+  cost?: number;
+  isByok?: boolean;
 }
 
 export type RouteFactory = (ctx: RouteContext) => RouteClient;
@@ -47,12 +61,13 @@ export type RouteFactory = (ctx: RouteContext) => RouteClient;
 export async function loadRoute(name: RouteName): Promise<RouteFactory> {
   switch (name) {
     case "gateway":
-    case "openrouter":
     case "openai":
     case "google":
     case "mistral":
     case "bedrock":
       return (await import("./routes/ai-sdk.ts"))[name];
+    case "openrouter":
+      return (await import("./routes/openrouter.ts")).openrouter;
     case "cohere":
       return (await import("./routes/cohere.ts")).cohere;
     case "voyage":
