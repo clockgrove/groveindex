@@ -65,7 +65,7 @@ An embedder turns images, text or audio into vectors. Each embedder defines one 
 
 - The first space comes from `embedder`. It must take images and text. The default is SigLIP2 (`siglip2-base`, 768 dimensions), pinned to one revision and checked by hash.
 - `spaces: [...]` adds more embedders, such as an audio embedder. Each ranks the words and the views of the kinds it takes.
-- A hosted embedder can serve a space, beside the image and text one. It takes `text` and `transcript` views and each document's text, so a transcript segment that shares no words with the query can still rank first through it. Images are embedded only in the image and text space. See [Use a hosted embedder](../README.md#use-a-hosted-embedder) and the [library reference](library.md#embedders-and-transcribers).
+- A hosted embedder can serve a space, beside the image and text one. It takes `text` and `transcript` views and each document's text, so a transcript segment that shares no words with the query can still rank first through it. Images are embedded only in the image and text space. See [Use a hosted embedder](hosted.md) and the [library reference](library.md#embedders-and-transcribers).
 - Each embedder declares its `inputs` (`image`, `text`, `audio`, `video`). A space only gets views of those kinds.
 - A `transcriber` turns each audio view of a changed document into `transcript` views, anchored in time, which are then searchable as text.
 
