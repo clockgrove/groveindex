@@ -8,7 +8,6 @@ import { SearchIndex } from "../src/find.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { treeKey } from "../src/source.ts";
 import {
   cleanup,
   fixtureRepo,
@@ -17,6 +16,7 @@ import {
   openIndex,
   snapshot,
   tempDir,
+  treeKey,
   writeFixture,
 } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS, folderSource } from "./helpers/source.ts";

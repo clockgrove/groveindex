@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Embedder } from "../../src/embedder.ts";
 import { SearchIndex } from "../../src/find.ts";
-import { treeKey } from "../../src/source.ts";
+import { sha256Hex } from "../../src/source.ts";
 import type { Store } from "../../src/store.ts";
 import {
   CountingEmbedder,
@@ -226,4 +227,12 @@ export function openProject(o: {
     ...(o.store && { store: o.store }),
     ...(o.readOnly && { readOnly: true }),
   });
+}
+
+/**
+ * The tests' key for a folder's rows: the sha256 of its native real path, so every spelling of
+ * one folder (Windows 8.3 short names, forward slashes) gives one key.
+ */
+export function treeKey(folder: string): string {
+  return sha256Hex(realpathSync.native(folder));
 }

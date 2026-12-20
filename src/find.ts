@@ -169,6 +169,27 @@ async function ordered(s: Searched, fields: Fields): Promise<FilterTerm[]> {
 }
 
 /**
+ * Each query asked of every store with that store's filter (version-ordered terms resolved), the
+ * answers merged by the query's own score: one list per query, in order.
+ */
+export async function rankedLists(
+  asked: Searched[],
+  queries: StoreQuery[],
+  fields: Fields,
+): Promise<Hit[][]> {
+  const searched = await Promise.all(
+    asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
+  );
+  return Promise.all(
+    queries.map(async (r) =>
+      mergeByScore(
+        await Promise.all(searched.map((s) => s.store.query({ ...r, filter: s.filter }))),
+      ),
+    ),
+  );
+}
+
+/**
  * The shipped ranking: each ranking asked of every store, merged across stores by its own score,
  * then fused once. With no ranking, every store's filtered rows, local first.
  */
@@ -178,24 +199,32 @@ export async function rankAcross(
   vectors: QueryVectors,
   fields: Fields,
 ): Promise<Hit[]> {
-  const searched = await Promise.all(
-    asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
-  );
   const rankings = rankingQueries(q.words?.trim() ?? "", vectors, poolFor(q.limit));
   if (rankings.length === 0) {
+    const searched = await Promise.all(
+      asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
+    );
     const rows = await Promise.all(
       searched.map((s) => s.store.query({ filter: s.filter, limit: Number.MAX_SAFE_INTEGER })),
     );
     return rows.flat();
   }
-  const merged = await Promise.all(
-    rankings.map(async (r) =>
-      mergeByScore(
-        await Promise.all(searched.map((s) => s.store.query({ ...r, filter: s.filter }))),
-      ),
-    ),
-  );
+  const merged = await rankedLists(asked, rankings, fields);
   return merged.length === 1 ? bestViewPerDocument(merged[0] as Hit[]) : rrf(merged);
+}
+
+/**
+ * A rebuild's reset: the whole store when another embedder built it, else only this tree (other
+ * trees sharing the store keep their rows); a paid embedder keeps its vector cache. Then the
+ * embedder is recorded.
+ */
+export async function startOver(store: Store, embedder: Embedder, tree: string): Promise<void> {
+  const keepVectors = embedder.paid === true;
+  const built = await store.embedder();
+  const current = embedderRecord(embedder);
+  if (built && !sameEmbedder(built, current)) await store.reset({ keepVectors });
+  else await store.resetTree(tree, { keepVectors });
+  await store.recordEmbedder(current);
 }
 
 export interface SearchIndexOptions {
@@ -219,10 +248,10 @@ export interface SearchIndexOptions {
 }
 
 const sameEmbedder = (a: EmbedderRecord, b: EmbedderRecord): boolean =>
-  a.id === b.id && a.revision === b.revision && a.route === b.route && a.model === b.model;
+  a.id === b.id && a.revision === b.revision;
 
-const embedderLabel = (r: Pick<EmbedderRecord, "id" | "revision" | "route" | "model">): string =>
-  r.route !== undefined ? `${r.id} ${r.route}/${r.model}` : `${r.id}@${r.revision}`;
+const embedderLabel = (r: Pick<EmbedderRecord, "id" | "revision">): string =>
+  `${r.id}@${r.revision}`;
 
 /**
  * Whether a shared store is fresh for its source: built at the source's head, or at a commit since
@@ -399,17 +428,7 @@ export class SearchIndex {
       lock,
       rebuild || before
         ? async (store) => {
-            if (rebuild) {
-              // A store holds one embedder's vectors: a rebuild by another embedder starts the
-              // whole store over; by the same one it starts over only this tree, so other trees
-              // sharing the store keep their rows.
-              const keepVectors = this.embedder.paid === true;
-              const built = await store.embedder();
-              const current = embedderRecord(this.embedder);
-              if (built && !sameEmbedder(built, current)) await store.reset({ keepVectors });
-              else await store.resetTree(this.tree, { keepVectors });
-              await store.recordEmbedder(current);
-            }
+            if (rebuild) await startOver(store, this.embedder, this.tree);
             await before?.(store);
           }
         : undefined,
@@ -420,8 +439,8 @@ export class SearchIndex {
   /**
    * One embedder per index: a store built by another embedder is rebuilt, never mixed. With
    * `sameTablesOnly`, a LanceDB store whose recorded embedder has another `id@revision` passes,
-   * as that revision ranks in tables of its own; a route or model change on the same tables, or
-   * any change on a store without per-revision tables, still refuses.
+   * as that revision ranks in tables of its own; any change on a store without per-revision
+   * tables still refuses.
    */
   async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<void> {
     const built = await this.store.embedder();
@@ -442,21 +461,16 @@ export class SearchIndex {
   }
 
   async status(): Promise<{
-    embedder: Pick<EmbedderRecord, "id" | "revision" | "route" | "model">;
+    embedder: Pick<EmbedderRecord, "id" | "revision">;
     recordedEmbedder: EmbedderRecord | null;
     files: number;
     builtFrom: BuiltFrom | null;
     fresh: boolean;
   }> {
-    const { id, revision, route, model } = this.embedder;
+    const { id, revision } = this.embedder;
     const builtFrom = await this.store.builtFrom(this.tree);
     return {
-      embedder: {
-        id,
-        revision,
-        ...(route !== undefined && { route }),
-        ...(model !== undefined && { model }),
-      },
+      embedder: { id, revision },
       recordedEmbedder: (await this.store.embedder()) ?? null,
       files: (await this.store.sources(this.tree)).length,
       builtFrom: builtFrom ?? null,

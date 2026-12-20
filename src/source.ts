@@ -3,7 +3,6 @@
  * so the indexer and its tests depend on no app.
  */
 import { createHash } from "node:crypto";
-import { realpathSync } from "node:fs";
 import { GroveIndexError } from "./errors.ts";
 import type { FieldValue, Fields } from "./store.ts";
 
@@ -23,8 +22,15 @@ export interface SourceDocument {
 /** A document loaded on demand: the media's bytes and each image view to embed. */
 export interface LoadedDocument {
   bytes: Uint8Array;
+  /** The content hash when the caller already took it; otherwise taken of `bytes`. */
+  sha256?: string;
   /** One per view; a still image has one view named `""`. */
-  views: { view: string; image: Uint8Array }[];
+  views: {
+    view: string;
+    image: Uint8Array;
+    /** The view image's hash when the caller already took it; otherwise taken of `image`. */
+    sha256?: string;
+  }[];
 }
 
 export interface Source {
@@ -40,15 +46,6 @@ export interface Source {
 
 export const sha256Hex = (data: Uint8Array | string): string =>
   createHash("sha256").update(data).digest("hex");
-
-/**
- * The key of a folder's rows: the sha256 of its real path. The native realpath, so every
- * spelling of one folder gives one key: on Windows it expands 8.3 short names (a `RUNNER~1` temp
- * folder) and Git's forward-slash top level alike, which the JavaScript one leaves as they are.
- */
-export function treeKey(folder: string): string {
-  return sha256Hex(realpathSync.native(folder));
-}
 
 /** The text a document is full-text indexed and embedded by. */
 export function documentText(doc: SourceDocument, fields: Fields): string {

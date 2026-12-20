@@ -34,24 +34,51 @@ export interface RefreshOptions {
   fields: Fields;
   tree: string;
   onProgress?: (done: number, total: number) => void;
+  /** Paths neither removed nor refreshed: their rows and sources stay as they are. */
+  skip?: ReadonlySet<string>;
+  /** Whether to record built-from (default true). */
+  recordBuiltFrom?: boolean;
+}
+
+/** The items whose size, mtime or meta differ from what `known` holds, or that it lacks. */
+export function staleDocuments(
+  known: Map<string, SourceRow>,
+  items: SourceDocument[],
+  fields: Fields,
+): SourceDocument[] {
+  return items.filter((item) => {
+    const s = known.get(item.path);
+    return (
+      !s ||
+      s.size !== item.size ||
+      s.mtimeMs !== item.mtimeMs ||
+      s.meta !== documentMeta(item, fields)
+    );
+  });
 }
 
 export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   id: e.id,
   revision: e.revision,
-  ...(e.route !== undefined && { route: e.route }),
-  ...(e.model !== undefined && { model: e.model }),
   dimension: e.dimension,
 });
 
 export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
 
 /**
- * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Keyed by the stat
- * the index already trusts, so a changed file misses; each tree's entries are replaced by its
- * next `pendingWork` and deleted as `refreshTree` consumes them.
+ * Hashes `pendingWork` took, for `refreshTree` to reuse in the same paid run. Scoped to the store
+ * and the source object, so neither another index nor another request's content can answer for
+ * this one; within that, keyed by the stat the index already trusts, so a changed file misses.
+ * Each tree's entries are replaced by its next `pendingWork` and deleted as `refreshTree` consumes them.
  */
-const hashed = new Map<string, string>();
+const memos = new WeakMap<Store, WeakMap<Source, Map<string, string>>>();
+function memoFor(store: Store, source: Source): Map<string, string> {
+  let bySource = memos.get(store);
+  if (!bySource) memos.set(store, (bySource = new WeakMap()));
+  let m = bySource.get(source);
+  if (!m) bySource.set(source, (m = new Map()));
+  return m;
+}
 const hashKey = (tree: string, item: SourceDocument) =>
   `${tree}\0${item.path}\0${item.size}\0${item.mtimeMs}`;
 
@@ -61,8 +88,11 @@ const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
 export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   const { store, source, fields, tree } = o;
   const stats: RefreshStats = { written: 0, removed: 0, embeddedImages: 0, embeddedTexts: 0 };
-  const items = await source.list();
-  const known = new Map((await store.sources(tree)).map((s) => [s.path, s]));
+  const skip = o.skip ?? new Set<string>();
+  const items = (await source.list()).filter((i) => !skip.has(i.path));
+  const known = new Map(
+    (await store.sources(tree)).filter((s) => !skip.has(s.path)).map((s) => [s.path, s]),
+  );
   const listed = new Set(items.map((i) => i.path));
 
   const gone = [...known.keys()].filter((p) => !listed.has(p));
@@ -72,21 +102,16 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     stats.removed = gone.length;
   }
 
-  const stale = items.filter((item) => {
-    const s = known.get(item.path);
-    return (
-      !s ||
-      s.size !== item.size ||
-      s.mtimeMs !== item.mtimeMs ||
-      s.meta !== documentMeta(item, fields)
-    );
-  });
+  const stale = staleDocuments(known, items, fields);
   for (let i = 0; i < stale.length; i += BATCH) {
     await refreshBatch(o, stale.slice(i, i + BATCH), known, stats);
     o.onProgress?.(Math.min(i + BATCH, stale.length), stale.length);
   }
 
-  if (stats.written + stats.removed > 0 || !(await store.builtFrom(tree))) {
+  if (
+    o.recordBuiltFrom !== false &&
+    (stats.written + stats.removed > 0 || !(await store.builtFrom(tree)))
+  ) {
     const head = (await source.head?.()) ?? "";
     await store.recordBuiltFrom(tree, { head, at: new Date().toISOString() });
   }
@@ -121,29 +146,23 @@ export async function pendingWork(o: {
   const known = new Map((o.rebuild ? [] : await store.sources(tree)).map((s) => [s.path, s]));
   const listed = new Set(items.map((i) => i.path));
   const gone = [...known.keys()].filter((p) => !listed.has(p)).sort();
-  const stale = items.filter((item) => {
-    const s = known.get(item.path);
-    return (
-      !s ||
-      s.size !== item.size ||
-      s.mtimeMs !== item.mtimeMs ||
-      s.meta !== documentMeta(item, fields)
-    );
-  });
+  const stale = staleDocuments(known, items, fields);
 
+  const hashed = memoFor(store, source);
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
   const wanted = new Map<string, { sha256: string; view: string; image: boolean }>();
   const changed: string[][] = [];
   for (const item of stale) {
     const loaded = await source.load(item);
-    const sha256 = sha256Hex(loaded.bytes);
+    const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
     hashed.set(hashKey(tree, item), sha256);
     const meta = documentMeta(item, fields);
     const was = known.get(item.path);
     changed.push([item.path, String(item.size), String(item.mtimeMs), meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
     for (const v of loaded.views) {
-      wanted.set(vecKey(sha256, v.view), { sha256, view: v.view, image: true });
+      const viewSha = v.sha256 ?? sha256Hex(v.image);
+      wanted.set(vecKey(viewSha, ""), { sha256: viewSha, view: "", image: true });
     }
     const text = documentText(item, fields);
     wanted.set(vecKey(sha256Hex(text), TEXT_VIEW), {
@@ -180,9 +199,10 @@ async function refreshBatch(
     sha256: string;
     text: string;
     textSha: string;
-    views: { view: string; image: Uint8Array }[];
+    views: { view: string; image: Uint8Array; sha256: string }[];
   }[] = [];
 
+  const hashed = memoFor(store, source);
   for (const item of batch) {
     checkDocument(item, fields);
     const key = hashKey(tree, item);
@@ -204,11 +224,17 @@ async function refreshBatch(
       continue;
     }
     const loaded = await source.load(item);
-    const sha256 = memo ?? sha256Hex(loaded.bytes);
+    const sha256 = loaded.sha256 ?? memo ?? sha256Hex(loaded.bytes);
     sources.push({ tree, path: item.path, size: item.size, mtimeMs: item.mtimeMs, sha256, meta });
     if (identical(sha256)) continue;
     const text = documentText(item, fields);
-    toWrite.push({ item, sha256, text, textSha: sha256Hex(text), views: loaded.views });
+    toWrite.push({
+      item,
+      sha256,
+      text,
+      textSha: sha256Hex(text),
+      views: loaded.views.map((v) => ({ ...v, sha256: v.sha256 ?? sha256Hex(v.image) })),
+    });
   }
 
   // Vectors by content: the cache first, the embedder only for what it has never seen.
@@ -218,7 +244,7 @@ async function refreshBatch(
   >();
   for (const w of toWrite) {
     for (const v of w.views)
-      wanted.set(vecKey(w.sha256, v.view), { sha256: w.sha256, view: v.view, image: v.image });
+      wanted.set(vecKey(v.sha256, ""), { sha256: v.sha256, view: "", image: v.image });
     wanted.set(vecKey(w.textSha, TEXT_VIEW), { sha256: w.textSha, view: TEXT_VIEW, text: w.text });
   }
   const vectors = new Map<string, Float32Array>();
@@ -258,7 +284,7 @@ async function refreshBatch(
   }
 
   const rows: Row[] = toWrite.flatMap(({ item, sha256, text, textSha, views }) =>
-    (views.length ? views : [{ view: "" }]).map((v) => {
+    (views.length ? views : [{ view: "", sha256: undefined }]).map((v) => {
       return {
         key: `${tree}:${item.path}#${v.view}`,
         tree,
@@ -271,7 +297,7 @@ async function refreshBatch(
         fields: Object.fromEntries(
           Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),
         ) as Row["fields"],
-        imageVec: vectors.get(vecKey(sha256, v.view)),
+        imageVec: v.sha256 === undefined ? undefined : vectors.get(vecKey(v.sha256, "")),
         textVec: vectors.get(vecKey(textSha, TEXT_VIEW)),
       };
     }),

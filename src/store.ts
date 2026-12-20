@@ -103,7 +103,7 @@ export interface SourceRow {
   meta: string;
 }
 
-/** A cached vector, keyed by content: `view` is the image view, or `#text` for a text's vector. */
+/** A cached vector, keyed by content: `view` is `""` for an image (keyed by its own bytes) and `#text` for a text. */
 export interface CachedVector {
   sha256: string;
   view: string;
@@ -114,8 +114,6 @@ export interface CachedVector {
 export interface EmbedderRecord {
   id: string;
   revision: string;
-  route?: string;
-  model?: string;
   dimension: number;
 }
 
