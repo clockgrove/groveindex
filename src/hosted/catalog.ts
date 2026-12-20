@@ -1,10 +1,12 @@
 import type { EmbedderInput } from "../embedder.ts";
-import type { RouteName } from "./route.ts";
+import type { HostedInput, RouteName } from "./route.ts";
 
 export interface RouteInfo {
   baseURL: string;
   /** Published most inputs one request may carry (see `source`). */
   maxInputs: number;
+  /** How many single-request calls may run at once. */
+  concurrency: number;
   source: string;
 }
 
@@ -12,56 +14,66 @@ export const ROUTES: Record<RouteName, RouteInfo> = {
   openai: {
     baseURL: "https://api.openai.com/v1",
     maxInputs: 2048,
+    concurrency: 1,
     source:
       "https://platform.openai.com/docs/api-reference/embeddings/create (array of at most 2048)",
   },
   google: {
     baseURL: "https://generativelanguage.googleapis.com/v1beta",
     maxInputs: 100,
+    concurrency: 1,
     source: "https://ai.google.dev/api/embeddings (batchEmbedContents takes at most 100 requests)",
   },
   mistral: {
     baseURL: "https://api.mistral.ai/v1",
     maxInputs: 32,
+    concurrency: 1,
     source:
       "https://docs.mistral.ai/api/endpoint/embeddings (Mistral's API reference states no per-request limit; 32 is kept as the route's batch size)",
   },
   bedrock: {
     baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
     maxInputs: 1,
+    concurrency: 4,
     source:
-      "https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-titan-embed-text.html (one inputText per InvokeModel)",
+      "https://docs.aws.amazon.com/bedrock/latest/userguide/model-parameters-titan-embed-mm.html and https://docs.aws.amazon.com/nova/latest/nova2-userguide/embeddings-schema.html (one input per InvokeModel)",
   },
   cohere: {
     baseURL: "https://api.cohere.com",
     maxInputs: 96,
+    concurrency: 1,
     source: "https://docs.cohere.com/reference/embed (texts: at most 96 per call)",
   },
   voyage: {
     baseURL: "https://api.voyageai.com/v1",
     maxInputs: 128,
+    concurrency: 1,
     source:
       "voyage-ai-provider's embedding models take at most 128 values per call (maxEmbeddingsPerCall)",
   },
   jina: {
     baseURL: "https://api.jina.ai/v1",
     maxInputs: 2048,
+    concurrency: 1,
     source:
       "https://jina.ai/embeddings (up to 2048 sentences per request); https://api.jina.ai/openapi.json (POST /v1/embeddings)",
   },
   twelvelabs: {
     baseURL: "https://api.twelvelabs.io/v1.3",
     maxInputs: 1,
+    concurrency: 1,
     source: "https://docs.twelvelabs.io/ (each embed task takes one input)",
   },
   gateway: {
     baseURL: "https://ai-gateway.vercel.sh/v3/ai",
     maxInputs: 32,
+    concurrency: 1,
     source: "https://vercel.com/docs/ai-gateway (the upstream vendor's limit, see GATEWAY_LIMITS)",
   },
   openrouter: {
     baseURL: "https://openrouter.ai/api/v1",
     maxInputs: 32,
+    concurrency: 1,
     source:
       "https://openrouter.ai/docs/api-reference/embeddings (the upstream vendor's limit, see GATEWAY_LIMITS)",
   },
@@ -97,7 +109,7 @@ export interface CatalogModel {
   model: string;
   /** The model's version, or its name when the vendor publishes no separate version. */
   version: string;
-  inputs: EmbedderInput[];
+  inputs: HostedInput[];
   dims: number;
   /** Other dimensions the model can be asked for. */
   allowedDims: number[];
@@ -111,7 +123,7 @@ const m = (
   vendor: string,
   model: string,
   dims: number,
-  inputs: EmbedderInput[] = ["text"],
+  inputs: HostedInput[] = ["text"],
   allowedDims: number[] = [],
   jobInputs?: EmbedderInput[],
 ): CatalogModel => ({
@@ -126,7 +138,7 @@ const m = (
   ...(jobInputs === undefined ? {} : { jobInputs }),
 });
 
-const both: EmbedderInput[] = ["text", "image"];
+const both: HostedInput[] = ["text", "image"];
 const THROUGH_GATEWAY = (route: "gateway" | "openrouter"): CatalogModel[] => [
   m(route, "openai", "text-embedding-3-small", 1536, ["text"], [512]),
   m(route, "google", "gemini-embedding-001", 3072, ["text"], [768, 1536]),
@@ -162,8 +174,15 @@ export const CATALOG: readonly CatalogModel[] = [
   m("jina", "jina", "jina-embeddings-v4", 2048, both, [128, 256, 512, 1024]),
   m("jina", "jina", "jina-clip-v2", 1024, both, [64, 128, 256, 512, 768]),
   m("bedrock", "amazon", "amazon.titan-embed-text-v2:0", 1024, ["text"], [256, 512]),
-  // The AI SDK's Bedrock provider embeds text only, so this route offers the image model's text side.
-  m("bedrock", "amazon", "amazon.titan-embed-image-v1", 1024, ["text"], [256, 384]),
+  m("bedrock", "amazon", "amazon.titan-embed-image-v1", 1024, both, [256, 384]),
+  m(
+    "bedrock",
+    "amazon",
+    "amazon.nova-2-multimodal-embeddings-v1:0",
+    3072,
+    ["text", "image", "document", "audio", "video"],
+    [1024, 384, 256],
+  ),
   m(
     "twelvelabs",
     "twelvelabs",

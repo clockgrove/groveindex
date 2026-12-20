@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { imageMime, imagePixels, mediaSeconds } from "../src/hosted/media.ts";
+import {
+  audioFormat,
+  imageMime,
+  imagePixels,
+  mediaSeconds,
+  videoFormat,
+} from "../src/hosted/media.ts";
 
 const bytes = (...parts: (number[] | string)[]) =>
   Uint8Array.from(
@@ -43,6 +49,43 @@ describe("image headers", () => {
     assert.throws(() => imageMime(bytes([0x47, 0x49, 0, 0])), /png, jpeg, webp or gif/);
     assert.equal(imagePixels(bytes([0x89, 0x50, 0x4e, 0x47])), undefined);
     assert.equal(imagePixels(new Uint8Array()), undefined);
+  });
+});
+
+describe("audio and video containers", () => {
+  it("tells mp3 frames from ADTS AAC and other MPEG layers", () => {
+    assert.equal(audioFormat(bytes([0xff, 0xfb, 0x90, 0x64])), "mp3");
+    assert.equal(audioFormat(bytes([0xff, 0xf3, 0x48, 0xc4])), "mp3");
+    assert.equal(audioFormat(bytes("ID3", [4, 0, 0])), "mp3");
+    assert.equal(audioFormat(bytes("RIFF", [0, 0, 0, 0], "WAVE")), "wav");
+    assert.equal(audioFormat(bytes("OggS", [0, 2])), "ogg");
+    for (const aac of [
+      [0xff, 0xf1, 0x50, 0x80],
+      [0xff, 0xf9, 0x50, 0x80],
+    ]) {
+      assert.throws(() => audioFormat(bytes(aac)), /mp3, wav or ogg/);
+    }
+    // MPEG-1 Layer II, and Layer III with the reserved bitrate index.
+    assert.throws(() => audioFormat(bytes([0xff, 0xfd, 0x90, 0x64])), /mp3, wav or ogg/);
+    assert.throws(() => audioFormat(bytes([0xff, 0xfb, 0xf0, 0x64])), /mp3, wav or ogg/);
+  });
+
+  it("names each container Bedrock lists, QuickTime and MPEG in every opening", () => {
+    const iso = (box: string, brand = "") => bytes([0, 0, 0, 0x14], box, brand);
+    assert.equal(videoFormat(iso("ftyp", "mp42")), "mp4");
+    assert.equal(videoFormat(iso("ftyp", "qt  ")), "mov");
+    assert.equal(videoFormat(iso("ftyp", "3gp4")), "3gp");
+    for (const atom of ["moov", "mdat", "wide", "free", "skip", "pnot"]) {
+      assert.equal(videoFormat(iso(atom)), "mov");
+    }
+    assert.equal(videoFormat(bytes([0, 0, 1, 0xba, 0x44])), "mpeg");
+    assert.equal(videoFormat(bytes([0, 0, 1, 0xb3, 0x14])), "mpeg");
+    assert.equal(videoFormat(bytes([0x1a, 0x45, 0xdf, 0xa3], "....webm")), "webm");
+    assert.equal(videoFormat(bytes([0x1a, 0x45, 0xdf, 0xa3], "matroska")), "mkv");
+    assert.equal(videoFormat(bytes("FLV", [1])), "flv");
+    assert.equal(videoFormat(bytes([0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11])), "wmv");
+    assert.throws(() => videoFormat(bytes([0, 0, 1, 0xb5])), /Bedrock accepts/);
+    assert.throws(() => videoFormat(bytes("RIFF", [0, 0, 0, 0], "AVI ")), /Bedrock accepts/);
   });
 });
 

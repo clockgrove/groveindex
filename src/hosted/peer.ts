@@ -3,6 +3,8 @@ import { GroveIndexError } from "../errors.ts";
 /** The optional peer packages hosted routes load, each at the one version this release is tested with. */
 export const PEERS = {
   ai: "7.1.1",
+  "@aws-sdk/client-bedrock-runtime": "3.1194.0",
+  "@aws-sdk/credential-provider-ini": "3.974.2",
   "@ai-sdk/cohere": "4.0.101",
   "@ai-sdk/gateway": "4.0.163",
   "@ai-sdk/google": "4.0.146",

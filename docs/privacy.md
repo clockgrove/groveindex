@@ -22,7 +22,7 @@ A hosted embedder sends these to its route:
 - `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`), pinned to one upstream vendor with fallbacks off. Every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options.
 - `openrouter`: texts to `openrouter.ai`, pinned to one upstream vendor with fallbacks off.
 - `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.
-- `bedrock`: texts to `bedrock-runtime.<region>.amazonaws.com`.
+- `bedrock`: texts, image bytes, and for Nova document page images, audio and video bytes to `bedrock-runtime.<region>.amazonaws.com` (or the caller's `baseURL`), with the key from the variable named or the named profile's signature.
 - `cohere`: texts and image bytes (data URIs) to `api.cohere.com`; `voyage`: texts, and image bytes (data URIs) for the multimodal models, to `api.voyageai.com`; `jina`: texts and image bytes to `api.jina.ai`.
 - `twelvelabs`: texts, image bytes, audio and video to `api.twelvelabs.io`, media as embedding tasks.
 

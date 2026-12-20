@@ -265,25 +265,3 @@ export const voyage = sdkRoute("voyage", async (ctx) => {
     },
   };
 });
-
-export const bedrock = (ctx: RouteContext): RouteClient => {
-  if (ctx.region === undefined || ctx.region === "") {
-    throw new GroveIndexError("invalid_input", "the bedrock route needs a region");
-  }
-  const region = ctx.region;
-  return sdkRoute("bedrock", async (c) => {
-    const { createAmazonBedrock } = await import("@ai-sdk/amazon-bedrock");
-    // An explicit baseURL (the caller's, else the region's host), region and apiKey keep the SDK
-    // from reading AWS_* variables or signing with SigV4.
-    const provider = createAmazonBedrock({
-      apiKey: c.key,
-      region,
-      baseURL: c.baseURL,
-      fetch: c.fetch,
-    });
-    return {
-      model: textModel(provider, c.model),
-      providerOptions: { bedrock: { dimensions: c.dimension } },
-    };
-  })(ctx);
-};

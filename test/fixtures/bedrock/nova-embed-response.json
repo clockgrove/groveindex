@@ -1,0 +1,3 @@
+{
+  "embeddings": [{ "embeddingType": "TEXT", "embedding": [3, 4], "truncatedCharLength": 0 }]
+}

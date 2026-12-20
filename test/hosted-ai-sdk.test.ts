@@ -102,17 +102,6 @@ const CASES: Case[] = [
       embeddings: Array.from({ length: n }, (_, i) => ({ values: vec(dim, i) })),
     }),
   },
-  {
-    route: "bedrock",
-    vendor: "amazon",
-    model: "amazon.titan-embed-text-v2:0",
-    dim: 256,
-    limit: 1,
-    host: "bedrock-runtime.eu-west-1.amazonaws.com",
-    region: "eu-west-1",
-    count: () => 1,
-    respond: (_n, dim) => ({ embedding: vec(dim, 0), inputTextTokenCount: 3 }),
-  },
 ];
 
 function recorder(respond: (seen: Seen) => Response) {
@@ -278,39 +267,6 @@ describe("hosted embedders through the AI SDK routes", () => {
         ?.outputDimensionality,
       768,
     );
-  });
-
-  it("bedrock sends to the caller's baseURL over the region's host", async () => {
-    const c = CASES.find((x) => x.route === "bedrock")!;
-    const rec = recorder((s) => json(c.respond(c.count(s.body), c.dim)));
-    await hostedEmbedder({
-      route: "bedrock",
-      vendor: c.vendor,
-      model: c.model,
-      dimension: c.dim,
-      region: "eu-west-1",
-      baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
-      key: { keyEnv: "TEST_KEY" },
-      env: { TEST_KEY: KEY },
-      fetch: rec.fn,
-    }).embedTexts(["a"]);
-    assert.equal(rec.seen[0]?.url.host, "bedrock-runtime.us-east-1.amazonaws.com");
-  });
-
-  it("bedrock without a region is invalid_input", async () => {
-    const rec = recorder(() => json({}));
-    await assert.rejects(
-      hostedEmbedder({
-        route: "bedrock",
-        vendor: "amazon",
-        model: "amazon.titan-embed-text-v2:0",
-        key: { keyEnv: "TEST_KEY" },
-        env: { TEST_KEY: KEY },
-        fetch: rec.fn,
-      }).embedTexts(["a"]),
-      (e: unknown) => (e as { code: string }).code === "invalid_input",
-    );
-    assert.equal(rec.seen.length, 0);
   });
 });
 
