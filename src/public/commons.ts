@@ -70,7 +70,9 @@ const BREAKS = new Set(
 );
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 const TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[\s/][^<>]*)?)>/g;
-const HIDDEN = /\bstyle\s*=\s*(["'])[^"']*\bdisplay\s*:\s*none\b[^"']*\1/i;
+const STYLE = /\bstyle\s*=\s*("[^"]*"|'[^']*')/i;
+const hidden = (attrs: string): boolean =>
+  /\bdisplay\s*:\s*none\b/i.test(STYLE.exec(attrs)?.[1] ?? "");
 
 /**
  * Drops elements hidden with `display: none` (Commons' Wikidata `title QS:`/`label QS:` blocks)
@@ -90,7 +92,7 @@ const visible = (html: string): string => {
       const i = open.findLastIndex((e) => e.name === name);
       if (i >= 0) open.length = i;
     } else if (!VOID.has(name) && !attrs.trimEnd().endsWith("/")) {
-      open.push({ name, hidden: HIDDEN.test(attrs) });
+      open.push({ name, hidden: hidden(attrs) });
     }
   }
   if (!open.some((e) => e.hidden)) out += html.slice(at);
