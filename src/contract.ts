@@ -58,6 +58,8 @@ export interface IndexDescription {
     language?: string;
   };
   fields: Fields;
+  /** Converter ids the collection's settings name; a hosted converter runs only when named here or in the call. */
+  convertWith?: string[];
 }
 
 /**
@@ -152,6 +154,54 @@ export interface SyncResult {
 /** What a hosted space's pending work costs: a figure, or `"unknown"` where the price is unpublished or the work unmeasured; never 0 for lack of knowledge. */
 export type Price = { usd: number } | "unknown";
 
+/** Conversion work a sync would run, forecast without converting. */
+export interface ConversionForecast {
+  /** Files that would be converted: no conversion of them by their converter's current revision is kept. */
+  files: number;
+  /** Their pages, as each converter counts or estimates them. */
+  pages: number;
+  /** Conversions a hosted converter would run, by converter; it runs only when named. */
+  hosted: { converter: string; files: number; pages: number; price: Price }[];
+  /** The ids of the documents that would be converted. */
+  ids: string[];
+}
+
+/** A converter that would improve results but cannot run here, and the command that installs what it needs. */
+export interface MissingConverter {
+  converter: string;
+  peer: string;
+  version: string;
+  install: string;
+  reason?: string;
+}
+
+/** A warning or failure one file's conversion reported. */
+export interface ConversionWarning {
+  id: string;
+  code: string;
+  message: string;
+  converter?: string;
+}
+
+/** A kept conversion made by an older revision of its converter. */
+export interface StaleConversion {
+  id: string;
+  converter: string;
+  revision: string;
+  current: string;
+  reason: "source_missing" | "converter_revised";
+  message: string;
+}
+
+/** What a source's conversions report. */
+export interface ConversionStatus {
+  /** The converters that can run here. */
+  converters: string[];
+  missing: MissingConverter[];
+  warnings: ConversionWarning[];
+  stale: StaleConversion[];
+}
+
 /** The work a sync would do, counted without embedding anything; totals are over spaces. `price` totals the hosted spaces, `"unknown"` if any is. */
 export interface PendingResult {
   needed: string[];
@@ -173,6 +223,8 @@ export interface PendingResult {
   audioWindows: number;
   transcribeSeconds: number;
   fingerprint: string;
+  /** Present when the source converts; counted before any conversion runs. */
+  conversion?: ConversionForecast;
 }
 
 export interface FindQuery {
@@ -311,6 +363,8 @@ export interface IndexStatus {
   fresh: boolean;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
+  /** The source's conversions, when it converts. */
+  conversion?: ConversionStatus;
   /** One entry per hosted space, only when `checkDrift` was asked. */
   drift?: SpaceDrift[];
 }
@@ -660,13 +714,19 @@ export async function pendingSource(
   if (o.rebuild !== undefined) request.rebuild = o.rebuild;
   if (source.origin !== undefined) request.origin = source.origin;
   const first = await index.pending(request);
-  if (first.needed.length === 0) return first;
-
   const needed = new Set(first.needed);
+  const forecast = source.forecastConversions
+    ? await source.forecastConversions(docs.filter((d) => needed.has(d.id)))
+    : undefined;
+  const withForecast = (r: PendingResult): PendingResult =>
+    forecast === undefined ? r : { ...r, conversion: forecast };
+  if (first.needed.length === 0) return withForecast(first);
+
+  const converting = new Set(forecast?.ids);
   const withContent: SyncDocument[] = [];
   for (const [i, doc] of docs.entries()) {
     const entry = documents[i] as SyncDocument;
-    if (!needed.has(doc.id)) {
+    if (!needed.has(doc.id) || converting.has(doc.id)) {
       withContent.push(entry);
       continue;
     }
@@ -682,5 +742,5 @@ export async function pendingSource(
   const second: SyncRequest = { documents: withContent };
   if (o.rebuild !== undefined) second.rebuild = o.rebuild;
   if (source.origin !== undefined) second.origin = source.origin;
-  return index.pending(second);
+  return withForecast(await index.pending(second));
 }

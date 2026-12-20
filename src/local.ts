@@ -100,6 +100,8 @@ export interface LocalIndexOptions {
   transcriber?: Transcriber;
   /** The language the collection's speech is in; detected per document when absent. */
   language?: string;
+  /** Converter ids the collection's settings name, the only way besides the call a hosted converter runs. */
+  convertWith?: string[];
   fields: Fields;
   /** Where the rows live: a StoreSpec for openStore (default { dir }), or an open Store. */
   store?: StoreSpec | Store;
@@ -246,6 +248,8 @@ export class LocalIndex implements Index {
         },
       }),
       fields: { ...this.o.fields },
+      ...(this.o.convertWith !== undefined &&
+        this.o.convertWith.length > 0 && { convertWith: [...this.o.convertWith] }),
     };
   }
 
@@ -926,6 +930,7 @@ export class LocalIndex implements Index {
     const recorded = engine.recordedEmbedder;
     // The decoders are the source's: it decodes, so the report describes what runs.
     const decoders = this.o.source?.decoders?.();
+    const conversion = await this.o.source?.conversionStatus?.();
     return {
       collection: this.collection,
       backend: "local",
@@ -938,6 +943,7 @@ export class LocalIndex implements Index {
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
       ...(decoders !== undefined && { decoders }),
+      ...(conversion !== undefined && { conversion }),
       ...(options?.checkDrift === true && { drift: await checkDrift(this.store, this.spaces) }),
     };
   }
