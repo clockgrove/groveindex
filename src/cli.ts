@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { Command, CommanderError } from "commander";
 import type { Example, FindQuery, Index } from "./contract.ts";
@@ -14,6 +15,8 @@ import {
   packageVersion,
   indexFolder,
   openSurfaceIndex,
+  parsePutBody,
+  readStdin,
   type SurfaceOptions,
   setup,
 } from "./surface.ts";
@@ -21,6 +24,8 @@ import {
 export interface Io {
   stdout: (text: string) => void;
   stderr: (text: string) => void;
+  /** The whole of standard input; reads the process's when absent. */
+  stdin?: () => Promise<string>;
 }
 
 interface Globals extends SurfaceOptions {
@@ -183,6 +188,46 @@ function build(io: Io): Command {
       }
     });
 
+  sub("put")
+    .description("index documents by id: markdown with frontmatter, JSON, or JSONL")
+    .argument("[file]", "the file to read; standard input when absent or -")
+    .option("--id <id>", "the id of a markdown document")
+    .action(async (file: string | undefined, o: { id?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      let body: string;
+      if (file === undefined || file === "-") {
+        body = await (io.stdin ?? readStdin)();
+      } else {
+        try {
+          body = await readFile(file, "utf8");
+        } catch (e) {
+          throw invalid(`Cannot read "${file}".`, (e as NodeJS.ErrnoException).code);
+        }
+      }
+      const documents = parsePutBody(body, o.id);
+      const index = await openSurfaceIndex(g);
+      try {
+        const r = await index.put(documents);
+        print(g, r, `put: ${r.written.length} written, ${r.unchanged.length} unchanged`);
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("remove")
+    .description("remove documents you put, by id")
+    .argument("<ids...>", "document ids")
+    .action(async (ids: string[], _o, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g);
+      try {
+        const r = await index.remove(ids);
+        print(g, r, `removed: ${r.removed}`);
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
   sub("find")
     .description("find documents by words, by example files, or both")
     .argument("[words...]", "words to search for")
@@ -301,6 +346,7 @@ function build(io: Io): Command {
       let opened: Index | undefined;
       await serveMcpStdio({
         folder: g.folder,
+        readsFiles: true,
         index: async () => {
           opened ??= await openSurfaceIndex(g);
           return opened;
