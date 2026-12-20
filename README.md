@@ -106,6 +106,13 @@ Video is indexed as frames at scene changes, plus its audio track (FFmpeg is nee
 1. clips/market.mp4  0.0656  image 1:12.0–1:20.0
 ```
 
+Documents. A folder of PDF, Word, PowerPoint, Excel, email, HTML, subtitle, CSV, Markdown and text files is searchable by its words, converted through GroveConvert, and a hit names the page, section, slide, sheet range or moment it came from:
+
+```sh
+gidx index ~/documents
+gidx find quarterly budget
+```
+
 Podcast feeds. Each episode is a document, and a hit is a moment in an episode:
 
 ```sh
@@ -353,6 +360,7 @@ In local mode with the models installed, GroveIndex sends nothing. Each row belo
 | Source or media                         | What is sent, and where                                                                                                                                                                                                           |
 | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Folder images, audio and video          | Nothing. Local models rank them.                                                                                                                                                                                                  |
+| Folder documents                        | Nothing, unless you name a hosted converter with `--convert-with`; then the document goes to that service.                                                                                                                        |
 | Model setup                             | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails.                                                                                                                                        |
 | Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                                        |
 | Web pages                               | The local browser loads each page, from the page's own hosts. `gidx setup web` downloads the browser.                                                                                                                             |
@@ -402,7 +410,7 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 
 SigLIP 2 is about 690 MB. Whisper base is the default speech model; `--speech whisper-large-v3-turbo` or `--speech moonshine-base` chooses another. Every file is pinned by commit and sha256, and checked on setup.
 
-- Node 24 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
+- Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - Optional: [FFmpeg](https://ffmpeg.org) on `PATH`, for audio other than WAV and for video.
 - Optional: a browser for web pages, chosen by `gidx setup web`.
 

@@ -68,6 +68,19 @@ const { hits } = await index.find({ words: "revenue doubled" });
 
 A web scrape or crawl result in the `firecrawl` format, and a retrieve or blob fetch in the `workiq` format, are mapped to documents before they are put. The fields they use are `FORMAT_FIELDS`. [Agent push](agents.md) shows the flows and the mappings.
 
+## Documents in a folder
+
+`gidx index` and `folderSource` read a folder's files as documents. A file with an image extension (`png`, `jpg`, `jpeg`, `webp`, `gif`), an audio extension or a video extension is native: it is embedded as the media itself, as [the folder source](cli.md#gidx-index) describes. Every other file is converted to a canonical document through GroveConvert (`@clockgrove/groveconvert`), so PDF, Word, PowerPoint, Excel, email, HTML, subtitles, CSV and Markdown become searchable by their words. Plain text and JSON are read by GroveIndex's own reader. A hit names where it came from: the page, section, slide, sheet range or moment.
+
+The converter is chosen by id. Converters the call or the collection's settings name run first, for the media types they accept; then GroveConvert's own local choice. A hosted converter, which sends the file off the machine, runs only when named: by the call (`convertWith`, `gidx index --convert-with <id>`) or by the collection's settings (`convertWith` when opening the local index). A file that no converter accepts is indexed by its fields and listed as a warning in `gidx status`.
+
+Under the state directory, `conversions/` keeps:
+
+- `documents/`: the canonical document and its extracted assets, keyed by the source's sha256, the converter's id, its revision and a hash of its options. A file with a kept conversion is not converted again.
+- `folders/`: one ledger per folder, holding provenance only: path, sha256, size, media type, converter id and revision, and warnings.
+
+No source file's bytes are kept. A change of a converter's revision converts the file again at the next index. When a source is gone, its conversion is kept and reported stale with the reason `source_missing`.
+
 ## What is kept
 
 Only the canonical document (its markdown, as full text, and its views) and the provenance:
