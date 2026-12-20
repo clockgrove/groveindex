@@ -69,7 +69,7 @@ A hosted embedder sends its route the key from the variable named and the inputs
 
 OpenAI, Google, Cohere, Voyage, Jina, Mistral, Twelve Labs and Bedrock document no per-request retention or training option for embeddings, so none is sent; their account or organisation settings govern it. The caller's own vendor account governs retention, so each requires `retention: "provider-terms"` and fails as `invalid_input` naming the option without it.
 
-`hostedEmbedder({ ..., retention })` takes `"zero"` (the default) or `"provider-terms"`; `embedder.hosted.retention` reports it. `"zero"` asks the route for zero data retention, and a model with no zero-data-retention host fails. `"provider-terms"` sends no such request, so the host's own terms apply. The index records the terms that applied to each hosted embedder, and once any run sent data under `"provider-terms"`, the record stays `"provider-terms"` until a rebuild; `gidx status` and the `status` tool report it (see [gidx status](cli.md#gidx-status)). On the CLI, `--allow-retention` sets `"provider-terms"`.
+`hostedEmbedder({ ..., retention })` takes `"zero"` (the default) or `"provider-terms"`; `embedder.hosted.retention` reports it. `"zero"` asks the route for zero data retention, and a model with no zero-data-retention host fails. `"provider-terms"` sends no such request, so the host's own terms apply. The index records the terms that applied to each hosted embedder, and once any run sent data under `"provider-terms"`, the record stays `"provider-terms"` while the index holds that embedder's vectors, a rebuild included; `gidx status` and the `status` tool report it (see [gidx status](cli.md#gidx-status)). On the CLI, `--allow-retention` sets `"provider-terms"`.
 
 ## Hosted converters
 

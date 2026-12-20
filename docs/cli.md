@@ -253,7 +253,7 @@ retention embedder openrouter/google/gemini-embedding-2: zero
 
 There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). `--json` carries the same object that `gidx setup --json` prints, as `baseline`.
 
-There is one `retention embedder <id>: <terms>` or `retention converter <id>: <terms>` line per hosted embedder (space) and hosted converter the index used, with the terms (`zero` or `provider-terms`) that applied; once any run sent data under `provider-terms`, the record stays `provider-terms` until a rebuild. `--json` carries `retention: [{ kind: "embedder" | "converter", id, retention }]`, absent when the index used no hosted model.
+There is one `retention embedder <id>: <terms>` or `retention converter <id>: <terms>` line per hosted embedder (space) and hosted converter the index used, with the terms (`zero` or `provider-terms`) that applied; once any run sent data under `provider-terms`, the record stays `provider-terms` while the index holds that embedder's vectors, a rebuild included. `--json` carries `retention: [{ kind: "embedder" | "converter", id, retention }]`, absent when the index used no hosted model.
 
 `gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
 
