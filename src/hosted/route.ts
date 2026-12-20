@@ -44,8 +44,6 @@ export interface RouteContext {
   baseURL: string;
   fetch: typeof fetch;
   region?: string;
-  /** Route only to zero-data-retention endpoints (openrouter only). */
-  zdr?: boolean;
   /** Route only to providers that do not collect data (openrouter only). */
   dataCollection?: "deny";
   /** The OpenRouter provider slug to pin (openrouter only). */

@@ -7,7 +7,6 @@ import { hostedEmbedder } from "../src/hosted/embedder.ts";
 
 const fixture = (name: string) =>
   JSON.parse(readFileSync(new URL(`./fixtures/bedrock/${name}.json`, import.meta.url), "utf8"));
-const TITAN_IMAGE = fixture("titan-embed-image-response");
 const NOVA = fixture("nova-embed-response");
 const THROTTLED = fixture("throttling-response");
 
@@ -89,7 +88,6 @@ const ok = (template: unknown, dim: number): Reply => {
   return { statusCode: 200, json: t };
 };
 
-const TITAN = "amazon.titan-embed-image-v1";
 const NOVA_ID = "amazon.nova-2-multimodal-embeddings-v1:0";
 
 function embedder(
@@ -171,48 +169,15 @@ describe("bedrock route", () => {
     assert.ok(!wire.includes(SENTINEL), wire);
   };
 
-  it("titan image: text and image requests carry the documented bodies", async () => {
-    const h = handler((_s, _d) => ok(TITAN_IMAGE, 256));
-    const e = embedder(TITAN, h, { dimension: 256 });
-    const [t] = await e.embedTexts(["a boat"]);
-    const [i] = await e.embedImages!([png]);
-    assert.equal(h.seen.length, 2);
-    for (const s of h.seen) {
-      assert.equal(s.method, "POST");
-      assert.equal(s.hostname, `bedrock-runtime.${REGION}.amazonaws.com`);
-      assert.equal(s.path, `/model/${TITAN}/invoke`);
-      noSentinel(s);
-    }
-    assert.deepEqual(h.seen[0]?.body, {
-      inputText: "a boat",
-      embeddingConfig: { outputEmbeddingLength: 256 },
-    });
-    assert.deepEqual(h.seen[1]?.body, {
-      inputImage: Buffer.from(png).toString("base64"),
-      embeddingConfig: { outputEmbeddingLength: 256 },
-    });
-    for (const v of [t!, i!]) {
-      assert.equal(v.length, 256);
-      assert.ok(Math.abs(v[0]! - 0.6) < 1e-6 && Math.abs(v[1]! - 0.8) < 1e-6);
-    }
-    assert.deepEqual(e.inputs, ["text", "image"]);
-  });
-
-  it("titan text v2 sends dimensions and normalize", async () => {
-    const h = handler(() => ok(fixture("titan-embed-text-response"), 512));
-    await embedder("amazon.titan-embed-text-v2:0", h, { dimension: 512 }).embedTexts(["x"]);
-    assert.deepEqual(h.seen[0]?.body, { inputText: "x", dimensions: 512, normalize: true });
-  });
-
   it("sends to the caller's baseURL over the region's host", async () => {
-    const h = handler(() => ok(TITAN_IMAGE, 256));
-    await embedder(TITAN, h, {
+    const h = handler(() => ok(NOVA, 256));
+    await embedder(NOVA_ID, h, {
       dimension: 256,
       baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
     }).embedTexts(["a"]);
     assert.equal(h.seen.length, 1);
     assert.equal(h.seen[0]?.hostname, "bedrock-runtime.us-east-1.amazonaws.com");
-    assert.equal(h.seen[0]?.path, `/model/${TITAN}/invoke`);
+    assert.equal(h.seen[0]?.path, "/model/amazon.nova-2-multimodal-embeddings-v1%3A0/invoke");
     noSentinel(h.seen[0]!);
   });
 
@@ -290,8 +255,8 @@ describe("bedrock route", () => {
   });
 
   it("keyEnv mode sends the key as a bearer token and never the default chain", async () => {
-    const h = handler(() => ok(TITAN_IMAGE, 1024));
-    await embedder(TITAN, h).embedTexts(["a"]);
+    const h = handler(() => ok(NOVA, 3072));
+    await embedder(NOVA_ID, h).embedTexts(["a"]);
     const s = h.seen[0]!;
     assert.equal(s.headers.authorization, `Bearer ${BEARER}`);
     assert.equal(s.hostname, `bedrock-runtime.${REGION}.amazonaws.com`);
@@ -300,8 +265,8 @@ describe("bedrock route", () => {
   });
 
   it("profile mode signs with the named profile only", async () => {
-    const h = handler(() => ok(TITAN_IMAGE, 1024));
-    const e = embedder(TITAN, h, { key: { profile: "team" }, env: {} });
+    const h = handler(() => ok(NOVA, 3072));
+    const e = embedder(NOVA_ID, h, { key: { profile: "team" }, env: {} });
     assert.deepEqual(
       { profile: e.hosted.profile, keyEnv: e.hosted.keyEnv },
       { profile: "team", keyEnv: undefined },
@@ -318,8 +283,8 @@ describe("bedrock route", () => {
   });
 
   it("refuses a profile on another route and a wrong number of key forms", () => {
-    const h = handler(() => ok(TITAN_IMAGE, 1024));
-    const base = { route: "openai", vendor: "openai", model: "text-embedding-3-small" } as const;
+    const h = handler(() => ok(NOVA, 3072));
+    const base = { route: "openai", vendor: "openai", model: "text-embedding-3-large" } as const;
     const code = (f: () => unknown) => {
       try {
         f();
@@ -334,7 +299,7 @@ describe("bedrock route", () => {
     );
     for (const key of [{}, { keyEnv: "" }, { profile: "" }, { keyEnv: "K", profile: "team" }]) {
       assert.equal(
-        code(() => embedder(TITAN, h, { key, env: { K: "v" } })),
+        code(() => embedder(NOVA_ID, h, { key, env: { K: "v" } })),
         "invalid_input",
         JSON.stringify(key),
       );
@@ -343,28 +308,17 @@ describe("bedrock route", () => {
   });
 
   it("accepts each allowed dimension and refuses another before any call", async () => {
-    const allowed: [string, number[], number][] = [
-      [TITAN, [1024, 384, 256], 512],
-      [NOVA_ID, [3072, 1024, 384, 256], 512],
-    ];
-    for (const [model, dims, bad] of allowed) {
-      const h = handler((_s) => ok(model === TITAN ? TITAN_IMAGE : NOVA, 0));
-      for (const dim of dims) {
-        const hh = handler(() => ok(model === TITAN ? TITAN_IMAGE : NOVA, dim));
-        await embedder(model, hh, { dimension: dim }).embedTexts(["a"]);
-        const body = hh.seen[0]!.body;
-        const sent =
-          model === TITAN
-            ? body.embeddingConfig.outputEmbeddingLength
-            : body.singleEmbeddingParams.embeddingDimension;
-        assert.equal(sent, dim);
-      }
-      assert.throws(
-        () => embedder(model, h, { dimension: bad }),
-        (e: unknown) => (e as { code: string }).code === "invalid_input",
-      );
-      assert.equal(h.seen.length, 0);
+    const h = handler((_s) => ok(NOVA, 0));
+    for (const dim of [3072, 1024, 384, 256]) {
+      const hh = handler(() => ok(NOVA, dim));
+      await embedder(NOVA_ID, hh, { dimension: dim }).embedTexts(["a"]);
+      assert.equal(hh.seen[0]!.body.singleEmbeddingParams.embeddingDimension, dim);
     }
+    assert.throws(
+      () => embedder(NOVA_ID, h, { dimension: 512 }),
+      (e: unknown) => (e as { code: string }).code === "invalid_input",
+    );
+    assert.equal(h.seen.length, 0);
   });
 
   it("refuses an audio or video format Bedrock does not take before any call", async () => {
@@ -387,7 +341,7 @@ describe("bedrock route", () => {
       json: THROTTLED,
     }));
     await assert.rejects(
-      embedder(TITAN, h).embedTexts(["a"]),
+      embedder(NOVA_ID, h).embedTexts(["a"]),
       (err: unknown) =>
         (err as { code: string }).code === "rate_limited" &&
         (err as { details: { retryAfterMs?: number } }).details.retryAfterMs === 2000,
@@ -396,13 +350,13 @@ describe("bedrock route", () => {
   });
 
   it("a model with no request shape or a missing region is invalid_input", async () => {
-    const h = handler(() => ok(TITAN_IMAGE, 1024));
+    const h = handler(() => ok(NOVA, 3072));
     await assert.rejects(
       embedder("amazon.unknown-model", h, { dimension: 8 }).embedTexts(["a"]),
       (err: unknown) => (err as { code: string }).code === "invalid_input",
     );
     await assert.rejects(
-      embedder(TITAN, h, { region: undefined }).embedTexts(["a"]),
+      embedder(NOVA_ID, h, { region: undefined }).embedTexts(["a"]),
       (err: unknown) => (err as { code: string }).code === "invalid_input",
     );
     assert.equal(h.seen.length, 0);

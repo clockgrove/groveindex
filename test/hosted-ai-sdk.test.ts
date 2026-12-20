@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
-import { ROUTES } from "../src/hosted/catalog.ts";
+import { catalogModel, ROUTES } from "../src/hosted/catalog.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import type { RouteName } from "../src/hosted/route.ts";
 
@@ -54,10 +54,10 @@ const inputCount = (b: Record<string, unknown>) => (b.input as unknown[]).length
 const CASES: Case[] = [
   {
     route: "gateway",
-    vendor: "mistral",
-    model: "mistral-embed",
+    vendor: "openai",
+    model: "text-embedding-3-large",
     dim: 1024,
-    limit: 32,
+    limit: 2048,
     host: "ai-gateway.vercel.sh",
     count: (b) => (b.values as unknown[]).length,
     respond: (n, dim) => ({
@@ -68,8 +68,8 @@ const CASES: Case[] = [
   {
     route: "openai",
     vendor: "openai",
-    model: "text-embedding-3-small",
-    dim: 512,
+    model: "text-embedding-3-large",
+    dim: 256,
     limit: 2048,
     host: "api.openai.com",
     count: inputCount,
@@ -78,7 +78,7 @@ const CASES: Case[] = [
   {
     route: "google",
     vendor: "google",
-    model: "gemini-embedding-001",
+    model: "gemini-embedding-2",
     dim: 768,
     limit: 100,
     host: "generativelanguage.googleapis.com",
@@ -162,7 +162,7 @@ describe("hosted embedders through the AI SDK routes", () => {
         }
       });
 
-      it("refuses image, audio and video before any request", async () => {
+      it("refuses the media kinds the model does not take before any request", async () => {
         const rec = recorder(() => json({}));
         const factory = (await import("../src/hosted/routes/ai-sdk.ts"))[c.route as "gateway"];
         const client = factory({
@@ -174,7 +174,10 @@ describe("hosted embedders through the AI SDK routes", () => {
           fetch: rec.fn,
           region: "eu-west-1",
         });
-        for (const kind of ["image", "audio", "video"] as const) {
+        const takes = catalogModel(c.route, c.vendor, c.model)?.inputs ?? [];
+        for (const kind of (["image", "audio", "video"] as const).filter(
+          (k) => !takes.includes(k),
+        )) {
           await assert.rejects(
             client.embed(kind, [new Uint8Array([1])]),
             (e: unknown) => (e as { code: string }).code === "invalid_input",
@@ -210,15 +213,16 @@ describe("hosted embedders through the AI SDK routes", () => {
     const rec = recorder((s) => json(c.respond(c.count(s.body), c.dim)));
     await hostedEmbedder({
       route: "gateway",
-      vendor: "mistral",
-      model: "mistral-embed",
+      vendor: "openai",
+      model: "text-embedding-3-large",
+      dimension: c.dim,
       key: { keyEnv: "TEST_KEY" },
       env: { TEST_KEY: KEY },
       fetch: rec.fn,
     }).embedTexts(["a"]);
     const s = rec.seen[0]!;
     assert.equal(s.headers["ai-embedding-model-specification-version"] !== undefined, true);
-    assert.equal(s.headers["ai-model-id"], "mistral/mistral-embed");
+    assert.equal(s.headers["ai-model-id"], "openai/text-embedding-3-large");
     const opts = JSON.stringify(s.body) + JSON.stringify(s.headers);
     assert.ok(opts.includes('"zeroDataRetention":true'));
     assert.ok(opts.includes('"disallowPromptTraining":true'));
@@ -232,8 +236,8 @@ describe("hosted embedders through the AI SDK routes", () => {
     );
     const e = hostedEmbedder({
       route: "gateway",
-      vendor: "mistral",
-      model: "mistral-embed",
+      vendor: "openai",
+      model: "text-embedding-3-large",
       key: { keyEnv: "MY_GATEWAY_KEY" },
       env: { MY_GATEWAY_KEY: KEY },
       fetch: rec.fn,
@@ -244,8 +248,8 @@ describe("hosted embedders through the AI SDK routes", () => {
       assert.equal(x.hint, "set MY_GATEWAY_KEY to a valid gateway API key");
       assert.deepEqual(x.details, {
         route: "gateway",
-        vendor: "mistral",
-        model: "mistral-embed",
+        vendor: "openai",
+        model: "text-embedding-3-large",
         keyEnv: "MY_GATEWAY_KEY",
         status: 401,
       });
@@ -255,9 +259,9 @@ describe("hosted embedders through the AI SDK routes", () => {
   });
 
   it("asks openai and google for the configured dimension", async () => {
-    const openai = recorder((s) => json(CASES[1]!.respond(CASES[1]!.count(s.body), 512)));
+    const openai = recorder((s) => json(CASES[1]!.respond(CASES[1]!.count(s.body), 256)));
     await make2(CASES[1]!, openai.fn).embedTexts(["a"]);
-    assert.equal(openai.seen[0]!.body.dimensions, 512);
+    assert.equal(openai.seen[0]!.body.dimensions, 256);
     const google = recorder((s) => json(CASES[2]!.respond(CASES[2]!.count(s.body), 768)));
     await make2(CASES[2]!, google.fn).embedTexts(["a", "b"]);
     assert.equal(

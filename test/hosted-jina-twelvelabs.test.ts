@@ -37,7 +37,8 @@ describe("jina route", () => {
   const jinaOpts = (fetchFn: typeof fetch, extra = {}) => ({
     route: "jina" as const,
     vendor: "jina",
-    model: "jina-clip-v2",
+    model: "jina-embeddings-v4",
+    dimension: 1024,
     key: { keyEnv: "TEST_KEY" },
     env,
     fetch: fetchFn,
@@ -60,7 +61,7 @@ describe("jina route", () => {
     assert.equal(seen[0]!.url, "https://api.jina.ai/v1/embeddings");
     assert.equal(seen[0]!.headers.get("authorization"), `Bearer ${KEY}`);
     const body = JSON.parse(seen[0]!.body as string);
-    assert.equal(body.model, "jina-clip-v2");
+    assert.equal(body.model, "jina-embeddings-v4");
     assert.deepEqual(body.input, [{ text: "a" }, { text: "b" }]);
     assert.ok(Math.abs(norm(t[0]!) - 1) < 1e-6);
     assert.ok(t[0]![0]! < t[1]![0]!);
@@ -176,10 +177,7 @@ describe("jina route against the vendor reference fixture", () => {
   }
 
   it("refuses a dimension outside the catalog before any request", () => {
-    for (const [model, dimension] of [
-      ["jina-embeddings-v4", 100],
-      ["jina-clip-v2", 2048],
-    ] as const) {
+    for (const [model, dimension] of [["jina-embeddings-v4", 100]] as const) {
       const { seen, fetchFn } = recorder(() => json({}));
       const make = () =>
         hostedEmbedder({ ...options({ vendor: "jina", model, dimension }, fetchFn) });
@@ -196,7 +194,7 @@ describe("jina route against the vendor reference fixture", () => {
     const { fetchFn } = recorder(() =>
       json({ data: [{ index: 0, embedding: "AAAA" }], usage: { total_tokens: 1 } }),
     );
-    const c = { vendor: "jina", model: "jina-clip-v2", dimension: 64 };
+    const c = { vendor: "jina", model: "jina-embeddings-v4", dimension: 512 };
     const e = hostedEmbedder(options(c, fetchFn));
     const err = await e.embedTexts(["a"]).catch((x) => x);
     assert.ok(err instanceof GroveIndexError);
@@ -205,7 +203,7 @@ describe("jina route against the vendor reference fixture", () => {
 });
 
 describe("twelvelabs route", () => {
-  const model = "marengo3.0";
+  const model = "marengo3.5";
   const opts = {
     route: "twelvelabs" as const,
     vendor: "twelvelabs",
@@ -239,8 +237,8 @@ describe("twelvelabs route", () => {
   });
   const bodyOf = (s: Seen) => JSON.parse(s.body as string);
   const shapes = (s: Seen) => {
-    const b = bodyOf(s);
-    const many = b.input_type === "audio" || b.input_type === "video";
+    const kind = bodyOf(s).multi_input.media_sources?.[0]?.media_type;
+    const many = kind === "audio" || kind === "video";
     return json({
       data: many
         ? [{ embedding: vec(512, 1) }, { embedding: vec(512, 3) }]
@@ -270,10 +268,16 @@ describe("twelvelabs route", () => {
       assert.ok(!JSON.stringify([...s.headers]).includes(SENTINEL));
       assert.equal(bodyOf(s).model_name, model);
     }
-    assert.equal(bodyOf(seen[0]!).text.input_text, "hello");
-    assert.equal(bodyOf(seen[1]!).image.media_source.base64_string, "AQ==");
-    assert.equal(bodyOf(seen[2]!).audio.media_source.base64_string, "Ag==");
-    assert.equal(bodyOf(seen[3]!).video.media_source.base64_string, "AwM=");
+    for (const s of seen) assert.equal(bodyOf(s).input_type, "multi_input");
+    assert.equal(bodyOf(seen[0]!).multi_input.input_text, "hello");
+    assert.deepEqual(
+      seen.slice(1).map((s) => bodyOf(s).multi_input.media_sources),
+      [
+        [{ media_type: "image", base64_string: "AQ==" }],
+        [{ media_type: "audio", base64_string: "Ag==" }],
+        [{ media_type: "video", base64_string: "AwM=" }],
+      ],
+    );
   });
 
   it("averages segment vectors of a clip", async () => {
@@ -313,23 +317,8 @@ describe("twelvelabs route", () => {
     assert.ok(seen.length > 1, "the SDK retried");
   });
 
-  it("sends a marengo3.5 text query as multi_input", async () => {
-    const seen = stub(() => json({ data: [{ embedding: vec(512, 2) }] }));
-    const e = hostedEmbedder({ ...opts, model: "marengo3.5", fetch: original });
-    await e.embedTexts(["hello"]);
-    const b = bodyOf(seen[0]!);
-    assert.equal(b.model_name, "marengo3.5");
-    assert.equal(b.input_type, "multi_input");
-    assert.equal(b.multi_input.input_text, "hello");
-  });
-
   it("offers jobs for the inputs the catalog lists", () => {
-    assert.deepEqual(hostedEmbedder(opts).jobs?.inputs, ["audio", "video"]);
-    assert.deepEqual(hostedEmbedder({ ...opts, model: "marengo3.5" }).jobs?.inputs, [
-      "image",
-      "audio",
-      "video",
-    ]);
+    assert.deepEqual(hostedEmbedder(opts).jobs?.inputs, ["image", "audio", "video"]);
     assert.equal(hostedEmbedder({ ...opts, inputs: ["text"] }).jobs, undefined);
     assert.equal(hostedEmbedder(opts).jobs?.pollIntervalMs, 5000);
     assert.equal(hostedEmbedder(opts).jobs?.timeoutMs, 3_600_000);

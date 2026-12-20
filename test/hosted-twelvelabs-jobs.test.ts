@@ -100,11 +100,11 @@ describe("twelvelabs embed tasks", () => {
   const posts = () => calls.filter((c) => c.method === "POST" && c.url === TASKS);
   const gets = () => calls.filter((c) => c.method === "GET");
 
-  const embedder = (model: "marengo3.0" | "marengo3.5", timeoutMs = 60_000) =>
+  const embedder = (timeoutMs = 60_000) =>
     hostedEmbedder({
       route: "twelvelabs",
       vendor: "twelvelabs",
-      model,
+      model: "marengo3.5",
       key: { keyEnv: "TEST_KEY" },
       env,
       jobs: { pollIntervalMs: 0, timeoutMs },
@@ -190,7 +190,7 @@ describe("twelvelabs embed tasks", () => {
   it("submits a video, polls while it processes, and records timed views from the result", async () => {
     replay((n) => (n <= 2 ? processing : readyVideo));
     const media = mp4(14.5);
-    const e = embedder("marengo3.0");
+    const e = embedder();
     const store = new MemoryStore();
     const stats = await run(
       store,
@@ -207,7 +207,7 @@ describe("twelvelabs embed tasks", () => {
     assert.equal(post.headers.get("x-api-key"), KEY);
     assert.ok(!JSON.stringify([...post.headers]).includes(SENTINEL));
     assert.equal(post.body?.input_type, "video");
-    assert.equal(post.body?.model_name, "marengo3.0");
+    assert.equal(post.body?.model_name, "marengo3.5");
     assert.equal(
       mediaOf(post, "video").media_source.base64_string,
       Buffer.from(media).toString("base64"),
@@ -236,7 +236,7 @@ describe("twelvelabs embed tasks", () => {
     const store = new MemoryStore();
     const stats = await run(
       store,
-      embedder("marengo3.0"),
+      embedder(),
       sourceOf({ a: [{ view: "voice", kind: "audio", audio: media }] }),
     );
     assert.equal(stats.embeddedAudio, 1);
@@ -257,11 +257,11 @@ describe("twelvelabs embed tasks", () => {
     );
   });
 
-  it("embeds an image on marengo3.5 as one asset vector on the image row", async () => {
+  it("embeds an image as one asset vector on the image row", async () => {
     replay(() => readyImage);
     const media = bytes("an image");
     const store = new MemoryStore();
-    const e = embedder("marengo3.5");
+    const e = embedder();
     const stats = await run(store, e, sourceOf({ a: [{ view: "", image: media }] }));
     assert.equal(stats.embeddedImages, 1);
     const post = posts()[0]!;
@@ -285,7 +285,7 @@ describe("twelvelabs embed tasks", () => {
     const source = sourceOf({ a: [{ view: "clip", kind: "video", video: media }] });
     const store = new MemoryStore();
     replay(() => processing);
-    const first = embedder("marengo3.0", 0);
+    const first = embedder(0);
     await assert.rejects(
       run(store, first, source),
       (e) => e instanceof GroveIndexError && e.code === "remote_failed",
@@ -299,7 +299,7 @@ describe("twelvelabs embed tasks", () => {
 
     calls = [];
     replay(() => readyVideo);
-    await run(store, embedder("marengo3.0", 0), source);
+    await run(store, embedder(0), source);
     assert.equal(posts().length, 0, "nothing is submitted again");
     assert.deepEqual(
       gets().map((g) => g.url),
@@ -316,7 +316,7 @@ describe("twelvelabs embed tasks", () => {
     // core/fetcher/makeRequest.js:34-39 clears it only after a response) and hold the test
     // process open, so the poll fails with a response the SDK does not retry.
     replay(() => new Response("bad gateway", { status: 400 }));
-    const first = embedder("marengo3.0");
+    const first = embedder();
     await assert.rejects(run(store, first, source));
     assert.equal(posts().length, 1);
     assert.deepEqual(
@@ -326,7 +326,7 @@ describe("twelvelabs embed tasks", () => {
 
     calls = [];
     replay(() => readyAudio);
-    await run(store, embedder("marengo3.0"), source);
+    await run(store, embedder(), source);
     assert.equal(posts().length, 0);
     assert.equal((await timedRows(store)).length, readyAudio.data.length);
   });
@@ -335,7 +335,7 @@ describe("twelvelabs embed tasks", () => {
     const media = mp4(14.5);
     const source = sourceOf({ a: [{ view: "clip", kind: "video", video: media }] });
     const store = new MemoryStore();
-    const e = embedder("marengo3.0");
+    const e = embedder();
     replay(() => failed);
     await assert.rejects(run(store, e, source), (err) => {
       assert.ok(err instanceof GroveIndexError);
@@ -346,7 +346,7 @@ describe("twelvelabs embed tasks", () => {
     });
     assert.deepEqual(await ledger(store, e, media, "#video"), []);
     assert.equal(posts().length, 1);
-    await assert.rejects(run(store, embedder("marengo3.0"), source));
+    await assert.rejects(run(store, embedder(), source));
     assert.equal(posts().length, 2);
     assert.equal((await timedRows(store)).length, 0);
   });
@@ -358,7 +358,7 @@ describe("twelvelabs embed tasks", () => {
       const index = await LocalIndex.open({
         dir,
         collection: "c",
-        embedder: embedder("marengo3.0"),
+        embedder: embedder(),
         fields: {},
       });
       locals.push(index);
@@ -369,7 +369,7 @@ describe("twelvelabs embed tasks", () => {
       replay(() => processing);
       const work = await pendingWork({
         store: new MemoryStore(),
-        embedders: [embedder("marengo3.0")],
+        embedders: [embedder()],
         source: sourceOf({
           v: [{ view: "v", kind: "video", video: mp4(14.5) }],
           a: [{ view: "a", kind: "audio", audio: wav(7) }],

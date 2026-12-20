@@ -17,7 +17,7 @@ const env = { HOSTED_KEY: KEY };
 const base = {
   route: "openai",
   vendor: "openai",
-  model: "text-embedding-3-small",
+  model: "text-embedding-3-large",
   key: { keyEnv: "HOSTED_KEY" },
   env,
 } as const;
@@ -59,7 +59,7 @@ describe("a hosted embedder", () => {
   });
 
   it("never shows its key", async () => {
-    const { factory } = fake(async () => [vec(1536)]);
+    const { factory } = fake(async () => [vec(3072)]);
     const e = hostedEmbedder(base, { factory });
     await e.embedTexts(["a"]);
     for (const s of [
@@ -73,7 +73,7 @@ describe("a hosted embedder", () => {
     assert.deepEqual(e.hosted, {
       route: "openai",
       vendor: "openai",
-      model: "text-embedding-3-small",
+      model: "text-embedding-3-large",
       keyEnv: "HOSTED_KEY",
       inputs: ["text"],
     });
@@ -81,22 +81,22 @@ describe("a hosted embedder", () => {
 
   it("has id, revision, dimension and paid from the catalog", () => {
     const e = hostedEmbedder(base, { factory: fake(async () => []).factory });
-    assert.equal(e.id, "openai/openai/text-embedding-3-small");
-    assert.equal(e.revision, "text-embedding-3-small+d1536+float32");
-    assert.equal(e.dimension, 1536);
+    assert.equal(e.id, "openai/openai/text-embedding-3-large");
+    assert.equal(e.revision, "text-embedding-3-large+d3072+float32");
+    assert.equal(e.dimension, 3072);
     assert.equal(e.paid, true);
     const g = hostedEmbedder(
       {
         ...base,
         route: "gateway",
         vendor: "google",
-        model: "gemini-embedding-001",
+        model: "gemini-embedding-2",
         dimension: 768,
       },
       { factory: fake(async () => []).factory },
     );
-    assert.equal(g.id, "gateway/google/gemini-embedding-001");
-    assert.equal(g.revision, "gemini-embedding-001+d768+float32");
+    assert.equal(g.id, "gateway/google/gemini-embedding-2");
+    assert.equal(g.revision, "gemini-embedding-2+d768+float32");
     assert.throws(() => hostedEmbedder({ ...base, dimension: 99 }), { code: "invalid_input" });
     assert.throws(() => hostedEmbedder({ ...base, model: "unheard-of" }), {
       code: "invalid_input",
@@ -108,7 +108,7 @@ describe("a hosted embedder", () => {
     const t = hostedEmbedder(base, { factory: f });
     assert.equal(t.embedImages, undefined);
     const m = hostedEmbedder(
-      { ...base, route: "twelvelabs", vendor: "twelvelabs", model: "marengo3.0" },
+      { ...base, route: "twelvelabs", vendor: "twelvelabs", model: "marengo3.5" },
       { factory: f },
     );
     assert.deepEqual(m.inputs, ["text", "image", "audio", "video"]);
@@ -117,7 +117,7 @@ describe("a hosted embedder", () => {
   });
 
   it("builds the client lazily with the key and the route's base URL", async () => {
-    const { factory, seen } = fake(async (_k, items) => items.map(() => vec(1536)));
+    const { factory, seen } = fake(async (_k, items) => items.map(() => vec(3072)));
     const e = hostedEmbedder(base, { factory });
     assert.equal(seen.length, 0);
     await e.embedTexts(["a"]);
@@ -134,7 +134,7 @@ describe("a hosted embedder", () => {
       return items.map(() => vec(1024));
     });
     const e = hostedEmbedder(
-      { ...base, route: "cohere", vendor: "cohere", model: "embed-english-v3.0" },
+      { ...base, route: "cohere", vendor: "cohere", model: "embed-v5.0-pro", dimension: 1024 },
       { factory },
     );
     const out = await e.embedTexts(Array.from({ length: 200 }, (_, i) => `t${i}`));
@@ -143,7 +143,14 @@ describe("a hosted embedder", () => {
     assert.ok(out[0] instanceof Float32Array);
     assert.ok(Math.abs(Math.hypot(...(out[0] as Float32Array)) - 1) < 1e-6);
     const b = hostedEmbedder(
-      { ...base, route: "bedrock", vendor: "amazon", model: "amazon.titan-embed-text-v2:0" },
+      {
+        ...base,
+        route: "bedrock",
+        vendor: "amazon",
+        model: "amazon.nova-2-multimodal-embeddings-v1:0",
+        dimension: 1024,
+        region: "us-east-1",
+      },
       {
         factory: fake(async (_k, items) => (sizes.push(items.length), items.map(() => vec(1024))))
           .factory,
@@ -159,7 +166,8 @@ describe("a hosted embedder", () => {
       ...base,
       route: "cohere",
       vendor: "cohere",
-      model: "embed-english-v3.0",
+      model: "embed-v5.0-pro",
+      dimension: 1024,
     } as const;
     const recording =
       (cost: RouteCost): RouteFactory =>
@@ -207,7 +215,7 @@ describe("a hosted embedder", () => {
     const e = hostedEmbedder(base, { factory: fake(async () => [vec(1024)]).factory });
     const err = await rejection(e.embedTexts(["a"]));
     assert.equal(err.code, "embedder_changed");
-    assert.deepEqual(err.details, { expected: 1536, got: 1024 });
+    assert.deepEqual(err.details, { expected: 3072, got: 1024 });
   });
 
   it("surfaces a 429 as rate_limited with retryAfterMs", async () => {
@@ -257,7 +265,7 @@ describe("a hosted embedder", () => {
           data: [
             { object: "embedding", embedding: Array.from({ length: 1024 }, () => 1), index: 0 },
           ],
-          model: "voyage-3.5",
+          model: "voyage-4",
           usage: { total_tokens: 1 },
         }),
         { status: 200, headers: { "content-type": "application/json" } },
@@ -267,7 +275,7 @@ describe("a hosted embedder", () => {
       ...base,
       route: "voyage",
       vendor: "voyage",
-      model: "voyage-3.5",
+      model: "voyage-4",
       fetch: fetchFn,
     });
     assert.equal(seen.length, 0);

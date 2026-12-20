@@ -26,7 +26,7 @@ async function withSetup(
     folder: string;
     providers: PublicProvider[];
   }) => Promise<void>,
-  env: NodeJS.ProcessEnv = { UNSPLASH_ACCESS_KEY: "u-key", BRAVE_SEARCH_API_KEY: "b-key" },
+  env: NodeJS.ProcessEnv = { UNSPLASH_ACCESS_KEY: "u-key" },
 ) {
   const server = await startPublicServer(routes);
   const folder = await tempDir("public-save");
@@ -108,8 +108,11 @@ test("a Creative Commons licence and its version travel with the file", async ()
 
 test("a provider that keeps nothing beyond the query is refused without a request", async () => {
   await withSetup(async ({ server, folder, providers }) => {
+    const [first] = providers;
+    assert.ok(first);
+    const keepsNothing = { ...first, id: "keeps-nothing", rules: { ...first.rules, save: false } };
     const hit: PublicCandidate & { provider: string } = {
-      provider: "brave",
+      provider: "keeps-nothing",
       id: "x",
       title: "t",
       url: `${server.base}/plain/pic`,
@@ -117,7 +120,9 @@ test("a provider that keeps nothing beyond the query is refused without a reques
       licence: "unknown",
       attribution: "a",
     };
-    await assert.rejects(savePublic(hit, { folder, providers }), { code: "invalid_input" });
+    await assert.rejects(savePublic(hit, { folder, providers: [...providers, keepsNothing] }), {
+      code: "invalid_input",
+    });
     await assert.rejects(savePublic({ ...hit, provider: "nope" }, { folder, providers }), {
       code: "invalid_input",
     });
