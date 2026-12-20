@@ -458,3 +458,96 @@ describe("what a folder's conversions report", () => {
     }
   });
 });
+
+describe("review fixes for a folder's conversions", () => {
+  const counting = (id: string, calls: string[], fail = false): Converter => ({
+    id,
+    revision: "1",
+    accepts: ["application/pdf", "text/html"],
+    leavesMachine: false,
+    paid: false,
+    deterministic: true,
+    available: async () => true,
+    estimate: async () => ({
+      mediaType: "application/pdf",
+      bytes: 1,
+      pages: 1,
+      pagesExact: true,
+    }),
+    convert: async () => {
+      calls.push(id);
+      if (fail) throw new Error(`${id} cannot read this file`);
+      return { tree: textOf("saffron gulls"), anchors: [], warnings: [], assets: [] };
+    },
+  });
+
+  it("forecasts a file whose conversion failed without converting it again", async () => {
+    const folder = await writeFolder({ "broken.pdf": "%PDF-1.4\nnot really" });
+    const stateDir = await scratch("state");
+    const index = await openLocal();
+    const calls: string[] = [];
+    const source = () =>
+      folderSource(folder, {
+        stateDir,
+        converters: [counting("failing-pdf", calls, true)],
+        convertWith: ["failing-pdf"],
+      });
+    try {
+      await syncSource(index, source());
+      assert.deepEqual(calls, ["failing-pdf"]);
+      const pending = await pendingSource(index, source());
+      assert.deepEqual(calls, ["failing-pdf"]);
+      assert.deepEqual(pending.conversion?.ids, ["broken.pdf"]);
+      assert.equal(pending.conversion?.files, 1);
+    } finally {
+      await index.close();
+    }
+  });
+
+  it("refuses a converter id no converter has", () => {
+    assert.throws(
+      () => folderSource(".", { convertWith: ["mistral-orc"] }),
+      (e: unknown) => (e as { code?: string }).code === "invalid_input",
+    );
+  });
+
+  it("reports no stale conversion when only the named converter differs from the default", async () => {
+    const folder = await writeFolder({ "page.html": "<html><body><p>x</p></body></html>" });
+    const stateDir = await scratch("state");
+    const index = await openLocal();
+    const calls: string[] = [];
+    try {
+      await syncSource(
+        index,
+        folderSource(folder, {
+          stateDir,
+          converters: [counting("page-html", calls)],
+          convertWith: ["page-html"],
+        }),
+      );
+      assert.deepEqual(calls, ["page-html"]);
+      const status = await folderSource(folder, {
+        stateDir,
+        converters: [counting("page-html", calls)],
+      }).conversionStatus?.();
+      assert.deepEqual(status?.stale, []);
+    } finally {
+      await index.close();
+    }
+  });
+
+  it("keeps a file named __proto__ as a ledger key, not a prototype", async () => {
+    const folder = await writeFolder({ ["__proto__"]: "indigo otters" });
+    const stateDir = await scratch("state");
+    const index = await openLocal();
+    try {
+      await syncSource(index, folderSource(folder, { stateDir }));
+      const [ledgerFile] = await walkFiles(join(stateDir, "conversions", "folders"));
+      const ledger = JSON.parse(await readFile(ledgerFile as string, "utf8"));
+      assert.ok(Object.hasOwn(ledger.files, "__proto__"));
+      assert.equal(({} as { sha256?: string }).sha256, undefined);
+    } finally {
+      await index.close();
+    }
+  });
+});

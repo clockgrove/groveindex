@@ -26,6 +26,7 @@ import {
 } from "@clockgrove/groveconvert";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { convert as readText } from "./canonical.ts";
+import { GroveIndexError } from "./errors.ts";
 import type { ConversionForecast, ConversionStatus, Price } from "./contract.ts";
 import { sha256Hex } from "./source.ts";
 
@@ -115,6 +116,14 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   const extra = options.converters ?? [];
   const registry: Registry = defaultRegistry();
   for (const c of extra) registry.register(c);
+  for (const id of options.convertWith ?? []) {
+    if (registry.get(id) === undefined) {
+      throw new GroveIndexError("invalid_input", `No converter "${id}" is registered.`, {
+        hint: "Name a converter GroveConvert has or one passed in converters.",
+        details: { converter: id },
+      });
+    }
+  }
   const cache: ConversionCache =
     stateDir === undefined
       ? memoryCache()
@@ -124,16 +133,20 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       ? undefined
       : join(stateDir, "conversions", "folders", `${sha256Hex(absRoot)}.json`);
 
+  // Keyed by paths from the folder: a prototype-free record, so a file named `__proto__` is just a key.
+  const record = (from: object = {}): Record<string, LedgerEntry> =>
+    Object.assign(Object.create(null) as Record<string, LedgerEntry>, from);
+
   let ledger: Ledger | undefined;
   let dirty = false;
 
   async function files(): Promise<Record<string, LedgerEntry>> {
     if (ledger === undefined) {
-      ledger = { root: absRoot, files: {} };
+      ledger = { root: absRoot, files: record() };
       if (ledgerPath !== undefined) {
         try {
           const read = JSON.parse(await readFile(ledgerPath, "utf8")) as Ledger;
-          if (read.files && typeof read.files === "object") ledger.files = read.files;
+          if (read.files && typeof read.files === "object") ledger.files = record(read.files);
         } catch (e) {
           if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
         }
@@ -152,12 +165,12 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   }
 
   let chosen = new Map<string, Promise<Converter>>();
-  function choose(mediaType: string, memo = true): Promise<Converter> {
-    const hit = memo ? chosen.get(mediaType) : undefined;
+  function choose(mediaType: string): Promise<Converter> {
+    const hit = chosen.get(mediaType);
     if (hit) return hit;
     const named = options.convertWith?.find((id) => registry.get(id)?.accepts.includes(mediaType));
     const p = registry.select(mediaType, named);
-    if (memo) chosen.set(mediaType, p);
+    chosen.set(mediaType, p);
     return p;
   }
 
@@ -335,7 +348,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     >();
     for (const item of items) {
       const p = await plan(item.relPath, item.abs, item.stat);
-      if (p.error || !p.converter || !p.key) continue;
+      // A file whose conversion failed is converted again by the next index, so it is counted.
+      if (!p.converter || !p.key) continue;
       if (entries[item.relPath]?.key === p.key && (await cache.get(p.key))) continue;
       let pages = 1;
       let price: Price | undefined;
@@ -378,6 +392,16 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     return out;
   }
 
+  /** The current revision of the converter that made this conversion, when it differs from the one recorded. */
+  function revisedTo(e: LedgerEntry): string | undefined {
+    if (!e.converter || !e.revision || !e.mediaType) return undefined;
+    const current =
+      e.converter === TEXT_READER.id && TEXT_TYPES.has(e.mediaType)
+        ? TEXT_READER.revision
+        : registry.get(e.converter)?.revision;
+    return current === undefined || current === e.revision ? undefined : current;
+  }
+
   async function status(): Promise<ConversionStatus> {
     const entries = await files();
     const avail = await available();
@@ -413,19 +437,10 @@ export function folderConversions(root: string, options: ConversionOptions = {})
           warnings.push({ id: relPath, ...w, ...(e.converter ? { converter: e.converter } : {}) });
         }
       }
-      if (!e.converter || !e.revision || !e.mediaType) continue;
-      let current: string;
-      if (TEXT_TYPES.has(e.mediaType)) current = `${TEXT_READER.id}@${TEXT_READER.revision}`;
-      else {
-        try {
-          const c = await choose(e.mediaType, false);
-          current = `${c.id}@${c.revision}`;
-        } catch {
-          continue;
-        }
-      }
+      const revision = revisedTo(e);
+      if (revision === undefined || !e.converter || !e.revision) continue;
       const kept = `${e.converter}@${e.revision}`;
-      if (current === kept) continue;
+      const current = `${e.converter}@${revision}`;
       stale.push({
         id: relPath,
         converter: e.converter,
@@ -444,16 +459,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     const entries = await files();
     for (const [relPath, e] of Object.entries(entries)) {
       if (presentPaths.has(relPath)) continue;
-      let outdated = false;
-      if (e.converter && e.revision && e.mediaType && !TEXT_TYPES.has(e.mediaType)) {
-        try {
-          const c = await choose(e.mediaType);
-          outdated = c.id !== e.converter || c.revision !== e.revision;
-        } catch {
-          outdated = false;
-        }
-      }
-      if (!outdated) {
+      if (revisedTo(e) === undefined) {
         delete entries[relPath];
         dirty = true;
       }
