@@ -102,6 +102,7 @@ describe("a plain folder as a source", () => {
       name: "a.jpg",
       ext: "jpg",
       size: 6,
+      media: "image",
       provider: "unsplash",
       licence: "unsplash",
       attribution: "Photo by A",
