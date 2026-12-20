@@ -1,0 +1,53 @@
+{
+  "markdown": "# Orchard irrigation overview\n\nDrip lines carry water along every tree row.\n\nPressure regulators keep emitters steady.\n\n## Frost damage on blossoms\n\nLate frost blackened the apricot blossoms overnight.\n\n![frost map](frost-map.png)\n\n## Harvest yield table\n\n| Variety | Tonnes |\n| --- | --- |\n| Gala | 41 |\n| Fuji | 37 |",
+  "metadata": {
+    "mediaType": "application/pdf",
+    "title": "Orchard Report",
+    "pageCount": 3
+  },
+  "anchors": [
+    {
+      "id": "p1",
+      "page": 1
+    },
+    {
+      "id": "p2",
+      "page": 2
+    },
+    {
+      "id": "p3",
+      "page": 3
+    }
+  ],
+  "segments": [
+    {
+      "start": 0,
+      "end": 118,
+      "anchors": ["p1"]
+    },
+    {
+      "start": 120,
+      "end": 230,
+      "anchors": ["p2"]
+    },
+    {
+      "start": 232,
+      "end": 318,
+      "anchors": ["p3"]
+    }
+  ],
+  "assets": [
+    {
+      "id": "a1",
+      "name": "frost-map.png",
+      "mediaType": "image/png",
+      "sha256": "c414cd0e204de974f73753c7e28d7638e7b3691bb8b1a2bab6b25bb7fed7ce77"
+    }
+  ],
+  "warnings": [],
+  "producer": {
+    "name": "converter",
+    "version": "1.0.0",
+    "converter": "pdf"
+  }
+}
