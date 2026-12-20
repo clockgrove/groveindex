@@ -68,6 +68,15 @@ const syncDocument = z.object({
   version: z.string(),
   text: z.string().optional(),
   fields: z.record(z.string(), fieldValue).optional(),
+  provenance: z
+    .object({
+      sourcePath: z.string().optional(),
+      sha256: z.string().optional(),
+      size: z.number().optional(),
+      mediaType: z.string().optional(),
+      converter: z.object({ id: z.string(), revision: z.string() }).optional(),
+    })
+    .optional(),
   content: z
     .object({
       sha256: z.string(),

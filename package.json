@@ -35,7 +35,7 @@
   },
   "packageManager": "pnpm@12.18.0",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "check": "biome check . && tsc --noEmit",
@@ -46,7 +46,7 @@
     "pin-model": "node scripts/pin-model.ts"
   },
   "dependencies": {
-    "@clockgrove/groveconvert": "0.1.0",
+    "@clockgrove/groveconvert": "0.2.0",
     "@clockgrove/grovestore": "~0.1.0",
     "@hono/node-server": "2.1.13",
     "@huggingface/transformers": "4.3.2",

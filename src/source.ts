@@ -3,7 +3,7 @@
  * so the indexer and its tests depend on no app.
  */
 import { createHash } from "node:crypto";
-import type { DecoderStatus } from "./contract.ts";
+import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { FieldValue, Fields, Provenance } from "./store.ts";
 
@@ -80,6 +80,10 @@ export interface Source {
   clean?(): Promise<boolean>;
   /** The audio decoders the source's `load` uses, as `status()` reports them. */
   decoders?(): DecoderStatus[];
+  /** Forecasts the conversions loading these documents would run, converting nothing. */
+  forecastConversions?(docs: SourceDocument[]): Promise<ConversionForecast>;
+  /** What its conversions report: converters missing here, per-file warnings and stale conversions. */
+  conversionStatus?(): Promise<ConversionStatus>;
   /**
    * Its documents' content stays on this machine: `syncSource` refuses an index that would send it
    * elsewhere (a remote backend, or a hosted space). A transcriber the caller names still runs.

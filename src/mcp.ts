@@ -274,6 +274,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
           return {
             ...(await indexFolder(await index(), ctx.folder, {
               ...(rebuild && { rebuild: true }),
+              ...(ctx.state !== undefined && { state: ctx.state }),
               ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
               ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
               ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
@@ -575,6 +576,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     () =>
       run(async () => ({
         ...(await folderStatus(await index(), ctx.folder, {
+          ...(ctx.state !== undefined && { state: ctx.state }),
           ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
           ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
           ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),

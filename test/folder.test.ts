@@ -51,14 +51,14 @@ describe("a plain folder as a source", () => {
       name: "noext",
       ext: "",
       size: 1,
-      media: "image",
+      media: "text",
     });
     assert.deepEqual(docs[2]?.fields, {
       folder: "",
       name: "top.txt",
       ext: "txt",
       size: 5,
-      media: "image",
+      media: "text",
     });
   });
 
