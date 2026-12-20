@@ -191,10 +191,26 @@ export async function searchPublic(
   const withBytes = perProvider.flat().filter((c) => c.bytes !== undefined);
   const [wordsVector] = await o.embedder.embedTexts([query.words]);
   if (withBytes.length > 0) {
-    const vectors = await o.embedder.embedImages(withBytes.map((c) => c.bytes as Uint8Array));
-    withBytes.forEach((c, i) => {
-      c.vector = vectors[i] as Float32Array;
-    });
+    let vectors: Float32Array[] | undefined;
+    try {
+      vectors = await o.embedder.embedImages(withBytes.map((c) => c.bytes as Uint8Array));
+    } catch {
+      // one undecodable thumbnail rejects the batch: embed each alone to find it
+    }
+    if (vectors) {
+      withBytes.forEach((c, i) => {
+        c.vector = vectors[i] as Float32Array;
+      });
+    } else {
+      for (const c of withBytes) {
+        try {
+          [c.vector] = await o.embedder.embedImages([c.bytes as Uint8Array]);
+        } catch (e) {
+          // a thumbnail the image model cannot read is ranked by the provider's order only
+          recordFailure(c.provider, "thumbnail", c.candidate.thumbnail, e);
+        }
+      }
+    }
   }
   let example: Float32Array | undefined;
   if (query.example) {

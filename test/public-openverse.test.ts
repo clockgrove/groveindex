@@ -133,15 +133,17 @@ test("only one credential stays anonymous", async () => {
   });
 });
 
-test("licences become a license filter, without unknown", async () => {
+test("licences become a license filter, unless unknown is asked for", async () => {
   await withServer(async (server) => {
     const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
     await provider.search({ words: "x", limit: 5, licences: ["by", "cc0"] }, ctx);
     await provider.search({ words: "x", limit: 5, licences: ["unknown"] }, ctx);
-    const first = new URL(server.requests[0]?.path ?? "", server.base).searchParams;
-    const second = new URL(server.requests[1]?.path ?? "", server.base).searchParams;
-    assert.equal(first.get("license"), "by,cc0");
-    assert.equal(second.has("license"), false);
+    await provider.search({ words: "x", limit: 5, licences: ["by", "unknown"] }, ctx);
+    const sent = server.requests.map((r) => new URL(r.path ?? "", server.base).searchParams);
+    assert.equal(sent[0]?.get("license"), "by,cc0");
+    assert.equal(sent[1]?.has("license"), false);
+    // a server-side "by" would drop the results that normalise to "unknown"
+    assert.equal(sent[2]?.has("license"), false);
   });
 });
 

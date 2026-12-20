@@ -135,8 +135,12 @@ export function openverseProvider(o: OpenverseOptions = {}): PublicProvider {
         q: request.words,
         page_size: String(Math.min(request.limit, authenticated ? 500 : 20)),
       });
-      const wanted = (request.licences ?? []).filter((l) => l !== "unknown");
-      if (wanted.length > 0) params.set("license", wanted.join(","));
+      // A server-side filter drops results whose licence is missing or unrecognised, which
+      // normalise to "unknown": filter there only when "unknown" is not asked for.
+      const wanted = request.licences ?? [];
+      if (wanted.length > 0 && !wanted.includes("unknown")) {
+        params.set("license", wanted.join(","));
+      }
       const res = await providerFetch(ctx, "search", `${base}/v1/images/?${params}`, {
         headers: { "User-Agent": PUBLIC_USER_AGENT, Accept: "application/json", ...auth },
       });

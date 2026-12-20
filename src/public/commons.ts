@@ -62,12 +62,48 @@ const decode = (text: string): string =>
     return NAMED[ref] ?? whole;
   });
 
+/** Elements whose edges separate words: each becomes a space. */
+const BREAKS = new Set(
+  "address article aside blockquote br caption dd div dl dt figcaption figure footer h1 h2 h3 h4 h5 h6 header hr li ol p pre section table tbody td tfoot th thead tr ul".split(
+    " ",
+  ),
+);
+const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
+const TAG = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:[\s/][^<>]*)?)>/g;
+const HIDDEN = /\bstyle\s*=\s*(["'])[^"']*\bdisplay\s*:\s*none\b[^"']*\1/i;
+
+/**
+ * Drops elements hidden with `display: none` (Commons' Wikidata `title QS:`/`label QS:` blocks)
+ * and turns `<br>` and block edges into spaces, leaving the visible text.
+ */
+const visible = (html: string): string => {
+  const open: { name: string; hidden: boolean }[] = [];
+  let out = "";
+  let at = 0;
+  for (const m of html.matchAll(TAG)) {
+    if (!open.some((e) => e.hidden)) out += html.slice(at, m.index);
+    at = m.index + m[0].length;
+    const [, close, rawName, attrs = ""] = m;
+    const name = (rawName as string).toLowerCase();
+    if (BREAKS.has(name)) out += " ";
+    if (close) {
+      const i = open.findLastIndex((e) => e.name === name);
+      if (i >= 0) open.length = i;
+    } else if (!VOID.has(name) && !attrs.trimEnd().endsWith("/")) {
+      open.push({ name, hidden: HIDDEN.test(attrs) });
+    }
+  }
+  if (!open.some((e) => e.hidden)) out += html.slice(at);
+  return out;
+};
+
 /**
  * Commons metadata values are HTML fragments; this makes plain text, never HTML.
- * Tags are removed until none is left, then character references are decoded once.
+ * Hidden elements go, word-separating tags become spaces, any tag left is removed until none
+ * is, then character references are decoded once.
  */
 export const plain = (html: string): string => {
-  let text = html;
+  let text = visible(html);
   for (let previous = ""; previous !== text; ) {
     previous = text;
     text = text.replace(/<[^<>]*>/g, "");

@@ -212,6 +212,21 @@ test("plain text never keeps a tag, however the markup nests", () => {
   assert.equal(plain("&lt;script&gt; &#60;b&#62;"), "<script> <b>");
 });
 
+test("plain drops hidden Wikidata blocks and keeps words apart across breaks", () => {
+  // the shape of a Wikidata-built artwork ObjectName on Commons
+  const objectName =
+    '<span lang="it">Italian: La Gioconda</span> Mona Lisa<div style="display: none;">title QS:P1476,it:"La Gioconda "<div>label QS:Lit,"La Gioconda "</div>label QS:Len,"Mona Lisa"</div>';
+  assert.equal(plain(objectName), "Italian: La Gioconda Mona Lisa");
+  assert.equal(plain("<DIV STYLE='DISPLAY:NONE'>x</DIV>shown"), "shown");
+  assert.equal(
+    plain("Original: Ann<br>Derivative work: Bob"),
+    "Original: Ann Derivative work: Bob",
+  );
+  assert.equal(plain("Ann<br/>Bob<br />Cy"), "Ann Bob Cy");
+  assert.equal(plain("<p>one</p><p>two</p><ul><li>a</li><li>b</li></ul>"), "one two a b");
+  assert.equal(plain('<a href="x">Ann</a><span>Lee</span>'), "AnnLee");
+});
+
 // Live Commons Artist values never carried numeric references in sampling, so they are proved here.
 test("plain decodes decimal, hexadecimal and named references once", () => {
   assert.equal(plain("Rue du Bac &#8211; l&#x27;aube"), "Rue du Bac \u2013 l'aube");

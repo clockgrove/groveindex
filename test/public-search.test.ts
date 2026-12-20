@@ -175,6 +175,38 @@ describe("searchPublic", () => {
     assert.equal(r.calls.find((c) => c.url.endsWith("/beta/thumb/b2"))?.status, 404);
   });
 
+  it("a thumbnail the image model cannot read keeps its provider rank and fails nothing else", async () => {
+    const { providers } = await setup();
+    // like an image model whose decoder rejects one thumbnail, and with it the whole batch
+    const embedder = new (class extends ScriptedEmbedder {
+      override async embedImages(images: Uint8Array[]) {
+        if (images.some((b) => Buffer.from(b).toString("utf8") === "yellow desert")) {
+          throw new Error("unsupported image format");
+        }
+        return super.embedImages(images);
+      }
+    })();
+    const r = await searchPublic(
+      { words: "blue sea", providers: ["alpha", "beta"] },
+      { embedder, providers },
+    );
+    assert.equal(r.hits.length, 6);
+    const b1 = r.hits.find((h) => h.id === "b1");
+    assert.deepEqual(
+      b1?.signals.map((s) => s.signal),
+      ["provider"],
+    );
+    for (const h of r.hits.filter((x) => x.id !== "b1")) {
+      assert.ok(
+        h.signals.some((s) => s.signal === "words-image"),
+        h.id,
+      );
+    }
+    const call = r.calls.find((c) => c.url.endsWith("/beta/thumb/b1"));
+    assert.equal(call?.status, 200);
+    assert.equal(call?.error, "unsupported image format");
+  });
+
   it("a provider whose search fails contributes nothing and the others still answer", async () => {
     server = await startPublicServer([...routes("alpha", ALPHA, 500), ...routes("beta", BETA)]);
     const providers = [provider("alpha", server.base), provider("beta", server.base)];
