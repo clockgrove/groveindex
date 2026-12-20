@@ -55,9 +55,9 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
         run: |
-          before=$(aws s3api list-objects-v2 --bucket "$R2_BUCKET" --prefix "$BENCH_REMOTE_PREFIX/" --query 'KeyCount' --output text --endpoint-url "$R2_ENDPOINT")
+          before=$(aws s3api list-objects-v2 --bucket "$R2_BUCKET" --prefix "$BENCH_REMOTE_PREFIX/" --query 'length(Contents || `[]`)' --output text --endpoint-url "$R2_ENDPOINT")
           echo "objects under $BENCH_REMOTE_PREFIX/ before the delete: $before"
           aws s3 rm "s3://$R2_BUCKET/$BENCH_REMOTE_PREFIX/" --recursive --only-show-errors --endpoint-url "$R2_ENDPOINT"
-          left=$(aws s3api list-objects-v2 --bucket "$R2_BUCKET" --prefix "$BENCH_REMOTE_PREFIX/" --query 'KeyCount' --output text --endpoint-url "$R2_ENDPOINT")
+          left=$(aws s3api list-objects-v2 --bucket "$R2_BUCKET" --prefix "$BENCH_REMOTE_PREFIX/" --query 'length(Contents || `[]`)' --output text --endpoint-url "$R2_ENDPOINT")
           echo "objects left under $BENCH_REMOTE_PREFIX/: $left"
           test "$left" = "0"
