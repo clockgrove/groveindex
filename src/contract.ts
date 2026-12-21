@@ -472,13 +472,13 @@ export interface IndexStatus {
 
 export interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
-  format?(): Promise<IndexFormat | undefined>;
+  format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
   /** Local source preparation only. Never sent to a remote index. */
   readonly passageModel?: PassageModel | undefined;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   /** Probe live store and model state without starting a load. */
-  ready?(): Promise<boolean>;
+  ready?(options?: ReadOptions): Promise<boolean>;
   describe(options?: ReadOptions): Promise<IndexDescription>;
   /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
   collections(options?: ReadOptions): Promise<CollectionInfo[]>;

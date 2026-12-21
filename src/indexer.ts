@@ -3,7 +3,7 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
-import { checkDeadline, publishChanges } from "./deadline.ts";
+import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
 import { AUDIO_RATE, decodeWav, encodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
@@ -419,6 +419,29 @@ async function missingBy(
 
 const SOURCE_BATCH = 256;
 
+async function publishBatch(
+  store: Store,
+  tree: string,
+  invalidate: boolean,
+  write: () => Promise<void>,
+): Promise<void> {
+  if (
+    invalidate &&
+    !store.clearBuiltFrom &&
+    readOptions().signal &&
+    (await store.builtFrom(tree))
+  ) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "An interruptible refresh requires Store.clearBuiltFrom to invalidate an earlier build.",
+    );
+  }
+  await publishChanges(async () => {
+    if (invalidate) await store.clearBuiltFrom?.(tree);
+    await write();
+  });
+}
+
 export async function removeDocuments(
   store: Store,
   tree: string,
@@ -437,8 +460,7 @@ export async function removeDocuments(
           page.map((path) => ({ path, id: path })),
           origin,
         );
-      await publishChanges(async () => {
-        if (invalidateBuild && i === 0) await store.clearBuiltFrom?.(tree);
+      await publishBatch(store, tree, invalidateBuild && i === 0, async () => {
         await store.removePaths(tree, page);
         await store.removeSources(tree, page);
       });
@@ -1051,11 +1073,10 @@ async function refreshBatch(
           const mine = vectors.filter((v) => wanted.has(vecKey(v.sha256, v.view)));
           if (mine.length) await store.cacheVectors(ek, mine);
         }
-        await publishChanges(async () => {
-          // An interrupted refresh may have no stale paths left to rewrite on retry.
-          if (o.recordBuiltFrom !== false && stats.written + stats.removed === 0 && from === 0) {
-            await store.clearBuiltFrom?.(tree);
-          }
+        // An interrupted refresh may have no stale paths left to rewrite on retry.
+        const invalidate =
+          o.recordBuiltFrom !== false && stats.written + stats.removed === 0 && from === 0;
+        await publishBatch(store, tree, invalidate, async () => {
           // Views can change with the content, so a rewritten file's old rows go first.
           await store.removePaths(
             tree,

@@ -260,9 +260,11 @@ export class LocalIndex implements Index {
     return this.spaces.some((e) => e.paid === true);
   }
 
-  async format(): Promise<IndexStatus["format"]> {
-    if (!this.store.format) throw unsupportedFormat();
-    return this.store.format();
+  format(options?: ReadOptions): Promise<IndexStatus["format"]> {
+    return withDeadline(options, async () => {
+      if (!this.store.format) throw unsupportedFormat();
+      return this.store.format();
+    });
   }
 
   warm(options?: ReadOptions): Promise<Record<string, never>> {
@@ -276,10 +278,12 @@ export class LocalIndex implements Index {
     });
   }
 
-  async ready(): Promise<boolean> {
-    return (
-      this.spaces.every((space) => space.ready?.() ?? true) &&
-      ((await this.store.ready?.()) ?? false)
+  ready(options?: ReadOptions): Promise<boolean> {
+    return withDeadline(
+      options,
+      async () =>
+        this.spaces.every((space) => space.ready?.() ?? true) &&
+        ((await this.store.ready?.()) ?? false),
     );
   }
 
@@ -1187,6 +1191,7 @@ export class LocalIndex implements Index {
     checkDeadline();
     // A first write observed by the engine must also be visible to the format lookup.
     const format = await this.format();
+    checkDeadline();
     const recorded = engine.recordedEmbedder;
     const endpoint = engine.recordedEmbedders.find((r) => r.localEndpoint);
     // The decoders are the source's: it decodes, so the report describes what runs.

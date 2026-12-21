@@ -84,7 +84,7 @@ Every backend implements these methods. Except for the library-only `signal`, th
 
 ### Read deadlines and cancellation
 
-Every local and remote index read accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `rank`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local `hasMedia` check takes the same request options. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
+Every local and remote index read accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `rank`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local `hasMedia` check takes the same request options. Pass the options directly to the local `format` and `ready` probes. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
 
 ```ts
 await index.warm({ deadlineMs: 30000 });
@@ -97,6 +97,8 @@ const result = await index.find({
 ```
 
 Zero expires immediately. If the budget expires or the signal aborts, the read rejects with a `GroveIndexError` whose code is `deadline_exceeded` (HTTP 504). A native operation already in progress may finish, but its result is discarded. If a source refresh has started writing a batch, it finishes that batch to keep the index consistent. You never get a partial ranking.
+
+A custom store needs `clearBuiltFrom` to refresh an existing build when a read has a deadline or signal. Without that hook, the refresh fails with `invalid_input` before replacing or removing documents so a cancelled refresh cannot leave new rows under an earlier build head.
 
 Call `warm` before the first query to pay the table and model startup cost in advance. With a remote index, this warms the selected collection on the server. [Check readiness](server.md#warm-up-and-health) with `GET /readyz` before sending traffic. `GET /healthz` checks only that the process is up.
 
