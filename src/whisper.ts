@@ -1,3 +1,5 @@
+import { modelSession } from "./device.ts";
+import { resolve } from "node:path";
 import { decodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type ModelManifest, WHISPER_MANIFEST } from "./model-manifest.ts";
@@ -31,29 +33,22 @@ export async function loadWhisper(
   options: { platform?: { platform: string; arch: string }; language?: string } = {},
 ): Promise<Transcriber> {
   assertSupportedPlatform(options.platform);
-  await assertModelFiles(modelsDir, manifest, "speech");
+  const name = resolve(await assertModelFiles(modelsDir, manifest, "speech"));
   // biome-ignore lint/suspicious/noExplicitAny: Transformers.js is loaded untyped
-  let pipe: Promise<any> | undefined;
-  const load = () => {
-    pipe ??= (async () => {
-      const tjs = await import("@huggingface/transformers");
-      tjs.env.allowRemoteModels = false;
-      tjs.env.allowLocalModels = true;
-      tjs.env.localModelPath = modelsDir;
-      tjs.env.useBrowserCache = false;
-      return tjs.pipeline("automatic-speech-recognition", manifest.id, {
-        local_files_only: true,
-        dtype: (manifest as { dtype?: Record<string, string> }).dtype ?? {
-          encoder_model: "fp32",
-          decoder_model_merged: "q8",
-        },
-      } as never);
-    })();
-    pipe.catch(() => {
-      pipe = undefined;
-    });
-    return pipe;
-  };
+  const session = modelSession<any>(modelsDir, "whisper", async (device) => {
+    const tjs = await import("@huggingface/transformers");
+    tjs.env.allowRemoteModels = false;
+    tjs.env.allowLocalModels = true;
+    tjs.env.useBrowserCache = false;
+    return tjs.pipeline("automatic-speech-recognition", name, {
+      device,
+      local_files_only: true,
+      dtype: (manifest as { dtype?: Record<string, string> }).dtype ?? {
+        encoder_model: "fp32",
+        decoder_model_merged: "q8",
+      },
+    } as never);
+  });
 
   return {
     id: manifest.id,
@@ -66,14 +61,15 @@ export async function loadWhisper(
       }
       const samples = to16k(toMono48k(decodeWav(audio)));
       const duration = samples.length / WHISPER_RATE;
-      const run = await load();
       const language = call.language ?? options.language;
-      const out = await run(samples, {
-        return_timestamps: true,
-        chunk_length_s: 30,
-        task: "transcribe",
-        ...(language !== undefined && { language }),
-      });
+      const out = await session.run((run) =>
+        run(samples, {
+          return_timestamps: true,
+          chunk_length_s: 30,
+          task: "transcribe",
+          ...(language !== undefined && { language }),
+        }),
+      );
       const chunks: { timestamp: [number, number | null]; text: string }[] = out.chunks ?? [];
       const clamp = (s: number) => Math.min(Math.max(s, 0), duration);
       const segments: TranscriptSegment[] = [];
@@ -88,32 +84,33 @@ export async function loadWhisper(
     async detectLanguage(audio) {
       if (!isWav(audio)) return undefined;
       const samples = to16k(toMono48k(decodeWav(audio))).subarray(0, 30 * WHISPER_RATE);
-      const run = await load();
-      const gen = run.model.generation_config;
-      const langs: Record<string, number> | undefined = gen?.lang_to_id;
-      if (!langs || gen.is_multilingual === false) return undefined;
-      const { Tensor } = await import("@huggingface/transformers");
-      const { input_features } = await run.processor(samples);
-      const out = await run.model({
-        input_features,
-        decoder_input_ids: new Tensor(
-          "int64",
-          BigInt64Array.from([BigInt(gen.decoder_start_token_id)]),
-          [1, 1],
-        ),
-      });
-      const vocab = out.logits.dims[2] as number;
-      const logits = out.logits.data as ArrayLike<number>;
-      let best: string | undefined;
-      let top = Number.NEGATIVE_INFINITY;
-      for (const [token, id] of Object.entries(langs)) {
-        const score = logits[id] as number;
-        if (id < vocab && score > top) {
-          top = score;
-          best = token;
+      return session.run(async (run) => {
+        const gen = run.model.generation_config;
+        const langs: Record<string, number> | undefined = gen?.lang_to_id;
+        if (!langs || gen.is_multilingual === false) return undefined;
+        const { Tensor } = await import("@huggingface/transformers");
+        const { input_features } = await run.processor(samples);
+        const out = await run.model({
+          input_features,
+          decoder_input_ids: new Tensor(
+            "int64",
+            BigInt64Array.from([BigInt(gen.decoder_start_token_id)]),
+            [1, 1],
+          ),
+        });
+        const vocab = out.logits.dims[2] as number;
+        const logits = out.logits.data as ArrayLike<number>;
+        let best: string | undefined;
+        let top = Number.NEGATIVE_INFINITY;
+        for (const [token, id] of Object.entries(langs)) {
+          const score = logits[id] as number;
+          if (id < vocab && score > top) {
+            top = score;
+            best = token;
+          }
         }
-      }
-      return best?.replace(/^<\|/, "").replace(/\|>$/, "");
+        return best?.replace(/^<\|/, "").replace(/\|>$/, "");
+      });
     },
   };
 }
