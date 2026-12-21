@@ -290,47 +290,50 @@ it("recovers an interrupted reset through a supplied collection with different f
   });
   t.after(async () => {
     client.destroy();
-    await tenant.close();
     first.close();
     second.close();
     await cleanup(dir);
   });
-  const writer = first.leasedStore!;
-  const saved = { head: "saved", at: "then" };
-  await tenant.queued(
-    () =>
-      writer.batch(async () => {
-        await writer.putSources([
-          { tree: "first", path: "a", origin: "push", version: "1", sha256: "a", meta: "m" },
-        ]);
-        await writer.recordBuiltFrom("first", saved);
-      }),
-    first,
-  );
-
-  // Replace the lease just as the holder renews between the sources and built deletes.
-  let committed = false;
-  let replacement: Promise<unknown> | undefined;
-  collide((key) => {
-    if (key.includes("/commits/sources_")) committed = true;
-    if (!committed || !key.endsWith("/lease.json")) return false;
-    replacement ??= client.send(
-      new PutObjectCommand({
-        Bucket: bucket,
-        Key: key,
-        Body: JSON.stringify({ holder: randomUUID(), epoch: 2, expiresAt: 0 }),
-      }),
-      { abortSignal: AbortSignal.timeout(5000) },
+  try {
+    const writer = first.leasedStore!;
+    const saved = { head: "saved", at: "then" };
+    await tenant.queued(
+      () =>
+        writer.batch(async () => {
+          await writer.putSources([
+            { tree: "first", path: "a", origin: "push", version: "1", sha256: "a", meta: "m" },
+          ]);
+          await writer.recordBuiltFrom("first", saved);
+        }),
+      first,
     );
-    return true;
-  });
-  await assert.rejects(
-    tenant.queued(() => writer.reset({ keepVectors: true }), first),
-    { code: "store_locked" },
-  );
-  await replacement;
-  assert.equal(puts.filter((p) => p.key.includes("/commits/built_")).length, 2);
-  assert.deepEqual(await writer.builtFrom("first"), saved);
-  assert.deepEqual(await tenant.served(second).remove("absent"), { removed: 0 });
-  assert.equal(await writer.builtFrom("first"), undefined);
+
+    // Replace the lease just as the holder renews between the sources and built deletes.
+    let committed = false;
+    let replacement: Promise<unknown> | undefined;
+    collide((key) => {
+      if (key.includes("/commits/sources_")) committed = true;
+      if (!committed || !key.endsWith("/lease.json")) return false;
+      replacement ??= client.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Body: JSON.stringify({ holder: randomUUID(), epoch: 2, expiresAt: 0 }),
+        }),
+        { abortSignal: AbortSignal.timeout(5000) },
+      );
+      return true;
+    });
+    await assert.rejects(
+      tenant.queued(() => writer.reset({ keepVectors: true }), first),
+      { code: "store_locked" },
+    );
+    await replacement;
+    assert.equal(puts.filter((p) => p.key.includes("/commits/built_")).length, 2);
+    assert.deepEqual(await writer.builtFrom("first"), saved);
+    assert.deepEqual(await tenant.served(second).remove("absent"), { removed: 0 });
+    assert.equal(await writer.builtFrom("first"), undefined);
+  } finally {
+    await tenant.close();
+  }
 });
