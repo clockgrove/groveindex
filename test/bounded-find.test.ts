@@ -100,7 +100,7 @@ for (const name of ["LanceDB", "memory"]) {
         assert.equal(plans.length, 1);
         const plan = (await plans[0]) as string;
         assert.doesNotMatch(plan, /SortExec|TopK/);
-        assert.match(plan, /rows_scanned=4,?097/);
+        assert.match(plan, /rows_scanned=4\.10 K,/);
         Query.prototype[Symbol.asyncIterator] = iterate;
       }
 
