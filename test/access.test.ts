@@ -1,3 +1,5 @@
+import { findAcross } from "../src/contract.ts";
+import { RemoteIndex } from "../src/remote-index.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -239,5 +241,62 @@ test("ANDed filters hide ids, URIs and hashes exactly as before insertion", asyn
   ]) {
     assert.equal(r.status, 400);
     assert.equal(JSON.parse(r.text).error.code, "invalid_input");
+  }
+});
+
+test("a filtered remote search checks the declaration in every collection", async (t) => {
+  const dir = await tempDir("filtered-across");
+  const indexes: LocalIndex[] = [];
+  const key = createKey({
+    scope: "read",
+    label: "across",
+    baseFilter: [{ field: "kind", op: "=", value: "visible" }],
+  });
+  const keyVariable = "GIDX_TEST_FILTERED_ACROSS";
+  process.env[keyVariable] = key.secret;
+  t.after(async () => {
+    delete process.env[keyVariable];
+    for (const index of indexes) index.close();
+    await cleanup(dir);
+  });
+  for (const collection of ["a", "b", "c"]) {
+    const index = await LocalIndex.open({
+      dir,
+      collection,
+      fields: collection === "c" ? {} : FIELDS,
+      embedder: new CountingEmbedder(),
+    });
+    indexes.push(index);
+    await index.sync({
+      documents: ["visible", "hidden"].map((kind) => {
+        const id = collection + kind;
+        const sha256 = sha256Hex(id);
+        return {
+          id,
+          uri: "urn:" + id,
+          version: "1",
+          ...(collection !== "c" && { fields: { kind } }),
+          content: {
+            sha256,
+            views: [{ view: "v", sha256, image: Buffer.from(id).toString("base64") }],
+          },
+        };
+      }),
+    });
+  }
+  const server = await startServer({ indexes, keys: [key.entry] });
+  try {
+    const remote = (collection: string) =>
+      RemoteIndex.open({ url: server.url, keyVariable, collection });
+    const [a, b, c] = await Promise.all([remote("a"), remote("b"), remote("c")]);
+    const shown = { id: "avisible", uri: "urn:avisible", fields: { kind: "visible" } };
+    assert.deepEqual(await a.get({ id: "avisible" }), shown);
+    assert.equal(await a.get({ id: "ahidden" }), null);
+    assert.deepEqual(await a.list({ limit: 1 }), { documents: [shown] });
+    const result = await findAcross([a, b], { words: "visible" });
+    assert.deepEqual(result.hits.map((h) => h.id).sort(), ["avisible", "bvisible"]);
+    await assert.rejects(findAcross([a, c], { words: "visible" }), { code: "invalid_input" });
+  } finally {
+    await server.close();
   }
 });
