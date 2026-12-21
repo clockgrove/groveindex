@@ -43,7 +43,7 @@ import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
   bestViewPerDocument,
   documentOf,
-  fullTextAt,
+  fuseInputs,
   hitRow,
   type ExampleVector,
   outliers,
@@ -52,8 +52,6 @@ import {
   rankAcross,
   rankedLists,
   rankingsFor,
-  RRF_K,
-  rrf,
   SearchIndex,
   type SearchIndexOptions,
   startOver,
@@ -769,10 +767,7 @@ export class LocalIndex implements Index {
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
       const lists = await rankedLists(asked, rankings, fields);
-      ranked =
-        lists.length === 1
-          ? bestViewPerDocument(lists[0] as Hit[])
-          : rrf(lists, RRF_K, fullTextAt(rankings));
+      ranked = fuseInputs(lists, rankings);
       lists.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {

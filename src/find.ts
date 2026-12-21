@@ -276,6 +276,28 @@ export function rankingsFor(
 }
 
 /**
+ * Two-level fusion: each input's own rankings fuse into one list (the words' rankings; each
+ * example's), then those lists fuse with equal weight, so an input counts the same however many
+ * signals it brings. A single input is fused as `rrf` alone does.
+ */
+export function fuseInputs(lists: Hit[][], rankings: Ranking[], k = RRF_K): Hit[] {
+  const groups = new Map<string, number[]>();
+  rankings.forEach((r, i) => {
+    const input = r.example === undefined ? "words" : `example:${r.example}`;
+    groups.set(input, [...(groups.get(input) ?? []), i]);
+  });
+  const fuse = (at: number[]): Hit[] => {
+    const picked = at.map((i) => lists[i] as Hit[]);
+    return picked.length === 1
+      ? bestViewPerDocument(picked[0] as Hit[])
+      : rrf(picked, k, fullTextAt(at.map((i) => rankings[i] as Ranking)));
+  };
+  const inputs = [...groups.values()];
+  if (inputs.length === 1) return fuse(inputs[0] as number[]);
+  return rrf(inputs.map(fuse), k);
+}
+
+/**
  * One ranking's answers from several stores, merged by the ranking's own score, best first; ties
  * keep the earlier store first. A single list is returned unchanged.
  */
@@ -339,9 +361,7 @@ export async function rankAcross(
     return rows.flat();
   }
   const merged = await rankedLists(asked, rankings, fields);
-  return merged.length === 1
-    ? bestViewPerDocument(merged[0] as Hit[])
-    : rrf(merged, RRF_K, fullTextAt(rankings));
+  return fuseInputs(merged, rankings);
 }
 
 /**
