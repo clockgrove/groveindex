@@ -89,6 +89,7 @@ export function credentialValues(
 export function storageOptions(settings: RemoteStoreSettings, env: Env): Record<string, string> {
   const out: Record<string, string> = {};
   if (settings.options?.endpoint !== undefined) out.endpoint = settings.options.endpoint;
+  if (out.endpoint?.startsWith("http://")) out.allow_http = "true";
   if (settings.options?.region !== undefined) out.region = settings.options.region;
   const scheme = settings.uri.slice(0, settings.uri.indexOf(":"));
   const values = credentialValues(scheme, settings.credentialsEnv, env, "store");

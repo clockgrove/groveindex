@@ -1,55 +1,26 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { join } from "node:path";
 import { test } from "node:test";
 import { main } from "../src/cli.ts";
 import { listCollections } from "../src/collections.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { serveCli } from "./helpers/serve.ts";
 
 test("serve --store writes to that folder, binds all interfaces with --host and limits bodies", async (t) => {
   const folder = await tempDir("serve-cli");
   const dir = join(folder, "store");
-  const child = spawn(
-    process.execPath,
-    [
-      "src/cli.ts",
-      "serve",
-      "--store",
-      dir,
-      "--folder",
-      folder,
-      "--collection",
-      "photos",
-      "--host",
-      "--port",
-      "0",
-      "--body-limit",
-      "100",
-      "--embedder",
-      "scripted",
-      "--json",
-    ],
-    { env: { ...process.env, GROVEINDEX_API_KEY: "serve-test" } },
-  );
-  const closed = once(child, "close");
-  t.after(async () => {
-    child.kill();
-    await closed;
-    await cleanup(folder);
-  });
-  let errors = "";
-  child.stderr.on("data", (chunk) => {
-    errors += chunk;
-  });
-  const address = Promise.withResolvers<string>();
-  let output = "";
-  child.stdout.on("data", (chunk) => {
-    output += chunk;
-    if (output.includes("\n")) address.resolve(output);
-  });
-  child.once("exit", () => address.reject(new Error(errors)));
-  const { url } = JSON.parse(await address.promise) as { url: string };
+  const url = await serveCli(t, [
+    "--store",
+    dir,
+    "--folder",
+    folder,
+    "--collection",
+    "photos",
+    "--host",
+    "--body-limit",
+    "100",
+  ]);
+  t.after(() => cleanup(folder));
   assert.equal(new URL(url).hostname, "0.0.0.0");
   const post = (body: string) =>
     fetch(`${url.replace("0.0.0.0", "127.0.0.1")}/v1/indexes/photos/put`, {
