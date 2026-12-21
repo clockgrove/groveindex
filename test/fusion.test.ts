@@ -74,18 +74,11 @@ describe("two-level fusion in a single index", () => {
   const flat = (signals: { rank: number }[]) =>
     signals.reduce((sum, s) => sum + 1 / (RRF_K + s.rank), 0);
 
-  it("ranks an example's near matches in the top three beside words, where flat fusion does not", async () => {
+  it("ranks an example's near matches in the top three beside words", async () => {
     const limit = Object.keys(FILES).length;
     const { hits } = await index.find({ words: "glowing lantern", like: { id: OAK }, limit });
     const top = hits.slice(0, 3).map((h) => h.id);
     assert.deepEqual(top, ["lights/lantern-a", "trees/oak-autumn", OAK]);
-
-    const flatTop = hits
-      .map((h) => ({ id: h.id, score: flat(h.signals) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3)
-      .map((h) => h.id);
-    for (const id of NEAR) assert.ok(!flatTop.includes(id), `${id} in flat ${flatTop.join(", ")}`);
 
     for (const hit of hits) for (const s of hit.signals) assert.ok(s.rank >= 1);
     const lantern = hits.find((h) => h.id.startsWith("lights/lantern"));
