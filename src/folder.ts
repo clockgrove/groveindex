@@ -33,7 +33,7 @@ import {
 import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
 import { isLicence } from "./public/provider.ts";
-import { safeName } from "./public/save.ts";
+import { safeName, serializeProvenance } from "./public/save.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
 import { viewsOf } from "./views.ts";
 import {
@@ -86,7 +86,7 @@ async function readSidecar(
   }
   const fields: Record<string, FieldValue> = {};
   const extra: Record<string, FieldValue | boolean> = {};
-  const result = { fields, extra, stamp: sha256Hex(bytes) };
+  const result = { fields, extra, poster: false, stamp: sha256Hex(bytes) };
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
@@ -110,7 +110,7 @@ async function readSidecar(
   }
   const values = parsed as Record<string, unknown>;
   // save stores a video's poster as an image and records the original media in its provenance.
-  const poster =
+  result.poster =
     values.media === "video" &&
     typeof values.provider === "string" &&
     basename(dirname(dirname(abs))) === "public" &&
@@ -120,11 +120,12 @@ async function readSidecar(
     typeof values.attribution === "string" &&
     values.attribution.trim() !== "" &&
     typeof values.landing === "string" &&
-    URL.canParse(values.landing);
+    URL.canParse(values.landing) &&
+    Object.values(values).every((v) => typeof v === "string") &&
+    Buffer.from(serializeProvenance(values)).equals(bytes);
   for (const [field, value] of Object.entries(values)) {
-    if (field === "media" && poster) {
-      fields.media = "video";
-    } else if (["folder", "name", "ext", "size", "media"].includes(field)) {
+    if (field === "media" && result.poster) continue;
+    if (["folder", "name", "ext", "size", "media"].includes(field)) {
       onLeftOut?.({ id, field, reason: "reserved_field" });
     } else if (!isSidecarValue(value)) {
       onLeftOut?.({ id, field, reason: "invalid_value" });
@@ -268,18 +269,20 @@ export function folderSource(
           uri: pathToFileURL(abs).href,
           version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${plan?.ocr || ocrImage ? ":ocr" : ""}${isVideo ? `:${videoStamp}` : ""}${undecoded ? ":no-ffmpeg" : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
           fields: {
+            ...sidecar?.fields,
             folder: rel,
             name: basename(e.name),
             ext,
             size: s.size,
-            media: plan
-              ? "text"
-              : isVideo
-                ? "video"
-                : AUDIO_EXTENSIONS.has(ext)
-                  ? "audio"
-                  : "image",
-            ...sidecar?.fields,
+            media: sidecar?.poster
+              ? "video"
+              : plan
+                ? "text"
+                : isVideo
+                  ? "video"
+                  : AUDIO_EXTENSIONS.has(ext)
+                    ? "audio"
+                    : "image",
           },
           ...(sidecar && Object.keys(sidecar.extra).length > 0 && { sidecar: sidecar.extra }),
           ...(plan

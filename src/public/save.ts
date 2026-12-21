@@ -56,6 +56,22 @@ export const safeName = (id: string): string => {
   return s === "" || s === "." || s === ".." ? "_" : s;
 };
 
+// Legacy saves have no marker. Keep their exact field order and encoding recognizable.
+export function serializeProvenance(fields: Record<string, unknown>): string {
+  const keys = [
+    "provider",
+    "licence",
+    "licenceVersion",
+    "licenceUrl",
+    "attribution",
+    "landing",
+    "creator",
+    "media",
+    "mediaUrl",
+  ];
+  return `${JSON.stringify(fields, keys, 2)}\n`;
+}
+
 function extensionOf(contentType: string | null, url: string, audio: boolean): string {
   const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
   const known = audio ? AUDIO_TYPES[type] : EXTENSIONS[type];
@@ -161,6 +177,6 @@ export async function savePublic(
     ...(hit.url !== undefined && { mediaUrl: hit.url }),
   };
   await writeFile(path, bytes);
-  await writeFile(join(dir, `.${name}.public.json`), `${JSON.stringify(fields, null, 2)}\n`);
+  await writeFile(join(dir, `.${name}.public.json`), serializeProvenance(fields));
   return { id: posix.join("public", safeName(provider.id), name), path, fields, calls };
 }

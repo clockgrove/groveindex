@@ -59,6 +59,37 @@ test("empty provenance cannot turn a file into a saved poster", async () => {
   }
 });
 
+test("ordinary metadata resembling saved provenance cannot override media", async () => {
+  const root = await tempDir("sidecar-lookalike");
+  try {
+    const dir = join(root, "public", "custom");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "a.jpg"), "image");
+    const metadata = {
+      provider: "custom",
+      licence: "by",
+      attribution: "Ana",
+      landing: "https://example.org/a",
+      media: "video",
+    };
+    for (const json of [
+      JSON.stringify(metadata),
+      `${JSON.stringify({ ...metadata, tag: "lamp" }, null, 2)}\n`,
+    ]) {
+      await writeFile(join(dir, ".a.jpg.public.json"), json);
+      const leftOut: unknown[] = [];
+      const [doc] = await folderSource(root, { onLeftOut: (entry) => leftOut.push(entry) }).list();
+      assert.equal(doc?.fields?.media, "image");
+      assert.equal(doc?.fields?.attribution, "Ana");
+      assert.deepEqual(leftOut, [
+        { id: "public/custom/a.jpg", field: "media", reason: "reserved_field" },
+      ]);
+    }
+  } finally {
+    await cleanup(root);
+  }
+});
+
 async function withFolder(
   run: (index: LocalIndex, folder: string, state: string) => Promise<void>,
 ) {
