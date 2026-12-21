@@ -118,6 +118,14 @@ In both modes, an unchanged document sends no content.
 
 The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
 
+## FFmpeg sandbox
+
+To process audio or video with FFmpeg in HTTP or MCP requests (including MCP over stdio), run the server as a non-root Linux user. Install Bubblewrap (`bwrap`) and util-linux (`unshare` and `prlimit`). The host must allow unprivileged user namespaces and the creation of network, mount and PID namespaces. If the sandbox cannot start, the operation fails with `decode_failed`. The server never falls back to running FFmpeg directly.
+
+The parent reads the input and collects the results. Each FFmpeg process gets an empty environment, a private temporary directory, its input, read-only access to its executable and runtime libraries, and no network access. Video frame extraction also gets a private output directory. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation and the address space limit is 2 GiB per process.
+
+The `-protocol_whitelist file,pipe` option still permits local file references in nested inputs. The isolated filesystem keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
+
 ## Read media by hash
 
 With a blob source, a client can send a view as its hash and media type alone, `{ view, sha256, mediaType }`, and the server reads the bytes itself. The source is read-only and content-addressed: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash. That layout is the only contract between the source and the server. The server opens the source through [GroveStore](https://github.com/clockgrove/grovestore) (`@clockgrove/grovestore`, a dependency of GroveIndex).

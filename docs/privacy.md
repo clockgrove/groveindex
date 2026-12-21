@@ -36,3 +36,11 @@ OpenAI, Google, Cohere, Voyage, Jina, Mistral, Twelve Labs and Bedrock document 
 On `openrouter`, under `retention: "zero"` (the default) every request sets `zdr: true`, so OpenRouter sends the inputs only to its zero-data-retention endpoints, and under `"provider-terms"` it does not; `dataCollection: "deny"` also restricts them to providers that do not collect data.
 
 Public provider requests send the User-Agent `GroveIndex/<version> (https://github.com/clockgrove/groveindex; public media search)`.
+
+## Media parsing
+
+When an HTTP request or an MCP tool needs FFmpeg, the server reads the media and keeps storage credentials and signing keys in the parent process. FFmpeg runs as a non-root user with an empty environment, private temporary files and no network access. See [the server requirements](server.md#ffmpeg-sandbox).
+
+Every FFmpeg invocation allows only the `file` and `pipe` protocols. A playlist can still refer to local files. The server sandbox limits which files FFmpeg can see. Standalone local commands run FFmpeg with an empty environment and the same protocol list, but can read files accessible to the local user.
+
+This sandbox covers FFmpeg only. GroveConvert, OCR and browser capture run outside it. In particular, a web page can load additional resources during capture.
