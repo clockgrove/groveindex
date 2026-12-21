@@ -1,3 +1,4 @@
+import { checkDeadline, readOptions } from "./deadline.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -121,6 +122,7 @@ export function urlCache(
   }
 
   async function writeAtomic(target: string, data: string): Promise<void> {
+    checkDeadline();
     const temp = join(dir, `${process.pid}.${randomBytes(6).toString("hex")}.part`);
     try {
       await writeFile(temp, data);
@@ -140,6 +142,7 @@ export function urlCache(
         url,
         {
           method: "GET",
+          signal: readOptions().signal,
           headers: { "user-agent": "GroveIndex", "accept-encoding": "identity", ...headers },
           timeout: timeoutMs,
           ...(publicOnly && isIP(hostname) === 0 ? { lookup: publicLookup(url) as never } : {}),
@@ -167,6 +170,7 @@ export function urlCache(
         details: { url },
       });
     }
+    checkDeadline();
     const record = await readRecord(url);
 
     const headers: Record<string, string> = {};
@@ -205,8 +209,11 @@ export function urlCache(
       throw failed(url, `Fetching ${url} returned HTTP ${status}.`, status);
     }
 
+    checkDeadline();
     await mkdir(join(dir, "sha256"), { recursive: true });
+    checkDeadline();
     await mkdir(join(dir, "urls"), { recursive: true });
+    checkDeadline();
     const temp = join(dir, `${process.pid}.${randomBytes(6).toString("hex")}.part`);
     const hash = createHash("sha256");
     const out = createWriteStream(temp);
@@ -244,11 +251,13 @@ export function urlCache(
 
     const sha256 = hash.digest("hex");
     try {
+      checkDeadline();
       const target = bodyPath(sha256);
       const exists = await stat(target).then(
         () => true,
         () => false,
       );
+      checkDeadline();
       if (exists) await rm(temp, { force: true });
       else await rename(temp, target);
     } catch (cause) {
@@ -267,6 +276,7 @@ export function urlCache(
       ...(contentType === undefined ? {} : { contentType }),
       size,
     };
+    checkDeadline();
     await writeAtomic(recordPath(url), JSON.stringify(next));
     return cached(next, true);
   }
@@ -274,7 +284,7 @@ export function urlCache(
   return {
     get,
     async read(body) {
-      return new Uint8Array(await readFile(body.path));
+      return new Uint8Array(await readFile(body.path, { signal: readOptions().signal }));
     },
   };
 }

@@ -8,6 +8,7 @@
  * A timed transcript (VTT, SRT, or any marked `rel="captions"`) becomes the episode's transcript
  * views, so the transcriber does not run; an untimed one joins its text as one text view.
  */
+import { checkDeadline, readOptions } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
 import { parse as parseSubtitles } from "@plussub/srt-vtt-parser";
 import { parseFeed, parseOpml } from "feedsmith";
@@ -270,9 +271,11 @@ export function feedSource(o: FeedSourceOptions): Source {
 
   async function episodes(feedUrl: string, ffmpeg: () => string | null): Promise<SourceDocument[]> {
     const body = await cache.get(feedUrl, { maxBytes: MAX_BYTES });
+    const bytes = await cache.read(body);
+    checkDeadline();
     let parsed: ReturnType<typeof parseFeed>;
     try {
-      parsed = parseFeed(Buffer.from(await cache.read(body)).toString("utf8"));
+      parsed = parseFeed(Buffer.from(bytes).toString("utf8"));
     } catch (cause) {
       throw new GroveIndexError("invalid_input", `${feedUrl} is not an RSS or Atom feed.`, {
         cause,
@@ -294,6 +297,7 @@ export function feedSource(o: FeedSourceOptions): Source {
     const atom = parsed.format === "atom";
     const out: SourceDocument[] = [];
     for (const item of items) {
+      checkDeadline();
       const enc: Loose | undefined = atom
         ? (item.links ?? []).find((l: Loose) => l.rel === "enclosure" && l.href)
         : item.enclosures?.[0];
@@ -412,7 +416,7 @@ export function feedSource(o: FeedSourceOptions): Source {
       let opml: string | undefined;
       if (o.opml !== undefined) {
         try {
-          opml = await readFile(o.opml, "utf8");
+          opml = await readFile(o.opml, { encoding: "utf8", signal: readOptions().signal });
         } catch (cause) {
           throw new GroveIndexError("invalid_input", `The OPML file "${o.opml}" cannot be read.`, {
             cause,
@@ -420,6 +424,7 @@ export function feedSource(o: FeedSourceOptions): Source {
           });
         }
       }
+      checkDeadline();
       let found: string | null | undefined;
       const ffmpeg = () => {
         if (found === undefined) found = resolveFfmpeg(decodeOptions);
@@ -428,6 +433,7 @@ export function feedSource(o: FeedSourceOptions): Source {
       // An id listed twice (a guid repeated in a feed) is one document: the first.
       const out = new Map<string, SourceDocument>();
       for (const url of feedUrlsOf(o, opml)) {
+        checkDeadline();
         for (const doc of await episodes(url, ffmpeg)) if (!out.has(doc.id)) out.set(doc.id, doc);
       }
       return [...out.values()];

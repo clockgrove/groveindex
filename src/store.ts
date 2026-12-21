@@ -207,6 +207,10 @@ export async function readForWrite<T>(store: Store, read: () => Promise<T>): Pro
 }
 
 export interface Store {
+  /** Open existing tables without creating any. */
+  warm?(signal?: AbortSignal): Promise<void>;
+  /** Probe the store root on each call. */
+  ready?(): Promise<boolean>;
   /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
   batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
   /** A persistent root's format and last writer. Return undefined only before the first
@@ -230,6 +234,8 @@ export interface Store {
   scan?(filter: FilterTerm[]): AsyncIterable<Hit[]>;
   /** When supported, look up sidecars without reading vectors or text. */
   sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
+  /** Invalidate the old head before publishing changed rows and source versions. */
+  clearBuiltFrom?(tree: string): Promise<void>;
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
   builtFrom(tree: string): Promise<BuiltFrom | undefined>;
   sources(tree: string): Promise<SourceRow[]>;

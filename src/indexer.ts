@@ -3,6 +3,7 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
+import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
 import { AUDIO_RATE, decodeWav, encodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
@@ -321,6 +322,7 @@ function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<str
   const takes = indexedInputs(space, spaces);
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
+    checkDeadline();
     if (!takes.includes(p.modality)) continue;
     const view = VECTOR_TAG[p.modality];
     const { sha256, content } = space.passageModel && p.passage ? p.passage : p;
@@ -356,13 +358,16 @@ async function missingBy(
 > {
   return Promise.all(
     spaces.map(async (space) => {
+      checkDeadline();
       const wanted = wantedBy(space, spaces, pieces);
       const cached = new Map<string, Float32Array>();
       const segmented = new Map<string, JobSegment[]>();
       const submitted = new Set<string>();
       const ek = embedderKey(space);
       if (wanted.size > 0) {
+        checkDeadline();
         for (const c of await store.cachedVectors(ek, [...wanted.values()])) {
+          checkDeadline();
           cached.set(vecKey(c.sha256, c.view), c.vec);
         }
       }
@@ -373,23 +378,28 @@ async function missingBy(
           )
         : [];
       if (jobs && asked.length > 0) {
+        checkDeadline();
         const records = await store.jobs(
           ek,
           asked.map(([, w]) => w),
         );
         const wantedViews: { sha256: string; view: string }[] = [];
         for (const r of records) {
+          checkDeadline();
           r.segments?.forEach((_, i) =>
             wantedViews.push({ sha256: r.sha256, view: `${r.view}#s${i}` }),
           );
         }
         const vectors = new Map<string, Float32Array>();
         if (wantedViews.length > 0) {
+          checkDeadline();
           for (const c of await store.cachedVectors(ek, wantedViews)) {
+            checkDeadline();
             vectors.set(vecKey(c.sha256, c.view), c.vec);
           }
         }
         for (const r of records) {
+          checkDeadline();
           if (!r.segments) {
             submitted.add(vecKey(r.sha256, r.view));
             continue;
@@ -409,14 +419,39 @@ async function missingBy(
 
 const SOURCE_BATCH = 256;
 
+async function publishBatch(
+  store: Store,
+  tree: string,
+  invalidate: boolean,
+  write: () => Promise<void>,
+): Promise<void> {
+  if (
+    invalidate &&
+    !store.clearBuiltFrom &&
+    readOptions().signal &&
+    (await store.builtFrom(tree))
+  ) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "An interruptible refresh requires Store.clearBuiltFrom to invalidate an earlier build.",
+    );
+  }
+  await publishChanges(async () => {
+    if (invalidate) await store.clearBuiltFrom?.(tree);
+    await write();
+  });
+}
+
 export async function removeDocuments(
   store: Store,
   tree: string,
   paths: string[],
   origin: string,
+  invalidateBuild = false,
 ): Promise<void> {
   for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
     const page = paths.slice(i, i + SOURCE_BATCH);
+    checkDeadline();
     await writeBatch(store, async (recovered) => {
       if (recovered)
         await checkOwners(
@@ -425,9 +460,12 @@ export async function removeDocuments(
           page.map((path) => ({ path, id: path })),
           origin,
         );
-      await store.removePaths(tree, page);
-      await store.removeSources(tree, page);
+      await publishBatch(store, tree, invalidateBuild && i === 0, async () => {
+        await store.removePaths(tree, page);
+        await store.removeSources(tree, page);
+      });
     });
+    checkDeadline();
   }
 }
 
@@ -444,6 +482,7 @@ export async function* sourceBatches<T>(
     return;
   }
   for (let i = 0; i < items.length; i += SOURCE_BATCH) {
+    checkDeadline();
     const batch = items.slice(i, i + SOURCE_BATCH);
     const paths = batch.map(pathOf);
     const rows = await store.sourcesByPaths(tree, paths);
@@ -464,6 +503,7 @@ async function missingPaths(
   }
   const gone: string[] = [];
   for await (const page of store.sourcePaths(tree, origin)) {
+    checkDeadline();
     for (const path of page) if (!listed.has(path)) gone.push(path);
   }
   return gone;
@@ -546,7 +586,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     const listed = new Set(items.map((i) => i.path));
     for (const path of skip) listed.add(path);
     const gone = await missingPaths(store, tree, originOf(source), listed);
-    await removeDocuments(store, tree, gone, originOf(source));
+    await removeDocuments(store, tree, gone, originOf(source), o.recordBuiltFrom !== false);
     stats.removed += gone.length;
   }
 
@@ -611,6 +651,7 @@ function measureOf(wanted: Wanted[], m: Measure): Measured {
   const plus = (sum: number | undefined, n: number | undefined) =>
     sum === undefined || n === undefined ? undefined : sum + n;
   for (const w of wanted) {
+    checkDeadline();
     if (w.modality === "text") tokens = plus(tokens, m.tokens?.(w.content as string));
     else if (w.modality === "image")
       pixels = plus(pixels, w.pixels ?? imagePixels(w.content as Uint8Array));
@@ -661,8 +702,10 @@ export async function pendingWork(o: {
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
+  checkDeadline();
   const { stale, previous } =
     o.changes ?? (await sourceChanges(store, tree, items, originOf(source), fields, o.rebuild));
+  checkDeadline();
   const gone = o.rebuild
     ? []
     : (await missingPaths(store, tree, originOf(source), new Set(items.map((i) => i.path)))).sort();
@@ -673,8 +716,10 @@ export async function pendingWork(o: {
   const changed: string[][] = [];
   let transcribeSeconds = 0;
   for (const item of stale) {
+    checkDeadline();
     const model = passageModelOf(o.embedders);
     const loaded = await source.load(item, model);
+    checkDeadline();
     const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
     const suffix = contextSuffix(loaded.views);
     hashed.set(hashKey(tree, item), { sha256, suffix });
@@ -696,9 +741,11 @@ export async function pendingWork(o: {
     o.embedders,
     pieces,
   )) {
+    checkDeadline();
     const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0, video: 0 };
     const todo: Wanted[] = [];
     for (const [k, w] of wanted) {
+      checkDeadline();
       // A submitted job is only polled: nothing of it is sent again, so nothing of it is counted.
       if (cached.has(k) || segmented.has(k) || submitted.has(k) || w.content === undefined) {
         continue;
@@ -711,6 +758,7 @@ export async function pendingWork(o: {
         windows.add(w.sha256);
       } else work.texts++;
     }
+    checkDeadline();
     if (isHosted(space) && !(await storedCanary(store, space))) {
       work.texts++;
       todo.push({
@@ -720,10 +768,12 @@ export async function pendingWork(o: {
         content: CANARY_TEXT,
       });
     }
+    checkDeadline();
     const m = o.measure?.(space);
     if (m) work.measured = measureOf(todo, m);
     spaces.push(work);
   }
+  checkDeadline();
   const fingerprint = sha256Hex(
     JSON.stringify({
       changed: changed.sort(),
@@ -819,6 +869,7 @@ async function refreshBatch(
   const hashed = memoFor(store, source);
   const gate = o.transcriber;
   for (const item of batch) {
+    checkDeadline();
     checkDocument(item, fields);
     const key = hashKey(tree, item);
     const memo = hashed.get(key);
@@ -841,6 +892,7 @@ async function refreshBatch(
     }
     const model = passageModelOf(o.embedders);
     const loaded = await source.load(item, model);
+    checkDeadline();
     const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
     const meta = listedMeta + contextSuffix(loaded.views);
     sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
@@ -858,6 +910,7 @@ async function refreshBatch(
           detected = true;
           language = await o.transcriber.detectLanguage?.(leadAudio(loaded.views));
         }
+        checkDeadline();
         const segments = await o.transcriber.transcribe(
           v.audio,
           language === undefined ? {} : { language },
@@ -888,6 +941,7 @@ async function refreshBatch(
     embedders,
     toWrite.flatMap((w) => w.pieces),
   );
+  checkDeadline();
   const segmentedBy = asked.map((a) => a.segmented);
   // Job runs of one batch poll side by side, but the store takes no lock of its own (a Lance
   // store creating its `jobs` table twice at once fails), so their reads and writes go one at a time.
@@ -915,6 +969,7 @@ async function refreshBatch(
     });
   });
   const settled = await Promise.allSettled(calls.map((c) => c.result));
+  checkDeadline();
   for (const s of settled) if (s.status === "rejected") throw s.reason;
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
@@ -1002,6 +1057,7 @@ async function refreshBatch(
     const paths = new Set(documents.map((item) => item.path));
     const writes = toWrite.filter((w) => paths.has(w.item.path));
     try {
+      checkDeadline();
       await writeBatch(store, async (recovered) => {
         // Loading content and embedding may have outlived the preflight lease.
         if (recovered) await checkOwners(store, tree, documents, origin);
@@ -1017,13 +1073,18 @@ async function refreshBatch(
           const mine = vectors.filter((v) => wanted.has(vecKey(v.sha256, v.view)));
           if (mine.length) await store.cacheVectors(ek, mine);
         }
-        // Views can change with the content, so a rewritten file's old rows go first.
-        await store.removePaths(
-          tree,
-          writes.map((w) => w.item.path),
-        );
-        await store.upsert(rows.filter((row) => paths.has(row.path)));
-        await store.putSources(sources.slice(from, end));
+        // An interrupted refresh may have no stale paths left to rewrite on retry.
+        const invalidate =
+          o.recordBuiltFrom !== false && stats.written + stats.removed === 0 && from === 0;
+        await publishBatch(store, tree, invalidate, async () => {
+          // Views can change with the content, so a rewritten file's old rows go first.
+          await store.removePaths(
+            tree,
+            writes.map((w) => w.item.path),
+          );
+          await store.upsert(rows.filter((row) => paths.has(row.path)));
+          await store.putSources(sources.slice(from, end));
+        });
       });
     } catch (error) {
       // Only capacity rejection before intent publication is safe to subdivide.
@@ -1036,6 +1097,7 @@ async function refreshBatch(
       await publish(from, middle);
       await publish(middle, end);
     }
+    checkDeadline();
   }
   await publish(0, batch.length);
   stats.written += toWrite.length;
@@ -1062,6 +1124,7 @@ async function runJobs(
   );
   const ids = new Map<string, string>();
   for (const w of todo) {
+    checkDeadline();
     const key = vecKey(w.sha256, w.view);
     let id = recorded.get(key);
     if (id === undefined) {
@@ -1077,9 +1140,11 @@ async function runJobs(
   for (;;) {
     const still: Wanted[] = [];
     for (const w of waiting) {
+      checkDeadline();
       const job = ids.get(vecKey(w.sha256, w.view)) as string;
       const key = { sha256: w.sha256, view: w.view };
       const state = await jobs.poll(job);
+      checkDeadline();
       if (state.status === "processing") {
         still.push(w);
         continue;
@@ -1097,10 +1162,12 @@ async function runJobs(
       const only = segs[0] as (typeof segs)[number];
       if (segs.length === 1 && only.startS === undefined && only.endS === undefined) {
         await serial(() =>
-          writeBatch(store, async () => {
-            await store.cacheVectors(ek, [{ ...key, vec: only.vector }]);
-            await store.removeJobs(ek, [key]);
-          }),
+          writeBatch(store, () =>
+            publishChanges(async () => {
+              await store.cacheVectors(ek, [{ ...key, vec: only.vector }]);
+              await store.removeJobs(ek, [key]);
+            }),
+          ),
         );
         out.set(vecKey(w.sha256, w.view), only.vector);
         continue;
@@ -1114,13 +1181,15 @@ async function runJobs(
         })),
       };
       await serial(() =>
-        writeBatch(store, async () => {
-          await store.cacheVectors(
-            ek,
-            segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
-          );
-          await store.recordJobs(ek, [record]);
-        }),
+        writeBatch(store, () =>
+          publishChanges(async () => {
+            await store.cacheVectors(
+              ek,
+              segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
+            );
+            await store.recordJobs(ek, [record]);
+          }),
+        ),
       );
       out.set(
         vecKey(w.sha256, w.view),

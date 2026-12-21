@@ -213,8 +213,9 @@ export class Tenant {
       });
     return {
       format: index.format?.bind(index),
-      describe: () => read(() => index.describe()),
-      collections: () => read(() => index.collections()),
+      warm: (options) => read(() => index.warm(options)),
+      describe: (options) => read(() => index.describe(options)),
+      collections: (options) => read(() => index.collections(options)),
       status: (options) => read(() => index.status(options)),
       pending: (request) => read(() => index.pending(request)),
       heldViews: (request) => read(() => index.heldViews(request)),
