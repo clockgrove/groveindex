@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { sortedJson } from "./conversion.ts";
 import { sha256Hex } from "./source.ts";
-import type { Price } from "./contract.ts";
+import type { IngestJobStatus, Price } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   INGEST_BATCH_SIZE,
   type IngestInput,
+  type Exclusive,
   type IngestItem,
   IngestLedger,
 } from "./ingest-ledger.ts";
+import { CheckpointTooLarge } from "./commit-intent.ts";
+import { publishCheckpoint } from "./indexer.ts";
 import type { IngestClaim, IngestObjects } from "./ingest-objects.ts";
 import type { LanceStore } from "./lance-store.ts";
 
@@ -18,6 +21,8 @@ type Header = {
   pending?: Input[];
   control?: "paused" | "cancelled";
   price?: Price;
+  /** What the job still does once every item has settled. */
+  finish?: unknown;
 };
 type Details = {
   input?: unknown;
@@ -27,13 +32,22 @@ type Details = {
   output?: string;
 };
 
+export type IngestFailures = Map<number, NonNullable<IngestItem["error"]>>;
+
 export interface IngestProcessor {
+  /** The versions this processor makes. Output staged under any other is made again. */
+  versions?: Pick<IngestItem, "format" | "embedder">;
+  /** Throws while no item can be processed at all, which charges none of them. */
+  check?(): Promise<void>;
   /** Price unreadable items as unknown and raise their typed errors in process.
    * A job-wide preflight failure aborts this step before any spend. */
   price(items: IngestItem[]): Promise<Price>;
   process(item: IngestItem, renew: () => Promise<void>): Promise<Uint8Array>;
-  /** Called inside the ledger batch. Only stage replay-safe store mutations here. */
-  publish(results: { item: IngestItem; bytes: Uint8Array }[]): Promise<void>;
+  /** Called inside the ledger batch. Only stage replay-safe store mutations here.
+   * Returns the items that can no longer be published, by sequence. */
+  publish(results: { item: IngestItem; bytes: Uint8Array }[]): Promise<IngestFailures | void>;
+  /** Called once inside the ledger batch after every item has settled, with the same rules. */
+  finish?(finish: unknown, items: IngestItem[]): Promise<void>;
 }
 
 const attempts = 3;
@@ -58,8 +72,15 @@ function header(items: IngestItem[]) {
 
 function runnable(items: IngestItem[]) {
   const meta = header(items);
-  return !meta.control && !meta.pending && items.some(pending);
+  return !meta.control && !meta.pending && unsettled(items);
 }
+
+const unfinished = (row: IngestItem) => pending(row) || details(row)?.header?.finish !== undefined;
+
+const unsettled = (items: IngestItem[]) =>
+  items.some(pending) || header(items).finish !== undefined;
+
+const typed = ({ code, message, hint }: GroveIndexError) => ({ code, message, hint });
 
 function queued(job: string, input: Input, sequence: number): IngestItem {
   return {
@@ -74,17 +95,21 @@ function queued(job: string, input: Input, sequence: number): IngestItem {
 }
 
 function failure(item: IngestItem, error: unknown, now: number) {
-  const typed =
+  item.error = typed(
     error instanceof GroveIndexError
       ? error
-      : new GroveIndexError("unavailable", "Ingest processing failed.");
-  item.error = { code: typed.code, message: typed.message, hint: typed.hint };
+      : new GroveIndexError("unavailable", "Ingest processing failed."),
+  );
   item.state = item.attempts >= attempts ? "failed" : "queued";
   item.retryAt = item.state === "failed" ? 0 : now + 1000 * 2 ** (item.attempts - 1);
 }
 
 // Four maximum-size local results occupy at most 342 MiB of base64 in Arrow Utf8.
 const localBatchSize = 4;
+// How long finished documents of a bucket may wait to be recorded together.
+const recordMs = 10_000;
+// Results read into memory for one fold, unless a single one is larger.
+const foldBytes = 64 * 1024 * 1024;
 
 function shards(job: string, due: IngestItem[], limit: number) {
   const groups = new Map<string, IngestItem[]>();
@@ -106,20 +131,32 @@ function shards(job: string, due: IngestItem[], limit: number) {
   return groups;
 }
 
+const submission = (inputs: Input[], requestId?: string, finish?: unknown) =>
+  sortedJson(finish === undefined ? [requestId, inputs] : [requestId, inputs, finish]);
+
 /** One finite step at a time. The tenant owns wakeups and the lifetime of the object client. */
 export class IngestQueue {
   private readonly ledger: IngestLedger;
   private readonly objects?: IngestObjects;
   private readonly now: () => number;
   private readonly ttl: number;
+  private readonly signal?: AbortSignal;
 
   constructor(
     store: LanceStore,
-    options: { objects?: IngestObjects; now?: () => number; ttlMs?: number } = {},
+    options: {
+      objects?: IngestObjects;
+      now?: () => number;
+      ttlMs?: number;
+      exclusive?: Exclusive;
+      /** Stops a step after its current item and returns the rest to the queue. */
+      signal?: AbortSignal;
+    } = {},
   ) {
     if (store.usesLease !== !!options.objects)
       throw new RangeError("Ingest storage does not match the store");
-    this.ledger = new IngestLedger(store);
+    this.ledger = new IngestLedger(store, options.exclusive);
+    this.signal = options.signal;
     this.objects = options.objects;
     this.now = options.now ?? Date.now;
     this.ttl = options.ttlMs ?? 60_000;
@@ -127,8 +164,13 @@ export class IngestQueue {
       throw new RangeError("Invalid claim duration");
   }
 
-  async submit(inputs: Input[], requestId?: string) {
-    const json = sortedJson([requestId, inputs]);
+  /** The id `submit` gives a job, from its content alone. */
+  id(inputs: Input[], requestId?: string, finish?: unknown) {
+    return sha256Hex(submission(inputs, requestId, finish));
+  }
+
+  async submit(inputs: Input[], requestId?: string, finish?: unknown) {
+    const json = submission(inputs, requestId, finish);
     const job = sha256Hex(json);
     const batch: Input[] = JSON.parse(json)[1];
     if (
@@ -138,7 +180,7 @@ export class IngestQueue {
       throw new GroveIndexError("invalid_input", "Expected ingest items for one collection.");
     await this.ledger.coordinate(job, (rows, last) => {
       if (rows.length) return [];
-      const meta: Header = { total: batch.length };
+      const meta: Header = { total: batch.length, ...(finish !== undefined && { finish }) };
       // Reserve the entire sequence range in the first commit. A concurrent enqueue must
       // sort after even the missing middle of a submission interrupted between batches.
       const initial = batch
@@ -171,10 +213,15 @@ export class IngestQueue {
     }
   }
 
+  /** Whether every job is finished, read without becoming the writer. */
+  async idle() {
+    return !(await this.ledger.read()).some(unfinished);
+  }
+
   async recover() {
     const jobs: string[] = [];
     const rows = await this.ledger.recover();
-    const active = new Set(rows.filter(pending).map((row) => row.job));
+    const active = new Set(rows.filter(unfinished).map((row) => row.job));
     for (const row of rows) {
       if (!active.has(row.job)) continue;
       const meta = details(row)?.header;
@@ -191,10 +238,12 @@ export class IngestQueue {
     const meta = header(rows);
     const count = (state: IngestItem["state"]) => rows.filter((row) => row.state === state).length;
     const failed = rows.filter((row) => row.state === "failed");
-    const outcome =
-      meta.control ?? (rows.some(pending) ? "running" : failed.length ? "failed" : "committed");
+    const outcome: IngestJobStatus["outcome"] =
+      meta.control ?? (unsettled(rows) ? "running" : failed.length ? "failed" : "committed");
+    const next = rows.filter(pending).map((row) => row.retryAt);
     return {
       job,
+      collection: rows[0]!.collection,
       outcome,
       total: meta.total,
       price: meta.price,
@@ -205,9 +254,7 @@ export class IngestQueue {
       failed: failed.length,
       errors: failed.map(({ id, error }) => ({ id, error })),
       nextAt:
-        outcome === "running"
-          ? rows.reduce((at, row) => (pending(row) ? Math.min(at, row.retryAt) : at), Infinity)
-          : undefined,
+        outcome === "running" ? next.reduce((a, b) => Math.min(a, b), next[0] ?? 0) : undefined,
     };
   }
 
@@ -215,13 +262,14 @@ export class IngestQueue {
     for (;;) {
       const changed = await this.ledger.coordinate(job, (rows) => {
         const meta = header(rows);
-        if (!rows.some(pending) || meta.pending) return [];
+        if (!unsettled(rows) || meta.pending) return [];
         if (action !== "cancel") {
           if (meta.control === "cancelled") return [];
           meta.control = action === "pause" ? "paused" : undefined;
           return [rows[0]!];
         }
         meta.control = "cancelled";
+        delete meta.finish;
         const batch = rows.filter(pending).slice(0, INGEST_BATCH_SIZE - 1);
         for (const row of batch) {
           row.state = "cancelled";
@@ -234,8 +282,20 @@ export class IngestQueue {
   }
 
   async step(job: string, processor: IngestProcessor) {
-    const rows = await this.ledger.read(job);
+    let rows = await this.ledger.read(job);
     if (!runnable(rows)) return this.status(job);
+    await processor.check?.();
+    if (await this.outdated(job, rows, processor)) rows = await this.ledger.read(job);
+    if (!rows.some(pending)) {
+      await this.ledger.coordinate(job, async (current) => {
+        if (!runnable(current) || current.some(pending)) return [];
+        const meta = header(current);
+        await processor.finish?.(meta.finish, current.map(original));
+        delete meta.finish;
+        return [current[0]!];
+      });
+      return this.status(job);
+    }
     if (header(rows).price === undefined) {
       const price = await processor.price(rows.map(original));
       await this.ledger.coordinate(job, (current) => {
@@ -258,26 +318,65 @@ export class IngestQueue {
     return status;
   }
 
+  /** Requeue output staged by another version, uncharged. */
+  private async outdated(job: string, rows: IngestItem[], { versions }: IngestProcessor) {
+    if (!versions) return false;
+    const old = (row: IngestItem) =>
+      row.state === "embedded" &&
+      (row.format !== versions.format || row.embedder !== versions.embedder);
+    if (!rows.some(old)) return false;
+    await this.ledger.coordinate(job, (current) => {
+      const batch = current.filter(old).slice(0, INGEST_BATCH_SIZE);
+      for (const row of batch) {
+        release(row);
+        clearOutput(row);
+        row.attempts = 0;
+        Object.assign(row, versions);
+      }
+      return batch;
+    });
+    return true;
+  }
+
   private async publish(job: string, staged: IngestItem[], processor: IngestProcessor) {
     const results = new Map<number, Uint8Array>();
+    let size = 0;
     for (const row of staged) {
       const { token, output } = details(row);
       const bytes = this.objects
         ? await this.objects.result(String(row.sequence), token!)
         : Buffer.from(output!, "base64");
       if (!bytes) throw new GroveIndexError("unavailable", "Missing staged ingest result.");
+      if (results.size && size + bytes.byteLength > foldBytes) break;
       results.set(row.sequence, bytes);
+      size += bytes.byteLength;
     }
-    await this.ledger.fold(
-      [...results.keys()],
-      async (items) => {
-        await processor.publish(
-          items.map((item) => ({ item: original(item), bytes: results.get(item.sequence)! })),
+    const sequences = [...results.keys()];
+    await publishCheckpoint(0, sequences.length, async (from, end) => {
+      const selected = sequences.slice(from, end);
+      try {
+        await this.ledger.fold(
+          selected,
+          (items) =>
+            processor.publish(
+              items.map((item) => ({ item: original(item), bytes: results.get(item.sequence)! })),
+            ),
+          async () => runnable(await this.ledger.read(job)),
+          clearOutput,
         );
-      },
-      async () => runnable(await this.ledger.read(job)),
-      clearOutput,
-    );
+      } catch (error) {
+        // One document that no commit can hold must not block the rest of its job.
+        if (selected.length > 1 || !(error instanceof CheckpointTooLarge)) throw error;
+        await this.ledger.transition(selected, (item) => {
+          clearOutput(item);
+          return {
+            state: "failed",
+            details: item.details,
+            error: typed(new GroveIndexError("payload_too_large", "Ingest result too large.")),
+          };
+        });
+      }
+    });
   }
 
   private async convert(job: string, rows: IngestItem[], processor: IngestProcessor) {
@@ -304,6 +403,20 @@ export class IngestQueue {
     const first = selected[0]!;
     const recovering = first.state === "converting";
     const token = claim?.token ?? randomUUID();
+    const adopted = new Set<number>();
+    if (recovering && this.objects) {
+      for (const row of selected) {
+        const { token: held } = details(row);
+        if (
+          row.state === "converting" &&
+          held &&
+          (await this.objects.staged(String(row.sequence), held))
+        )
+          adopted.add(row.sequence);
+      }
+    }
+    // The document that was active when the last worker stopped.
+    const active = selected.find((row) => !adopted.has(row.sequence))?.sequence;
     let expiresAt = claim?.expiresAt ?? this.now() + this.ttl;
     const batch = await this.ledger.coordinate(job, (current) => {
       if (!runnable(current) || header(current).price === undefined || this.now() >= expiresAt)
@@ -318,12 +431,17 @@ export class IngestQueue {
           details(before).token !== details(row).token ||
           row.retryAt > this.now()
         ) {
-          if (row.sequence === first.sequence) return [];
+          if (row.sequence === active) return [];
           continue;
         }
-        // The first converting row is active. Its successors are uncharged
-        // reservations until the writer checkpoints their predecessor.
-        if (recovering && row.sequence !== first.sequence) release(row);
+        // Only the first converting row is charged. Its successors are uncharged
+        // reservations until the writer records their predecessor.
+        if (recovering && row.sequence !== first.sequence && row.sequence <= (active ?? Infinity))
+          row.attempts++;
+        if (adopted.has(row.sequence)) {
+          row.state = "embedded";
+          row.retryAt = 0;
+        } else if (recovering && row.sequence !== active) release(row);
         else if (row.attempts >= attempts) {
           failure(
             row,
@@ -331,7 +449,7 @@ export class IngestQueue {
             this.now(),
           );
         } else {
-          if (row.sequence === first.sequence) row.attempts++;
+          if (row.sequence === active) row.attempts++;
           row.state = "converting";
           row.retryAt = expiresAt;
           row.error = undefined;
@@ -362,12 +480,19 @@ export class IngestQueue {
         if (!extended.length) throw expired;
       }
     };
-    let active = batch.find(owns);
-    while (active && this.now() < expiresAt) {
-      const sequence = active.sequence;
+    const reserved = batch.filter(owns);
+    // Results not yet in the ledger. In a bucket each is already an object, and a commit takes
+    // seconds, so they are recorded together; a worker that takes over adopts the objects.
+    const results = new Map<number, { output?: string } | { error: unknown }>();
+    let recorded = this.now();
+    for (const [i, item] of reserved.entries()) {
+      if (this.now() >= expiresAt) return;
+      const { sequence } = item;
       let result: { output?: string } | { error: unknown };
       try {
-        const bytes = await processor.process(original(active), renew);
+        // Every document but the first is charged as its turn begins.
+        const turn = { ...original(item), attempts: item.attempts + (i ? 1 : 0) };
+        const bytes = await processor.process(turn, renew);
         if (bytes.byteLength > 64 * 1024 * 1024)
           throw new GroveIndexError("payload_too_large", "Ingest result too large.");
         if (this.objects) {
@@ -380,26 +505,38 @@ export class IngestQueue {
       }
       if (this.now() >= expiresAt) return;
       if (claim) await renew();
+      results.set(sequence, result);
+      const more =
+        i + 1 < reserved.length && !this.signal?.aborted && this.now() + this.ttl / 2 < expiresAt;
+      if (more && this.objects && this.now() - recorded < recordMs) continue;
       const changed = await this.ledger.coordinate(job, (current) => {
         const held = current.filter(owns);
-        const row = held.shift();
         const now = this.now();
-        if (!row || row.sequence !== sequence || now >= expiresAt) return [];
-        if ("error" in result) failure(row, result.error, now);
-        else {
-          row.state = "embedded";
-          row.retryAt = 0;
-          details(row).output = result.output;
+        if (!held.some((row) => results.has(row.sequence)) || now >= expiresAt) return [];
+        const ended = held.filter((row) => results.has(row.sequence));
+        for (const [n, row] of ended.entries()) {
+          // Only the first was charged when its turn began.
+          if (n) row.attempts++;
+          const result = results.get(row.sequence)!;
+          if ("error" in result) failure(row, result.error, now);
+          else {
+            row.state = "embedded";
+            row.retryAt = 0;
+            details(row).output = result.output;
+          }
         }
-        const next = held[0];
-        if (next && !header(current).control && now + this.ttl / 2 < expiresAt) {
+        const rest = held.filter((row) => !results.has(row.sequence));
+        const next = rest[0];
+        if (more && next && !header(current).control) {
           next.attempts++;
-          return [row, next];
+          return [...ended, next];
         }
-        for (const reserved of held) release(reserved);
-        return [row, ...held];
+        for (const row of rest) release(row);
+        return [...ended, ...rest];
       });
-      active = changed.find(owns);
+      if (!changed.some(owns)) return;
+      results.clear();
+      recorded = this.now();
     }
   }
 }

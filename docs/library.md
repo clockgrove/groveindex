@@ -221,6 +221,40 @@ A text body becomes a canonical document whose markdown is split into anchored v
 
 `put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is `{ written, unchanged, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`, with `written` and `unchanged` as id lists. Re-sending unchanged content writes nothing. Provenance does not count as content.
 
+### Ingest jobs
+
+A job indexes documents in the background and survives a crash or a restart. A local index kept in a folder or an S3 bucket has them:
+
+```ts
+const jobs = await index.jobs();
+const { job } = await jobs.submit({
+  documents: [
+    { id: "note", markdown: "A red lantern." },
+    { id: "talk", url: "https://example.com/talk.wav", mediaType: "audio/wav" },
+  ],
+});
+const { outcome, committed, failed, errors } = await jobs.wait(job);
+```
+
+`index.jobs({ blobs?, claimMs? })` opens the index's jobs once and continues any an earlier process left unfinished. `submit` returns as soon as every document is recorded.
+
+| Method                                                     | What it does                                                                                                   |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `submit({ documents, requestId?, client?, transcriber? })` | Records a job for documents as `put` takes them, or by `url` or `sha256`, and returns its status               |
+| `sync(request)`                                            | As `Index.sync`, but queues what was sent and what to remove, and names the `job`                              |
+| `status(job)`                                              | The `IngestJobStatus`: its `outcome`, its price, documents counted by state, and an error for each that failed |
+| `control(job, "pause" \| "resume" \| "cancel")`            | Pauses, resumes or cancels it. Documents already committed stay                                                |
+| `wait(job)`                                                | Resolves once it is `committed`, `failed`, `cancelled` or `paused`                                             |
+| `stop()`                                                   | Stops after the document in progress. `index.close()` does this too, so await it when you use jobs             |
+
+- **Sources.** `{ id, url, mediaType }` is fetched when the document's turn comes, over public `https` only, up to 64 MiB in 30 seconds. `{ id, sha256, mediaType }` is read from the blob source in `blobs`. A document sent in the request may take up to 64 MiB as JSON.
+- **Queue.** The `ingest` table in the store is the queue and the record. Submitted documents wait beside it, under `ingest/`, until their job ends. A signed URL is stored there as given.
+- **Price.** Hosted work is priced for the whole job before any of it is sent. The price is `"unknown"` when it is unpublished or a document cannot be read yet.
+- **Failures.** A document gets three attempts, spaced by backoff, and then fails with its error while the rest of the job commits. When nothing can be processed, for example because another writer holds the store, `blocked` says why and the job tries again without charging a document.
+- **Resends.** The same request is the same job while its result stands, so a resend embeds and writes nothing. If the job failed or its documents changed since, the request becomes a new job. Pass a new `requestId` to fetch URLs again.
+- **Order.** The last write of a document wins, whether a job or a direct `put` or `remove` by id made it. Earlier ones end `superseded`. `patch` and filters see committed documents only.
+- **Long sources.** Audio and video are embedded in overlapping time windows and paged documents ten pages at a time. A retry repeats only the span that was interrupted.
+
 ### Mapped formats
 
 | Export                              | What it does                                                                                                                                                                                   |

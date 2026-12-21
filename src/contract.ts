@@ -6,7 +6,7 @@ import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./de
 import type { Providers } from "./device.ts";
 import type { CollectionInfo } from "./collections.ts";
 import { searchPage } from "./search-page.ts";
-import { GroveIndexError } from "./errors.ts";
+import { GroveIndexError, type GroveIndexErrorCode } from "./errors.ts";
 import type { IndexFormat } from "./index-format.ts";
 import type { PassageModel } from "./passages.ts";
 import type { EmbedderInput, LocalEndpoint } from "./embedder.ts";
@@ -166,6 +166,8 @@ export interface SyncResult {
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   needed: string[];
+  /** The job that indexes what was sent, when the index queues it; the counts are then zero. */
+  job?: string;
   written: number;
   removed: number;
   embeddedImages: number;
@@ -323,6 +325,41 @@ export interface PutResult {
   embeddedTexts: number;
   embeddedAudio: number;
   transcribedSeconds: number;
+}
+
+/**
+ * A document a job fetches when it runs: from a public `https` URL, or by content hash from the
+ * index's blob source. Everything but the body is as in `PutDocument`.
+ */
+export type SourceReference = Omit<
+  PutDocument,
+  "markdown" | "bytes" | "file" | "document" | "assetBytes" | "screenshot" | "mediaType"
+> & { mediaType: string } & ({ url: string } | { sha256: string });
+
+export interface IngestRequest extends PutOptions {
+  documents: PutDocument | SourceReference | (PutDocument | SourceReference)[];
+  /** Distinguishes a deliberate second run from a resend. The same request gives the same job. */
+  requestId?: string;
+}
+
+/** An ingest job: its documents counted by the state each one is in. */
+export interface IngestJobStatus {
+  job: string;
+  collection: string;
+  /** `failed` when the job ended with at least one failed document; the others are committed. */
+  outcome: "running" | "paused" | "cancelled" | "committed" | "failed";
+  total: number;
+  embedded: number;
+  committed: number;
+  failed: number;
+  /** Replaced by a later write of the same document before they were committed. */
+  superseded: number;
+  cancelled: number;
+  /** What the hosted spaces' work costs, once counted; always before any of it is spent. */
+  price?: Price;
+  errors: { id: string; error: { code: GroveIndexErrorCode; message: string; hint?: string } }[];
+  /** Why no document can be processed right now. The job goes on when this passes. */
+  blocked?: { code: GroveIndexErrorCode; message: string; hint?: string };
 }
 
 /** Document ids, or a nonempty conjunction of declared field filters. */

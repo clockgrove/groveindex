@@ -430,3 +430,43 @@ it("fences staged S3 output when the claim expires waiting for the writer", {
   assert.equal((await first.status(job)).embedded, 0);
   await next.queue.step(job, processor);
 });
+
+it("records a bucket's results together and adopts those a lost worker finished", {
+  timeout: 90000,
+}, async (t) => {
+  const { store, clock, first, next } = await remoteQueues(t);
+  const job = await first.submit(["a", "b", "c", "d"].map(input));
+  const puts: string[] = [];
+  const published: string[] = [];
+  const processor = (stall?: string): IngestProcessor => ({
+    async price() {
+      return "unknown";
+    },
+    async process(item) {
+      puts.push(`${item.id}${item.attempts}`);
+      if (item.id === stall) {
+        clock.now += 1100;
+        throw new Error("stopped");
+      }
+      return Buffer.from(item.id);
+    },
+    async publish(results) {
+      published.push(...results.map(({ bytes }) => bytes.toString()));
+    },
+  });
+  // The claim is lost during c, before anything but the claim itself was recorded.
+  assert.equal((await first.step(job, processor("c"))).embedded, 0);
+  assert.equal((await next.queue.step(job, processor())).embedded, 3);
+  while ((await next.queue.step(job, processor())).outcome === "running");
+  assert.deepEqual(puts, ["a1", "b1", "c1", "c2", "d1"]);
+  assert.deepEqual(published.sort(), ["a", "b", "c", "d"]);
+  assert.deepEqual(
+    (await new IngestLedger(store).read(job)).map((row) => [row.state, row.attempts]),
+    [
+      ["committed", 1],
+      ["committed", 1],
+      ["committed", 2],
+      ["committed", 1],
+    ],
+  );
+});

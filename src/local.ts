@@ -35,6 +35,7 @@ import type {
   Signal,
   SignalName,
   SyncContent,
+  SyncDocument,
   SyncRequest,
   SyncResult,
 } from "./contract.ts";
@@ -84,7 +85,9 @@ import {
   sourceChanges,
   embedderKey,
   modalityOf,
+  type Changes,
   pendingWork,
+  type PendingWork,
   refreshTree,
   publishCheckpoint,
   SOURCE_BATCH,
@@ -92,6 +95,8 @@ import {
   TEXT_VIEW,
   VECTOR_TAG,
 } from "./indexer.ts";
+import type { IngestJobs, JobOptions } from "./ingest-jobs.ts";
+import { LanceStore } from "./lance-store.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
 import {
@@ -151,6 +156,9 @@ export interface LocalIndexOptions {
   platform?: SearchIndexOptions["platform"];
   importLance?: SearchIndexOptions["importLance"];
 }
+
+const isFilter = (s: DocumentSelector): s is { filter: FilterTerm[] } =>
+  typeof s !== "string" && !Array.isArray(s);
 
 const isStore = (s: StoreSpec | Store): s is Store =>
   typeof (s as Store).query === "function" && typeof (s as Store).sources === "function";
@@ -212,6 +220,11 @@ export class LocalIndex implements Index {
 
   get leasedStore() {
     return this.engine.leasedStore;
+  }
+
+  /** Whether the index has ingest jobs: it is writable and kept in a folder or a bucket. */
+  get durable(): boolean {
+    return this.o.readOnly !== true && this.store instanceof LanceStore;
   }
 
   sharesStore(other: Index): boolean {
@@ -374,41 +387,51 @@ export class LocalIndex implements Index {
       origin: this.originOf(req),
       list: async () => docs,
       head: async () => req.head ?? "",
-      load: async (doc): Promise<LoadedDocument> => {
-        const c = content.get(doc.id);
-        if (c === undefined) throw invalid(`No content was sent for "${doc.id}".`, { id: doc.id });
-        return {
-          bytes: new Uint8Array(),
-          sha256: c.sha256,
-          views: c.views.map((v): LoadedView => {
-            const kind = modalityOf(v.kind);
-            const view: LoadedView = { view: v.view, sha256: v.sha256 };
-            if (v.kind !== undefined) view.kind = v.kind;
-            if (v.anchor !== undefined) view.anchor = v.anchor;
-            if (v.context !== undefined) view.context = v.context;
-            if (v.pixels !== undefined) view.pixels = v.pixels;
-            if (v.seconds !== undefined) view.seconds = v.seconds;
-            else if ((kind === "audio" || kind === "video") && v[kind] !== undefined) {
-              const seconds = mediaSeconds(fromBase64(v[kind]));
-              if (seconds !== undefined) view.seconds = seconds;
-            }
-            if (kind === "text") view.text = v.text ?? "";
-            else {
-              const bytes =
-                withImages && v[kind] !== undefined ? fromBase64(v[kind]) : new Uint8Array();
-              view[kind] = bytes;
-            }
-            return view;
-          }),
-        };
-      },
+      load: async (doc) =>
+        this.sentContent({ id: doc.id, content: content.get(doc.id) }, withImages),
     };
   }
 
-  private async checkListing(req: SyncRequest, docs: SourceDocument[], origin: string) {
+  private sentContent(
+    { id, content: c }: Pick<SyncDocument, "id"> & { content?: SyncContent | undefined },
+    withImages: boolean,
+  ): LoadedDocument {
+    if (c === undefined) throw invalid(`No content was sent for "${id}".`, { id });
+    return {
+      bytes: new Uint8Array(),
+      sha256: c.sha256,
+      views: c.views.map((v): LoadedView => {
+        const kind = modalityOf(v.kind);
+        const view: LoadedView = { view: v.view, sha256: v.sha256 };
+        if (v.kind !== undefined) view.kind = v.kind;
+        if (v.anchor !== undefined) view.anchor = v.anchor;
+        if (v.context !== undefined) view.context = v.context;
+        if (v.pixels !== undefined) view.pixels = v.pixels;
+        if (v.seconds !== undefined) view.seconds = v.seconds;
+        else if ((kind === "audio" || kind === "video") && v[kind] !== undefined) {
+          const seconds = mediaSeconds(fromBase64(v[kind]));
+          if (seconds !== undefined) view.seconds = seconds;
+        }
+        if (kind === "text") view.text = v.text ?? "";
+        else {
+          const bytes =
+            withImages && v[kind] !== undefined ? fromBase64(v[kind]) : new Uint8Array();
+          view[kind] = bytes;
+        }
+        return view;
+      }),
+    };
+  }
+
+  private async checkListing(
+    req: SyncRequest,
+    docs: SourceDocument[],
+    origin: string,
+    store: Store = this.store,
+  ) {
     const contents = new Map(req.documents.map((d) => [d.id, d.content]));
     const changes = await sourceChanges(
-      this.store,
+      store,
       this.collection,
       docs,
       origin,
@@ -459,6 +482,9 @@ export class LocalIndex implements Index {
           at: new Date().toISOString(),
         });
       }
+      await this.supersede(
+        changes.stale.filter((d) => contents.get(d.id) !== undefined).map((d) => d.id),
+      );
       if (stats.written + stats.removed > 0) await this.store.optimize();
       return {
         needed,
@@ -546,7 +572,11 @@ export class LocalIndex implements Index {
     }
   }
 
-  private async cacheSent(req: SyncRequest, docs: SourceDocument[]): Promise<void> {
+  private async cacheSent(
+    req: SyncRequest,
+    docs: SourceDocument[],
+    store: Store = this.store,
+  ): Promise<void> {
     const byId = new Map(docs.map((d) => [d.id, d]));
     const rows = new Map<string, { sha256: string; view: string; vec: Float32Array }[]>();
     const add = (space: string, sha256: string, view: string, vec: number[]) => {
@@ -567,7 +597,7 @@ export class LocalIndex implements Index {
         add(space, sha256Hex(documentText(doc, this.o.fields)), TEXT_VIEW, vec);
       }
     }
-    for (const [key, vectors] of rows) await this.store.cacheVectors(key, vectors);
+    for (const [key, vectors] of rows) await store.cacheVectors(key, vectors);
   }
 
   async heldViews(req: HeldViewsRequest): Promise<HeldViewsResult> {
@@ -607,6 +637,7 @@ export class LocalIndex implements Index {
     stale: SourceDocument[],
     contents: Map<string, SyncContent | undefined>,
     known: Map<string, { sha256: string; meta: string }>,
+    store: Store = this.store,
   ): Promise<void> {
     for (const d of stale) {
       const c = contents.get(d.id);
@@ -617,7 +648,7 @@ export class LocalIndex implements Index {
         const modality = modalityOf(v.kind);
         if (modality === "text" || v[modality] !== undefined) continue;
         for (const space of this.spaces.filter((e) => inputsOf(e).includes(modality))) {
-          const [hit] = await this.store.cachedVectors(embedderKey(space), [
+          const [hit] = await store.cachedVectors(embedderKey(space), [
             { sha256: v.sha256, view: VECTOR_TAG[modality] },
           ]);
           if (!hit) {
@@ -663,21 +694,29 @@ export class LocalIndex implements Index {
       };
     }
     checkDeadline();
-    const work = await pendingWork({
+    const work = await this.pendingOf(this.pushed(req, docs, false), changes, req.rebuild);
+    return { needed: [], ...work, ...this.priced(work) };
+  }
+
+  private pendingOf(source: Source, changes: Changes, rebuild?: boolean): Promise<PendingWork> {
+    return pendingWork({
       store: this.store,
       embedders: this.spaces,
       ...(this.o.transcriber && { transcriber: this.o.transcriber }),
-      source: this.pushed(req, docs, false),
+      source,
       changes,
       fields: this.o.fields,
       tree: this.collection,
-      ...(req.rebuild !== undefined && { rebuild: req.rebuild }),
+      ...(rebuild !== undefined && { rebuild }),
       measure: (e) => {
         if (!hostedOf(e)) return undefined;
         const count = (e as { countTokens?: (text: string) => number }).countTokens;
         return count ? { tokens: count } : {};
       },
     });
+  }
+
+  private priced(work: PendingWork): Pick<PendingResult, "spaces" | "price"> {
     const spaces: PendingResult["spaces"] = work.spaces.map(({ measured, ...w }) => {
       const e = this.spaces.find((x) => x.id === w.space);
       const hosted = e && hostedOf(e);
@@ -697,7 +736,7 @@ export class LocalIndex implements Index {
     const price: Price = spaces.some((s) => s.price === "unknown")
       ? "unknown"
       : { usd: spaces.reduce((n, s) => n + (typeof s.price === "object" ? s.price.usd : 0), 0) };
-    return { needed: [], ...work, spaces, price };
+    return { spaces, price };
   }
 
   private async fresh(): Promise<boolean> {
@@ -1135,6 +1174,7 @@ export class LocalIndex implements Index {
         partial: true,
         recordBuiltFrom: false,
       });
+      await this.supersede(docs.map((d) => d.id));
       if (stats.written > 0) await this.store.optimize();
       return {
         written: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
@@ -1273,6 +1313,8 @@ export class LocalIndex implements Index {
           },
         );
       }
+      // A removal also withdraws a document a job has yet to index.
+      if (!fields && !isFilter(selector)) await this.supersede([selector].flat());
       if (changed) await this.store.optimize();
       return changed;
     } finally {
@@ -1348,7 +1390,106 @@ export class LocalIndex implements Index {
     return out;
   }
 
-  close(): void {
-    this.engine.close();
+  /** A write outside a job comes after everything jobs have yet to index for the same documents. */
+  private async supersede(ids: string[]): Promise<void> {
+    if (!(this.store instanceof LanceStore) || !ids.length) return;
+    const { IngestLedger } = await import("./ingest-ledger.ts");
+    await new IngestLedger(this.store).supersede(this.collection, ids);
+  }
+
+  /**
+   * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
+   * a folder or a bucket has them. Closing the index stops them where they can resume.
+   */
+  jobs(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs> {
+    this.opened ??= this.openJobs(options);
+    this.opened.catch(() => {
+      this.opened = undefined;
+    });
+    return this.opened;
+  }
+  private opened?: Promise<IngestJobs>;
+
+  private async openJobs(options: Omit<JobOptions, "files" | "objects">): Promise<IngestJobs> {
+    const { store } = this;
+    if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
+    if (!(store instanceof LanceStore))
+      throw invalid("Ingest jobs need an index kept in a folder or a bucket.");
+    const [{ IngestJobs }, { IngestObjects }, { localIngestFiles }] = await Promise.all([
+      import("./ingest-jobs.ts"),
+      import("./ingest-objects.ts"),
+      import("./ingest-files.ts"),
+    ]);
+    const { bucket } = store;
+    const objects = bucket && new IngestObjects(bucket.uri, bucket.options);
+    const single = (request: SyncRequest) => {
+      const docs = this.documents(request);
+      return { docs, contents: new Map(request.documents.map((d) => [d.id, d.content])) };
+    };
+    const jobs = new IngestJobs(
+      {
+        store,
+        collection: this.collection,
+        spaces: this.spaces,
+        fields: this.o.fields,
+        ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+        ...(this.language !== undefined && { language: this.language }),
+        bodyLimit: this.o.bodyLimit ?? DEFAULT_BODY_LIMIT,
+        hosted: this.spaces.some((space) => hostedOf(space) !== undefined),
+        writing: async (work) => {
+          const lock = await this.engine.acquireWriter();
+          try {
+            return await readForWrite(store, work);
+          } finally {
+            await lock.release();
+          }
+        },
+        assertSameEmbedder: () => this.engine.assertSameEmbedder(),
+        startOver: (origin) => startOver(store, this.spaces, this.collection, origin),
+        originOf: (request) => this.originOf(request),
+        checkSync: (request) => {
+          this.documents(request);
+          this.checkVectors(request);
+        },
+        listing: (request, view) =>
+          this.checkListing(request, this.documents(request), this.originOf(request), view),
+        checkSent: async (request, stale, into) => {
+          this.checkTranscriberNamed(request, stale);
+          await this.requireVectors(stale, single(request).contents, new Map(), into);
+        },
+        loadSent: (request) => {
+          const doc = single(request).docs[0]!;
+          return { doc, loaded: this.sentContent(request.documents[0]!, true) };
+        },
+        cacheSent: (request, into) => this.cacheSent(request, single(request).docs, into),
+        checkPut: (mediaType, { transcriber }) => {
+          const t = this.o.transcriber;
+          if (t && gated(t) && transcriber !== t.id && mediaType?.startsWith("audio/"))
+            throw transcriberNotNamed(t, "put");
+        },
+        price: async (doc, loaded) =>
+          this.priced(
+            await this.pendingOf(
+              { list: async () => [doc], load: async () => loaded },
+              { stale: [doc], previous: new Map() },
+            ),
+          ).price,
+      },
+      { ...options, ...(objects && { objects }), files: objects ?? localIngestFiles(store.dir) },
+    );
+    jobs.start();
+    return jobs;
+  }
+
+  /** Stops the jobs after the document in progress. The next `jobs()` continues them. */
+  async stopJobs(): Promise<void> {
+    const { opened } = this;
+    this.opened = undefined;
+    await (await opened)?.stop();
+  }
+
+  close(): void | Promise<void> {
+    if (!this.opened) return this.engine.close();
+    return this.stopJobs().finally(() => this.engine.close());
   }
 }

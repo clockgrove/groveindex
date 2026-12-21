@@ -1,11 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import { PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3ServiceException,
+} from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { s3Root } from "./lease.ts";
 import { readS3Object } from "./s3-read.ts";
 
 const requestMs = 5_000;
-const resultLimit = 64 * 1024 * 1024;
+export const resultLimit = 64 * 1024 * 1024;
 const record = z.object({ token: z.uuid(), expiresAt: z.int().positive() });
 export type IngestClaim = Readonly<z.infer<typeof record> & { shard: string; etag: string }>;
 
@@ -90,9 +95,40 @@ export class IngestObjects {
     if (etag && value.expiresAt > this.now()) return { shard, ...value, etag };
   }
 
+  /** An immutable object of the queue; writing one that exists changes nothing. */
+  async save(name: string, bytes: Uint8Array) {
+    await this.write(`ingest/${name}`, bytes);
+  }
+
+  async load(name: string) {
+    return (await this.read(`ingest/${name}`, resultLimit))?.bytes;
+  }
+
+  async drop(name: string) {
+    const { client, target } = this.root;
+    await client.send(new DeleteObjectCommand(target(`ingest/${name}`)), {
+      abortSignal: AbortSignal.timeout(requestMs),
+    });
+  }
+
   async stage(item: string, token: string, bytes: Uint8Array) {
     if (bytes.byteLength > resultLimit) throw new RangeError("Ingest result too large");
     return !!(await this.write(resultKey(item, token), bytes));
+  }
+
+  /** Whether a result was written, without reading it. */
+  async staged(item: string, token: string) {
+    const { client, target } = this.root;
+    try {
+      await client.send(new HeadObjectCommand(target(resultKey(item, token))), {
+        abortSignal: AbortSignal.timeout(requestMs),
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 404)
+        return false;
+      throw error;
+    }
   }
 
   async result(item: string, token: string) {

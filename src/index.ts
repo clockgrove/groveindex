@@ -5,6 +5,7 @@ export { withDevice, type Device, type Provider, type Providers } from "./device
 export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
+export type { IngestJobs } from "./ingest-jobs.ts";
 export { openIndex } from "./open-index.ts";
 export type { OpenIndexOptions } from "./open-index.ts";
 export { RemoteIndex } from "./remote-index.ts";

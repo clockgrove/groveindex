@@ -48,11 +48,19 @@ function decode(row: Record<string, unknown>): IngestItem {
   } as IngestItem;
 }
 
+/** Runs a write when no other handle on the same root is writing. */
+export type Exclusive = <T>(work: () => Promise<T>) => Promise<T>;
+
+const ACTIVE = ["queued", "converting", "embedded"] as const;
+
 export class IngestLedger {
   private readonly store: LanceStore;
 
-  constructor(store: LanceStore) {
+  private readonly exclusive: Exclusive;
+
+  constructor(store: LanceStore, exclusive: Exclusive = (work) => work()) {
     this.store = store;
+    this.exclusive = exclusive;
   }
 
   async read(filter?: string | number[]) {
@@ -64,9 +72,48 @@ export class IngestLedger {
     return (await this.store.ingestRows(job)).map(decode).sort((a, b) => a.sequence - b.sequence);
   }
 
-  private async write(size: number, stage: () => Promise<IngestItem[]>) {
-    if (!size) return [];
-    if (size > INGEST_BATCH_SIZE) throw new RangeError("Ingest batch too large");
+  /** Items of one collection that have not settled, with the failed ones when asked. */
+  async open(collection: string, failed = false) {
+    const states = failed ? [...ACTIVE, "failed"] : [...ACTIVE];
+    return (await this.store.ingestRows({ collection, states }))
+      .map(decode)
+      .sort((a, b) => a.sequence - b.sequence);
+  }
+
+  /** The items a later one for the same document replaces. */
+  superseded(items: IngestItem[]) {
+    return this.store.supersededIngest(items);
+  }
+
+  /** A direct write under the caller's writer comes after every item already in the ledger. */
+  async supersede(collection: string, ids: string[]) {
+    for (let i = 0; i < ids.length; i += INGEST_BATCH_SIZE) {
+      const rows = (
+        await this.store.ingestRows({
+          collection,
+          ids: ids.slice(i, i + INGEST_BATCH_SIZE),
+          states: [...ACTIVE, "failed", "committed"],
+        })
+      ).map(decode);
+      for (let j = 0; j < rows.length; j += INGEST_BATCH_SIZE) {
+        await this.store.batch(() =>
+          this.store.putIngest(
+            rows
+              .slice(j, j + INGEST_BATCH_SIZE)
+              .map((row) => encode({ ...row, state: "superseded" })),
+          ),
+        );
+      }
+    }
+  }
+
+  private write(size: number, stage: () => Promise<IngestItem[]>): Promise<IngestItem[]> {
+    if (!size) return Promise.resolve([]);
+    if (size > INGEST_BATCH_SIZE) return Promise.reject(new RangeError("Ingest batch too large"));
+    return this.exclusive(() => this.commit(size, stage));
+  }
+
+  private async commit(size: number, stage: () => Promise<IngestItem[]>) {
     const lock = await (this.store.usesLease
       ? this.store.writerSlot()
       : acquireWriteLock(this.store.dir));
@@ -90,10 +137,13 @@ export class IngestLedger {
   }
 
   /** Serialize job identity checks and metadata updates with item transitions and publication. */
-  coordinate(job: string, update: (rows: IngestItem[], last: number) => IngestItem[]) {
+  coordinate(
+    job: string,
+    update: (rows: IngestItem[], last: number) => IngestItem[] | Promise<IngestItem[]>,
+  ) {
     return this.write(INGEST_BATCH_SIZE, async () => {
       const rows = await this.read(job);
-      const changed = update(
+      const changed = await update(
         rows,
         rows.length ? rows.at(-1)!.sequence : await this.store.lastIngestSequence(),
       );
@@ -144,7 +194,7 @@ export class IngestLedger {
   /** Publish index mutations first so even a local retry can replay an interrupted fold. */
   fold(
     selection: number[],
-    publish: (items: IngestItem[]) => Promise<void>,
+    publish: (items: IngestItem[]) => Promise<Map<number, IngestItem["error"]> | void>,
     eligible?: () => Promise<boolean>,
     cleanup?: (item: IngestItem) => void,
   ) {
@@ -154,12 +204,13 @@ export class IngestLedger {
       const items = (await this.read(sequences)).filter((item) => item.state === "embedded");
       const stale = await this.store.supersededIngest(items);
       const current = items.filter((item) => !stale.has(item.sequence));
-      if (current.length) await publish(current);
+      const failed = current.length ? await publish(current) : undefined;
       if (cleanup) for (const item of items) cleanup(item);
-      return items.map<IngestItem>((item) => ({
-        ...item,
-        state: stale.has(item.sequence) ? "superseded" : "committed",
-      }));
+      return items.map<IngestItem>((item) => {
+        const error = failed?.get(item.sequence);
+        if (error) return { ...item, state: "failed", error };
+        return { ...item, state: stale.has(item.sequence) ? "superseded" : "committed" };
+      });
     });
   }
 }

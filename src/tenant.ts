@@ -15,6 +15,7 @@ import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
+import { serverScope } from "./sandbox.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
 type Mcp = {
@@ -63,6 +64,7 @@ export class Tenant {
   private stopped = false;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
+  private readonly working: LocalIndex[] = [];
   private owned?: Index;
   private scratch?: string;
 
@@ -142,6 +144,16 @@ export class Tenant {
       for (const index of tenant.indexes.values()) {
         if (index instanceof LocalIndex && index.leasedStore) tenant.stores.add(index.leasedStore);
       }
+      await serverScope(async () => {
+        for (const index of tenant.indexes.values()) {
+          if (!(index instanceof LocalIndex) || !index.durable) continue;
+          await index.jobs({
+            ...(tenant.blobs && { blobs: tenant.blobs }),
+            exclusive: (work) => tenant.enqueued(work, index),
+          });
+          tenant.working.push(index);
+        }
+      });
       return tenant;
     } catch (error) {
       await tenant.close();
@@ -155,16 +167,22 @@ export class Tenant {
 
   async queued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
     this.admit();
+    return this.enqueued(async () => {
+      this.admit();
+      return work();
+    }, index);
+  }
+
+  /** Jobs still record the document in progress while the tenant stops. */
+  private async enqueued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     this.pending.push(async () => {
       try {
-        this.admit();
         // Separately opened collections can have distinct handles to the same S3 root.
         if (index instanceof LocalIndex && index.leasedStore) {
           for (const store of this.stores) {
             if (store !== index.leasedStore) await store.releaseLease();
           }
-          this.admit();
         }
         resolve(await work());
       } catch (error) {
@@ -259,6 +277,7 @@ export class Tenant {
 
   async close(): Promise<void> {
     this.stop();
+    await Promise.all(this.working.map((index) => index.stopJobs()));
     await Promise.all([this.draining, this.idle.promise]);
     try {
       try {

@@ -510,7 +510,7 @@ export async function* sourceBatches<T>(
   }
 }
 
-async function missingPaths(
+export async function missingPaths(
   store: Store,
   tree: string,
   origin: string,
@@ -529,12 +529,12 @@ async function missingPaths(
   return gone;
 }
 
-interface Changes {
+export interface Changes {
   stale: SourceDocument[];
   previous: Map<string, Pick<SourceRow, "sha256" | "meta">>;
 }
 
-function checkOwner(id: string, row: SourceRow | undefined, origin: string) {
+export function checkOwner(id: string, row: SourceRow | undefined, origin: string) {
   if (row && row.origin !== origin) {
     throw new GroveIndexError(
       "invalid_input",
