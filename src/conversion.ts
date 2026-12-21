@@ -29,6 +29,13 @@ import { convert as readText } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { ConversionForecast, ConversionStatus, Price } from "./contract.ts";
+import {
+  convertInSandbox,
+  detectInSandbox,
+  estimateInSandbox,
+  readTextInSandbox,
+} from "./parser.ts";
+import { inServer } from "./sandbox.ts";
 import { sha256Hex } from "./source.ts";
 
 export interface ConversionOptions {
@@ -114,7 +121,7 @@ const TEXT_READER: ChosenConverter = { id: "text", revision: "1", leavesMachine:
 const TEXT_TYPES = new Set(["text/plain", "application/json"]);
 
 const problem = (e: unknown): Problem =>
-  e instanceof ConvertError
+  e instanceof ConvertError || (e instanceof GroveIndexError && e.code === "decode_failed")
     ? { code: e.code, message: e.message }
     : { code: "convert_failed", message: e instanceof Error ? e.message : String(e) };
 
@@ -134,6 +141,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   const absRoot = resolve(root);
   const { stateDir } = options;
   const extra = options.converters ?? [];
+  const isolated = (id: string) => inServer() && !extra.some((c) => c.id === id);
   const registry: Registry = defaultRegistry();
   for (const c of extra) registry.register(c);
   for (const id of options.convertWith ?? []) {
@@ -274,7 +282,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     bytes: Uint8Array,
   ): Promise<{ mediaType?: string; error?: Problem }> {
     try {
-      return { mediaType: await detectMediaType(bytes, relPath) };
+      const detectType = inServer() ? detectInSandbox : detectMediaType;
+      return { mediaType: await detectType(bytes, relPath) };
     } catch (e) {
       if (e instanceof ConvertError && e.code === "unsupported_media") {
         if (e.details.mediaType === "text/plain") {
@@ -311,7 +320,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       dirty = true;
     }
     const entry = entries[relPath] as LedgerEntry;
-    entry.error = undefined;
+    if (entry.mediaType !== undefined) entry.error = undefined;
     const p = await plan(relPath, abs, { size: entry.size, mtimeMs: entry.mtimeMs });
     if (p.error || !p.converter || !p.key || !p.mediaType) {
       entry.error = p.error;
@@ -339,14 +348,18 @@ export function folderConversions(root: string, options: ConversionOptions = {})
           );
         }
         if (converter === TEXT_READER) {
-          document = readText(relPath, bytes, mediaType);
+          document = inServer()
+            ? await readTextInSandbox(relPath, bytes, mediaType)
+            : readText(relPath, bytes, mediaType);
         } else {
-          const done = await groveConvert(bytes, {
-            name: relPath,
-            assets: true,
-            converter: converter.id,
-            converters: extra,
-          });
+          const done = isolated(converter.id)
+            ? await convertInSandbox(bytes, relPath, converter.id)
+            : await groveConvert(bytes, {
+                name: relPath,
+                assets: true,
+                converter: converter.id,
+                converters: extra,
+              });
           document = done.document;
           assetBytes = done.assets;
         }
@@ -400,11 +413,13 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       if (p.converter !== TEXT_READER) {
         const bytes = new Uint8Array(await readFile(item.abs));
         try {
-          const est = await estimate(bytes, {
-            name: item.relPath,
-            converter: p.converter.id,
-            converters: extra,
-          });
+          const est = isolated(p.converter.id)
+            ? await estimateInSandbox(bytes, item.relPath, p.converter.id)
+            : await estimate(bytes, {
+                name: item.relPath,
+                converter: p.converter.id,
+                converters: extra,
+              });
           pages = est.pages;
           price =
             est.price === undefined || est.price === "unknown" ? "unknown" : { usd: est.price.usd };
