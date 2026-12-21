@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import { PNG } from "pngjs";
 import { flattenPng } from "../src/flatten.ts";
@@ -417,6 +419,22 @@ suite("LanceDB store, declared fields", async () => {
 });
 
 describe("LanceDB store tables", () => {
+  it("ignores ordinary files with a Lance suffix on first write", async () => {
+    const dir = await tempDir("lance");
+    const file = join(dir, "report.lance");
+    await writeFile(file, "report");
+    const store = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    try {
+      assert.equal(await store.format(), undefined);
+      await store.upsert(await rowsFor());
+      assert.equal((await store.format())?.formatVersion, 1);
+      assert.equal(await readFile(file, "utf8"), "report");
+    } finally {
+      store.close();
+      await cleanup(dir);
+    }
+  });
+
   it("publishes the first format table only after creation completes", async (t) => {
     const dir = await tempDir("lance");
     const options = { embedders: [emb], fields: FIELDS };

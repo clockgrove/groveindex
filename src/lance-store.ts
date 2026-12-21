@@ -244,13 +244,13 @@ export class LanceStore implements Store {
     const names = this.remote
       ? await (await this.connection()).tableNames()
       : (
-          await readdir(this.dir).catch((error: NodeJS.ErrnoException) => {
+          await readdir(this.dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
             if (error.code === "ENOENT") return [];
             throw error;
           })
         )
-          .filter((name) => name.endsWith(".lance"))
-          .map((name) => name.slice(0, -6));
+          .filter((entry) => entry.isDirectory() && entry.name.endsWith(".lance"))
+          .map((entry) => entry.name.slice(0, -6));
     if (names.includes(FORMAT_TABLE)) return checkFormat(await this.connection(), mode !== "read");
     if (names.length) throw unsupportedFormat();
     if (mode !== "write") return undefined;
