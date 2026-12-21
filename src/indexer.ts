@@ -36,6 +36,7 @@ import type {
   JobRecord,
   Row,
   SourceRow,
+  LoadHashes,
   Store,
 } from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
@@ -205,11 +206,9 @@ export async function recordQueryTerms(
  * this one; within that, keyed by the version the index already trusts, so a changed file misses.
  * Each tree's entries are replaced by its next `pendingWork` and deleted as `refreshTree` consumes them.
  */
-type LoadHashes = { sha256: string; suffix: string };
-const memos = new WeakMap<Store, WeakMap<Source, Map<string, LoadHashes>>>();
 function memoFor(store: Store, source: Source): Map<string, LoadHashes> {
-  let bySource = memos.get(store);
-  if (!bySource) memos.set(store, (bySource = new WeakMap()));
+  const bySource = store.pendingHashes;
+  if (!bySource) return new Map();
   let m = bySource.get(source);
   if (!m) bySource.set(source, (m = new Map()));
   return m;

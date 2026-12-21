@@ -1,7 +1,7 @@
 /** The store interface: one place for the vector database vendor. */
 import { GroveIndexError } from "./errors.ts";
 import type { Retention } from "./hosted/route.ts";
-import type { Anchor, ViewKind } from "./source.ts";
+import type { Anchor, Source, ViewKind } from "./source.ts";
 
 export type Scalar = string | number | boolean;
 
@@ -182,7 +182,11 @@ export interface CollectionRecord {
   builtFrom: BuiltFrom | null;
 }
 
+export type LoadHashes = { sha256: string; suffix: string };
+
 export interface Store {
+  /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
+  readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */
   collections(): Promise<CollectionRecord[]>;
   /** The embedders that made this store's vectors, in the order recorded; empty before the first write. */
