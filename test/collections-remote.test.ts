@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { listCollections } from "../src/collections.ts";
@@ -9,7 +10,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const KEY = "collections-remote-key";
+const KEY = bearer;
 const VARIABLE = "GROVEINDEX_COLLECTIONS_REMOTE_KEY";
 const WRONG = "GROVEINDEX_COLLECTIONS_REMOTE_WRONG";
 process.env[VARIABLE] = KEY;
@@ -36,7 +37,7 @@ describe("listing collections over loopback HTTP", () => {
     return index;
   };
   const serve = async (...indexes: LocalIndex[]) => {
-    const server = await startServer({ indexes, key: KEY, host: "127.0.0.1" });
+    const server = await startServer({ indexes, keys, host: "127.0.0.1" });
     servers.push(server);
     return server;
   };

@@ -101,7 +101,7 @@ The markdown is split at its headings into `text` views, each anchored by its he
 The server holds the index and the model. Clients send words and examples, and get hits back.
 
 ```ts
-import { loadSiglip2, openIndex, startServer } from "@clockgrove/groveindex";
+import { createKey, loadSiglip2, openIndex, startServer } from "@clockgrove/groveindex";
 
 const index = await openIndex({
   backend: "local",
@@ -110,11 +110,17 @@ const index = await openIndex({
   embedder: await loadSiglip2(".models"),
   fields: {},
 });
-const server = await startServer({ indexes: [index], host: "0.0.0.0", port: 7700 });
-console.log(server.url); // the key comes from GROVEINDEX_API_KEY
+const key = createKey({ scope: "read", label: "search" });
+const server = await startServer({
+  indexes: [index],
+  keys: [key.entry],
+  host: "0.0.0.0",
+  port: 7700,
+});
+console.log(server.url);
 ```
 
-On another machine, with the same key in `GROVEINDEX_API_KEY`:
+On another machine, with `key.secret` in `GROVEINDEX_API_KEY`:
 
 ```ts
 import { openIndex } from "@clockgrove/groveindex";

@@ -1,3 +1,4 @@
+import { configFile } from "./access.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import type { TestContext } from "node:test";
@@ -5,8 +6,19 @@ import type { TestContext } from "node:test";
 export async function serveCli(t: TestContext, flags: string[], env: NodeJS.ProcessEnv = {}) {
   const child = spawn(
     process.execPath,
-    ["src/cli.ts", "serve", "--port", "0", "--embedder", "scripted", "--json", ...flags],
-    { env: { ...process.env, GROVEINDEX_API_KEY: "serve-test", ...env } },
+    [
+      "src/cli.ts",
+      "serve",
+      "--config",
+      await configFile(),
+      "--port",
+      "0",
+      "--embedder",
+      "scripted",
+      "--json",
+      ...flags,
+    ],
+    { env: { ...process.env, ...env } },
   );
   const closed = once(child, "close");
   t.after(async () => {

@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { CANARY_TEXT } from "../src/canary.ts";
@@ -12,7 +13,7 @@ import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const KEY = "drift-test-key";
+const KEY = bearer;
 const KEY_VARIABLE = "GROVEINDEX_DRIFT_TEST_KEY";
 process.env[KEY_VARIABLE] = KEY;
 
@@ -126,7 +127,7 @@ describe("status reports drift only when asked", () => {
     const { rec, space, index } = await open(true);
     const server = await startServer({
       indexes: [index as Index],
-      key: KEY,
+      keys,
       host: "127.0.0.1",
     });
     servers.push(server);

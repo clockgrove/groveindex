@@ -77,7 +77,7 @@ Claude Code:
 claude mcp add groveindex --env GROVEINDEX_API_KEY=<key> -- gidx mcp --remote https://index.example.com
 ```
 
-A client that speaks Streamable HTTP can connect to the server directly. The endpoint is `<server>/mcp` behind the server's key: send `Authorization: Bearer <key>`. It is stateless, so each request stands alone. Cursor and clients with the same form:
+A client that speaks Streamable HTTP can connect to the server directly. The endpoint `<server>/mcp` requires an unrestricted [write key](access.md). To authenticate, send `Authorization: Bearer <key>`. It is stateless, so each request stands alone. Cursor and clients with the same form:
 
 ```json
 {

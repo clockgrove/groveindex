@@ -1,3 +1,4 @@
+export { createKey, createSigningKeyPair, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
 export * from "./contract.ts";
 export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";

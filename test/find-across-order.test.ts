@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { findAcross, type FindQuery, type Index, syncSource } from "../src/contract.ts";
@@ -8,7 +9,7 @@ import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { cleanup, type FixtureFile, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
 import { FIELDS, withHead } from "./helpers/source.ts";
 
-const KEY = "find-across-order-key";
+const KEY = bearer;
 const KEY_VARIABLE = "GROVEINDEX_FIND_ACROSS_ORDER_KEY";
 process.env[KEY_VARIABLE] = KEY;
 
@@ -52,7 +53,7 @@ describe("findAcross over a local and a shared index", () => {
   async function pair(files: Record<string, FixtureFile>, sharedFiles = files) {
     const mine = await open("project", files);
     const theirs = await open("library", sharedFiles);
-    const server = await startServer({ indexes: [theirs], key: KEY, host: "127.0.0.1" });
+    const server = await startServer({ indexes: [theirs], keys, host: "127.0.0.1" });
     servers.push(server);
     const shared = await RemoteIndex.open({
       url: server.url,

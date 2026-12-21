@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,7 +12,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const KEY = "push-remote-key";
+const KEY = bearer;
 const VARIABLE = "GROVEINDEX_PUSH_REMOTE_KEY";
 process.env[VARIABLE] = KEY;
 
@@ -43,7 +44,7 @@ describe("put and remove over loopback HTTP", () => {
     locals.push(local);
     const server = await startServer({
       indexes: [local],
-      key: KEY,
+      keys,
       host: "127.0.0.1",
       ...(bodyLimit !== undefined && { bodyLimit }),
     });

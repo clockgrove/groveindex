@@ -1,3 +1,4 @@
+import { bearer } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CollectionInfo, listCollections } from "../src/collections.ts";
@@ -56,7 +57,7 @@ test("serve stores collections in S3, reads a put by hash from a bucket prefix a
   const request = async (path: string, body?: unknown) => {
     const response = await fetch(url + path, {
       method: body === undefined ? "GET" : "POST",
-      headers: { authorization: "Bearer serve-test" },
+      headers: { authorization: `Bearer ${bearer}` },
       body: JSON.stringify(body),
     });
     const text = await response.text();

@@ -18,6 +18,7 @@ import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
+import { createKey, createSigningKeyPair, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
 import { startServer } from "./server.ts";
 import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
 import { packageVersion } from "./version.ts";
@@ -183,6 +184,7 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
 }
 
 interface ServeFlags extends BlobFlags, StoreFlags {
+  config: string;
   host?: string | true;
   port?: string;
   allowRoot?: string[];
@@ -205,6 +207,13 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       throw invalid(`The allowed root "${dir}" does not exist.`);
     }
   });
+  let config: { keys: KeyEntry[]; signingKeys?: SigningKeyEntry[] };
+  try {
+    config = JSON.parse(await readFile(o.config, "utf8"));
+    if (!config || !Array.isArray(config.keys)) throw invalid("Missing keys.");
+  } catch {
+    throw invalid("Pass --config a readable JSON file with a keys array.");
+  }
   const server = await startServer({
     store: storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") },
     collection: o.collection,
@@ -214,7 +223,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     speech: o.speech,
     language: o.language,
     convertWith: o.convertWith,
-    keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
+    keys: config.keys,
+    signingKeys: config.signingKeys,
     host: o.host === true ? "0.0.0.0" : o.host,
     port: o.port === undefined ? 7700 : parseCount("--port", o.port),
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
@@ -425,6 +435,52 @@ function build(io: Io): Command {
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
   const sub = (name: string): Command => program.command(name).exitOverride();
 
+  sub("keys")
+    .description("manage API keys")
+    .command("new")
+    .exitOverride()
+    .description("print a bearer key and its server entry as JSON")
+    .option("--scope <scope>", "read or write", "read")
+    .option("--label <text>", "configuration label", "")
+    .option("--collections <names>", "comma-separated collection names")
+    .option("--base-filter <json>", "array of structured filter terms")
+    .option("--field-types <json>", "access field types")
+    .action(
+      (o: {
+        scope: "read" | "write";
+        label: string;
+        collections?: string;
+        baseFilter?: string;
+        fieldTypes?: string;
+      }) => {
+        const parse = (json: string) => {
+          try {
+            return JSON.parse(json);
+          } catch {
+            throw invalid("Use valid JSON for --base-filter and --field-types.");
+          }
+        };
+        const generated = createKey({
+          scope: o.scope,
+          label: o.label,
+          ...(o.collections !== undefined && { collections: o.collections.split(",") }),
+          ...(o.baseFilter !== undefined && { baseFilter: parse(o.baseFilter) }),
+          ...(o.fieldTypes !== undefined && { fieldTypes: parse(o.fieldTypes) }),
+        });
+        io.stdout(`${JSON.stringify(generated)}
+`);
+      },
+    );
+  sub("signing-keys")
+    .description("manage signing keys")
+    .command("new")
+    .exitOverride()
+    .description("print a signing key and its public server entry as JSON")
+    .action(() => {
+      io.stdout(`${JSON.stringify(createSigningKeyPair())}
+`);
+    });
+
   sub("setup")
     .description("install and verify the whole local baseline")
     .option("--channel <name>", "capture web pages with an installed browser channel, e.g. chrome")
@@ -622,6 +678,41 @@ function build(io: Io): Command {
       try {
         const r = await index.remove(ids);
         print(g, r, `removed: ${r.removed}`);
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("get")
+    .description("read a stored document by id")
+    .argument("<id>")
+    .option("--where <expr>", "a field filter (repeatable)", collect)
+    .action(async (id: string, o: { where?: string[] }, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        const doc = await index.get({ id, ...(o.where && { where: o.where }) });
+        print(g, doc, JSON.stringify(doc, null, 2));
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("list")
+    .description("read a page of stored documents in id order")
+    .option("--where <expr>", "a field filter (repeatable)", collect)
+    .option("--limit <n>", "page size")
+    .option("--offset <n>", "documents to skip")
+    .action(async (o: { where?: string[]; limit?: string; offset?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        const page = await index.list({
+          ...(o.where && { where: o.where }),
+          ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+          ...(o.offset !== undefined && { offset: parseCount("--offset", o.offset) }),
+        });
+        print(g, page, JSON.stringify(page, null, 2));
       } finally {
         await closeIndex(index);
       }
@@ -903,6 +994,7 @@ function build(io: Io): Command {
   );
 
   withStore(sub("serve").description("serve a folder or object store over HTTP"))
+    .requiredOption("--config <file>", "server JSON with keys and optional signingKeys")
     .option(
       "--host [host]",
       "listen on this address (default 127.0.0.1), or all interfaces with bare --host",

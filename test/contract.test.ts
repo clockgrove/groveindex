@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import {
@@ -35,7 +36,7 @@ import {
   withHead,
 } from "./helpers/source.ts";
 
-const TEST_KEY = "contract-test-key";
+const TEST_KEY = bearer;
 const KEY_VARIABLE = "GROVEINDEX_CONTRACT_TEST_KEY";
 process.env[KEY_VARIABLE] = TEST_KEY;
 const LANTERN = "red lantern glowing on a wooden porch";
@@ -58,7 +59,7 @@ for (const backend of ["local", "json", "remote"] as const) {
       });
       locals.push(local);
       if (backend === "remote") {
-        const server = await startServer({ indexes: [local], key: TEST_KEY, host: "127.0.0.1" });
+        const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
         const remote = await RemoteIndex.open({
           url: server.url,
@@ -481,7 +482,7 @@ for (const backend of ["local", "json", "remote"] as const) {
       });
       locals.push(local);
       if (backend === "remote") {
-        const server = await startServer({ indexes: [local], key: TEST_KEY, host: "127.0.0.1" });
+        const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
         const remote = await RemoteIndex.open({
           url: server.url,
