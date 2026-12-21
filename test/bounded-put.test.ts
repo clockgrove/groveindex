@@ -111,6 +111,7 @@ it("remote put splits an oversized encoded intent without separating documents f
   const { endpoint, region, credentials, bucket } = await startConditionalS3(t);
   const dir = await tempDir("bounded-remote-put");
   const embedder = new ScriptedEmbedder(8);
+  const fields = { access: "string" } as const;
   const store = await LanceStore.open(`s3://${bucket}/index`, {
     remote: true,
     storageOptions: {
@@ -120,10 +121,10 @@ it("remote put splits an oversized encoded intent without separating documents f
       aws_access_key_id: credentials.accessKeyId,
       aws_secret_access_key: credentials.secretAccessKey,
     },
-    fields: {},
+    fields,
     embedders: [embedder],
   });
-  const index = await LocalIndex.open({ dir, embedder, fields: {}, store });
+  const index = await LocalIndex.open({ dir, embedder, fields, store });
   t.after(async () => {
     index.close();
     await cleanup(dir);
@@ -148,5 +149,15 @@ it("remote put splits an oversized encoded intent without separating documents f
   }
   for (const { row } of hits) {
     if (row.id !== "original") assert.deepEqual(row.metadata, { data, i: Number(row.id) });
+  }
+
+  assert.deepEqual(await index.patch(ids, { access: "private" }), { patched: ids.length });
+  const patched = await store.query({
+    limit: expected.length * 2 + 1,
+    filter: [{ field: "access", op: "=", value: "private" }],
+  });
+  for (const documentText of [true, false]) {
+    const rows = patched.filter(({ row }) => isDocumentTextRow(row) === documentText);
+    assert.deepEqual(rows.map(({ row }) => row.id).sort(), [...ids].sort());
   }
 });
