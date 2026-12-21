@@ -1,8 +1,10 @@
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 
 const requests = new AsyncLocalStorage<boolean>();
@@ -15,7 +17,45 @@ export function serverScope<T>(fn: () => T): T {
   return requests.run(true, fn);
 }
 
+// Recreate the installed dependency graph under private names. In particular,
+// pnpm links often point outside a package and hoisted installs share a root
+// with unrelated applications. Neither the project nor its ancestors are mounted.
+export function nodeRuntime(sources: string[], dependencies: string[]) {
+  const ext = extname(import.meta.filename);
+  const files: [string, string][] = [
+    [join(import.meta.dirname, "../package.json"), "/app/package.json"],
+  ];
+  const links: [string, string][] = [];
+  for (const name of sources) {
+    files.push([join(import.meta.dirname, name + ext), "/app/src/" + name + ext]);
+  }
+  const packages = new Map<string, string>();
+  function mount(from: string, parent: string, name: string) {
+    const paths = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
+    const location = paths
+      .filter((p) => p.endsWith("/node_modules"))
+      .map((p) => join(p, name))
+      .find((p) => existsSync(join(p, "package.json")));
+    if (!location) return;
+    const root = realpathSync(location);
+    const dest = join(parent, "node_modules", name);
+    const known = packages.get(root);
+    const dir = known ?? "/deps/" + packages.size;
+    links.push([dir + "/pkg", dest]);
+    if (known) return;
+    packages.set(root, dir);
+    files.push([root, dir + "/pkg"]);
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    for (const dep of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies })) {
+      mount(root, dir, dep);
+    }
+  }
+  for (const name of dependencies) mount(import.meta.dirname, "/app", name);
+  return { files, links };
+}
+
 interface Options {
+  browser?: boolean;
   stdin?: Uint8Array;
   timeoutMs?: number;
   input?: Uint8Array;
@@ -28,7 +68,7 @@ const memory = 2048 * MiB;
 
 // RLIMIT_AS bounds total address space but returns a catchable ENOMEM. Kill
 // the process at syscall entry for a mapping larger than the entire budget.
-function memoryFilter() {
+function memoryFilter(browser = false) {
   const abi =
     process.arch === "x64"
       ? { arch: 0xc000003e, mmap: 9, mremap: 25 }
@@ -60,7 +100,8 @@ function memoryFilter() {
     allow,
     kill,
   ];
-  const mmap = checkLength(24);
+  // V8 and PartitionAlloc reserve large inaccessible address ranges before use.
+  const mmap = [...(browser ? [load(32), equal(0, 0, 1), allow] : []), ...checkLength(24)];
   return Buffer.concat([
     load(4),
     equal(abi.arch, 1, 0),
@@ -88,7 +129,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
   if (process.platform !== "linux" || !process.getuid?.()) {
     throw failure("requires a non-root Linux user");
   }
-  const filter = memoryFilter();
+  const filter = memoryFilter(options.browser);
   let dir: string | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), "groveindex-parser-"));
@@ -105,6 +146,18 @@ export async function runSandbox(command: string, args: string[], options: Optio
       for (const [file, dest] of options.runtime.files) mounts.push("--ro-bind", file, dest);
       for (const [target, dest] of options.runtime.links) mounts.push("--symlink", target, dest);
     }
+    if (options.browser) {
+      mounts.push(
+        "--proc",
+        "/proc",
+        "--ro-bind",
+        "/usr/share/fonts",
+        "/usr/share/fonts",
+        "--ro-bind",
+        "/etc/fonts",
+        "/etc/fonts",
+      );
+    }
     if (options.input !== undefined) {
       const input = join(dir, "input");
       await writeFile(input, options.input, { mode: 0o600 });
@@ -115,9 +168,16 @@ export async function runSandbox(command: string, args: string[], options: Optio
     // the parser from acquiring capabilities in the network namespace.
     // GroveConvert starts a second V8 isolate with its own reserved code range.
     // Keep the 2 GiB single-mapping filter for both runtimes.
-    const addressSpace = options.runtime ? 4096 * MiB : memory;
+    // Chromium reserves TiB of inaccessible virtual memory. Bound
+    // writable private data separately with RLIMIT_DATA for this job.
+    const addressSpace = options.browser
+      ? 2 * 1024 * 1024 * MiB
+      : options.runtime
+        ? 4096 * MiB
+        : memory;
     const argv = [
       `--as=${addressSpace}:${addressSpace}`,
+      ...(options.browser ? [`--data=${memory}:${memory}`] : []),
       "--core=0:0",
       "--",
       "/usr/bin/unshare",

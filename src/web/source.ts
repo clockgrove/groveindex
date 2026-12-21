@@ -4,8 +4,10 @@
  * markdown. Its views are the text views of that markdown, one viewport screenshot and full-page
  * tiles of viewport height. Captures are kept under `<stateDir>/web/pages/<sha256 of the URL>`.
  */
+import { isUtf8 } from "node:buffer";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { inServer } from "../sandbox.ts";
 import { wrapText } from "../canonical.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
@@ -18,7 +20,18 @@ import {
 import type { Fields } from "../store.ts";
 import type { PassageModel } from "../passages.ts";
 import { viewsOf } from "../views.ts";
-import { type Capture, DEFAULT_VIEWPORT, MAX_TILES, pageTiles, type Viewport } from "./capture.ts";
+import {
+  type Capture,
+  type CapturedPage,
+  DEFAULT_VIEWPORT,
+  MAX_TILES,
+  fetchedPage,
+  type FetchedPage,
+  pageTiles,
+  serverCapture,
+  type ProcessedPage,
+  type Viewport,
+} from "./capture.ts";
 import { extractMarkdown } from "./extract.ts";
 import { listWeb } from "./list.ts";
 import { robotsGate, WEB_USER_AGENT } from "./robots.ts";
@@ -74,10 +87,9 @@ export function webPageDir(stateDir: string, url: string): string {
   return join(stateDir, "web", "pages", sha256Hex(url));
 }
 
-interface Fetched {
-  status: number;
-  headers: Headers;
-  body: string;
+function textHash(body: Uint8Array): string {
+  // Invalid UTF-8 sequences would otherwise collapse to the same replacement character.
+  return isUtf8(body) ? sha256Hex(visibleText(Buffer.from(body).toString())) : sha256Hex(body);
 }
 
 /** The text a reader sees: scripts, styles, noscript and comments dropped, tags stripped, whitespace collapsed. */
@@ -127,16 +139,12 @@ export function webSource(o: WebSourceOptions): Source {
   const viewport = o.viewport ?? DEFAULT_VIEWPORT;
   const doFetch = o.fetch ?? fetch;
 
-  const get = async (url: string, headers: Record<string, string>): Promise<Fetched> => {
+  const get = async (url: string, headers: Record<string, string>): Promise<FetchedPage> => {
     const response = await doFetch(url, {
       headers: { "User-Agent": WEB_USER_AGENT, ...headers },
       redirect: "follow",
     });
-    if (response.status === 304) {
-      await response.body?.cancel();
-      return { status: 304, headers: response.headers, body: "" };
-    }
-    return { status: response.status, headers: response.headers, body: await response.text() };
+    return fetchedPage(url, response);
   };
 
   return {
@@ -181,7 +189,7 @@ export function webSource(o: WebSourceOptions): Source {
             hostFailed("robots.txt unavailable");
             continue;
           }
-          let fetched: Fetched | undefined;
+          let fetched: FetchedPage | undefined;
           let unchanged = false;
           let decided = false;
 
@@ -209,8 +217,7 @@ export function webSource(o: WebSourceOptions): Source {
                   refused(fetched.status);
                   continue;
                 }
-                unchanged =
-                  prev !== undefined && prev.meta.textHash === sha256Hex(visibleText(fetched.body));
+                unchanged = prev !== undefined && prev.meta.textHash === textHash(fetched.body);
               }
             }
           } else if (lastmod === undefined) {
@@ -224,8 +231,8 @@ export function webSource(o: WebSourceOptions): Source {
 
           if (unchanged && prev !== undefined) {
             let meta = prev.meta;
-            const etag = fetched?.headers.get("etag") ?? undefined;
-            const lastModified = fetched?.headers.get("last-modified") ?? undefined;
+            const etag = fetched?.headers.etag;
+            const lastModified = fetched?.headers["last-modified"];
             if (
               (etag !== undefined && etag !== meta.etag) ||
               (lastModified !== undefined && lastModified !== meta.lastModified)
@@ -243,14 +250,31 @@ export function webSource(o: WebSourceOptions): Source {
 
           capture ??= o.capture();
           started ??= await capture;
-          const page = await started.capture(url, { viewport });
+          let processed: ProcessedPage | undefined;
+          let page: CapturedPage;
+          const maxTiles = o.maxTiles ?? MAX_TILES;
+          if (inServer() && started[serverCapture]) {
+            fetched ??= await get(url, {});
+            if (fetched.status >= 400) {
+              refused(fetched.status);
+              continue;
+            }
+            processed = await started[serverCapture](fetched, viewport, maxTiles);
+            page = processed.page;
+          } else {
+            page = await started.capture(url, { viewport });
+          }
           if (page.status >= 400) {
             refused(page.status);
             continue;
           }
-          const extracted = await extractMarkdown(page.html, page.finalUrl);
+          const extracted = processed
+            ? processed.extracted
+            : await extractMarkdown(page.html, page.finalUrl);
           const title = page.title || extracted.title || url;
-          const tiles = pageTiles(page.fullPage, viewport.height, o.maxTiles ?? MAX_TILES);
+          const tiles = processed
+            ? processed.tiles
+            : pageTiles(page.fullPage, viewport.height, maxTiles);
           const version = sha256Hex(
             JSON.stringify({
               markdown: extracted.markdown,
@@ -270,9 +294,8 @@ export function webSource(o: WebSourceOptions): Source {
             const n = /^tile(\d+)\.png$/.exec(name)?.[1];
             if (n !== undefined && Number(n) > tiles.length) await rm(join(dir, name));
           }
-          const etag = page.headers.etag ?? fetched?.headers.get("etag") ?? undefined;
-          const lastModified =
-            page.headers["last-modified"] ?? fetched?.headers.get("last-modified") ?? undefined;
+          const etag = page.headers.etag ?? fetched?.headers.etag;
+          const lastModified = page.headers["last-modified"] ?? fetched?.headers["last-modified"];
           const meta: PageMeta = {
             url,
             version,
@@ -283,7 +306,7 @@ export function webSource(o: WebSourceOptions): Source {
             ...(etag !== undefined && { etag }),
             ...(lastModified !== undefined && { lastModified }),
             ...(lastmod !== undefined && { lastmod }),
-            ...(fetched !== undefined && { textHash: sha256Hex(visibleText(fetched.body)) }),
+            ...(fetched !== undefined && { textHash: textHash(fetched.body) }),
             via: started.id,
           };
           await writeFile(join(dir, "page.json"), JSON.stringify(meta, null, 2));
