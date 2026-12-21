@@ -8,10 +8,20 @@ import { type S3Lease, s3Root } from "./lease.ts";
 const maxBytes = 64 * 1024 * 1024;
 const head = "_groveindex/checkpoint.json";
 const tableName = z.string().regex(/^[a-z][a-z0-9_]*$/);
+// z.json() silently strips own __proto__ keys, including nested ones.
+function validateKeys(value: unknown) {
+  if (!value || typeof value !== "object") return;
+  if (Object.hasOwn(value, "__proto__")) throw new Error("Unsupported JSON key __proto__");
+  for (const child of Object.values(value)) validateKeys(child);
+}
+
 const step = z.strictObject({
   table: tableName,
   kind: z.enum(["create", "merge", "delete", "index", "optimize"]),
-  payload: z.json(),
+  payload: z.preprocess((value) => {
+    validateKeys(value);
+    return value;
+  }, z.json()),
 });
 export type CommitStep = z.infer<typeof step>;
 const batch = z
@@ -20,6 +30,7 @@ const batch = z
     epoch: z.int().positive(),
     tables: z.array(tableName),
     steps: z.array(step).nonempty(),
+    attemptEpoch: z.int().positive().optional(),
     next: z.int().nonnegative(),
   })
   .refine(
@@ -43,7 +54,10 @@ const checkpoint = z
     ({ epoch, versions, pending }) =>
       Object.values(versions).every((v) => v.epoch <= epoch) &&
       (!pending ||
-        (pending.epoch <= epoch && pending.tables.every((name) => Object.hasOwn(versions, name)))),
+        (pending.epoch <= epoch &&
+          (pending.attemptEpoch === undefined ||
+            (pending.attemptEpoch >= pending.epoch && pending.attemptEpoch <= epoch)) &&
+          pending.tables.every((name) => Object.hasOwn(versions, name)))),
   );
 type Checkpoint = z.infer<typeof checkpoint>;
 
@@ -57,7 +71,7 @@ function checkCapacity(versions: Checkpoint["versions"], pending: z.infer<typeof
   const max = Number.MAX_SAFE_INTEGER;
   const largest = {
     epoch: max,
-    pending: { ...pending, next: max },
+    pending: { ...pending, next: max, attemptEpoch: max },
     versions: Object.fromEntries(
       Object.keys(versions).map((name) => [
         name,
@@ -84,16 +98,20 @@ async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
   }
 }
 
+type Apply = (step: CommitStep, guard: () => void) => Promise<boolean>;
+
 /**
  * One instance per serialized writer. The adopter validates payloads against its
  * schema and applies exactly one idempotent mutation per step. Creation is empty.
+ * Call guard immediately before native dispatch, after any awaits. Return true
+ * for a committed version and false for a no-op.
  * Abandon the instance on failure: an uncancellable native commit may still land.
  */
 export class CommitJournal {
   private readonly root: ReturnType<typeof s3Root>;
   private readonly lease: S3Lease;
   private readonly db: Connection;
-  private readonly apply: (step: CommitStep) => Promise<void>;
+  private readonly apply: Apply;
   private etag?: string;
   private writtenAt = 0;
   private active = false;
@@ -105,7 +123,7 @@ export class CommitJournal {
     options: Record<string, string>,
     lease: S3Lease,
     db: Connection,
-    apply: (step: CommitStep) => Promise<void>,
+    apply: Apply,
   ) {
     this.root = s3Root(uri, options);
     this.lease = lease;
@@ -197,16 +215,36 @@ export class CommitJournal {
     return this.inspect(name, (t) => capped(this.lease.stepMs, () => t.version()));
   }
 
-  private async mutate(run: () => Promise<void>) {
+  private async mutate<T>(run: (guard: () => void) => Promise<T>, arm?: () => Promise<void>) {
     if (this.mutated) await this.lease.renew(this.epoch);
     await this.lease.beforeStep(this.epoch);
+    await arm?.();
+    const epoch = this.epoch;
+    const deadline = Date.now() + this.lease.stepMs;
+    let active = true;
+    const guard = () => {
+      if (!active || Date.now() >= deadline || !this.lease.remainingMs(epoch))
+        throw new Error("Lance commit deadline exceeded");
+    };
+    if (this.lease.remainingMs(epoch) <= this.lease.stepMs)
+      throw new Error("Insufficient lease time for Lance commit");
     this.mutated = true;
-    await capped(this.lease.stepMs, run);
+    try {
+      return await capped(this.lease.stepMs, () => run(guard));
+    } finally {
+      active = false;
+    }
   }
 
-  private async record(state: Checkpoint, name: string, batchId: string, actual: number) {
+  private async record(
+    state: Checkpoint,
+    name: string,
+    batchId: string,
+    actual: number,
+    epoch = this.epoch,
+  ) {
     const metadata = metadataPath(name, actual, randomUUID());
-    const entry = { version: actual, epoch: this.epoch, batchId, metadata };
+    const entry = { version: actual, epoch, batchId, metadata };
     // Only the CAS checkpoint selects a record. An abandoned PUT is never authoritative.
     await this.put(metadata, { table: name, ...entry });
     state.versions[name] = entry;
@@ -222,7 +260,8 @@ export class CommitJournal {
         // A crash after empty creation, before checkpointing version one.
         if (
           actual === 1 &&
-          state.pending?.steps[state.pending.next]?.table === name &&
+          state.pending?.attemptEpoch &&
+          state.pending.steps[state.pending.next]?.table === name &&
           state.pending.steps[state.pending.next]?.kind === "create" &&
           (await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.countRows()))) === 0
         )
@@ -231,7 +270,10 @@ export class CommitJournal {
       }
       await this.inspect(name, async (table) => {
         await capped(this.lease.stepMs, () => table.checkout(known.version));
-        await this.mutate(() => table.restore());
+        await this.mutate((guard) => {
+          guard();
+          return table.restore();
+        });
       });
       const restored = await this.current(name);
       if (restored !== actual + 1) throw new Error("Unexpected Lance restore version");
@@ -247,20 +289,35 @@ export class CommitJournal {
       const name = operation.table;
       const before = state.versions[name]!.version;
       const current = await this.current(name);
-      if (operation.kind === "create" && !before && current === 1) {
+      let committed: boolean;
+      let epoch = this.epoch;
+      if (operation.kind === "create" && !before && current === 1 && pending.attemptEpoch) {
+        epoch = pending.attemptEpoch;
+        committed = true;
         if ((await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.countRows()))) !== 0)
           throw new Error("Nonempty Lance creation");
       } else {
         if (current !== before) throw new Error("Lance version changed before commit");
-        await this.mutate(() => this.apply(operation));
+        committed = await this.mutate(
+          (guard) => this.apply(operation, guard),
+          async () => {
+            // The first renewal must succeed before recovery is allowed to replay.
+            // Empty creation can be adopted, so persist its writer on every retry.
+            if (!pending.next || (operation.kind === "create" && !before)) {
+              pending.attemptEpoch = this.epoch;
+              await this.save(state);
+            }
+          },
+        );
       }
       const after = await this.current(name);
-      if (after < before || after > before + 1 || (!after && operation.kind === "create"))
+      if (after !== before + Number(committed) || (!after && operation.kind === "create"))
         throw new Error("Unexpected Lance commit version");
+      delete pending.attemptEpoch;
       pending.next++;
       if (pending.next === pending.steps.length) delete state.pending;
       if (after === before) await this.save(state);
-      else await this.record(state, name, pending.batchId, after);
+      else await this.record(state, name, pending.batchId, after, epoch);
     }
   }
 
@@ -275,7 +332,9 @@ export class CommitJournal {
       const work = z.array(step).parse(steps);
       this.epoch = await this.lease.acquire();
       const state = await this.load();
-      if (state.epoch !== this.epoch) {
+      const unstarted = state.pending?.next === 0 && !state.pending.attemptEpoch;
+      if (unstarted) delete state.pending;
+      if (state.epoch !== this.epoch || unstarted) {
         state.epoch = this.epoch;
         await this.save(state);
       }

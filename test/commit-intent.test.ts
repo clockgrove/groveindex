@@ -38,7 +38,11 @@ async function setup(t: TestContext) {
     rows.close();
     sources.close();
   });
-  function journal(db: Connection, lease: S3Lease, apply: (step: CommitStep) => Promise<void>) {
+  function journal(
+    db: Connection,
+    lease: S3Lease,
+    apply: ConstructorParameters<typeof CommitJournal>[4],
+  ) {
     const writer = new CommitJournal(uri, options, lease, db, apply);
     t.after(() => writer.destroy());
     return writer;
@@ -65,25 +69,27 @@ async function setup(t: TestContext) {
     open,
     read,
     lease: (ms?: number, step?: number) => new S3Lease(uri, options, ms, step),
-    steal: () =>
+    steal: (expiresAt = Date.now() + 60_000) =>
       client.send(
         new PutObjectCommand({
           ...target("_groveindex/lease.json"),
-          Body: JSON.stringify({ holder: randomUUID(), epoch: 2, expiresAt: Date.now() + 60_000 }),
+          Body: JSON.stringify({ holder: randomUUID(), epoch: 2, expiresAt }),
         }),
       ),
   };
 }
 
-async function merge(db: Connection, step: CommitStep) {
+async function merge(db: Connection, step: CommitStep, guard: () => void) {
   assert.equal(step.kind, "merge");
   const table = await db.openTable(step.table);
   try {
+    guard();
     await table
       .mergeInsert("id")
       .whenMatchedUpdateAll()
       .whenNotMatchedInsertAll()
       .execute([step.payload as { id: string }]);
+    return true;
   } finally {
     table.close();
   }
@@ -95,9 +101,9 @@ test("takeover finishes a half-applied intent and restores late Lance commits", 
   const f = await setup(t);
   const first = await f.open();
   const lease = f.lease(4_000, 2_000);
-  const writer = f.journal(first, lease, async (step) => {
+  const writer = f.journal(first, lease, async (step, guard) => {
     if (step.table === "sources") throw new Error("interrupted");
-    await merge(first, step);
+    return merge(first, step, guard);
   });
   await assert.rejects(writer.commit(steps), /interrupted/);
   assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [2, 1]);
@@ -117,9 +123,9 @@ test("takeover finishes a half-applied intent and restores late Lance commits", 
   const second = await f.open();
   const successor = f.lease();
   const replayed: string[] = [];
-  const recovering = f.journal(second, successor, async (step) => {
+  const recovering = f.journal(second, successor, async (step, guard) => {
     replayed.push(step.table);
-    await merge(second, step);
+    return merge(second, step, guard);
   });
   await recovering.recover();
   assert.deepEqual(replayed, ["sources"]);
@@ -185,9 +191,10 @@ test("a timed-out manifest lands once and the next epoch restores and replays it
     return true;
   });
   const landed = Promise.withResolvers<void>();
-  const writer = f.journal(first, lease, async (step) => {
-    await merge(first, step).then(landed.resolve, landed.reject);
+  const writer = f.journal(first, lease, async (step, guard) => {
+    await merge(first, step, guard).then(() => landed.resolve(), landed.reject);
     await landed.promise;
+    return true;
   });
   await assert.rejects(writer.commit(steps), /deadline exceeded/);
   assert.equal(lease.remainingMs(1), 0);
@@ -204,9 +211,9 @@ test("a timed-out manifest lands once and the next epoch restores and replays it
   const stored = await f.read("_groveindex/lease.json");
   await sleep(Math.max(0, stored.expiresAt - Date.now() + 1));
   const second = await f.open();
-  const successor = f.journal(second, f.lease(), async (step) => {
-    if (step.kind === "create" && (await second.tableNames()).includes(step.table)) return;
-    await merge(second, step);
+  const successor = f.journal(second, f.lease(), async (step, guard) => {
+    if (step.kind === "create" && (await second.tableNames()).includes(step.table)) return false;
+    return merge(second, step, guard);
   });
   await successor.recover();
   assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [4, 2]);
@@ -215,4 +222,124 @@ test("a timed-out manifest lands once and the next epoch restores and replays it
   assert.equal(state.versions.rows.epoch, 2);
   await successor.commit([{ table: "rows", kind: "create", payload: null }]);
   assert.deepEqual((await f.read()).versions, state.versions);
+});
+
+test("renewal failure after intent publication leaves nothing to replay", {
+  timeout: 15_000,
+}, async (t) => {
+  const f = await setup(t);
+  const lease = f.lease();
+  const check = lease.beforeStep.bind(lease);
+  lease.beforeStep = async (epoch) => {
+    if (!f.puts.some((p) => p.key.endsWith("checkpoint.json"))) return check(epoch);
+    assert.deepEqual((await f.read()).pending.steps, steps);
+    await f.steal(0);
+    await lease.renew(epoch);
+  };
+  const db = await f.open();
+  const writer = f.journal(db, lease, async () => assert.fail("unexpected mutation"));
+  await assert.rejects(writer.commit(steps), { code: "store_locked" });
+  assert.equal(lease.remainingMs(1), 0);
+  assert.equal(f.puts.filter((p) => p.key.endsWith("lease.json")).at(-1)?.status, 412);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [1, 1]);
+  const next = await f.open();
+  await f.journal(next, f.lease(), (step, guard) => merge(next, step, guard)).recover();
+  assert.equal((await f.read()).pending, undefined);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [1, 1]);
+});
+
+test("a create no-op cannot claim a delayed version from a former holder", {
+  timeout: 20_000,
+}, async (t) => {
+  const f = await setup(t);
+  const db = await f.open();
+  const lease = f.lease();
+  await f.journal(db, lease, (step, guard) => merge(db, step, guard)).commit([steps[0]!]);
+  await lease.release();
+  const before = (await f.read()).versions.rows;
+  const successor = f.journal(await f.open(), f.lease(4_000, 2_000), async () => {
+    await f.rows.add([{ id: "late" }]);
+    return false;
+  });
+  await assert.rejects(
+    successor.commit([{ table: "rows", kind: "create", payload: null }]),
+    /Unexpected Lance commit version/,
+  );
+  assert.deepEqual((await f.read()).versions.rows, before);
+  const stored = await f.read("_groveindex/lease.json");
+  await sleep(Math.max(0, stored.expiresAt - Date.now() + 1));
+  await f.journal(await f.open(), f.lease(), async () => false).recover();
+  assert.deepEqual((await f.rows.query().toArray()).map((row) => row.id).sort(), ["fresh", "seed"]);
+});
+
+test("adopted empty creation retains the interrupted writer epoch", {
+  timeout: 15_000,
+}, async (t) => {
+  const f = await setup(t);
+  const db = await f.open();
+  const writer = f.journal(db, f.lease(4_000, 2_000), async (step, guard) => {
+    const schema = await f.rows.schema();
+    guard();
+    (await db.createEmptyTable(step.table, schema)).close();
+    throw new Error("interrupted");
+  });
+  await assert.rejects(
+    writer.commit([{ table: "empty", kind: "create", payload: null }]),
+    /interrupted/,
+  );
+  const stored = await f.read("_groveindex/lease.json");
+  await sleep(Math.max(0, stored.expiresAt - Date.now() + 1));
+  await f
+    .journal(await f.open(), f.lease(), async () => assert.fail("unexpected replay"))
+    .recover();
+  const state = await f.read();
+  assert.equal(state.epoch, 2);
+  const entry = state.versions.empty;
+  assert.equal(entry.version, 1);
+  assert.equal(entry.epoch, 1);
+  assert.deepEqual(await f.read(entry.metadata), { table: "empty", ...entry });
+});
+
+test("a callback resuming after timeout cannot dispatch a native write", {
+  timeout: 10_000,
+}, async (t) => {
+  const f = await setup(t);
+  const db = await f.open();
+  const resume = Promise.withResolvers<void>();
+  const resumed = Promise.withResolvers<unknown>();
+  const writer = f.journal(db, f.lease(4_000, 1_000), async (step, guard) => {
+    const table = await db.openTable(step.table);
+    try {
+      await resume.promise;
+      guard();
+      await table.add([{ id: "late" }]);
+      resumed.resolve(undefined);
+      return true;
+    } catch (error) {
+      resumed.resolve(error);
+      throw error;
+    } finally {
+      table.close();
+    }
+  });
+  await assert.rejects(writer.commit(steps), /deadline exceeded/);
+  resume.resolve();
+  assert.match(String(await resumed.promise), /deadline exceeded/);
+  assert.equal(await f.rows.version(), 1);
+});
+
+test("nested own __proto__ keys are rejected before intent publication", async (t) => {
+  const f = await setup(t);
+  const writer = f.journal(await f.open(), f.lease(), async () =>
+    assert.fail("unexpected mutation"),
+  );
+  const payload = JSON.parse('[{"__proto__":"preserve", "id":"seed"}]');
+  await assert.rejects(
+    writer.commit([{ table: "rows", kind: "merge", payload }]),
+    /Unsupported JSON key __proto__/,
+  );
+  assert.equal(
+    f.puts.some((p) => p.key.endsWith("checkpoint.json")),
+    false,
+  );
 });
