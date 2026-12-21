@@ -7,6 +7,7 @@ import { after, describe, it } from "node:test";
 import {
   type AdapterContext,
   type CredentialAnswer,
+  SDK_PACKAGES,
   StoreError,
   type StoreAdapter,
 } from "@clockgrove/grovestore";
@@ -139,7 +140,10 @@ function s3Stub() {
   const adapter: StoreAdapter = {
     scheme: "s3",
     async open(url: URL, context: AdapterContext) {
-      const credential = await context.credential({ accepts: ["key"], operations: ["get"] });
+      const credential = await context.credential({
+        accepts: ["key", "profile", "identity"],
+        operations: ["get"],
+      });
       opened.push({ url, credential });
       return {
         async describe() {
@@ -225,6 +229,11 @@ describe("s3 source", () => {
       "store_settings_invalid",
     );
     assert.match(e.message, /@aws-sdk\/client-s3/);
+    const packages = SDK_PACKAGES.s3.base;
+    assert.deepEqual(e.details.packages, packages);
+    const install = `npm install ${packages.map(({ name, version }) => `${name}@${version}`).join(" ")}`;
+    assert.equal(e.details.install, install);
+    assert.ok(e.message.includes(install));
   });
 
   it("reads the exact bytes under an S3 bucket prefix through GroveStore", async (t) => {

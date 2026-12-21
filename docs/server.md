@@ -243,10 +243,10 @@ await startServer({
 
 `credentialsEnv` and `--blob-credential` name environment variables, never values, and apply to `s3://` only. Credentials or options on a folder or `https://` source are `store_settings_invalid`, as are `az://`, `gs://` and any other scheme. `adapters` (GroveStore `StoreAdapter`s) replace the built-in adapter of the same scheme.
 
-An `s3://` source needs GroveStore's optional peers, `@aws-sdk/client-s3` and `@aws-sdk/lib-storage` 3.1194.0, installed beside GroveIndex. Without them the server fails to start with `store_settings_invalid`:
+For `s3://`, GroveIndex supplies a `key` credential to GroveStore from the named variables. It does not use an AWS profile or platform identity. Install GroveStore's three base S3 packages beside GroveIndex. Without them the server fails to start with `store_settings_invalid` and an install command.
 
 ```sh
-pnpm add @aws-sdk/client-s3@3.1194.0 @aws-sdk/lib-storage@3.1194.0
+pnpm add @aws-sdk/client-s3@3.1194.0 @aws-sdk/lib-storage@3.1194.0 @aws-sdk/s3-request-presigner@3.1194.0
 ```
 
 For HTTP `put`, send a document such as `{ id: "photo-1", view: "", sha256, mediaType: "image/jpeg" }` in the `documents` array. The empty view name identifies the primary media. Give the SHA-256 digest as 64 lowercase hexadecimal characters and omit any other body. The server reads and verifies the bytes before indexing the document. This form is specific to HTTP.
