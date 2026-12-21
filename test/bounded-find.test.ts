@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Query } from "@lancedb/lancedb";
-import { SearchIndex } from "../src/find.ts";
+import { rankedLists, SearchIndex } from "../src/find.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -63,11 +63,17 @@ for (const name of ["LanceDB", "memory"]) {
         if (rows.length === 256) fullPages++;
         return rows;
       };
+      let candidates = 0;
+      let largest = 0;
       const query = store.query.bind(store);
       store.query = async (q) => {
         assert.ok(q.limit <= 256);
         for (const term of q.filter ?? [])
-          if (term.op === "in") assert.ok(term.value.length <= 256);
+          if (term.op === "in") {
+            assert.ok(term.value.length <= 256);
+            candidates += term.value.length;
+            largest = Math.max(largest, term.value.length);
+          }
         return query(q);
       };
       const first = await index.find({ limit: 256 });
@@ -86,6 +92,20 @@ for (const name of ["LanceDB", "memory"]) {
         );
       }
       if (name === "LanceDB") assert.equal(fullPages, 34);
+
+      candidates = 0;
+      largest = 0;
+      const [pool] = await rankedLists(
+        [{ store, filter: [{ field: "release", op: ">", value: "v0" }] }],
+        [{ signal: "words-fulltext", query: { text: "stone", limit: 3 } }],
+        fields,
+      );
+      assert.equal(largest, 256);
+      assert.equal(candidates, 4097);
+      assert.deepEqual(
+        pool?.map((h) => h.row.id),
+        ["00001", "00002", "00003"],
+      );
     } finally {
       Query.prototype.toArray = collect;
       index.close();
