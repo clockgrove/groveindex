@@ -3,6 +3,7 @@
  * it takes and returns is plain data that survives a JSON round trip.
  */
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
+import type { CollectionInfo } from "./collections.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
@@ -403,6 +404,8 @@ export interface IndexStatus {
 
 export interface Index {
   describe(): Promise<IndexDescription>;
+  /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
+  collections(): Promise<CollectionInfo[]>;
   sync(request: SyncRequest): Promise<SyncResult>;
   pending(request: SyncRequest): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */

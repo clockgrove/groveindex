@@ -191,6 +191,8 @@ Environment:
 
 `--fixture` runs on the fixture with the scripted embedder.
 
+The round trip also lists the collections under its prefix with `listCollections` and fails if the run's collection is missing, has another document count than the local index, does not name the embedder, or is joined by another collection.
+
 The workflow `.github/workflows/search-remote.yml` runs this round trip by hand (`workflow_dispatch`) against a Cloudflare R2 bucket. It reads the secrets `R2_ACCOUNT_ID` (the endpoint is `https://<account id>.r2.cloudflarestorage.com`, region `auto`), `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`; the key needs object read and write on the bucket. It writes under `groveindex-ci/<run id>-<run attempt>`. Its last step runs whether the round trip passed or failed: it deletes every object left under that prefix and fails if any remains.
 
 ## Hand-run workflows

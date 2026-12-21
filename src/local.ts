@@ -34,6 +34,7 @@ import type {
   SyncResult,
 } from "./contract.ts";
 import { checkDrift } from "./canary.ts";
+import { type CollectionInfo, listCollections } from "./collections.ts";
 import { fromBase64, sourceDocument } from "./contract.ts";
 import { type Embedder, type EmbedderInput, hostedOf, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -209,6 +210,10 @@ export class LocalIndex implements Index {
 
   private anyPaid(): boolean {
     return this.spaces.some((e) => e.paid === true);
+  }
+
+  collections(): Promise<CollectionInfo[]> {
+    return listCollections(this.store);
   }
 
   async describe(): Promise<IndexDescription> {

@@ -47,6 +47,7 @@ With the default `siglip2`, every command that opens the local index also adds t
 | `gidx find [words...]`   | Find documents by words, example files, indexed documents, or a mix |
 | `gidx rank <ids...>`     | Order documents by distance from the rest, most distant first       |
 | `gidx status`            | Show the index's state                                              |
+| `gidx collections`       | List the collections in a store                                     |
 | `gidx put [file]`        | Index documents you hand over, by id                                |
 | `gidx remove <ids...>`   | Remove documents you put                                            |
 | `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
@@ -265,6 +266,23 @@ A folder index's status also lists its conversions, each only when there is one:
 - `converter <id>: missing <peer>@<version> (install: <command>)`: a converter that would improve results but cannot run here;
 - `warning <id>: <code>: <message>`: a file's conversion warning or failure;
 - `stale <id>: <reason>: <message>`: a kept conversion whose source is gone (`source_missing`) or whose converter has a newer revision (`converter_revised`).
+
+### gidx collections
+
+```sh
+gidx collections [--store <url>]
+```
+
+Lists the collections in a store, loading no model. Without `--store` it lists the store of the local index (`--index`, default `<folder>/.gidx`), or with `--remote` the server's store.
+
+| Option                                | What it does                                                                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `--store <url>`                       | A folder, or a `file://` or `s3://` URL                                                                                             |
+| `--store-endpoint <url>`              | The `s3://` store's endpoint, for an S3-compatible store such as R2                                                                 |
+| `--store-region <region>`             | The `s3://` store's region                                                                                                          |
+| `--store-credential <field=VARIABLE>` | Repeatable. `field` is `accessKeyId`, `secretAccessKey` or `sessionToken`; `VARIABLE` names an environment variable, never a value. |
+
+`--store` with `--remote`, or a `--store-*` option without `--store` or with a folder, is `invalid_input`. Each line is `<name>  <documents> documents  spaces <id>@<revision>[, ...]  builtFrom <{"head","at"} as JSON>|none`, or `no collections`. `--json` prints `{"collections":[...]}`, each entry `{ name, spaces, documents, builtFrom }`.
 
 ### gidx put
 

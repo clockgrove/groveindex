@@ -18,8 +18,10 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  type CollectionInfo,
   type FindQuery,
   type Index,
+  listCollections,
   openIndex,
   openStore,
   pinnedDownload,
@@ -111,6 +113,8 @@ export interface RoundTripOptions {
 export interface RoundTrip {
   prefix: string;
   searches: number;
+  /** The collections `listCollections` reports under the run's prefix. */
+  collections: CollectionInfo[];
   differences: string[];
 }
 
@@ -157,6 +161,33 @@ async function dropPrefix(store: Store, target: RemoteTarget, prefix: string): P
   }
 }
 
+/** Names what a listing of the run's prefix gets wrong: a missing or extra collection, a wrong count or embedder. */
+export function collectionDifferences(
+  listed: CollectionInfo[],
+  collection: string,
+  documents: number,
+  embedder: Embedder,
+): string[] {
+  const found: string[] = [];
+  const mine = listed.find((c) => c.name === collection);
+  if (mine === undefined) {
+    found.push(`collections: ${collection} is not listed`);
+  } else {
+    if (mine.documents !== documents) {
+      found.push(
+        `collections: ${collection} lists ${mine.documents} documents, local ${documents}`,
+      );
+    }
+    if (!mine.spaces.some((s) => s.id === embedder.id && s.revision === embedder.revision)) {
+      found.push(`collections: ${collection} does not name the embedder ${embedder.id}`);
+    }
+  }
+  for (const c of listed) {
+    if (c.name !== collection) found.push(`collections: unexpected collection ${c.name}`);
+  }
+  return found;
+}
+
 export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
   const bench = await openBench(o.embedder);
   const scratch = await mkdtemp(join(tmpdir(), "bench-remote-"));
@@ -193,6 +224,7 @@ export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
     await syncSource(writer, tree.source);
     await syncSource(writer, tree.source, { rebuild: true });
     await o.afterWrite?.({ uri: spec.uri });
+    const collections = await listCollections(spec);
 
     const reader = await openIndex({
       ...common,
@@ -224,7 +256,10 @@ export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
         `documents: local ${localStatus.documents} remote ${remoteStatus.documents}`,
       );
     }
-    return { prefix, searches: queries.length, differences };
+    differences.push(
+      ...collectionDifferences(collections, tree.collection, localStatus.documents, o.embedder),
+    );
+    return { prefix, searches: queries.length, collections, differences };
   } finally {
     if (!o.keep && stores[0] !== undefined) {
       // A failed drop is reported, never allowed to hide the run's own result or error.
@@ -276,6 +311,9 @@ async function main(): Promise<void> {
     keep: values.keep,
   });
   console.log(`remote prefix ${result.prefix} (${values.keep ? "kept" : "dropped"})`);
+  console.log(
+    `collections: ${result.collections.map((c) => `${c.name} (${c.documents} documents)`).join(", ") || "none"}`,
+  );
   console.log(
     `${result.searches - result.differences.length} of ${result.searches} searches matched`,
   );

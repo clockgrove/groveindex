@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { BENCH_FIELDS } from "../bench/bench.ts";
 import { ScriptedVision, writeCardTexts } from "../bench/card-text.ts";
 import { buildFixtureManifest, fixtureSource } from "../bench/fixture.ts";
-import { compareSearches, remoteRoundTrip } from "../bench/remote.ts";
+import { collectionDifferences, compareSearches, remoteRoundTrip } from "../bench/remote.ts";
 import { openStore } from "../src/index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -42,6 +42,7 @@ describe("bench remote round trip", () => {
       const m = /(\d+) of (\d+) searches matched/.exec(r.stdout);
       assert.ok(m && m[1] === m[2] && Number(m[1]) > 20, r.stdout);
       assert.match(r.stdout, /\(kept\)/);
+      assert.match(r.stdout, /^collections: library \(\d+ documents\)$/m);
       const [run1] = await readdir(join(dir, "groveindex-bench"));
       assert.ok(run1);
       assert.ok((await readdir(join(dir, "groveindex-bench", run1))).length > 0);
@@ -120,10 +121,32 @@ describe("bench remote round trip", () => {
         },
       });
       assert.ok(result.differences.length > 0);
+      assert.deepEqual(
+        result.collections.map((c) => c.name),
+        ["library"],
+      );
       assert.ok(result.differences.some((d) => d.startsWith("like ")));
     } finally {
       await cleanup(dir);
     }
+  });
+
+  it("names a missing, extra or miscounted collection in a listing", () => {
+    const embedder = new ScriptedEmbedder();
+    const space = { id: embedder.id, revision: embedder.revision, dimension: embedder.dimension };
+    const info = (name: string, documents: number) => ({
+      name,
+      spaces: [space],
+      documents,
+      builtFrom: null,
+    });
+    assert.deepEqual(collectionDifferences([info("library", 5)], "library", 5, embedder), []);
+    assert.equal(collectionDifferences([], "library", 5, embedder).length, 1);
+    assert.equal(collectionDifferences([info("library", 4)], "library", 5, embedder).length, 1);
+    assert.equal(
+      collectionDifferences([info("library", 5), info("other", 1)], "library", 5, embedder).length,
+      1,
+    );
   });
 
   it("names a missing bucket variable", () => {

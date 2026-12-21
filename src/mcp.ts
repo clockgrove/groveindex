@@ -601,6 +601,18 @@ export function createMcpServer(ctx: McpContext): McpServer {
       })),
   );
 
+  server.registerTool(
+    "list_collections",
+    {
+      description:
+        "List the collections in the index's store: each with its spaces, document count and built-from.",
+      inputSchema: {},
+      outputSchema: loose,
+      annotations: { readOnlyHint: true },
+    },
+    () => run(async () => ({ collections: await (await index()).collections() })),
+  );
+
   return server;
 }
 

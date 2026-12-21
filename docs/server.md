@@ -72,6 +72,8 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `held-views`     | `{ views, kind? }`                     | `{ views }`        |
 | `example-vector` | `{ example, space?, embedQuery? }`     | `{ vector }`       |
 
+`GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, every collection in the store whether served or not. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
+
 `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`: whether the server has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
 An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
