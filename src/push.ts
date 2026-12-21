@@ -7,7 +7,7 @@ import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { PutDocument, PutOptions } from "./contract.ts";
-import { checkCanonical, convert } from "./canonical.ts";
+import { checkCanonical, convert, wrapText } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
 import { readTextInSandbox } from "./parser.ts";
 import { inServer } from "./sandbox.ts";
@@ -238,11 +238,13 @@ export async function canonicalizePut(...args: Parameters<typeof prepare>) {
   if (!inServer()) return canonicalize(...args);
   const input = prepare(...args);
   const { doc, kind, body, mediaType } = input;
+  if (kind !== "text" || doc.document !== undefined) return finish(input);
+  const type = bare(mediaType);
   return finish(
     input,
-    kind === "text" && doc.document === undefined
-      ? await readTextInSandbox(doc.id, body, bare(mediaType))
-      : undefined,
+    type === "text/markdown" || type === "text/plain"
+      ? wrapText(doc.id, body, type)
+      : await readTextInSandbox(doc.id, body, type),
   );
 }
 

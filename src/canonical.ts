@@ -211,17 +211,24 @@ function convertCsv(id: string, text: string): CanonicalDocument {
   return assemble("text/csv", "csv", entries);
 }
 
+/** These bodies are already text. No format parser is needed to attach provenance. */
+export function wrapText(
+  id: string,
+  body: Uint8Array,
+  mediaType: "text/markdown" | "text/plain",
+): CanonicalDocument {
+  const converter = mediaType === "text/markdown" ? "markdown" : "text";
+  return checkCanonical(id, document(mediaType, converter, new TextDecoder().decode(body)));
+}
+
 /** Convert a document's bytes to a canonical document by its bare media type. */
 export function convert(id: string, body: Uint8Array, mediaType: string): CanonicalDocument {
   const text = () => new TextDecoder().decode(body);
   let result: CanonicalDocument;
   switch (mediaType) {
     case "text/markdown":
-      result = document(mediaType, "markdown", text());
-      break;
     case "text/plain":
-      result = document(mediaType, "text", text());
-      break;
+      return wrapText(id, body, mediaType);
     case "application/json":
       result = document(mediaType, "json", text());
       break;

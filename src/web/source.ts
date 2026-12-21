@@ -6,9 +6,7 @@
  */
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { convert } from "../canonical.ts";
-import { readTextInSandbox } from "../parser.ts";
-import { inServer } from "../sandbox.ts";
+import { wrapText } from "../canonical.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
   type LoadedDocument,
@@ -308,9 +306,7 @@ export function webSource(o: WebSourceOptions): Source {
       }
       const bytes = new Uint8Array(Buffer.from(prev.markdown, "utf8"));
       const views: LoadedView[] = viewsOf(
-        inServer()
-          ? await readTextInSandbox(doc.id, bytes, "text/markdown")
-          : convert(doc.id, bytes, "text/markdown"),
+        wrapText(doc.id, bytes, "text/markdown"),
         {},
         prev.meta.title || doc.id,
         model,
