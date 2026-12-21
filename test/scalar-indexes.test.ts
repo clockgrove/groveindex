@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { LanceStore, rowsTableName, sourcesTableName } from "../src/lance-store.ts";
+import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -62,5 +63,42 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
     db.close();
     store.close();
     await cleanup(dir);
+  }
+});
+
+test("version-only sync keeps all source B-trees current", async (t) => {
+  const dir = await tempDir("version-only");
+  const embedder = new ScriptedEmbedder();
+  const store = await LanceStore.open(dir, { embedders: [embedder], fields: {} });
+  const index = await LocalIndex.open({ dir, embedder, fields: {}, store });
+  const db = await connect(dir);
+  t.after(async () => {
+    db.close();
+    index.close();
+    await cleanup(dir);
+  });
+  const doc = {
+    id: "a",
+    uri: "doc:a",
+    content: {
+      sha256: "same",
+      views: [{ kind: "text" as const, view: "main", text: "unchanged", sha256: "same" }],
+    },
+  };
+  assert.equal((await index.sync({ documents: [{ ...doc, version: "1" }] })).written, 1);
+  assert.equal((await index.sync({ documents: [{ ...doc, version: "2" }] })).written, 0);
+  assert.equal((await store.sourcesByPaths("default", ["a"]))[0]?.version, "2");
+  const table = await db.openTable(sourcesTableName([embedder], {}));
+  try {
+    const indexes = await table.listIndices();
+    for (const column of ["tree", "origin", "path"]) {
+      const found = indexes.find((i) => i.columns[0] === column);
+      assert.ok(found);
+      const stats = await table.indexStats(found.name);
+      assert.equal(stats?.numIndexedRows, 1);
+      assert.equal(stats?.numUnindexedRows, 0);
+    }
+  } finally {
+    table.close();
   }
 });

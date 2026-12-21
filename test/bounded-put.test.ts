@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { sourceDocument } from "../src/contract.ts";
+import { documentMeta } from "../src/source.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -41,4 +43,64 @@ it("one put reads just its own source row in a large LanceDB collection", async 
   assert.deepEqual(result.written, ["first"]);
   assert.deepEqual(reads, [["first"]]);
   assert.equal((await sources("default")).length, paths.length + 1);
+});
+
+it("sync checks freshness and ownership before reading the next source batch", async (t) => {
+  const dir = await tempDir("bounded-sync");
+  const embedder = new ScriptedEmbedder();
+  const store = await LanceStore.open(dir, { embedders: [embedder], fields: {} });
+  const index = await LocalIndex.open({ dir, embedder, fields: {}, store });
+  t.after(async () => {
+    index.close();
+    await cleanup(dir);
+  });
+  const documents = Array.from({ length: 513 }, (_, i) => ({
+    id: String(i),
+    uri: `doc:${i}`,
+    version: "1",
+  }));
+  await index.sync({
+    documents: [
+      {
+        id: "0",
+        uri: "doc:0",
+        version: "1",
+        content: {
+          sha256: "a",
+          views: [{ kind: "text", view: "main", sha256: "a", text: "word" }],
+        },
+      },
+    ],
+  });
+  const [source] = await store.sourcesByPaths("default", ["0"]);
+  assert.ok(source);
+  await store.putSources(
+    documents
+      .slice(1)
+      .map((d) => ({ ...source, path: d.id, meta: documentMeta(sourceDocument(d), {}) })),
+  );
+  await store.optimize();
+  const lookup = store.sourcesByPaths.bind(store);
+  let batch = 0;
+  let count = 0;
+  store.sourcesByPaths = async (tree, paths) => {
+    assert.ok(paths.length <= 256);
+    const current = ++batch;
+    const rows = await lookup(tree, paths);
+    count += rows.length;
+    return rows.map(
+      (row) =>
+        new Proxy(row, {
+          get(target, key) {
+            assert.equal(current, batch, "read from an earlier source batch");
+            return Reflect.get(target, key);
+          },
+        }),
+    );
+  };
+  const result = await index.sync({
+    documents: documents.map((d) => (d.id === "0" ? { ...d, version: "2" } : d)),
+  });
+  assert.deepEqual(result.needed, ["0"]);
+  assert.equal(count, 513);
 });

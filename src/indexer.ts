@@ -95,8 +95,8 @@ export interface RefreshOptions {
   onProgress?: (done: number, total: number) => void;
   /** Paths neither removed nor refreshed: their rows and sources stay as they are. */
   skip?: ReadonlySet<string>;
-  /** Source records already checked for origin conflicts under the write lock. */
-  known?: Map<string, SourceRow>;
+  /** Freshness and ownership checked under the write lock. */
+  changes?: Changes;
   /** A partial update leaves unlisted documents alone. */
   partial?: boolean;
   /** Whether to record built-from (default true). */
@@ -107,20 +107,6 @@ export interface RefreshOptions {
 function contextSuffix(views: LoadedView[]): string {
   const labels = views.flatMap((v) => (v.context === undefined ? [] : [[v.view, v.context]]));
   return labels.length ? `:${sha256Hex(JSON.stringify(labels))}` : "";
-}
-
-/** The items whose version or meta differ from what `known` holds, or that it lacks. */
-export function staleDocuments(
-  known: Map<string, SourceRow>,
-  items: SourceDocument[],
-  fields: Fields,
-): SourceDocument[] {
-  return items.filter((item) => {
-    const s = known.get(item.path);
-    return (
-      !s || s.version !== item.version || s.meta.split(":", 1)[0] !== documentMeta(item, fields)
-    );
-  });
 }
 
 export const embedderRecord = (e: Embedder): EmbedderRecord => ({
@@ -405,23 +391,24 @@ async function missingBy(
 
 const SOURCE_BATCH = 256;
 
-export async function sourcesByPath(
+export async function* sourceBatches<T>(
   store: Store,
   tree: string,
-  paths: string[],
-): Promise<Map<string, SourceRow>> {
-  const held = new Map<string, SourceRow>();
-  if (paths.length === 0) return held;
+  items: T[],
+  pathOf: (item: T) => string,
+) {
+  if (!items.length) return;
   if (!store.sourcesByPaths) {
-    const wanted = new Set(paths);
-    for (const row of await store.sources(tree)) if (wanted.has(row.path)) held.set(row.path, row);
-    return held;
+    const rows = await store.sources(tree);
+    yield { batch: items, held: new Map(rows.map((row) => [row.path, row])) };
+    return;
   }
-  for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
-    const rows = await store.sourcesByPaths(tree, paths.slice(i, i + SOURCE_BATCH));
-    for (const row of rows) held.set(row.path, row);
+  for (let i = 0; i < items.length; i += SOURCE_BATCH) {
+    const batch = items.slice(i, i + SOURCE_BATCH);
+    const paths = batch.map(pathOf);
+    const rows = await store.sourcesByPaths(tree, paths);
+    yield { batch, held: new Map(rows.map((row) => [row.path, row])) };
   }
-  return held;
 }
 
 async function missingPaths(
@@ -442,30 +429,45 @@ async function missingPaths(
   return gone;
 }
 
-export async function knownSources(
+interface Changes {
+  stale: SourceDocument[];
+  previous: Map<string, Pick<SourceRow, "sha256" | "meta">>;
+}
+
+/** Check the whole listing before mutation. Only stale content needs the old digests. */
+export async function sourceChanges(
   store: Store,
   tree: string,
   items: SourceDocument[],
   origin: string,
-): Promise<Map<string, SourceRow>> {
-  const held = await sourcesByPath(
-    store,
-    tree,
-    items.map((item) => item.path),
-  );
-  for (const item of items) {
-    const other = held.get(item.path)?.origin;
-    if (other !== undefined && other !== origin) {
-      throw new GroveIndexError(
-        "invalid_input",
-        `Document "${item.id}" is held by origin "${other}".`,
-        {
-          details: { id: item.id, origin: other, by: origin },
-        },
-      );
+  fields: Fields,
+  rebuild = false,
+  hasContent: (item: SourceDocument) => boolean = () => true,
+): Promise<Changes> {
+  const stale: SourceDocument[] = [];
+  const previous: Changes["previous"] = new Map();
+  for await (const { batch, held } of sourceBatches(store, tree, items, (item) => item.path)) {
+    for (const item of batch) {
+      const row = held.get(item.path);
+      if (row && row.origin !== origin) {
+        throw new GroveIndexError(
+          "invalid_input",
+          `Document "${item.id}" is held by origin "${row.origin}".`,
+          { details: { id: item.id, origin: row.origin, by: origin } },
+        );
+      }
+      if (!rebuild && row) {
+        if (
+          row.version === item.version &&
+          row.meta.split(":", 1)[0] === documentMeta(item, fields)
+        )
+          continue;
+        if (hasContent(item)) previous.set(item.path, { sha256: row.sha256, meta: row.meta });
+      }
+      stale.push(item);
     }
   }
-  return held;
+  return { stale, previous };
 }
 
 /** Brings one tree's rows up to date. Returns what it did; writes nothing when nothing changed. */
@@ -482,7 +484,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   };
   const skip = o.skip ?? new Set<string>();
   const items = (await source.list()).filter((i) => !skip.has(i.path));
-  const known = o.known ?? (await knownSources(store, tree, items, originOf(source)));
+  const changes = o.changes ?? (await sourceChanges(store, tree, items, originOf(source), fields));
   if (!o.partial) {
     const listed = new Set(items.map((i) => i.path));
     for (const path of skip) listed.add(path);
@@ -495,11 +497,14 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     }
   }
 
-  const stale = staleDocuments(known, items, fields);
+  const stale = changes.stale.filter((item) => !skip.has(item.path));
   for (let i = 0; i < stale.length; i += BATCH) {
-    await refreshBatch(o, stale.slice(i, i + BATCH), known, stats);
+    await refreshBatch(o, stale.slice(i, i + BATCH), changes.previous, stats);
     o.onProgress?.(Math.min(i + BATCH, stale.length), stale.length);
   }
+
+  // Callers optimize after document writes or removals. Version-only batches also replace sources.
+  if (stale.length && stats.written + stats.removed === 0) await store.optimize();
 
   if (
     o.recordBuiltFrom !== false &&
@@ -597,17 +602,17 @@ export async function pendingWork(o: {
   fields: Fields;
   tree: string;
   rebuild?: boolean;
+  changes?: Changes;
   /** Which spaces to measure (tokens, pixels, seconds), and how; a space it returns nothing for is only counted. */
   measure?: (space: Embedder) => Measure | undefined;
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
-  const known = await knownSources(store, tree, items, originOf(source));
-  if (o.rebuild) known.clear();
+  const { stale, previous } =
+    o.changes ?? (await sourceChanges(store, tree, items, originOf(source), fields, o.rebuild));
   const gone = o.rebuild
     ? []
     : (await missingPaths(store, tree, originOf(source), new Set(items.map((i) => i.path)))).sort();
-  const stale = staleDocuments(known, items, fields);
 
   const hashed = memoFor(store, source);
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
@@ -620,7 +625,7 @@ export async function pendingWork(o: {
     const suffix = contextSuffix(loaded.views);
     hashed.set(hashKey(tree, item), { sha256, suffix });
     const meta = documentMeta(item, fields) + suffix;
-    const was = known.get(item.path);
+    const was = previous.get(item.path);
     changed.push([item.path, item.version, meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
     pieces.push(...piecesOf(loaded.views, documentText(item, fields), true));
@@ -718,7 +723,7 @@ function passageContext(item: SourceDocument, piece: Piece): string {
 async function refreshBatch(
   o: RefreshOptions,
   batch: SourceDocument[],
-  known: Map<string, SourceRow>,
+  previous: Changes["previous"],
   stats: RefreshStats,
 ): Promise<void> {
   const { store, embedders, source, fields, tree } = o;
@@ -734,7 +739,7 @@ async function refreshBatch(
     const memo = hashed.get(key);
     hashed.delete(key);
     const listedMeta = documentMeta(item, fields);
-    const was = known.get(item.path);
+    const was = previous.get(item.path);
     const identical = (sha: string, meta: string) =>
       was !== undefined && was.sha256 === sha && was.meta === meta;
     // Touched but identical: only the version changes, and the file need not be read again.
