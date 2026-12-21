@@ -42,7 +42,7 @@
     "build": "tsc -p tsconfig.build.json && node scripts/copy-tokenizers.ts",
     "prepack": "tsc -p tsconfig.build.json && node scripts/copy-tokenizers.ts",
     "format": "biome format --write .",
-    "test": "node --test \"test/**/*.test.ts\"",
+    "test": "node --test --test-concurrency=2 \"test/**/*.test.ts\"",
     "pin-model": "node scripts/pin-model.ts"
   },
   "dependencies": {
