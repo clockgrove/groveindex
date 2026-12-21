@@ -4,6 +4,7 @@
  * by document id: the engine's `path` for a document is its id.
  */
 import { resolve } from "node:path";
+import { passage, searchPage, wholeText } from "./search-page.ts";
 import type {
   EmbedderIdentity,
   Example,
@@ -741,7 +742,8 @@ export class LocalIndex implements Index {
   async find(q: FindQuery): Promise<FindResult> {
     const fields = this.o.fields;
     const examples = q.like === undefined ? [] : [q.like].flat();
-    const limit = q.limit ?? 20;
+    const page = searchPage(q);
+    const { limit, mode } = page;
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
     const fresh = await this.fresh();
     const terms = [
@@ -755,7 +757,7 @@ export class LocalIndex implements Index {
 
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
-    if (words !== "") {
+    if (words !== "" && mode !== "keyword") {
       const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
       const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
@@ -777,11 +779,18 @@ export class LocalIndex implements Index {
     }
 
     const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
-    const rankings = rankingsFor(this.spaces, words, vectors, poolFor(candidateLimit));
+    const rankings = rankingsFor(
+      this.spaces,
+      mode === "vector" ? "" : words,
+      vectors,
+      poolFor(candidateLimit),
+    );
     const asked = [{ store: this.store, filter: terms }];
     let ranked: Hit[];
     const signals = new Map<string, Signal[]>();
-    if (rankings.length === 0) {
+    if (rankings.length === 0 && mode === "vector") {
+      ranked = [];
+    } else if (rankings.length === 0) {
       const rows = await rankAcross(asked, { limit }, {}, fields, this.spaces);
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
@@ -799,30 +808,35 @@ export class LocalIndex implements Index {
         });
       });
     }
-    const top = await Promise.all(
-      bestViewPerDocument(ranked)
-        .slice(0, limit)
-        .map(async (h) => ({ row: await hitRow([this.store], h.row), score: h.score })),
+    const { hits: top, ...continuation } = page.slice(bestViewPerDocument(ranked));
+    const hits = await Promise.all(
+      top.map(async ({ row: original, score }, i): Promise<IndexHit> => {
+        const row = await hitRow([this.store], original);
+        const hit: IndexHit = {
+          collection: this.collection,
+          id: row.id,
+          uri: row.uri,
+          rank: page.offset + i + 1,
+          score,
+          view: row.view,
+          media: row.viewKind,
+          fields: { ...row.fields, ...row.sidecar },
+          provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
+          signals: signals.get(documentOf({ row, score })) ?? [],
+        };
+        if (row.anchor !== undefined) hit.anchor = row.anchor;
+        const text = passage(row, words);
+        if (text !== undefined) hit.text = text;
+        if (q.include?.includes("documentText")) {
+          const documentText = await wholeText(this.store, row);
+          if (documentText !== undefined) hit.documentText = documentText;
+        }
+        if (row.metadata !== undefined) hit.metadata = row.metadata;
+        return hit;
+      }),
     );
-    const hits = top.map(({ row, score }, i): IndexHit => {
-      const hit: IndexHit = {
-        collection: this.collection,
-        id: row.id,
-        uri: row.uri,
-        rank: i + 1,
-        score,
-        view: row.view,
-        media: row.viewKind,
-        fields: { ...row.fields, ...row.sidecar },
-        provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
-        signals: signals.get(documentOf({ row, score })) ?? [],
-      };
-      if (row.anchor !== undefined) hit.anchor = row.anchor;
-      if (row.text !== undefined) hit.text = row.text;
-      if (row.metadata !== undefined) hit.metadata = row.metadata;
-      return hit;
-    });
     return {
+      ...continuation,
       hits,
       fresh,
       indexes: [{ collection: this.collection, backend: "local", fresh, builtFrom }],

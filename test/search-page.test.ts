@@ -1,0 +1,129 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { readFile } from "node:fs/promises";
+import { findAcross } from "../src/contract.ts";
+import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sha256Hex } from "../src/source.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+async function open(t: TestContext, collection: string) {
+  const dir = await tempDir("search-page");
+  const index = await LocalIndex.open({
+    dir,
+    collection,
+    embedder: new ScriptedEmbedder(),
+    fields: {},
+  });
+  t.after(async () => {
+    index.close();
+    await cleanup(dir);
+  });
+  return index;
+}
+
+test("find returns a matched passage and includes the document only on request", async (t) => {
+  const index = await open(t, "guide");
+  const markdown = await readFile(
+    new URL("./fixtures/documents/guide.md", import.meta.url),
+    "utf8",
+  );
+  await index.put({ id: "guide", markdown });
+  const query = { words: "zirconium flanges quarter turn" };
+  const [hit] = (await index.find(query)).hits;
+  assert.equal(
+    hit?.text,
+    "### Subsection\n\nZirconium flanges require quarter turn tightening before pressure testing.",
+  );
+  assert.ok(!("documentText" in hit));
+  assert.deepEqual((await index.find({ ...query, include: ["documentText"] })).hits, [
+    { ...hit, documentText: markdown },
+  ]);
+});
+
+test("find restricts signals by mode and applies an inclusive score floor", async (t) => {
+  const index = await open(t, "books");
+  await index.put([
+    { id: "one", markdown: "lantern" },
+    { id: "two", markdown: "acorn" },
+  ]);
+  const words = "lantern";
+  const hybrid = await index.find({ words });
+  assert.deepEqual(await index.find({ words, mode: "hybrid" }), hybrid);
+  assert.deepEqual(
+    hybrid.hits[0]?.signals.map((s) => s.signal),
+    ["words-text", "words-fulltext"],
+  );
+  const keyword = await index.find({ words, mode: "keyword" });
+  assert.deepEqual(
+    keyword.hits.map((h) => [h.id, h.signals.map((s) => s.signal)]),
+    [["one", ["words-fulltext"]]],
+  );
+  const vector = await index.find({ words, mode: "vector" });
+  assert.deepEqual(
+    vector.hits.map((h) => [h.id, h.signals.map((s) => s.signal)]),
+    [
+      ["one", ["words-text"]],
+      ["two", ["words-text"]],
+    ],
+  );
+  const [top] = vector.hits;
+  assert.ok(top);
+  assert.deepEqual((await index.find({ words, mode: "vector", minScore: top.score })).hits, [top]);
+  await assert.rejects(index.find({ words, cursor: "bad" }), { code: "invalid_input" });
+  await assert.rejects(index.find({ words, mode: "keyword", like: { id: "one" } }), {
+    code: "invalid_input",
+  });
+});
+
+test("findAcross pages merged scores and filters after fusion", async (t) => {
+  const indexes = await Promise.all(["a", "b"].map((name) => open(t, name)));
+  for (const index of indexes)
+    await index.put([
+      { id: "one", markdown: "lantern" },
+      { id: "two", markdown: "lantern" },
+    ]);
+  const query = { words: "lantern", mode: "keyword" as const, limit: 2 };
+  const first = await findAcross(indexes, query);
+  assert.ok(first.nextCursor);
+  const second = await findAcross(indexes, { ...query, cursor: first.nextCursor });
+  assert.equal(second.nextCursor, undefined);
+  assert.deepEqual(
+    [...first.hits, ...second.hits].map((h) => [h.collection, h.id, h.rank]),
+    [
+      ["a", "one", 1],
+      ["a", "two", 2],
+      ["b", "one", 3],
+      ["b", "two", 4],
+    ],
+  );
+  assert.deepEqual(
+    (await findAcross(indexes, { ...query, minScore: 1 / 61 })).hits,
+    first.hits.slice(0, 1),
+  );
+});
+
+test("find bounds text-only excerpts around the match", async (t) => {
+  const index = await open(t, "books");
+  const text = "plain ".repeat(200) + "zirconium";
+  await index.sync({
+    documents: [
+      {
+        id: "one",
+        uri: "doc://one",
+        version: "1",
+        text,
+        content: { sha256: sha256Hex(text), views: [] },
+      },
+    ],
+    vectorsBy: [{ id: "scripted", revision: "1" }],
+  });
+  const query = { words: "zirconium", mode: "keyword" as const };
+  const [hit] = (await index.find(query)).hits;
+  assert.equal(hit?.text, text.slice(-512));
+  assert.ok(!("documentText" in hit));
+  assert.equal(
+    (await index.find({ ...query, include: ["documentText"] })).hits[0]?.documentText,
+    text,
+  );
+});
