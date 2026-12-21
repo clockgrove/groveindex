@@ -158,6 +158,50 @@ describe("Cloudflare Workers AI", () => {
     assert.equal(calls.length, 0);
   });
 
+  it("refuses the silently truncated Qwen input before sending any text", async () => {
+    const reply = replies["too-long-qwen"];
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.result.data.length, 1);
+    const { calls, fetch } = replay(reply);
+    const client = hostedEmbedder({ ...options, fetch });
+    const long = "lorem ipsum dolor sit amet ".repeat(20000);
+    await assert.rejects(client.embedTexts(["short", long]), {
+      code: "invalid_input",
+      message: "Cloudflare input too long",
+      details: { contextTokens: 8192, count: 540000, unit: "bytes" },
+    });
+    assert.equal(calls.length, 0);
+  });
+
+  it("checks UTF-8 bytes or exact tokens against the catalog limit", async () => {
+    const { calls, fetch } = replay(replies["qwen-ok"], replies["qwen-ok"]);
+    const client = hostedEmbedder({ ...options, fetch });
+    const boundary = "é".repeat(4096);
+    await client.embedTexts([boundary]);
+    await assert.rejects(client.embedTexts([boundary + "x"]), {
+      code: "invalid_input",
+      details: { contextTokens: 8192, count: 8193, unit: "bytes" },
+    });
+    const counted = hostedEmbedder({ ...options, fetch, countTokens: (text) => text.length });
+    await counted.embedTexts([boundary + boundary]);
+    await assert.rejects(counted.embedTexts([boundary + boundary + "x"]), {
+      code: "invalid_input",
+      details: { contextTokens: 8192, count: 8193, unit: "tokens" },
+    });
+    const invalid = hostedEmbedder({ ...options, fetch, countTokens: () => Number.NaN });
+    await assert.rejects(invalid.embedTexts(["x"]), { code: "invalid_input" });
+    assert.equal(calls.length, 2);
+  });
+
+  it("maps recorded Gemma context overflow (HTTP 400, code 8007)", async () => {
+    const { fetch } = replay(replies["too-long-gemma"]);
+    await assert.rejects(hostedEmbedder({ ...gemma, fetch }).embedTexts(["x"]), {
+      code: "invalid_input",
+      message: "Cloudflare input too long",
+      details: { status: 400, code: 8007 },
+    });
+  });
+
   for (const [fixture, code] of [
     ["qwen-badinput", 3030],
     ["unknown-model", 7000],
@@ -176,8 +220,15 @@ describe("Cloudflare Workers AI", () => {
     // Supplemental HTTP cases absent from the recording.
     ["bare 401", { status: 401, body: null }, "credential_missing"],
     ["token", { status: 403, body: replies.unauthorized.body }, "credential_missing"],
-    ["limit", { status: 429, body: null }, "rate_limited"],
-    ["length", { status: 413, body: null }, "invalid_input"],
+    // Constructed from the recorded Cloudflare v4 error envelope, with Retry-After from replay.
+    [
+      "limit",
+      {
+        status: 429,
+        body: { success: false, errors: [{ code: 1015, message: "Rate limited" }], result: null },
+      },
+      "rate_limited",
+    ],
   ] as const) {
     const { status } = response;
     it(`maps ${fixture} errors (HTTP ${status})`, async () => {

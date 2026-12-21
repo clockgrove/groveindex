@@ -65,12 +65,16 @@ export const cloudflare: RouteFactory = (ctx) => {
         if (code === 10000 || code === 6003 || code === 9109) {
           throw new RejectedKeyError(res.status, res.headers);
         }
+        if (code === 8007) {
+          throw new GroveIndexError("invalid_input", "Cloudflare input too long", {
+            details: { status: res.status, code },
+          });
+        }
         if (
           code === 3030 ||
           code === 7000 ||
           code === 5007 ||
           code === 3042 ||
-          res.status === 413 ||
           /too long|exceeds.*(token|length)|no such model|model .*not found/i.test(
             typeof error.message === "string" ? error.message : "",
           )

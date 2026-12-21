@@ -151,6 +151,7 @@ class Hosted implements HostedEmbedder {
   embedDocuments?: (pages: Uint8Array[]) => Promise<Float32Array[]>;
   #key: string;
   #cloudflare?: RouteContext["cloudflare"];
+  #contextTokens: number | undefined;
   #options: HostedOptions;
   #factory: RouteFactory | undefined;
   #limit: number;
@@ -237,6 +238,7 @@ class Hosted implements HostedEmbedder {
           "cloudflare requires a catalog model and its fixed API endpoint",
         );
       }
+      this.#contextTokens = known.contextTokens;
       const rows = pricesFor(route, vendor, model);
       for (const input of options.inputs ?? known.inputs) {
         if (!rows.some((r) => r.input === input && typeof r.usd === "number")) {
@@ -355,7 +357,28 @@ class Hosted implements HostedEmbedder {
     }
   }
 
-  embedTexts(texts: string[]): Promise<Float32Array[]> {
+  async embedTexts(texts: string[]): Promise<Float32Array[]> {
+    // Workers AI can silently truncate. Check all texts before any concurrent batch spends.
+    if (this.#contextTokens !== undefined) {
+      for (const text of texts) {
+        const count = this.countTokens ? this.countTokens(text) : Buffer.byteLength(text);
+        if (!Number.isSafeInteger(count) || count < 0) {
+          throw new GroveIndexError(
+            "invalid_input",
+            "countTokens must return a non-negative safe integer",
+          );
+        }
+        if (count > this.#contextTokens) {
+          throw new GroveIndexError("invalid_input", "Cloudflare input too long", {
+            details: {
+              contextTokens: this.#contextTokens,
+              count,
+              unit: this.countTokens ? "tokens" : "bytes",
+            },
+          });
+        }
+      }
+    }
     return this.#embed("text", texts);
   }
 
