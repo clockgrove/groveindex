@@ -11,6 +11,7 @@ import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import type { Store } from "../src/store.ts";
+import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, snapshot, tempDir } from "./helpers/fixture.ts";
 
 async function fixture(t: TestContext, adapt?: (store: LanceStore) => LanceStore) {
@@ -18,8 +19,7 @@ async function fixture(t: TestContext, adapt?: (store: LanceStore) => LanceStore
   const embedder = new ScriptedEmbedder();
   const store = adapt?.(await LanceStore.open(dir, { embedders: [embedder], fields: {} }));
   const index = await LocalIndex.open({ dir, embedder, fields: {}, ...(store && { store }) });
-  const key = "format-test";
-  const server = await startServer({ indexes: [index], key, host: "127.0.0.1", port: 0 });
+  const server = await startServer({ indexes: [index], keys, host: "127.0.0.1", port: 0 });
   t.after(async () => {
     await server.close();
     index.close();
@@ -28,7 +28,7 @@ async function fixture(t: TestContext, adapt?: (store: LanceStore) => LanceStore
   const post = (op: string, body: object = {}) =>
     fetch(`${server.url}/v1/indexes/default/${op}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${key}` },
+      headers: { authorization: `Bearer ${bearer}` },
       body: JSON.stringify(body),
     });
   return { dir, index, post };

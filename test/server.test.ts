@@ -116,7 +116,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     const index = await local("project");
     const server = await startServer({
       indexes: [index],
-      key: TEST_KEY,
+      keys,
       queryCaps: { maxConcurrentReads: 1 },
     });
     servers.push(server);
