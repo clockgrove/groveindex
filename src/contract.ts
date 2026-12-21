@@ -487,7 +487,7 @@ const SIGNAL_ORDER: Record<SignalName, number> = {
 const spaceLabels = (d: IndexDescription): string[] =>
   d.spaces.map((x) => `${x.id}@${x.revision}`).sort();
 
-/** One query across several indexes, each any implementation; their rankings fuse per signal. */
+/** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
   const [first] = indexes;
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
@@ -551,21 +551,41 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
 
-  const all = results.flatMap((r) =>
-    r.hits.map((h) => ({
-      ...h,
-      signals: h.signals.map((s) =>
-        s.example === undefined ? s : { ...s, example: callerOf[s.example] ?? s.example },
-      ),
-    })),
-  );
-  if (!all.some((h) => h.signals.length > 0)) {
-    const hits = all.slice(0, limit).map((h, i) => ({ ...h, rank: i + 1, signals: [] }));
+  const renumber = (h: IndexHit): IndexHit => ({
+    ...h,
+    signals: h.signals.map((s) =>
+      s.example === undefined ? s : { ...s, example: callerOf[s.example] ?? s.example },
+    ),
+  });
+  const all = results.flatMap((r, at) => r.hits.map((h) => ({ hit: renumber(h), at })));
+  const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
+
+  if (results.filter((r) => r.hits.length > 0).length <= 1) {
+    return { hits: ranked(all.map((a) => a.hit).slice(0, limit)), fresh, indexes: freshness };
+  }
+  if (!all.some((a) => a.hit.signals.length > 0)) {
+    const hits = all.slice(0, limit).map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
     return { hits, fresh, indexes: freshness };
   }
 
+  const docKey = (h: IndexHit): string => `${h.collection}\0${h.id}`;
+  const origin = new Map<string, { at: number; rank: number }>();
+  for (const { hit, at } of all) {
+    const known = origin.get(docKey(hit));
+    if (known === undefined || at < known.at || (at === known.at && hit.rank < known.rank)) {
+      origin.set(docKey(hit), { at, rank: hit.rank });
+    }
+  }
+  const byOrigin = (a: IndexHit, b: IndexHit): number => {
+    const x = origin.get(docKey(a)) as { at: number; rank: number };
+    const y = origin.get(docKey(b)) as { at: number; rank: number };
+    return x.at - y.at || x.rank - y.rank;
+  };
+  const fuse = (lists: IndexHit[][]): IndexHit[] =>
+    ranked(fuseHits(lists).sort((a, b) => b.score - a.score || byOrigin(a, b)));
+
   const keys = new Map<string, Signal>();
-  for (const h of all) for (const s of h.signals) keys.set(signalKey(s), s);
+  for (const { hit } of all) for (const s of hit.signals) keys.set(signalKey(s), s);
   const spaceIndex = (name: string | undefined): number =>
     base.spaces.findIndex((x) => x.id === name);
   const ordered = [...keys.values()].sort(
@@ -574,19 +594,26 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
       spaceIndex(a.space) - spaceIndex(b.space) ||
       (a.example ?? 0) - (b.example ?? 0),
   );
-  const lists = ordered.map((key) => {
-    const carrying: { hit: IndexHit; signal: Signal }[] = [];
-    for (const h of all) {
-      const signal = h.signals.find((s) => signalKey(s) === signalKey(key));
-      if (signal !== undefined) carrying.push({ hit: h, signal });
+  const groups = new Map<string, IndexHit[][]>();
+  for (const key of ordered) {
+    const carrying: { hit: IndexHit; signal: Signal; at: number }[] = [];
+    for (const { hit, at } of all) {
+      const signal = hit.signals.find((s) => signalKey(s) === signalKey(key));
+      if (signal !== undefined) carrying.push({ hit, signal, at });
     }
-    carrying.sort((a, b) => b.signal.score - a.signal.score);
-    return carrying.map(({ hit, signal }, i) => ({
+    carrying.sort(
+      (a, b) => b.signal.score - a.signal.score || a.at - b.at || a.signal.rank - b.signal.rank,
+    );
+    const list = carrying.map(({ hit, signal }, i) => ({
       ...hit,
       signals: [{ ...signal, rank: i + 1 }],
     }));
-  });
-  return { hits: fuseHits(lists).slice(0, limit), fresh, indexes: freshness };
+    const input = key.signal === "example" ? `example:${key.example ?? 0}` : "words";
+    groups.set(input, [...(groups.get(input) ?? []), list]);
+  }
+  const perInput = [...groups.values()].map(fuse);
+  const fused = perInput.length === 1 ? (perInput[0] as IndexHit[]) : fuse(perInput);
+  return { hits: ranked(fused.slice(0, limit)), fresh, indexes: freshness };
 }
 
 /** The source document a sync entry describes: what both the server and a caller compose its text from. */
