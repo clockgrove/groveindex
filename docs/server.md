@@ -128,7 +128,7 @@ If the sandbox cannot start, the FFmpeg invocation fails with `decode_failed`. T
 
 The parent reads the input and collects the results. Each FFmpeg process gets an empty environment, a private temporary directory, its input, read-only access to its executable and runtime libraries, and no network access. Video frame extraction also gets a private output directory. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation.
 
-The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. Both a reported allocation failure and a kill fail the invocation with `decode_failed`.
+The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. The parent returns `decode_failed` if the process is killed or if it recognizes an allocation error such as `ENOMEM` on standard error, even when the process exits with status zero. The kernel limit alone cannot tell the parent that a parser handled a refused allocation silently and returned success.
 
 The `-protocol_whitelist file,pipe` option still permits local file references in nested inputs. The isolated filesystem keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
 
