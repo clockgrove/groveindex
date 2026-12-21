@@ -30,7 +30,10 @@ type Details = {
   shard?: string;
   token?: string;
   output?: string;
+  counts?: Counts;
 };
+/** What processing a document used, summed over a job by `status`. */
+export type Counts = Record<string, number>;
 
 export type IngestFailures = Map<number, NonNullable<IngestItem["error"]>>;
 
@@ -42,7 +45,10 @@ export interface IngestProcessor {
   /** Price unreadable items as unknown and raise their typed errors in process.
    * A job-wide preflight failure aborts this step before any spend. */
   price(items: IngestItem[]): Promise<Price>;
-  process(item: IngestItem, renew: () => Promise<void>): Promise<Uint8Array>;
+  process(
+    item: IngestItem,
+    renew: () => Promise<void>,
+  ): Promise<Uint8Array | { bytes: Uint8Array; counts: Counts }>;
   /** Called inside the ledger batch. Only stage replay-safe store mutations here.
    * Returns the items that can no longer be published, by sequence. */
   publish(results: { item: IngestItem; bytes: Uint8Array }[]): Promise<IngestFailures | void>;
@@ -66,7 +72,10 @@ function release(row: IngestItem) {
 
 function header(items: IngestItem[]) {
   const meta = items[0] && details(items[0])?.header;
-  if (!meta) throw new GroveIndexError("invalid_input", "Unknown ingest job.");
+  if (!meta)
+    throw new GroveIndexError("invalid_input", "Unknown job.", {
+      hint: "Use an id that submit, sync or a large put returned.",
+    });
   return meta;
 }
 
@@ -240,6 +249,10 @@ export class IngestQueue {
     const failed = rows.filter((row) => row.state === "failed");
     const outcome: IngestJobStatus["outcome"] =
       meta.control ?? (unsettled(rows) ? "running" : failed.length ? "failed" : "committed");
+    const counts: Counts = {};
+    for (const row of rows)
+      for (const [name, n] of Object.entries(details(row).counts ?? {}))
+        counts[name] = (counts[name] ?? 0) + n;
     const next = rows.filter(pending).map((row) => row.retryAt);
     return {
       job,
@@ -247,8 +260,10 @@ export class IngestQueue {
       outcome,
       total: meta.total,
       price: meta.price,
+      counts,
       embedded: count("embedded"),
       committed: count("committed"),
+      removed: rows.filter((row) => row.state === "committed" && row.operation === "remove").length,
       superseded: count("superseded"),
       cancelled: count("cancelled"),
       failed: failed.length,
@@ -483,23 +498,25 @@ export class IngestQueue {
     const reserved = batch.filter(owns);
     // Results not yet in the ledger. In a bucket each is already an object, and a commit takes
     // seconds, so they are recorded together; a worker that takes over adopts the objects.
-    const results = new Map<number, { output?: string } | { error: unknown }>();
+    type Result = { output?: string; counts?: Counts } | { error: unknown };
+    const results = new Map<number, Result>();
     let recorded = this.now();
     for (const [i, item] of reserved.entries()) {
       if (this.now() >= expiresAt) return;
       const { sequence } = item;
-      let result: { output?: string } | { error: unknown };
+      let result: Result;
       try {
         // Every document but the first is charged as its turn begins.
         const turn = { ...original(item), attempts: item.attempts + (i ? 1 : 0) };
-        const bytes = await processor.process(turn, renew);
+        const made = await processor.process(turn, renew);
+        const { bytes, counts } = "bytes" in made ? made : { bytes: made, counts: undefined };
         if (bytes.byteLength > 64 * 1024 * 1024)
           throw new GroveIndexError("payload_too_large", "Ingest result too large.");
         if (this.objects) {
           if (!(await this.objects.stage(String(sequence), token, bytes)))
             throw new GroveIndexError("unavailable", "Ingest result already exists.");
-          result = {};
-        } else result = { output: Buffer.from(bytes).toString("base64") };
+          result = { counts };
+        } else result = { output: Buffer.from(bytes).toString("base64"), counts };
       } catch (error) {
         result = { error };
       }
@@ -522,7 +539,7 @@ export class IngestQueue {
           else {
             row.state = "embedded";
             row.retryAt = 0;
-            details(row).output = result.output;
+            Object.assign(details(row), result);
           }
         }
         const rest = held.filter((row) => !results.has(row.sequence));

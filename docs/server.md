@@ -109,23 +109,23 @@ A query over any size or count cap returns HTTP 400 (`invalid_input`). A read ar
 
 Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
 
-| Operation        | Body                                      | Answer                         |
-| ---------------- | ----------------------------------------- | ------------------------------ |
-| `find`           | a `FindQuery`                             | `FindResult`                   |
-| `put`            | `{ documents, client?, transcriber? }`    | `PutResult`                    |
-| `patch`          | `{ ids, fields }` or `{ filter, fields }` | `{ patched }`                  |
-| `remove`         | `{ ids }` or `{ filter }`                 | `{ removed }`                  |
-| `get`            | `{ id, where?, filter? }`                 | Stored document or `null`      |
-| `list`           | `{ limit?, offset?, where?, filter? }`    | `{ documents, nextOffset? }`   |
-| `media`          | `{ sha256, filter? }`                     | Raw bytes from the blob source |
-| `rank`           | `{ ids, filter? }`                        | `RankResult`                   |
-| `status`         | `{ checkDrift? }`                         | `IndexStatus`                  |
-| `warm`           | `{ deadlineMs? }`                         | `{}`                           |
-| `describe`       | `{}`                                      | `IndexDescription`             |
-| `sync`           | a `SyncRequest`                           | `SyncResult`                   |
-| `pending`        | a `SyncRequest`                           | `PendingResult`                |
-| `held-views`     | `{ views, kind? }`                        | `{ views }`                    |
-| `example-vector` | `{ example, space?, embedQuery? }`        | `{ vector }`                   |
+| Operation        | Body                                                     | Answer                                                         |
+| ---------------- | -------------------------------------------------------- | -------------------------------------------------------------- |
+| `find`           | a `FindQuery`                                            | `FindResult`                                                   |
+| `put`            | `{ documents, client?, transcriber?, job?, requestId? }` | `PutResult`, with only a `job` when [queued](#ingest-jobs)     |
+| `patch`          | `{ ids, fields }` or `{ filter, fields }`                | `{ patched }`                                                  |
+| `remove`         | `{ ids }` or `{ filter }`                                | `{ removed }`                                                  |
+| `get`            | `{ id, where?, filter? }`                                | Stored document or `null`                                      |
+| `list`           | `{ limit?, offset?, where?, filter? }`                   | `{ documents, nextOffset? }`                                   |
+| `media`          | `{ sha256, filter? }`                                    | Raw bytes from the blob source                                 |
+| `rank`           | `{ ids, filter? }`                                       | `RankResult`                                                   |
+| `status`         | `{ checkDrift? }`                                        | `IndexStatus`                                                  |
+| `warm`           | `{ deadlineMs? }`                                        | `{}`                                                           |
+| `describe`       | `{}`                                                     | `IndexDescription`                                             |
+| `sync`           | a `SyncRequest`                                          | `SyncResult`, with a `job` when it [queued](#ingest-jobs) work |
+| `pending`        | a `SyncRequest`                                          | `PendingResult`                                                |
+| `held-views`     | `{ views, kind? }`                                       | `{ views }`                                                    |
+| `example-vector` | `{ example, space?, embedQuery? }`                       | `{ vector }`                                                   |
 
 `GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, limited to the permitted collection names. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
 
@@ -133,13 +133,44 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 
-Writes (`sync`, `put`, `patch`, `remove`) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
+Writes (`sync`, `put`, `patch`, `remove` and the commits of a job) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
 
 Servers sharing an S3 root coordinate through a [lease](recipes.md#one-writer-per-tenant) that expires 60 seconds after acquisition or renewal. A competing write returns HTTP 409 with the retryable code `store_locked`. Wait `error.details.retryAfterMs` milliseconds before trying again. A renewal can extend the wait.
 
 On SIGTERM, `gidx serve` stops accepting writes, rejects queued work and lets the active write settle. It releases the lease on its store before exiting. If the process dies first, another writer can take over after expiry.
 
 The first write creates the [format record](concepts.md#index-format) in the store root. The `status` response includes it as `format`, with `formatVersion` and the most recent writer's `groveIndexVersion` and `lanceVersion`. If an existing index lacks a valid record or its format is unsupported, reads and writes return HTTP 409 `index_format_unsupported`. The server leaves the index unchanged.
+
+## Ingest jobs
+
+A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and the job continues by itself after a crash or a restart. These requests make a job:
+
+- `sync`, whenever it carries content to index or documents to remove.
+- `put` with 64 documents or more, with a document given by `url`, with `job: true`, or with a `requestId`.
+
+A smaller `put` of inline documents is indexed before the response, as are `patch` and `remove`.
+
+```sh
+curl -s http://127.0.0.1:7700/v1/indexes/default/put \
+  -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"documents": [{"id": "talk", "url": "https://example.com/talk.wav", "mediaType": "audio/wav"}]}'
+```
+
+The answer names the `job`. These routes need an unfiltered write key:
+
+| Route                       | What it does                                          |
+| --------------------------- | ----------------------------------------------------- |
+| `GET /v1/jobs/{id}`         | The job's [`IngestJobStatus`](library.md#ingest-jobs) |
+| `POST /v1/jobs/{id}/pause`  | Stops after the documents in progress                 |
+| `POST /v1/jobs/{id}/resume` | Continues a paused job                                |
+| `POST /v1/jobs/{id}/cancel` | Ends the job. Documents already committed stay        |
+
+Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/indexes/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `invalid_input`.
+
+Sending the same request again returns the same job while its result stands. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
+
+The `ingest` table in the store is the queue and the record; no other database or queue service is involved. If a process dies while it works on a document, the next one waits up to 60 seconds for the claim to expire. Set `startServer`'s `jobClaimMs` to change that.
 
 ## Errors
 
@@ -162,7 +193,7 @@ In both modes, an unchanged document sends no content.
 
 ## Patch and remove
 
-Use an unfiltered write key for the collection. Supply exactly one of `ids` (a string or array of strings) and `filter` (a nonempty array of terms, all of which must match). Only declared fields can appear in these filters. `patch` applies to pushed and synced documents. `remove` only deletes [pushed documents](library.md#put-and-remove). Both operations return the number of documents affected, commit before the response and never stage work for a job.
+Use an unfiltered write key for the collection. Supply exactly one of `ids` (a string or array of strings) and `filter` (a nonempty array of terms, all of which must match). Only declared fields can appear in these filters. `patch` applies to pushed and synced documents. `remove` only deletes [pushed documents](library.md#put-and-remove). Both operations return the number of documents affected, commit before the response and never queue a job.
 
 For example, in a collection with a declared string field `state`, to make all drafts private, send this body to `patch`:
 
@@ -249,7 +280,7 @@ For `s3://`, GroveIndex supplies a `key` credential to GroveStore from the named
 pnpm add @aws-sdk/client-s3@3.1194.0 @aws-sdk/lib-storage@3.1194.0 @aws-sdk/s3-request-presigner@3.1194.0
 ```
 
-For HTTP `put`, send a document such as `{ id: "photo-1", view: "", sha256, mediaType: "image/jpeg" }` in the `documents` array. The empty view name identifies the primary media. Give the SHA-256 digest as 64 lowercase hexadecimal characters and omit any other body. The server reads and verifies the bytes before indexing the document. This form is specific to HTTP.
+For HTTP `put`, send a document such as `{ id: "photo-1", view: "", sha256, mediaType: "image/jpeg" }` in the `documents` array. The empty view name identifies the primary media. Give the SHA-256 digest as 64 lowercase hexadecimal characters and omit any other body. The server reads and verifies the bytes before indexing the document. In a job, a hash that cannot be read fails only its own document.
 
 The server only reads objects by hash from the blob source. It never writes, lists or deletes there. For each view:
 

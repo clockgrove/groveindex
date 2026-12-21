@@ -151,7 +151,7 @@ gidx index ~/photos
 gidx index ~/photos --rebuild    # embed everything again
 ```
 
-The folder argument does the same as `--folder`. GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists these files in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again to index them.
+The folder argument does the same as `--folder`. With `--remote`, the command waits for the [jobs](server.md#ingest-jobs) the server queued, prints each document that failed and then exits 1; `--no-wait` prints the job ids instead. GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists these files in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again to index them.
 
 Each remaining non-hidden file in the folder and its subfolders is a document:
 
@@ -379,6 +379,29 @@ put: 2 written, 0 unchanged
 
 Putting an unchanged document again writes nothing. A changed one is replaced.
 
+`--url` has the index fetch the document itself, from a public `https` address, in an [ingest job](library.md#ingest-jobs):
+
+```sh
+gidx put --url https://example.com/talk.wav --id talk --media-type audio/wav
+```
+
+The command waits for the job and prints it. It also does this when a server queues a large put. `--no-wait` prints the job at once. A server continues it. In a local index, it continues with `gidx job <id> --wait`.
+
+```text
+job: 6f0c...
+committed: 1 of 1 indexed, 0 failed
+```
+
+### gidx job
+
+```sh
+gidx job <id>             # how far it is, and an error for each document that failed
+gidx job <id> --wait      # wait until it ends
+gidx job <id> --pause     # or --resume, or --cancel
+```
+
+Works on a local index and with `--remote`. With `--wait`, the command exits 1 if a document failed. Cancelling keeps the documents already indexed.
+
 ### gidx patch
 
 ```sh
@@ -480,7 +503,7 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --remote http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `warm`, `status`, `put`, `patch`, `remove` and `mcp` work against it with `--remote`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `warm`, `status`, `put`, `job`, `patch`, `remove` and `mcp` work against it with `--remote`. The server embeds.
 
 | Option                                | Default     | What it does                                                                                                                                                           |
 | ------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

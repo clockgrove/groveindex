@@ -17,6 +17,9 @@ import type {
   HeldViewsResult,
   Index,
   IndexDescription,
+  IngestJobAction,
+  IngestJobStatus,
+  IngestRequest,
   PutDocument,
   PutOptions,
   PutResult,
@@ -1401,7 +1404,26 @@ export class LocalIndex implements Index {
    * The index's ingest jobs, started once: unfinished ones continue at once. Only an index kept in
    * a folder or a bucket has them. Closing the index stops them where they can resume.
    */
-  jobs(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs> {
+  async jobs(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs> {
+    const jobs = await this.queue(options);
+    jobs.start();
+    return jobs;
+  }
+
+  async submit(request: IngestRequest): Promise<IngestJobStatus> {
+    return (await this.jobs()).submit(request);
+  }
+
+  /** Reads a job without continuing any. */
+  async job(id: string): Promise<IngestJobStatus> {
+    return (await this.queue()).status(id);
+  }
+
+  async controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus> {
+    return (await this.queue()).control(id, action);
+  }
+
+  private queue(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs> {
     this.opened ??= this.openJobs(options);
     this.opened.catch(() => {
       this.opened = undefined;
@@ -1477,7 +1499,6 @@ export class LocalIndex implements Index {
       },
       { ...options, ...(objects && { objects }), files: objects ?? localIngestFiles(store.dir) },
     );
-    jobs.start();
     return jobs;
   }
 

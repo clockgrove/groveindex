@@ -18,6 +18,9 @@ import {
   type Index,
   type IndexDescription,
   type IndexStatus,
+  type IngestJobAction,
+  type IngestJobStatus,
+  type IngestRequest,
   type PendingResult,
   type PutDocument,
   type PutOptions,
@@ -42,6 +45,7 @@ import {
   COLLECTIONS_PATH,
   DEFAULT_KEY_VARIABLE,
   isErrorCode,
+  jobPath,
   type Operation,
   operationPath,
 } from "./wire.ts";
@@ -202,6 +206,22 @@ export class RemoteIndex implements Index {
       ...(options.client && { client: options.client }),
       ...(options.transcriber !== undefined && { transcriber: options.transcriber }),
     });
+  }
+
+  async submit(request: IngestRequest): Promise<IngestJobStatus> {
+    const documents = await Promise.all(
+      [request.documents].flat().map((d) => ("url" in d || "sha256" in d ? d : readPutFile(d))),
+    );
+    const { job } = await this.call<PutResult>("put", { ...request, documents, job: true });
+    return this.job(job!);
+  }
+
+  job(id: string): Promise<IngestJobStatus> {
+    return this.request("GET", jobPath(this.collection, id));
+  }
+
+  controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus> {
+    return this.request("POST", jobPath(this.collection, id, action), {});
   }
 
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult> {

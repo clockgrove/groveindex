@@ -2,8 +2,8 @@
  * Durable ingest jobs over one index. The ledger is the queue; this adds what an item means for an
  * index: how a document is submitted, embedded away from the writer, and folded into the tables.
  */
-import { setTimeout as sleep } from "node:timers/promises";
 import type { BlobSource } from "./blob-source.ts";
+import { settled } from "./contract.ts";
 import type {
   IngestRequest,
   IngestJobStatus,
@@ -29,7 +29,12 @@ import {
 import type { IngestFiles } from "./ingest-files.ts";
 import { type Exclusive, type IngestItem, IngestLedger } from "./ingest-ledger.ts";
 import { type IngestObjects, resultLimit } from "./ingest-objects.ts";
-import { type IngestFailures, type IngestProcessor, IngestQueue } from "./ingest-queue.ts";
+import {
+  type Counts,
+  type IngestFailures,
+  type IngestProcessor,
+  IngestQueue,
+} from "./ingest-queue.ts";
 import { resolveIngestSource } from "./ingest-source.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import type { LanceStore } from "./lance-store.ts";
@@ -48,6 +53,13 @@ import type { Transcriber } from "./transcriber.ts";
 /** Bumped when a staged result's layout or the conversion of a document changes. */
 const FORMAT = "1";
 const RETRY_MS = 60_000;
+const COUNTED = [
+  "embeddedImages",
+  "embeddedTexts",
+  "embeddedAudio",
+  "embeddedVideo",
+  "transcribedSeconds",
+] as const;
 
 /** When a job is next looked at, and how often in a row that has failed. */
 type Turn = { at: number; failures: number };
@@ -207,6 +219,7 @@ export class IngestJobs {
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
   private recovery?: Turn;
+  private started = false;
 
   constructor(host: JobHost, o: JobOptions) {
     this.host = host;
@@ -240,6 +253,8 @@ export class IngestJobs {
 
   /** Continues every job of this collection an earlier process left unfinished. */
   start() {
+    if (this.started) return;
+    this.started = true;
     this.recovery = { at: 0, failures: 0 };
     this.drive();
   }
@@ -256,14 +271,23 @@ export class IngestJobs {
   }
 
   async status(job: string): Promise<IngestJobStatus> {
-    const { nextAt: _nextAt, price, ...status } = await this.queue.status(job);
+    const { nextAt: _nextAt, price, counts, ...status } = await this.queue.status(job);
     const blocked = status.outcome === "running" ? this.blocked.get(job) : undefined;
     return {
       ...status,
       ...(price !== undefined && { price }),
+      ...(Object.fromEntries(COUNTED.map((name) => [name, counts[name] ?? 0])) as Pick<
+        IngestJobStatus,
+        (typeof COUNTED)[number]
+      >),
       errors: status.errors.map(({ id, error }) => ({ id, error: error! })),
       ...(blocked && { blocked }),
     };
+  }
+
+  /** As `status`, or undefined when there is no such job. */
+  async known(job: string): Promise<IngestJobStatus | undefined> {
+    return (await this.ledger.read(job)).length ? this.status(job) : undefined;
   }
 
   async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
@@ -275,13 +299,9 @@ export class IngestJobs {
     return status;
   }
 
-  /** Waits until the job is no longer running: it ended, or was paused. */
-  async wait(job: string, { signal }: { signal?: AbortSignal } = {}): Promise<IngestJobStatus> {
-    for (let ms = 20; ; ms = Math.min(ms * 2, 1000)) {
-      const status = await this.status(job);
-      if (status.outcome !== "running") return status;
-      await sleep(ms, undefined, { signal });
-    }
+  /** Resolves once the job is no longer running: it ended, or was paused. */
+  wait(job: string, options: { signal?: AbortSignal } = {}): Promise<IngestJobStatus> {
+    return settled(() => this.status(job), options);
   }
 
   /** Ends after the document in progress; the rest stay queued for the next start. */
@@ -596,7 +616,7 @@ export class IngestJobs {
     return { usd };
   }
 
-  private async process(item: IngestItem, renew: () => Promise<void>): Promise<Uint8Array> {
+  private async process(item: IngestItem, renew: () => Promise<void>) {
     const work = item.details as Work;
     if (work.kind === "remove") return Buffer.alloc(0);
     // Extend the claim while a conversion or an embedder keeps this document busy.
@@ -615,7 +635,7 @@ export class IngestJobs {
     }
   }
 
-  private async embed(work: Exclude<Work, { kind: "remove" }>): Promise<Uint8Array> {
+  private async embed(work: Exclude<Work, { kind: "remove" }>) {
     const { host } = this;
     const { store: base, collection: tree, fields } = host;
     const { doc, loaded, seed } = await this.read(work);
@@ -632,8 +652,9 @@ export class IngestJobs {
       await host.checkSent({ ...seed, transcriber: work.transcriber }, [doc], store);
     }
     const kept: string[] = [];
-    const refresh = (into: Store, content: LoadedDocument, transcribe: boolean) =>
-      refreshTree({
+    const counts: Counts = {};
+    const refresh = async (into: Store, content: LoadedDocument, transcribe: boolean) => {
+      const stats = await refreshTree({
         store: into,
         embedders: host.spaces,
         ...(transcribe &&
@@ -649,6 +670,8 @@ export class IngestJobs {
         partial: true,
         recordBuiltFrom: false,
       });
+      for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
+    };
     // A long source is embedded span by span, each kept as it ends, so a retry repeats only one.
     const spans = ingestSpans(
       { ...loaded, bytes: Buffer.from(loaded.sha256 ?? sha256Hex(loaded.bytes)) },
@@ -673,7 +696,7 @@ export class IngestJobs {
     }
     await refresh(store, loaded, true);
     this.keepCanaries(staged);
-    return encode({
+    const bytes = encode({
       spans: kept,
       source: staged.source!,
       rows: staged.rows.map((row) => ({
@@ -684,6 +707,7 @@ export class IngestJobs {
       })),
       vectors: packVectors(staged.vectors),
     } satisfies Output);
+    return { bytes, counts };
   }
 
   /** The canary is embedded once, not once for each document staged before the first commit. */

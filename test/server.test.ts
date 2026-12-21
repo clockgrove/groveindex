@@ -35,7 +35,7 @@ function recordingFetch() {
   const fetcher: typeof fetch = (input, init) => {
     requests.push({
       op: String(input).split("/").pop() as string,
-      body: JSON.parse(String(init?.body)),
+      body: JSON.parse(String(init?.body ?? "null")),
     });
     return globalThis.fetch(input, init);
   };

@@ -168,6 +168,10 @@ export interface SyncResult {
   needed: string[];
   /** The job that indexes what was sent, when the index queues it; the counts are then zero. */
   job?: string;
+  /** The documents a job could not index. */
+  failed?: IngestJobStatus["errors"];
+  /** The jobs still to finish, when the caller did not wait for them. */
+  jobs?: string[];
   written: number;
   removed: number;
   embeddedImages: number;
@@ -319,6 +323,8 @@ export interface PutOptions {
 }
 
 export interface PutResult {
+  /** The job that indexes the documents, when the index queues them; the rest is then empty. */
+  job?: string;
   written: string[];
   unchanged: string[];
   embeddedImages: number;
@@ -349,18 +355,28 @@ export interface IngestJobStatus {
   /** `failed` when the job ended with at least one failed document; the others are committed. */
   outcome: "running" | "paused" | "cancelled" | "committed" | "failed";
   total: number;
+  /** Processed, and waiting for the writer to publish them. */
   embedded: number;
+  /** Published. `removed` of them were removals. */
   committed: number;
+  removed: number;
   failed: number;
   /** Replaced by a later write of the same document before they were committed. */
   superseded: number;
   cancelled: number;
   /** What the hosted spaces' work costs, once counted; always before any of it is spent. */
   price?: Price;
+  embeddedImages: number;
+  embeddedTexts: number;
+  embeddedAudio: number;
+  embeddedVideo: number;
+  transcribedSeconds: number;
   errors: { id: string; error: { code: GroveIndexErrorCode; message: string; hint?: string } }[];
   /** Why no document can be processed right now. The job goes on when this passes. */
   blocked?: { code: GroveIndexErrorCode; message: string; hint?: string };
 }
+
+export type IngestJobAction = "pause" | "resume" | "cancel";
 
 /** Document ids, or a nonempty conjunction of declared field filters. */
 export type DocumentSelector = string | string[] | { filter: FilterTerm[] };
@@ -547,6 +563,11 @@ export interface Index {
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
+  /** Records a durable job for documents given inline, by URL or by hash. Absent without a queue. */
+  submit?(request: IngestRequest): Promise<IngestJobStatus>;
+  /** A job's state, or an `invalid_input` error for an unknown one. */
+  job?(id: string): Promise<IngestJobStatus>;
+  controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
@@ -932,11 +953,37 @@ async function loadContent(
   }
 }
 
-/** Syncs a source: lists it, then loads and sends only the documents the backend asks for. */
+/** Polls a job until it is no longer running. */
+export async function settled(
+  status: () => Promise<IngestJobStatus>,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<IngestJobStatus> {
+  for (let ms = 20; ; ms = Math.min(ms * 2, 2000)) {
+    signal?.throwIfAborted();
+    const found = await status();
+    if (found.outcome !== "running") return found;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
+}
+
+/** Waits for a job of an index: it ended, or was paused. */
+export function waitForJob(
+  index: Index,
+  job: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<IngestJobStatus> {
+  if (!index.job) throw new GroveIndexError("invalid_input", "This index has no ingest jobs.");
+  return settled(() => index.job!(job), options);
+}
+
+/**
+ * Syncs a source: lists it, then loads and sends only the documents the backend asks for. A backend
+ * that queues them is waited for, unless `wait` is false; then `jobs` names what is left to finish.
+ */
 export async function syncSource(
   index: Index,
   source: Source,
-  o: { rebuild?: boolean; batch?: number; transcriber?: string } = {},
+  o: { rebuild?: boolean; batch?: number; transcriber?: string; wait?: boolean } = {},
 ): Promise<SyncResult> {
   if ((await source.clean?.()) === false) {
     throw new GroveIndexError(
@@ -968,7 +1015,8 @@ export async function syncSource(
   if (source.origin !== undefined) first.origin = source.origin;
   if (o.transcriber !== undefined) first.transcriber = o.transcriber;
   let result = await index.sync(first);
-  const total: SyncResult = { ...result };
+  const { job, ...total }: SyncResult = { ...result };
+  const jobs = job === undefined ? [] : [job];
 
   while (result.needed.length > 0) {
     const ids = result.needed.slice(0, batch);
@@ -999,6 +1047,7 @@ export async function syncSource(
     if (source.origin !== undefined) request.origin = source.origin;
     if (o.transcriber !== undefined) request.transcriber = o.transcriber;
     result = await index.sync(request);
+    if (result.job !== undefined) jobs.push(result.job);
     total.written += result.written;
     total.removed += result.removed;
     total.embeddedImages += result.embeddedImages;
@@ -1014,6 +1063,20 @@ export async function syncSource(
           details: { ids },
         },
       );
+    }
+  }
+  if (o.wait === false && jobs.length) total.jobs = jobs;
+  else {
+    for (const id of jobs) {
+      const done = await waitForJob(index, id);
+      total.written += done.committed - done.removed;
+      total.removed += done.removed;
+      total.embeddedImages += done.embeddedImages;
+      total.embeddedTexts += done.embeddedTexts;
+      total.embeddedAudio += done.embeddedAudio;
+      total.embeddedVideo += done.embeddedVideo;
+      total.transcribedSeconds += done.transcribedSeconds;
+      if (done.failed) total.failed = [...(total.failed ?? []), ...done.errors];
     }
   }
   if (leftOut.length) total.leftOut = leftOut;

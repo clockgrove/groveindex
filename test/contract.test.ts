@@ -11,6 +11,7 @@ import {
   pendingSource,
   syncSource,
   toBase64,
+  waitForJob,
 } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -204,14 +205,18 @@ for (const backend of ["local", "json", "remote"] as const) {
       ];
       const a = await open();
       const b = await open();
+      const write = async (documents: SyncDocument[]) => {
+        const { job, written } = await b.index.sync({ documents });
+        return job === undefined ? written : (await waitForJob(b.index, job)).committed;
+      };
       await a.index.pending({ documents: raw("content-a", 1) });
-      assert.equal((await b.index.sync({ documents: raw("content-b", 1) })).written, 1);
+      assert.equal(await write(raw("content-b", 1)), 1);
       // B holds content-b, so content-a under a new stat is a change it must write.
-      assert.equal((await b.index.sync({ documents: raw("content-a", 2) })).written, 1);
+      assert.equal(await write(raw("content-a", 2)), 1);
       // On one index, a sync's own hash wins over the one its preceding pending took.
       await b.index.pending({ documents: raw("content-c", 3) });
-      assert.equal((await b.index.sync({ documents: raw("content-d", 3) })).written, 1);
-      assert.equal((await b.index.sync({ documents: raw("content-c", 4) })).written, 1);
+      assert.equal(await write(raw("content-d", 3)), 1);
+      assert.equal(await write(raw("content-c", 4)), 1);
     });
 
     it("rebuilds a synced collection from scratch through sync and pending", async () => {
