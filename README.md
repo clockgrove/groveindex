@@ -11,7 +11,7 @@ Type "dog barking" and get the moment it barks. Hand it a photo and get the phot
 
 It is one engine with four doors: a TypeScript library, the `gidx` command line, an MCP server for agents, and an HTTP server for a shared index. It runs entirely on your machine by default. A shared index, a server and hosted models come in only when you name them.
 
-**Status:** version 0.1.1, on npm as `@clockgrove/groveindex`. Commands, the library API, the HTTP API and the index format can change before 1.0.
+**Status:** version 0.1.2, on npm as `@clockgrove/groveindex`. Commands, the library API, the HTTP API and the index format can change before 1.0.
 
 ## Quick start
 
