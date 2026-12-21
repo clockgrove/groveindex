@@ -18,6 +18,7 @@ import {
 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
+import { LocalIndex } from "./local.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import type { ViewKind } from "./source.ts";
 import {
@@ -266,6 +267,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         issues: parsed.error.issues,
       });
     }
+    // Even config-only operations must refuse an unreadable index before serving it.
+    if (index instanceof LocalIndex) await index.format();
     // Validated above; the schemas mirror the contract's request types.
     const body = parsed.data as never;
     switch (op) {

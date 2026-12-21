@@ -5,6 +5,7 @@
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { CollectionInfo } from "./collections.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { IndexFormat } from "./index-format.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
@@ -397,6 +398,8 @@ export interface BaselineReadiness {
 }
 
 export interface IndexStatus {
+  /** The persistent store's format and last writer, once initialized. */
+  format?: IndexFormat;
   collection: string;
   backend: string;
   embedder: EmbedderIdentity;

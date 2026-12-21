@@ -224,6 +224,10 @@ export class LocalIndex implements Index {
     return this.spaces.some((e) => e.paid === true);
   }
 
+  async format(): Promise<IndexStatus["format"]> {
+    return this.store.format?.();
+  }
+
   collections(): Promise<CollectionInfo[]> {
     return listCollections(this.store);
   }
@@ -956,6 +960,7 @@ export class LocalIndex implements Index {
   }
 
   async status(options?: StatusOptions): Promise<IndexStatus> {
+    const format = await this.format();
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
     // The decoders are the source's: it decodes, so the report describes what runs.
@@ -977,6 +982,7 @@ export class LocalIndex implements Index {
       collection: this.collection,
       backend: "local",
       embedder: this.identity(),
+      ...(format && { format }),
       recordedEmbedder:
         recorded === null
           ? null
