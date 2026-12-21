@@ -131,7 +131,7 @@ The remote index has the same methods and errors as the local one. Serve over TL
 
 ## Keep the index in object storage
 
-The index's rows can live in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3 (`s3://`). The lock and coordination stay in `dir`. Credentials come only from the environment variables you name.
+The index's rows can live in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3 (`s3://`). The bucket must support atomic conditional PUTs with `If-None-Match: *` for creation and `If-Match` on an ETag for replacement. Credentials come only from the environment variables you name.
 
 ```ts
 import { loadSiglip2, openIndex } from "@clockgrove/groveindex";
@@ -152,9 +152,17 @@ const index = await openIndex({
 
 A credential variable that is not set fails with `store_settings_invalid` before anything is opened.
 
+### One writer per tenant
+
+Both `openIndex` and the server use a lease at `_groveindex/lease.json` under the tenant's S3 root to coordinate writes across hosts. The local write lock still applies to processes sharing `dir`. The server uses a private scratch directory for that lock. Deleting local files cannot bypass the S3 lease.
+
+If another writer holds the lease, the write fails with a retryable `store_locked` (HTTP 409). Wait `details.retryAfterMs` milliseconds before retrying. The holder can renew during writes, so a retry can encounter the same error. Closing the index or stopping the server can leave the lease in place until expiry. Allow time for expiry when restarting a writer.
+
+Each takeover increments the lease epoch. Before changing tables, the writer records the intended changes and epoch in the tenant's S3 journal. A stalled writer can still finish one table commit after its last lease check, even after another writer takes over. On takeover, the new holder checks table versions against the journal's recorded versions and epochs, restores affected tables to their last confirmed versions and replays interrupted work. A late commit that lands after this check may remain until the next takeover.
+
 ### S3 write lease timing
 
-The internal S3 lease defaults to **60 seconds** with a **30-second budget per write step**. These values are provisional pending measurements on Dedicated R2 in #174. Neither `openIndex` nor the server currently acquires this lease. Keep writers on the same machine using the same `dir`.
+The S3 lease defaults to **60 seconds** with a **30-second budget per write step**. These values are provisional pending measurements on Dedicated R2 in #174.
 
 The longest single-table Lance commit in one run against a local S3 emulator was **111 ms**. Creating a table of 100,000 synthetic text documents took 111 ms, merging updates to all documents took 108 ms, and deleting them took 16 ms. The budget leaves room for slower writes, but this loopback sample cannot predict remote latency. Run `node scripts/measure-commit.ts` from the repository root to repeat the measurement.
 
