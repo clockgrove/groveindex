@@ -69,6 +69,10 @@ export class MemoryStore implements Store {
     this.fields = fields;
   }
 
+  async ready(): Promise<boolean> {
+    return true;
+  }
+
   async format(): Promise<undefined> {
     return undefined;
   }

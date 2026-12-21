@@ -276,7 +276,7 @@ export class LocalIndex implements Index {
   async ready(): Promise<boolean> {
     return (
       this.spaces.every((space) => space.ready?.() ?? true) &&
-      ((await this.store.ready?.()) ?? true)
+      ((await this.store.ready?.()) ?? false)
     );
   }
 
@@ -991,8 +991,10 @@ export class LocalIndex implements Index {
           return { hit, media: row.viewKind, text: row.text };
         }),
       );
+      checkDeadline();
       if (candidates.some((h) => h.media === "text" || h.media === "transcript")) {
         const reordered = await rerank(words, candidates, classify);
+        checkDeadline();
         documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
       }
     }
@@ -1002,6 +1004,7 @@ export class LocalIndex implements Index {
       top.map(async (candidate, i): Promise<IndexHit> => {
         const { score } = candidate;
         const row = resolved.get(candidate) ?? (await hitRow([this.store], candidate.row));
+        checkDeadline();
         const hit: IndexHit = {
           collection: this.collection,
           id: row.id,
