@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { sourceDocument } from "../src/contract.ts";
 import { documentMeta } from "../src/source.ts";
+import { isDocumentTextRow } from "../src/indexer.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -140,8 +141,11 @@ it("remote put splits an oversized encoded intent without separating documents f
   assert.deepEqual((await index.put(docs)).written, ids);
   const expected = [...ids, "original"].sort();
   assert.deepEqual((await store.sources("default")).map((s) => s.path).sort(), expected);
-  const hits = await store.query({ limit: 17 });
-  assert.deepEqual(hits.map((h) => h.row.id).sort(), expected);
+  const hits = await store.query({ limit: expected.length * 2 + 1 });
+  for (const documentText of [true, false]) {
+    const rows = hits.filter(({ row }) => isDocumentTextRow(row) === documentText);
+    assert.deepEqual(rows.map(({ row }) => row.id).sort(), expected);
+  }
   for (const { row } of hits) {
     if (row.id !== "original") assert.deepEqual(row.metadata, { data, i: Number(row.id) });
   }
