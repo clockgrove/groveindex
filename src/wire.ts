@@ -71,6 +71,7 @@ const syncDocument = z.object({
   version: z.string(),
   text: z.string().optional(),
   fields: z.record(z.string(), fieldValue).optional(),
+  sidecar: z.record(z.string(), fieldValue.or(z.boolean())).optional(),
   provenance: z
     .object({
       sourcePath: z.string().optional(),

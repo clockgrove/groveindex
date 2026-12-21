@@ -17,14 +17,21 @@ import {
   type MediaKind,
   type Source,
   type SourceDocument,
-  type SourceOmission,
+  type ListingOmission,
   SourceOmitted,
   sha256Hex,
   type ViewKind,
   viewKind,
   viewSha256,
 } from "./source.ts";
-import type { BuiltFrom, FieldValue, Fields, FilterTerm, Provenance } from "./store.ts";
+import type {
+  BuiltFrom,
+  FieldValue,
+  Fields,
+  FilterTerm,
+  Provenance,
+  SidecarFields,
+} from "./store.ts";
 
 export type { Provenance } from "./store.ts";
 import { transcriberNotNamed } from "./transcriber.ts";
@@ -116,6 +123,7 @@ export interface SyncDocument {
   version: string;
   text?: string;
   fields?: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
   content?: SyncContent;
@@ -147,8 +155,8 @@ export interface HeldViewsResult {
 
 /** `needed` lists the ids whose content the backend still wants. */
 export interface SyncResult {
-  /** Files omitted from this listing by syncSource, when any. */
-  leftOut?: SourceOmission[];
+  /** Files, sidecars and individual fields omitted during sync. */
+  leftOut?: ListingOmission[];
   needed: string[];
   written: number;
   removed: number;
@@ -318,7 +326,7 @@ export interface IndexHit {
   media: ViewKind;
   /** Where in the document that view lies. */
   anchor?: Anchor;
-  fields: Record<string, FieldValue>;
+  fields: Record<string, FieldValue | boolean>;
   text?: string;
   provenance: Provenance;
   metadata?: Record<string, unknown>;
@@ -635,6 +643,7 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     version: d.version,
     ...(d.text !== undefined && { text: d.text }),
     ...(d.fields !== undefined && { fields: d.fields }),
+    ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
     ...(d.provenance !== undefined && { provenance: d.provenance }),
   };
 }
@@ -644,6 +653,7 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
     if (d.text !== undefined) entry.text = d.text;
     if (d.fields !== undefined) entry.fields = d.fields;
+    if (d.sidecar !== undefined) entry.sidecar = d.sidecar;
     if (d.provenance !== undefined) entry.provenance = d.provenance;
     return entry;
   });
@@ -690,7 +700,7 @@ async function loadContent(
   source: Source,
   doc: SourceDocument,
   includeBytes: boolean,
-  leftOut?: SourceOmission[],
+  leftOut?: ListingOmission[],
 ): Promise<SyncContent | undefined> {
   try {
     const loaded = await source.load(doc);
@@ -720,19 +730,16 @@ export async function syncSource(
   }
   const described = await index.describe();
   if (source.staysLocal === true) assertKeepsLocal(described);
+  const leftOut: ListingOmission[] = [];
+  const collect = (item: ListingOmission) => leftOut.push(item);
+  const docs = await source.list(collect, collect);
   // The first request carries no content, so a gated transcriber's refusal could come only after
   // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
   const t = described.transcriber;
   if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
-    const work = await pendingSource(
-      index,
-      source,
-      o.rebuild === undefined ? {} : { rebuild: o.rebuild },
-    );
+    const work = await pendingListing(index, source, docs, o);
     if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
   }
-  const leftOut: SourceOmission[] = [];
-  const docs = await source.list((item) => leftOut.push(item));
   const head = await source.head?.();
   let documents = listing(docs);
   const byId = new Map(docs.map((d) => [d.id, d]));
@@ -802,7 +809,15 @@ export async function pendingSource(
   source: Source,
   o: { rebuild?: boolean } = {},
 ): Promise<PendingResult> {
-  const docs = await source.list();
+  return pendingListing(index, source, await source.list(), o);
+}
+
+async function pendingListing(
+  index: Index,
+  source: Source,
+  docs: SourceDocument[],
+  o: { rebuild?: boolean },
+): Promise<PendingResult> {
   const documents = listing(docs);
   const request: SyncRequest = { documents };
   if (o.rebuild !== undefined) request.rebuild = o.rebuild;

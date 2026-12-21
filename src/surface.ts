@@ -95,17 +95,20 @@ type FolderOptions = Pick<
   retention?: Retention;
 };
 
-const folderSourceFor = (folder: string, o: FolderOptions) =>
-  folderSource(folder, {
+const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
+  const { fields, convertWith } = await index.describe();
+  return folderSource(folder, {
+    sidecarFields: fields,
     stateDir: o.state ?? defaultStateDir(),
     ...(o.converters !== undefined && { converters: o.converters }),
-    ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
+    convertWith: [...new Set([...(o.convertWith ?? []), ...(convertWith ?? [])])],
     ...(o.retention !== undefined && { retention: o.retention }),
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     modelsDir: o.models ?? defaultModelsDir(),
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
     ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
   });
+};
 
 /** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
 export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...FEED_FIELDS, ...WEB_FIELDS };
@@ -284,21 +287,13 @@ export function mcpSetup(
     );
 }
 
-/** The converters a call names and those the collection's settings name, each once. */
-async function namedConverters(index: Index, o: FolderOptions): Promise<FolderOptions> {
-  const convertWith = [
-    ...new Set([...(o.convertWith ?? []), ...((await index.describe()).convertWith ?? [])]),
-  ];
-  return { ...o, convertWith };
-}
-
 /** Indexes the folder; documents convert with the converters the call and the collection's settings name. */
 export async function indexFolder(
   index: Index,
   folder: string,
   { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
 ): Promise<SyncResult> {
-  const source = folderSourceFor(folder, await namedConverters(index, o));
+  const source = await folderSourceFor(index, folder, o);
   return syncSource(index, source, rebuild === undefined ? {} : { rebuild });
 }
 
@@ -311,7 +306,7 @@ export async function pendingFolder(
   folder: string,
   { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
 ): Promise<PendingResult> {
-  const source = folderSourceFor(folder, await namedConverters(index, o));
+  const source = await folderSourceFor(index, folder, o);
   return pendingSource(index, source, rebuild === undefined ? {} : { rebuild });
 }
 
@@ -421,7 +416,7 @@ export async function folderStatus(
     retention: theirRetention,
     ...status
   } = await index.status(checkDrift === true ? { checkDrift } : {});
-  const source = folderSourceFor(folder, await namedConverters(index, o));
+  const source = await folderSourceFor(index, folder, o);
   const decoders = source.decoders?.();
   const conversion = await source.conversionStatus?.();
   const retention = [

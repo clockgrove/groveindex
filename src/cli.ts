@@ -547,7 +547,11 @@ function build(io: Io): Command {
             r,
             [
               `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
-              ...(r.leftOut ?? []).map((s) => `left out: ${s.path} (${s.reason})`),
+              ...(r.leftOut ?? []).map((item) => {
+                if ("path" in item) return `left out: ${item.path} (${item.reason})`;
+                const { id, field, reason } = item;
+                return `left out: ${id}${field === undefined ? "" : " (" + field + ")"}: ${reason}`;
+              }),
             ].join("\n"),
           );
         } finally {

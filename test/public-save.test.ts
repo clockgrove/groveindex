@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { encodeWav } from "../src/audio.ts";
 import { folderSource } from "../src/folder.ts";
@@ -15,6 +15,7 @@ const routes = [
   { path: "/photo-eOLpJytrbsQ", contentType: "image/jpeg", body: "unsplash-bytes" },
   { path: "/clip", contentType: "audio/wav", body: encodeWav(new Float32Array(160)) },
   { path: "/poster", contentType: "image/jpeg", body: "poster-bytes" },
+  { path: "/fallback", contentType: "application/octet-stream", body: "poster-bytes" },
   { path: "/movie", contentType: "video/mp4", body: "movie-bytes" },
   { path: "/sound.webm", contentType: "application/octet-stream", body: "webm-bytes" },
   { path: "/plain/pic", contentType: "image/png; charset=binary", body: "png-bytes" },
@@ -251,5 +252,112 @@ test("a video hit without a poster is invalid_input and makes no request", async
       { code: "invalid_input", message: /no poster to save/ },
     );
     assert.equal(server.requests.length, 0);
+  });
+});
+
+test("saved posters retain video provenance for fallback extensions and parent libraries", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    for (const [poster, ext] of [
+      ["fallback", "img"],
+      ["poster", "jpg"],
+    ] as const) {
+      const saved = await savePublic(
+        {
+          provider: "openverse",
+          id: poster,
+          title: "video",
+          thumbnail: server.base + "/" + poster,
+          ...licence,
+          media: "video",
+        },
+        { folder: folder + "/library", providers },
+      );
+      assert.equal(saved.id, "public/openverse/" + poster + "." + ext);
+    }
+    const docs = await folderSource(folder).list();
+    assert.deepEqual(
+      docs.map((doc) => [doc.id, doc.fields?.media]),
+      [
+        ["library/public/openverse/fallback.img", "video"],
+        ["library/public/openverse/poster.jpg", "video"],
+      ],
+    );
+  });
+});
+
+test("savePublic marks custom posters with the saved filename", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    const [first] = providers;
+    assert.ok(first);
+    await savePublic(
+      {
+        provider: "custom",
+        id: "a",
+        title: "video",
+        thumbnail: server.base + "/poster",
+        ...licence,
+        media: "video",
+      },
+      { folder, providers: [{ ...first, id: "custom" }] },
+    );
+    const path = folder + "/public/custom/.a.jpg.public.json";
+    assert.equal(JSON.parse(await readFile(path, "utf8")).gidxPoster, "a.jpg");
+    const [doc] = await folderSource(folder).list();
+    assert.equal(doc?.fields?.media, "video");
+    assert.equal(doc?.sidecar?.gidxPoster, undefined);
+  });
+});
+
+test("savePublic preserves video classification for CC0 posters with empty attribution", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    await savePublic(
+      {
+        provider: "openverse",
+        id: "a",
+        title: "video",
+        thumbnail: server.base + "/poster",
+        landing: licence.landing,
+        licence: "cc0",
+        attribution: "",
+        media: "video",
+      },
+      { folder, providers },
+    );
+    const path = folder + "/public/openverse/.a.jpg.public.json";
+    assert.equal(JSON.parse(await readFile(path, "utf8")).gidxPoster, "a.jpg");
+    const leftOut: unknown[] = [];
+    const [doc] = await folderSource(folder, { onLeftOut: (entry) => leftOut.push(entry) }).list();
+    assert.equal(doc?.fields?.media, "video");
+    assert.equal(doc?.fields?.attribution, "");
+    assert.deepEqual(leftOut, []);
+  });
+});
+
+test("missing and mismatched poster filenames both reject media for built-in providers", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    const { fields } = await savePublic(
+      {
+        provider: "openverse",
+        id: "a",
+        title: "video",
+        thumbnail: server.base + "/poster",
+        ...licence,
+        media: "video",
+      },
+      { folder, providers },
+    );
+    const path = folder + "/public/openverse/.a.jpg.public.json";
+    for (const gidxPoster of [undefined, "b.jpg"]) {
+      await writeFile(path, `${JSON.stringify({ ...fields, gidxPoster }, null, 2)}\n`);
+      const leftOut: unknown[] = [];
+      const [doc] = await folderSource(folder, {
+        onLeftOut: (entry) => leftOut.push(entry),
+      }).list();
+      assert.equal(doc?.fields?.media, "image");
+      assert.equal(doc?.sidecar?.gidxPoster, gidxPoster);
+      assert.deepEqual(leftOut, [
+        { id: "public/openverse/a.jpg", field: "media", reason: "reserved_field" },
+      ]);
+    }
   });
 });

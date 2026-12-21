@@ -120,7 +120,19 @@ Each remaining non-hidden file in the folder and its subfolders is a document:
 - Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image`, `audio` or `video`). There is nothing to configure.
 - A file [`gidx save`](#gidx-save) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
 - Its text is its string fields, so words in a path match.
-- Its version is its size and modification time, and its sidecar's when it has one.
+- Its version is its size and modification time, plus a hash of the sidecar contents when present.
+
+To add fields to any file, put a JSON object beside it in `.<file>.public.json`, including the full filename and extension after the leading dot. This is the same rule [`gidx save`](#gidx-save) uses. For example, beside `desk.png` put `.desk.png.public.json` containing:
+
+```json
+{ "tempo": 120, "tag": ["desk", "lamp"], "available": false, "colour": "red" }
+```
+
+Run `gidx index` in that folder, then `gidx find desk --where 'tempo>=100' --where tag=lamp`. A string array matches any of its members. Strings, finite numbers and booleans also work, for example `--where available=false`. Run `gidx index` again after editing or deleting the sidecar to refresh or remove its fields.
+
+Field names start with an ASCII letter and continue with letters, digits or underscores. Fixed columns and the `vec_` prefix are reserved. Sidecars cannot replace `folder`, `name`, `ext`, `size` or `media`. The file and its valid fields are still indexed. In `gidx index --json`, `leftOut` lists each omission by file `id`, `field` when applicable and `reason` (`invalid_json`, `invalid_value`, `invalid_field` or `reserved_field`).
+
+A saved poster keeps `media` set to `video` while it stays under `public/<provider>/` and its sidecar matches the exact JSON format written by `gidx save`. For every provider, `gidxPoster` must match the poster filename, including its extension. If the marker is missing or mismatched, or you reformat the JSON or add fields, the next index run reports `reserved_field` for `media` and uses the poster file’s own media type. Save an older hit without the marker again to restore video classification.
 
 A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window and the speech model turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. WAV decodes in GroveIndex's own code. Every other format decodes through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
 
@@ -214,7 +226,7 @@ gidx find lamp --where folder=lamps --where 'size<16000'
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
-A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`.
+A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a [sidecar field](#gidx-index), a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the built-in fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`.
 
 Output, one line per hit: rank, id and fused score.
 
@@ -385,7 +397,7 @@ jq '.hits[0]' hits.json > hit.json
 gidx save hit.json --folder ~/photos
 ```
 
-Takes one hit as `gidx public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the hit to `<folder>/public/<provider>/<id>.<ext>` (an image hit's image, an audio hit's clip, a video hit's poster image, which the folder indexes as a still), writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, plus `mediaUrl` (the image, clip or video's own URL) and, for a video, `media: video`, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
+Takes one hit as `gidx public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the hit to `<folder>/public/<provider>/<id>.<ext>` (an image hit's image, an audio hit's clip, a video hit's poster image), writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, plus `mediaUrl` (the image, clip or video's own URL) and, for a video, `media: video` and the poster filename in `gidxPoster`, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
 
 ```text
 saved public/unsplash/<id>.jpg

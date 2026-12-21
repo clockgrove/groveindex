@@ -17,7 +17,8 @@
  * The scene threshold and the floor are options and are part of the version and the loaded hash.
  * Without FFmpeg a video yields no views and is indexed by its text and fields alone.
  */
-import { readdir, readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -31,17 +32,23 @@ import {
 } from "./audio.ts";
 import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
+import { isLicence } from "./public/provider.ts";
+import { safeName, serializeProvenance } from "./public/save.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
 import { viewsOf } from "./views.ts";
 import {
+  type ListingOmission,
+  type SidecarOmission,
   type LoadedDocument,
   type Source,
   type SourceDocument,
   type SourceOmission,
   SourceOmitted,
+  isSidecarValue,
+  matchesFieldType,
   sha256Hex,
 } from "./source.ts";
-import type { Fields } from "./store.ts";
+import { checkFields, type Fields, type FieldValue } from "./store.ts";
 import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
 
 export const FOLDER_FIELDS: Fields = {
@@ -61,52 +68,80 @@ export const FOLDER_FIELDS: Fields = {
   mediaUrl: "string",
 };
 
-const SIDECAR_KEYS = [
-  "provider",
-  "licence",
-  "licenceVersion",
-  "licenceUrl",
-  "attribution",
-  "landing",
-  "creator",
-  "media",
-  "mediaUrl",
-] as const;
-
-/** The provenance a saved public hit (an image, an audio clip, a video's poster with `media: video`) keeps in its hidden sidecar `.<name>.public.json`; nothing when absent. A sidecar that cannot be read or parsed throws. */
 async function readSidecar(
   abs: string,
-): Promise<{ fields: Record<string, string>; stamp: string } | undefined> {
+  id: string,
+  declared: Fields,
+  onLeftOut?: (entry: SidecarOmission) => void,
+) {
   const path = join(dirname(abs), `.${basename(abs)}.public.json`);
-  let text: string;
-  let s: Awaited<ReturnType<typeof stat>>;
+  let bytes: Uint8Array;
   try {
-    [text, s] = await Promise.all([readFile(path, "utf8"), stat(path)]);
+    if (!(await lstat(path)).isFile()) return undefined;
+    bytes = await readFile(path, {
+      flag: constants.O_RDONLY | constants.O_NOFOLLOW,
+    });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw e;
   }
+  const fields: Record<string, FieldValue> = {};
+  const extra: Record<string, FieldValue | boolean> = {};
+  const result = { fields, extra, poster: false, stamp: sha256Hex(bytes) };
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (e) {
+    if (onLeftOut) {
+      onLeftOut({ id, reason: "invalid_json" });
+      return result;
+    }
     throw new GroveIndexError("invalid_input", `The public sidecar "${path}" is not JSON.`, {
-      hint: "Save the hit again, or delete the sidecar and its image.",
       details: { path, error: e instanceof Error ? e.message : String(e) },
     });
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    if (onLeftOut) {
+      onLeftOut({ id, reason: "invalid_value" });
+      return result;
+    }
     throw new GroveIndexError("invalid_input", `The public sidecar "${path}" is not an object.`, {
-      hint: "Save the hit again, or delete the sidecar and its image.",
       details: { path },
     });
   }
-  const fields: Record<string, string> = {};
-  for (const key of SIDECAR_KEYS) {
-    const v = (parsed as Record<string, unknown>)[key];
-    if (typeof v === "string") fields[key] = v;
+  const values = parsed as Record<string, unknown>;
+  // save stores a video's poster as an image and records the original media in its provenance.
+  result.poster =
+    values.media === "video" &&
+    typeof values.provider === "string" &&
+    values.gidxPoster === basename(abs) &&
+    basename(dirname(dirname(abs))) === "public" &&
+    basename(dirname(abs)) === safeName(values.provider) &&
+    typeof values.licence === "string" &&
+    isLicence(values.licence) &&
+    typeof values.attribution === "string" &&
+    typeof values.landing === "string" &&
+    URL.canParse(values.landing) &&
+    Object.values(values).every((v) => typeof v === "string") &&
+    Buffer.from(serializeProvenance(values)).equals(bytes);
+  for (const [field, value] of Object.entries(values)) {
+    if (result.poster && (field === "media" || field === "gidxPoster")) continue;
+    if (["folder", "name", "ext", "size", "media"].includes(field)) {
+      onLeftOut?.({ id, field, reason: "reserved_field" });
+    } else if (!isSidecarValue(value)) {
+      onLeftOut?.({ id, field, reason: "invalid_value" });
+    } else if (Object.hasOwn(declared, field) && matchesFieldType(value, declared[field])) {
+      fields[field] = value;
+    } else {
+      try {
+        checkFields({ [field]: "string" });
+        extra[field] = value;
+      } catch {
+        onLeftOut?.({ id, field, reason: "invalid_field" });
+      }
+    }
   }
-  return { fields, stamp: `${s.size}:${s.mtimeMs}` };
+  return result;
 }
 
 /** `file` resolved against `dir`; throws `invalid_input` when the result is outside `dir`. */
@@ -188,6 +223,10 @@ function isLfsPointer(bytes: Uint8Array): boolean {
 export function folderSource(
   dir: string,
   options: {
+    /** Continue on malformed JSON and report omitted files, fields and sidecars. */
+    onLeftOut?: (entry: ListingOmission) => void;
+    /** Additional declared columns when the index also serves other sources. */
+    sidecarFields?: Fields;
     ffmpeg?: string;
     env?: NodeJS.ProcessEnv;
     sceneThreshold?: number;
@@ -210,13 +249,14 @@ export function folderSource(
     present: Set<string>,
     ffmpeg: () => string | null,
     onOmit?: (item: SourceOmission) => void,
+    onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<void> {
     const entries = await readdir(join(root, rel), { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
       if (e.name.startsWith(".")) continue;
       const relPath = rel === "" ? e.name : `${rel}/${e.name}`;
-      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg, onOmit);
+      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg, onOmit, onSidecarOmit);
       else if (e.isFile()) {
         const abs = join(root, relPath);
         const ext = extname(e.name).slice(1).toLowerCase();
@@ -225,7 +265,12 @@ export function folderSource(
           onOmit?.({ path: relPath, reason: "lfs_pointer" });
           continue;
         }
-        const sidecar = await readSidecar(abs);
+        const sidecar = await readSidecar(
+          abs,
+          relPath,
+          options.sidecarFields ?? FOLDER_FIELDS,
+          onSidecarOmit,
+        );
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
         const isVideo = VIDEO_EXTENSIONS.has(ext);
@@ -243,19 +288,22 @@ export function folderSource(
           uri: pathToFileURL(abs).href,
           version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${plan?.ocr || ocrImage ? ":ocr" : ""}${isVideo ? `:${videoStamp}` : ""}${undecoded ? ":no-ffmpeg" : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
           fields: {
+            ...sidecar?.fields,
             folder: rel,
             name: basename(e.name),
             ext,
             size: s.size,
-            media: plan
-              ? "text"
-              : isVideo
-                ? "video"
-                : AUDIO_EXTENSIONS.has(ext)
-                  ? "audio"
-                  : "image",
-            ...sidecar?.fields,
+            media: sidecar?.poster
+              ? "video"
+              : plan
+                ? "text"
+                : isVideo
+                  ? "video"
+                  : AUDIO_EXTENSIONS.has(ext)
+                    ? "audio"
+                    : "image",
           },
+          ...(sidecar && Object.keys(sidecar.extra).length > 0 && { sidecar: sidecar.extra }),
           ...(plan
             ? {
                 provenance: {
@@ -276,7 +324,7 @@ export function folderSource(
 
   return {
     origin: "folder",
-    async list(onOmit) {
+    async list(onOmit, onSidecarOmit) {
       const ok = await stat(root).then(
         (s) => s.isDirectory(),
         () => false,
@@ -298,7 +346,13 @@ export function folderSource(
           if (found === undefined) found = resolveFfmpeg(options);
           return found;
         },
-        onOmit,
+        onOmit ?? options.onLeftOut,
+        onSidecarOmit && options.onLeftOut && onSidecarOmit !== options.onLeftOut
+          ? (entry) => {
+              onSidecarOmit(entry);
+              options.onLeftOut?.(entry);
+            }
+          : (onSidecarOmit ?? options.onLeftOut),
       );
       await conversions.prune(present);
       return out;
@@ -308,7 +362,9 @@ export function folderSource(
       const abs = resolveInside(root, doc.path);
       const bytes = new Uint8Array(await readFile(abs));
       if (isLfsPointer(bytes)) {
-        throw new SourceOmitted({ path: doc.path, reason: "lfs_pointer" });
+        const omission: SourceOmission = { path: doc.path, reason: "lfs_pointer" };
+        options.onLeftOut?.(omission);
+        throw new SourceOmitted(omission);
       }
       if (!isNative(ext)) {
         const loaded = await conversions.load(doc.path, abs, await stat(abs), bytes);

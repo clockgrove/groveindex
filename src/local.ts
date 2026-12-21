@@ -86,7 +86,7 @@ import {
 } from "./source.ts";
 import type { Fields, Hit, SourceRow, Store } from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
-import { checkTerms, parseWhere } from "./where.ts";
+import { checkTerms, resolveWhere } from "./where.ts";
 
 export interface LocalIndexOptions {
   /** The backend's folder: it holds the write lock, and the LanceDB store unless `store` says otherwise. */
@@ -740,15 +740,17 @@ export class LocalIndex implements Index {
 
   async find(q: FindQuery): Promise<FindResult> {
     const fields = this.o.fields;
-    const terms = [
-      ...(q.where === undefined ? [] : parseWhere(q.where, fields)),
-      ...checkTerms(q.filter ?? [], fields),
-      { field: "tree", op: "=" as const, value: this.collection },
-    ];
     const examples = q.like === undefined ? [] : [q.like].flat();
     const limit = q.limit ?? 20;
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
     const fresh = await this.fresh();
+    const terms = [
+      ...(q.where === undefined
+        ? []
+        : await resolveWhere(q.where, fields, this.store, this.collection)),
+      ...checkTerms(q.filter ?? [], fields),
+      { field: "tree", op: "=" as const, value: this.collection },
+    ];
     const builtFrom = (await this.store.builtFrom(this.collection)) ?? null;
 
     const words = q.words?.trim() ?? "";
@@ -811,7 +813,7 @@ export class LocalIndex implements Index {
         score,
         view: row.view,
         media: row.viewKind,
-        fields: { ...row.fields },
+        fields: { ...row.fields, ...row.sidecar },
         provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
         signals: signals.get(documentOf({ row, score })) ?? [],
       };

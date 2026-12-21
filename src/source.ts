@@ -5,7 +5,14 @@
 import { createHash } from "node:crypto";
 import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { FieldValue, Fields, Provenance } from "./store.ts";
+import {
+  checkFields,
+  type FieldValue,
+  type FieldType,
+  type Fields,
+  type Provenance,
+  type SidecarFields,
+} from "./store.ts";
 
 /** The kind of one view of a document. */
 export type ViewKind = "image" | "audio" | "video" | "transcript" | "text";
@@ -33,6 +40,7 @@ export interface SourceDocument {
   /** Full-text indexed and embedded as the text vector; derived from the fields when absent. */
   text?: string;
   fields?: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   provenance?: Omit<Provenance, "origin">;
   metadata?: Record<string, unknown>;
 }
@@ -74,6 +82,14 @@ export interface SourceOmission {
   reason: "lfs_pointer";
 }
 
+export interface SidecarOmission {
+  id: string;
+  field?: string;
+  reason: "invalid_json" | "invalid_value" | "invalid_field" | "reserved_field";
+}
+
+export type ListingOmission = SourceOmission | SidecarOmission;
+
 /** A listed file became ineligible before its content was requested. */
 export class SourceOmitted extends Error {
   readonly omission: SourceOmission;
@@ -87,7 +103,10 @@ export class SourceOmitted extends Error {
 export interface Source {
   /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
   origin?: string;
-  list(onOmit?: (item: SourceOmission) => void): Promise<SourceDocument[]>;
+  list(
+    onOmit?: (item: SourceOmission) => void,
+    onSidecarOmit?: (item: SidecarOmission) => void,
+  ): Promise<SourceDocument[]>;
   load(doc: SourceDocument): Promise<LoadedDocument>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
   head?(): Promise<string>;
@@ -127,6 +146,11 @@ export function documentText(doc: SourceDocument, fields: Fields): string {
       const v = doc.fields?.[name];
       return type === "number" || v === undefined ? [] : [v].flat();
     })
+    .concat(
+      Object.values(doc.sidecar ?? {})
+        .flat()
+        .filter((v): v is string => typeof v === "string"),
+    )
     .filter((s): s is string => typeof s === "string" && s !== "")
     .join("\n");
 }
@@ -137,21 +161,46 @@ export function documentMeta(doc: SourceDocument, fields: Fields): string {
     .sort()
     .map((name) => [name, doc.fields?.[name] ?? null]);
   return sha256Hex(
-    JSON.stringify({ id: doc.id, uri: doc.uri, text: documentText(doc, fields), fields: values }),
+    JSON.stringify({
+      id: doc.id,
+      uri: doc.uri,
+      text: documentText(doc, fields),
+      fields: values,
+      sidecar: doc.sidecar,
+    }),
   );
+}
+
+export function isSidecarValue(value: unknown): value is FieldValue | boolean {
+  return (
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    (Array.isArray(value) && value.every((v) => typeof v === "string"))
+  );
+}
+
+export function matchesFieldType(value: unknown, type: FieldType | undefined): value is FieldValue {
+  if (type === "number") return typeof value === "number" && Number.isFinite(value);
+  if (type === "strings") return Array.isArray(value) && value.every((v) => typeof v === "string");
+  return (type === "string" || type === "version") && typeof value === "string";
 }
 
 /** Throws `invalid_input` for a field the collection did not declare or a value of the wrong type. */
 export function checkDocument(doc: SourceDocument, fields: Fields): void {
+  for (const [name, value] of Object.entries(doc.sidecar ?? {})) {
+    checkFields({ [name]: "string" });
+    if (Object.hasOwn(doc.fields ?? {}, name) || !isSidecarValue(value)) {
+      throw new GroveIndexError(
+        "invalid_input",
+        `Document "${doc.id}" has invalid sidecar field "${name}".`,
+        { details: { id: doc.id, field: name } },
+      );
+    }
+  }
   for (const [name, value] of Object.entries(doc.fields ?? {})) {
     const type = fields[name];
-    const ok =
-      value === undefined ||
-      (type === "number"
-        ? typeof value === "number" && Number.isFinite(value)
-        : type === "strings"
-          ? Array.isArray(value) && value.every((v) => typeof v === "string")
-          : type !== undefined && typeof value === "string");
+    const ok = value === undefined || matchesFieldType(value, type);
     if (type === undefined || !ok) {
       throw new GroveIndexError(
         "invalid_input",

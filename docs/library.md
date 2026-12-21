@@ -182,6 +182,8 @@ A text body becomes a canonical document whose markdown is split into anchored v
 | `sha256Hex(data)`                                                                                    | The lower-case hex sha256 of bytes or a string                                                                                                                                                                                                                                                                                                                                               |
 | `sourceDocument(syncDocument)`                                                                       | The `SourceDocument` a sync entry describes                                                                                                                                                                                                                                                                                                                                                  |
 
+`folderSource` reads [JSON sidecars](cli.md#gidx-index) beside files. Extra fields travel in `SourceDocument.sidecar` and appear in a hit's `fields`. `syncSource(index, folderSource(root))` reports malformed JSON, invalid fields and clashes with built-in fields in the result’s `leftOut` array and still indexes the file. When listing directly, pass `onLeftOut` to `folderSource` or call `list(undefined, onLeftOut)` to collect sidecar diagnostics. Without either callback, `folderSource(root).list()` throws `invalid_input` for malformed sidecar JSON.
+
 ### Web pages
 
 `webSource(options)` is a `Source` that indexes web pages, as `gidx index --urls` and `--sitemap` do. Each page is one document with origin `web`; see [web pages](cli.md#index-web-pages) for its views and fields.
@@ -423,6 +425,8 @@ A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dr
 `searchPublic` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`. `calls` lists every HTTP request made, with its purpose and status. `providers` lists each called provider's `paid` flag and `rules` (`cache`, `save`, `hotlink` and a `note`). `paidCalls` counts the calls to paid providers. `planned` gives, per provider, the `search` requests and the most `thumbnails` and audio `previews` a search would fetch; `plannedCalls` is their sum. Previews, thumbnails and vectors are kept for the query only.
 
 A `PublicHit` has `provider`, `media`, `id`, `title`, `landing`, `licence` (`"unknown"` when the provider reports none it recognises), `licenceVersion?`, `licenceUrl?`, `creator?`, `attribution`, `description?`, `backlink?`, `url?` (the image, audio or video file), `thumbnail?` (for video, its poster), `preview?` (an audio hit's clip), `duration?` (seconds), `credit?` (Openverse's `made using Openverse`), `rank`, `score` and `signals`. Titles, attribution and descriptions are the provider's text: `find_public` returns them under `shared`, as data.
+
+For video hits, `savePublic` writes the poster filename as `gidxPoster` in the sidecar. The folder source requires a matching filename for every provider and omits the marker from searchable fields when it recognizes the saved poster. If an older sidecar lacks the marker, save the hit again to restore `media` to `video`.
 
 ## Audio helpers
 
