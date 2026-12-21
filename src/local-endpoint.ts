@@ -1,8 +1,8 @@
-import { createHash } from "node:crypto";
 import { BlockList, isIP } from "node:net";
 import { type Embedder, normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { loadPeer } from "./hosted/peer.ts";
+import { sha256Hex } from "./source.ts";
 
 export interface LocalTextOptions {
   /** OpenAI-compatible base, including any path such as /v1. */
@@ -131,9 +131,7 @@ export async function localTextEmbedder({
   }
 
   if (dimension === undefined) dimension = (await batch(["dimension probe"]))[0]!.length;
-  const revision = createHash("sha256")
-    .update(JSON.stringify([base, model, dimension, passageModel.window]))
-    .digest("hex");
+  const revision = sha256Hex(JSON.stringify([base, model, dimension, passageModel.window]));
   return {
     id: "local-endpoint",
     revision,
