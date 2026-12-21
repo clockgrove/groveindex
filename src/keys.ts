@@ -93,7 +93,7 @@ export function createKey(options: z.infer<typeof policy>): { secret: string; en
   const secret = randomBytes(32).toString("hex");
   const validated = policy.safeParse(options);
   if (!validated.success) throw invalid();
-  const entry = pinned({
+  const entry = pinned<KeyEntry>({
     ...validated.data,
     tenantId: "default",
     keyId: id(),
