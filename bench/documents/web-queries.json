@@ -1,0 +1,884 @@
+[
+  {
+    "kind": "literal",
+    "query": "What goes in a VISION file?",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": { "section": ["Documenting your processes > Write down your project's vision"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How public should I keep project communication?",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": { "section": ["Documenting your processes > Keep communication public"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How can I reduce unwanted contributions?",
+    "answers": [
+      { "id": "best-practices.md", "anchor": { "section": ["Learning to say no > Be proactive"] } }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Why should maintainers require automated tests?",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": [
+            "Bring in the robots > Require tests and other checks to improve the quality of your code"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which bot closes issues if the author stops responding?",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Bring in the robots > Use tools to automate basic maintenance tasks"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "A regular keeps sending in substandard patches. How can I help them improve?",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": { "section": ["Learning to say no > Embrace mentorship"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What can I suggest to someone whose feature idea takes my tool in a different direction?",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Leverage your community > Let others build the solutions they need"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "I dread checking the repository these days. Can I take a break?",
+    "answers": [{ "id": "best-practices.md", "anchor": { "section": ["It's okay to hit pause"] } }]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How do I spread the chores around when I'm doing everything alone?",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": { "section": ["Leverage your community > Share the workload"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Is there a way to have software pick people to look over each change?",
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Bring in the robots > Use tools to automate basic maintenance tasks"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What's the contributor funnel?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Setting your project up for success > Make people feel welcome"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Why give a community a place to congregate?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": {
+          "section": [
+            "Setting your project up for success > Give your community a place to congregate"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How should a community deal with bad actors?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Growing your community > Don't tolerate bad actors"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How can a README act as a constitution?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Resolving conflicts > Treat your README as a constitution"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Who can break a tie in a community dispute?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Resolving conflicts > Identify a community tiebreaker"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Visitors are starting to ask questions about my new tool. How do I keep them interested?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Setting your project up for success > Be responsive"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What should I do when tempers flare and people start lashing out?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Resolving conflicts > Set the bar for kindness"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Why might putting a controversial change to a vote backfire?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Resolving conflicts > Focus on the journey, not the destination"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Our debate keeps going in circles. How do we get back to concrete next steps?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Resolving conflicts > Keep the conversation focused on action"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I tell if a loud disagreement is really worth getting involved in?",
+    "answers": [
+      {
+        "id": "building-community.md",
+        "anchor": { "section": ["Resolving conflicts > Pick your battles wisely"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I figure out my project's message?",
+    "answers": [{ "id": "finding-users.md", "anchor": { "section": ["Figure out your message"] } }]
+  },
+  {
+    "kind": "literal",
+    "query": "Why promote a Twitter handle for my project?",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": { "section": ["Help people find and follow your project"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How can I use online forums to reach potential users?",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": { "section": ["Go where your project's audience is (online)"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How should I choose a conference for a talk about my work?",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": { "section": ["Go where your project's audience is (offline)"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I build a reputation in open source?",
+    "answers": [{ "id": "finding-users.md", "anchor": { "section": ["Build a reputation"] } }]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What can I put on my slides so people can track me down if my tool has no social accounts?",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": { "section": ["Help people find and follow your project"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How do I get the word out on the internet without spamming everyone?",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": { "section": ["Go where your project's audience is (online)"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where could I practise pitching my software in person if I've never been on stage?",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": { "section": ["Go where your project's audience is (offline)"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can helping beginners make strangers more likely to trust my work?",
+    "answers": [{ "id": "finding-users.md", "anchor": { "section": ["Build a reputation"] } }]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where could I look for people already struggling with the thing my new app fixes?",
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": { "section": ["Go where your project's audience is (online)"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What can a designer contribute to open source?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": { "section": ["What it means to contribute > Do you like to design?"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What should I check before contributing to a repository?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": ["Finding a project to contribute to > A checklist before you contribute"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "When should I open an issue?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": { "section": ["How to submit a contribution > Opening an issue"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I submit a pull request?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": { "section": ["How to submit a contribution > Opening a pull request"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How should I handle requests for changes to a contribution?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": [
+            "What happens after you submit your contribution > 🚧 Someone requests changes to your contribution"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can volunteer work give me something to show prospective employers?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": [
+            "Why contribute to open source? > Build public artifacts that help you grow a reputation (and a career)"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can I get involved even if I don't want to work on software at all?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": [
+            "What it means to contribute > You don't just have to work on software projects!"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Before I pitch a fix, where can I see whether anyone else has already suggested it?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": { "section": ["How to submit a contribution > Gathering context"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Nobody has acknowledged the patch I sent in. What should I do now?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": [
+            "What happens after you submit your contribution > 😭 You don't get a response"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "The team turned down my submission. How do I move on?",
+    "answers": [
+      {
+        "id": "how-to-contribute.md",
+        "anchor": {
+          "section": [
+            "What happens after you submit your contribution > 👎 Your contribution doesn't get accepted"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What formal roles might I see in an open source team?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": { "section": ["What are examples of formal roles used in open source projects?"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "When should someone get commit access?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": { "section": ["When should I give someone commit access?"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What does BDFL stand for?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["What are some of the common governance structures for open source projects?"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do corporate contributors affect project governance?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["What happens if corporate employees start submitting contributions?"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What does a fiscal sponsor do?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": { "section": ["Do I need a legal entity to support my project?"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can we make it clear what it takes to join the core team?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": { "section": ["How do I formalize these leadership roles?"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Is it a good idea to let anyone who's sent in a patch write directly to the repo?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": { "section": ["When should I give someone commit access?"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "In which decision model does influence depend on who's doing the most work right now?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": {
+          "section": ["What are some of the common governance structures for open source projects?"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Do we have to spell out who runs things before our first release?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": { "section": ["Do I need governance docs when I launch my project?"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can we take donations without setting up our own nonprofit?",
+    "answers": [
+      {
+        "id": "leadership-and-governance.md",
+        "anchor": { "section": ["Do I need a legal entity to support my project?"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What does open source mean?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["The \"what\" and \"why\" of open source > What does \"open source\" mean?"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Does open source have to be free of charge?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": [
+            "The \"what\" and \"why\" of open source > Does open source mean \"free of charge\"?"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What should go into a CONTRIBUTING file?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": [
+            "Launching your own open source project > Writing your contributing guidelines"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Why adopt a code of conduct before launch?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Launching your own open source project > Establishing a code of conduct"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Where's the pre-launch checklist for an open source project?",
+    "answers": [
+      { "id": "starting-a-project.md", "anchor": { "section": ["Your pre-launch checklist"] } }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "If I mainly want practice collaborating, should I start something of my own or join an existing team?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": [
+            "Should I launch my own open source project? > Contributing to other projects"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What do I need so others can legally copy and modify what I publish?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": { "section": ["Launching your own open source project > Choosing a license"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where should I tell first-time visitors why my work matters and how to try it?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": { "section": ["Launching your own open source project > Writing a README"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How do I pick a memorable name that hints at what my tool does?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": { "section": ["Naming and branding your project > Choosing the right name"] }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I check whether another library is already called the same thing?",
+    "answers": [
+      {
+        "id": "starting-a-project.md",
+        "anchor": { "section": ["Naming and branding your project > Avoiding name conflicts"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Where are the official translations of Attribution 4.0 linked?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": { "section": ["Creative Commons Legal Code > Attribution 4.0 International"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Does Creative Commons provide legal advice in the Attribution 4.0 notice?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": { "section": ["Creative Commons Legal Code > Attribution 4.0 International"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How does CC BY 4.0 define Adapted Material?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What does the Attribution license say about Sui Generis Database Rights?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "When does the CC BY license terminate?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Under BY 4.0, can I suggest the creator backs my version?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "If I broke the attribution rules and put things right, how quickly must I act to get my rights back automatically?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "When I share an edited copy under BY 4.0, do I need to flag my changes?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can I lock a CC BY download so recipients can't pass it on?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "If the original author stops offering a work, does my BY 4.0 permission disappear?",
+    "answers": [
+      {
+        "id": "by_4.0.html",
+        "anchor": {
+          "section": [
+            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Does the CC0 notice say distributing the document creates an attorney-client relationship?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": { "section": ["Creative Commons Legal Code > CC0 1.0 Universal"] }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which related rights does CC0 cover?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What is the CC0 public license fallback?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Does the CC0 waiver include patent and trademark rights?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Who is the Affirmer in CC0?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can someone dedicate a work to the public domain for commercial reuse too?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "If a country won't let an author give up copyright, can I still use a work marked CC0?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Does putting a photo under CC0 guarantee permission from everyone pictured?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can the person who signed away their rights under CC0 change their mind later?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Is the public domain dedication limited to media that already exist?",
+    "answers": [
+      {
+        "id": "zero_1.0.html",
+        "anchor": {
+          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+        }
+      }
+    ]
+  }
+]
