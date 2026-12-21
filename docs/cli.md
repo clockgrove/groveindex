@@ -112,7 +112,9 @@ gidx index ~/photos
 gidx index ~/photos --rebuild    # embed everything again
 ```
 
-The folder argument does the same as `--folder`. Each non-hidden file in the folder and its subfolders is a document:
+The folder argument does the same as `--folder`. GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists these files in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again to index them.
+
+Each remaining non-hidden file in the folder and its subfolders is a document:
 
 - Its id is its path relative to the folder, `/`-separated, such as `lamps/lantern.png`.
 - Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image`, `audio` or `video`). There is nothing to configure.

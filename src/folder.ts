@@ -33,7 +33,13 @@ import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
 import { viewsOf } from "./views.ts";
-import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
+import {
+  type LoadedDocument,
+  type Source,
+  type SourceDocument,
+  type SourceOmission,
+  sha256Hex,
+} from "./source.ts";
 import type { Fields } from "./store.ts";
 import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
 
@@ -166,6 +172,14 @@ export async function videoDocument(
   };
 }
 
+// The shortest v1 pointer has size 0 and no final newline. Git LFS probes at most 1 KiB.
+async function isLfsPointer(path: string, size: number): Promise<boolean> {
+  if (size < 125 || size > 1024) return false;
+  return /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n(?:ext-\d+-[\w.-]+ sha256:[0-9a-f]{64}\r?\n)*oid sha256:[0-9a-f]{64}\r?\nsize \d+(?:\r?\n)?$/.test(
+    await readFile(path, "utf8"),
+  );
+}
+
 export function folderSource(
   dir: string,
   options: {
@@ -190,17 +204,22 @@ export function folderSource(
     out: SourceDocument[],
     present: Set<string>,
     ffmpeg: () => string | null,
+    onOmit?: (item: SourceOmission) => void,
   ): Promise<void> {
     const entries = await readdir(join(root, rel), { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
       if (e.name.startsWith(".")) continue;
       const relPath = rel === "" ? e.name : `${rel}/${e.name}`;
-      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg);
+      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg, onOmit);
       else if (e.isFile()) {
         const abs = join(root, relPath);
         const ext = extname(e.name).slice(1).toLowerCase();
         const s = await stat(abs);
+        if (await isLfsPointer(abs, s.size)) {
+          onOmit?.({ path: relPath, reason: "lfs_pointer" });
+          continue;
+        }
         const sidecar = await readSidecar(abs);
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
@@ -252,7 +271,7 @@ export function folderSource(
 
   return {
     origin: "folder",
-    async list() {
+    async list(onOmit) {
       const ok = await stat(root).then(
         (s) => s.isDirectory(),
         () => false,
@@ -266,10 +285,16 @@ export function folderSource(
       const out: SourceDocument[] = [];
       let found: string | null | undefined;
       const present = new Set<string>();
-      await walk("", out, present, () => {
-        if (found === undefined) found = resolveFfmpeg(options);
-        return found;
-      });
+      await walk(
+        "",
+        out,
+        present,
+        () => {
+          if (found === undefined) found = resolveFfmpeg(options);
+          return found;
+        },
+        onOmit,
+      );
       await conversions.prune(present);
       return out;
     },

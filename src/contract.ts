@@ -17,6 +17,7 @@ import {
   type MediaKind,
   type Source,
   type SourceDocument,
+  type SourceOmission,
   sha256Hex,
   type ViewKind,
   viewKind,
@@ -145,6 +146,8 @@ export interface HeldViewsResult {
 
 /** `needed` lists the ids whose content the backend still wants. */
 export interface SyncResult {
+  /** Files omitted from this listing by syncSource, when any. */
+  leftOut?: SourceOmission[];
   needed: string[];
   written: number;
   removed: number;
@@ -708,7 +711,8 @@ export async function syncSource(
     );
     if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
   }
-  const docs = await source.list();
+  const leftOut: SourceOmission[] = [];
+  const docs = await source.list((item) => leftOut.push(item));
   const head = await source.head?.();
   const documents = listing(docs);
   const byId = new Map(docs.map((d) => [d.id, d]));
@@ -721,6 +725,7 @@ export async function syncSource(
   if (o.transcriber !== undefined) first.transcriber = o.transcriber;
   let result = await index.sync(first);
   const total: SyncResult = { ...result };
+  if (leftOut.length) total.leftOut = leftOut;
 
   while (result.needed.length > 0) {
     const ids = result.needed.slice(0, batch);
