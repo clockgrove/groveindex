@@ -59,7 +59,8 @@ import {
   storedVector,
 } from "./find.ts";
 import {
-  assertNotHeldElsewhere,
+  knownSources,
+  sourcesByPath,
   embedderKey,
   modalityOf,
   pendingWork,
@@ -287,18 +288,6 @@ export class LocalIndex implements Index {
     return req.origin ?? DEFAULT_ORIGIN;
   }
 
-  private async heldElsewhere(docs: SourceDocument[], origin: string): Promise<void> {
-    assertNotHeldElsewhere(await this.store.sources(this.collection), docs, origin);
-  }
-
-  private async knownOf(origin: string): Promise<Map<string, SourceRow>> {
-    return new Map(
-      (await this.store.sources(this.collection))
-        .filter((s) => s.origin === origin)
-        .map((s) => [s.path, s]),
-    );
-  }
-
   private pushed(req: SyncRequest, docs: SourceDocument[], withImages: boolean): Source {
     const content = new Map(req.documents.map((d) => [d.id, d.content]));
     return {
@@ -345,11 +334,11 @@ export class LocalIndex implements Index {
     if (!req.rebuild) await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
-      await this.heldElsewhere(docs, origin);
-      await this.checkTranscriberNamed(req, docs);
+      const known = await knownSources(this.store, this.collection, docs, origin);
+      if (req.rebuild) known.clear();
+      this.checkTranscriberNamed(req, docs, known);
       if (req.rebuild) await startOver(this.store, this.spaces, this.collection, origin);
       await this.cacheSent(req, docs);
-      const known = await this.knownOf(origin);
       const stale = staleDocuments(known, docs, this.o.fields);
       const contents = new Map(req.documents.map((d) => [d.id, d.content]));
       const needed = stale.filter((d) => contents.get(d.id) === undefined).map((d) => d.id);
@@ -366,6 +355,7 @@ export class LocalIndex implements Index {
         fields: this.o.fields,
         tree: this.collection,
         onProgress: this.o.onProgress,
+        known,
         skip: new Set(needed),
         recordBuiltFrom: needed.length === 0,
       });
@@ -396,12 +386,13 @@ export class LocalIndex implements Index {
    * name: one whose stale documents send audio. (`syncSource` asks `pending()` before its first,
    * content-less request.)
    */
-  private async checkTranscriberNamed(req: SyncRequest, docs: SourceDocument[]): Promise<void> {
+  private checkTranscriberNamed(
+    req: SyncRequest,
+    docs: SourceDocument[],
+    known: Map<string, SourceRow>,
+  ): void {
     const t = this.o.transcriber;
     if (t === undefined || !gated(t) || req.transcriber === t.id) return;
-    const known = req.rebuild
-      ? new Map<string, SourceRow>()
-      : await this.knownOf(this.originOf(req));
     const contents = new Map(req.documents.map((d) => [d.id, d.content]));
     // A document with its own transcript views is never transcribed, so is not audible.
     const audible = staleDocuments(known, docs, this.o.fields).some((d) => {
@@ -549,8 +540,8 @@ export class LocalIndex implements Index {
     const docs = this.documents(req);
     const origin = this.originOf(req);
     if (!req.rebuild) await this.engine.assertSameEmbedder();
-    await this.heldElsewhere(docs, origin);
-    const known = req.rebuild ? new Map<string, SourceRow>() : await this.knownOf(origin);
+    const known = await knownSources(this.store, this.collection, docs, origin);
+    if (req.rebuild) known.clear();
     const stale = staleDocuments(known, docs, this.o.fields);
     const contents = new Map(req.documents.map((d) => [d.id, d.content]));
     const needed = stale.filter((d) => contents.get(d.id) === undefined).map((d) => d.id);
@@ -864,15 +855,8 @@ export class LocalIndex implements Index {
     await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
-      await this.heldElsewhere(docs, PUSH_ORIGIN);
-      const all = await this.store.sources(this.collection);
-      const stale = new Set(
-        staleDocuments(
-          new Map(all.filter((s) => s.origin === PUSH_ORIGIN).map((s) => [s.path, s])),
-          docs,
-          this.o.fields,
-        ).map((d) => d.id),
-      );
+      const known = await knownSources(this.store, this.collection, docs, PUSH_ORIGIN);
+      const stale = new Set(staleDocuments(known, docs, this.o.fields).map((d) => d.id));
       const t = this.o.transcriber;
       const named = t !== undefined && options.transcriber === t.id;
       // Refused before anything is written, as sync refuses it.
@@ -901,7 +885,8 @@ export class LocalIndex implements Index {
         },
         fields: this.o.fields,
         tree: this.collection,
-        skip: new Set(all.map((s) => s.path).filter((p) => !seen.has(p))),
+        known,
+        partial: true,
         recordBuiltFrom: false,
       });
       if (stats.written > 0) await this.store.optimize();
@@ -923,7 +908,7 @@ export class LocalIndex implements Index {
     const wanted = [...new Set([ids].flat())];
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
-      const held = new Map((await this.store.sources(this.collection)).map((s) => [s.path, s]));
+      const held = await sourcesByPath(this.store, this.collection, wanted);
       const doomed: string[] = [];
       for (const id of wanted) {
         const row = held.get(id);

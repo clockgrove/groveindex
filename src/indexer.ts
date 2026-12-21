@@ -95,6 +95,10 @@ export interface RefreshOptions {
   onProgress?: (done: number, total: number) => void;
   /** Paths neither removed nor refreshed: their rows and sources stay as they are. */
   skip?: ReadonlySet<string>;
+  /** Source records already checked for origin conflicts under the write lock. */
+  known?: Map<string, SourceRow>;
+  /** A partial update leaves unlisted documents alone. */
+  partial?: boolean;
   /** Whether to record built-from (default true). */
   recordBuiltFrom?: boolean;
 }
@@ -399,15 +403,58 @@ async function missingBy(
   );
 }
 
-/** Throws `invalid_input` when an item's path is held by a document of another origin. */
-export function assertNotHeldElsewhere(
-  held: SourceRow[],
+const SOURCE_BATCH = 256;
+
+export async function sourcesByPath(
+  store: Store,
+  tree: string,
+  paths: string[],
+): Promise<Map<string, SourceRow>> {
+  const held = new Map<string, SourceRow>();
+  if (paths.length === 0) return held;
+  if (!store.sourcesByPaths) {
+    const wanted = new Set(paths);
+    for (const row of await store.sources(tree)) if (wanted.has(row.path)) held.set(row.path, row);
+    return held;
+  }
+  for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
+    const rows = await store.sourcesByPaths(tree, paths.slice(i, i + SOURCE_BATCH));
+    for (const row of rows) held.set(row.path, row);
+  }
+  return held;
+}
+
+async function missingPaths(
+  store: Store,
+  tree: string,
+  origin: string,
+  listed: Set<string>,
+): Promise<string[]> {
+  if (!store.sourcePaths) {
+    return (await store.sources(tree))
+      .filter((s) => s.origin === origin && !listed.has(s.path))
+      .map((s) => s.path);
+  }
+  const gone: string[] = [];
+  for await (const page of store.sourcePaths(tree, origin)) {
+    for (const path of page) if (!listed.has(path)) gone.push(path);
+  }
+  return gone;
+}
+
+export async function knownSources(
+  store: Store,
+  tree: string,
   items: SourceDocument[],
   origin: string,
-): void {
-  const byPath = new Map(held.map((s) => [s.path, s.origin]));
+): Promise<Map<string, SourceRow>> {
+  const held = await sourcesByPath(
+    store,
+    tree,
+    items.map((item) => item.path),
+  );
   for (const item of items) {
-    const other = byPath.get(item.path);
+    const other = held.get(item.path)?.origin;
     if (other !== undefined && other !== origin) {
       throw new GroveIndexError(
         "invalid_input",
@@ -418,6 +465,7 @@ export function assertNotHeldElsewhere(
       );
     }
   }
+  return held;
 }
 
 /** Brings one tree's rows up to date. Returns what it did; writes nothing when nothing changed. */
@@ -434,18 +482,17 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   };
   const skip = o.skip ?? new Set<string>();
   const items = (await source.list()).filter((i) => !skip.has(i.path));
-  const all = await store.sources(tree);
-  assertNotHeldElsewhere(all, items, originOf(source));
-  const known = new Map(
-    all.filter((s) => s.origin === originOf(source) && !skip.has(s.path)).map((s) => [s.path, s]),
-  );
-  const listed = new Set(items.map((i) => i.path));
-
-  const gone = [...known.keys()].filter((p) => !listed.has(p));
-  if (gone.length > 0) {
-    await store.removePaths(tree, gone);
-    await store.removeSources(tree, gone);
-    stats.removed = gone.length;
+  const known = o.known ?? (await knownSources(store, tree, items, originOf(source)));
+  if (!o.partial) {
+    const listed = new Set(items.map((i) => i.path));
+    for (const path of skip) listed.add(path);
+    const gone = await missingPaths(store, tree, originOf(source), listed);
+    for (let i = 0; i < gone.length; i += SOURCE_BATCH) {
+      const paths = gone.slice(i, i + SOURCE_BATCH);
+      await store.removePaths(tree, paths);
+      await store.removeSources(tree, paths);
+      stats.removed += paths.length;
+    }
   }
 
   const stale = staleDocuments(known, items, fields);
@@ -555,13 +602,11 @@ export async function pendingWork(o: {
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
-  const all = await store.sources(tree);
-  assertNotHeldElsewhere(all, items, originOf(source));
-  const known = new Map(
-    (o.rebuild ? [] : all.filter((s) => s.origin === originOf(source))).map((s) => [s.path, s]),
-  );
-  const listed = new Set(items.map((i) => i.path));
-  const gone = [...known.keys()].filter((p) => !listed.has(p)).sort();
+  const known = await knownSources(store, tree, items, originOf(source));
+  if (o.rebuild) known.clear();
+  const gone = o.rebuild
+    ? []
+    : (await missingPaths(store, tree, originOf(source), new Set(items.map((i) => i.path)))).sort();
   const stale = staleDocuments(known, items, fields);
 
   const hashed = memoFor(store, source);
