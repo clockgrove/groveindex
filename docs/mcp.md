@@ -77,7 +77,7 @@ Claude Code:
 claude mcp add groveindex --env GROVEINDEX_API_KEY=<key> -- gidx mcp --remote https://index.example.com
 ```
 
-A client that speaks Streamable HTTP can connect to the server directly. The endpoint is `<server>/mcp` behind the server's key: send `Authorization: Bearer <key>`. It is stateless, so each request stands alone. Cursor and clients with the same form:
+A client that speaks Streamable HTTP can connect to the server directly. The endpoint `<server>/mcp` requires an unrestricted [write key](access.md). To authenticate, send `Authorization: Bearer <key>`. It is stateless, so each request stands alone. Cursor and clients with the same form:
 
 ```json
 {
@@ -121,6 +121,8 @@ claude mcp add --transport http groveindex https://index.example.com/mcp --heade
 Over HTTP there is no `setup`, no `find_public` or `save_public`, and `index` takes no `urls` or `sitemap`; see [Tools](#tools). The server has no TLS of its own, so serve it through your own TLS terminator.
 
 ## Tools
+
+For `setup` and `status`, `ready` requires a complete local installation and a discoverable FFmpeg executable. The static Linux build from setup qualifies. The server checks the [sandbox requirements](server.md#ffmpeg-sandbox) when it starts the decoder.
 
 | Tool               | Input                                                                                        | What it does                                                                                                                                                   |
 | ------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |

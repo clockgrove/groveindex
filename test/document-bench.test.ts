@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
+import { promisify } from "node:util";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { corpus } from "../bench/documents/run.ts";
+import { corpus, rerank } from "../bench/documents/run.ts";
 
 test("offline document CLI converts Markdown, indexes and finds answering sections", () => {
   const script = fileURLToPath(new URL("../bench/documents/run.ts", import.meta.url));
@@ -18,8 +22,67 @@ test("offline document CLI converts Markdown, indexes and finds answering sectio
     byKind: { literal: perfect },
     byFormat: { md: perfect },
   });
+  assert.deepEqual(result.byMode, {
+    hybrid: { quality: result.quality, signals: ["words-fulltext", "words-text"] },
+    keyword: { quality: result.quality, signals: ["words-fulltext"] },
+    vector: { quality: result.quality, signals: ["words-text"] },
+  });
   for (const measurement of [result.indexMsPerMB, result.peakRssMB])
     assert.ok(Number.isFinite(measurement) && measurement > 0);
+});
+
+test("document fixture sends both passages and queries to the selected text endpoint", async (t) => {
+  const inputs: string[] = [];
+  const server = createServer(async (request, response) => {
+    const { input, model } = (await json(request)) as { input: string[]; model: string };
+    assert.equal(request.url, "/v1/embeddings");
+    assert.equal(model, "fixture-model");
+    inputs.push(...input);
+    const data = input.map((text, index) => ({
+      index,
+      // Reverse both rankings so scripted keyword matches cannot stand in for this model.
+      embedding:
+        text.includes("Allow the dough") ||
+        text.startsWith("baking.md") ||
+        text.includes("When do I irrigate")
+          ? [1, 0]
+          : [0, 1],
+    }));
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ data }));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server[Symbol.asyncDispose]());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const host = `127.0.0.1:${address.port}`;
+  const script = fileURLToPath(new URL("../bench/documents/run.ts", import.meta.url));
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    script,
+    "--fixture",
+    "--text-url",
+    `http://${host}/v1`,
+    "--text-model",
+    "fixture-model",
+  ]);
+  const result = JSON.parse(stdout);
+  assert.deepEqual(result.localEndpoint, {
+    host,
+    model: "fixture-model",
+    dimension: 2,
+    local: true,
+  });
+  assert.ok(inputs.some((input) => input.includes("Allow the dough to rise overnight.")));
+  assert.ok(inputs.some((input) => input.includes("Irrigate tomatoes at dawn.")));
+  assert.ok(inputs.includes("How long should the dough rise?"));
+  assert.ok(inputs.includes("When do I irrigate tomatoes?"));
+  assert.deepEqual(result.byMode.vector.quality.overall, {
+    count: 2,
+    recallAt10: 1,
+    mrr: 0.5,
+    anchorAccuracy: 0,
+  });
 });
 
 test("credited corpus covers seven formats with distinct questions and typed answer locations", async () => {
@@ -65,4 +128,21 @@ test("credited corpus covers seven formats with distinct questions and typed ans
     }
   }
   assert.deepEqual(labelled, new Set(formats.keys()));
+});
+
+test("the document comparison reranks only the ten leading passages, preserving ties and anchors", async () => {
+  const hits = Array.from({ length: 12 }, (_, i) => ({
+    id: String(i),
+    text: "answer " + i,
+    anchor: { page: i + 1 },
+  }));
+  const result = await rerank("question", hits, async (query, texts) => {
+    assert.equal(query, "question");
+    assert.deepEqual(
+      texts,
+      hits.slice(0, 10).map((h) => h.text),
+    );
+    return [0, 1, 1, 1, 1, 1, 1, 1, 1, 2];
+  });
+  assert.deepEqual(result, [hits[9], ...hits.slice(1, 9), hits[0], ...hits.slice(10)]);
 });

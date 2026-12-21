@@ -1,3 +1,6 @@
+import { createKey } from "../src/keys.ts";
+import { sha256Hex } from "../src/source.ts";
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import {
@@ -35,7 +38,7 @@ import {
   withHead,
 } from "./helpers/source.ts";
 
-const TEST_KEY = "contract-test-key";
+const TEST_KEY = bearer;
 const KEY_VARIABLE = "GROVEINDEX_CONTRACT_TEST_KEY";
 process.env[KEY_VARIABLE] = TEST_KEY;
 const LANTERN = "red lantern glowing on a wooden porch";
@@ -58,7 +61,7 @@ for (const backend of ["local", "json", "remote"] as const) {
       });
       locals.push(local);
       if (backend === "remote") {
-        const server = await startServer({ indexes: [local], key: TEST_KEY, host: "127.0.0.1" });
+        const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
         const remote = await RemoteIndex.open({
           url: server.url,
@@ -278,11 +281,12 @@ for (const backend of ["local", "json", "remote"] as const) {
     });
 
     it("finds by words with uri, text, fields and the three word signals", async () => {
-      const { hits } = await index.find({ words: LANTERN });
+      const { hits } = await index.find({ words: LANTERN, include: ["documentText"] });
       const top = hits[0];
       assert.equal(top?.id, "pick/lantern");
       assert.equal(top?.uri, "doc://pick/lantern");
-      assert.equal(top?.text, "A red lantern by the door.");
+      assert.equal(top?.text, undefined);
+      assert.equal(top?.documentText, "A red lantern by the door.");
       assert.equal(top?.fields.kind, "photo");
       assert.equal(top?.fields.title, "Porch lantern");
       const names = top?.signals.map((s) => s.signal) ?? [];
@@ -481,7 +485,7 @@ for (const backend of ["local", "json", "remote"] as const) {
       });
       locals.push(local);
       if (backend === "remote") {
-        const server = await startServer({ indexes: [local], key: TEST_KEY, host: "127.0.0.1" });
+        const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
         const remote = await RemoteIndex.open({
           url: server.url,
@@ -607,5 +611,76 @@ describe("the local backend's own affordance", () => {
       local.close();
       await cleanup(root, dir);
     }
+  });
+});
+
+describe("filtered findAcross on one server", () => {
+  const keyVariable = "GIDX_FILTERED_CONTRACT_KEY";
+  const locals: LocalIndex[] = [];
+  let server: GroveIndexServer;
+  let dir: string;
+  before(async () => {
+    dir = await tempDir("filtered-contract");
+    const key = createKey({
+      label: "filtered",
+      scope: "read",
+      baseFilter: [{ field: "groupName", op: "=", value: "shown" }],
+    });
+    process.env[keyVariable] = key.secret;
+    for (const collection of ["first", "second", "other"]) {
+      const embedder = new ScriptedEmbedder();
+      if (collection === "other") Object.assign(embedder, { id: "other-space" });
+      const local = await LocalIndex.open({
+        dir,
+        collection,
+        embedder,
+        fields: { groupName: "string" },
+      });
+      locals.push(local);
+      if (collection === "other") continue;
+      await local.sync({
+        documents: ["shown", "hidden"].map((groupName) => {
+          const id = collection + groupName;
+          const sha256 = sha256Hex(id);
+          return {
+            id,
+            uri: id,
+            version: "1",
+            fields: { groupName },
+            content: {
+              sha256,
+              views: [{ view: "v", sha256, image: Buffer.from(id).toString("base64") }],
+            },
+          };
+        }),
+      });
+    }
+    server = await startServer({ indexes: locals, keys: [key.entry] });
+  });
+  after(async () => {
+    await server?.close();
+    delete process.env[keyVariable];
+    for (const local of locals) local.close();
+    await cleanup(dir);
+  });
+  const remote = (collection: string) =>
+    RemoteIndex.open({ url: server.url, collection, keyVariable });
+
+  it("resolves a visible example once across permitted collections", async () => {
+    const indexes = await Promise.all([remote("first"), remote("second")]);
+    const result = await findAcross(indexes, { like: { id: "secondshown" } });
+    assert.deepEqual(result.hits.map((h) => h.id).sort(), ["firstshown", "secondshown"]);
+    await assert.rejects(findAcross(indexes, { like: { id: "secondhidden" } }), {
+      code: "invalid_input",
+    });
+  });
+
+  it("rejects incompatible spaces without disclosing their names", async () => {
+    const indexes = await Promise.all([remote("first"), remote("other")]);
+    await assert.rejects(findAcross(indexes, { words: "shown" }), {
+      code: "embedder_changed",
+      message: "The indexes use different embedders.",
+      details: {},
+    });
   });
 });

@@ -20,11 +20,14 @@ import { DOCS_URL, readSlots } from "../bars.ts";
 import { formatMediaReport, missedMediaBars, runMediaBench } from "./bench.ts";
 import { CLAP_DTYPES, CLAP_VARIANTS, type ClapDtype, type ClapVariant } from "./clap.ts";
 import { fetchClips } from "./fetch.ts";
-import { buildMediaFixture } from "./fixture.ts";
+import { buildMediaFixture, fixtureFrame } from "./fixture.ts";
 import { readMediaManifest } from "./manifest.ts";
+
+import { cloudflareOptions, cloudflareRow } from "../cloudflare.ts";
 
 const { values } = parseArgs({
   options: {
+    ...cloudflareOptions,
     fixture: { type: "boolean", default: false },
     manifest: { type: "string", default: join(import.meta.dirname, "manifest.json") },
     clips: { type: "string", default: join(import.meta.dirname, "..", ".cache", "media") },
@@ -39,6 +42,7 @@ const { values } = parseArgs({
   },
 });
 
+const cloudflare = await cloudflareRow("media", values);
 function refuse(message: string): never {
   console.error(message);
   process.exit(2);
@@ -98,7 +102,7 @@ try {
     manifest = await readMediaManifest(values.manifest as string);
     dir = await fetchClips(manifest.clips, values.clips as string);
   }
-  const report = await runMediaBench({
+  const options = {
     manifest,
     dir,
     embedder,
@@ -108,13 +112,32 @@ try {
     ...(ffmpeg !== undefined && { ffmpeg }),
     ...(env !== undefined && { env }),
     ...(sceneThreshold !== undefined && { sceneThreshold }),
-  });
+  };
+  const report = await runMediaBench(options);
   for (const line of formatMediaReport(report)) console.log(line);
+  const hosted =
+    cloudflare &&
+    (await runMediaBench({
+      ...options,
+      embedder: cloudflare.embedder,
+      audio: undefined,
+      embedQuery: true,
+      encodeFrame: values.fixture ? fixtureFrame : undefined,
+    }));
+  if (hosted && cloudflare) {
+    await cloudflare.save();
+    console.log(`${cloudflare.label} (${cloudflare.requests} requests)`);
+    for (const line of formatMediaReport(hosted)) console.log(line);
+  }
   if (values.json) {
     await mkdir(dirname(values.json), { recursive: true });
-    await writeFile(values.json, `${JSON.stringify(report, null, 2)}\n`);
+    await writeFile(
+      values.json,
+      `${JSON.stringify(hosted ? { ...report, cloudflare: { label: cloudflare?.label, report: hosted } } : report, null, 2)}\n`,
+    );
   }
   const missed = missedMediaBars(report);
+  if (hosted) missed.push(...missedMediaBars(hosted));
   if (missed.length > 0) {
     console.error(
       `missed ${missed.length} bar(s): ${missed.map((l) => `${l.id} ${l.value.toFixed(3)} (bar ${l.bar?.op} ${l.bar?.value})`).join(", ")}`,

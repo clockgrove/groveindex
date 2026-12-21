@@ -14,7 +14,7 @@ import type {
   Store,
   StoreQuery,
 } from "./store.ts";
-import { FIXED_COLUMNS } from "./store.ts";
+import { FIXED_COLUMNS, resetOriginPaths } from "./store.ts";
 
 const FIXED = FIXED_COLUMNS.filter(
   (c) =>
@@ -35,7 +35,7 @@ function matches(row: Row, t: FilterTerm, fields: Fields): boolean {
   const v = valueOf(row, t.field);
   if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
   if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
-  if (fields[t.field] === "number" && v === undefined) return false;
+  if ((t.access || fields[t.field] === "number") && v === undefined) return false;
   switch (t.op) {
     case "=":
       return v === t.value;
@@ -69,6 +69,10 @@ export class MemoryStore implements Store {
     this.fields = fields;
   }
 
+  async format(): Promise<undefined> {
+    return undefined;
+  }
+
   async embedders(): Promise<EmbedderRecord[]> {
     return this.records.map((r) => ({ ...r }));
   }
@@ -90,32 +94,46 @@ export class MemoryStore implements Store {
     for (const [k, r] of this.rows) if (r.tree === tree && gone.has(r.path)) this.rows.delete(k);
   }
 
-  async query(q: StoreQuery): Promise<Hit[]> {
-    const rows = [...this.rows.values()]
-      .filter((r) => !q.kinds || q.kinds.includes(r.viewKind))
-      .filter((r) => (q.filter ?? []).every((t) => matches(r, t, this.fields)))
-      .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-    let hits: Hit[];
-    if (q.vector) {
-      const { space, value } = q.vector;
-      hits = rows.flatMap((row) => {
-        const v = row.vectors[space];
-        return v ? [{ row, score: cosine(v, value) }] : [];
-      });
-    } else if (q.text !== undefined) {
-      const terms = words(q.text);
-      hits = rows
-        .map((row) => {
-          const have = words(row.searchText ?? row.text ?? "");
-          return { row, score: terms.filter((t) => have.includes(t)).length / (terms.length || 1) };
-        })
-        .filter((h) => h.score > 0);
-    } else {
-      hits = rows.map((row) => ({ row, score: 0 }));
+  async *scan(filter: FilterTerm[]): AsyncIterable<Hit[]> {
+    let page: Hit[] = [];
+    for (const row of this.rows.values()) {
+      if (!filter.every((t) => matches(row, t, this.fields))) continue;
+      page.push({ row, score: 0 });
+      if (page.length === 256) {
+        yield page;
+        page = [];
+      }
     }
-    // Array.prototype.sort is stable, so ties keep key order.
-    if (q.vector || q.text !== undefined) hits.sort((a, b) => b.score - a.score);
-    return hits.slice(0, q.limit);
+    if (page.length) yield page;
+  }
+
+  async query(q: StoreQuery): Promise<Hit[]> {
+    const terms = q.text === undefined ? undefined : words(q.text);
+    const hits: Hit[] = [];
+    const trim = () => {
+      hits.sort((a, b) => {
+        return b.score - a.score || (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0);
+      });
+      if (hits.length > q.limit) hits.length = q.limit;
+    };
+    for (const row of this.rows.values()) {
+      if (q.kinds && !q.kinds.includes(row.viewKind)) continue;
+      if (q.filter && !q.filter.every((t) => matches(row, t, this.fields))) continue;
+      let score = 0;
+      if (q.vector) {
+        const v = row.vectors[q.vector.space];
+        if (!v) continue;
+        score = cosine(v, q.vector.value);
+      } else if (terms) {
+        const have = words(row.searchText ?? row.text ?? "");
+        score = terms.filter((t) => have.includes(t)).length / (terms.length || 1);
+        if (!score) continue;
+      }
+      hits.push({ row, score });
+      if (hits.length >= q.limit + 256) trim();
+    }
+    trim();
+    return hits;
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
@@ -145,6 +163,38 @@ export class MemoryStore implements Store {
 
   async sources(tree: string): Promise<SourceRow[]> {
     return [...this.sourceRows.values()].filter((s) => s.tree === tree).map((s) => ({ ...s }));
+  }
+
+  async sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]> {
+    return [...new Set(paths)].flatMap((path) => {
+      const row = this.sourceRows.get(`${tree}\0${path}`);
+      return row ? [{ ...row }] : [];
+    });
+  }
+
+  async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
+    yield* this.paths(this.sourceRows.values(), tree, origin);
+  }
+
+  private async *paths(
+    rows: Iterable<Row | SourceRow>,
+    tree: string,
+    origin?: string,
+  ): AsyncIterable<string[]> {
+    let page: string[] = [];
+    for (const row of rows) {
+      if (
+        row.tree !== tree ||
+        (origin !== undefined && (!("origin" in row) || row.origin !== origin))
+      )
+        continue;
+      page.push(row.path);
+      if (page.length === 256) {
+        yield page;
+        page = [];
+      }
+    }
+    if (page.length) yield page;
   }
 
   async putSources(rows: SourceRow[]): Promise<void> {
@@ -196,9 +246,29 @@ export class MemoryStore implements Store {
     }
   }
 
+  async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
+    return resetOriginPaths(
+      this,
+      tree,
+      origin,
+      this.paths(this.rows.values(), tree),
+      async (paths) =>
+        new Set(
+          (await this.sourcesByPaths(tree, paths))
+            .filter((s) => s.origin !== origin)
+            .map((s) => s.path),
+        ),
+      () => this.clearBuild(tree, o),
+    );
+  }
+
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
     for (const [k, r] of this.rows) if (r.tree === tree) this.rows.delete(k);
     for (const [k, r] of this.sourceRows) if (r.tree === tree) this.sourceRows.delete(k);
+    await this.clearBuild(tree, o);
+  }
+
+  private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
     this.built.delete(tree);
     if (!o.keepVectors) {
       this.vectors.clear();

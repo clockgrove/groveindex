@@ -7,8 +7,10 @@ import { readFile, stat } from "node:fs/promises";
 import { extname } from "node:path";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { PutDocument, PutOptions } from "./contract.ts";
-import { checkCanonical, convert } from "./canonical.ts";
+import { checkCanonical, convert, wrapText } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
+import { readTextInSandbox } from "./parser.ts";
+import { inServer } from "./sandbox.ts";
 import {
   checkDocument,
   type LoadedDocument,
@@ -16,6 +18,7 @@ import {
   sha256Hex,
   type SourceDocument,
 } from "./source.ts";
+import type { PassageModel } from "./passages.ts";
 import { viewsOf } from "./views.ts";
 import type { Fields, Provenance } from "./store.ts";
 
@@ -182,14 +185,14 @@ const sha = (data: Uint8Array | string): string => createHash("sha256").update(d
 
 const decode = (base64: string): Uint8Array => new Uint8Array(Buffer.from(base64, "base64"));
 
-/** The source document and loaded content of a pushed document (its file already read). */
-export function canonicalize(
+function prepare(
   doc: PutDocument,
   fields: Fields,
   options: PutOptions = {},
   limit: number = DEFAULT_BODY_LIMIT,
   sourcePath?: string,
-): { source: SourceDocument; loaded: LoadedDocument } {
+  model?: PassageModel,
+) {
   checkShape(doc);
   if (doc.file !== undefined) throw invalid(`Document "${doc.id}" still names a file.`);
   const mediaType =
@@ -216,9 +219,51 @@ export function canonicalize(
   }
   checkSize(doc.id, assetTotal, limit);
 
-  let canonical: CanonicalDocument | undefined;
-  if (doc.document !== undefined) canonical = checkCanonical(doc.id, doc.document);
-  else if (kind === "text") canonical = convert(doc.id, body, bare(mediaType));
+  return { doc, fields, options, sourcePath, model, mediaType, kind, body, screenshot, assets };
+}
+
+/** The source document and loaded content of a pushed document (its file already read). */
+export function canonicalize(...args: Parameters<typeof prepare>) {
+  const input = prepare(...args);
+  const { doc, kind, body, mediaType } = input;
+  return finish(
+    input,
+    kind === "text" && doc.document === undefined
+      ? convert(doc.id, body, bare(mediaType))
+      : undefined,
+  );
+}
+
+export async function canonicalizePut(...args: Parameters<typeof prepare>) {
+  if (!inServer()) return canonicalize(...args);
+  const input = prepare(...args);
+  const { doc, kind, body, mediaType } = input;
+  if (kind !== "text" || doc.document !== undefined) return finish(input);
+  const type = bare(mediaType);
+  return finish(
+    input,
+    type === "text/markdown" || type === "text/plain"
+      ? wrapText(doc.id, body, type)
+      : await readTextInSandbox(doc.id, body, type),
+  );
+}
+
+function finish(
+  {
+    doc,
+    fields,
+    options,
+    sourcePath,
+    model,
+    mediaType,
+    kind,
+    body,
+    screenshot,
+    assets,
+  }: ReturnType<typeof prepare>,
+  text?: CanonicalDocument,
+): { source: SourceDocument; loaded: LoadedDocument } {
+  const canonical = doc.document !== undefined ? checkCanonical(doc.id, doc.document) : text;
   if (doc.assetBytes !== undefined) {
     const known = new Set((canonical?.assets ?? []).map((a) => a.id));
     const stray = Object.keys(assets).filter((k) => !known.has(k));
@@ -233,7 +278,7 @@ export function canonicalize(
   const views: LoadedView[] = [];
   if (kind === "image") views.push({ view: "", kind: "image", image: body });
   if (kind === "audio") views.push({ view: "", kind: "audio", audio: body });
-  if (canonical !== undefined) views.push(...viewsOf(canonical, assets, doc.id));
+  if (canonical !== undefined) views.push(...viewsOf(canonical, assets, doc.id, model));
   if (screenshot !== undefined)
     views.push({ view: "screenshot", kind: "image", image: screenshot });
 
@@ -279,7 +324,7 @@ export function canonicalize(
     uri,
     path: doc.id,
     version,
-    ...(canonical !== undefined && { text: canonical.markdown }),
+    ...(canonical !== undefined && { text: canonical.markdown, textInViews: true }),
     ...(doc.fields !== undefined && { fields: doc.fields }),
     provenance,
     ...(doc.metadata !== undefined && { metadata: doc.metadata }),

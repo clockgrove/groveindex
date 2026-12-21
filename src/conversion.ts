@@ -7,7 +7,6 @@
  * media type, converter id and revision, warnings, error). Without a state directory both are in
  * memory. A converter that leaves the machine runs only when named.
  */
-import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import {
@@ -29,6 +28,13 @@ import { convert as readText } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { ConversionForecast, ConversionStatus, Price } from "./contract.ts";
+import {
+  convertInSandbox,
+  detectInSandbox,
+  estimateInSandbox,
+  readTextInSandbox,
+} from "./parser.ts";
+import { inServer } from "./sandbox.ts";
 import { sha256Hex } from "./source.ts";
 
 export interface ConversionOptions {
@@ -114,7 +120,7 @@ const TEXT_READER: ChosenConverter = { id: "text", revision: "1", leavesMachine:
 const TEXT_TYPES = new Set(["text/plain", "application/json"]);
 
 const problem = (e: unknown): Problem =>
-  e instanceof ConvertError
+  e instanceof ConvertError || (e instanceof GroveIndexError && e.code === "decode_failed")
     ? { code: e.code, message: e.message }
     : { code: "convert_failed", message: e instanceof Error ? e.message : String(e) };
 
@@ -125,10 +131,7 @@ const sortedJson = (v: unknown): string =>
       : x,
   );
 
-const optionsHashOf = (c: Converter | undefined): string =>
-  createHash("sha256")
-    .update(sortedJson(c?.options ?? {}))
-    .digest("hex");
+const optionsHashOf = (c: Converter | undefined): string => sha256Hex(sortedJson(c?.options ?? {}));
 
 export function folderConversions(root: string, options: ConversionOptions = {}) {
   const absRoot = resolve(root);
@@ -274,7 +277,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     bytes: Uint8Array,
   ): Promise<{ mediaType?: string; error?: Problem }> {
     try {
-      return { mediaType: await detectMediaType(bytes, relPath) };
+      const detectType = inServer() ? detectInSandbox : detectMediaType;
+      return { mediaType: await detectType(bytes, relPath) };
     } catch (e) {
       if (e instanceof ConvertError && e.code === "unsupported_media") {
         if (e.details.mediaType === "text/plain") {
@@ -311,7 +315,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       dirty = true;
     }
     const entry = entries[relPath] as LedgerEntry;
-    entry.error = undefined;
+    if (entry.mediaType !== undefined) entry.error = undefined;
     const p = await plan(relPath, abs, { size: entry.size, mtimeMs: entry.mtimeMs });
     if (p.error || !p.converter || !p.key || !p.mediaType) {
       entry.error = p.error;
@@ -339,14 +343,18 @@ export function folderConversions(root: string, options: ConversionOptions = {})
           );
         }
         if (converter === TEXT_READER) {
-          document = readText(relPath, bytes, mediaType);
+          document = inServer()
+            ? await readTextInSandbox(relPath, bytes, mediaType)
+            : readText(relPath, bytes, mediaType);
         } else {
-          const done = await groveConvert(bytes, {
-            name: relPath,
-            assets: true,
-            converter: converter.id,
-            converters: extra,
-          });
+          const done = inServer()
+            ? await convertInSandbox(bytes, relPath, await choose(mediaType))
+            : await groveConvert(bytes, {
+                name: relPath,
+                assets: true,
+                converter: converter.id,
+                converters: extra,
+              });
           document = done.document;
           assetBytes = done.assets;
         }
@@ -397,18 +405,21 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       if (entries[item.relPath]?.key === p.key && (await cache.get(p.key))) continue;
       let pages = 1;
       let price: Price | undefined;
-      if (p.converter !== TEXT_READER) {
+      if (p.converter !== TEXT_READER && p.mediaType) {
         const bytes = new Uint8Array(await readFile(item.abs));
         try {
-          const est = await estimate(bytes, {
-            name: item.relPath,
-            converter: p.converter.id,
-            converters: extra,
-          });
+          const est = inServer()
+            ? await estimateInSandbox(bytes, item.relPath, await choose(p.mediaType))
+            : await estimate(bytes, {
+                name: item.relPath,
+                converter: p.converter.id,
+                converters: extra,
+              });
           pages = est.pages;
           price =
             est.price === undefined || est.price === "unknown" ? "unknown" : { usd: est.price.usd };
-        } catch {
+        } catch (error) {
+          if (error instanceof GroveIndexError && error.code === "decode_failed") throw error;
           pages = 1;
           price = "unknown";
         }

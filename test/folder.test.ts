@@ -246,6 +246,45 @@ describe("a plain folder as a source", () => {
     assert.equal(after[1]?.version, before[1]?.version);
   });
 
+  it("keeps valid sidecar fields and reports omissions by file", async () => {
+    const root = await folder({
+      "a.png": "pixels",
+      ".a.png.public.json": JSON.stringify({
+        title: "Lamp",
+        tempo: 124,
+        tag: ["one", "two"],
+        active: false,
+        media: "video",
+        "bad key": 4,
+        nested: {},
+        mixed: ["one", 2],
+        empty: null,
+      }),
+      "b.png": "pixels",
+      ".b.png.public.json": "{",
+      "c.png": "pixels",
+      ".c.png.public.json": "[]",
+    });
+    const leftOut: unknown[] = [];
+    const docs = await folderSource(root, { onLeftOut: (entry) => leftOut.push(entry) }).list();
+    assert.deepEqual(
+      docs.map((d) => d.id),
+      ["a.png", "b.png", "c.png"],
+    );
+    assert.equal(docs[0]?.fields?.media, "image");
+    assert.equal(docs[0]?.fields?.title, "Lamp");
+    assert.deepEqual(docs[0]?.sidecar, { tempo: 124, tag: ["one", "two"], active: false });
+    assert.deepEqual(leftOut, [
+      { id: "a.png", field: "media", reason: "reserved_field" },
+      { id: "a.png", field: "bad key", reason: "invalid_field" },
+      { id: "a.png", field: "nested", reason: "invalid_value" },
+      { id: "a.png", field: "mixed", reason: "invalid_value" },
+      { id: "a.png", field: "empty", reason: "invalid_value" },
+      { id: "b.png", reason: "invalid_json" },
+      { id: "c.png", reason: "invalid_value" },
+    ]);
+  });
+
   it("throws on a public sidecar that is not JSON", async () => {
     const root = await folder({
       "public/unsplash/b.jpg": "pixels",

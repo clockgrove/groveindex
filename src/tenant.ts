@@ -2,7 +2,15 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
-import type { Index } from "./contract.ts";
+import {
+  checkedQuery,
+  checkLike,
+  type ExampleSearch,
+  queryCaps,
+  resolveExamples,
+  type QueryCaps,
+} from "./query-caps.ts";
+import { findAcross, type Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
@@ -18,6 +26,7 @@ export interface TenantOptions
     SurfaceOptions,
     "collection" | "embedder" | "spaces" | "models" | "speech" | "language" | "convertWith"
   > {
+  queryCaps?: Partial<QueryCaps>;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
@@ -52,7 +61,11 @@ export class Tenant {
   private owned?: Index;
   private scratch?: string;
 
-  private constructor(blobs?: BlobSource) {
+  private reads = 0;
+  private readonly caps: QueryCaps;
+
+  private constructor(caps: QueryCaps, blobs?: BlobSource) {
+    this.caps = caps;
     this.blobs = blobs;
   }
 
@@ -60,7 +73,10 @@ export class Tenant {
     if ((o.indexes === undefined) === (o.store === undefined)) {
       throw new GroveIndexError("invalid_input", "Supply either indexes or a store.");
     }
-    const tenant = new Tenant(o.blobSource && (await openBlobSource(o.blobSource)));
+    const tenant = new Tenant(
+      queryCaps(o.queryCaps),
+      o.blobSource && (await openBlobSource(o.blobSource)),
+    );
     try {
       if (o.store !== undefined) {
         const store = withServerHttp(serverStore(o.store));
@@ -110,7 +126,7 @@ export class Tenant {
           );
         }
         tenant.scratch ??= await mkdtemp(join(tmpdir(), "gidx-serve-"));
-        const queued = tenant.forMcp(index);
+        const queued = tenant.served(index);
         const handler = factory(queued, tenant.scratch);
         tenant.mcp = handler.forTenant?.(queued, tenant.scratch) ?? handler;
       } else if (o.mcp) {
@@ -131,17 +147,65 @@ export class Tenant {
     return run;
   }
 
-  private forMcp(index: Index): Index {
+  async read<T>(work: () => Promise<T>): Promise<T> {
+    if (this.reads >= this.caps.maxConcurrentReads) {
+      throw new GroveIndexError("quota_exceeded", "Too many concurrent reads.", {
+        details: { retryAfterMs: 100 },
+      });
+    }
+    this.reads++;
+    try {
+      return await work();
+    } finally {
+      this.reads--;
+    }
+  }
+
+  served(index: Index, beforeRead?: () => Promise<unknown>): Index & ExampleSearch {
+    const read = <T>(work: () => Promise<T>) =>
+      this.read(async () => {
+        await beforeRead?.();
+        return work();
+      });
     return {
-      warm: (options) => index.warm(options),
-      describe: (options) => index.describe(options),
-      collections: (options) => index.collections(options),
-      status: (options) => index.status(options),
-      pending: (request) => index.pending(request),
-      heldViews: (request) => index.heldViews(request),
-      find: (query) => index.find(query),
-      exampleVector: (...args) => index.exampleVector(...args),
-      rank: (request) => index.rank(request),
+      format: index.format?.bind(index),
+      warm: (options) => read(() => index.warm(options)),
+      describe: (options) => read(() => index.describe(options)),
+      collections: (options) => read(() => index.collections(options)),
+      status: (options) => read(() => index.status(options)),
+      pending: (request) => read(() => index.pending(request)),
+      heldViews: (request) => read(() => index.heldViews(request)),
+      get: (request) => read(() => index.get(request)),
+      list: (request) => read(() => index.list(request)),
+      hasMedia: (request) => read(() => index.hasMedia?.(request) ?? Promise.resolve(false)),
+      findWithExamples: (query, examples, resolve) =>
+        read(async () => {
+          const q = checkedQuery(this.caps, query);
+          const like = await resolveExamples(this.caps, examples, resolve);
+          return index.find({ ...q, like });
+        }),
+      find: (query) =>
+        read(() => {
+          const { collections, ...q } = checkedQuery(this.caps, query);
+          if (!collections) return index.find(q);
+          if (new Set(collections).size !== collections.length)
+            throw new GroveIndexError("invalid_input", "Duplicate collection.");
+          const indexes = collections.map((name) => {
+            const selected = this.indexes.get(name);
+            if (!selected)
+              throw new GroveIndexError("invalid_input", "Unknown collection.", {
+                details: { collection: name },
+              });
+            return selected;
+          });
+          return findAcross(indexes, q);
+        }),
+      exampleVector: (...args) =>
+        read(() => {
+          checkLike(this.caps, args[0]);
+          return index.exampleVector(...args);
+        }),
+      rank: (request) => read(() => index.rank(request)),
       sync: (request) => this.queued(() => index.sync(request)),
       put: (documents, options) => this.queued(() => index.put(documents, options)),
       remove: (ids) => this.queued(() => index.remove(ids)),

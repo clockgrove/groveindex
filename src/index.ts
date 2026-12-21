@@ -1,5 +1,7 @@
+export { createKey, createSigningKeyPair, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
 export * from "./contract.ts";
 export type { ReadOptions } from "./deadline.ts";
+export { withDevice, type Device, type Provider, type Providers } from "./device.ts";
 export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
@@ -7,6 +9,7 @@ export { openIndex } from "./open-index.ts";
 export type { OpenIndexOptions } from "./open-index.ts";
 export { RemoteIndex } from "./remote-index.ts";
 export type { RemoteIndexOptions } from "./remote-index.ts";
+export type { QueryCaps } from "./query-caps.ts";
 export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
@@ -49,6 +52,8 @@ export {
 } from "./audio.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
+export { loadTextModel, loadReranker } from "./text-model.ts";
+export { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
 export { loadParakeet, sentenceSegments } from "./sherpa.ts";
@@ -109,6 +114,8 @@ export type { Download, PinnedDownload } from "./download.ts";
 export {
   CLAP_MANIFEST,
   MODEL_MANIFEST,
+  TEXT_MANIFEST,
+  RERANKER_MANIFEST,
   PARAKEET_MANIFEST,
   SILERO_VAD_MANIFEST,
   WHISPER_MANIFEST,

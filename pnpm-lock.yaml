@@ -162,10 +162,15 @@ settings:
   autoInstallPeers: false
   excludeLinksFromLockfile: false
 
+packageExtensionsChecksum: sha256-2bpLeTzYNkMaUtZRy7Lt8CQ3E4DDNVv1A2KnCEtBCCw=
+
 importers:
 
   .:
     dependencies:
+      '@aws-sdk/client-s3':
+        specifier: 3.1194.0
+        version: 3.1194.0
       '@clockgrove/groveconvert':
         specifier: 0.3.0
         version: 0.3.0(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(supports-color@7.2.0)
@@ -175,6 +180,9 @@ importers:
       '@hono/node-server':
         specifier: 2.1.13
         version: 2.1.13(hono@5.0.3)
+      '@huggingface/tokenizers':
+        specifier: 0.2.0
+        version: 0.2.0
       '@huggingface/transformers':
         specifier: 4.3.2
         version: 4.3.2(@types/node@24.19.5)
@@ -214,6 +222,9 @@ importers:
       htmlparser2:
         specifier: 12.0.0
         version: 12.0.0
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
       linkedom:
         specifier: 0.18.12
         version: 0.18.12
@@ -252,9 +263,6 @@ importers:
         specifier: 4.0.141
         version: 4.0.141(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime':
-        specifier: 3.1194.0
-        version: 3.1194.0
-      '@aws-sdk/client-s3':
         specifier: 3.1194.0
         version: 3.1194.0
       '@aws-sdk/credential-provider-ini':
@@ -2899,6 +2907,7 @@ snapshots:
     dependencies:
       '@huggingface/jinja': 0.5.13
       '@huggingface/tokenizers': 0.2.0
+      onnxruntime-common: 1.30.0
       onnxruntime-node: 1.30.0
       onnxruntime-web: 1.31.0-dev.20260914-8d85527a0
       sharp: 0.35.6(@types/node@24.19.5)

@@ -11,6 +11,7 @@ import {
   BASELINE_PIECES,
   type BaselinePins,
   baselineReadiness,
+  installedFfmpegPath,
   setupBaseline,
 } from "../src/baseline.ts";
 import { browserChoiceFile, readBrowserChoice } from "../src/web/setup.ts";
@@ -23,6 +24,7 @@ import { chooseSpeech, chosenSpeech, speechManifests } from "../src/speech.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { BaselineReadiness } from "../src/contract.ts";
+import { serverScope } from "../src/sandbox.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { installedAudioModels, mcpSetup, setup } from "../src/surface.ts";
 import {
@@ -358,7 +360,7 @@ describe("audio setup", () => {
 describe("setup", () => {
   const baselineFiles: Record<string, Buffer> = {};
   const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-  const ffmpegBinary = Buffer.from("fake-ffmpeg-binary");
+  const ffmpegBinary = Buffer.from("\x7fELFfake-ffmpeg-binary");
   const browserBinary = Buffer.from("fake-browser");
 
   async function loopback(): Promise<string> {
@@ -392,6 +394,8 @@ describe("setup", () => {
     const pins: BaselinePins = {
       models: {
         siglip2: fakeModel("siglip2", base),
+        text: fakeModel("text", base),
+        reranker: fakeModel("reranker", base),
         clap: fakeModel("clap", base),
         speech: [fakeModel("whisper", base)],
       },
@@ -443,6 +447,13 @@ describe("setup", () => {
     );
     assert.equal(done.ready, true);
     assert.deepEqual(Object.keys(done.pieces), BASELINE_PIECES);
+    assert.equal(done.pieces.reranker.title, "MiniLM cross-encoder");
+    assert.deepEqual(
+      await readFile(join(models, "reranker", "w.bin")),
+      Buffer.from("reranker-weights"),
+    );
+    assert.equal(done.pieces.text.title, "MiniLM text model");
+    assert.deepEqual(await readFile(join(models, "text", "w.bin")), Buffer.from("text-weights"));
     assert.equal(calls.length, 1);
     assert.ok(messages.length > 0);
     assert.deepEqual(await readBrowserChoice(state), { channel: "chrome" });
@@ -486,10 +497,12 @@ describe("setup", () => {
         },
       };
     };
+    const ffmpeg = installedFfmpegPath(models, { platform: "linux", arch: "x64" });
+    const options = await counted();
     const server = createMcpServer({
       folder: "/unused",
       index: async () => assert.fail("no index"),
-      setup: mcpSetup({ models, state }, await counted()),
+      setup: mcpSetup({ models, state, ffmpeg }, options),
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test", version: "0" });
@@ -499,6 +512,13 @@ describe("setup", () => {
       assert.notEqual(r.isError, true);
       const viaMcp = r.structuredContent as unknown as BaselineReadiness;
       assert.equal(viaMcp.ready, true);
+      const status = await serverScope(() => baselineReadiness(models, { ...options, ffmpeg }));
+      assert.deepEqual(JSON.parse(JSON.stringify(status)), viaMcp);
+      const missing = await serverScope(() =>
+        baselineReadiness(models, { ...options, ffmpeg: join(models, "missing") }),
+      );
+      assert.equal(missing.ready, false);
+      assert.equal(missing.pieces.ffmpeg.installed, true);
       assert.deepEqual(Object.keys(viaMcp.pieces), BASELINE_PIECES);
       for (const p of Object.values(viaMcp.pieces)) assert.equal(p.installed, true);
       assert.ok(fetched.length > 0);
@@ -581,7 +601,13 @@ describe("setup", () => {
     const fake = pinnedDownload(models);
     const { speech: _own, ...models2 } = base.pins.models;
     const download = async (f: PinnedDownload) => {
-      if (f.path.startsWith("siglip2/") || f.path.startsWith("clap/")) return fake(f);
+      if (
+        f.path.startsWith("siglip2/") ||
+        f.path.startsWith("text/") ||
+        f.path.startsWith("reranker/") ||
+        f.path.startsWith("clap/")
+      )
+        return fake(f);
       requested.push(f.path);
       throw stop;
     };

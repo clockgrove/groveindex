@@ -182,14 +182,16 @@ When a tool result is large, the agent may have it saved to a file rather than i
 - Over Streamable HTTP (`gidx serve`), a `file` is read only when its real path lies under a root given with `gidx serve --allow-root <dir>`, repeatable. Any other path is `invalid_input`, and with no roots every file is. A symlink that leads out of a root is refused. The rule holds for a document's own `file` too.
 
 ```sh
-GROVEINDEX_API_KEY=change-me gidx serve --folder ~/photos --allow-root /work/saved
+gidx serve --config server.json --folder ~/photos --allow-root /work/saved
 ```
 
 The REST `put` route never reads a file. Use `--remote` from the command line to send the bytes instead.
 
 ## Before indexing
 
-An agent that indexes a folder runs the MCP `setup` tool first, or reads `baseline.ready` from `status` and runs `setup` when it is false. Setup installs the whole local baseline once, and later runs download nothing. A missing piece is reported by name, with the same advice: run `gidx setup` (or the MCP `setup` tool).
+Before indexing a folder, read `baseline` from MCP `status`. If any piece is missing, run the MCP `setup` tool or `gidx setup`. Setup installs the whole local baseline once, and later runs download nothing.
+
+If every piece is installed but `baseline.ready` is false, check that the server can find and execute FFmpeg. The [sandbox](server.md#ffmpeg-sandbox) supports the static Linux build from setup.
 
 ## From the command line
 

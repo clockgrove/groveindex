@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
+import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { PNG } from "pngjs";
+import { serverScope } from "../src/sandbox.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { DEFAULT_VIEWPORT, pageTiles } from "../src/web/capture.ts";
 import { type ChromiumLike, playwrightCapture } from "../src/web/playwright.ts";
@@ -141,6 +143,33 @@ function fakeChromium(failWith?: Error) {
   };
   return { chromium, calls, events, viewport: () => contextViewport };
 }
+
+it("server capture reports a missing shell with browser setup guidance", async (t) => {
+  const dir = await tempDir("web-missing-");
+  t.after(() => cleanup(dir));
+  const server = createServer((_, res) => res.end("<title>Test</title>"));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    server.close();
+  });
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  const capture = playwrightCapture({ executablePath: join(dir, "no-shell") });
+  await assert.rejects(
+    serverScope(() => capture.capture(url, DEFAULT_OPTIONS)),
+    (e) => {
+      assert.ok(e instanceof GroveIndexError);
+      assert.equal(e.code, "browser_missing");
+      assert.deepEqual(e.details, {
+        piece: "browser",
+        title: "Chromium headless shell for web pages",
+        setup: "gidx setup",
+        mcpTool: "setup",
+      });
+      assert.match(e.hint ?? "", /gidx setup/);
+      return true;
+    },
+  );
+});
 
 // Fake-only: these drive playwrightCapture through a stand-in chromium; no real browser runs here.
 describe("playwrightCapture (fake chromium)", () => {

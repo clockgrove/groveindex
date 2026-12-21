@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -13,7 +14,7 @@ import { ScriptedCapture } from "../src/web/scripted-capture.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveWeb, type WebFixture } from "./helpers/web.ts";
 
-const KEY = "web-mcp-key";
+const KEY = bearer;
 // biome-ignore lint/suspicious/noExplicitAny: tool results are asserted on field by field
 type Data = Record<string, any>;
 
@@ -107,7 +108,7 @@ describe("the index tool with urls and sitemap", () => {
       embedder: new ScriptedEmbedder(),
       fields: SURFACE_FIELDS,
     });
-    const server = await startServer({ indexes: [local], key: KEY, host: "127.0.0.1" });
+    const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
     process.env.GIDX_WEB_MCP_KEY = KEY;
     try {
       await exercise(() =>

@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { MEDIA_FIELDS, mediaSource } from "./helpers/media.ts";
 
-const TEST_KEY = "gate-test-key";
+const TEST_KEY = bearer;
 const KEY_VARIABLE = "GROVEINDEX_GATE_TEST_KEY";
 process.env[KEY_VARIABLE] = TEST_KEY;
 
@@ -133,7 +134,7 @@ describe("a gated transcriber", () => {
       it("is named across the wire", async () => {
         const t = new Marked(marks);
         const { local } = await open(t);
-        const server = await startServer({ indexes: [local], key: TEST_KEY, host: "127.0.0.1" });
+        const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
         const remote = (await RemoteIndex.open({
           url: server.url,
@@ -172,7 +173,7 @@ describe("a gated transcriber", () => {
         const other = await open(t2);
         const server = await startServer({
           indexes: [other.local],
-          key: TEST_KEY,
+          keys,
           host: "127.0.0.1",
         });
         servers.push(server);

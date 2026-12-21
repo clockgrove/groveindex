@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
+import { currentDevice, type Device, withDevice } from "./device.ts";
 import type { BaselinePiece, Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
@@ -13,11 +14,19 @@ import { RemoteIndex } from "./remote-index.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
+import { localTextEmbedder } from "./local-endpoint.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
+import {
+  createKey,
+  createSigningKeyPair,
+  signToken,
+  type KeyEntry,
+  type SigningKeyEntry,
+} from "./keys.ts";
 import { startServer } from "./server.ts";
 import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
 import { packageVersion } from "./version.ts";
@@ -55,6 +64,11 @@ interface Globals extends SurfaceOptions {
   embedderProfile?: string;
   dimension?: string;
   region?: string;
+  textUrl?: string;
+  textModel?: string;
+  textKeyEnv?: string;
+  textDimension?: string;
+  allowPublicText?: boolean;
   space?: unknown;
   spaceKeyEnv?: string;
   spaceDimension?: string;
@@ -183,6 +197,7 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
 }
 
 interface ServeFlags extends BlobFlags, StoreFlags {
+  config: string;
   host?: string | true;
   port?: string;
   allowRoot?: string[];
@@ -205,16 +220,31 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       throw invalid(`The allowed root "${dir}" does not exist.`);
     }
   });
+  let config: {
+    keys: KeyEntry[];
+    signingKeys?: SigningKeyEntry[];
+    tokenLifetimeCeilingSeconds?: number;
+    clockSkewSeconds?: number;
+  };
+  try {
+    config = JSON.parse(await readFile(o.config, "utf8"));
+    if (!config || !Array.isArray(config.keys)) throw invalid("Missing keys.");
+  } catch {
+    throw invalid("Pass --config a readable JSON file with a keys array.");
+  }
   const server = await startServer({
     store: storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") },
     collection: o.collection,
     embedder: o.embedder,
-    spaces: o.spaces,
+    spaces: o.textEndpoint ? [await localTextEmbedder(o.textEndpoint)] : o.spaces,
     models: o.models,
     speech: o.speech,
     language: o.language,
     convertWith: o.convertWith,
-    keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
+    keys: config.keys,
+    signingKeys: config.signingKeys,
+    tokenLifetimeCeilingSeconds: config.tokenLifetimeCeilingSeconds,
+    clockSkewSeconds: config.clockSkewSeconds,
     host: o.host === true ? "0.0.0.0" : o.host,
     port: o.port === undefined ? 7700 : parseCount("--port", o.port),
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
@@ -272,8 +302,21 @@ async function hitFromFile(file: string): Promise<PublicHit> {
   return hit as unknown as PublicHit;
 }
 
+class DeviceCommand extends Command {
+  override createCommand(name?: string): Command {
+    return new DeviceCommand(name);
+  }
+
+  override action(fn: Parameters<Command["action"]>[0]): this {
+    return super.action((...args) => {
+      const { device } = this.optsWithGlobals<{ device?: Device }>();
+      return withDevice(device ?? currentDevice(), () => fn.apply(this, args));
+    });
+  }
+}
+
 function build(io: Io): Command {
-  const program = new Command("gidx")
+  const program = new DeviceCommand("gidx")
     .description("Index and search a folder of images, audio and video, and web pages.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
@@ -282,6 +325,11 @@ function build(io: Io): Command {
     .option("--remote <url>", "use the GroveIndex at this URL")
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
+    .addOption(
+      new Option("--device <mode>", "local inference device (default auto)")
+        .choices(["auto", "cpu"])
+        .env("GIDX_DEVICE"),
+    )
     .option(
       "--speech <id>",
       `the speech model: ${SPEECH_MODELS.join(" or ")} (default ${DEFAULT_SPEECH_MODEL}); gidx setup records it`,
@@ -306,6 +354,11 @@ function build(io: Io): Command {
     .option("--space-key-env <name>", "environment variable holding the hosted space's key")
     .option("--space-dimension <n>", "the hosted space's vector dimension")
     .option("--space-region <region>", "the hosted space's region")
+    .option("--text-url <url>", "OpenAI-compatible local embeddings base URL, including /v1")
+    .option("--text-model <name>", "model served at --text-url instead of MiniLM")
+    .option("--text-key-env <name>", "environment variable holding the text server's key")
+    .option("--text-dimension <n>", "expected text vector length (default: probe the server)")
+    .option("--allow-public-text", "allow sending text to a server outside the local network")
     .option(
       "--ffmpeg <path>",
       "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
@@ -392,6 +445,34 @@ function build(io: Io): Command {
         `Choose one of: ${SPEECH_MODELS.join(", ")}.`,
       );
     }
+    if (
+      g.textUrl !== undefined ||
+      g.textModel !== undefined ||
+      g.textKeyEnv !== undefined ||
+      g.textDimension !== undefined ||
+      g.allowPublicText
+    ) {
+      if (!g.textUrl || !g.textModel) throw invalid("Give both --text-url and --text-model.");
+      if (
+        g.remote !== undefined ||
+        g.space !== undefined ||
+        (g.embedder !== "siglip2" && g.embedder !== "scripted")
+      ) {
+        throw invalid(
+          "--text-url requires a local index and local media embedder without --space.",
+        );
+      }
+      g.textEndpoint = {
+        baseURL: g.textUrl,
+        model: g.textModel,
+        keyEnv: g.textKeyEnv,
+        dimension:
+          g.textDimension === undefined
+            ? undefined
+            : parseCount("--text-dimension", g.textDimension),
+        allowPublic: g.allowPublicText,
+      };
+    }
     const name: unknown = g.embedder;
     if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
       g.embedder = hosted(
@@ -424,6 +505,89 @@ function build(io: Io): Command {
   const print = (g: Globals, data: unknown, readable: string): void =>
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
   const sub = (name: string): Command => program.command(name).exitOverride();
+
+  const parseKeyJson = (flag: string, json?: string) => {
+    if (json === undefined) return;
+    try {
+      return JSON.parse(json);
+    } catch {
+      throw invalid(`Use valid JSON for ${flag}.`);
+    }
+  };
+  type Restrictions = { collections?: string; baseFilter?: string; fieldTypes?: string };
+  const restrictions = (o: Restrictions) => ({
+    collections: o.collections?.split(","),
+    baseFilter: parseKeyJson("--base-filter", o.baseFilter),
+    fieldTypes: parseKeyJson("--field-types", o.fieldTypes),
+  });
+  const newKey = (name: string, description: string) =>
+    sub(name)
+      .description(description)
+      .command("new")
+      .exitOverride()
+      .option("--collections <names>", "comma-separated collection names")
+      .option("--base-filter <json>", "array of structured filter terms")
+      .option("--field-types <json>", "access field types");
+
+  newKey("keys", "manage API keys")
+    .description("print a bearer key and its server entry as JSON")
+    .option("--scope <scope>", "read or write", "read")
+    .option("--label <text>", "configuration label", "")
+    .action((o: Restrictions & { scope: "read" | "write"; label: string }) => {
+      const generated = createKey({ scope: o.scope, label: o.label, ...restrictions(o) });
+      io.stdout(`${JSON.stringify(generated)}\n`);
+    });
+
+  newKey("signing-keys", "manage signing keys")
+    .description("print a signing key and its public server entry as JSON")
+    .requiredOption("--max-token-lifetime-seconds <seconds>", "maximum signed token lifetime")
+    .option("--expires-at <seconds>", "signing key expiry in Unix seconds")
+    .action((o: Restrictions & { maxTokenLifetimeSeconds: string; expiresAt?: string }) => {
+      const generated = createSigningKeyPair({
+        ...restrictions(o),
+        maxTokenLifetimeSeconds: parseCount(
+          "--max-token-lifetime-seconds",
+          o.maxTokenLifetimeSeconds,
+        ),
+        expiresAt: o.expiresAt === undefined ? undefined : parseCount("--expires-at", o.expiresAt),
+      });
+      io.stdout(`${JSON.stringify(generated)}\n`);
+    });
+
+  sub("token")
+    .description("mint a signed read token offline as JSON")
+    .requiredOption("--private-key <file>", "Ed25519 private key PEM")
+    .requiredOption("--kid <id>", "signing key id")
+    .requiredOption("--exp <seconds>", "token expiry in Unix seconds")
+    .option("--collections <names>", "comma-separated collection names")
+    .option("--filter <json>", "array of structured filter terms")
+    .option("--sub <id>", "opaque user id")
+    .option("--jti <id>", "token id")
+    .action(
+      async (o: {
+        privateKey: string;
+        kid: string;
+        exp: string;
+        collections?: string;
+        filter?: string;
+        sub?: string;
+        jti?: string;
+      }) => {
+        const key = await readFile(o.privateKey, "utf8").catch(() => {
+          throw invalid("Pass --private-key a readable Ed25519 PEM file.");
+        });
+        const token = await signToken(key, o.kid, {
+          tid: "default",
+          iat: Math.floor(Date.now() / 1000),
+          exp: parseCount("--exp", o.exp),
+          col: o.collections?.split(","),
+          flt: parseKeyJson("--filter", o.filter),
+          sub: o.sub,
+          jti: o.jti,
+        });
+        io.stdout(`${JSON.stringify({ token })}\n`);
+      },
+    );
 
   sub("setup")
     .description("install and verify the whole local baseline")
@@ -547,7 +711,11 @@ function build(io: Io): Command {
             r,
             [
               `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
-              ...(r.leftOut ?? []).map((s) => `left out: ${s.path} (${s.reason})`),
+              ...(r.leftOut ?? []).map((item) => {
+                if ("path" in item) return `left out: ${item.path} (${item.reason})`;
+                const { id, field, reason } = item;
+                return `left out: ${id}${field === undefined ? "" : " (" + field + ")"}: ${reason}`;
+              }),
             ].join("\n"),
           );
         } finally {
@@ -622,6 +790,41 @@ function build(io: Io): Command {
       try {
         const r = await index.remove(ids);
         print(g, r, `removed: ${r.removed}`);
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("get")
+    .description("read a stored document by id")
+    .argument("<id>")
+    .option("--where <expr>", "a field filter (repeatable)", collect)
+    .action(async (id: string, o: { where?: string[] }, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        const doc = await index.get({ id, ...(o.where && { where: o.where }) });
+        print(g, doc, JSON.stringify(doc, null, 2));
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("list")
+    .description("read a page of stored documents in id order")
+    .option("--where <expr>", "a field filter (repeatable)", collect)
+    .option("--limit <n>", "page size")
+    .option("--offset <n>", "documents to skip")
+    .action(async (o: { where?: string[]; limit?: string; offset?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        const page = await index.list({
+          ...(o.where && { where: o.where }),
+          ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+          ...(o.offset !== undefined && { offset: parseCount("--offset", o.offset) }),
+        });
+        print(g, page, JSON.stringify(page, null, 2));
       } finally {
         await closeIndex(index);
       }
@@ -827,6 +1030,13 @@ function build(io: Io): Command {
           [
             `collection: ${s.collection}`,
             `backend: ${s.backend}`,
+            ...(s.format
+              ? [
+                  `formatVersion: ${s.format.formatVersion}`,
+                  `groveIndexVersion: ${s.format.groveIndexVersion}`,
+                  `lanceVersion: ${s.format.lanceVersion}`,
+                ]
+              : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
@@ -837,11 +1047,21 @@ function build(io: Io): Command {
                 ? `drift ${d.space}: no canary stored yet`
                 : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
             ),
+            ...Object.entries(s.providers ?? {}).map(
+              ([name, provider]) => `provider ${name}: ${provider ?? "unknown"}`,
+            ),
             ...Object.entries(s.baseline?.pieces ?? {}).map(([name, p]) =>
               p.installed
                 ? `baseline ${name}: installed`
                 : `baseline ${name}: missing (run gidx setup)`,
             ),
+            ...(s.localEndpoint
+              ? [
+                  `${s.localEndpoint.local ? "local" : "public"} text: ${s.localEndpoint.host} ${s.localEndpoint.model} (${s.localEndpoint.dimension} dimensions)`,
+                ]
+              : s.baseline
+                ? [`local text: ${s.baseline.pieces.text.title} ${s.baseline.pieces.text.version}`]
+                : []),
             ...(s.decoders ?? []).map((d) =>
               d.found
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`
@@ -915,6 +1135,7 @@ function build(io: Io): Command {
   );
 
   withStore(sub("serve").description("serve a folder or object store over HTTP"))
+    .requiredOption("--config <file>", "server JSON with keys and optional signingKeys")
     .option(
       "--host [host]",
       "listen on this address (default 127.0.0.1), or all interfaces with bare --host",

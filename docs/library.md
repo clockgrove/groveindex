@@ -27,6 +27,7 @@ const index = await openIndex({
 | `fields`        | yes      | The collection's declared fields, `{ name: type }`.                                                                                               |
 | `collection`    |          | The collection's name. Default `"default"`.                                                                                                       |
 | `spaces`        |          | More embedders, one space each, with distinct ids.                                                                                                |
+| `reranker`      |          | A local cross-encoder for the [top ten fused hits](concepts.md#how-a-search-ranks), applied before the limit. Omit to keep the original order.    |
 | `transcriber`   |          | Turns the audio of changed documents into `transcript` views.                                                                                     |
 | `language`      |          | The language of the collection's speech. Without it, the transcriber's `detectLanguage` names each document's.                                    |
 | `store`         |          | `{ memory: true }`, `{ dir }`, an object-store spec for `openStore`, or an open `Store`. Default `{ dir }`.                                       |
@@ -38,6 +39,12 @@ const index = await openIndex({
 | `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                                                      |
 
 `LocalIndex.open(options)` does the same without `backend`. A `LocalIndex` also has `localPaths(ids)`, which maps ids to the source's paths, and `close()`.
+
+#### Writing a store adapter
+
+Every `Store` must implement `format(): Promise<IndexStatus["format"]>`. A persistent adapter returns `undefined` only for a new root before its first write. On that write, create the [format record](concepts.md#index-format) at the root. Update the writer versions on every later write. Return the record from `format()` without changing it. A nonpersistent adapter such as `MemoryStore` explicitly returns `undefined`.
+
+Refuse reads and writes if an existing index has a missing or unreadable record or an unsupported format. If the adapter lacks `format()` at runtime, `LocalIndex.status()` raises a `GroveIndexError` with code `index_format_unsupported`, and served index operations return HTTP 409 with the same code.
 
 ### Remote options
 
@@ -103,14 +110,19 @@ const result = await index.find({
 });
 ```
 
-| Query key    | What it is                                                                                                                            |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `words`      | Words to search by.                                                                                                                   |
-| `like`       | One example or a list. See the table below.                                                                                           |
-| `where`      | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
-| `filter`     | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
-| `limit`      | The most hits. Default 20.                                                                                                            |
-| `embedQuery` | Embed the query with a paid or hosted embedder. Without it no request is made.                                                        |
+| Query key     | What it is                                                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `words`       | Words to search by.                                                                                                                                                          |
+| `like`        | One example or a list. See the table below.                                                                                                                                  |
+| `where`       | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                                                               |
+| `filter`      | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list).                                        |
+| `mode`        | `"hybrid"` (default) combines BM25 and vector rankings by reciprocal rank fusion. `"keyword"` uses only BM25. `"vector"` uses only vectors. There are no per-signal weights. |
+| `minScore`    | Keep scores at or above this number. Scores depend on which rankings participate.                                                                                            |
+| `include`     | Pass `["documentText"]` to request the whole document text in addition to the passage.                                                                                       |
+| `cursor`      | The previous page's `nextCursor`.                                                                                                                                            |
+| `collections` | On the server, search these collection names in place of the URL's collection.                                                                                               |
+| `limit`       | The most hits per page. Default 20, or the server maximum if smaller.                                                                                                        |
+| `embedQuery`  | Embed the query with a paid or hosted embedder. Without it no request is made.                                                                                               |
 
 | Example              | Means                                             |
 | -------------------- | ------------------------------------------------- |
@@ -120,7 +132,7 @@ const result = await index.find({
 | `{ audio }`          | Encoded audio bytes, base64                       |
 | `{ vector, space? }` | A vector in a space (the first space when absent) |
 
-A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown note, is `invalid_input`. All `where` and `filter` terms must hold. `FindResult` is `{ hits, fresh, indexes }`, where `indexes` gives each index's `collection`, `backend`, `fresh` and `builtFrom`.
+A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown note, is `invalid_input`. All `where` and `filter` terms must hold. `FindResult` is `{ hits, fresh, indexes, nextCursor? }`, where `indexes` gives each index's `collection`, `backend`, `fresh` and `builtFrom`.
 
 Each hit (`IndexHit`) has:
 
@@ -131,10 +143,27 @@ Each hit (`IndexHit`) has:
 | `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
 | `anchor`                  | Where that view lies, when anchored                                                        |
 | `fields`                  | The document's field values                                                                |
-| `text`                    | The document's text, when it has one                                                       |
+| `text`                    | The matched view's passage, when available                                                 |
+| `documentText`            | Whole document text, when requested and available                                          |
 | `provenance`              | `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client` |
 | `metadata`                | What a pushed document or source attached                                                  |
 | `signals`                 | Each ranking that placed it: `{ signal, space?, example?, rank, score }`                   |
+
+Keyword mode requires words and rejects `like`. Vector mode requires words, examples or both.
+
+Each ranking supplies up to `max(100, 4 * limit)` candidate rows. Keep the query, including `limit`, and the data unchanged when paging. Ranks continue across pages of the same candidate set. Stop when `nextCursor` is absent. For example, with a local index or the [remote client](#remote-options):
+
+```ts
+const query = { words: "red lantern", mode: "keyword", limit: 5 } as const;
+let page = await index.find(query);
+for (;;) {
+  for (const hit of page.hits) console.log(hit.rank, hit.id, hit.text);
+  if (!page.nextCursor) break;
+  page = await index.find({ ...query, cursor: page.nextCursor });
+}
+```
+
+The remote client uses the [server's per-tenant caps](server.md#query-caps). By default a request allows 100 hits, 16 examples totalling 8 MiB, 8 collections and 64 filter terms. Reduce a query that exceeds a cap (`invalid_input`). When the tenant already has 16 reads in progress, the client throws `quota_exceeded`. Wait `details.retryAfterMs` milliseconds before trying again.
 
 ### put and remove
 
@@ -201,6 +230,8 @@ A text body becomes a canonical document whose markdown is split into anchored v
 | `sha256Hex(data)`                                                                                    | The lower-case hex sha256 of bytes or a string                                                                                                                                                                                                                                                                                                                                               |
 | `sourceDocument(syncDocument)`                                                                       | The `SourceDocument` a sync entry describes                                                                                                                                                                                                                                                                                                                                                  |
 
+`folderSource` reads [JSON sidecars](cli.md#gidx-index) beside files. Extra fields travel in `SourceDocument.sidecar` and appear in a hit's `fields`. `syncSource(index, folderSource(root))` reports malformed JSON, invalid fields and clashes with built-in fields in the result’s `leftOut` array and still indexes the file. When listing directly, pass `onLeftOut` to `folderSource` or call `list(undefined, onLeftOut)` to collect sidecar diagnostics. Without either callback, `folderSource(root).list()` throws `invalid_input` for malformed sidecar JSON.
+
 ### Web pages
 
 `webSource(options)` is a `Source` that indexes web pages, as `gidx index --urls` and `--sitemap` do. Each page is one document with origin `web`; see [web pages](cli.md#index-web-pages) for its views and fields.
@@ -210,6 +241,7 @@ import {
   WEB_FIELDS,
   defaultStateDir,
   loadSiglip2,
+  loadTextModel,
   openIndex,
   playwrightCapture,
   syncSource,
@@ -220,6 +252,7 @@ const index = await openIndex({
   backend: "local",
   dir: ".index",
   embedder: await loadSiglip2(".models"),
+  spaces: [await loadTextModel(".models")],
   fields: WEB_FIELDS,
 });
 await syncSource(
@@ -278,9 +311,44 @@ With multiple indexes, `findAcross` uses Reciprocal Rank Fusion even when only o
 
 ## Embedders and transcribers
 
+To use a [local model server](hosted.md#local-model-servers), pass `localTextEmbedder` in `spaces` in place of `loadTextModel`. For example, with the baseline media models installed:
+
+```ts
+import { loadClap, loadSiglip2, localTextEmbedder, openIndex } from "@clockgrove/groveindex";
+
+const text = await localTextEmbedder({
+  baseURL: "http://127.0.0.1:11434/v1",
+  model: "qwen3-embedding:4b",
+});
+const index = await openIndex({
+  backend: "local",
+  dir: ".index",
+  collection: "media",
+  embedder: await loadSiglip2(".models"),
+  spaces: [text, await loadClap(".models")],
+  fields: {},
+});
+```
+
+Optional `keyEnv` names the environment variable containing the bearer key. Set `dimension` to the expected vector length or let the embedder probe once with fixed text. Set `allowPublic: true` only if you intend to send text to [another address](privacy.md). The embedder budgets passages by UTF-8 byte length. The server handles tokenization. After indexing, `(await index.status()).localEndpoint` reports the recorded host, model, dimension and whether the address is local.
+
+Local loaders automatically try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64. Other machines use CPU. An acceleration failure triggers a warning and a retry on CPU. Set `GIDX_DEVICE=cpu` for the process or wrap model creation in `withDevice` to force CPU for specific models.
+
+```ts
+import { loadTextModel, withDevice } from "@clockgrove/groveindex";
+
+const text = await withDevice("cpu", () => loadTextModel(".models"));
+```
+
+The model keeps its device choice after the callback returns. Use `withDevice("auto", ...)` to select [automatic acceleration](models.md#hardware-acceleration) even when the environment specifies CPU.
+
+All spaces in a local index share passage boundaries and formatting. `openIndex` accepts at most one embedder with a `passageModel` across `embedder` and `spaces`. To preserve character-sized inputs for a hosted text space, omit the local passage encoder.
+
 | Export                                             | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `loadTextModel(modelsDir)`                         | MiniLM (`all-MiniLM-L6-v2`, 384 dimensions). Add it to `spaces` for [contextual text and transcript search](models.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `loadReranker(modelsDir)`                          | Loads the MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`). Pass it as `reranker` to `openIndex`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper transcriber (Whisper large-v3-turbo, or the manifest's model). Pass it as `transcriber`. A call transcribes as its own `language`, else the loader's; with neither, Transformers.js assumes English. `detectLanguage(wav)` reads the language from the first 30 seconds, which the index uses per document when it names no `language`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `loadSpeech(id, modelsDir, { language? })`         | The speech model `id` names (`SPEECH_MODELS`: `whisper-large-v3-turbo`, `parakeet-tdt-0.6b-v2`). Parakeet is English only and ignores `language`. `chooseSpeech(modelsDir, id)` records the choice `gidx` loads, and `chosenSpeech(modelsDir)` reads it: `DEFAULT_SPEECH_MODEL` when none is recorded, `invalid_input` when the record cannot be read or names no speech model.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -332,31 +400,41 @@ A `Transcriber` is `{ id, revision, paid?, leavesMachine?, transcribe(audio) }`,
 
 ## Model setup
 
-| Export                                                                                            | What it does                                                                                                              |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `setupModel({ modelsDir, manifest?, download?, onProgress? })`                                    | Downloads each missing file of one model into `<modelsDir>/<manifest id>`, checking its pinned sha256. Returns `{ dir }`. |
-| `modelIsInstalled(modelsDir, manifest?)`                                                          | `true` when every file is present with its pinned hash                                                                    |
-| `modelFolder(modelsDir, manifest?)`                                                               | `<modelsDir>/<manifest id>`, such as `<modelsDir>/siglip2-base`                                                           |
-| `pinnedDownload(modelsDir, { fetch? })`                                                           | The default downloader. Tries each URL in order, stops on a hash mismatch, skips a file already present.                  |
-| `MODEL_MANIFEST`, `CLAP_MANIFEST`, `WHISPER_MANIFEST`, `PARAKEET_MANIFEST`, `SILERO_VAD_MANIFEST` | Each model's pinned repository, revision, files, sizes and hashes. `manifest` defaults to `MODEL_MANIFEST` (SigLIP2).     |
+| Export                                                                                                                                  | What it does                                                                                                              |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `setupModel({ modelsDir, manifest?, download?, onProgress? })`                                                                          | Downloads each missing file of one model into `<modelsDir>/<manifest id>`, checking its pinned sha256. Returns `{ dir }`. |
+| `modelIsInstalled(modelsDir, manifest?)`                                                                                                | `true` when every file is present with its pinned hash                                                                    |
+| `modelFolder(modelsDir, manifest?)`                                                                                                     | `<modelsDir>/<manifest id>`, such as `<modelsDir>/siglip2-base`                                                           |
+| `pinnedDownload(modelsDir, { fetch? })`                                                                                                 | The default downloader. Tries each URL in order, stops on a hash mismatch, skips a file already present.                  |
+| `MODEL_MANIFEST`, `TEXT_MANIFEST`, `RERANKER_MANIFEST`, `CLAP_MANIFEST`, `WHISPER_MANIFEST`, `PARAKEET_MANIFEST`, `SILERO_VAD_MANIFEST` | Each model's pinned repository, revision, files, sizes and hashes. `manifest` defaults to `MODEL_MANIFEST` (SigLIP2).     |
 
 `speechManifests(id)` lists every manifest a speech model needs (Parakeet needs `PARAKEET_MANIFEST` and `SILERO_VAD_MANIFEST`), so `speechManifests("parakeet-tdt-0.6b-v2")` installs it the same way. `SPEECH_TITLES` names each speech model. `loadParakeet(modelsDir, manifest?, { platform?, vad?, engine? })` runs Parakeet through `sherpa-onnx-node` behind Silero VAD, and `sentenceSegments` turns its token timestamps into one segment per sentence.
 
-`gidx setup` installs more than these models; see [the CLI](cli.md#gidx-setup) for every piece. To install the audio models alone, call `setupModel` once with `manifest: CLAP_MANIFEST` and once with `manifest: WHISPER_MANIFEST`:
+`gidx setup` installs more than these models; see [the CLI](cli.md#gidx-setup) for every piece. For the default image, text, audio and speech models, call `setupModel` once per manifest.
 
 ```ts
 import {
   CLAP_MANIFEST,
+  RERANKER_MANIFEST,
+  TEXT_MANIFEST,
   WHISPER_MANIFEST,
   loadClap,
+  loadReranker,
   loadSiglip2,
+  loadTextModel,
   loadWhisper,
   openIndex,
   setupModel,
 } from "@clockgrove/groveindex";
 
 const modelsDir = ".models";
-for (const manifest of [undefined, CLAP_MANIFEST, WHISPER_MANIFEST]) {
+for (const manifest of [
+  undefined,
+  TEXT_MANIFEST,
+  RERANKER_MANIFEST,
+  CLAP_MANIFEST,
+  WHISPER_MANIFEST,
+]) {
   await setupModel({ modelsDir, ...(manifest && { manifest }) });
 }
 const index = await openIndex({
@@ -364,7 +442,8 @@ const index = await openIndex({
   dir: ".index",
   collection: "media",
   embedder: await loadSiglip2(modelsDir),
-  spaces: [await loadClap(modelsDir)],
+  spaces: [await loadTextModel(modelsDir), await loadClap(modelsDir)],
+  reranker: await loadReranker(modelsDir),
   transcriber: await loadWhisper(modelsDir),
   fields: {},
 });
@@ -396,7 +475,7 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 
 | Export                     | What it does                                                                                                                                                                                                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, close() }`. See [HTTP server](server.md).                                                                                                                                                                                       |
+| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, close() }`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options.                                                                                                                                   |
 | `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
 | `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
 
@@ -404,6 +483,7 @@ Give `startServer` either open `indexes` or a `store` to open. The server closes
 
 ```ts
 const server = await startServer({
+  keys: [api.entry],
   store: {
     uri: "s3://bucket/indexes/photos",
     options: { endpoint: "https://s3.example.com", region: "auto" },
@@ -442,6 +522,8 @@ A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dr
 `searchPublic` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`. `calls` lists every HTTP request made, with its purpose and status. `providers` lists each called provider's `paid` flag and `rules` (`cache`, `save`, `hotlink` and a `note`). `paidCalls` counts the calls to paid providers. `planned` gives, per provider, the `search` requests and the most `thumbnails` and audio `previews` a search would fetch; `plannedCalls` is their sum. Previews, thumbnails and vectors are kept for the query only.
 
 A `PublicHit` has `provider`, `media`, `id`, `title`, `landing`, `licence` (`"unknown"` when the provider reports none it recognises), `licenceVersion?`, `licenceUrl?`, `creator?`, `attribution`, `description?`, `backlink?`, `url?` (the image, audio or video file), `thumbnail?` (for video, its poster), `preview?` (an audio hit's clip), `duration?` (seconds), `credit?` (Openverse's `made using Openverse`), `rank`, `score` and `signals`. Titles, attribution and descriptions are the provider's text: `find_public` returns them under `shared`, as data.
+
+For video hits, `savePublic` writes the poster filename as `gidxPoster` in the sidecar. The folder source requires a matching filename for every provider and omits the marker from searchable fields when it recognizes the saved poster. If an older sidecar lacks the marker, save the hit again to restore `media` to `video`.
 
 ## Audio helpers
 

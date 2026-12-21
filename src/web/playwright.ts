@@ -1,7 +1,7 @@
-import { access } from "node:fs/promises";
-import { missingPiece } from "../pieces.ts";
 import { GroveIndexError } from "../errors.ts";
-import type { Capture, CapturedPage, CaptureOptions } from "./capture.ts";
+import { inServer } from "../sandbox.ts";
+import { checkShell, missingShell, renderInSandbox } from "./browser.ts";
+import { serverCapture, type Capture, type CapturedPage, type CaptureOptions } from "./capture.ts";
 
 interface PageLike {
   goto(
@@ -65,25 +65,7 @@ export function playwrightCapture(options: PlaywrightCaptureOptions = {}): Captu
       options.chromium ?? ((await import("playwright-core")).chromium as unknown as ChromiumLike);
     const remote = connect ?? connectOverCDP;
     const shell = channel === undefined && remote === undefined;
-    const missing = (detail: string, cause?: unknown): GroveIndexError => {
-      const piece = missingPiece("browser");
-      return new GroveIndexError(
-        "browser_missing",
-        `The browser (headless Chromium shell) is not available: ${detail} ${piece.fix}`,
-        {
-          hint: "Run `gidx setup`, or choose an installed Chrome with `gidx setup --channel chrome`.",
-          details: piece.details,
-          ...(cause !== undefined && { cause }),
-        },
-      );
-    };
-    if (shell && options.executablePath !== undefined) {
-      const present = await access(options.executablePath).then(
-        () => true,
-        () => false,
-      );
-      if (!present) throw missing(`${options.executablePath} does not exist.`);
-    }
+    if (shell && options.executablePath !== undefined) await checkShell(options.executablePath);
     try {
       if (connect !== undefined) return await chromium.connect(connect);
       if (connectOverCDP !== undefined) return await chromium.connectOverCDP(connectOverCDP);
@@ -106,7 +88,7 @@ export function playwrightCapture(options: PlaywrightCaptureOptions = {}): Captu
           },
         );
       }
-      if (shell) throw missing(detail, error);
+      if (shell) throw missingShell(detail, error);
       throw new GroveIndexError(
         "browser_missing",
         `Could not launch ${channel === undefined ? "the Chromium headless shell" : `the "${channel}" browser`}: ${detail}`,
@@ -120,7 +102,12 @@ export function playwrightCapture(options: PlaywrightCaptureOptions = {}): Captu
 
   return {
     id: "playwright",
+    [serverCapture]: (document, viewport, maxTiles) =>
+      renderInSandbox(options, document, viewport, maxTiles),
     async capture(url: string, { viewport }: CaptureOptions): Promise<CapturedPage> {
+      if (inServer()) {
+        return (await renderInSandbox(options, url, viewport, 0)).page;
+      }
       started ??= start();
       let browser: BrowserLike;
       try {

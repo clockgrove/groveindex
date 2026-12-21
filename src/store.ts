@@ -1,5 +1,7 @@
 /** The store interface: one place for the vector database vendor. */
+import type { LocalEndpoint } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { IndexFormat } from "./index-format.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { Anchor, Source, ViewKind } from "./source.ts";
 
@@ -12,6 +14,7 @@ export type FieldType = "string" | "number" | "strings" | "version";
 export type Fields = Readonly<Record<string, FieldType>>;
 
 export type FieldValue = string | number | string[];
+export type SidecarFields = Record<string, FieldValue | boolean>;
 
 /** The columns every row has; a declared field never takes one of these names. */
 export const FIXED_COLUMNS = [
@@ -93,6 +96,7 @@ export interface Row {
   searchText?: string;
   /** The values of the collection's declared fields. */
   fields: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   provenance?: Provenance;
   metadata?: Record<string, unknown>;
   /** The row's vectors by space; a row has none in a space that does not embed its view. */
@@ -104,9 +108,10 @@ export type FilterOp = "=" | "!=" | "<" | ">" | "<=" | ">=" | "has" | "in";
  * A parsed filter term; a store never receives an unparsed string. All terms must match. `in`
  * keeps a row whose field is one of `value` (an empty list keeps none).
  */
-export type FilterTerm =
+export type FilterTerm = { access?: boolean } & (
   | { field: string; op: Exclude<FilterOp, "in">; value: Scalar }
-  | { field: string; op: "in"; value: Scalar[] };
+  | { field: string; op: "in"; value: Scalar[] }
+);
 
 export interface StoreQuery {
   /** Rank by cosine similarity of this vector against the rows' vectors in `space`; rows with none there are skipped. */
@@ -169,6 +174,7 @@ export interface EmbedderRecord {
   dimension: number;
   /** The retention terms a hosted space's vectors were made under; absent for a local space. */
   retention?: Retention;
+  localEndpoint?: LocalEndpoint;
 }
 
 /** One collection (tree) a store holds, as its own ledgers record it. */
@@ -184,11 +190,32 @@ export interface CollectionRecord {
 
 export type LoadHashes = { sha256: string; suffix: string };
 
+export function writeBatch(
+  store: Store,
+  work: (recovered?: boolean) => Promise<void>,
+): Promise<void> {
+  return store.batch ? store.batch(work) : work();
+}
+
+/** Run write preflight after recovering any interrupted batch. Read-only operations bypass it. */
+export async function readForWrite<T>(store: Store, read: () => Promise<T>): Promise<T> {
+  let result!: T;
+  await writeBatch(store, async () => {
+    result = await read();
+  });
+  return result;
+}
+
 export interface Store {
   /** Open existing tables without creating any. */
   warm?(signal?: AbortSignal): Promise<void>;
   /** Probe the store root on each call. */
   ready?(): Promise<boolean>;
+  /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
+  batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
+  /** A persistent root's format and last writer. Return undefined only before the first
+   * write or for nonpersistent stores. Local status and served operations reject adapters without this method. */
+  format(): Promise<IndexFormat | undefined>;
   /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
   readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */
@@ -201,11 +228,19 @@ export interface Store {
   remove(keys: string[]): Promise<void>;
   /** Removes every row of these paths in one tree. */
   removePaths(tree: string, paths: string[]): Promise<void>;
-  /** With neither vector nor text, returns filtered rows in key order. */
+  /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
+  /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
+  scan?(filter: FilterTerm[]): AsyncIterable<Hit[]>;
+  /** When supported, look up sidecars without reading vectors or text. */
+  sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
   builtFrom(tree: string): Promise<BuiltFrom | undefined>;
   sources(tree: string): Promise<SourceRow[]>;
+  /** The ledger records for just these paths, across origins. */
+  sourcesByPaths?(tree: string, paths: string[]): Promise<SourceRow[]>;
+  /** Pages of paths held by one origin, for reconciling a complete listing. */
+  sourcePaths?(tree: string, origin: string): AsyncIterable<string[]>;
   putSources(rows: SourceRow[]): Promise<void>;
   removeSources(tree: string, paths: string[]): Promise<void>;
   /**
@@ -218,6 +253,8 @@ export interface Store {
    * other trees and the embedder record stay. The caller holds the write lock.
    */
   resetTree(tree: string, o: { keepVectors: boolean }): Promise<void>;
+  /** As resetTree, preserving paths held by other origins. */
+  resetOrigin?(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void>;
   /** Cached vectors of one embedder (`<id>@<revision>`), by `sha256` and `view`. */
   cachedVectors(
     embedder: string,
@@ -232,4 +269,25 @@ export interface Store {
   removeJobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
+}
+
+/** A failed write can leave searchable rows without a source. Only another origin's ledger entry protects a path. */
+export async function resetOriginPaths(
+  store: Store & Required<Pick<Store, "sourcePaths">>,
+  tree: string,
+  origin: string,
+  rows: AsyncIterable<string[]>,
+  protectedPaths: (paths: string[]) => Promise<Set<string>>,
+  clearBuild: () => Promise<void>,
+): Promise<void> {
+  for await (const page of rows) {
+    const paths = [...new Set(page)];
+    const keep = await protectedPaths(paths);
+    const remove = paths.filter((path) => !keep.has(path));
+    if (remove.length) await store.removePaths(tree, remove);
+  }
+  for await (const paths of store.sourcePaths(tree, origin)) {
+    await store.removeSources(tree, paths);
+  }
+  await clearBuild();
 }

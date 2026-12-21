@@ -12,9 +12,11 @@ import {
   type EmbedderInput,
   embedderKey,
   hostedOf,
-  inputsOf,
+  indexedInputs,
+  passageModelOf,
   type JobSegment,
 } from "./embedder.ts";
+import { passageInput, passages, type PassageModel } from "./passages.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import {
   type Anchor,
@@ -30,6 +32,7 @@ import {
   viewKind,
   viewSha256,
 } from "./source.ts";
+import { readForWrite, writeBatch } from "./store.ts";
 import type {
   CachedVector,
   EmbedderRecord,
@@ -96,6 +99,10 @@ export interface RefreshOptions {
   onProgress?: (done: number, total: number) => void;
   /** Paths neither removed nor refreshed: their rows and sources stay as they are. */
   skip?: ReadonlySet<string>;
+  /** Freshness and ownership checked under the write lock. */
+  changes?: Changes;
+  /** A partial update leaves unlisted documents alone. */
+  partial?: boolean;
   /** Whether to record built-from (default true). */
   recordBuiltFrom?: boolean;
 }
@@ -106,24 +113,11 @@ function contextSuffix(views: LoadedView[]): string {
   return labels.length ? `:${sha256Hex(JSON.stringify(labels))}` : "";
 }
 
-/** The items whose version or meta differ from what `known` holds, or that it lacks. */
-export function staleDocuments(
-  known: Map<string, SourceRow>,
-  items: SourceDocument[],
-  fields: Fields,
-): SourceDocument[] {
-  return items.filter((item) => {
-    const s = known.get(item.path);
-    return (
-      !s || s.version !== item.version || s.meta.split(":", 1)[0] !== documentMeta(item, fields)
-    );
-  });
-}
-
 export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   id: e.id,
   revision: e.revision,
   dimension: e.dimension,
+  ...(e.localEndpoint && { localEndpoint: e.localEndpoint }),
   ...(hostedOf(e) ? { retention: hostedOf(e)?.retention } : {}),
 });
 
@@ -246,6 +240,7 @@ interface Piece {
   /** What is embedded: bytes for an image or audio, a string for text; none when the view carries none. */
   content?: Uint8Array | string;
   context?: string;
+  passage?: { sha256: string; content: string };
   /** Original passage text. */
   text: string;
   /** An image's width times height, as the view says. */
@@ -255,7 +250,16 @@ interface Piece {
 }
 
 /** With `counting`, a media view without bytes still counts as content to embed. */
-function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] {
+function piecesOf(
+  views: LoadedView[],
+  item: SourceDocument,
+  fields: Fields,
+  model: PassageModel | undefined,
+  counting = false,
+): Piece[] {
+  const anchored =
+    model && item.textInViews && views.some((v) => modalityOf(viewKind(v)) === "text");
+  const text = anchored ? "" : documentText(item, fields);
   const pieces: Piece[] = views.map((v) => {
     const kind = viewKind(v);
     const modality = modalityOf(kind);
@@ -277,6 +281,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
       ...(v.seconds !== undefined && { seconds: v.seconds }),
     };
   });
+  if (anchored) return pieces;
   pieces.push({
     view: views[0]?.view ?? "",
     // A document without views has only this row, keyed by the empty view.
@@ -311,21 +316,22 @@ interface Wanted {
 }
 
 /** The distinct content one space embeds or reads from its cache for these pieces, by cache key. */
-function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
-  const takes = inputsOf(space);
+function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<string, Wanted> {
+  const takes = indexedInputs(space, spaces);
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
     checkDeadline();
     if (!takes.includes(p.modality)) continue;
     const view = VECTOR_TAG[p.modality];
-    const key = vecKey(p.sha256, view);
-    if (p.content === undefined && out.has(key)) continue;
+    const { sha256, content } = space.passageModel && p.passage ? p.passage : p;
+    const key = vecKey(sha256, view);
+    if (content === undefined && out.has(key)) continue;
     const seconds = secondsOf(p.anchor) ?? p.seconds;
     out.set(key, {
-      sha256: p.sha256,
+      sha256,
       view,
       modality: p.modality,
-      ...(p.content !== undefined && { content: p.content }),
+      ...(content !== undefined && { content }),
       ...(seconds !== undefined && { seconds }),
       ...(p.pixels !== undefined && { pixels: p.pixels }),
     });
@@ -351,7 +357,7 @@ async function missingBy(
   return Promise.all(
     spaces.map(async (space) => {
       checkDeadline();
-      const wanted = wantedBy(space, pieces);
+      const wanted = wantedBy(space, spaces, pieces);
       const cached = new Map<string, Float32Array>();
       const segmented = new Map<string, JobSegment[]>();
       const submitted = new Set<string>();
@@ -409,25 +415,124 @@ async function missingBy(
   );
 }
 
-/** Throws `invalid_input` when an item's path is held by a document of another origin. */
-export function assertNotHeldElsewhere(
-  held: SourceRow[],
+const SOURCE_BATCH = 256;
+
+export async function removeDocuments(
+  store: Store,
+  tree: string,
+  paths: string[],
+  origin: string,
+): Promise<void> {
+  for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
+    const page = paths.slice(i, i + SOURCE_BATCH);
+    await writeBatch(store, async (recovered) => {
+      if (recovered)
+        await checkOwners(
+          store,
+          tree,
+          page.map((path) => ({ path, id: path })),
+          origin,
+        );
+      await store.removePaths(tree, page);
+      await store.removeSources(tree, page);
+    });
+  }
+}
+
+export async function* sourceBatches<T>(
+  store: Store,
+  tree: string,
+  items: T[],
+  pathOf: (item: T) => string,
+) {
+  if (!items.length) return;
+  if (!store.sourcesByPaths) {
+    const rows = await store.sources(tree);
+    yield { batch: items, held: new Map(rows.map((row) => [row.path, row])) };
+    return;
+  }
+  for (let i = 0; i < items.length; i += SOURCE_BATCH) {
+    checkDeadline();
+    const batch = items.slice(i, i + SOURCE_BATCH);
+    const paths = batch.map(pathOf);
+    const rows = await store.sourcesByPaths(tree, paths);
+    yield { batch, held: new Map(rows.map((row) => [row.path, row])) };
+  }
+}
+
+async function missingPaths(
+  store: Store,
+  tree: string,
+  origin: string,
+  listed: Set<string>,
+): Promise<string[]> {
+  if (!store.sourcePaths) {
+    return (await store.sources(tree))
+      .filter((s) => s.origin === origin && !listed.has(s.path))
+      .map((s) => s.path);
+  }
+  const gone: string[] = [];
+  for await (const page of store.sourcePaths(tree, origin)) {
+    checkDeadline();
+    for (const path of page) if (!listed.has(path)) gone.push(path);
+  }
+  return gone;
+}
+
+interface Changes {
+  stale: SourceDocument[];
+  previous: Map<string, Pick<SourceRow, "sha256" | "meta">>;
+}
+
+function checkOwner(id: string, row: SourceRow | undefined, origin: string) {
+  if (row && row.origin !== origin) {
+    throw new GroveIndexError(
+      "invalid_input",
+      `Document "${id}" is held by origin "${row.origin}".`,
+      { details: { id, origin: row.origin, by: origin } },
+    );
+  }
+}
+
+async function checkOwners(
+  store: Store,
+  tree: string,
+  items: Pick<SourceDocument, "path" | "id">[],
+  origin: string,
+) {
+  for await (const { batch, held } of sourceBatches(store, tree, items, (item) => item.path)) {
+    for (const item of batch) checkOwner(item.id, held.get(item.path), origin);
+  }
+}
+
+/** Check the whole listing before mutation. Only stale content needs the old digests. */
+export async function sourceChanges(
+  store: Store,
+  tree: string,
   items: SourceDocument[],
   origin: string,
-): void {
-  const byPath = new Map(held.map((s) => [s.path, s.origin]));
-  for (const item of items) {
-    const other = byPath.get(item.path);
-    if (other !== undefined && other !== origin) {
-      throw new GroveIndexError(
-        "invalid_input",
-        `Document "${item.id}" is held by origin "${other}".`,
-        {
-          details: { id: item.id, origin: other, by: origin },
-        },
-      );
+  fields: Fields,
+  rebuild = false,
+  hasContent: (item: SourceDocument) => boolean = () => true,
+): Promise<Changes> {
+  const stale: SourceDocument[] = [];
+  const previous: Changes["previous"] = new Map();
+  for await (const { batch, held } of sourceBatches(store, tree, items, (item) => item.path)) {
+    for (const item of batch) {
+      const row = held.get(item.path);
+      checkOwner(item.id, row, origin);
+      if (!rebuild && row) {
+        if (
+          row.version === item.version &&
+          row.meta.split(":", 1)[0] === documentMeta(item, fields)
+        )
+          continue;
+        if (hasContent(item)) previous.set(item.path, { sha256: row.sha256, meta: row.meta });
+      }
+      stale.push(item);
     }
   }
+  return { stale, previous };
 }
 
 /** Brings one tree's rows up to date. Returns what it did; writes nothing when nothing changed. */
@@ -444,25 +549,25 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   };
   const skip = o.skip ?? new Set<string>();
   const items = (await source.list()).filter((i) => !skip.has(i.path));
-  const all = await store.sources(tree);
-  assertNotHeldElsewhere(all, items, originOf(source));
-  const known = new Map(
-    all.filter((s) => s.origin === originOf(source) && !skip.has(s.path)).map((s) => [s.path, s]),
-  );
-  const listed = new Set(items.map((i) => i.path));
-
-  const gone = [...known.keys()].filter((p) => !listed.has(p));
-  if (gone.length > 0) {
-    await store.removePaths(tree, gone);
-    await store.removeSources(tree, gone);
-    stats.removed = gone.length;
+  const changes =
+    o.changes ??
+    (await readForWrite(store, () => sourceChanges(store, tree, items, originOf(source), fields)));
+  if (!o.partial) {
+    const listed = new Set(items.map((i) => i.path));
+    for (const path of skip) listed.add(path);
+    const gone = await missingPaths(store, tree, originOf(source), listed);
+    await removeDocuments(store, tree, gone, originOf(source));
+    stats.removed += gone.length;
   }
 
-  const stale = staleDocuments(known, items, fields);
+  const stale = changes.stale.filter((item) => !skip.has(item.path));
   for (let i = 0; i < stale.length; i += BATCH) {
-    await refreshBatch(o, stale.slice(i, i + BATCH), known, stats);
+    await refreshBatch(o, stale.slice(i, i + BATCH), changes.previous, stats);
     o.onProgress?.(Math.min(i + BATCH, stale.length), stale.length);
   }
+
+  // Callers optimize after document writes or removals. Version-only batches also replace sources.
+  if (stale.length && stats.written + stats.removed === 0) await store.optimize();
 
   if (
     o.recordBuiltFrom !== false &&
@@ -561,21 +666,19 @@ export async function pendingWork(o: {
   fields: Fields;
   tree: string;
   rebuild?: boolean;
+  changes?: Changes;
   /** Which spaces to measure (tokens, pixels, seconds), and how; a space it returns nothing for is only counted. */
   measure?: (space: Embedder) => Measure | undefined;
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
   checkDeadline();
-  const all = await store.sources(tree);
+  const { stale, previous } =
+    o.changes ?? (await sourceChanges(store, tree, items, originOf(source), fields, o.rebuild));
   checkDeadline();
-  assertNotHeldElsewhere(all, items, originOf(source));
-  const known = new Map(
-    (o.rebuild ? [] : all.filter((s) => s.origin === originOf(source))).map((s) => [s.path, s]),
-  );
-  const listed = new Set(items.map((i) => i.path));
-  const gone = [...known.keys()].filter((p) => !listed.has(p)).sort();
-  const stale = staleDocuments(known, items, fields);
+  const gone = o.rebuild
+    ? []
+    : (await missingPaths(store, tree, originOf(source), new Set(items.map((i) => i.path)))).sort();
 
   const hashed = memoFor(store, source);
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
@@ -584,16 +687,17 @@ export async function pendingWork(o: {
   let transcribeSeconds = 0;
   for (const item of stale) {
     checkDeadline();
-    const loaded = await source.load(item);
+    const model = passageModelOf(o.embedders);
+    const loaded = await source.load(item, model);
     checkDeadline();
     const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
     const suffix = contextSuffix(loaded.views);
     hashed.set(hashKey(tree, item), { sha256, suffix });
     const meta = documentMeta(item, fields) + suffix;
-    const was = known.get(item.path);
+    const was = previous.get(item.path);
     changed.push([item.path, item.version, meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
-    pieces.push(...piecesOf(loaded.views, documentText(item, fields), true));
+    pieces.push(...preparePassages(model, item, piecesOf(loaded.views, item, fields, model, true)));
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       for (const v of loaded.views) {
         if (viewKind(v) === "audio") transcribeSeconds += secondsOf(v.anchor) ?? 0;
@@ -683,17 +787,48 @@ function leadAudio(views: LoadedView[]): Uint8Array {
 function passageContext(item: SourceDocument, piece: Piece): string {
   if (piece.context !== undefined) return piece.context;
   const title =
-    [item.fields?.title, item.fields?.name, item.path.split("/").at(-1)].find(
+    [item.passageTitle, item.fields?.title, item.fields?.name, item.path.split("/").at(-1)].find(
       (value): value is string => typeof value === "string" && value.trim() !== "",
     ) ?? item.id;
   const path = piece.anchor && "section" in piece.anchor ? piece.anchor.section : [];
   return [title, ...path].join(" › ");
 }
 
+// Canonical views have already been split at source boundaries. Arbitrary source views,
+// document fields and generated transcript segments still need the same window guard.
+function preparePassages(
+  model: PassageModel | undefined,
+  item: SourceDocument,
+  pieces: Piece[],
+): Piece[] {
+  if (!model) return pieces;
+  return pieces.flatMap((piece): Piece[] => {
+    if (piece.modality !== "text") return [piece];
+    const label = passageContext(item, piece);
+    const input = passageInput(model, label, piece.text);
+    if (model.count(input) <= model.window) {
+      return [{ ...piece, context: label, passage: { content: input, sha256: sha256Hex(input) } }];
+    }
+    const [title = "", ...path] = label.split(" › ");
+    return passages(model, title, path, piece.text).map(({ text, context }, i) => {
+      const content = passageInput(model, context, text);
+      return {
+        ...piece,
+        keyView: i === 0 ? piece.keyView : `${piece.keyView}#p${i}`,
+        text,
+        context,
+        content: text,
+        sha256: sha256Hex(text),
+        passage: { content, sha256: sha256Hex(content) },
+      };
+    });
+  });
+}
+
 async function refreshBatch(
   o: RefreshOptions,
   batch: SourceDocument[],
-  known: Map<string, SourceRow>,
+  previous: Changes["previous"],
   stats: RefreshStats,
 ): Promise<void> {
   const { store, embedders, source, fields, tree } = o;
@@ -709,7 +844,7 @@ async function refreshBatch(
     const memo = hashed.get(key);
     hashed.delete(key);
     const listedMeta = documentMeta(item, fields);
-    const was = known.get(item.path);
+    const was = previous.get(item.path);
     const identical = (sha: string, meta: string) =>
       was !== undefined && was.sha256 === sha && was.meta === meta;
     // Touched but identical: only the version changes, and the file need not be read again.
@@ -724,12 +859,13 @@ async function refreshBatch(
       });
       continue;
     }
-    const loaded = await source.load(item);
+    const model = passageModelOf(o.embedders);
+    const loaded = await source.load(item, model);
     const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
     const meta = listedMeta + contextSuffix(loaded.views);
     sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
     if (identical(sha256, meta)) continue;
-    const pieces = piecesOf(loaded.views, documentText(item, fields));
+    const pieces = piecesOf(loaded.views, item, fields, model);
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       let language = o.language;
       let detected = language !== undefined;
@@ -762,7 +898,7 @@ async function refreshBatch(
         stats.transcribedSeconds += secondsOf(v.anchor) ?? segments[segments.length - 1]?.endS ?? 0;
       }
     }
-    toWrite.push({ item, sha256, pieces });
+    toWrite.push({ item, sha256, pieces: preparePassages(model, item, pieces) });
   }
 
   // Vectors by content: each space's cache first, its embedder only for what it has never seen.
@@ -823,14 +959,14 @@ async function refreshBatch(
     else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
     else stats.embeddedTexts += c.todo.length;
   });
-  for (const [ek, vectors] of fresh) await store.cacheVectors(ek, vectors);
 
   const rows: Row[] = toWrite.flatMap(({ item, sha256, pieces }) =>
     pieces.flatMap((p) => {
       const vectors: Row["vectors"] = {};
       for (const space of embedders) {
-        if (!inputsOf(space).includes(p.modality)) continue;
-        const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
+        if (!indexedInputs(space, embedders).includes(p.modality)) continue;
+        const hash = space.passageModel && p.passage ? p.passage.sha256 : p.sha256;
+        const vec = bySpace.get(space.id)?.get(vecKey(hash, VECTOR_TAG[p.modality]));
         if (vec) vectors[space.id] = vec;
       }
       const context = p.modality === "text" ? passageContext(item, p) : "";
@@ -839,7 +975,8 @@ async function refreshBatch(
         id: item.id,
         uri: item.uri,
         path: item.path,
-        sha256,
+        // A media lookup must identify this view, never the enclosing document or its version.
+        sha256: p.modality === "text" ? sha256 : p.sha256,
         viewKind: p.kind,
         text: p.text,
         ...(context && { searchText: `${context}\n${p.text}` }),
@@ -848,6 +985,7 @@ async function refreshBatch(
         ) as Row["fields"],
         provenance: { ...item.provenance, origin },
         ...(item.metadata && { metadata: item.metadata }),
+        ...(item.sidecar && { sidecar: item.sidecar }),
       };
       const timed: Row[] = [];
       const base = startOf(p.anchor);
@@ -879,13 +1017,47 @@ async function refreshBatch(
       ];
     }),
   );
-  // Views can change with the content, so a rewritten file's old rows go first.
-  await store.removePaths(
-    tree,
-    toWrite.map((w) => w.item.path),
-  );
-  await store.upsert(rows);
-  await store.putSources(sources);
+  async function publish(from: number, end: number): Promise<void> {
+    const documents = batch.slice(from, end);
+    const paths = new Set(documents.map((item) => item.path));
+    const writes = toWrite.filter((w) => paths.has(w.item.path));
+    try {
+      await writeBatch(store, async (recovered) => {
+        // Loading content and embedding may have outlived the preflight lease.
+        if (recovered) await checkOwners(store, tree, documents, origin);
+        for (const space of embedders) {
+          const ek = embedderKey(space);
+          const vectors = fresh.get(ek);
+          if (!vectors?.length) continue;
+          const wanted = wantedBy(
+            space,
+            embedders,
+            writes.flatMap((w) => w.pieces),
+          );
+          const mine = vectors.filter((v) => wanted.has(vecKey(v.sha256, v.view)));
+          if (mine.length) await store.cacheVectors(ek, mine);
+        }
+        // Views can change with the content, so a rewritten file's old rows go first.
+        await store.removePaths(
+          tree,
+          writes.map((w) => w.item.path),
+        );
+        await store.upsert(rows.filter((row) => paths.has(row.path)));
+        await store.putSources(sources.slice(from, end));
+      });
+    } catch (error) {
+      // Only capacity rejection before intent publication is safe to subdivide.
+      if (
+        end - from < 2 ||
+        !(error instanceof (await import("./commit-intent.ts")).CheckpointTooLarge)
+      )
+        throw error;
+      const middle = Math.floor((from + end) / 2);
+      await publish(from, middle);
+      await publish(middle, end);
+    }
+  }
+  await publish(0, batch.length);
   stats.written += toWrite.length;
 }
 
@@ -944,17 +1116,15 @@ async function runJobs(
       if (segs.length === 0) return failed("the job returned no embeddings");
       const only = segs[0] as (typeof segs)[number];
       if (segs.length === 1 && only.startS === undefined && only.endS === undefined) {
-        await serial(() => store.cacheVectors(ek, [{ ...key, vec: only.vector }]));
-        await serial(() => store.removeJobs(ek, [key]));
+        await serial(() =>
+          writeBatch(store, async () => {
+            await store.cacheVectors(ek, [{ ...key, vec: only.vector }]);
+            await store.removeJobs(ek, [key]);
+          }),
+        );
         out.set(vecKey(w.sha256, w.view), only.vector);
         continue;
       }
-      await serial(() =>
-        store.cacheVectors(
-          ek,
-          segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
-        ),
-      );
       const record: JobRecord = {
         ...key,
         job,
@@ -963,7 +1133,15 @@ async function runJobs(
           ...(s.endS !== undefined && { endS: s.endS }),
         })),
       };
-      await serial(() => store.recordJobs(ek, [record]));
+      await serial(() =>
+        writeBatch(store, async () => {
+          await store.cacheVectors(
+            ek,
+            segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
+          );
+          await store.recordJobs(ek, [record]);
+        }),
+      );
       out.set(
         vecKey(w.sha256, w.view),
         segs.map((s) => ({

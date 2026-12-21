@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_PUSH_CLI_KEY";
-const KEY = "push-cli-key";
+const KEY = bearer;
 
 interface Run {
   code: number;
@@ -285,7 +286,7 @@ suite("gidx put and remove against a remote index", async (dir) => {
   });
   const server: GroveIndexServer = await startServer({
     indexes: [local],
-    key: KEY,
+    keys,
     host: "127.0.0.1",
   });
   return {

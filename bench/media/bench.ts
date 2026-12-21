@@ -58,12 +58,15 @@ export interface MediaBenchOptions {
   manifest: MediaManifest;
   dir: string;
   embedder: Embedder;
-  audio: Embedder;
+  audio?: Embedder;
+  embedQuery?: boolean;
+  encodeFrame?: (caption: Uint8Array) => Uint8Array;
   transcriber: Transcriber;
   ffmpeg?: string;
   env?: NodeJS.ProcessEnv;
   sceneThreshold?: number;
   slots: Map<string, Bar | null>;
+  onRanking?: (hits: IndexHit[]) => void;
 }
 
 const mean = (xs: number[]): number =>
@@ -90,6 +93,8 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
     ...folder,
     async load(item) {
       const loaded = await folder.load(item);
+      if (o.encodeFrame)
+        for (const v of loaded.views) if (v.image) v.image = o.encodeFrame(v.image);
       const kind = kinds.get(item.id);
       if (kind !== undefined)
         for (const v of loaded.views) if (v.audio) owner.set(sha256Hex(v.audio), kind);
@@ -128,7 +133,7 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
     backend: "local",
     dir: work,
     embedder: o.embedder,
-    spaces: [o.audio],
+    spaces: o.audio ? [o.audio] : [],
     transcriber,
     fields: FOLDER_FIELDS,
     source,
@@ -138,7 +143,8 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
     const files = new Map(o.manifest.clips.map((c) => [c.file, c.id]));
     const rows: QueryRow[] = [];
     for (const q of o.manifest.queries) {
-      const { hits } = await index.find({ words: q.words, limit: 10 });
+      const { hits } = await index.find({ words: q.words, limit: 10, embedQuery: o.embedQuery });
+      o.onRanking?.(hits);
       const byClip = new Map<string, IndexHit>();
       hits.forEach((h) => {
         const clip = files.get(h.id);

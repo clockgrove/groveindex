@@ -51,10 +51,27 @@ const AUDIO_TYPES: Record<string, string> = {
   "audio/x-flac": "flac",
 };
 
-const safeName = (id: string): string => {
+export const safeName = (id: string): string => {
   const s = id.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100);
   return s === "" || s === "." || s === ".." ? "_" : s;
 };
+
+// Legacy saves have no marker. Keep their exact field order and encoding recognizable.
+export function serializeProvenance(fields: Record<string, unknown>): string {
+  const keys = [
+    "provider",
+    "licence",
+    "licenceVersion",
+    "licenceUrl",
+    "attribution",
+    "landing",
+    "creator",
+    "media",
+    "mediaUrl",
+    "gidxPoster",
+  ];
+  return `${JSON.stringify(fields, keys, 2)}\n`;
+}
 
 function extensionOf(contentType: string | null, url: string, audio: boolean): string {
   const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -161,6 +178,7 @@ export async function savePublic(
     ...(hit.url !== undefined && { mediaUrl: hit.url }),
   };
   await writeFile(path, bytes);
-  await writeFile(join(dir, `.${name}.public.json`), `${JSON.stringify(fields, null, 2)}\n`);
+  const provenance = media === "video" ? { ...fields, gidxPoster: name } : fields;
+  await writeFile(join(dir, `.${name}.public.json`), serializeProvenance(provenance));
   return { id: posix.join("public", safeName(provider.id), name), path, fields, calls };
 }

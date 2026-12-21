@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { CAPABILITIES_PATH, operationPath } from "../src/wire.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS } from "./helpers/source.ts";
 
-const KEY = "blob-test-key";
+const KEY = bearer;
 const CAPTION = "red lantern glowing on a wooden porch";
 const BYTES = Buffer.from(CAPTION);
 const HASH = sha256Hex(BYTES);
@@ -62,7 +63,7 @@ describe("a GroveIndex server with a blob source", () => {
   ) {
     const server = await startServer({
       indexes: [index],
-      key: KEY,
+      keys,
       host: "127.0.0.1",
       ...(blobSource !== undefined && { blobSource }),
     });
@@ -241,7 +242,7 @@ describe("a GroveIndex server with a blob source", () => {
       { uri: "gs://b" },
     ]) {
       await assert.rejects(
-        startServer({ indexes: [await local()], key: KEY, blobSource }),
+        startServer({ indexes: [await local()], keys, blobSource }),
         (e: unknown) => e instanceof GroveIndexError && e.code === "store_settings_invalid",
       );
     }

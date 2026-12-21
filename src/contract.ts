@@ -3,9 +3,13 @@
  */
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
+import type { Providers } from "./device.ts";
 import type { CollectionInfo } from "./collections.ts";
+import { searchPage } from "./search-page.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { EmbedderInput } from "./embedder.ts";
+import type { IndexFormat } from "./index-format.ts";
+import type { PassageModel } from "./passages.ts";
+import type { EmbedderInput, LocalEndpoint } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
@@ -17,14 +21,21 @@ import {
   type MediaKind,
   type Source,
   type SourceDocument,
-  type SourceOmission,
+  type ListingOmission,
   SourceOmitted,
   sha256Hex,
   type ViewKind,
   viewKind,
   viewSha256,
 } from "./source.ts";
-import type { BuiltFrom, FieldValue, Fields, FilterTerm, Provenance } from "./store.ts";
+import type {
+  BuiltFrom,
+  FieldValue,
+  Fields,
+  FilterTerm,
+  Provenance,
+  SidecarFields,
+} from "./store.ts";
 
 export type { Provenance } from "./store.ts";
 import { transcriberNotNamed } from "./transcriber.ts";
@@ -71,6 +82,7 @@ export interface IndexDescription {
  * vector in the named space (the first space when absent).
  */
 export type Example =
+  | { sha256: string }
   | { id: string }
   | { uri: string }
   | { image: string }
@@ -83,6 +95,7 @@ export type Example =
  * may be sent as its `sha256` and `mediaType` alone, for a server with a blob source to read.
  */
 export interface SyncView {
+  context?: string;
   view: string;
   kind?: ViewKind;
   anchor?: Anchor;
@@ -115,7 +128,10 @@ export interface SyncDocument {
   uri: string;
   version: string;
   text?: string;
+  textInViews?: boolean;
+  passageTitle?: string;
   fields?: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
   content?: SyncContent;
@@ -147,8 +163,8 @@ export interface HeldViewsResult {
 
 /** `needed` lists the ids whose content the backend still wants. */
 export interface SyncResult {
-  /** Files omitted from this listing by syncSource, when any. */
-  leftOut?: SourceOmission[];
+  /** Files, sidecars and individual fields omitted during sync. */
+  leftOut?: ListingOmission[];
   needed: string[];
   written: number;
   removed: number;
@@ -240,8 +256,14 @@ export interface PendingResult {
 }
 
 export interface FindQuery extends ReadOptions {
+  mode?: "hybrid" | "keyword" | "vector";
+  minScore?: number;
+  cursor?: string;
+  include?: "documentText"[];
+  /** On a server, search these collections in place of the route collection. */
+  collections?: string[];
   /** findAcross requests extra results while retaining the caller's limit and example grouping. */
-  merge?: { limit: number; examples: number[] };
+  merge?: { limit?: number; examples: number[] };
   words?: string;
   like?: Example | Example[];
   where?: string | string[];
@@ -318,8 +340,10 @@ export interface IndexHit {
   media: ViewKind;
   /** Where in the document that view lies. */
   anchor?: Anchor;
-  fields: Record<string, FieldValue>;
+  fields: Record<string, FieldValue | boolean>;
+  /** The matched passage. */
   text?: string;
+  documentText?: string;
   provenance: Provenance;
   metadata?: Record<string, unknown>;
   signals: Signal[];
@@ -333,12 +357,37 @@ export interface IndexFreshness {
 }
 
 export interface FindResult {
+  /** Internal paging information for findAcross. Only unranked results have a total. */
+  merge?: { limit: number; total?: number };
+  nextCursor?: string;
   hits: IndexHit[];
   fresh: boolean;
   indexes: IndexFreshness[];
 }
 
+export interface StoredDocument {
+  id: string;
+  uri: string;
+  fields: Record<string, FieldValue | boolean>;
+  metadata?: Record<string, unknown>;
+}
+
+export interface GetRequest extends Pick<FindQuery, "where" | "filter"> {
+  id: string;
+}
+
+export interface ListRequest extends Pick<FindQuery, "where" | "filter"> {
+  offset?: number;
+  limit?: number;
+}
+
+export interface ListResult {
+  documents: StoredDocument[];
+  nextOffset?: number;
+}
+
 export interface RankRequest extends ReadOptions {
+  filter?: FilterTerm[];
   ids: string[];
 }
 
@@ -367,7 +416,14 @@ export interface StatusOptions extends ReadOptions {
   checkDrift?: boolean;
 }
 
-export type BaselinePieceName = "siglip2" | "clap" | "speech" | "ffmpeg" | "browser";
+export type BaselinePieceName =
+  | "siglip2"
+  | "text"
+  | "reranker"
+  | "clap"
+  | "speech"
+  | "ffmpeg"
+  | "browser";
 
 export interface BaselinePiece {
   /** Present with its pinned size; not hashed. */
@@ -389,9 +445,13 @@ export interface BaselineReadiness {
 }
 
 export interface IndexStatus {
+  /** The persistent store's format and last writer, once initialized. */
+  format?: IndexFormat;
   collection: string;
   backend: string;
   embedder: EmbedderIdentity;
+  /** The endpoint that made the stored text vectors. */
+  localEndpoint?: LocalEndpoint & { dimension: number };
   recordedEmbedder: { id: string; revision: string; dimension: number } | null;
   documents: number;
   builtFrom: BuiltFrom | null;
@@ -400,6 +460,8 @@ export interface IndexStatus {
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */
   baseline?: BaselineReadiness;
+  /** Last provider recorded for each local model in this folder surface's models directory. */
+  providers?: Providers;
   /** The source's conversions, when it converts. */
   conversion?: ConversionStatus;
   /** The retention terms each hosted embedder and converter this index used worked under; absent when none is hosted. */
@@ -409,6 +471,10 @@ export interface IndexStatus {
 }
 
 export interface Index {
+  /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
+  format?(): Promise<IndexFormat | undefined>;
+  /** Local source preparation only. Never sent to a remote index. */
+  readonly passageModel?: PassageModel | undefined;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   /** Probe live store and model state without starting a load. */
@@ -420,12 +486,17 @@ export interface Index {
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  get(request: GetRequest): Promise<StoredDocument | null>;
+  list(request?: ListRequest): Promise<ListResult>;
+  hasMedia?(request: { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
+  /** Delegate a joint query when only the server can inspect the collections' spaces. */
+  findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
   exampleVector(
     example: Example,
     space?: string,
-    options?: ReadOptions & { embedQuery?: boolean },
+    options?: ReadOptions & { embedQuery?: boolean; filter?: FilterTerm[] },
   ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
@@ -497,20 +568,43 @@ const SIGNAL_ORDER: Record<SignalName, number> = {
 const spaceLabels = (d: IndexDescription): string[] =>
   d.spaces.map((x) => `${x.id}@${x.revision}`).sort();
 
+// A tenant read slot covers the entire fan-out, including siblings of a failed request.
+async function settleReads<T>(reads: Promise<T>[]): Promise<T[]> {
+  const results = await Promise.allSettled(reads);
+  return results.map((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
+
 /** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
   return withDeadline(query, () => searchIndexes(indexes, query));
 }
 
 async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindResult> {
+  let page = searchPage(query);
   const [first] = indexes;
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
   if (indexes.length === 1) return first.find({ ...query, ...readOptions() });
 
-  const described = await Promise.all(indexes.map((i) => i.describe(readOptions())));
+  let described: IndexDescription[];
+  try {
+    described = await settleReads(indexes.map(async (i) => i.describe(readOptions())));
+  } catch (error) {
+    if (error instanceof GroveIndexError && error.code === "forbidden") {
+      const delegated = first.findTogether?.(indexes, { ...query, ...readOptions() });
+      if (delegated) return delegated;
+    }
+    throw error;
+  }
+  const access = query.filter?.filter((term) => term.access);
   const base = described[0] as IndexDescription;
   for (const d of described) {
     if (JSON.stringify(spaceLabels(d)) !== JSON.stringify(spaceLabels(base))) {
+      if (access?.length) {
+        throw new GroveIndexError("embedder_changed", "The indexes use different embedders.");
+      }
       throw new GroveIndexError(
         "embedder_changed",
         `The indexes were built by different embedders: ${spaceLabels(base).join(", ")} and ${spaceLabels(d).join(", ")}.`,
@@ -533,7 +627,8 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
       for (const index of indexes) {
         const vector = await index.exampleVector(example, space.id, {
           ...readOptions(),
-          embedQuery: query.embedQuery,
+          ...(query.embedQuery === true && { embedQuery: true }),
+          ...(access?.length && { filter: access }),
         });
         if (vector === null) continue;
         resolved.push({ vector, space: space.id });
@@ -551,37 +646,107 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     }
   }
 
-  const limit = query.limit ?? 20;
-  const results = await Promise.all(
-    indexes.map((i) =>
-      i.find({
+  const { limit } = page;
+  const pool = poolFor(limit);
+  // Each remote request respects the page limit. Apply the score floor only after fusion.
+  const unranked = !query.words?.trim() && !resolved.length;
+  const results = await settleReads(
+    indexes.map(async (index, at) => {
+      const local = described[at]?.backend === "local";
+      const request = {
         ...query,
         ...readOptions(),
+        minScore: unranked ? query.minScore : undefined,
+        cursor: undefined,
         like: resolved.length === 0 ? undefined : resolved,
-        limit: poolFor(limit),
-        merge: { limit, examples: callerOf },
-      }),
-    ),
+        limit: local && !unranked ? pool : query.limit,
+        merge: { limit: local ? limit : query.limit, examples: callerOf },
+      };
+      const result = await index.find(request);
+      if (unranked) return { ...result, index, request };
+      const hits = [...result.hits];
+      let cursor = result.nextCursor;
+      while (cursor !== undefined && hits.length < pool) {
+        const next = await index.find({ ...request, ...readOptions(), cursor });
+        if (!next.hits.length) break;
+        hits.push(...next.hits);
+        cursor = next.nextCursor;
+      }
+      return { ...result, index, request, hits: hits.slice(0, pool) };
+    }),
   );
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
+
+  if (query.limit === undefined) {
+    const effective = Math.min(limit, ...results.map((r) => r.merge?.limit ?? limit));
+    page = searchPage({ ...query, limit: effective });
+  }
+
+  if (unranked) {
+    const hits: IndexHit[] = [];
+    let skip = page.offset;
+    for (const [at, result] of results.entries()) {
+      const total = result.merge?.total;
+      if (total !== undefined && skip >= total) {
+        skip -= total;
+        continue;
+      }
+      let chunk: FindResult = result;
+      // Built-in indexes report the count, so a deep page never replays earlier pages.
+      if (total !== undefined && skip > 0) {
+        chunk = await result.index.find({
+          ...result.request,
+          ...readOptions(),
+          cursor: String(skip),
+        });
+        skip = 0;
+      }
+      for (;;) {
+        const start = Math.min(skip, chunk.hits.length);
+        skip -= start;
+        const end = start + page.limit - hits.length;
+        for (const hit of chunk.hits.slice(start, end))
+          hits.push({ ...hit, rank: page.offset + hits.length + 1 });
+        if (hits.length === page.limit) {
+          const more =
+            chunk.nextCursor !== undefined ||
+            end < chunk.hits.length ||
+            results.slice(at + 1).some((r) => r.hits.length);
+          return {
+            hits,
+            fresh,
+            indexes: freshness,
+            ...(more && { nextCursor: String(page.offset + hits.length) }),
+          };
+        }
+        if (!chunk.nextCursor || !chunk.hits.length) break;
+        chunk = await result.index.find({
+          ...result.request,
+          ...readOptions(),
+          cursor: chunk.nextCursor,
+        });
+      }
+    }
+    return { hits, fresh, indexes: freshness };
+  }
 
   const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
   const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
 
   if (!all.some((a) => a.hit.signals.length > 0)) {
-    const hits = all.slice(0, limit).map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
-    return { hits, fresh, indexes: freshness };
+    const hits = all.map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
+    return { ...page.slice(hits), fresh, indexes: freshness };
   }
 
   const keys = new Map<string, Signal>();
   for (const { hit } of all) for (const s of hit.signals) keys.set(signalKey(s), s);
   if (results.filter((r) => r.hits.length > 0).length === 1) {
     // A lone ranking is raw locally, but merged scores have always been reciprocal ranks.
-    const hits = all
-      .slice(0, limit)
-      .map(({ hit }, i) => (keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit));
-    return { hits, fresh, indexes: freshness };
+    const hits = all.map(({ hit }, i) =>
+      keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit,
+    );
+    return { ...page.slice(hits), fresh, indexes: freshness };
   }
 
   const docKey = (h: IndexHit): string => `${h.collection}\0${h.id}`;
@@ -601,7 +766,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     ranked(fuseHits(lists).sort((a, b) => b.score - a.score || byOrigin(a, b)));
 
   const spaceIndex = (name: string | undefined): number =>
-    base.spaces.findIndex((x) => x.id === name);
+    base?.spaces.findIndex((x) => x.id === name) ?? -1;
   const ordered = [...keys.values()].sort(
     (a, b) =>
       SIGNAL_ORDER[a.signal] - SIGNAL_ORDER[b.signal] ||
@@ -631,7 +796,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     fuse,
     requested,
   );
-  return { hits: ranked(fused.slice(0, limit)), fresh, indexes: freshness };
+  return { ...page.slice(ranked(fused)), fresh, indexes: freshness };
 }
 
 /** The source document a sync entry describes: what both the server and a caller compose its text from. */
@@ -642,7 +807,10 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     path: d.id,
     version: d.version,
     ...(d.text !== undefined && { text: d.text }),
+    ...(d.textInViews !== undefined && { textInViews: d.textInViews }),
+    ...(d.passageTitle !== undefined && { passageTitle: d.passageTitle }),
     ...(d.fields !== undefined && { fields: d.fields }),
+    ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
     ...(d.provenance !== undefined && { provenance: d.provenance }),
   };
 }
@@ -651,7 +819,10 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
   return docs.map((d) => {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
     if (d.text !== undefined) entry.text = d.text;
+    if (d.textInViews !== undefined) entry.textInViews = d.textInViews;
+    if (d.passageTitle !== undefined) entry.passageTitle = d.passageTitle;
     if (d.fields !== undefined) entry.fields = d.fields;
+    if (d.sidecar !== undefined) entry.sidecar = d.sidecar;
     if (d.provenance !== undefined) entry.provenance = d.provenance;
     return entry;
   });
@@ -674,6 +845,7 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
+  if (v.context !== undefined) out.context = v.context;
   return out;
 }
 
@@ -695,13 +867,14 @@ function assertKeepsLocal(d: IndexDescription): void {
 }
 
 async function loadContent(
+  index: Index,
   source: Source,
   doc: SourceDocument,
   includeBytes: boolean,
-  leftOut?: SourceOmission[],
+  leftOut?: ListingOmission[],
 ): Promise<SyncContent | undefined> {
   try {
-    const loaded = await source.load(doc);
+    const loaded = await source.load(doc, index.passageModel);
     return {
       sha256: loaded.sha256 ?? sha256Hex(loaded.bytes),
       views: loaded.views.map((v) => syncView(v, includeBytes)),
@@ -728,19 +901,16 @@ export async function syncSource(
   }
   const described = await index.describe();
   if (source.staysLocal === true) assertKeepsLocal(described);
+  const leftOut: ListingOmission[] = [];
+  const collect = (item: ListingOmission) => leftOut.push(item);
+  const docs = await source.list(collect, collect);
   // The first request carries no content, so a gated transcriber's refusal could come only after
   // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
   const t = described.transcriber;
   if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
-    const work = await pendingSource(
-      index,
-      source,
-      o.rebuild === undefined ? {} : { rebuild: o.rebuild },
-    );
+    const work = await pendingListing(index, source, docs, o);
     if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
   }
-  const leftOut: SourceOmission[] = [];
-  const docs = await source.list((item) => leftOut.push(item));
   const head = await source.head?.();
   let documents = listing(docs);
   const byId = new Map(docs.map((d) => [d.id, d]));
@@ -768,7 +938,7 @@ export async function syncSource(
           },
         );
       }
-      const loaded = await loadContent(source, doc, true, leftOut);
+      const loaded = await loadContent(index, source, doc, true, leftOut);
       if (loaded === undefined) byId.delete(id);
       else content.set(id, loaded);
     }
@@ -810,37 +980,43 @@ export async function pendingSource(
   source: Source,
   o: ReadOptions & { rebuild?: boolean } = {},
 ): Promise<PendingResult> {
-  return withDeadline(o, async () => {
-    const docs = await source.list();
-    const documents = listing(docs);
-    const request: SyncRequest = { documents };
-    if (o.rebuild !== undefined) request.rebuild = o.rebuild;
-    if (source.origin !== undefined) request.origin = source.origin;
-    const first = await index.pending({ ...request, ...readOptions() });
-    const needed = new Set(first.needed);
-    checkDeadline();
-    const forecast = source.forecastConversions
-      ? await source.forecastConversions(docs.filter((d) => needed.has(d.id)))
-      : undefined;
-    const withForecast = (r: PendingResult): PendingResult =>
-      forecast === undefined ? r : { ...r, conversion: forecast };
-    if (first.needed.length === 0) return withForecast(first);
+  return withDeadline(o, async () => pendingListing(index, source, await source.list(), o));
+}
 
-    const converting = new Set(forecast?.ids);
-    const withContent: SyncDocument[] = [];
-    for (const [i, doc] of docs.entries()) {
-      const entry = documents[i] as SyncDocument;
-      if (!needed.has(doc.id) || converting.has(doc.id)) {
-        withContent.push(entry);
-        continue;
-      }
-      checkDeadline();
-      const content = await loadContent(source, doc, false);
-      if (content !== undefined) withContent.push({ ...entry, content });
+async function pendingListing(
+  index: Index,
+  source: Source,
+  docs: SourceDocument[],
+  o: { rebuild?: boolean },
+): Promise<PendingResult> {
+  const documents = listing(docs);
+  const request: SyncRequest = { documents };
+  if (o.rebuild !== undefined) request.rebuild = o.rebuild;
+  if (source.origin !== undefined) request.origin = source.origin;
+  const first = await index.pending({ ...request, ...readOptions() });
+  const needed = new Set(first.needed);
+  checkDeadline();
+  const forecast = source.forecastConversions
+    ? await source.forecastConversions(docs.filter((d) => needed.has(d.id)))
+    : undefined;
+  const withForecast = (r: PendingResult): PendingResult =>
+    forecast === undefined ? r : { ...r, conversion: forecast };
+  if (first.needed.length === 0) return withForecast(first);
+
+  const converting = new Set(forecast?.ids);
+  const withContent: SyncDocument[] = [];
+  for (const [i, doc] of docs.entries()) {
+    const entry = documents[i] as SyncDocument;
+    if (!needed.has(doc.id) || converting.has(doc.id)) {
+      withContent.push(entry);
+      continue;
     }
-    const second: SyncRequest = { documents: withContent };
-    if (o.rebuild !== undefined) second.rebuild = o.rebuild;
-    if (source.origin !== undefined) second.origin = source.origin;
-    return withForecast(await index.pending({ ...second, ...readOptions() }));
-  });
+    checkDeadline();
+    const content = await loadContent(index, source, doc, false);
+    if (content !== undefined) withContent.push({ ...entry, content });
+  }
+  const second: SyncRequest = { documents: withContent };
+  if (o.rebuild !== undefined) second.rebuild = o.rebuild;
+  if (source.origin !== undefined) second.origin = source.origin;
+  return withForecast(await index.pending({ ...second, ...readOptions() }));
 }

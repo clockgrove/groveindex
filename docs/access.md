@@ -1,0 +1,112 @@
+# Access
+
+Every HTTP request needs `Authorization: Bearer <credential>`. Use an API key or a [signed token](#signed-tokens). An API key looks like `gidx_<tenantId>_<keyId>_<secret>`. The server selects the tenant from the key. The tenant is `default`, and its id is public. An unknown tenant, an unknown key id and an incorrect secret all return the same 401 `unauthorized`. A valid key outside its permissions gets 403 `forbidden`.
+
+## Configure keys
+
+`gidx keys new` generates a read key by default. Use `--scope write` to allow changes, `--label` for a configuration label and `--collections photos,notes` to restrict collections. Omit the list for all collections. Each invocation returns JSON with a `secret` (the entire bearer credential) and an `entry` for the server. Save the credential privately and put only the entry in the server's `keys` array.
+
+```sh
+credential=$(gidx keys new --scope read --label search)
+printf '%s' "$credential" | jq '{keys: [.entry]}' > server.json
+export GROVEINDEX_API_KEY=$(printf '%s' "$credential" | jq -r .secret)
+unset credential
+gidx serve --config server.json --folder ~/photos
+```
+
+The server entry contains `tenantId`, `keyId`, `secretHash` (hex SHA-256 of the secret segment), `scope`, `label` and any collection or filter restrictions. The server compares digests in constant time. The remote client reads `GROVEINDEX_API_KEY` or the variable selected by `--key-env`.
+
+Deployment scripts can generate the same JSON using the package exports. Store the two secrets separately from the configuration. `gidx signing-keys new` returns the same shape as `createSigningKeyPair()`, with a private Ed25519 PEM and a public entry.
+
+```ts
+import { writeFile } from "node:fs/promises";
+import { createKey, createSigningKeyPair } from "@clockgrove/groveindex";
+
+const api = createKey({ scope: "read", label: "search" });
+const signing = createSigningKeyPair({ maxTokenLifetimeSeconds: 300 });
+const config = {
+  keys: [api.entry],
+  signingKeys: [signing.entry],
+  tokenLifetimeCeilingSeconds: 600,
+};
+await writeFile("server.json", JSON.stringify(config));
+```
+
+## Signed tokens
+
+An app can give each user a short-lived read credential. Keep the private key on the app backend. The server stores only the public entry, so a copy of the server configuration cannot mint tokens.
+
+### Configure a signer
+
+For example, an app stores documents with two declared string fields, `state` and `groupId`. The signer limits all reads to published documents in the `notes` collection. Run this once on the backend in a private directory.
+
+```sh
+umask 077
+pair=$(gidx signing-keys new --max-token-lifetime-seconds 300 --collections notes \
+  --base-filter '[{"field":"state","op":"=","value":"published"}]')
+printf '%s' "$pair" | jq -r .secret > signing.pem
+printf '%s' "$pair" | jq '{keys: [], signingKeys: [.entry], tokenLifetimeCeilingSeconds: 600}' > server.json
+unset pair
+```
+
+Give the server only `server.json`. Use `keys: []` for a token-only deployment or keep existing API entries in `keys`. Each `signingKeys` entry has a unique `keyId`, `tenantId` of `default`, scope `read`, an Ed25519 `publicKey` in SPKI PEM format and a positive `maxTokenLifetimeSeconds`. The operator sets `tokenLifetimeCeilingSeconds` for all signers. Neither limit has a default. A missing limit or a per-key maximum above the ceiling stops startup with `invalid_input`.
+
+Optional restrictions are `collections`, `baseFilter` with the same field typing as [base filters](#base-filters), `expiresAt` in Unix seconds and `revoked: true`. Use `--field-types` to specify field types and `--expires-at` to set the key expiry when generating the pair.
+
+### Mint a token offline
+
+After authenticating a user, the app looks up their group in its own records. For a member of group `g7`, it can issue a two-minute token like this. Derive the filter on the backend and never accept it from the user.
+
+```sh
+credential=$(gidx token --private-key signing.pem --kid "$(jq -r '.signingKeys[0].keyId' server.json)" \
+  --exp "$(($(date +%s) + 120))" --sub u42 \
+  --filter '[{"field":"groupId","op":"=","value":"g7"}]' | jq -r .token)
+```
+
+Send only the token to the user over a secure connection. Anyone holding it can use it as a bearer credential until expiry or revocation. Its claims are readable. The server ANDs the signer's `state` term, the token's `groupId` term and all request filters in each queried collection. Dropping the request filter still returns only published documents in group `g7`.
+
+Tokens allow only `find`, `rank`, `get`, `list` and media by hash, even with no filters. A backend can omit `--filter` on a signer without a base filter for all rows in the allowed collections. Tokens never grant metadata, write, job or MCP access.
+
+### Format and verification
+
+The compact JWS has three base64url segments separated by dots. The protected header has `alg: EdDSA` and `kid` equal to the signer's `keyId`. The server checks the Ed25519 signature with that registered, unexpired and unrevoked key. It rejects every other algorithm.
+
+- `tid` must match the signer's tenant, `default`.
+- `iat` and `exp` are required integer Unix seconds. The CLI sets `iat` at mint time. The operator's `clockSkewSeconds` (default zero) allows a future `iat` only within that tolerance. The lifetime `exp - iat` must be positive and within both limits. The token cannot expire after its signing key.
+- Optional `col` (`--collections`, comma-separated) is an array naming a subset of the signer's collections. Omit it to inherit the signer's collection access.
+- Optional `flt` (`--filter`) is an array of structured `find` filter terms. A `where` string fails verification.
+- Optional `sub` (`--sub`) is an opaque user id logged by the server. It has no effect on access. Optional `jti` (`--jti`) identifies the token.
+
+As with [base filters](#base-filters), the server infers each field's type from the filter terms unless the signer's `fieldTypes` specifies it. For example, set `--field-types '{"revision":"version"}'` when generating the signing key to compare revisions as versions even if only the token filters on `revision`. Every collection queried with the token must declare each access field with the same type across requests. A missing or mismatched declaration returns 401 `unauthorized`.
+
+An expired token returns 401 `token_expired`. Other token verification failures return 401 `unauthorized`. A valid token used outside its permissions gets 403 `forbidden`.
+
+### Rotate signing keys
+
+Generate a new pair, add its public entry alongside the old one and restart the server with the updated configuration. Switch the backend to the new private key and `kid`. Once the last old token expires, remove the old entry and restart. To invalidate all outstanding tokens for a compromised key, set `revoked: true` on its entry and restart immediately.
+
+## Route permissions
+
+Write includes read. Collection restrictions apply to either scope. A base filter limits either scope to the first row.
+
+| Operations                                                                    | Minimum access         |
+| ----------------------------------------------------------------------------- | ---------------------- |
+| `find`, `rank`, `get`, `list`, `media` by hash                                | Read within the filter |
+| `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read        |
+| `put`, `remove`, `sync`, `pending`, `held-views`, all jobs routes             | Unfiltered write       |
+| `/mcp`                                                                        | Unrestricted write     |
+
+The table covers authorization. The [HTTP server](server.md) lists the operations implemented today.
+
+## Base filters
+
+```sh
+gidx keys new --label photos --collections photos \
+  --base-filter '[{"field":"folder","op":"=","value":"lamps"}]'
+```
+
+A `baseFilter` is an array of structured filter terms. The server ANDs all its terms with the request filters. Only write access can set a document's fields. Each referenced field must remain declared with the same type. Key generation records the inferred types in `fieldTypes`. Supply explicit types when needed, for example `--field-types '{"revision":"version"}'`. Every collection must satisfy the terms independently, including in a multi-collection search or when the key names no collections. An unknown field returns `invalid_input`. A missing value fails a comparison, including `!=`.
+
+Hidden ids, URIs and hashes behave like unknown ones. Example hashes resolve only through visible rows. Full-text scoring can still reveal aggregate term statistics across the corpus.
+
+Use `index.get({ id })` or `gidx get <id>` to read a stored document or receive `null`. Use `index.list({ limit, offset })` or `gidx list --limit 20 --offset 0` for pages in id order. Pass the returned `nextOffset` as the next offset until absent. Pages default to 20 documents and allow 1 to 1000. Both commands accept repeatable `--where` and return stored fields without vectors.

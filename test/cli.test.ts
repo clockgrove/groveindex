@@ -1,3 +1,4 @@
+import { bearer, keys, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -20,7 +21,7 @@ import { spokenWav } from "./helpers/wav.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_TEST_KEY";
-const env = { ...process.env, [KEY_VAR]: "secret-key" };
+const env = { ...process.env, [KEY_VAR]: bearer };
 
 interface Run {
   code: number;
@@ -124,6 +125,8 @@ describe("gidx over a folder with audio", () => {
       assert.equal(s.baseline.ready, false);
       assert.deepEqual(Object.keys(s.baseline.pieces), [
         "siglip2",
+        "text",
+        "reranker",
         "clap",
         "speech",
         "ffmpeg",
@@ -133,7 +136,8 @@ describe("gidx over a folder with audio", () => {
         assert.equal(p.installed, false);
       }
       const r = await gidx(args);
-      for (const name of ["siglip2", "clap", "speech", "ffmpeg", "browser"]) {
+      assert.match(r.stdout, /^local text: MiniLM text model [0-9a-f]{40}$/m);
+      for (const name of ["siglip2", "text", "reranker", "clap", "speech", "ffmpeg", "browser"]) {
         assert.match(r.stdout, new RegExp(`^baseline ${name}: missing \\(run gidx setup\\)$`, "m"));
       }
     } finally {
@@ -331,7 +335,7 @@ describe("gidx against gidx serve", () => {
     folder = await makeFolder();
     server = spawn(
       process.execPath,
-      ["src/cli.ts", "serve", "--port", "0", ...common(folder), "--key-env", KEY_VAR],
+      ["src/cli.ts", "serve", "--port", "0", ...common(folder), "--config", await configFile()],
       { cwd: ROOT, env },
     );
     url = await new Promise<string>((resolve, reject) => {
@@ -379,7 +383,7 @@ describe("gidx against gidx serve with audio", () => {
     await writeFile(join(folder, "talk.wav"), spokenWav("hello grove", { leadS: 12 }));
     server = spawn(
       process.execPath,
-      ["src/cli.ts", "serve", "--port", "0", ...common(folder), "--key-env", KEY_VAR],
+      ["src/cli.ts", "serve", "--port", "0", ...common(folder), "--config", await configFile()],
       { cwd: ROOT, env },
     );
     url = await new Promise<string>((resolve, reject) => {
@@ -461,7 +465,7 @@ describe("gidx against a remote index with a hosted space", () => {
   let local: LocalIndex;
   let server: GroveIndexServer;
   before(async () => {
-    process.env[KEY_VAR] = "secret-key";
+    process.env[KEY_VAR] = bearer;
     dir = await tempDir("cli-hosted");
     const fields = {};
     local = await LocalIndex.open({
@@ -473,7 +477,7 @@ describe("gidx against a remote index with a hosted space", () => {
       store: new MemoryStore(fields),
     });
     await syncSource(local, source);
-    server = await startServer({ indexes: [local], key: "secret-key", host: "127.0.0.1" });
+    server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
   });
   after(async () => {
     await server.close();

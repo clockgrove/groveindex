@@ -1,0 +1,311 @@
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { spawn } from "node:child_process";
+import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { extname, join, resolve } from "node:path";
+import { GroveIndexError } from "./errors.ts";
+
+const requests = new AsyncLocalStorage<boolean>();
+
+export function inServer(): boolean {
+  return requests.getStore() === true;
+}
+
+export function serverScope<T>(fn: () => T): T {
+  return requests.run(true, fn);
+}
+
+// Recreate the installed dependency graph under private names. In particular,
+// pnpm links often point outside a package and hoisted installs share a root
+// with unrelated applications. Neither the project nor its ancestors are mounted.
+export function nodeRuntime(sources: string[], dependencies: string[]) {
+  const ext = extname(import.meta.filename);
+  const files: [string, string][] = [
+    [join(import.meta.dirname, "../package.json"), "/app/package.json"],
+  ];
+  const links: [string, string][] = [];
+  for (const name of sources) {
+    files.push([join(import.meta.dirname, name + ext), "/app/src/" + name + ext]);
+  }
+  const packages = new Map<string, string>();
+  function mount(from: string, parent: string, name: string) {
+    const paths = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
+    const location = paths
+      .filter((p) => p.endsWith("/node_modules"))
+      .map((p) => join(p, name))
+      .find((p) => existsSync(join(p, "package.json")));
+    if (!location) return;
+    const root = realpathSync(location);
+    const dest = join(parent, "node_modules", name);
+    const known = packages.get(root);
+    const dir = known ?? "/deps/" + packages.size;
+    links.push([dir + "/pkg", dest]);
+    if (known) return;
+    packages.set(root, dir);
+    files.push([root, dir + "/pkg"]);
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    for (const dep of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies })) {
+      mount(root, dir, dep);
+    }
+  }
+  for (const name of dependencies) mount(import.meta.dirname, "/app", name);
+  return { files, links };
+}
+
+interface Options {
+  browser?: boolean;
+  stdin?: Uint8Array;
+  timeoutMs?: number;
+  input?: Uint8Array;
+  outputDir?: string;
+  runtime?: { files: [string, string][]; links: [string, string][] };
+}
+
+const MiB = 1024 * 1024;
+const memory = 2048 * MiB;
+
+// RLIMIT_AS bounds total address space but returns a catchable ENOMEM. Kill
+// the process at syscall entry for a mapping larger than the entire budget.
+function memoryFilter(browser = false) {
+  const abi =
+    process.arch === "x64"
+      ? { arch: 0xc000003e, mmap: 9, mremap: 25 }
+      : process.arch === "arm64"
+        ? { arch: 0xc00000b7, mmap: 222, mremap: 216 }
+        : undefined;
+  if (!abi) throw failure("unsupported Linux architecture");
+
+  // Linux seccomp_data offsets: nr = 0, arch = 4, args[n] = 16 + 8*n.
+  // Each classic BPF instruction is { u16 code, u8 jt, u8 jf, u32 k }.
+  function instruction(code: number, yes: number, no: number, value: number) {
+    const bytes = Buffer.alloc(8);
+    bytes.writeUInt16LE(code);
+    bytes.writeUInt8(yes, 2);
+    bytes.writeUInt8(no, 3);
+    bytes.writeUInt32LE(value, 4);
+    return bytes;
+  }
+  const load = (offset: number) => instruction(0x20, 0, 0, offset);
+  const equal = (value: number, yes: number, no: number) => instruction(0x15, yes, no, value);
+  const greater = (value: number, yes: number) => instruction(0x25, yes, 0, value);
+  const kill = instruction(0x06, 0, 0, 0x80000000);
+  const allow = instruction(0x06, 0, 0, 0x7fff0000);
+  const checkLength = (offset: number) => [
+    load(offset + 4),
+    greater(0, 3),
+    load(offset),
+    greater(memory, 1),
+    allow,
+    kill,
+  ];
+  // V8 and PartitionAlloc reserve large inaccessible address ranges before use.
+  const mmap = [...(browser ? [load(32), equal(0, 0, 1), allow] : []), ...checkLength(24)];
+  return Buffer.concat([
+    load(4),
+    equal(abi.arch, 1, 0),
+    kill,
+    load(0),
+    instruction(0x35, 0, 1, 0x40000000),
+    kill, // Reject x32 syscall numbers.
+    equal(abi.mmap, 2, 0),
+    equal(abi.mremap, 1 + mmap.length, 0),
+    allow,
+    ...mmap,
+    ...checkLength(32),
+  ]);
+}
+
+function failure(reason: string, cause?: unknown) {
+  return new GroveIndexError("decode_failed", `Parser sandbox: ${reason}`, {
+    details: { reason },
+    cause,
+  });
+}
+
+/** The parent supplies a trusted binary, input bytes and optionally an empty private frame directory. */
+export async function runSandbox(command: string, args: string[], options: Options = {}) {
+  if (process.platform !== "linux" || !process.getuid?.()) {
+    throw failure("requires a non-root Linux user");
+  }
+  const filter = memoryFilter(options.browser);
+  let dir: string | undefined;
+  try {
+    dir = await mkdtemp(join(tmpdir(), "groveindex-parser-"));
+    const mounts: string[] = [];
+    if (options.runtime) {
+      // Node's os.homedir() needs a passwd entry when HOME is absent. GroveConvert
+      // puts its bundled OCR data in this job's private cache.
+      const passwd = join(dir, "passwd");
+      await writeFile(
+        passwd,
+        `parser:x:${process.getuid()}:${process.getgid?.()}::/tmp:/bin/false\n`,
+      );
+      mounts.push("--ro-bind", passwd, "/etc/passwd");
+      for (const [file, dest] of options.runtime.files) mounts.push("--ro-bind", file, dest);
+      for (const [target, dest] of options.runtime.links) mounts.push("--symlink", target, dest);
+    }
+    if (options.browser) {
+      mounts.push(
+        "--proc",
+        "/proc",
+        "--ro-bind",
+        "/usr/share/fonts",
+        "/usr/share/fonts",
+        "--ro-bind",
+        "/etc/fonts",
+        "/etc/fonts",
+      );
+    }
+    if (options.input !== undefined) {
+      const input = join(dir, "input");
+      await writeFile(input, options.input, { mode: 0o600 });
+      mounts.push("--ro-bind", input, "/input.mp4");
+    }
+    if (options.outputDir) mounts.push("--bind", options.outputDir, "/frames");
+    // unshare leaves even loopback down. The nested user namespace prevents
+    // the parser from acquiring capabilities in the network namespace.
+    // GroveConvert starts a second V8 isolate with its own reserved code range.
+    // Keep the 2 GiB single-mapping filter for both runtimes.
+    // Chromium reserves TiB of inaccessible virtual memory. Bound
+    // writable private data separately with RLIMIT_DATA for this job.
+    const addressSpace = options.browser
+      ? 2 * 1024 * 1024 * MiB
+      : options.runtime
+        ? 4096 * MiB
+        : memory;
+    const argv = [
+      `--as=${addressSpace}:${addressSpace}`,
+      ...(options.browser ? [`--data=${memory}:${memory}`] : []),
+      "--core=0:0",
+      "--",
+      "/usr/bin/unshare",
+      "--user",
+      "--map-current-user",
+      "--net",
+      "/usr/bin/bwrap",
+      "--unshare-user",
+      "--disable-userns",
+      "--unshare-pid",
+      "--unshare-ipc",
+      "--unshare-uts",
+      "--die-with-parent",
+      "--new-session",
+      "--cap-drop",
+      "ALL",
+      "--clearenv",
+      "--seccomp",
+      "3",
+      "--ro-bind",
+      "/usr/lib",
+      "/usr/lib",
+      "--ro-bind-try",
+      "/usr/lib64",
+      "/usr/lib64",
+      "--symlink",
+      "usr/lib",
+      "lib",
+      "--symlink",
+      "usr/lib64",
+      "lib64",
+      "--ro-bind",
+      "/usr/bin/env",
+      "/env",
+      "--ro-bind",
+      resolve(command),
+      "/parser",
+      "--dev",
+      "/dev",
+      "--size",
+      String(64 * MiB),
+      "--tmpfs",
+      "/tmp",
+      "--chdir",
+      "/tmp",
+      ...mounts,
+      "--remount-ro",
+      "/",
+      // Bubblewrap adds PWD after --clearenv.
+      "--",
+      "/env",
+      "-i",
+      "/parser",
+      ...args,
+    ];
+    // Supply the complete filter before launch so an early exit cannot mask
+    // the launcher's diagnostic with a broken pipe.
+    const path = join(dir, "seccomp");
+    await writeFile(path, filter, { mode: 0o600 });
+    const rules = await open(path, "r");
+    try {
+      return await execute(argv, options, rules.fd);
+    } finally {
+      await rules.close();
+    }
+  } catch (cause) {
+    if (cause instanceof GroveIndexError) throw cause;
+    throw failure("could not start", cause);
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  }
+}
+
+function execute(argv: string[], options: Options, filterFd: number) {
+  return new Promise<{ code: number; stdout: Uint8Array; stderr: string }>((accept, reject) => {
+    const child = spawn("/usr/bin/prlimit", argv, {
+      env: {},
+      stdio: ["pipe", "pipe", "pipe", filterFd],
+    });
+    let stopped: GroveIndexError | undefined;
+    const stop = (reason: string) => {
+      if (stopped) return;
+      stopped = failure(reason);
+      child.kill("SIGKILL");
+    };
+    const timer = setTimeout(() => stop("timed out"), options.timeoutMs ?? 600_000);
+    function collect(stream: NodeJS.ReadableStream, limit: number) {
+      const chunks: Buffer[] = [];
+      stream.on("data", (chunk: Buffer) => {
+        if (stopped) return;
+        limit -= chunk.length;
+        if (limit < 0) stop("output limit exceeded");
+        else chunks.push(chunk);
+      });
+      stream.on("error", () => stop("pipe failed"));
+      return chunks;
+    }
+    const { stdin, stdout, stderr } = child;
+    if (!stdin || !stdout || !stderr) {
+      stop("missing parser pipe");
+      clearTimeout(timer);
+      child.on("error", reject);
+      return reject(stopped);
+    }
+    const output = collect(stdout, 512 * MiB);
+    const diagnostics = collect(stderr, 16 * MiB);
+    child.on("error", (cause) => {
+      stopped ??= failure("could not start", cause);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      if (stopped) return reject(stopped);
+      const stderr = Buffer.concat(diagnostics).toString("utf8");
+      // FFmpeg indents metadata (including arbitrary titles). Parser diagnostics
+      // start at the left margin, even when the parser recovers and exits zero.
+      if (/^(?=\S).*\b(?:ENOMEM|Cannot allocate memory|Out of memory)\b/im.test(stderr)) {
+        return reject(failure("out of memory", stderr));
+      }
+      if (code === null || code >= 128) {
+        const stdoutBytes = output.reduce((size, chunk) => size + chunk.length, 0);
+        return reject(failure(`terminated (${signal ?? code})`, { stderr, stdoutBytes }));
+      }
+      if (code && /^(prlimit|unshare|bwrap|\/env):/.test(stderr)) {
+        return reject(failure("could not start", stderr));
+      }
+      accept({ code, stdout: Buffer.concat(output), stderr });
+    });
+    stdin.on("error", () => {});
+    stdin.end(options.stdin);
+  });
+}

@@ -61,6 +61,8 @@ async function pins(base: string, browserPinned = true): Promise<BaselinePins> {
   return {
     models: {
       siglip2: model("siglip2", base),
+      text: model("text", base),
+      reranker: model("reranker", base),
       clap: model("clap", base),
       speech: [model("whisper", base)],
     },
@@ -174,9 +176,13 @@ describe("baseline", () => {
   it("reports every piece missing on an empty folder", async () => {
     const r = await baselineReadiness(await tmp(), { platform: PLATFORM });
     assert.equal(r.ready, false);
+    assert.equal(r.pieces.reranker.bytes, 23856961);
+    assert.equal(r.pieces.reranker.version, "a09144355adeed5f58c8ed011d209bf8ee5a1fec");
+    assert.equal(r.pieces.text.bytes, 23685047);
+    assert.equal(r.pieces.text.version, "751bff37182d3f1213fa05d7196b954e230abad9");
     assert.deepEqual(
       Object.values(r.pieces).map((x) => x.installed),
-      Array(5).fill(false),
+      Array(7).fill(false),
     );
     assert.ok(installedFfmpegPath("/m", PLATFORM).endsWith(join("ffmpeg", "b6.1.1", "ffmpeg")));
   });

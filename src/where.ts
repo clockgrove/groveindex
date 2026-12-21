@@ -1,10 +1,10 @@
 import { GroveIndexError } from "./errors.ts";
-import type { FieldType, Fields, FilterTerm, Scalar } from "./store.ts";
+import type { FieldType, Fields, FilterTerm, Scalar, SidecarFields, Store } from "./store.ts";
 
 /** Fixed columns a filter may name besides the declared fields. */
 const FIXED_FILTER_FIELDS = ["id", "uri", "path", "view"] as const;
 /** Columns only the package filters by. */
-const INTERNAL_COLUMNS = ["tree", "sha256"] as const;
+const INTERNAL_COLUMNS = ["tree", "sha256", "key"] as const;
 const OPS = ["!=", "<=", ">=", "=", "<", ">"] as const;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 
@@ -26,7 +26,7 @@ function bad(filter: unknown, why: string, fields: Fields): GroveIndexError {
   );
 }
 
-function parseOne(raw: string, fields: Fields): FilterTerm {
+function parts(raw: string, fields: Fields) {
   const m = /[=<>!]/.exec(raw);
   if (!m) throw bad(raw, `Filter "${raw}" has no operator (=, !=, <, >)`, fields);
   const rest = raw.slice(m.index);
@@ -35,6 +35,11 @@ function parseOne(raw: string, fields: Fields): FilterTerm {
   const field = raw.slice(0, m.index).trim();
   const value = rest.slice(op.length).trim();
   if (field === "") throw bad(raw, `Filter "${raw}" has an empty field`, fields);
+  return { field, op, value };
+}
+
+function parseOne(raw: string, fields: Fields): FilterTerm {
+  const { field, op, value } = parts(raw, fields);
   const type = typeOf(field, fields);
   if (type === undefined) throw bad(raw, `Unknown filter field "${field}"`, fields);
   if (type === "strings") {
@@ -55,6 +60,90 @@ function parseOne(raw: string, fields: Fields): FilterTerm {
 
 export function parseWhere(filters: string | string[], fields: Fields): FilterTerm[] {
   return (Array.isArray(filters) ? filters : [filters]).map((f) => parseOne(f, fields));
+}
+
+function matchesSidecar(
+  actual: SidecarFields[string],
+  { op, value }: ReturnType<typeof parts>,
+): boolean {
+  if (Array.isArray(actual)) return op === "=" && actual.includes(value);
+  if (typeof actual === "boolean")
+    return (
+      (value === "true" || value === "false") &&
+      ((op === "=" && actual === (value === "true")) ||
+        (op === "!=" && actual !== (value === "true")))
+    );
+  if (typeof actual === "number" && (!NUMBER.test(value) || !Number.isFinite(Number(value))))
+    return false;
+  const expected = typeof actual === "number" ? Number(value) : value;
+  switch (op) {
+    case "=":
+      return actual === expected;
+    case "!=":
+      return actual !== expected;
+    case "<":
+      return actual < expected;
+    case ">":
+      return actual > expected;
+    case "<=":
+      return typeof actual === "number" && actual <= Number(value);
+    case ">=":
+      return typeof actual === "number" && actual >= Number(value);
+  }
+}
+
+/** Resolve per-document field types before taking any ranking's candidate pool. */
+export async function resolveWhere(
+  filters: string | string[],
+  fields: Fields,
+  store: Store,
+  tree: string,
+): Promise<FilterTerm[]> {
+  const parsed = [filters].flat().map((raw) => ({ ...parts(raw, fields), raw }));
+  if (parsed.every(({ field }) => (FIXED_FILTER_FIELDS as readonly string[]).includes(field)))
+    return parseWhere(filters, fields);
+
+  const rows = () =>
+    store.query({
+      filter: [{ field: "tree", op: "=", value: tree }],
+      limit: Number.MAX_SAFE_INTEGER,
+    });
+  const all = store.sidecars ? undefined : await rows();
+  const values = store.sidecars ? await store.sidecars(tree) : new Map<string, SidecarFields>();
+  for (const { row } of all ?? []) if (row.sidecar) values.set(row.id, row.sidecar);
+  const names = new Set<string>();
+  for (const fields of values.values()) for (const name of Object.keys(fields)) names.add(name);
+
+  const terms: FilterTerm[] = [];
+  const dynamic = [];
+  for (const part of parsed) {
+    if (names.has(part.field)) dynamic.push(part);
+    else terms.push(parseOne(part.raw, fields));
+  }
+  if (dynamic.length === 0) return terms;
+  // A column and a sidecar can hold different types for the same name on different documents.
+  if (dynamic.some(({ field }) => Object.hasOwn(fields, field))) {
+    for (const { row } of all ?? (await rows())) {
+      values.set(row.id, { ...row.fields, ...row.sidecar });
+    }
+  }
+
+  const ids: string[] = [];
+  for (const [id, doc] of values) {
+    const match = dynamic.every((part) => {
+      const { field, op, value } = part;
+      const actual = doc[field];
+      if (actual === undefined)
+        return op === "!=" && ["string", "version"].includes(fields[field] ?? "");
+      if (fields[field] === "version" && typeof actual === "string" && (op === "<" || op === ">")) {
+        const order = compareVersions(actual, value);
+        return op === "<" ? order < 0 : order > 0;
+      }
+      return matchesSidecar(actual, part);
+    });
+    if (match) ids.push(id);
+  }
+  return [...terms, { field: "id", op: "in", value: ids }];
 }
 
 /** Validates structured terms against the declaration; returns them unchanged. */
@@ -122,7 +211,8 @@ export function compileFilter(terms: FilterTerm[], fields: Fields): string | und
         return `${col} IN (${t.value.map((v) => literal(v, t)).join(", ")})`;
       }
       const lit = literal(t.value, t);
-      if (t.op === "!=" && type !== "number") return `(${col} IS NULL OR ${col} != ${lit})`;
+      if (t.op === "!=" && !t.access && type !== "number")
+        return `(${col} IS NULL OR ${col} != ${lit})`;
       return `${col} ${t.op} ${lit}`;
     })
     .join(" AND ");
@@ -136,6 +226,9 @@ export function compareVersions(a: string, b: string): number {
   return a.localeCompare(b, "en", { numeric: true });
 }
 
+export const versionOrder = (t: FilterTerm, fields: Fields): boolean =>
+  (t.op === "<" || t.op === ">") && fields[t.field] === "version";
+
 /**
  * Replaces each `<` and `>` term on a `version` field with `in (...)`: of the values `valuesOf`
  * finds for it, those before (`<`) or after (`>`) the term's value by `compareVersions`. SQL and
@@ -147,8 +240,7 @@ export async function resolveOrdered(
   fields: Fields,
   valuesOf: (field: string, others: FilterTerm[]) => Promise<Scalar[]>,
 ): Promise<FilterTerm[]> {
-  const ordered = (t: FilterTerm): boolean =>
-    (t.op === "<" || t.op === ">") && fields[t.field] === "version";
+  const ordered = (t: FilterTerm) => versionOrder(t, fields);
   if (!terms.some(ordered)) return terms;
   const others = terms.filter((t) => !ordered(t));
   const out: FilterTerm[] = [];

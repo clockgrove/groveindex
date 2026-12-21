@@ -303,8 +303,23 @@ Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` 
 <!-- checked -->
 
 ```sh
-export GROVEINDEX_API_KEY=change-me
-gidx serve --folder media --embedder scripted &
+umask 077
+gidx keys new --label search > credential.json
+jq '{keys: [.entry]}' credential.json > server.json
+jq -r '.keys[0].scope' server.json
+```
+
+```text
+read
+```
+
+Keep `credential.json` private. The server needs only `server.json`. See [Access](docs/access.md) for write keys and filters.
+
+<!-- checked -->
+
+```sh
+gidx serve --config server.json --folder media --embedder scripted &
+export GROVEINDEX_API_KEY=$(jq -r .secret credential.json)
 gidx --remote http://127.0.0.1:7700 find red lantern
 curl -s http://127.0.0.1:7700/v1/indexes/default/find \
   -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
@@ -330,24 +345,42 @@ const index = await openIndex({
 });
 ```
 
-An agent reaches the server through `gidx mcp --remote <url>`, or over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).
+An agent reaches the server through `gidx mcp --remote <url>`, or with an unrestricted write key over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).
 
 ### Keep the index in object storage
 
 An index's rows can live in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3, while its lock stays in a local folder. Credentials come only from the environment variables you name. A server can also read media from a bucket by content hash, through [GroveStore](https://github.com/clockgrove/grovestore) (`gidx serve --blob-source`): a client sends a view as its sha256 and media type, and the server fetches the bytes itself. See [Keep the index in object storage](docs/recipes.md#keep-the-index-in-object-storage) and [HTTP server](docs/server.md).
 
+## Use a local model server
+
+Already running Ollama, LM Studio, vLLM or llama.cpp? Use a larger embedding model such as Qwen3-Embedding for documents, transcripts and word queries while keeping image and sound search. Point `--text-url` at the server's OpenAI-compatible base URL and set `--text-model` to the model it serves. See [setup and examples](docs/hosted.md#local-model-servers). Use loopback to keep text on this machine.
+
 ## Hosted models, only when you name them
 
-Local models handle everything by default. A hosted embedder is a paid service you add by name, for example to search long text by meaning with a larger model. It runs through the Vercel AI Gateway, OpenRouter, or a vendor's own API: OpenAI, Google, Mistral, Amazon Bedrock, Cohere, Voyage, Jina or Twelve Labs.
+Local models handle everything by default. A hosted embedder is a paid service you add by name, for example to search long text by meaning with a larger model. It runs through Cloudflare AI Gateway, the Vercel AI Gateway, OpenRouter, or a vendor's own API: OpenAI, Google, Mistral, Amazon Bedrock, Cohere, Voyage, Jina or Twelve Labs.
 
 - **Priced first.** `pending()` counts what a sync would send and prices it in US dollars from the vendor's published rates, or reports `"unknown"`; it never estimates. A query is sent only with `--embed-query`.
-- **Zero data retention by default.** Through the AI Gateway and OpenRouter, every request asks for zero data retention, and a model with no such host fails. A vendor's own API runs under your account's terms, so it needs the named opt-out: `--allow-retention` on the CLI, `retention: "provider-terms"` in code. `gidx status` shows the terms each index used.
+- **Zero data retention by default.** Through the Vercel AI Gateway and OpenRouter, every request asks for zero data retention, and a model with no such host fails. Cloudflare Workers AI offers zero retention for standard inference, and GroveIndex asks Cloudflare AI Gateway to skip logging and caching. A vendor's own API runs under your account's terms, so it needs the named opt-out: `--allow-retention` on the CLI, `retention: "provider-terms"` in code. `gidx status` shows the terms each index used.
 
 This adds OpenAI's `text-embedding-3-large`, through the Gateway, as a space for text and transcripts beside the local models:
 
 ```sh
 export AI_GATEWAY_API_KEY=...
 gidx index ~/documents --space gateway/openai/text-embedding-3-large --space-key-env AI_GATEWAY_API_KEY
+```
+
+For [Workers AI through Cloudflare AI Gateway](docs/hosted.md#cloudflare-workers-ai), set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_API_TOKEN` in your environment. The token needs the AI Gateway Run permission to run Workers AI through the authenticated gateway.
+
+Use `--space` to add Qwen3 for text and transcripts. This flag restricts even a multimodal model to text.
+
+```sh
+gidx index ~/documents --space cloudflare/qwen/qwen3-embedding-0.6b --space-key-env CLOUDFLARE_API_TOKEN
+```
+
+For text, images, audio and video, select EmbeddingGemma 2 as the main embedder.
+
+```sh
+gidx index ~/media --embedder cloudflare/google/embeddinggemma-2 --embedder-key-env CLOUDFLARE_API_TOKEN
 ```
 
 In code, a vendor's own API with the opt-out:
@@ -370,17 +403,17 @@ const embedder = hostedEmbedder({
 
 With the local models installed, GroveIndex sends nothing. Each row below sends data only when you use it.
 
-| Source or media                         | What is sent, and where                                                                                                                                                                                                |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Folder images, audio and video          | Nothing. Local models rank them.                                                                                                                                                                                       |
-| Folder documents                        | Nothing, unless you name a hosted converter with `--convert-with`; then the document goes to that service, under zero data retention unless you pass `--allow-retention`.                                              |
-| `gidx setup`                            | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails, and to `github.com` and `cdn.playwright.dev`. Indexing afterwards sends nothing.                                            |
-| Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                             |
-| Web pages                               | The local browser loads each page, from the page's own hosts.                                                                                                                                                          |
-| Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. The example image never leaves.      |
-| Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--remote`.                                                                                                                                           |
-| A paid transcriber or a hosted embedder | The media it embeds, only when you name it. `gateway` and `openrouter` ask for zero data retention; a vendor's own route, or a retaining host, runs only with `--allow-retention`. `gidx status` shows the terms used. |
-| A remote server or an object store      | The index's content, to the server or store you name.                                                                                                                                                                  |
+| Source or media                         | What is sent, and where                                                                                                                                                                                                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Folder images, audio and video          | Nothing by default. A hosted `--embedder` receives the views it supports. A hosted `--space` receives only text, including transcripts.                                                                                                                                               |
+| Folder documents                        | Nothing by default. A hosted converter receives the document. A hosted embedder receives the extracted views it supports.                                                                                                                                                             |
+| `gidx setup`                            | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails, and to `github.com` and `cdn.playwright.dev`. Indexing afterwards sends nothing.                                                                                                           |
+| Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                                                                                            |
+| Web pages                               | The local browser loads each page, from the page's own hosts.                                                                                                                                                                                                                         |
+| Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. With a hosted embedder and `--embed-query`, the embedder also receives query inputs and thumbnails. |
+| Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--remote`.                                                                                                                                                                                                          |
+| A paid transcriber or a hosted embedder | Only the inputs it processes when you name it. `cloudflare`, `gateway` and `openrouter` request zero retention by default. Direct vendor routes require `--allow-retention`. `gidx status` shows the terms used.                                                                      |
+| A remote server or an object store      | The index's content, to the server or store you name.                                                                                                                                                                                                                                 |
 
 [What leaves the machine](docs/privacy.md) lists every call.
 
@@ -393,7 +426,7 @@ files, feeds, pages, pushed documents
 views: image frames, audio windows, transcripts, text
         |
         v
-local model (SigLIP 2, CLAP, Whisper or Parakeet)
+local model (SigLIP 2, MiniLM, CLAP, Whisper or Parakeet)
         |
         v
 index: vectors (LanceDB) + full text
@@ -417,12 +450,18 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 
 `gidx setup` installs and verifies the local baseline in one step. Every piece is pinned by version and sha256, and checked on install.
 
-| Model                  | For                    | Size                | Licence    |
-| ---------------------- | ---------------------- | ------------------- | ---------- |
-| SigLIP 2 base          | images and text        | 689,657,771 bytes   | Apache 2.0 |
-| CLAP                   | sound                  | 246,243,365 bytes   | Apache 2.0 |
-| Whisper large-v3-turbo | speech, many languages | 2,991,020,839 bytes | MIT        |
-| Parakeet TDT 0.6B v2   | speech, English only   | 663,096,048 bytes   | CC-BY-4.0  |
+Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere and warn before retrying on CPU if acceleration fails. Use `gidx --device cpu index` for one run or set `GIDX_DEVICE=cpu`. Check `gidx status` for each model's [execution provider](docs/models.md#hardware-acceleration).
+
+| Model                  | For                         | Size                | Licence    |
+| ---------------------- | --------------------------- | ------------------- | ---------- |
+| SigLIP 2 base          | images and words for images | 689,657,771 bytes   | Apache 2.0 |
+| all-MiniLM-L6-v2       | documents and transcripts   | 23,685,047 bytes    | Apache 2.0 |
+| ms-marco-MiniLM-L-6-v2 | passage reranking           | 23,856,961 bytes    | Apache 2.0 |
+| CLAP                   | sound                       | 246,243,365 bytes   | Apache 2.0 |
+| Whisper large-v3-turbo | speech, many languages      | 2,991,020,839 bytes | MIT        |
+| Parakeet TDT 0.6B v2   | speech, English only        | 663,096,048 bytes   | CC-BY-4.0  |
+
+For local document search, [MiniLM](docs/models.md) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches. For a local words search, a second MiniLM model reads the query together with each of the top ten hits to refine their order. You get the original passage and anchor. Run `gidx setup` and rebuild existing indexes to use the new text space.
 
 Whisper is the default speech model; it detects each recording's language, or takes the collection's `language`. Parakeet is the smaller choice for English: `gidx setup --speech parakeet-tdt-0.6b-v2`. It ignores `language`, and its size includes Silero VAD (MIT, 1,807,522 bytes), which cuts audio into speech spans first. A paid or off-machine transcriber you pass in code runs only when named ([recipe](docs/recipes.md#see-the-work-before-a-paid-transcriber-runs)).
 

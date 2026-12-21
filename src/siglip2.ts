@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { modelSession } from "./device.ts";
+import { join, resolve } from "node:path";
 import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -17,7 +18,7 @@ const NEEDS_SETUP =
 export async function assertModelFiles(
   modelsDir: string,
   manifest: ModelManifest = MODEL_MANIFEST,
-  piece: "siglip2" | "clap" | "speech" = "siglip2",
+  piece: "siglip2" | "text" | "reranker" | "clap" | "speech" = "siglip2",
 ): Promise<string> {
   const dir = modelFolder(modelsDir, manifest);
   const missing: string[] = [];
@@ -60,18 +61,29 @@ export async function loadSiglip2(
 ): Promise<Embedder> {
   assertSupportedPlatform(options.platform);
   const dimension = requireDimension(manifest);
-  await assertModelFiles(modelsDir, manifest, "siglip2");
+  const name = resolve(await assertModelFiles(modelsDir, manifest, "siglip2"));
   const tjs: Tjs = await import("@huggingface/transformers");
   tjs.env.allowRemoteModels = false;
   tjs.env.allowLocalModels = true;
-  tjs.env.localModelPath = modelsDir;
   tjs.env.useBrowserCache = false;
-  const name = manifest.id;
   const opts = { local_files_only: true };
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(name, opts);
   const processor = await tjs.AutoProcessor.from_pretrained(name, opts);
-  const textModel = await tjs.SiglipTextModel.from_pretrained(name, { ...opts, dtype: "int8" });
-  const visionModel = await tjs.SiglipVisionModel.from_pretrained(name, { ...opts, dtype: "fp32" });
+  const session = modelSession(modelsDir, "siglip2", async (device) => {
+    const textModel = await tjs.SiglipTextModel.from_pretrained(name, {
+      ...opts,
+      device,
+      dtype: "int8",
+    });
+    const visionModel = await tjs.SiglipVisionModel.from_pretrained(name, {
+      ...opts,
+      device,
+      dtype: "fp32",
+    });
+
+    return { textModel, visionModel };
+  });
+  await session.ready();
 
   const rows = (t: { data: Float32Array; dims: number[] }): Float32Array[] => {
     const dim = t.dims[t.dims.length - 1] as number;
@@ -100,7 +112,7 @@ export async function loadSiglip2(
           ids[i * MAX_TEXT_TOKENS + j] = BigInt(id);
         });
       });
-      const out = await textModel(inputs);
+      const out = await session.run(({ textModel }) => textModel(inputs));
       return rows(out.pooler_output ?? out.text_embeds);
     },
     async embedImages(images) {
@@ -116,7 +128,7 @@ export async function loadSiglip2(
         );
       }
       const inputs = await processor(prepared);
-      const out = await visionModel(inputs);
+      const out = await session.run(({ visionModel }) => visionModel(inputs));
       return rows(out.pooler_output ?? out.image_embeds);
     },
   };

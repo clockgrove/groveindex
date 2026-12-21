@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,7 +14,7 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_PUSH_MCP_KEY";
-const KEY = "push-mcp-key";
+const KEY = bearer;
 const FORMATS = join(ROOT, "test", "fixtures", "formats");
 
 // biome-ignore lint/suspicious/noExplicitAny: tool results are asserted on field by field
@@ -230,7 +231,7 @@ describe("put and remove through an MCP server over a remote index", () => {
       embedder: new ScriptedEmbedder(),
       fields: FOLDER_FIELDS,
     });
-    server = await startServer({ indexes: [local], key: KEY, host: "127.0.0.1" });
+    server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
   });
   after(async () => {
     await server.close();
@@ -262,7 +263,7 @@ describe("the HTTP MCP endpoint", () => {
     const { mcpHttpHandler } = await import("../src/mcp.ts");
     server = await startServer({
       indexes: [local],
-      key: KEY,
+      keys,
       host: "127.0.0.1",
       mcp: mcpHttpHandler(() => ({ folder: dir, index: async () => local })),
     });
@@ -327,13 +328,13 @@ describe("the HTTP MCP endpoint reads files only under its allowed roots", () =>
     const allowedRoots = [await realpath(rootDir)];
     server = await startServer({
       indexes: [local],
-      key: KEY,
+      keys,
       host: "127.0.0.1",
       mcp: mcpHttpHandler(() => ({ folder: dir, index: async () => local, allowedRoots })),
     });
     bare = await startServer({
       indexes: [local],
-      key: KEY,
+      keys,
       host: "127.0.0.1",
       mcp: mcpHttpHandler(() => ({ folder: dir, index: async () => local })),
     });

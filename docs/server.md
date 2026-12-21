@@ -4,17 +4,16 @@ The API key selects the server's single tenant, `default`, for authenticated req
 
 ## Start it
 
-From the command line, over a folder:
+First [configure keys](access.md). From the command line, over a folder:
 
 ```sh
-export GROVEINDEX_API_KEY=change-me
-gidx serve --folder ~/photos --port 7700
+gidx serve --config server.json --folder ~/photos --port 7700
 ```
 
 To serve the store root directly, use `--store ~/photos/.gidx` or a `file://` URL. For S3 or R2, set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN`. To name other variables use [`--store-credential`](cli.md#gidx-serve). The [blob source](#read-media-by-hash) is configured separately.
 
 ```sh
-gidx serve --store s3://bucket/indexes/photos \
+gidx serve --config server.json --store s3://bucket/indexes/photos \
   --store-endpoint https://s3.example.com --store-region auto \
   --collection photos --host --body-limit 8388608
 ```
@@ -26,28 +25,30 @@ From code, [open a store](library.md#server-and-blob-source) or pass existing in
 ```ts
 import { startServer } from "@clockgrove/groveindex";
 
-const server = await startServer({ indexes: [photos, notes], port: 7700 });
+const server = await startServer({ keys: config.keys, indexes: [photos, notes], port: 7700 });
 console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option        | Default              | What it is                                                                                               |
-| ------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
-| `store`       | unless `indexes`     | The store to open. The server closes its index on shutdown.                                              |
-| `collection`  | `default`            | The collection to serve from `store`.                                                                    |
-| `indexes`     | unless `store`       | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
-| `key`         | none                 | The API key. When absent, read from the variable `keyVariable` names.                                    |
-| `keyVariable` | `GROVEINDEX_API_KEY` | The environment variable holding the key.                                                                |
-| `host`        | `127.0.0.1`          | The address to listen on.                                                                                |
-| `port`        | `0` (any free port)  | The port.                                                                                                |
-| `bodyLimit`   | 256 MiB              | The largest request body, in bytes (1 to 268435456).                                                     |
-| `blobSource`  | none                 | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
-| `mcp`         | none                 | A web-standard request handler served at `/mcp` behind the same key.                                     |
-| `mcpForIndex` | none                 | Builds a handler from one queued index and its private state directory.                                  |
+| Option                        | Default                    | What it is                                                                                               |
+| ----------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `store`                       | unless `indexes`           | The store to open. The server closes its index on shutdown.                                              |
+| `collection`                  | `default`                  | The collection to serve from `store`.                                                                    |
+| `indexes`                     | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
+| `keys`                        | required                   | API key entries. May be empty with signing keys.                                                         |
+| `signingKeys`                 | none                       | Public [signing-key entries](access.md#signed-tokens).                                                   |
+| `tokenLifetimeCeilingSeconds` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                  |
+| `clockSkewSeconds`            | 0                          | Tolerance for a token issued in the future, in seconds.                                                  |
+| `host`                        | `127.0.0.1`                | The address to listen on.                                                                                |
+| `port`                        | `0` (any free port)        | The port.                                                                                                |
+| `bodyLimit`                   | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                     |
+| `blobSource`                  | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
+| `mcp`                         | none                       | A web-standard request handler served at `/mcp` behind the same key.                                     |
+| `mcpForIndex`                 | none                       | Builds a handler from one queued index and its private state directory.                                  |
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
-A server without a key fails to start with `invalid_input`. There are no accounts, quotas or TLS. Put the server behind your own TLS terminator before it leaves the machine.
+A server without a key fails to start with `invalid_input`. There are no accounts or built-in TLS. Put the server behind your own TLS terminator before it leaves the machine.
 
 ## Audio and hosted spaces
 
@@ -59,7 +60,7 @@ Hosted embedders run only when named. A words or example query reaches a hosted 
 
 ## Call it
 
-Except for the two health probes, every request needs `Authorization: Bearer <key>`. A missing or wrong key gets 401 with code `unauthorized` before any work.
+Except for the two health probes, every request needs `Authorization: Bearer <credential>` with an API key or [signed token](access.md#signed-tokens). A missing or invalid credential gets 401 `unauthorized`. An expired token gets 401 `token_expired`.
 
 ```sh
 curl -s http://127.0.0.1:7700/v1/indexes/default/find \
@@ -68,7 +69,9 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
   -d '{"words": "red lantern", "limit": 5, "deadlineMs": 500}'
 ```
 
-The answer is the `FindResult` the library returns: `{ "hits": [...], "fresh": true, "indexes": [...] }`.
+The [library and remote client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`.
+
+The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller. To search several served collections in one request, set `collections` to a list of names in place of the URL's collection.
 
 ## Read deadlines
 
@@ -87,31 +90,51 @@ Both probes return an empty body and require no API key.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.
 
+## Query caps
+
+Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: { maxLimit: 50, maxConcurrentReads: 4 }`. Each tenant has its own allowance. A dedicated server has one tenant, `default`.
+
+| Setting              | Default | Counts                                                                  |
+| -------------------- | ------: | ----------------------------------------------------------------------- |
+| `maxLimit`           |     100 | Hits per page                                                           |
+| `maxLike`            |      16 | Examples in `like`                                                      |
+| `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
+| `maxCollections`     |       8 | Collections per `find`                                                  |
+| `maxFilterTerms`     |      64 | Terms in `where` and `filter` together                                  |
+| `maxConcurrentReads` |      16 | Reads in progress across the tenant's collections                       |
+
+A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
+
 ## Routes
 
 Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
 
-| Operation        | Body                                   | Answer             |
-| ---------------- | -------------------------------------- | ------------------ |
-| `find`           | a `FindQuery`                          | `FindResult`       |
-| `put`            | `{ documents, client?, transcriber? }` | `PutResult`        |
-| `remove`         | `{ ids }`                              | `{ removed }`      |
-| `rank`           | `{ ids }`                              | `RankResult`       |
-| `status`         | `{ checkDrift? }`                      | `IndexStatus`      |
-| `describe`       | `{}`                                   | `IndexDescription` |
-| `warm`           | `{ deadlineMs? }`                      | `{}`               |
-| `sync`           | a `SyncRequest`                        | `SyncResult`       |
-| `pending`        | a `SyncRequest`                        | `PendingResult`    |
-| `held-views`     | `{ views, kind? }`                     | `{ views }`        |
-| `example-vector` | `{ example, space?, embedQuery? }`     | `{ vector }`       |
+| Operation        | Body                                   | Answer                         |
+| ---------------- | -------------------------------------- | ------------------------------ |
+| `find`           | a `FindQuery`                          | `FindResult`                   |
+| `put`            | `{ documents, client?, transcriber? }` | `PutResult`                    |
+| `remove`         | `{ ids }`                              | `{ removed }`                  |
+| `get`            | `{ id, where?, filter? }`              | Stored document or `null`      |
+| `list`           | `{ limit?, offset?, where?, filter? }` | `{ documents, nextOffset? }`   |
+| `media`          | `{ sha256, filter? }`                  | Raw bytes from the blob source |
+| `rank`           | `{ ids, filter? }`                     | `RankResult`                   |
+| `status`         | `{ checkDrift? }`                      | `IndexStatus`                  |
+| `warm`           | `{ deadlineMs? }`                      | `{}`                             |
+| `describe`       | `{}`                                   | `IndexDescription`             |
+| `sync`           | a `SyncRequest`                        | `SyncResult`                   |
+| `pending`        | a `SyncRequest`                        | `PendingResult`                |
+| `held-views`     | `{ views, kind? }`                     | `{ views }`                    |
+| `example-vector` | `{ example, space?, embedQuery? }`     | `{ vector }`                   |
 
-`GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, every collection in the store whether served or not. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
+`GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, limited to the permitted collection names. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
 
 `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`: whether the server has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
 An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 
 Writes (`sync`, `put`, `remove`) run one at a time within the tenant. Reads run alongside them. The local write lock does not coordinate separate servers writing to an S3 root. Run one writer per root.
+
+The first write creates the [format record](concepts.md#index-format) in the store root. The `status` response includes it as `format`, with `formatVersion` and the most recent writer's `groveIndexVersion` and `lanceVersion`. If an existing index lacks a valid record or its format is unsupported, reads and writes return HTTP 409 `index_format_unsupported`. The server leaves the index unchanged.
 
 ## Errors
 
@@ -134,20 +157,55 @@ In both modes, an unchanged document sends no content.
 
 ## Put and files
 
-The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
+The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --config server.json --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
+
+## FFmpeg sandbox
+
+To process audio or video with FFmpeg in HTTP or MCP requests (including MCP over stdio), run the server as a non-root user on x64 or arm64 Linux. Install Bubblewrap (`bwrap`) with seccomp support and util-linux (`unshare` and `prlimit`). The host must allow unprivileged user namespaces and the creation of network, mount and PID namespaces.
+
+The sandbox supports the pinned static Linux build that setup installs. The server needs no C toolchain and does not check dynamic linkage. You can also put FFmpeg on the server's `PATH` or set `GROVEINDEX_FFMPEG` to its absolute path. MCP setup and status report `ready=true` when the baseline is installed and the server can find the FFmpeg executable. The server enforces the sandbox requirements when it launches the decoder.
+
+If the sandbox cannot start, the FFmpeg invocation fails with `decode_failed`. The server never falls back to running FFmpeg directly. The enclosing request can still succeed. For example, when an audio preview fails to decode, the MCP `find_public` tool records the preview error and keeps the candidate in provider order.
+
+The parent reads the input and collects the results. Each FFmpeg process gets an empty environment, a private temporary directory, its input, read-only access to its executable and runtime libraries, and no network access. Video frame extraction also gets a private output directory. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation.
+
+The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. The parent returns `decode_failed` if the process is killed or if it recognizes an allocation error such as `ENOMEM` on standard error, even when the process exits with status zero. The kernel limit alone cannot tell the parent that a parser handled a refused allocation silently and returned success.
+
+The `-protocol_whitelist file,pipe` option still permits local file references in nested inputs. The isolated filesystem keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
+
+## Document conversion and OCR
+
+HTTP and MCP (including stdio) require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates, built-in GroveConvert conversions and folder text conversion. This includes parsing pushed CSV and subtitle files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
+
+For pushed `text/plain` and `text/markdown` bodies and Markdown already extracted from web pages, the parent decodes UTF-8 and adds document metadata directly. These operations need no parser. Folder detection and conversion still run in the sandbox, even for plain text.
+
+Each job has a ten-minute deadline. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
+
+The parent reads the source, manages cached results and records conversion errors. If the sandbox cannot start, the job fails with `decode_failed`. The server never retries the parse outside the sandbox. A sandbox failure while estimating pages stops the forecast with `decode_failed`, even if media detection succeeded.
+
+Only install custom converters you trust. The sandbox handles GroveConvert's media detection and ZIP checks before a custom callback runs. It also counts PDF pages for built-in hosted OCR estimates. The parent passes the bytes and prepared input details to custom estimate and conversion callbacks. These callbacks run with the parent's privileges. The parent makes the calls to hosted services. GroveConvert Vision cannot convert PDFs in server mode because its vendor callback renders PDF pages in the parent process.
+
+## Web capture
+
+For HTTP and MCP requests, built-in web capture uses the [Linux sandbox prerequisites](#ffmpeg-sandbox) and the Chromium headless shell installed by `gidx setup`. The server rejects browser channels and remote browser connections. Standalone local capture still supports those choices.
+
+The parent fetches the main document, follows redirects and keeps the cache. For each changed page it passes the response to a separate non-root process with an empty environment, private temporary storage, read-only runtime files and no network access. The sandbox renders the page at its final URL, extracts Markdown and cuts the screenshot into tiles. External scripts, stylesheets, fonts and images cannot load, so the result can differ from a live page.
+
+If the sandbox cannot start or the job exceeds its deadline, capture fails with `decode_failed`. The server never retries in an unrestricted browser. Only use capture implementations you trust. An application-supplied capture runs with the parent's privileges and can make its own network requests.
 
 ## Read media by hash
 
 With a blob source, a client can send a view as its hash and media type alone, `{ view, sha256, mediaType }`, and the server reads the bytes itself. The source is read-only and content-addressed: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash. That layout is the only contract between the source and the server. The server opens the source through [GroveStore](https://github.com/clockgrove/grovestore) (`@clockgrove/grovestore`, a dependency of GroveIndex).
 
 ```sh
-gidx serve --folder ~/photos \
+gidx serve --config server.json --folder ~/photos \
   --blob-source s3://media-bucket/blobs --blob-endpoint https://s3.example.com --blob-region auto \
   --blob-credential accessKeyId=BLOB_KEY_ID --blob-credential secretAccessKey=BLOB_SECRET
 ```
 
 ```ts
 await startServer({
+  keys: config.keys,
   indexes: [photos],
   blobSource: {
     uri: "s3://media-bucket/blobs",

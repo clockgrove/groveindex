@@ -1,3 +1,4 @@
+import { bearer, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -14,7 +15,7 @@ import { spokenWav } from "./helpers/wav.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_TEST_KEY";
-const KEY = "secret-key";
+const KEY = bearer;
 
 const FILES: Record<string, string> = {
   "lamps/red-lantern.png": "red lantern glowing on a wooden porch",
@@ -64,6 +65,8 @@ async function exercise(client: Client, folder: string, withSetup: boolean) {
   assert.equal(status.data.documents, 5);
   assert.deepEqual(Object.keys(status.data.baseline.pieces), [
     "siglip2",
+    "text",
+    "reranker",
     "clap",
     "speech",
     "ffmpeg",
@@ -193,8 +196,8 @@ describe("the MCP server over Streamable HTTP", () => {
         folder,
         "--models",
         join(folder, "..", "no-models-here"),
-        "--key-env",
-        KEY_VAR,
+        "--config",
+        await configFile(),
       ],
       { cwd: ROOT, env: { ...process.env, [KEY_VAR]: KEY } },
     );
@@ -250,7 +253,10 @@ describe("the MCP setup tool", () => {
     const readiness = {
       ready: true,
       pieces: Object.fromEntries(
-        ["siglip2", "clap", "speech", "ffmpeg", "browser"].map((n) => [n, piece(n)]),
+        ["siglip2", "text", "reranker", "clap", "speech", "ffmpeg", "browser"].map((n) => [
+          n,
+          piece(n),
+        ]),
       ),
     } as unknown as BaselineReadiness;
     const server = createMcpServer({
