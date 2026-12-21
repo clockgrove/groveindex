@@ -4,6 +4,8 @@ import { z } from "zod";
 import type {
   Example,
   FindQuery,
+  GetRequest,
+  ListRequest,
   HeldViewsRequest,
   PutDocument,
   PutOptions,
@@ -22,6 +24,9 @@ export const OPERATIONS = [
   "find",
   "example-vector",
   "rank",
+  "get",
+  "list",
+  "media",
   "put",
   "remove",
 ] as const;
@@ -113,7 +118,9 @@ const syncRequest = z.object({
   transcriber: z.string().optional(),
 });
 
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const example = z.union([
+  z.object({ sha256: hash }),
   z.object({ id: z.string() }),
   z.object({ uri: z.string() }),
   z.object({ image: z.string() }),
@@ -121,7 +128,7 @@ const example = z.union([
   z.object({ vector, space: z.string().optional() }),
 ]);
 
-const filterTerm = z.union([
+export const filterTerm = z.union([
   z.object({
     field: z.string(),
     op: z.enum(["=", "!=", "<", ">", "<=", ">=", "has"]),
@@ -153,7 +160,8 @@ const exampleVector = z.object({
   space: z.string().optional(),
   embedQuery: z.boolean().optional(),
 });
-const rank = z.object({ ids: z.array(z.string()) });
+const read = findQuery.pick({ where: true, filter: true });
+const rank = z.object({ ids: z.array(z.string()), filter: z.array(filterTerm).optional() });
 
 /** A document put over the wire: the server reads no path, so it has no `file`. */
 export const putDocument = z
@@ -201,6 +209,9 @@ export interface RequestBodies {
   find: FindQuery;
   "example-vector": { example: Example; space?: string; embedQuery?: boolean };
   rank: RankRequest;
+  get: GetRequest;
+  list: ListRequest;
+  media: { sha256: string };
   put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
   remove: { ids: string | string[] };
 }
@@ -214,6 +225,12 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   find: findQuery,
   "example-vector": exampleVector,
   rank,
+  get: read.extend({ id: z.string() }),
+  list: read.extend({
+    limit: z.number().int().positive().optional(),
+    offset: z.number().int().nonnegative().optional(),
+  }),
+  media: z.object({ sha256: hash }),
   put,
   remove,
 };
@@ -229,6 +246,7 @@ export interface ErrorBody {
 
 const STATUS: Record<GroveIndexErrorCode, number> = {
   unauthorized: 401,
+  forbidden: 403,
   invalid_input: 400,
   payload_too_large: 413,
   store_settings_invalid: 400,

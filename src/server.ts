@@ -1,5 +1,5 @@
 /** A GroveIndex server: indexes of the contract behind HTTP, every request holding the API key. */
-import { createHash, timingSafeEqual } from "node:crypto";
+import { credentials, checkAccessFields, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
@@ -24,7 +24,7 @@ import {
   CAPABILITIES_PATH,
   COLLECTIONS_PATH,
   type Capabilities,
-  DEFAULT_KEY_VARIABLE,
+  type Operation,
   type ErrorBody,
   isOperation,
   REQUEST_SCHEMAS,
@@ -33,9 +33,8 @@ import {
 } from "./wire.ts";
 
 export interface ServerOptions extends TenantOptions {
-  /** The API key; read from the environment variable `keyVariable` when absent. */
-  key?: string;
-  keyVariable?: string;
+  keys: KeyEntry[];
+  signingKeys?: SigningKeyEntry[];
   host?: string;
   /** 0 picks any free port. */
   port?: number;
@@ -48,7 +47,27 @@ export interface GroveIndexServer {
   close(): Promise<void>;
 }
 
-const digest = (s: string): Buffer => createHash("sha256").update(s).digest();
+const rules = {
+  find: "row",
+  rank: "row",
+  get: "row",
+  list: "row",
+  media: "row",
+  status: "metadata",
+  describe: "metadata",
+  "example-vector": "metadata",
+  sync: "write",
+  pending: "write",
+  "held-views": "write",
+  put: "write",
+  remove: "write",
+} satisfies Record<Operation, "row" | "metadata" | "write">;
+
+function permits(key: KeyEntry, op: string, collection: string) {
+  if (key.collections && !key.collections.includes(collection)) return false;
+  const rule = isOperation(op) ? rules[op] : op === "warm" ? "metadata" : "write";
+  return rule === "row" || (!key.baseFilter && (rule === "metadata" || key.scope === "write"));
+}
 
 /** Whether a view is sent as its hash and media type alone, for the blob source to fill in. */
 const byteless = (v: SyncView): boolean =>
@@ -162,14 +181,7 @@ const bodyOf = (e: GroveIndexError): ErrorBody => ({
 });
 
 export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
-  const variable = o.keyVariable ?? DEFAULT_KEY_VARIABLE;
-  const key = o.key ?? process.env[variable];
-  if (key === undefined || key === "") {
-    throw new GroveIndexError("invalid_input", "The server has no API key.", {
-      hint: `Pass \`key\`, or set the environment variable ${variable}.`,
-      details: { keyVariable: variable },
-    });
-  }
+  const authenticate = credentials(o.keys, o.signingKeys);
   const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {
     throw new GroveIndexError(
@@ -178,14 +190,15 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     );
   }
   const tenant = await Tenant.open(o);
-  const expected = digest(key);
+  const forbidden = () => fail("forbidden", "The key does not permit this request.", 403);
   const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
     Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
 
-  const app = new Hono<{ Variables: { tenant: Tenant } }>();
+  const app = new Hono<{ Variables: { tenant: Tenant; key: KeyEntry } }>();
   app.use("*", async (c, next) => {
     const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
-    if (!timingSafeEqual(digest(given), expected)) {
+    const key = authenticate(given);
+    if (!key) {
       return c.json(
         bodyOf(
           new GroveIndexError("unauthorized", "The API key is missing or wrong.", {
@@ -195,9 +208,34 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         401,
       );
     }
+    c.set("key", key);
     c.set("tenant", tenant);
     await next();
   });
+  app.use("/v1/indexes/:collection/:op", async (c, next) => {
+    if (!permits(c.var.key, c.req.param("op"), c.req.param("collection"))) return forbidden();
+    await next();
+  });
+  app.use("/v1/indexes/:collection/jobs/*", async (c, next) => {
+    if (!permits(c.var.key, "jobs", c.req.param("collection"))) return forbidden();
+    await next();
+  });
+  app.use("/v1/jobs/*", async (c, next) => {
+    const key = c.var.key;
+    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
+    await next();
+  });
+  app.use("/mcp", async (c, next) => {
+    const key = c.var.key;
+    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
+    await next();
+  });
+  for (const path of [CAPABILITIES_PATH, COLLECTIONS_PATH]) {
+    app.use(path, async (c, next) => {
+      if (c.var.key.baseFilter) return forbidden();
+      await next();
+    });
+  }
   app.use(
     "*",
     bodyLimit({
@@ -216,7 +254,10 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     // first served index's that lists it.
     const byName = new Map<string, CollectionInfo>();
     for (const [name, index] of c.var.tenant.indexes) {
+      const allowed = c.var.key.collections;
+      if (allowed && !allowed.includes(name)) continue;
       for (const info of await index.collections()) {
+        if (allowed && !allowed.includes(info.name)) continue;
         if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
       }
     }
@@ -267,7 +308,17 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       });
     }
     // Validated above; the schemas mirror the contract's request types.
-    const body = parsed.data as never;
+    const key = c.var.key;
+    const access = key.baseFilter?.map((term) => ({ ...term, access: true }));
+    if (access) checkAccessFields(key, (await index.describe()).fields);
+    const body = (
+      access
+        ? {
+            ...parsed.data,
+            filter: [...access, ...("filter" in parsed.data ? (parsed.data.filter ?? []) : [])],
+          }
+        : parsed.data
+    ) as never;
     switch (op) {
       case "describe":
         return c.json(await index.describe());
@@ -282,8 +333,39 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         return c.json(await index.pending(body));
       case "held-views":
         return c.json(await index.heldViews(body));
-      case "find":
-        return c.json(await index.find(body));
+      case "find": {
+        const result = await index.find(body);
+        // A collection's head and freshness reflect writes outside the visible set.
+        return c.json(
+          access
+            ? {
+                hits: result.hits,
+                fresh: false,
+                indexes: result.indexes.map(({ collection, backend }) => ({
+                  collection,
+                  backend,
+                  fresh: false,
+                  builtFrom: null,
+                })),
+              }
+            : result,
+        );
+      }
+      case "get":
+        return c.json(await index.get(body));
+      case "list":
+        return c.json(await index.list(body));
+      case "media": {
+        const { sha256 } = body as RequestBodies["media"];
+        if (tenant.blobs && (await index.hasMedia?.({ sha256, filter: access }))) {
+          const blob = await tenant.blobs.read(sha256);
+          if (blob.found)
+            return new Response(new Uint8Array(blob.bytes), {
+              headers: { "Content-Type": "application/octet-stream" },
+            });
+        }
+        return fail("hash_unresolvable", "No such media.", 404);
+      }
       case "example-vector":
         return c.json({
           vector: await index.exampleVector(
