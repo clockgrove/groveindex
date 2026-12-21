@@ -35,6 +35,7 @@ import { chooseSpeech, chosenSpeech, loadSpeech, speechManifests } from "./speec
 import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
+import { loadTextModel } from "./text-model.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
@@ -201,6 +202,9 @@ export async function openSurfaceIndex(
       ? {}
       : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
   const spaces = [
+    ...(o.embedder === undefined || o.embedder === "siglip2"
+      ? [await loadTextModel(o.models ?? defaultModelsDir())]
+      : []),
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
     ...(o.spaces ?? []),
   ];

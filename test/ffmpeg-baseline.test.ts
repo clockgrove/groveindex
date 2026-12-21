@@ -65,7 +65,12 @@ function pins(script: Buffer): BaselinePins {
   const gz = gzipSync(script);
   files["/ffmpeg-linux-x64.gz"] = gz;
   return {
-    models: { siglip2: model("siglip2"), clap: model("clap"), speech: [model("whisper")] },
+    models: {
+      siglip2: model("siglip2"),
+      text: model("text"),
+      clap: model("clap"),
+      speech: [model("whisper")],
+    },
     ffmpeg: {
       release: "b6.1.1",
       base,

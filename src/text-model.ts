@@ -3,11 +3,10 @@ import { resolve } from "node:path";
 import type { Tensor } from "@huggingface/transformers";
 import { type Embedder, normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { ModelManifest } from "./model-manifest.ts";
+import { type ModelManifest, TEXT_MANIFEST } from "./model-manifest.ts";
 import type { PassageModel } from "./passages.ts";
 import { assertSupportedPlatform } from "./platform.ts";
-import { exists, modelFolder } from "./setup.ts";
-import { requireDimension } from "./siglip2.ts";
+import { assertModelFiles, requireDimension } from "./siglip2.ts";
 
 const options = {
   local_files_only: true,
@@ -17,15 +16,7 @@ const options = {
 
 async function localModel(modelsDir: string, manifest: ModelManifest) {
   assertSupportedPlatform();
-  const dir = resolve(modelFolder(modelsDir, manifest));
-  for (const file of manifest.files) {
-    if (!(await exists(resolve(dir, file.path)))) {
-      throw new GroveIndexError(
-        "model_missing",
-        `Missing ${manifest.id}/${file.path}. Run \`gidx setup\`.`,
-      );
-    }
-  }
+  const dir = resolve(await assertModelFiles(modelsDir, manifest, "text"));
   const tjs = await import("@huggingface/transformers");
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(dir, { local_files_only: true });
   return { dir, tokenizer, tjs };
@@ -45,7 +36,7 @@ export async function poolText(
 
 export async function loadTextModel(
   modelsDir: string,
-  manifest: ModelManifest,
+  manifest: ModelManifest = TEXT_MANIFEST,
 ): Promise<
   Embedder & {
     passageModel: PassageModel;

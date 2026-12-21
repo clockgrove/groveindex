@@ -392,6 +392,7 @@ describe("setup", () => {
     const pins: BaselinePins = {
       models: {
         siglip2: fakeModel("siglip2", base),
+        text: fakeModel("text", base),
         clap: fakeModel("clap", base),
         speech: [fakeModel("whisper", base)],
       },
@@ -443,6 +444,8 @@ describe("setup", () => {
     );
     assert.equal(done.ready, true);
     assert.deepEqual(Object.keys(done.pieces), BASELINE_PIECES);
+    assert.equal(done.pieces.text.title, "MiniLM text model");
+    assert.deepEqual(await readFile(join(models, "text", "w.bin")), Buffer.from("text-weights"));
     assert.equal(calls.length, 1);
     assert.ok(messages.length > 0);
     assert.deepEqual(await readBrowserChoice(state), { channel: "chrome" });
@@ -581,7 +584,8 @@ describe("setup", () => {
     const fake = pinnedDownload(models);
     const { speech: _own, ...models2 } = base.pins.models;
     const download = async (f: PinnedDownload) => {
-      if (f.path.startsWith("siglip2/") || f.path.startsWith("clap/")) return fake(f);
+      if (f.path.startsWith("siglip2/") || f.path.startsWith("text/") || f.path.startsWith("clap/"))
+        return fake(f);
       requested.push(f.path);
       throw stop;
     };

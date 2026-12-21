@@ -48,6 +48,7 @@ export {
 } from "./audio.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
+export { loadTextModel } from "./text-model.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
 export { loadParakeet, sentenceSegments } from "./sherpa.ts";
@@ -108,6 +109,7 @@ export type { Download, PinnedDownload } from "./download.ts";
 export {
   CLAP_MANIFEST,
   MODEL_MANIFEST,
+  TEXT_MANIFEST,
   PARAKEET_MANIFEST,
   SILERO_VAD_MANIFEST,
   WHISPER_MANIFEST,
