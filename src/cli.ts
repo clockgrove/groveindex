@@ -182,16 +182,20 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
   };
 }
 
+interface ServeFlags extends BlobFlags, StoreFlags {
+  host?: string | true;
+  port?: string;
+  allowRoot?: string[];
+  bodyLimit?: string;
+}
+
 /**
- * `gidx serve`: the local index of the folder over HTTP until SIGINT or SIGTERM.
+ * `gidx serve`: a store over HTTP until SIGINT or SIGTERM.
  * The MCP endpoint is served at /mcp over the same index, behind the same key.
  */
-export async function serveCommand(
-  o: Globals & { host?: string; port?: string; allowRoot?: string[] } & BlobFlags,
-  io: Io,
-): Promise<void> {
+export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<void> {
   if (o.remote !== undefined) {
-    throw invalid("serve runs the local index of the folder.", "Drop --remote.");
+    throw invalid("serve opens a store directly.", "Drop --remote.");
   }
   const blobSource = blobSourceOptions(o);
   const allowedRoots = (o.allowRoot ?? []).map((dir) => {
@@ -201,27 +205,28 @@ export async function serveCommand(
       throw invalid(`The allowed root "${dir}" does not exist.`);
     }
   });
-  const index = await openSurfaceIndex(o);
-  let server: Awaited<ReturnType<typeof startServer>>;
-  try {
-    server = await startServer({
-      indexes: [index],
-      keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
-      host: o.host ?? "127.0.0.1",
-      port: o.port === undefined ? 7700 : parseCount("--port", o.port),
-      mcp: mcpHttpHandler(() => ({
+  const server = await startServer({
+    store: storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") },
+    collection: o.collection,
+    embedder: o.embedder,
+    spaces: o.spaces,
+    models: o.models,
+    speech: o.speech,
+    language: o.language,
+    convertWith: o.convertWith,
+    keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
+    host: o.host === true ? "0.0.0.0" : o.host,
+    port: o.port === undefined ? 7700 : parseCount("--port", o.port),
+    bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
+    blobSource,
+    mcpForIndex: (index) =>
+      mcpHttpHandler(() => ({
         folder: o.folder,
         index: async () => index,
         ...(allowedRoots.length > 0 && { allowedRoots }),
         ...folderOptions(o),
-        ...(o.state !== undefined && { state: o.state }),
       })),
-      ...(blobSource !== undefined && { blobSource }),
-    });
-  } catch (e) {
-    await closeIndex(index);
-    throw e;
-  }
+  });
   io.stdout(
     o.json ? `${JSON.stringify({ url: server.url })}\n` : `GroveIndex server at ${server.url}\n`,
   );
@@ -230,7 +235,6 @@ export async function serveCommand(
     process.once("SIGTERM", resolve);
   });
   await server.close();
-  await closeIndex(index);
 }
 
 /** One hit from a file or stdin: as `gidx public --json` prints it, or as find_public returns it (text under `shared`). */
@@ -845,20 +849,22 @@ function build(io: Io): Command {
       }
     });
 
-  sub("collections")
-    .description("list the collections in a store")
-    .option("--store <url>", "the store to list: a folder, file:// or s3:// URL")
-    .option(
-      "--store-endpoint <url>",
-      "the s3:// store's endpoint: an S3-compatible store such as R2",
-    )
-    .option("--store-region <region>", "the s3:// store's region")
-    .option(
-      "--store-credential <field=VARIABLE>",
-      "a credential of the s3:// store: field is accessKeyId, secretAccessKey or sessionToken; VARIABLE names an environment variable (repeatable)",
-      collect,
-    )
-    .action(async (o: StoreFlags, cmd: Command) => {
+  const withStore = (command: Command) =>
+    command
+      .option("--store <url>", "the store root: a folder, file:// or s3:// URL")
+      .option(
+        "--store-endpoint <url>",
+        "the s3:// store's endpoint: an S3-compatible store such as R2",
+      )
+      .option("--store-region <region>", "the s3:// store's region")
+      .option(
+        "--store-credential <field=VARIABLE>",
+        "a credential of the s3:// store: field is accessKeyId, secretAccessKey or sessionToken; VARIABLE names an environment variable (repeatable)",
+        collect,
+      );
+
+  withStore(sub("collections").description("list the collections in a store")).action(
+    async (o: StoreFlags, cmd: Command) => {
       const g = globals(cmd);
       const spec = storeSpecOptions(o);
       if (spec !== undefined && g.remote !== undefined) {
@@ -892,11 +898,18 @@ function build(io: Io): Command {
               )
               .join("\n"),
       );
-    });
+    },
+  );
 
-  sub("serve")
-    .description("run the GroveIndex server over the folder's index")
-    .option("--host <host>", "the address to listen on", "127.0.0.1")
+  withStore(sub("serve").description("serve a folder or object store over HTTP"))
+    .option(
+      "--host [host]",
+      "listen on this address (default 127.0.0.1), or all interfaces with bare --host",
+    )
+    .option(
+      "--body-limit <bytes>",
+      "maximum HTTP request size in bytes (default and maximum 256 MiB)",
+    )
     .option("--port <n>", "the port; 0 picks any free one", "7700")
     .option(
       "--blob-source <uri>",
@@ -918,21 +931,7 @@ function build(io: Io): Command {
       (v: string, all: string[]) => [...all, v],
       [] as string[],
     )
-    .action((o: BlobFlags & { host: string; port: string; allowRoot?: string[] }, cmd: Command) =>
-      serveCommand(
-        {
-          ...globals(cmd),
-          host: o.host,
-          port: o.port,
-          ...(o.allowRoot !== undefined && { allowRoot: o.allowRoot }),
-          ...(o.blobSource !== undefined && { blobSource: o.blobSource }),
-          ...(o.blobEndpoint !== undefined && { blobEndpoint: o.blobEndpoint }),
-          ...(o.blobRegion !== undefined && { blobRegion: o.blobRegion }),
-          blobCredential: o.blobCredential ?? [],
-        },
-        io,
-      ),
-    );
+    .action((o: ServeFlags, cmd: Command) => serveCommand({ ...globals(cmd), ...o }, io));
 
   sub("mcp")
     .description("run the MCP server over stdio")
