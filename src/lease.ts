@@ -21,7 +21,11 @@ const requestMs = 5_000;
 
 export function s3Root(uri: string, options: Record<string, string>) {
   const root = new URL(uri);
-  const prefix = decodeURIComponent(root.pathname).replace(/^\/+|\/+$/g, "");
+  // Lance decodes valid escapes once and keeps stray percent signs literal.
+  const prefix = decodeURIComponent(root.pathname.replace(/%(?![\da-f]{2})/gi, "%25")).replace(
+    /^\/+|\/+$/g,
+    "",
+  );
   const { endpoint, region, aws_access_key_id, aws_secret_access_key, aws_session_token } = options;
   if (
     root.protocol !== "s3:" ||
@@ -159,7 +163,15 @@ export class S3Lease {
         error instanceof S3ServiceException &&
         [409, 412].includes(error.$metadata.httpStatusCode ?? 0)
       ) {
-        const winner = await this.read().catch(() => undefined);
+        let winner: Stored | undefined;
+        try {
+          winner = await this.read();
+        } catch (lookupError) {
+          throw locked(
+            expiry,
+            new AggregateError([error, lookupError], "Lease conflict and winner lookup failed"),
+          );
+        }
         throw locked(winner?.expiresAt, error);
       }
       throw locked(expiry, error);
@@ -177,6 +189,9 @@ export class S3Lease {
     return this.change(async () => {
       const current = await this.read();
       if (current && current.expiresAt > Date.now()) throw locked(current.expiresAt);
+      // A release timestamps expiry before its PUT. Space takeover from the GET
+      // that observed it, even when the release spent time in flight.
+      if (current) await sleep(spacingMs, undefined, { signal: this.closed.signal });
       const next = await this.write(
         (current?.epoch ?? 0) + 1,
         Date.now() + this.durationMs,

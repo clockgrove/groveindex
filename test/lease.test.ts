@@ -46,6 +46,53 @@ function locked(error: unknown) {
   return true;
 }
 
+test("lease keys preserve literal percent signs and decode encoded prefixes once", async (t) => {
+  const { uri, lease, puts } = await setup(t);
+  const root = new URL("/", uri).href;
+  for (const prefix of ["100%", "space%20here", "100%+%2520"]) {
+    assert.equal(await lease(root + prefix).acquire(), 1);
+  }
+  assert.deepEqual(
+    puts.map((put) => put.key),
+    [
+      "100%/_groveindex/lease.json",
+      "space here/_groveindex/lease.json",
+      "100%+%20/_groveindex/lease.json",
+    ],
+  );
+});
+
+test("first takeover attempt spaces its PUT after release", async (t) => {
+  const { lease, puts } = await setup(t);
+  const holder = lease();
+  await holder.acquire();
+  await holder.release();
+  const released = Date.now();
+  assert.equal(await lease().acquire(), 2);
+  assert.ok(Date.now() - released >= 1_000);
+  assert.deepEqual(
+    puts.map((put) => put.status),
+    [200, 200, 200],
+  );
+});
+
+test("a malformed winner preserves both the renewal conflict and lookup failure", async (t) => {
+  const { lease, seed } = await setup(t);
+  const holder = lease();
+  const epoch = await holder.acquire();
+  await seed({ epoch: epoch + 1 });
+  await assert.rejects(holder.renew(epoch), (error: unknown) => {
+    assert.ok(locked(error));
+    assert.ok(error instanceof GroveIndexError && error.cause instanceof AggregateError);
+    assert.deepEqual(
+      error.cause.errors.map((cause) => cause.name),
+      ["PreconditionFailed", "ZodError"],
+    );
+    return true;
+  });
+  assert.equal(holder.remainingMs(epoch), 0);
+});
+
 test("one creator per root, paced release and a new epoch after a takeover race", async (t) => {
   const { lease, uri, puts, collide, read } = await setup(t);
   const a = lease();
