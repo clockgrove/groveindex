@@ -72,3 +72,21 @@ test("the address space cap terminates an oversized parser with a typed error", 
       e.details.reason === `terminated (${128 + constants.signals.SIGSYS})`,
   );
 });
+
+test("cumulative allocations kill the parser even if it catches allocation errors", async () => {
+  const probe = `
+    const retained = [];
+    try {
+      for (let i = 0; i < 32; ++i) retained.push(Buffer.allocUnsafeSlow(96 * 1024 ** 2));
+    } catch {
+      process.exit(0);
+    }
+  `;
+  await assert.rejects(
+    runSandbox(process.execPath, ["-e", probe], { timeoutMs: 5000 }),
+    (e) =>
+      e instanceof GroveIndexError &&
+      e.code === "decode_failed" &&
+      e.details.reason === `terminated (${128 + constants.signals.SIGKILL})`,
+  );
+});

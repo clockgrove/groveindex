@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { GroveIndexError } from "./errors.ts";
+import { guardReady, memoryGuard } from "./memory-guard.ts";
 
 const requests = new AsyncLocalStorage<boolean>();
 
@@ -91,9 +92,9 @@ export async function runSandbox(command: string, args: string[], options: Optio
   const filter = memoryFilter();
   let dir: string | undefined;
   try {
-    const mounts: string[] = [];
+    dir = await mkdtemp(join(tmpdir(), "groveindex-parser-"));
+    const mounts = ["--ro-bind", await memoryGuard(dir), "/memory.so"];
     if (options.input !== undefined) {
-      dir = await mkdtemp(join(tmpdir(), "groveindex-parser-"));
       const input = join(dir, "input");
       await writeFile(input, options.input, { mode: 0o600 });
       mounts.push("--ro-bind", input, "/input.mp4");
@@ -155,6 +156,9 @@ export async function runSandbox(command: string, args: string[], options: Optio
       "--",
       "/env",
       "-i",
+      process.arch === "x64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1",
+      "--preload",
+      "/memory.so",
       "/parser",
       ...args,
     ];
@@ -199,7 +203,9 @@ function execute(argv: string[], options: Options, filter: Buffer) {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (stopped) return reject(stopped);
-      const stderr = Buffer.concat(diagnostics).toString("utf8");
+      const raw = Buffer.concat(diagnostics).toString("utf8");
+      if (!raw.startsWith(guardReady)) return reject(failure("could not start", raw));
+      const stderr = raw.slice(guardReady.length);
       if (code === null || code >= 128) {
         const stdoutBytes = output.reduce((size, chunk) => size + chunk.length, 0);
         return reject(failure(`terminated (${signal ?? code})`, { stderr, stdoutBytes }));
