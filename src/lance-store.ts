@@ -213,6 +213,7 @@ export class LanceStore implements Store {
         str("revision", false),
         num("dimension"),
         str("retention"),
+        str("localEndpoint"),
       ]);
     }
     return new Schema([str("tree", false), str("head", false), str("at", false)]);
@@ -482,14 +483,17 @@ export class LanceStore implements Store {
         id: o.id as string,
         revision: o.revision as string,
         dimension: o.dimension as number,
+        ...(typeof o.localEndpoint === "string"
+          ? { localEndpoint: JSON.parse(o.localEndpoint) }
+          : {}),
         ...(typeof o.retention === "string" ? { retention: o.retention as Retention } : {}),
       }));
   }
 
   async recordEmbedders(records: EmbedderRecord[]): Promise<void> {
     let t = (await this.table(EMBEDDER_TABLE, "write")) as Lance.Table;
-    // A table from before retention was recorded lacks the column: it is recreated, as every record is rewritten here.
-    if (!(await t.schema()).fields.some((f) => f.name === "retention")) {
+    // Older ledgers lack the endpoint column. Each write replaces all records.
+    if (!(await t.schema()).fields.some((f) => f.name === "localEndpoint")) {
       this.tables.delete(EMBEDDER_TABLE);
       t = await (await this.connection()).createEmptyTable(
         EMBEDDER_TABLE,
@@ -499,7 +503,12 @@ export class LanceStore implements Store {
       this.tables.set(EMBEDDER_TABLE, t);
     }
     await t.delete("id IS NOT NULL");
-    const rows = records.map((r, position) => ({ position, ...r, retention: r.retention ?? null }));
+    const rows = records.map((r, position) => ({
+      position,
+      ...r,
+      retention: r.retention ?? null,
+      localEndpoint: r.localEndpoint ? JSON.stringify(r.localEndpoint) : null,
+    }));
     if (rows.length === 0) return;
     await t.add(this.m.lancedb.makeArrowTable(rows, { schema: this.schemas(EMBEDDER_TABLE) }));
   }

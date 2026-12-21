@@ -994,6 +994,7 @@ export class LocalIndex implements Index {
   async status(options?: StatusOptions): Promise<IndexStatus> {
     const engine = await this.engine.status();
     const recorded = engine.recordedEmbedder;
+    const endpoint = engine.recordedEmbedders.find((r) => r.localEndpoint);
     // The decoders are the source's: it decodes, so the report describes what runs.
     const decoders = this.o.source?.decoders?.();
     const conversion = await this.o.source?.conversionStatus?.();
@@ -1013,6 +1014,9 @@ export class LocalIndex implements Index {
       collection: this.collection,
       backend: "local",
       embedder: this.identity(),
+      ...(endpoint?.localEndpoint && {
+        localEndpoint: { ...endpoint.localEndpoint, dimension: endpoint.dimension },
+      }),
       recordedEmbedder:
         recorded === null
           ? null
