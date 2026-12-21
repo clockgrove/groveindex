@@ -122,6 +122,7 @@ test("HTTP token verification rejects wrong algorithms, signatures, claims and s
     { flt: [{ field: "absent", op: "=", value: "x" }] },
   ])
     await refused(await signed(change));
+  await refused(await signed({ iat: now - 60, exp: now - 1 }, "expired"));
   await refused(await signed({ iat: now - 60, exp: now - 1 }), "token_expired");
   await refused(
     await signed({ flt: [{ field: "kind", op: "=", value: "image" }] }),
