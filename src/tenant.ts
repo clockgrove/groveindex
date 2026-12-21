@@ -10,7 +10,7 @@ import {
   resolveExamples,
   type QueryCaps,
 } from "./query-caps.ts";
-import { findAcross, type Example, type Index } from "./contract.ts";
+import { findAcross, type Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
@@ -20,11 +20,6 @@ type Mcp = {
   (request: Request): Promise<Response>;
   forTenant?: (index: Index, state: string) => Mcp;
 };
-
-// Count a hash like any other UTF-8 identifier, keeping the original example for lookup.
-function forByteCount(example: Example): Example {
-  return "sha256" in example ? { id: example.sha256 } : example;
-}
 
 export interface TenantOptions
   extends Pick<
@@ -184,12 +179,7 @@ export class Tenant {
         }),
       find: (query) =>
         this.read(() => {
-          const like = query.like;
-          const { collections, ...q } = checkedQuery(this.caps, {
-            ...query,
-            like: like && [like].flat().map(forByteCount),
-          });
-          q.like = like;
+          const { collections, ...q } = checkedQuery(this.caps, query);
           if (!collections) return index.find(q);
           if (new Set(collections).size !== collections.length)
             throw new GroveIndexError("invalid_input", "Duplicate collection.");
@@ -205,7 +195,7 @@ export class Tenant {
         }),
       exampleVector: (...args) =>
         this.read(() => {
-          checkLike(this.caps, forByteCount(args[0]));
+          checkLike(this.caps, args[0]);
           return index.exampleVector(...args);
         }),
       rank: (request) => this.read(() => index.rank(request)),
