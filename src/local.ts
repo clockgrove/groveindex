@@ -717,9 +717,15 @@ export class LocalIndex implements Index {
   async exampleVector(
     ex: Example,
     space?: string,
-    options?: { embedQuery?: boolean },
+    options?: { embedQuery?: boolean; filter?: FilterTerm[] },
   ): Promise<number[] | null> {
-    const vec = await this.vectorIn(ex, this.spaceNamed(space), options?.embedQuery === true);
+    const filter = options?.filter ? await this.storeTerms({ filter: options.filter }) : [];
+    const vec = await this.vectorIn(
+      ex,
+      this.spaceNamed(space),
+      options?.embedQuery === true,
+      filter,
+    );
     return vec === null ? null : Array.from(vec);
   }
 
@@ -800,7 +806,7 @@ export class LocalIndex implements Index {
     const documents = unique.slice(offset, end).map(({ row }) => ({
       id: row.id,
       uri: row.uri,
-      fields: { ...row.fields },
+      fields: { ...row.fields, ...row.sidecar },
       ...(row.metadata !== undefined && { metadata: row.metadata }),
     }));
     return { documents, ...(end < unique.length && { nextOffset: end }) };

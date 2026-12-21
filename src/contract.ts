@@ -366,7 +366,7 @@ export interface FindResult {
 export interface StoredDocument {
   id: string;
   uri: string;
-  fields: Record<string, FieldValue>;
+  fields: Record<string, FieldValue | boolean>;
   metadata?: Record<string, unknown>;
 }
 
@@ -478,11 +478,13 @@ export interface Index {
   list(request?: ListRequest): Promise<ListResult>;
   hasMedia?(request: { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
+  /** Delegate a joint query when only the server can inspect the collections' spaces. */
+  findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
   exampleVector(
     example: Example,
     space?: string,
-    options?: { embedQuery?: boolean },
+    options?: { embedQuery?: boolean; filter?: FilterTerm[] },
   ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
@@ -570,14 +572,23 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
   if (indexes.length === 1) return first.find(query);
 
-  // A filtered credential can search but cannot read collection descriptions or vectors.
-  const described = await settleReads(indexes.map(async (i) => i.describe())).catch((error) => {
-    if (error instanceof GroveIndexError && error.code === "forbidden") return [];
+  let described: IndexDescription[];
+  try {
+    described = await settleReads(indexes.map(async (i) => i.describe()));
+  } catch (error) {
+    if (error instanceof GroveIndexError && error.code === "forbidden") {
+      const delegated = first.findTogether?.(indexes, query);
+      if (delegated) return delegated;
+    }
     throw error;
-  });
+  }
+  const access = query.filter?.filter((term) => term.access);
   const base = described[0] as IndexDescription;
   for (const d of described) {
     if (JSON.stringify(spaceLabels(d)) !== JSON.stringify(spaceLabels(base))) {
+      if (access?.length) {
+        throw new GroveIndexError("embedder_changed", "The indexes use different embedders.");
+      }
       throw new GroveIndexError(
         "embedder_changed",
         `The indexes were built by different embedders: ${spaceLabels(base).join(", ")} and ${spaceLabels(d).join(", ")}.`,
@@ -590,11 +601,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   const resolved: Example[] = [];
   const callerOf: number[] = [];
   for (const [position, example] of examples.entries()) {
-    if (
-      described.length === 0 ||
-      query.filter?.some((term) => term.access) ||
-      "vector" in example
-    ) {
+    if ("vector" in example) {
       resolved.push(example);
       callerOf.push(position);
       continue;
@@ -602,11 +609,10 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     let found = false;
     for (const space of base.spaces) {
       for (const index of indexes) {
-        const vector = await index.exampleVector(
-          example,
-          space.id,
-          query.embedQuery === true ? { embedQuery: true } : undefined,
-        );
+        const vector = await index.exampleVector(example, space.id, {
+          ...(query.embedQuery === true && { embedQuery: true }),
+          ...(access?.length && { filter: access }),
+        });
         if (vector === null) continue;
         resolved.push({ vector, space: space.id });
         callerOf.push(position);

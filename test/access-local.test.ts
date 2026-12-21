@@ -54,3 +54,27 @@ it("pages stored documents and resolves examples and rank only among matching ro
   assert.equal((await index.find({ filter, like: { sha256: hash("a") } })).hits.length, 2);
   await assert.rejects(index.list({ where: "missing=value" }), { code: "invalid_input" });
 });
+
+it("returns typed sidecar fields with declared fields in get and list", async (t) => {
+  const dir = await tempDir("stored-sidecars");
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: { name: "string" },
+  });
+  t.after(async () => {
+    index.close();
+    await cleanup(dir);
+  });
+  const id = "one";
+  const fields = { name: "first" };
+  const sidecar = { active: false, tempo: 110 };
+  await index.sync({
+    documents: [
+      { id, uri: id, version: "1", fields, sidecar, content: { sha256: sha256Hex(id), views: [] } },
+    ],
+  });
+  const stored = { id, uri: id, fields: { ...fields, ...sidecar } };
+  assert.deepEqual(await index.get({ id }), stored);
+  assert.deepEqual(await index.list(), { documents: [stored] });
+});
