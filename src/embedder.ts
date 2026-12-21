@@ -1,3 +1,5 @@
+import type { PassageModel } from "./passages.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST } from "./model-manifest.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
 
 /** What an embedder takes in. */
@@ -30,6 +32,13 @@ export interface JobEmbedding {
   poll(job: string): Promise<JobStatus>;
 }
 
+/** Public identity of an OpenAI-compatible text endpoint, without its URL path or key. */
+export interface LocalEndpoint {
+  host: string;
+  model: string;
+  local: boolean;
+}
+
 /** An embedder turns images, text, audio and video into vectors of one space. */
 export interface Embedder {
   /** Stable name, e.g. `siglip2-base`. */
@@ -39,10 +48,15 @@ export interface Embedder {
   readonly dimension: number;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
+  readonly localEndpoint?: LocalEndpoint;
   /** What the embedder takes; when absent, the inputs whose methods it has. */
   readonly inputs?: readonly EmbedderInput[];
   /** Each image is encoded file bytes (any format the decoder reads). Returns unit vectors. */
   embedImages?(images: Uint8Array[]): Promise<Float32Array[]>;
+  /** Token budget and formatting for local passage inputs. */
+  readonly passageModel?: PassageModel;
+  /** When queries use a different prompt from indexed text. */
+  embedQueries?(texts: string[]): Promise<Float32Array[]>;
   /** Returns unit vectors. */
   embedTexts(texts: string[]): Promise<Float32Array[]>;
   /** Each clip is encoded audio bytes. Returns unit vectors. */
@@ -63,6 +77,18 @@ export function inputsOf(e: Embedder): EmbedderInput[] {
   if (e.embedVideo) out.push("video");
   return out;
 }
+
+/** The media towers still encode words for media retrieval alongside the passage encoder. */
+export function indexedInputs(space: Embedder, spaces: Embedder[]): readonly EmbedderInput[] {
+  const inputs = inputsOf(space);
+  return (space.id === MODEL_MANIFEST.id || space.id === CLAP_MANIFEST.id) &&
+    spaces.some((e) => e.passageModel)
+    ? inputs.filter((input) => input !== "text")
+    : inputs;
+}
+
+export const passageModelOf = (spaces: Embedder[]) =>
+  spaces.find((e) => e.passageModel)?.passageModel;
 
 /** Normalise to unit length in place-safe fashion (zero vectors stay zero). */
 export function normalize(v: Float32Array): Float32Array {

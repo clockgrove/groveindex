@@ -1,0 +1,29 @@
+{
+  "id": "ms-marco-MiniLM-L-6-v2",
+  "repo": "Xenova/ms-marco-MiniLM-L-6-v2",
+  "revision": "a09144355adeed5f58c8ed011d209bf8ee5a1fec",
+  "primaryBase": "https://huggingface.co",
+  "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-ms-marco-MiniLM-L-6-v2",
+  "files": [
+    {
+      "path": "config.json",
+      "sha256": "d827779a72d27ae68cf878a6fc2e954542663fe21ca515d9f4783fc96be2d37e",
+      "bytes": 824
+    },
+    {
+      "path": "tokenizer.json",
+      "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+      "bytes": 711396
+    },
+    {
+      "path": "tokenizer_config.json",
+      "sha256": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+      "bytes": 1242
+    },
+    {
+      "path": "onnx/model_quantized.onnx",
+      "sha256": "e9d8ebf845c413e981c175bfe49a3bfa9b3dcce2a3ba54875ee5df5a58639fbe",
+      "bytes": 23143499
+    }
+  ]
+}

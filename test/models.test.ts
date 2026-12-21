@@ -7,12 +7,15 @@ import { loadClap } from "../src/clap.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import {
   CLAP_MANIFEST,
+  TEXT_MANIFEST,
+  RERANKER_MANIFEST,
   isPinned,
   type ModelManifest,
   PARAKEET_MANIFEST,
   SILERO_VAD_MANIFEST,
   WHISPER_MANIFEST,
 } from "../src/model-manifest.ts";
+import { loadTextModel, loadReranker } from "../src/text-model.ts";
 import { loadWhisper } from "../src/whisper.ts";
 
 async function rejection(p: Promise<unknown>): Promise<GroveIndexError> {
@@ -27,6 +30,8 @@ async function rejection(p: Promise<unknown>): Promise<GroveIndexError> {
 
 describe("embedder and transcriber manifests", () => {
   for (const [name, m] of [
+    ["text", TEXT_MANIFEST],
+    ["reranker", RERANKER_MANIFEST],
     ["clap", CLAP_MANIFEST],
     ["whisper", WHISPER_MANIFEST],
     ["parakeet", PARAKEET_MANIFEST],
@@ -46,6 +51,14 @@ describe("embedder and transcriber manifests", () => {
   it("loads from an empty models folder only after naming the missing files", async () => {
     const dir = await mkdtemp(join(tmpdir(), "models-"));
     try {
+      const text = await rejection(loadTextModel(dir));
+      assert.equal(text.code, "model_missing");
+      assert.equal(text.details?.piece, "text");
+      for (const f of TEXT_MANIFEST.files) assert.ok(text.message.includes(f.path), f.path);
+      const reranker = await rejection(loadReranker(dir));
+      assert.equal(reranker.code, "model_missing");
+      assert.equal(reranker.details?.piece, "reranker");
+      for (const f of RERANKER_MANIFEST.files) assert.ok(reranker.message.includes(f.path), f.path);
       const clap = await rejection(loadClap(dir));
       assert.equal(clap.code, "model_missing");
       for (const f of CLAP_MANIFEST.files) assert.ok(clap.message.includes(f.path), f.path);

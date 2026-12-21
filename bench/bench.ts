@@ -26,6 +26,7 @@ import {
   type Label,
   type Manifest,
   type ManifestImage,
+  type WrittenQuery,
   relevantOf,
   wordsLabelProblems,
 } from "./manifest.ts";
@@ -475,6 +476,18 @@ function paddingRows(
 
 const round = (ms: number): number => Math.round(ms * 1000) / 1000;
 
+export async function precisionScores(
+  manifest: Manifest,
+  rank: (q: WrittenQuery) => Promise<string[]>,
+): Promise<number[]> {
+  const dropped = new Set(droppedQueries(manifest).map((q) => q.id));
+  const scores: number[] = [];
+  for (const q of manifest.writtenQueries) {
+    if (!dropped.has(q.id)) scores.push(precisionAt5(await rank(q), relevantOf(q)));
+  }
+  return scores;
+}
+
 export async function runBench(o: BenchOptions): Promise<BenchReport> {
   const { manifest, embedder } = o;
   const padTo = o.padTo ?? 10_000;
@@ -586,19 +599,11 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
     lookBench = undefined;
 
     // By words: the image-vector ranking alone, and the find.
-    const p5 = async (run: (text: string) => Promise<string[]>): Promise<number[]> => {
-      const out: number[] = [];
-      for (const q of manifest.writtenQueries) {
-        // A query judged to have fewer than MIN_RELEVANT relevant images is dropped and reported.
-        if (droppedIds.has(q.id)) continue;
-        const top = await run(q.text);
-        // An image ranked here that was never judged counts as not relevant (the pooling rule).
-        out.push(precisionAt5(top, relevantOf(q)));
-      }
-      return out;
-    };
-    const imgP = await p5(async (text) => (await rankingsFor(words, text, 5))["image-vector"]);
-    const shipP = await p5((text) => find(words, { words: text, limit: 5 }));
+    const imgP = await precisionScores(
+      manifest,
+      async (q) => (await rankingsFor(words, q.text, 5))["image-vector"],
+    );
+    const shipP = await precisionScores(manifest, (q) => find(words, { words: q.text, limit: 5 }));
     entry("words-image-p5", mean(imgP), imgP.length);
     entry("words-shipped-p5", mean(shipP), shipP.length);
     const wordScores = new Map<Kind, { recall: number[]; mrr: number[] }>(

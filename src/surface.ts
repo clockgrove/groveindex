@@ -18,9 +18,10 @@ import {
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { VIDEO_EXTENSIONS } from "./video.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { Embedder } from "./embedder.ts";
+import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
+import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { openIndex } from "./open-index.ts";
 import { defaultModelsDir, defaultStateDir } from "./paths.ts";
@@ -36,6 +37,7 @@ import { chooseSpeech, chosenSpeech, loadSpeech, speechManifests } from "./speec
 import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
+import { loadReranker, loadTextModel } from "./text-model.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
@@ -65,7 +67,9 @@ export interface SurfaceOptions {
   state?: string;
   /** A named local embedder, or a ready one such as a hosted embedder. */
   embedder?: "siglip2" | "scripted" | Embedder;
-  /** Further hosted spaces, after the audio ones. */
+  /** Use this embedding server in place of the bundled text encoder. */
+  textEndpoint?: LocalTextOptions;
+  /** Further spaces, after the audio ones. */
   spaces?: Embedder[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
@@ -188,7 +192,11 @@ export function publicSurface(
 
 export async function openSurfaceIndex(
   o: SurfaceOptions,
-  { readOnly, store }: { readOnly?: boolean; store?: StoreSpec } = {},
+  {
+    readOnly,
+    store,
+    load = loadEmbedder,
+  }: { readOnly?: boolean; store?: StoreSpec; load?: typeof loadEmbedder } = {},
 ): Promise<Index> {
   const collection = o.collection ?? "default";
   if (o.remote !== undefined) {
@@ -199,13 +207,23 @@ export async function openSurfaceIndex(
       collection,
     });
   }
-  const embedder = await loadEmbedder(o);
+  const endpoint = o.textEndpoint && (await localTextEmbedder(o.textEndpoint));
+  const embedder = await load(o);
   const audio =
     o.embedder === "scripted"
       ? {}
       : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
+  // Pending and sync share the source views across spaces. Hosted text must
+  // keep its character-sized inputs and cache keys.
+  const defaults =
+    (o.embedder === undefined || o.embedder === "siglip2") &&
+    !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
   const spaces = [
+    ...(defaults && !endpoint && !o.spaces?.some((space) => space.passageModel)
+      ? [await loadTextModel(o.models ?? defaultModelsDir())]
+      : []),
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
+    ...(endpoint ? [endpoint] : []),
     ...(o.spaces ?? []),
   ];
   const { spaces: _audioSpaces, ...audioRest } = audio;
@@ -218,6 +236,8 @@ export async function openSurfaceIndex(
     ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
     ...audioRest,
     ...(spaces.length > 0 && { spaces }),
+    ...(defaults &&
+      !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields: SURFACE_FIELDS,
@@ -255,7 +275,7 @@ export async function installedAudioModels(
 
 /** Records the browser pages are captured with when one is chosen (no choice keeps the recorded one), then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
-  o: Pick<SurfaceOptions, "models" | "state" | "speech">,
+  o: Pick<SurfaceOptions, "models" | "state" | "speech" | "ffmpeg">,
   onProgress?: (message: string) => void,
   browser: BrowserChoice = {},
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
@@ -267,6 +287,7 @@ export async function setup(
   if (o.speech !== undefined) await chooseSpeech(modelsDir, o.speech);
   return setupBaseline({
     modelsDir,
+    ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     ...(onProgress !== undefined && { onProgress }),
     ...seams,
   });
@@ -274,13 +295,17 @@ export async function setup(
 
 /** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser or speech choice, so the recorded ones are kept and installed. */
 export function mcpSetup(
-  o: Pick<SurfaceOptions, "models" | "state">,
+  o: Pick<SurfaceOptions, "models" | "state" | "ffmpeg">,
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
 ): () => Promise<BaselineReadiness> {
-  const { models, state } = o;
+  const { models, state, ffmpeg } = o;
   return () =>
     setup(
-      { ...(models !== undefined && { models }), ...(state !== undefined && { state }) },
+      {
+        ...(models !== undefined && { models }),
+        ...(state !== undefined && { state }),
+        ...(ffmpeg !== undefined && { ffmpeg }),
+      },
       undefined,
       {},
       seams,
@@ -433,6 +458,7 @@ export async function folderStatus(
     ...(conversion !== undefined && { conversion }),
     ...(retention.length > 0 && { retention }),
     baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
+      ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
       ...(o.speech !== undefined && { speech: o.speech }),
     }),
   };

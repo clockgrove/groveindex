@@ -47,7 +47,7 @@ console.log(server.url); // http://127.0.0.1:7700
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
-A server without a key fails to start with `invalid_input`. There are no accounts, quotas or TLS. Put the server behind your own TLS terminator before it leaves the machine.
+A server without a key fails to start with `invalid_input`. There are no accounts or built-in TLS. Put the server behind your own TLS terminator before it leaves the machine.
 
 ## Audio and hosted spaces
 
@@ -68,7 +68,24 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
   -d '{"words": "red lantern", "limit": 5}'
 ```
 
-The answer is the `FindResult` the library returns: `{ "hits": [...], "fresh": true, "indexes": [...] }`.
+The [library and remote client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`.
+
+The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller. To search several served collections in one request, set `collections` to a list of names in place of the URL's collection.
+
+## Query caps
+
+Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: { maxLimit: 50, maxConcurrentReads: 4 }`. Each tenant has its own allowance. A dedicated server has one tenant, `default`.
+
+| Setting              | Default | Counts                                                                  |
+| -------------------- | ------: | ----------------------------------------------------------------------- |
+| `maxLimit`           |     100 | Hits per page                                                           |
+| `maxLike`            |      16 | Examples in `like`                                                      |
+| `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
+| `maxCollections`     |       8 | Collections per `find`                                                  |
+| `maxFilterTerms`     |      64 | Terms in `where` and `filter` together                                  |
+| `maxConcurrentReads` |      16 | Reads in progress across the tenant's collections                       |
+
+A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
 
 ## Routes
 
@@ -119,6 +136,20 @@ In both modes, an unchanged document sends no content.
 ## Put and files
 
 The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
+
+## FFmpeg sandbox
+
+To process audio or video with FFmpeg in HTTP or MCP requests (including MCP over stdio), run the server as a non-root user on x64 or arm64 Linux. Install Bubblewrap (`bwrap`) with seccomp support and util-linux (`unshare` and `prlimit`). The host must allow unprivileged user namespaces and the creation of network, mount and PID namespaces.
+
+The sandbox supports the pinned static Linux build that setup installs. The server needs no C toolchain and does not check dynamic linkage. You can also put FFmpeg on the server's `PATH` or set `GROVEINDEX_FFMPEG` to its absolute path. MCP setup and status report `ready=true` when the baseline is installed and the server can find the FFmpeg executable. The server enforces the sandbox requirements when it launches the decoder.
+
+If the sandbox cannot start, the FFmpeg invocation fails with `decode_failed`. The server never falls back to running FFmpeg directly. The enclosing request can still succeed. For example, when an audio preview fails to decode, the MCP `find_public` tool records the preview error and keeps the candidate in provider order.
+
+The parent reads the input and collects the results. Each FFmpeg process gets an empty environment, a private temporary directory, its input, read-only access to its executable and runtime libraries, and no network access. Video frame extraction also gets a private output directory. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation.
+
+The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. The parent returns `decode_failed` if the process is killed or if it recognizes an allocation error such as `ENOMEM` on standard error, even when the process exits with status zero. The kernel limit alone cannot tell the parent that a parser handled a refused allocation silently and returned success.
+
+The `-protocol_whitelist file,pipe` option still permits local file references in nested inputs. The isolated filesystem keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
 
 ## Read media by hash
 

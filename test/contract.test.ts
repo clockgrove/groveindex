@@ -278,11 +278,12 @@ for (const backend of ["local", "json", "remote"] as const) {
     });
 
     it("finds by words with uri, text, fields and the three word signals", async () => {
-      const { hits } = await index.find({ words: LANTERN });
+      const { hits } = await index.find({ words: LANTERN, include: ["documentText"] });
       const top = hits[0];
       assert.equal(top?.id, "pick/lantern");
       assert.equal(top?.uri, "doc://pick/lantern");
-      assert.equal(top?.text, "A red lantern by the door.");
+      assert.equal(top?.text, undefined);
+      assert.equal(top?.documentText, "A red lantern by the door.");
       assert.equal(top?.fields.kind, "photo");
       assert.equal(top?.fields.title, "Porch lantern");
       const names = top?.signals.map((s) => s.signal) ?? [];

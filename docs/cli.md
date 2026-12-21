@@ -20,6 +20,11 @@ Every command takes these. Put them before or after the command name.
 | `--embedder-profile <name>` | none                                               | The AWS profile for a `bedrock` embedder, in place of a key variable.                                                                                                                                                                                                                                |
 | `--dimension <n>`           | the model's                                        | The hosted embedder's vector dimension.                                                                                                                                                                                                                                                              |
 | `--region <region>`         | none                                               | The hosted embedder's region. Required for `bedrock`.                                                                                                                                                                                                                                                |
+| `--text-url <url>`          | none                                               | OpenAI-compatible base URL for the [local text model](hosted.md#local-model-servers), for example `http://127.0.0.1:11434/v1`. Requires `--text-model`.                                                                                                                                              |
+| `--text-model <name>`       | none                                               | Model served at `--text-url`. Replaces the MiniLM passage encoder for documents, transcripts and queries.                                                                                                                                                                                            |
+| `--text-key-env <name>`     | none                                               | Environment variable holding the text server's bearer key.                                                                                                                                                                                                                                           |
+| `--text-dimension <n>`      | detected                                           | Expected vector length. Supply it to skip the dimension probe.                                                                                                                                                                                                                                       |
+| `--allow-public-text`       | off                                                | Permit sending text outside localhost, loopback and private IP literals. See [privacy](privacy.md).                                                                                                                                                                                                  |
 | `--space <name>`            | none                                               | Add one hosted space beside the image and text one, as `<route>/<vendor>/<model>`. Local index only. Needs `--space-key-env`.                                                                                                                                                                        |
 | `--space-key-env <name>`    | none                                               | The environment variable that holds the hosted space's key.                                                                                                                                                                                                                                          |
 | `--space-dimension <n>`     | the model's                                        | The hosted space's vector dimension.                                                                                                                                                                                                                                                                 |
@@ -36,7 +41,13 @@ Every command takes these. Put them before or after the command name.
 
 The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
-With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
+With the default `siglip2`, the local index uses SigLIP 2 for images and [MiniLM](models.md) for document and transcript passages. A MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten fused hits before applying the limit on local words searches. Run `gidx setup` and rebuild indexes created without the text space.
+
+Use `--text-url` and `--text-model` together on a local index. They cannot be combined with `--remote` or a hosted text space. Repeat the options for indexing, searching and `gidx mcp`. Rebuild with `gidx index --rebuild` when switching encoders.
+
+Adding a hosted `--space` that accepts text keeps character-sized passages for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out MiniLM. Any hosted space disables reranking.
+
+Each command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
 ## Commands
 
@@ -67,13 +78,15 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 
 `gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 
-| Piece     | What                                                                                                         | Version                                                            | Size                                                                                                                                       | Downloads from                                                                                                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `siglip2` | SigLIP 2 image and text model                                                                                | `onnx-community/siglip2-base-patch16-224-ONNX`, at a pinned commit | 689,657,771 bytes                                                                                                                          | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
-| `clap`    | CLAP audio and text model                                                                                    | pinned commit                                                      | 246,243,365 bytes                                                                                                                          | the same hosts                                                                                                                                                                      |
-| `speech`  | the speech model `--speech` names: Whisper large-v3-turbo (default), or Parakeet TDT 0.6B v2 with Silero VAD | pinned commits                                                     | Whisper 2,991,020,839 bytes; Parakeet 661,288,526 plus Silero VAD 1,807,522 = 663,096,048 bytes                                            | the same hosts                                                                                                                                                                      |
-| `ffmpeg`  | the static FFmpeg build for this platform, unpacked                                                          | ffmpeg-static release b6.1.1                                       | linux-x64 79,826,272; linux-arm64 51,134,160; macOS arm64 45,568,216; Windows x64 82,797,568 bytes                                         | `github.com` (eugeneware/ffmpeg-static releases), served by `release-assets.githubusercontent.com`                                                                                  |
-| `browser` | the Chromium headless shell, into `<models>/browsers`                                                        | Chrome for Testing 161.0.8219.4 (Playwright revision 1260)         | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com`                                                                       |
+| Piece      | What                                                                                                         | Version                                                            | Size                                                                                                                                       | Downloads from                                                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `siglip2`  | SigLIP 2 image and text model                                                                                | `onnx-community/siglip2-base-patch16-224-ONNX`, at a pinned commit | 689,657,771 bytes                                                                                                                          | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
+| `text`     | MiniLM text model                                                                                            | `Xenova/all-MiniLM-L6-v2`, at a pinned commit                      | 23,685,047 bytes                                                                                                                           | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
+| `reranker` | MiniLM cross-encoder                                                                                         | `Xenova/ms-marco-MiniLM-L-6-v2`, at a pinned commit                | 23,856,961 bytes                                                                                                                           | the same hosts                                                                                                                                                                      |
+| `clap`     | CLAP audio and text model                                                                                    | pinned commit                                                      | 246,243,365 bytes                                                                                                                          | the same hosts                                                                                                                                                                      |
+| `speech`   | the speech model `--speech` names: Whisper large-v3-turbo (default), or Parakeet TDT 0.6B v2 with Silero VAD | pinned commits                                                     | Whisper 2,991,020,839 bytes; Parakeet 661,288,526 plus Silero VAD 1,807,522 = 663,096,048 bytes                                            | the same hosts                                                                                                                                                                      |
+| `ffmpeg`   | the static FFmpeg build for this platform, unpacked                                                          | ffmpeg-static release b6.1.1                                       | linux-x64 79,826,272; linux-arm64 51,134,160; macOS arm64 45,568,216; Windows x64 82,797,568 bytes                                         | `github.com` (eugeneware/ffmpeg-static releases), served by `release-assets.githubusercontent.com`                                                                                  |
+| `browser`  | the Chromium headless shell, into `<models>/browsers`                                                        | Chrome for Testing 161.0.8219.4 (Playwright revision 1260)         | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com`                                                                       |
 
 Everything comes to about 4.3 GB on disk with Whisper. The `speech` piece reports the chosen model's title, revision, bytes and path in `gidx status --json` and in the MCP `setup` and `status` output as `pieces.speech`. The browser's executable is pinned by sha256 per platform and checked after install. Windows x64 FFmpeg is also used on Windows on Arm. The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). A model file is downloaded from Hugging Face, and when that host fails, from the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. On an Intel Mac, setup is refused with `platform_unsupported`.
 
@@ -90,7 +103,23 @@ The models folder is `$GIDX_MODELS`, else `models` in the state directory (`$GID
       "version": "...",
       "bytes": 689657771,
       "title": "SigLIP 2 image and text model",
-      "hosts": ["huggingface.co"],
+      "hosts": ["huggingface.co", "github.com"],
+      "path": "..."
+    },
+    "text": {
+      "installed": true,
+      "version": "751bff37182d3f1213fa05d7196b954e230abad9",
+      "bytes": 23685047,
+      "title": "MiniLM text model",
+      "hosts": ["huggingface.co", "github.com"],
+      "path": "..."
+    },
+    "reranker": {
+      "installed": true,
+      "version": "a09144355adeed5f58c8ed011d209bf8ee5a1fec",
+      "bytes": 23856961,
+      "title": "MiniLM cross-encoder",
+      "hosts": ["huggingface.co", "github.com"],
       "path": "..."
     }
   }
@@ -263,13 +292,18 @@ documents: 3
 fresh: true
 builtFrom: {"head":"","at":"<time of the last index>"}
 baseline siglip2: installed
+baseline text: installed
+baseline reranker: installed
 baseline browser: missing (run gidx setup)
+local text: MiniLM text model 751bff37182d3f1213fa05d7196b954e230abad9
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
 There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). `--json` carries the same object that `gidx setup --json` prints, as `baseline`.
 
 There is one `retention embedder <id>: <terms>` or `retention converter <id>: <terms>` line per hosted embedder (space) and hosted converter the index used, with the terms (`zero` or `provider-terms`) that applied; once any run or query (`gidx find --embed-query`) sent data under `provider-terms`, the record stays `provider-terms` while the index holds that embedder's vectors, a rebuild included. `--json` carries `retention: [{ kind: "embedder" | "converter", id, retention }]`, absent when the index used no hosted model.
+
+For an index built with `--text-url`, `gidx status --json` and the MCP `status` tool report the recorded endpoint under `localEndpoint`, with `host`, `model`, `dimension` and `local`. The installed baseline describes the files on disk even when another model embeds text.
 
 `gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
 

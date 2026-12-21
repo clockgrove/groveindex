@@ -5,10 +5,18 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
+import { resolveFfmpeg } from "./audio.ts";
+import { inServer } from "./sandbox.ts";
 import type { BaselinePiece, BaselinePieceName, BaselineReadiness } from "./contract.ts";
 import { type Download, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
-import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import {
+  CLAP_MANIFEST,
+  MODEL_MANIFEST,
+  TEXT_MANIFEST,
+  RERANKER_MANIFEST,
+  type ModelManifest,
+} from "./model-manifest.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { modelFolder, setupModel, sha256File } from "./setup.ts";
 import { chosenSpeech, SPEECH_TITLES, speechManifests } from "./speech.ts";
@@ -37,7 +45,13 @@ export interface BrowserBuild {
 }
 
 export interface BaselinePins {
-  models: { siglip2: ModelManifest; clap: ModelManifest; speech?: ModelManifest[] };
+  models: {
+    siglip2: ModelManifest;
+    text: ModelManifest;
+    reranker: ModelManifest;
+    clap: ModelManifest;
+    speech?: ModelManifest[];
+  };
   ffmpeg: { release: string; base: string; builds: Record<string, FfmpegBuild> };
   browser: { version: string; builds: Record<string, BrowserBuild> };
 }
@@ -60,6 +74,8 @@ const BROWSER_WIN64: BrowserBuild = {
 export const BASELINE_PINS: BaselinePins = {
   models: {
     siglip2: MODEL_MANIFEST,
+    text: TEXT_MANIFEST,
+    reranker: RERANKER_MANIFEST,
     clap: CLAP_MANIFEST,
   },
   ffmpeg: {
@@ -119,6 +135,7 @@ export const BASELINE_PINS: BaselinePins = {
 type Platform = { platform: string; arch: string };
 
 export interface BaselineReadinessOptions {
+  ffmpeg?: string;
   platform?: Platform;
   /** The speech model to report instead of the recorded choice. */
   speech?: string;
@@ -195,7 +212,7 @@ export async function baselineReadiness(
   const key = platformKey(options.platform);
   const pieces = {} as Record<BaselinePieceName, BaselinePiece>;
   const hf = ["huggingface.co", "github.com"];
-  for (const name of ["siglip2", "clap"] as const) {
+  for (const name of ["siglip2", "text", "reranker", "clap"] as const) {
     const m = pins.models[name];
     const dir = modelFolder(modelsDir, m);
     pieces[name] = {
@@ -248,7 +265,15 @@ export async function baselineReadiness(
     ],
     path: brPath,
   };
-  return { ready: BASELINE_PIECES.every((n) => pieces[n].installed), pieces };
+  const installed = BASELINE_PIECES.every((n) => pieces[n].installed);
+  const ready =
+    installed &&
+    (!inServer() ||
+      resolveFfmpeg({
+        modelsDir,
+        ...(options.ffmpeg !== undefined && { ffmpeg: options.ffmpeg }),
+      }) !== null);
+  return { ready, pieces };
 }
 
 async function setupFfmpeg(
@@ -346,6 +371,8 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
   const speech = await speechPin(modelsDir, pins, options.speech);
   const models: [string, string, ModelManifest[]][] = [
     ["siglip2", BASELINE_TITLES.siglip2, [pins.models.siglip2]],
+    ["text", BASELINE_TITLES.text, [pins.models.text]],
+    ["reranker", BASELINE_TITLES.reranker, [pins.models.reranker]],
     ["clap", BASELINE_TITLES.clap, [pins.models.clap]],
     ["speech", speech.title, speech.manifests],
   ];
