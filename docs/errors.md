@@ -44,3 +44,11 @@ Some `invalid_input` errors carry a `details.reason`:
 | `details.reason`        | Means                                                                                                                                                         |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `transcriber_not_named` | A sync or put would run a paid or off-machine transcriber that the request did not name. Name it with `transcriber: "<id>"` or `gidx put --transcriber <id>`. |
+
+## Serving an index
+
+The API key selects the single tenant `default`. A missing or incorrect bearer key returns `unauthorized` (401). The collection in the URL does not select a tenant.
+
+`gidx serve --store` takes a folder, a `file://` URL or an `s3://` URL. Use `--store-endpoint` and `--store-region` with S3 or R2. For `store_settings_invalid`, check the scheme and the [credential variable names](cli.md#gidx-serve) for the store and blob source separately.
+
+`--body-limit` (`startServer`'s `bodyLimit`) must be a positive integer in bytes. The default and maximum are 268435456 bytes (256 MiB). An invalid setting fails startup with `invalid_input`. A request body over the configured limit returns `payload_too_large` (413) with the limit in bytes in `details.limit`. To keep media bytes out of the body, [send views by hash](server.md#read-media-by-hash).

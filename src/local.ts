@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import { resolve } from "node:path";
 import type {
   EmbedderIdentity,
   Example,
@@ -78,7 +79,7 @@ import {
 } from "./indexer.ts";
 import { acquireWriteLock } from "./lock.ts";
 import { canonicalize, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
-import { openStore, type StoreSpec } from "./open-store.ts";
+import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
 import {
   DEFAULT_ORIGIN,
   documentText,
@@ -93,7 +94,7 @@ import {
 } from "./source.ts";
 import type { Fields, Hit, SourceRow, Store } from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
-import { checkTerms, parseWhere } from "./where.ts";
+import { checkTerms, resolveWhere } from "./where.ts";
 
 export interface LocalIndexOptions {
   /** The backend's folder: it holds the write lock, and the LanceDB store unless `store` says otherwise. */
@@ -137,6 +138,7 @@ export class LocalIndex implements Index {
   readonly collection: string;
   private readonly o: LocalIndexOptions;
   private readonly store: Store;
+  private readonly root: string | Store;
   private readonly spaces: Embedder[];
   get passageModel() {
     return passageModelOf(this.spaces);
@@ -148,6 +150,14 @@ export class LocalIndex implements Index {
     this.o = o;
     this.collection = o.collection ?? "default";
     this.store = store;
+    const spec = o.store ?? { dir: o.dir };
+    if (isStore(spec) || "memory" in spec) this.root = store;
+    else {
+      const place = storeLocation(spec);
+      this.root = place.remote
+        ? JSON.stringify([place.dir, place.storageOptions?.endpoint, place.storageOptions?.region])
+        : resolve(place.dir);
+    }
     this.spaces = [o.embedder, ...(o.spaces ?? [])];
     const source = o.source;
     const wrapped: Source = {
@@ -172,6 +182,10 @@ export class LocalIndex implements Index {
     this.wrapped = wrapped;
   }
   private readonly wrapped: Source;
+
+  sharesStore(other: Index): boolean {
+    return other instanceof LocalIndex && this.root === other.root;
+  }
 
   static async open(o: LocalIndexOptions): Promise<LocalIndex> {
     const spec = o.store ?? { dir: o.dir };
@@ -740,15 +754,17 @@ export class LocalIndex implements Index {
 
   async find(q: FindQuery): Promise<FindResult> {
     const fields = this.o.fields;
-    const terms = [
-      ...(q.where === undefined ? [] : parseWhere(q.where, fields)),
-      ...checkTerms(q.filter ?? [], fields),
-      { field: "tree", op: "=" as const, value: this.collection },
-    ];
     const examples = q.like === undefined ? [] : [q.like].flat();
     const limit = q.limit ?? 20;
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
     const fresh = await this.fresh();
+    const terms = [
+      ...(q.where === undefined
+        ? []
+        : await resolveWhere(q.where, fields, this.store, this.collection)),
+      ...checkTerms(q.filter ?? [], fields),
+      { field: "tree", op: "=" as const, value: this.collection },
+    ];
     const builtFrom = (await this.store.builtFrom(this.collection)) ?? null;
 
     const words = q.words?.trim() ?? "";
@@ -817,7 +833,7 @@ export class LocalIndex implements Index {
         score,
         view: row.view,
         media: row.viewKind,
-        fields: { ...row.fields },
+        fields: { ...row.fields, ...row.sidecar },
         provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
         signals: signals.get(documentOf({ row, score })) ?? [],
       };

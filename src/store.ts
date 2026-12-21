@@ -1,7 +1,7 @@
 /** The store interface: one place for the vector database vendor. */
 import { GroveIndexError } from "./errors.ts";
 import type { Retention } from "./hosted/route.ts";
-import type { Anchor, ViewKind } from "./source.ts";
+import type { Anchor, Source, ViewKind } from "./source.ts";
 
 export type Scalar = string | number | boolean;
 
@@ -12,6 +12,7 @@ export type FieldType = "string" | "number" | "strings" | "version";
 export type Fields = Readonly<Record<string, FieldType>>;
 
 export type FieldValue = string | number | string[];
+export type SidecarFields = Record<string, FieldValue | boolean>;
 
 /** The columns every row has; a declared field never takes one of these names. */
 export const FIXED_COLUMNS = [
@@ -93,6 +94,7 @@ export interface Row {
   searchText?: string;
   /** The values of the collection's declared fields. */
   fields: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   provenance?: Provenance;
   metadata?: Record<string, unknown>;
   /** The row's vectors by space; a row has none in a space that does not embed its view. */
@@ -182,7 +184,11 @@ export interface CollectionRecord {
   builtFrom: BuiltFrom | null;
 }
 
+export type LoadHashes = { sha256: string; suffix: string };
+
 export interface Store {
+  /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
+  readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */
   collections(): Promise<CollectionRecord[]>;
   /** The embedders that made this store's vectors, in the order recorded; empty before the first write. */
@@ -195,6 +201,8 @@ export interface Store {
   removePaths(tree: string, paths: string[]): Promise<void>;
   /** With neither vector nor text, returns filtered rows in key order. */
   query(q: StoreQuery): Promise<Hit[]>;
+  /** When supported, look up sidecars without reading vectors or text. */
+  sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
   builtFrom(tree: string): Promise<BuiltFrom | undefined>;
   sources(tree: string): Promise<SourceRow[]>;

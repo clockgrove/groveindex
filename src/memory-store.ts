@@ -56,6 +56,7 @@ const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) 
 
 /** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny collections. */
 export class MemoryStore implements Store {
+  readonly pendingHashes: NonNullable<Store["pendingHashes"]> = new WeakMap();
   private rows = new Map<string, Row>();
   private built = new Map<string, BuiltFrom>();
   private sourceRows = new Map<string, SourceRow>();

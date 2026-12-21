@@ -8,8 +8,11 @@ import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource, resolveInside } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sha256Hex } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { PNG } from "./helpers/hosted.ts";
 
+const pointer = `version https://git-lfs.github.com/spec/v1\noid sha256:${sha256Hex(PNG)}\nsize ${PNG.length}\n`;
 const dirs: string[] = [];
 async function folder(files: Record<string, string>): Promise<string> {
   const root = await tempDir("folder");
@@ -78,6 +81,134 @@ describe("a plain folder as a source", () => {
     );
   });
 
+  it("reports Git LFS pointers without indexing or embedding them", async () => {
+    const root = await folder({
+      "photos/a.png": pointer,
+      "notes.txt": pointer.replaceAll("\n", "\r\n"),
+    });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      const result = await syncSource(index, folderSource(root));
+      assert.deepEqual(result.leftOut, [
+        { path: "notes.txt", reason: "lfs_pointer" },
+        { path: "photos/a.png", reason: "lfs_pointer" },
+      ]);
+      assert.equal(result.written, 0);
+      assert.equal(result.embeddedTexts, 0);
+      assert.equal(result.embeddedImages, 0);
+      assert.equal((await index.status()).documents, 0);
+    } finally {
+      index.close();
+    }
+  });
+
+  it("omits Git LFS pointers with trailing blank lines but keeps trailing prose", async () => {
+    const root = await folder({
+      "a.txt": `${pointer}\n`,
+      "b.txt": `${pointer}\n\n`.replaceAll("\n", "\r\n"),
+      "example.txt": `${pointer}\nThis is an example.`,
+    });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      const result = await syncSource(index, folderSource(root));
+      assert.deepEqual(result.leftOut, [
+        { path: "a.txt", reason: "lfs_pointer" },
+        { path: "b.txt", reason: "lfs_pointer" },
+      ]);
+      assert.equal(result.written, 1);
+      const { hits } = await index.find({ words: "example", limit: 1 });
+      assert.equal(hits[0]?.id, "example.txt");
+    } finally {
+      index.close();
+    }
+  });
+
+  it("omits Git LFS pointers that replace files between listing and loading", async () => {
+    const root = await folder({ "notes.txt": "notes" });
+    await writeFile(join(root, "photo.png"), PNG);
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      const sync = index.sync.bind(index);
+      index.sync = async (request) => {
+        const result = await sync(request);
+        index.sync = sync;
+        await writeFile(join(root, "notes.txt"), pointer);
+        await writeFile(join(root, "photo.png"), pointer);
+        return result;
+      };
+      const result = await syncSource(index, folderSource(root), { batch: 1 });
+      assert.deepEqual(result.leftOut, [
+        { path: "notes.txt", reason: "lfs_pointer" },
+        { path: "photo.png", reason: "lfs_pointer" },
+      ]);
+      assert.equal(result.written, 0);
+      assert.equal(result.embeddedTexts, 0);
+      assert.equal(result.embeddedImages, 0);
+      assert.equal((await index.status()).documents, 0);
+    } finally {
+      index.close();
+    }
+  });
+
+  it("indexes an image on the next sync after its Git LFS pointer is replaced", async () => {
+    const path = "a.png";
+    const root = await folder({
+      [path]: pointer,
+    });
+    const source = folderSource(root);
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      assert.equal((await syncSource(index, source)).written, 0);
+      await writeFile(join(root, path), PNG);
+      const result = await syncSource(index, source);
+      assert.equal(result.leftOut, undefined);
+      assert.equal(result.written, 1);
+      assert.equal(result.embeddedImages, 1);
+      const { hits } = await index.find({ words: "a.png", limit: 1 });
+      assert.equal(hits[0]?.id, path);
+      assert.equal(hits[0]?.fields.media, "image");
+    } finally {
+      index.close();
+    }
+  });
+
+  it("indexes ordinary text mentioning the Git LFS spec URL", async () => {
+    const root = await folder({
+      "notes.txt": `${pointer}An example for lantern photos.`,
+    });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      const result = await syncSource(index, folderSource(root));
+      assert.equal(result.leftOut, undefined);
+      assert.equal(result.written, 1);
+      const { hits } = await index.find({ words: "lantern photos", limit: 1 });
+      assert.equal(hits[0]?.id, "notes.txt");
+      assert.equal(hits[0]?.fields.media, "text");
+    } finally {
+      index.close();
+    }
+  });
+
   it("adds a saved public image's sidecar to its fields and version", async () => {
     const sidecar = JSON.stringify({
       provider: "unsplash",
@@ -113,6 +244,45 @@ describe("a plain folder as a source", () => {
     const after = await folderSource(root).list();
     assert.notEqual(after[0]?.version, before[0]?.version);
     assert.equal(after[1]?.version, before[1]?.version);
+  });
+
+  it("keeps valid sidecar fields and reports omissions by file", async () => {
+    const root = await folder({
+      "a.png": "pixels",
+      ".a.png.public.json": JSON.stringify({
+        title: "Lamp",
+        tempo: 124,
+        tag: ["one", "two"],
+        active: false,
+        media: "video",
+        "bad key": 4,
+        nested: {},
+        mixed: ["one", 2],
+        empty: null,
+      }),
+      "b.png": "pixels",
+      ".b.png.public.json": "{",
+      "c.png": "pixels",
+      ".c.png.public.json": "[]",
+    });
+    const leftOut: unknown[] = [];
+    const docs = await folderSource(root, { onLeftOut: (entry) => leftOut.push(entry) }).list();
+    assert.deepEqual(
+      docs.map((d) => d.id),
+      ["a.png", "b.png", "c.png"],
+    );
+    assert.equal(docs[0]?.fields?.media, "image");
+    assert.equal(docs[0]?.fields?.title, "Lamp");
+    assert.deepEqual(docs[0]?.sidecar, { tempo: 124, tag: ["one", "two"], active: false });
+    assert.deepEqual(leftOut, [
+      { id: "a.png", field: "media", reason: "reserved_field" },
+      { id: "a.png", field: "bad key", reason: "invalid_field" },
+      { id: "a.png", field: "nested", reason: "invalid_value" },
+      { id: "a.png", field: "mixed", reason: "invalid_value" },
+      { id: "a.png", field: "empty", reason: "invalid_value" },
+      { id: "b.png", reason: "invalid_json" },
+      { id: "c.png", reason: "invalid_value" },
+    ]);
   });
 
   it("throws on a public sidecar that is not JSON", async () => {

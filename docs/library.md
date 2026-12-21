@@ -183,6 +183,8 @@ A text body becomes a canonical document whose markdown is split into anchored v
 | `sha256Hex(data)`                                                                                    | The lower-case hex sha256 of bytes or a string                                                                                                                                                                                                                                                                                                                                               |
 | `sourceDocument(syncDocument)`                                                                       | The `SourceDocument` a sync entry describes                                                                                                                                                                                                                                                                                                                                                  |
 
+`folderSource` reads [JSON sidecars](cli.md#gidx-index) beside files. Extra fields travel in `SourceDocument.sidecar` and appear in a hit's `fields`. `syncSource(index, folderSource(root))` reports malformed JSON, invalid fields and clashes with built-in fields in the result’s `leftOut` array and still indexes the file. When listing directly, pass `onLeftOut` to `folderSource` or call `list(undefined, onLeftOut)` to collect sidecar diagnostics. Without either callback, `folderSource(root).list()` throws `invalid_input` for malformed sidecar JSON.
+
 ### Web pages
 
 `webSource(options)` is a `Source` that indexes web pages, as `gidx index --urls` and `--sitemap` do. Each page is one document with origin `web`; see [web pages](cli.md#index-web-pages) for its views and fields.
@@ -397,6 +399,27 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 | `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
 | `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
 
+Give `startServer` either open `indexes` or a `store` to open. The server closes the index it opens. You close any indexes you supplied. Multiple indexes must be local collections opened on the same store root. The API key selects the only tenant, `default`. The collection name defaults independently to `default`.
+
+```ts
+const server = await startServer({
+  store: {
+    uri: "s3://bucket/indexes/photos",
+    options: { endpoint: "https://s3.example.com", region: "auto" },
+  },
+  collection: "photos",
+  host: "0.0.0.0",
+  bodyLimit: 8388608,
+  blobSource: { uri: "/data/media" },
+});
+```
+
+`store` corresponds to `gidx serve --store`. Use `{ dir: "/data/index" }` for a folder. For S3 or R2, `options.endpoint` and `options.region` match `--store-endpoint` and `--store-region`. For this server, omitting `credentialsEnv` on an S3 store selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--store-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
+
+`host: "0.0.0.0"` matches bare `--host`. The default is loopback. Server `bodyLimit` (`--body-limit`) applies to the entire HTTP request body. It accepts 1 to 268435456 bytes, default 256 MiB. Larger requests fail with [`payload_too_large`](errors.md) (413).
+
+With a `blobSource`, HTTP `put` accepts `{ id, view: "", sha256, mediaType }` in place of a document with inline media. The server reads and verifies the primary view. Only `sync` can skip this read for a hash the index already holds.
+
 ## Public image, audio and video search
 
 | Export                                                                           | What it does                                                                                                                                                                                                                                                                    |
@@ -418,6 +441,8 @@ A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dr
 `searchPublic` returns `{ hits, calls, providers, paidCalls, planned, plannedCalls, dryRun }`. `calls` lists every HTTP request made, with its purpose and status. `providers` lists each called provider's `paid` flag and `rules` (`cache`, `save`, `hotlink` and a `note`). `paidCalls` counts the calls to paid providers. `planned` gives, per provider, the `search` requests and the most `thumbnails` and audio `previews` a search would fetch; `plannedCalls` is their sum. Previews, thumbnails and vectors are kept for the query only.
 
 A `PublicHit` has `provider`, `media`, `id`, `title`, `landing`, `licence` (`"unknown"` when the provider reports none it recognises), `licenceVersion?`, `licenceUrl?`, `creator?`, `attribution`, `description?`, `backlink?`, `url?` (the image, audio or video file), `thumbnail?` (for video, its poster), `preview?` (an audio hit's clip), `duration?` (seconds), `credit?` (Openverse's `made using Openverse`), `rank`, `score` and `signals`. Titles, attribution and descriptions are the provider's text: `find_public` returns them under `shared`, as data.
+
+For video hits, `savePublic` writes the poster filename as `gidxPoster` in the sidecar. The folder source requires a matching filename for every provider and omits the marker from searchable fields when it recognizes the saved poster. If an older sidecar lacks the marker, save the hit again to restore `media` to `video`.
 
 ## Audio helpers
 
