@@ -7,23 +7,9 @@ import { json } from "node:stream/consumers";
 import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { main } from "../src/cli.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { gidx } from "./helpers/gidx.ts";
 import { spokenWav } from "./helpers/wav.ts";
-
-async function cli(...args: string[]) {
-  let stdout = "";
-  let stderr = "";
-  const code = await main(args, {
-    stdout: (text) => {
-      stdout += text;
-    },
-    stderr: (text) => {
-      stderr += text;
-    },
-  });
-  return { code, stdout, stderr };
-}
 
 test("local text flags require a model, local media and explicit consent for public hosts", async () => {
   const endpoint = [
@@ -41,7 +27,7 @@ test("local text flags require a model, local media and explicit consent for pub
     [...endpoint, "--allow-public-text", "--space", "other"],
     [...endpoint, "--allow-public-text", "--remote", "http://localhost"],
   ]) {
-    const result = await cli("status", "--json", ...flags);
+    const result = await gidx(["status", "--json", ...flags]);
     assert.equal(result.code, 1);
     assert.equal(JSON.parse(result.stderr).error.code, "invalid_input");
   }
@@ -87,7 +73,7 @@ test("CLI indexes passages and transcripts, embeds words, and reports the record
     "first",
   ];
   const run = async (...args: string[]) => {
-    const result = await cli(...args, ...flags);
+    const result = await gidx([...args, ...flags]);
     assert.equal(result.code, 0, result.stderr);
     return result.stdout;
   };
@@ -128,7 +114,7 @@ test("CLI indexes passages and transcripts, embeds words, and reports the record
     await client.close();
   }
   flags[flags.length - 1] = "second";
-  const changed = await cli("index", "--json", ...flags);
+  const changed = await gidx(["index", "--json", ...flags]);
   assert.equal(changed.code, 1);
   assert.equal(JSON.parse(changed.stderr).error.code, "embedder_changed");
   assert.deepEqual(calls, ["stream"]);
