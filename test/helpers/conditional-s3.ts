@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createServer, type IncomingMessage, request, type ServerResponse } from "node:http";
+import { Agent, createServer, type IncomingMessage, request, type ServerResponse } from "node:http";
 import { pipeline } from "node:stream/promises";
 import type { TestContext } from "node:test";
 import { HeadObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
@@ -20,6 +20,7 @@ export async function startConditionalS3(t: TestContext) {
     credentials,
     forcePathStyle: true,
     maxAttempts: 1,
+    requestHandler: { httpAgent: new Agent({ keepAlive: false }) },
   });
   const puts: Put[] = [];
   const pending = new Map<string, Promise<void>>();
@@ -53,7 +54,12 @@ export async function startConditionalS3(t: TestContext) {
   }
 
   async function forward(req: IncomingMessage, res: ServerResponse) {
-    const upstream = request(endpoint + req.url, { method: req.method, headers: req.headers });
+    // Lease expiry waits can race idle socket retirement on either side of the proxy.
+    const upstream = request(endpoint + req.url, {
+      method: req.method,
+      agent: false,
+      headers: { ...req.headers, connection: "close" },
+    });
     const response = once(upstream, "response");
     req.pipe(upstream);
     const [reply] = await response;
@@ -99,6 +105,7 @@ export async function startConditionalS3(t: TestContext) {
   }
 
   const server = createServer((req, res) => {
+    res.setHeader("connection", "close");
     handle(req, res).catch((error) => res.destroy(error));
   });
   server.listen(0, "127.0.0.1");
