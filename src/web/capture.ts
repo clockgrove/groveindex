@@ -27,11 +27,31 @@ export interface CapturedPage {
   fullPage: Uint8Array;
 }
 
+export const serverCapture = Symbol("serverCapture");
+
+export interface FetchedPage {
+  url: string;
+  body: string;
+  status: number;
+  headers: Record<string, string>;
+}
+
+export interface ProcessedPage {
+  page: CapturedPage;
+  extracted: { markdown: string; title: string };
+  tiles: Uint8Array[];
+}
+
 /** What renders a page; GroveIndex ships `playwrightCapture` and `ScriptedCapture`. */
 export interface Capture {
   /** Recorded as the document's provenance `via`. */
   readonly id: string;
   capture(url: string, options: CaptureOptions): Promise<CapturedPage>;
+  [serverCapture]?(
+    document: FetchedPage,
+    viewport: Viewport,
+    maxTiles: number,
+  ): Promise<ProcessedPage>;
   /** Releases the browser; called once a listing is done. */
   close?(): Promise<void>;
 }
