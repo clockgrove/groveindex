@@ -331,5 +331,95 @@
     "unit": "1M tokens",
     "usd": 0.13,
     "source": "https://openrouter.ai/api/v1/embeddings/models"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "baai",
+    "model": "bge-small-en-v1.5",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.0202,
+    "source": "https://developers.cloudflare.com/workers-ai/models/bge-small-en-v1.5/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "baai",
+    "model": "bge-base-en-v1.5",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.0666,
+    "source": "https://developers.cloudflare.com/workers-ai/models/bge-base-en-v1.5/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "baai",
+    "model": "bge-large-en-v1.5",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.204,
+    "source": "https://developers.cloudflare.com/workers-ai/models/bge-large-en-v1.5/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "baai",
+    "model": "bge-m3",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.0118,
+    "source": "https://developers.cloudflare.com/workers-ai/models/bge-m3/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "pfnet",
+    "model": "plamo-embedding-1b",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.0186,
+    "source": "https://developers.cloudflare.com/workers-ai/models/plamo-embedding-1b/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "qwen",
+    "model": "qwen3-embedding-0.6b",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.0118,
+    "source": "https://developers.cloudflare.com/workers-ai/models/qwen3-embedding-0.6b/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "google",
+    "model": "embeddinggemma-2",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.0017,
+    "source": "https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "google",
+    "model": "embeddinggemma-2",
+    "input": "image",
+    "unit": "1M tokens",
+    "usd": 0.0017,
+    "source": "https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "google",
+    "model": "embeddinggemma-2",
+    "input": "audio",
+    "unit": "1M tokens",
+    "usd": 0.0017,
+    "source": "https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "google",
+    "model": "embeddinggemma-2",
+    "input": "video",
+    "unit": "1M tokens",
+    "usd": 0.0017,
+    "source": "https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/"
   }
 ]

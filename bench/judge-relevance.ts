@@ -19,6 +19,7 @@ import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { cloudflareOptions, cloudflareRanking, cloudflareRow } from "./cloudflare.ts";
 import { fetchImages, type ImageSource } from "./fetch.ts";
 import { checkManifest, droppedQueries, relevantOf, unjudged, type Manifest } from "./manifest.ts";
 import {
@@ -40,6 +41,7 @@ import {
 
 const { values } = parseArgs({
   options: {
+    ...cloudflareOptions,
     manifest: { type: "string", default: join(import.meta.dirname, "manifest.json") },
     images: { type: "string", default: join(import.meta.dirname, ".cache") },
     pool: { type: "boolean", default: false },
@@ -97,7 +99,11 @@ if (values.sample) {
   const source = siglip
     ? await fetchImages(manifest, values.images as string)
     : labelSource(manifest);
-  const n = await poolCandidates({ manifest, source, embedder, force: values.force });
+  const cloudflare = await cloudflareRow("search", values);
+  const extraRanking = cloudflare
+    ? await cloudflareRanking(cloudflare, manifest, source)
+    : undefined;
+  const n = await poolCandidates({ manifest, source, embedder, force: values.force, extraRanking });
   await save();
   const sizes = manifest.writtenQueries.map((q) => q.candidates?.length ?? 0);
   console.log(
