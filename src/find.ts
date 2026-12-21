@@ -3,6 +3,7 @@
  * unless another process holds the write lock, in which case the query answers at once from the
  * current table with `fresh: false` and writes nothing.
  */
+import { checkDeadline } from "./deadline.ts";
 import { type Embedder, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -96,6 +97,7 @@ export const documentOf = (h: Hit): string => `${h.row.tree}\0${h.row.id}`;
 export async function hitRow(stores: Store[], row: Row): Promise<Row> {
   if (!isDocumentTextRow(row)) return row;
   for (const store of stores) {
+    checkDeadline();
     const found = await store.query({
       filter: [
         { field: "tree", op: "=", value: row.tree },
@@ -335,6 +337,7 @@ export function mergeByScore(lists: Hit[][]): Hit[] {
  */
 async function ordered(s: Searched, fields: Fields): Promise<FilterTerm[]> {
   return resolveOrdered(s.filter, fields, async (field, others) => {
+    checkDeadline();
     const rows = await s.store.query({ filter: others, limit: Number.MAX_SAFE_INTEGER });
     const values = rows.map(({ row }) => row.fields[field]);
     return values.filter((v): v is string => typeof v === "string");
@@ -353,6 +356,7 @@ export async function rankedLists(
   const searched = await Promise.all(
     asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
   );
+  checkDeadline();
   return Promise.all(
     rankings.map(async (r) =>
       mergeByScore(
@@ -378,6 +382,7 @@ export async function rankAcross(
     const searched = await Promise.all(
       asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
     );
+    checkDeadline();
     const rows = await Promise.all(
       searched.map((s) => s.store.query({ filter: s.filter, limit: Number.MAX_SAFE_INTEGER })),
     );
@@ -503,6 +508,7 @@ export async function storedImageVector(
     if (cached) return cached.vec;
   }
   for (const ix of indexes) {
+    checkDeadline();
     const found = await ix.store.query({
       filter: [
         ...(o.allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
@@ -528,6 +534,7 @@ export async function outliers(
   const members: Member[] = [];
   for (const id of new Set(ids)) {
     for (const ix of indexes) {
+      checkDeadline();
       const found = await ix.store.query({
         filter: [
           { field: "tree", op: "=", value: ix.tree },
@@ -585,6 +592,7 @@ export class SearchIndex {
   ): Promise<RefreshStats> {
     try {
       if (before) await before(this.store);
+      checkDeadline();
       const stats = await refreshTree({
         store: this.store,
         embedders: this.embedders,
@@ -600,6 +608,7 @@ export class SearchIndex {
         await this.store.recordBuiltFrom(this.tree, { head, at: new Date().toISOString() });
       }
       // One optimize per batch, under the lock.
+      checkDeadline();
       if (stats.written + stats.removed > 0) await this.store.optimize();
       return stats;
     } finally {
@@ -692,7 +701,9 @@ export class SearchIndex {
   }> {
     const { id, revision } = this.embedder;
     const builtFrom = await this.store.builtFrom(this.tree);
+    checkDeadline();
     const recordedEmbedders = await this.store.embedders();
+    checkDeadline();
     return {
       embedder: { id, revision },
       recordedEmbedder: recordedEmbedders[0] ?? null,
@@ -756,6 +767,7 @@ export class SearchIndex {
     const field = "id" in like ? "id" : "uri";
     const value = "id" in like ? like.id : like.uri;
     for (const ix of indexes) {
+      checkDeadline();
       const found = await ix.store.query({
         filter: [
           ...(allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),

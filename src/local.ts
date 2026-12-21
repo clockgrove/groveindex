@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
 import type {
   EmbedderIdentity,
@@ -152,10 +153,12 @@ export class LocalIndex implements Index {
       list: async () => {
         if (source === undefined) return [];
         const docs = await source.list();
+        checkDeadline();
         this.listed = new Map(docs.map((d) => [d.id, d]));
         return docs.map((d) => ({ ...d, path: d.id }));
       },
       load: async (doc) => {
+        checkDeadline();
         const original = this.listed.get(doc.id);
         if (source === undefined || original === undefined) {
           throw invalid(`The source did not list "${doc.id}".`, { id: doc.id });
@@ -224,11 +227,15 @@ export class LocalIndex implements Index {
     return this.spaces.some((e) => e.paid === true);
   }
 
-  collections(): Promise<CollectionInfo[]> {
-    return listCollections(this.store);
+  collections(options?: ReadOptions): Promise<CollectionInfo[]> {
+    return listCollections(this.store, options);
   }
 
-  async describe(): Promise<IndexDescription> {
+  async describe(options?: ReadOptions): Promise<IndexDescription> {
+    return withDeadline(options, () => this.readDescribe());
+  }
+
+  private async readDescribe(): Promise<IndexDescription> {
     const spaces: SpaceDescription[] = this.spaces.map((e) => {
       const hosted = hostedOf(e);
       return {
@@ -490,6 +497,10 @@ export class LocalIndex implements Index {
   }
 
   async heldViews(req: HeldViewsRequest): Promise<HeldViewsResult> {
+    return withDeadline(req, () => this.readHeldViews(req));
+  }
+
+  private async readHeldViews(req: HeldViewsRequest): Promise<HeldViewsResult> {
     if (!req || !Array.isArray(req.views) || !req.views.every((h) => typeof h === "string")) {
       throw invalid("heldViews needs views: an array of view content hashes.");
     }
@@ -507,6 +518,7 @@ export class LocalIndex implements Index {
     }
     let held = new Set(hashes);
     for (const space of taking) {
+      checkDeadline();
       const hits = await this.store.cachedVectors(
         embedderKey(space),
         hashes.map((sha256) => ({ sha256, view: VECTOR_TAG[kind] })),
@@ -545,11 +557,17 @@ export class LocalIndex implements Index {
     }
   }
 
-  async pending(req: SyncRequest): Promise<PendingResult> {
+  async pending(req: SyncRequest & ReadOptions): Promise<PendingResult> {
+    return withDeadline(req, () => this.readPending(req));
+  }
+
+  private async readPending(req: SyncRequest & ReadOptions): Promise<PendingResult> {
     const docs = this.documents(req);
     const origin = this.originOf(req);
     if (!req.rebuild) await this.engine.assertSameEmbedder();
+    checkDeadline();
     await this.heldElsewhere(docs, origin);
+    checkDeadline();
     const known = req.rebuild ? new Map<string, SourceRow>() : await this.knownOf(origin);
     const stale = staleDocuments(known, docs, this.o.fields);
     const contents = new Map(req.documents.map((d) => [d.id, d.content]));
@@ -574,6 +592,7 @@ export class LocalIndex implements Index {
         fingerprint: "",
       };
     }
+    checkDeadline();
     const work = await pendingWork({
       store: this.store,
       embedders: this.spaces,
@@ -640,6 +659,7 @@ export class LocalIndex implements Index {
       { sha256, view: VECTOR_TAG[modality] },
     ]);
     if (cached) return cached.vec;
+    checkDeadline();
     const found = await this.store.query({
       filter: [
         { field: "tree", op: "=", value: this.collection },
@@ -682,10 +702,12 @@ export class LocalIndex implements Index {
       if (space.paid === true && !embedQuery) return this.storedByHash(space, modality, bytes);
       const embed = modality === "image" ? space.embedImages : space.embedAudio;
       if (embed !== undefined) await this.recordQueryTerms([space]);
+      checkDeadline();
       return ((await embed?.call(space, [bytes])) ?? [])[0] ?? null;
     }
     const field = "id" in ex ? "id" : "uri";
     const value = "id" in ex ? ex.id : ex.uri;
+    checkDeadline();
     const found = await this.store.query({
       filter: [
         { field: "tree", op: "=", value: this.collection },
@@ -707,10 +729,12 @@ export class LocalIndex implements Index {
   async exampleVector(
     ex: Example,
     space?: string,
-    options?: { embedQuery?: boolean },
+    options?: ReadOptions & { embedQuery?: boolean },
   ): Promise<number[] | null> {
-    const vec = await this.vectorIn(ex, this.spaceNamed(space), options?.embedQuery === true);
-    return vec === null ? null : Array.from(vec);
+    return withDeadline(options, async () => {
+      const vec = await this.vectorIn(ex, this.spaceNamed(space), options?.embedQuery === true);
+      return vec === null ? null : Array.from(vec);
+    });
   }
 
   /** The vectors an example ranks by, one per space that has one; none at all is a refusal. */
@@ -722,6 +746,7 @@ export class LocalIndex implements Index {
     const spaces = "vector" in ex ? [this.spaceNamed(ex.space)] : this.spaces;
     const out: ExampleVector[] = [];
     for (const space of spaces) {
+      checkDeadline();
       const value = await this.vectorIn(ex, space, embedQuery);
       if (value !== null) out.push({ space: space.id, value, example: position });
     }
@@ -739,6 +764,10 @@ export class LocalIndex implements Index {
   }
 
   async find(q: FindQuery): Promise<FindResult> {
+    return withDeadline(q, () => this.readFind(q));
+  }
+
+  private async readFind(q: FindQuery): Promise<FindResult> {
     const fields = this.o.fields;
     const terms = [
       ...(q.where === undefined ? [] : parseWhere(q.where, fields)),
@@ -748,14 +777,18 @@ export class LocalIndex implements Index {
     const examples = q.like === undefined ? [] : [q.like].flat();
     const limit = q.limit ?? 20;
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
+    checkDeadline();
     const fresh = await this.fresh();
+    checkDeadline();
     const builtFrom = (await this.store.builtFrom(this.collection)) ?? null;
 
+    checkDeadline();
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
     if (words !== "") {
       const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
+      checkDeadline();
       const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
@@ -764,6 +797,7 @@ export class LocalIndex implements Index {
         >;
       }
     }
+    checkDeadline();
     if (examples.length > 0) {
       vectors.examples = (
         await Promise.all(
@@ -774,6 +808,7 @@ export class LocalIndex implements Index {
       ).flat();
     }
 
+    checkDeadline();
     const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
     const rankings = rankingsFor(this.spaces, words, vectors, poolFor(candidateLimit));
     const asked = [{ store: this.store, filter: terms }];
@@ -797,6 +832,7 @@ export class LocalIndex implements Index {
         });
       });
     }
+    checkDeadline();
     const top = await Promise.all(
       bestViewPerDocument(ranked)
         .slice(0, limit)
@@ -946,19 +982,27 @@ export class LocalIndex implements Index {
   }
 
   async rank(req: RankRequest): Promise<RankResult> {
-    const r = await outliers([this.engine], req.ids);
-    return {
-      members: r.members,
-      ranking: r.ranking.map((m) => ({ id: m.id, distance: m.distance })),
-    };
+    return withDeadline(req, async () => {
+      const r = await outliers([this.engine], req.ids);
+      return {
+        members: r.members,
+        ranking: r.ranking.map((m) => ({ id: m.id, distance: m.distance })),
+      };
+    });
   }
 
   async status(options?: StatusOptions): Promise<IndexStatus> {
+    return withDeadline(options, () => this.readStatus(options));
+  }
+
+  private async readStatus(options?: StatusOptions): Promise<IndexStatus> {
     const engine = await this.engine.status();
+    checkDeadline();
     const recorded = engine.recordedEmbedder;
     // The decoders are the source's: it decodes, so the report describes what runs.
     const decoders = this.o.source?.decoders?.();
     const conversion = await this.o.source?.conversionStatus?.();
+    checkDeadline();
     const retention: NonNullable<IndexStatus["retention"]> = [
       ...engine.recordedEmbedders.flatMap((r) =>
         r.retention === undefined

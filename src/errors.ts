@@ -1,5 +1,6 @@
 /** A structured failure of GroveIndex. `code` is stable; `hint` names the fix. */
 export type GroveIndexErrorCode =
+  | "deadline_exceeded"
   | "model_missing"
   | "model_unpinned"
   | "download_failed"

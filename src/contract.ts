@@ -1,8 +1,8 @@
 /**
- * The one index contract every caller codes against. A backend implements `Index`; everything
- * it takes and returns is plain data that survives a JSON round trip.
+ * The index contract uses plain JSON data except for library-only cancellation signals.
  */
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
+import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
 import type { CollectionInfo } from "./collections.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { EmbedderInput } from "./embedder.ts";
@@ -134,7 +134,7 @@ export interface SyncRequest {
 }
 
 /** View content hashes of one kind. */
-export interface HeldViewsRequest {
+export interface HeldViewsRequest extends ReadOptions {
   views: string[];
   /** Whose vectors are asked after: `image` when absent. */
   kind?: "image" | "audio" | "video";
@@ -239,7 +239,7 @@ export interface PendingResult {
   conversion?: ConversionForecast;
 }
 
-export interface FindQuery {
+export interface FindQuery extends ReadOptions {
   /** findAcross requests extra results while retaining the caller's limit and example grouping. */
   merge?: { limit: number; examples: number[] };
   words?: string;
@@ -338,7 +338,7 @@ export interface FindResult {
   indexes: IndexFreshness[];
 }
 
-export interface RankRequest {
+export interface RankRequest extends ReadOptions {
   ids: string[];
 }
 
@@ -362,7 +362,7 @@ export interface SpaceDrift {
   cosine: number | null;
 }
 
-export interface StatusOptions {
+export interface StatusOptions extends ReadOptions {
   /** Re-embed each hosted space's canary and report the cosine; sends the canary to each hosted service. */
   checkDrift?: boolean;
 }
@@ -409,11 +409,11 @@ export interface IndexStatus {
 }
 
 export interface Index {
-  describe(): Promise<IndexDescription>;
+  describe(options?: ReadOptions): Promise<IndexDescription>;
   /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
-  collections(): Promise<CollectionInfo[]>;
+  collections(options?: ReadOptions): Promise<CollectionInfo[]>;
   sync(request: SyncRequest): Promise<SyncResult>;
-  pending(request: SyncRequest): Promise<PendingResult>;
+  pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   find(query: FindQuery): Promise<FindResult>;
@@ -421,7 +421,7 @@ export interface Index {
   exampleVector(
     example: Example,
     space?: string,
-    options?: { embedQuery?: boolean },
+    options?: ReadOptions & { embedQuery?: boolean },
   ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
@@ -495,11 +495,15 @@ const spaceLabels = (d: IndexDescription): string[] =>
 
 /** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
+  return withDeadline(query, () => searchIndexes(indexes, query));
+}
+
+async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindResult> {
   const [first] = indexes;
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
-  if (indexes.length === 1) return first.find(query);
+  if (indexes.length === 1) return first.find({ ...query, ...readOptions() });
 
-  const described = await Promise.all(indexes.map((i) => i.describe()));
+  const described = await Promise.all(indexes.map((i) => i.describe(readOptions())));
   const base = described[0] as IndexDescription;
   for (const d of described) {
     if (JSON.stringify(spaceLabels(d)) !== JSON.stringify(spaceLabels(base))) {
@@ -523,11 +527,10 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     let found = false;
     for (const space of base.spaces) {
       for (const index of indexes) {
-        const vector = await index.exampleVector(
-          example,
-          space.id,
-          query.embedQuery === true ? { embedQuery: true } : undefined,
-        );
+        const vector = await index.exampleVector(example, space.id, {
+          ...readOptions(),
+          embedQuery: query.embedQuery,
+        });
         if (vector === null) continue;
         resolved.push({ vector, space: space.id });
         callerOf.push(position);
@@ -549,6 +552,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     indexes.map((i) =>
       i.find({
         ...query,
+        ...readOptions(),
         like: resolved.length === 0 ? undefined : resolved,
         limit: poolFor(limit),
         merge: { limit, examples: callerOf },
@@ -800,35 +804,39 @@ export async function syncSource(
 export async function pendingSource(
   index: Index,
   source: Source,
-  o: { rebuild?: boolean } = {},
+  o: ReadOptions & { rebuild?: boolean } = {},
 ): Promise<PendingResult> {
-  const docs = await source.list();
-  const documents = listing(docs);
-  const request: SyncRequest = { documents };
-  if (o.rebuild !== undefined) request.rebuild = o.rebuild;
-  if (source.origin !== undefined) request.origin = source.origin;
-  const first = await index.pending(request);
-  const needed = new Set(first.needed);
-  const forecast = source.forecastConversions
-    ? await source.forecastConversions(docs.filter((d) => needed.has(d.id)))
-    : undefined;
-  const withForecast = (r: PendingResult): PendingResult =>
-    forecast === undefined ? r : { ...r, conversion: forecast };
-  if (first.needed.length === 0) return withForecast(first);
+  return withDeadline(o, async () => {
+    const docs = await source.list();
+    const documents = listing(docs);
+    const request: SyncRequest = { documents };
+    if (o.rebuild !== undefined) request.rebuild = o.rebuild;
+    if (source.origin !== undefined) request.origin = source.origin;
+    const first = await index.pending({ ...request, ...readOptions() });
+    const needed = new Set(first.needed);
+    checkDeadline();
+    const forecast = source.forecastConversions
+      ? await source.forecastConversions(docs.filter((d) => needed.has(d.id)))
+      : undefined;
+    const withForecast = (r: PendingResult): PendingResult =>
+      forecast === undefined ? r : { ...r, conversion: forecast };
+    if (first.needed.length === 0) return withForecast(first);
 
-  const converting = new Set(forecast?.ids);
-  const withContent: SyncDocument[] = [];
-  for (const [i, doc] of docs.entries()) {
-    const entry = documents[i] as SyncDocument;
-    if (!needed.has(doc.id) || converting.has(doc.id)) {
-      withContent.push(entry);
-      continue;
+    const converting = new Set(forecast?.ids);
+    const withContent: SyncDocument[] = [];
+    for (const [i, doc] of docs.entries()) {
+      const entry = documents[i] as SyncDocument;
+      if (!needed.has(doc.id) || converting.has(doc.id)) {
+        withContent.push(entry);
+        continue;
+      }
+      checkDeadline();
+      const content = await loadContent(source, doc, false);
+      if (content !== undefined) withContent.push({ ...entry, content });
     }
-    const content = await loadContent(source, doc, false);
-    if (content !== undefined) withContent.push({ ...entry, content });
-  }
-  const second: SyncRequest = { documents: withContent };
-  if (o.rebuild !== undefined) second.rebuild = o.rebuild;
-  if (source.origin !== undefined) second.origin = source.origin;
-  return withForecast(await index.pending(second));
+    const second: SyncRequest = { documents: withContent };
+    if (o.rebuild !== undefined) second.rebuild = o.rebuild;
+    if (source.origin !== undefined) second.origin = source.origin;
+    return withForecast(await index.pending({ ...second, ...readOptions() }));
+  });
 }

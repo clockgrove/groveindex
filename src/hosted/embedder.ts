@@ -5,6 +5,7 @@ import {
   type JobStatus,
   normalize,
 } from "../embedder.ts";
+import { checkDeadline, readOptions } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
   catalogModel,
@@ -427,6 +428,7 @@ class Hosted implements HostedEmbedder {
 
   async #one(kind: HostedInput, batch: (string | Uint8Array)[]): Promise<Float32Array[]> {
     const client = await this.#connect();
+    checkDeadline();
     const res = await client.embed(kind, batch);
     this.#requests++;
     const raw = Array.isArray(res) ? res : res.vectors;
@@ -480,7 +482,16 @@ class Hosted implements HostedEmbedder {
       dimension: this.dimension,
       retention: this.hosted.retention,
       baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
-      fetch: o.fetch ?? globalThis.fetch,
+      fetch: (input, init) => {
+        const fetch = o.fetch ?? globalThis.fetch;
+        const { signal } = readOptions();
+        if (!signal) return fetch(input, init);
+        const existing = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        return fetch(input, {
+          ...init,
+          signal: existing ? AbortSignal.any([signal, existing]) : signal,
+        });
+      },
       record: this.#record,
       inputs: this.inputs,
       ...(o.region === undefined ? {} : { region: o.region }),
