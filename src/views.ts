@@ -128,7 +128,9 @@ export function viewsOf(
     const path = pathAt(headings, from);
     if (!path.length && anchor && "section" in anchor) path.push(...anchor.section);
     const text = markdown.slice(from, to).trim();
-    return model ? passages(model, title, path, text) : text ? [{ text }] : [];
+    if (model) return passages(model, title, path, text);
+    const context = [title, ...path].filter(Boolean).join(" › ");
+    return text ? [{ text, context }] : [];
   };
   const records: LoadedView[] = [];
   const covered: Segment[] = [];
@@ -190,19 +192,12 @@ export function viewsOf(
     const from = points[i] as number;
     const to = points[i + 1] as number;
     if (covered.some((s) => s.start <= from && from < s.end)) continue;
-    if (model) {
-      const anchor = anchorAt(from, others);
-      for (const part of split(from, to, anchor)) {
+    for (const [s, e] of model ? [[from, to] as const] : splitLong(markdown, from, to)) {
+      const first = model ? s : e - markdown.slice(s, e).trimStart().length;
+      const anchor = anchorAt(first, others);
+      for (const part of split(s, e, anchor)) {
         chunks.push({ view: `m${n++}`, kind: "text", ...part, ...(anchor && { anchor }) });
       }
-      continue;
-    }
-    for (const [s, e] of splitLong(markdown, from, to)) {
-      const text = markdown.slice(s, e).trim();
-      if (text === "") continue;
-      const first = s + (markdown.slice(s, e).length - markdown.slice(s, e).trimStart().length);
-      const anchor = anchorAt(first, others);
-      chunks.push({ view: `m${n++}`, kind: "text", text, ...(anchor && { anchor }) });
     }
   }
 

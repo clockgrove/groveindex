@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { refreshTree } from "../src/indexer.ts";
+import { pendingWork, refreshTree } from "../src/indexer.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -78,5 +78,50 @@ for (const backend of ["LanceDB", "memory"]) {
     assert.deepEqual(await hits("Notes"), [["Notes", undefined]]);
     assert.deepEqual(await hits("Abstract"), [["Abstract", undefined]]);
     assert.deepEqual(await hits("Summary"), [["Summary", undefined]]);
+  });
+
+  it(`${backend} refreshes context alone with and without pending work`, async (t) => {
+    const dir = await tempDir("context");
+    const fields = {};
+    const embedders = [new ScriptedEmbedder()];
+    const store =
+      backend === "memory"
+        ? new MemoryStore(fields)
+        : await LanceStore.open(dir, { fields, embedders });
+    t.after(async () => {
+      if (store instanceof LanceStore) store.close();
+      await cleanup(dir);
+    });
+    let context = "Linux";
+    const options = {
+      tree: "main",
+      store,
+      fields,
+      embedders,
+      source: {
+        list: async () => [
+          { id: "manual", path: "manual.md", uri: "doc://manual", version: context },
+        ],
+        load: async () => ({
+          bytes: Buffer.from("manual"),
+          views: [{ view: "", kind: "text" as const, text: "Run setup.", context }],
+        }),
+      },
+    };
+    await refreshTree(options);
+    for (const next of ["macOS", "Windows"]) {
+      const old = context;
+      context = next;
+      if (next === "macOS") await pendingWork(options);
+      const result = await refreshTree(options);
+      assert.equal(result.written, 1);
+      assert.equal(result.embeddedTexts, 0);
+      await store.optimize();
+      assert.deepEqual(await store.query({ text: old, limit: 10 }), []);
+      assert.deepEqual(
+        (await store.query({ text: next, limit: 10 })).map(({ row }) => row.text),
+        ["Run setup."],
+      );
+    }
   });
 }
