@@ -94,16 +94,10 @@ type FolderOptions = Pick<
   retention?: Retention;
 };
 
-const folderSourceFor = async (
-  index: Index,
-  folder: string,
-  o: FolderOptions,
-  leftOut?: NonNullable<SyncResult["leftOut"]>,
-) => {
+const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
   const { fields, convertWith } = await index.describe();
   return folderSource(folder, {
     sidecarFields: fields,
-    ...(leftOut && { onLeftOut: (entry) => leftOut.push(entry) }),
     stateDir: o.state ?? defaultStateDir(),
     ...(o.converters !== undefined && { converters: o.converters }),
     convertWith: [...new Set([...(o.convertWith ?? []), ...(convertWith ?? [])])],
@@ -297,21 +291,8 @@ export async function indexFolder(
   folder: string,
   { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
 ): Promise<SyncResult> {
-  const leftOut: NonNullable<SyncResult["leftOut"]> = [];
-  const source = await folderSourceFor(index, folder, o, leftOut);
-  // A gated transcriber can request a separate listing for its forecast.
-  const result = await syncSource(
-    index,
-    {
-      ...source,
-      list() {
-        leftOut.length = 0;
-        return source.list();
-      },
-    },
-    rebuild === undefined ? {} : { rebuild },
-  );
-  return leftOut.length ? { ...result, leftOut } : result;
+  const source = await folderSourceFor(index, folder, o);
+  return syncSource(index, source, rebuild === undefined ? {} : { rebuild });
 }
 
 /**

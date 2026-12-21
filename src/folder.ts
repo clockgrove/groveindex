@@ -37,6 +37,8 @@ import { safeName, serializeProvenance } from "./public/save.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
 import { viewsOf } from "./views.ts";
 import {
+  type ListingOmission,
+  type SidecarOmission,
   type LoadedDocument,
   type Source,
   type SourceDocument,
@@ -47,7 +49,6 @@ import {
   sha256Hex,
 } from "./source.ts";
 import { checkFields, type Fields, type FieldValue } from "./store.ts";
-import type { SyncResult } from "./contract.ts";
 import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
 
 export const FOLDER_FIELDS: Fields = {
@@ -67,13 +68,11 @@ export const FOLDER_FIELDS: Fields = {
   mediaUrl: "string",
 };
 
-type Omission = NonNullable<SyncResult["leftOut"]>[number];
-
 async function readSidecar(
   abs: string,
   id: string,
   declared: Fields,
-  onLeftOut?: (entry: Omission) => void,
+  onLeftOut?: (entry: SidecarOmission) => void,
 ) {
   const path = join(dirname(abs), `.${basename(abs)}.public.json`);
   let bytes: Uint8Array;
@@ -121,7 +120,6 @@ async function readSidecar(
     typeof values.licence === "string" &&
     isLicence(values.licence) &&
     typeof values.attribution === "string" &&
-    values.attribution.trim() !== "" &&
     typeof values.landing === "string" &&
     URL.canParse(values.landing) &&
     Object.values(values).every((v) => typeof v === "string") &&
@@ -226,7 +224,7 @@ export function folderSource(
   dir: string,
   options: {
     /** Continue on malformed JSON and report omitted files, fields and sidecars. */
-    onLeftOut?: (entry: Omission) => void;
+    onLeftOut?: (entry: ListingOmission) => void;
     /** Additional declared columns when the index also serves other sources. */
     sidecarFields?: Fields;
     ffmpeg?: string;
@@ -251,13 +249,14 @@ export function folderSource(
     present: Set<string>,
     ffmpeg: () => string | null,
     onOmit?: (item: SourceOmission) => void,
+    onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<void> {
     const entries = await readdir(join(root, rel), { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
       if (e.name.startsWith(".")) continue;
       const relPath = rel === "" ? e.name : `${rel}/${e.name}`;
-      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg, onOmit);
+      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg, onOmit, onSidecarOmit);
       else if (e.isFile()) {
         const abs = join(root, relPath);
         const ext = extname(e.name).slice(1).toLowerCase();
@@ -270,7 +269,7 @@ export function folderSource(
           abs,
           relPath,
           options.sidecarFields ?? FOLDER_FIELDS,
-          options.onLeftOut,
+          onSidecarOmit,
         );
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
@@ -325,7 +324,7 @@ export function folderSource(
 
   return {
     origin: "folder",
-    async list(onOmit) {
+    async list(onOmit, onSidecarOmit) {
       const ok = await stat(root).then(
         (s) => s.isDirectory(),
         () => false,
@@ -348,6 +347,12 @@ export function folderSource(
           return found;
         },
         onOmit ?? options.onLeftOut,
+        onSidecarOmit && options.onLeftOut && onSidecarOmit !== options.onLeftOut
+          ? (entry) => {
+              onSidecarOmit(entry);
+              options.onLeftOut?.(entry);
+            }
+          : (onSidecarOmit ?? options.onLeftOut),
       );
       await conversions.prune(present);
       return out;

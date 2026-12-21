@@ -82,6 +82,14 @@ export interface SourceOmission {
   reason: "lfs_pointer";
 }
 
+export interface SidecarOmission {
+  id: string;
+  field?: string;
+  reason: "invalid_json" | "invalid_value" | "invalid_field" | "reserved_field";
+}
+
+export type ListingOmission = SourceOmission | SidecarOmission;
+
 /** A listed file became ineligible before its content was requested. */
 export class SourceOmitted extends Error {
   readonly omission: SourceOmission;
@@ -95,7 +103,10 @@ export class SourceOmitted extends Error {
 export interface Source {
   /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
   origin?: string;
-  list(onOmit?: (item: SourceOmission) => void): Promise<SourceDocument[]>;
+  list(
+    onOmit?: (item: SourceOmission) => void,
+    onSidecarOmit?: (item: SidecarOmission) => void,
+  ): Promise<SourceDocument[]>;
   load(doc: SourceDocument): Promise<LoadedDocument>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
   head?(): Promise<string>;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
+import { syncSource } from "../src/contract.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -128,6 +129,29 @@ test("invalid UTF-8 is reported as invalid JSON and the file stays indexed", () 
     const [hit] = (await index.find({ where: "name=a.txt" })).hits;
     assert.equal(hit?.id, "a.txt");
     assert.equal(hit?.fields.tag, undefined);
+  }));
+
+test("syncSource reports malformed JSON and invalid fields while indexing both files", () =>
+  withFolder(async (index, folder) => {
+    await writeFile(join(folder, ".a.txt.public.json"), "{");
+    await writeFile(join(folder, "b.txt"), "light");
+    await writeFile(join(folder, ".b.txt.public.json"), '{"tag":null}');
+    const result = await syncSource(index, folderSource(folder));
+    assert.deepEqual(result.leftOut, [
+      { id: "a.txt", reason: "invalid_json" },
+      { id: "b.txt", field: "tag", reason: "invalid_value" },
+    ]);
+    const { hits } = await index.find({ where: "ext=txt" });
+    assert.deepEqual(hits.map((hit) => hit.fields.name).sort(), ["a.txt", "b.txt"]);
+  }));
+
+test("syncSource reports reserved sidecar fields and keeps the filename", () =>
+  withFolder(async (index, folder) => {
+    await writeFile(join(folder, ".a.txt.public.json"), '{"name":"override"}');
+    const result = await syncSource(index, folderSource(folder));
+    assert.deepEqual(result.leftOut, [{ id: "a.txt", field: "name", reason: "reserved_field" }]);
+    const [hit] = (await index.find({ where: "name=a.txt" })).hits;
+    assert.equal(hit?.id, "a.txt");
   }));
 
 test("pendingFolder propagates malformed sidecar errors", () =>

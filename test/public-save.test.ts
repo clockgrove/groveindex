@@ -308,6 +308,31 @@ test("savePublic marks custom posters with the saved filename", async () => {
   });
 });
 
+test("savePublic preserves video classification for CC0 posters with empty attribution", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    await savePublic(
+      {
+        provider: "openverse",
+        id: "a",
+        title: "video",
+        thumbnail: server.base + "/poster",
+        landing: licence.landing,
+        licence: "cc0",
+        attribution: "",
+        media: "video",
+      },
+      { folder, providers },
+    );
+    const path = folder + "/public/openverse/.a.jpg.public.json";
+    assert.equal(JSON.parse(await readFile(path, "utf8")).gidxPoster, "a.jpg");
+    const leftOut: unknown[] = [];
+    const [doc] = await folderSource(folder, { onLeftOut: (entry) => leftOut.push(entry) }).list();
+    assert.equal(doc?.fields?.media, "video");
+    assert.equal(doc?.fields?.attribution, "");
+    assert.deepEqual(leftOut, []);
+  });
+});
+
 test("missing and mismatched poster filenames both reject media for built-in providers", async () => {
   await withSetup(async ({ server, folder, providers }) => {
     const { fields } = await savePublic(
