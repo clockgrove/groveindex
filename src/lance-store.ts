@@ -8,11 +8,18 @@
  * The store takes no lock itself: a writer holds the package's write lock (`lock.ts`) around
  * every write and `optimize()`. Reads never create, repair or write anything.
  */
-import { rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import type { Retention } from "./hosted/route.ts";
+import {
+  checkFormat,
+  FORMAT_TABLE,
+  type IndexFormat,
+  initializeFormat,
+  unsupportedFormat,
+} from "./index-format.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { sha256Hex } from "./source.ts";
 import { checkFields, FIXED_COLUMNS, resetOriginPaths, VECTOR_COLUMN_PREFIX } from "./store.ts";
@@ -105,7 +112,7 @@ export function builtTableName(embedders: TableKey[], fields: Fields): string {
 /** The table recording which embedders made the store's vectors, one row per space in order. */
 const EMBEDDER_TABLE = "embedders";
 
-type Mode = "read" | "write";
+type Mode = "read" | "modify" | "write";
 
 export class LanceStore implements Store {
   readonly pendingHashes: NonNullable<Store["pendingHashes"]> = new WeakMap();
@@ -228,6 +235,48 @@ export class LanceStore implements Store {
     return this.db;
   }
 
+  format(): Promise<IndexFormat | undefined> {
+    return this.guard("read");
+  }
+
+  private async guard(mode: Mode): Promise<IndexFormat | undefined> {
+    // Listing local tables through a connection would create a missing root on read.
+    const names = this.remote
+      ? await (await this.connection()).tableNames()
+      : (
+          await readdir(this.dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") return [];
+            throw error;
+          })
+        )
+          .filter((entry) => entry.isDirectory() && entry.name.endsWith(".lance"))
+          .map((entry) => entry.name.slice(0, -6));
+    if (names.includes(FORMAT_TABLE)) return checkFormat(await this.connection(), mode !== "read");
+    if (names.length) throw unsupportedFormat();
+    if (mode !== "write") return undefined;
+    if (this.remote) return initializeFormat(await this.connection());
+
+    // Lance creates a visible directory before committing its first manifest. Publish both
+    // together so concurrent readers see either a new root or a complete format record.
+    this.db = undefined;
+    await mkdir(this.dir, { recursive: true });
+    const staging = await mkdtemp(join(this.dir, ".format-"));
+    try {
+      const db = await this.m.lancedb.connect(staging);
+      let record: IndexFormat;
+      try {
+        record = await initializeFormat(db);
+      } finally {
+        db.close();
+      }
+      const folder = `${FORMAT_TABLE}.lance`;
+      await rename(join(staging, folder), join(this.dir, folder));
+      return record;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  }
+
   /**
    * The table, or undefined when it is missing in read mode. A table folder without
    * `_versions` (found by stat), or a store folder deleted under an open handle, means rebuild:
@@ -235,6 +284,7 @@ export class LanceStore implements Store {
    * next freshness pass re-adds every file.
    */
   private async table(name: string, mode: Mode): Promise<Lance.Table | undefined> {
+    await this.guard(mode);
     const folder = join(this.dir, `${name}.lance`);
     const present = this.remote
       ? (await (await this.connection()).tableNames()).includes(name)
@@ -250,7 +300,7 @@ export class LanceStore implements Store {
       return t;
     }
     this.tables.delete(name);
-    if (mode === "read") return undefined;
+    if (mode !== "write") return undefined;
     if (!this.remote) {
       await rm(folder, { recursive: true, force: true });
       if (name === this.rowsName) {
@@ -294,7 +344,7 @@ export class LanceStore implements Store {
   }
 
   private async deleteFrom(name: string, where: string): Promise<void> {
-    const t = await this.table(name, "read");
+    const t = await this.table(name, "modify");
     if (t) await t.delete(where);
   }
 
@@ -514,6 +564,7 @@ export class LanceStore implements Store {
   }
 
   async collections(): Promise<CollectionRecord[]> {
+    await this.format();
     if (
       !this.remote &&
       !(await stat(this.dir).then(
@@ -715,6 +766,7 @@ export class LanceStore implements Store {
    * indexes up to date. Run by a writer under the write lock after a batch, never per upsert.
    */
   async optimize(): Promise<void> {
+    await this.guard("modify");
     const rows = await this.table(this.rowsName, "read");
     if (rows && (await rows.countRows()) > 0) {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
@@ -728,6 +780,7 @@ export class LanceStore implements Store {
   }
 
   async reset(o: { keepVectors: boolean }): Promise<void> {
+    await this.guard("modify");
     const names = [
       this.rowsName,
       this.sourcesName,

@@ -337,8 +337,13 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         issues: parsed.error.issues,
       });
     }
+    // Even configuration-only reads must check the root, inside the tenant's read slot.
+    const format = raw.format?.bind(raw);
+    if (format && (op === "sync" || op === "put" || op === "remove")) {
+      await tenant.queued(format);
+    }
     // Validated above; the schemas mirror the contract's request types.
-    const index = tenant.served(raw);
+    const index = tenant.served(raw, format);
     const key = c.var.key;
     const access = key.baseFilter?.map((term) => ({ ...term, access: true }));
     const selected = "collections" in parsed.data ? parsed.data.collections : undefined;
@@ -349,7 +354,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       for (const name of selected ?? [collection]) {
         const target = tenant.indexes.get(name);
         if (!target) continue;
-        const { fields } = await tenant.served(target).describe();
+        const { fields } = await tenant.served(target, target.format?.bind(target)).describe();
         if (access) {
           try {
             checkAccessFields(key, fields);

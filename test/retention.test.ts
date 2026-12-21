@@ -7,6 +7,7 @@ import { syncSource } from "../src/contract.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import type { Retention, RouteFactory } from "../src/hosted/route.ts";
+import { initializeFormat } from "../src/index-format.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
@@ -150,6 +151,7 @@ describe("embedder retention in the record", () => {
     const arrow = await import("apache-arrow");
     await mkdir(dir, { recursive: true });
     const db = await lance.connect(dir);
+    await initializeFormat(db);
     const old = new arrow.Schema([
       new arrow.Field("position", new arrow.Float64(), true),
       new arrow.Field("id", new arrow.Utf8(), false),

@@ -7,6 +7,7 @@ import type { Providers } from "./device.ts";
 import type { CollectionInfo } from "./collections.ts";
 import { searchPage } from "./search-page.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { IndexFormat } from "./index-format.ts";
 import type { PassageModel } from "./passages.ts";
 import type { EmbedderInput, LocalEndpoint } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
@@ -444,6 +445,8 @@ export interface BaselineReadiness {
 }
 
 export interface IndexStatus {
+  /** The persistent store's format and last writer, once initialized. */
+  format?: IndexFormat;
   collection: string;
   backend: string;
   embedder: EmbedderIdentity;
@@ -468,6 +471,8 @@ export interface IndexStatus {
 }
 
 export interface Index {
+  /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
+  format?(): Promise<IndexFormat | undefined>;
   /** Local source preparation only. Never sent to a remote index. */
   readonly passageModel?: PassageModel | undefined;
   describe(): Promise<IndexDescription>;

@@ -1018,6 +1018,13 @@ function build(io: Io): Command {
           [
             `collection: ${s.collection}`,
             `backend: ${s.backend}`,
+            ...(s.format
+              ? [
+                  `formatVersion: ${s.format.formatVersion}`,
+                  `groveIndexVersion: ${s.format.groveIndexVersion}`,
+                  `lanceVersion: ${s.format.lanceVersion}`,
+                ]
+              : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,

@@ -9,6 +9,7 @@ export type GroveIndexErrorCode =
   | "payload_too_large"
   | "store_settings_invalid"
   | "platform_unsupported"
+  | "index_format_unsupported"
   | "store_locked"
   | "embedder_changed"
   | "source_unclean"
