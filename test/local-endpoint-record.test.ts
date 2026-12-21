@@ -4,11 +4,8 @@ import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-test("Lance records the text endpoint that built the index and refuses a changed model", async (t) => {
-  const dir = await tempDir("endpoint-record");
-  t.after(() => cleanup(dir));
-  const localEndpoint = { host: "127.0.0.1:11434", model: "first", local: true };
-  const open = (model: string) =>
+function endpointIndex(dir: string) {
+  return (model: string) =>
     LocalIndex.open({
       dir,
       collection: "notes",
@@ -19,11 +16,18 @@ test("Lance records the text endpoint that built the index and refuses a changed
           id: "local-endpoint",
           revision: model,
           dimension: 2,
-          localEndpoint: { ...localEndpoint, model },
+          localEndpoint: { host: "127.0.0.1:11434", model, local: true },
           embedTexts: async (texts) => texts.map(() => Float32Array.of(1, 0)),
         },
       ],
     });
+}
+
+test("Lance records the text endpoint that built the index and refuses a changed model", async (t) => {
+  const dir = await tempDir("endpoint-record");
+  t.after(() => cleanup(dir));
+  const open = endpointIndex(dir);
+  const localEndpoint = { host: "127.0.0.1:11434", model: "first", local: true };
   const index = await open("first");
   const doc = { id: "one", markdown: "water lilies" };
   try {
@@ -48,5 +52,42 @@ test("Lance records the text endpoint that built the index and refuses a changed
     });
   } finally {
     await reopened.close();
+  }
+});
+
+test("Lance refuses stale endpoint status and search after rebuilding with another model", async (t) => {
+  const dir = await tempDir("endpoint-rebuild");
+  t.after(() => cleanup(dir));
+  const open = endpointIndex(dir);
+  const documents = (...ids: string[]) =>
+    ids.map((id) => ({
+      id,
+      uri: `doc://${id}`,
+      version: "1",
+      text: id,
+      content: { sha256: id, views: [] },
+    }));
+  const first = await open("first");
+  try {
+    await first.sync({ documents: documents("deleted") });
+    assert.equal((await first.status()).documents, 1);
+  } finally {
+    await first.close();
+  }
+  const second = await open("second");
+  try {
+    await second.sync({ documents: documents("two", "three"), rebuild: true });
+    const status = await second.status();
+    assert.equal(status.documents, 2);
+    assert.equal(status.localEndpoint?.model, "second");
+  } finally {
+    await second.close();
+  }
+  const stale = await open("first");
+  try {
+    await assert.rejects(stale.status(), { code: "embedder_changed" });
+    await assert.rejects(stale.find({ words: "deleted" }), { code: "embedder_changed" });
+  } finally {
+    await stale.close();
   }
 });
