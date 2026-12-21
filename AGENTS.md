@@ -1,6 +1,6 @@
 # GroveIndex
 
-Local-first search for any media library, by words or by example, for people and agents. A TypeScript package with a CLI (`gidx`), an HTTP server and an MCP server. User docs: [README.md](README.md) and [docs/](docs/README.md).
+Search any media library by words or by example, for people and agents, on the user's machine by default. A TypeScript package with a CLI (`gidx`), an HTTP server and an MCP server. User docs: [README.md](README.md) and [docs/](docs/README.md).
 
 ## Commands
 
