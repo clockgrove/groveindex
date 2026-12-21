@@ -206,6 +206,10 @@ export interface Store {
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
   builtFrom(tree: string): Promise<BuiltFrom | undefined>;
   sources(tree: string): Promise<SourceRow[]>;
+  /** The ledger records for just these paths, across origins. */
+  sourcesByPaths?(tree: string, paths: string[]): Promise<SourceRow[]>;
+  /** Pages of paths held by one origin, for reconciling a complete listing. */
+  sourcePaths?(tree: string, origin: string): AsyncIterable<string[]>;
   putSources(rows: SourceRow[]): Promise<void>;
   removeSources(tree: string, paths: string[]): Promise<void>;
   /**

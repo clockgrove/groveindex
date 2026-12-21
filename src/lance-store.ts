@@ -57,9 +57,6 @@ const importLanceDefault = async (): Promise<LanceModules> => ({
   arrow: await import("apache-arrow"),
 });
 
-/** Scalar indexes: `tree` has many values; the rest is full-text searched. */
-const SCALAR_INDEXES = [["tree", "btree"]] as const;
-
 const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
 const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
 const byKey = (a: { key: string }, b: { key: string }): number =>
@@ -269,6 +266,13 @@ export class LanceStore implements Store {
     return t;
   }
 
+  private scalarColumns(name: string): string[] {
+    if (name === this.rowsName) return ["tree", "key", "id", "uri", "path", "sha256"];
+    if (name === this.sourcesName) return ["tree", "path", "origin"];
+    if (name === "vectors" || name === "jobs") return ["embedder", "sha256"];
+    return [];
+  }
+
   private async mergeInto(
     name: string,
     on: string | string[],
@@ -278,6 +282,14 @@ export class LanceStore implements Store {
     const t = (await this.table(name, "write")) as Lance.Table;
     const data = this.m.lancedb.makeArrowTable(records, { schema: this.schemas(name) });
     await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
+    // Train on the first write. A cache write can outlive an interrupted indexing batch.
+    const columns = this.scalarColumns(name);
+    if (columns.length === 0) return;
+    const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
+    for (const column of columns) {
+      if (!have.has(column)) await t.createIndex(column, { config: this.m.lancedb.Index.btree() });
+    }
+    if (have.size > 0 && (name === "jobs" || name === "vectors")) await t.optimize();
   }
 
   private async deleteFrom(name: string, where: string): Promise<void> {
@@ -538,9 +550,35 @@ export class LanceStore implements Store {
   }
 
   async sources(tree: string): Promise<SourceRow[]> {
+    return this.readSources(`tree = ${sqlString(tree)}`);
+  }
+
+  async sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]> {
+    if (!paths.length) return [];
+    return this.readSources(`tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`);
+  }
+
+  async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
+    if (!(await this.table(this.rowsName, "read"))) return;
+    const t = await this.table(this.sourcesName, "read");
+    if (!t) return;
+    const query = t
+      .query()
+      .select(["path"])
+      .where(`tree = ${sqlString(tree)} AND origin = ${sqlString(origin)}`);
+    for await (const batch of query) {
+      const paths = batch.getChild("path");
+      if (!paths) continue;
+      for (let i = 0; i < paths.length; i += 256) {
+        yield Array.from(paths.slice(i, i + 256)) as string[];
+      }
+    }
+  }
+
+  private async readSources(where: string): Promise<SourceRow[]> {
     // Without a rows table its sources describe nothing that exists.
     if (!(await this.table(this.rowsName, "read"))) return [];
-    return (await this.select(this.sourcesName, `tree = ${sqlString(tree)}`)).map((o) => ({
+    return (await this.select(this.sourcesName, where)).map((o) => ({
       tree: o.tree as string,
       path: o.path as string,
       origin: o.origin as string,
@@ -639,7 +677,7 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Builds the missing scalar and full-text indexes, then compacts every table and brings its
+   * Builds the missing full-text index, then compacts every table and brings its
    * indexes up to date. Run by a writer under the write lock after a batch, never per upsert.
    */
   async optimize(): Promise<void> {
@@ -647,9 +685,6 @@ export class LanceStore implements Store {
     if (rows && (await rows.countRows()) > 0) {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
       const { Index } = this.m.lancedb;
-      for (const [column] of SCALAR_INDEXES) {
-        if (!have.has(column)) await rows.createIndex(column, { config: Index.btree() });
-      }
       if (!have.has("_searchText")) await rows.createIndex("_searchText", { config: Index.fts() });
     }
     for (const name of [this.rowsName, this.sourcesName, "vectors", "jobs", this.builtName]) {

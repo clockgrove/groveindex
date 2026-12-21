@@ -147,6 +147,26 @@ export class MemoryStore implements Store {
     return [...this.sourceRows.values()].filter((s) => s.tree === tree).map((s) => ({ ...s }));
   }
 
+  async sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]> {
+    return [...new Set(paths)].flatMap((path) => {
+      const row = this.sourceRows.get(`${tree}\0${path}`);
+      return row ? [{ ...row }] : [];
+    });
+  }
+
+  async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
+    let page: string[] = [];
+    for (const row of this.sourceRows.values()) {
+      if (row.tree !== tree || row.origin !== origin) continue;
+      page.push(row.path);
+      if (page.length === 256) {
+        yield page;
+        page = [];
+      }
+    }
+    if (page.length) yield page;
+  }
+
   async putSources(rows: SourceRow[]): Promise<void> {
     for (const r of rows) this.sourceRows.set(`${r.tree}\0${r.path}`, { ...r });
   }
