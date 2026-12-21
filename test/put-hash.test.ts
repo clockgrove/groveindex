@@ -1,0 +1,55 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { it } from "node:test";
+import type { PutResult } from "../src/contract.ts";
+import { startServer } from "../src/server.ts";
+import { sha256Hex } from "../src/source.ts";
+import { operationPath } from "../src/wire.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+it("HTTP put verifies a folder view by hash and indexes the same document as inline bytes", async (t) => {
+  const root = await tempDir("put-hash");
+  const server = await startServer({
+    store: { dir: join(root, "index") },
+    key: "test",
+    embedder: "scripted",
+    blobSource: { uri: root },
+  });
+  t.after(async () => {
+    await server.close();
+    await cleanup(root);
+  });
+  const put = (documents: unknown) =>
+    fetch(server.url + operationPath("default", "put"), {
+      method: "POST",
+      headers: { authorization: "Bearer test" },
+      body: JSON.stringify({ documents }),
+    });
+  const bytes = Buffer.from("red lantern on a porch");
+  const media = { id: "lantern", mediaType: "image/png" };
+  const inline = { ...media, bytes: bytes.toString("base64") };
+  const view = { ...media, view: "", sha256: sha256Hex(bytes) };
+  const file = join(root, "sha256", view.sha256);
+  await mkdir(join(root, "sha256"));
+  assert.equal((await put({ ...view, ...inline })).status, 400);
+  assert.equal((await put({ ...view, view: "other" })).status, 400);
+  const missing = await put(view);
+  assert.equal(missing.status, 422);
+  assert.equal(
+    ((await missing.json()) as { error: { code: string } }).error.code,
+    "hash_unresolvable",
+  );
+  await writeFile(file, "wrong");
+  const mismatch = await put(view);
+  assert.equal(mismatch.status, 500);
+  assert.equal(
+    ((await mismatch.json()) as { error: { code: string } }).error.code,
+    "hash_mismatch",
+  );
+  await writeFile(file, bytes);
+  const success = await put([view]);
+  assert.equal(success.status, 200);
+  assert.deepEqual(((await success.json()) as PutResult).written, ["lantern"]);
+  assert.deepEqual(((await (await put(inline)).json()) as PutResult).unchanged, ["lantern"]);
+});

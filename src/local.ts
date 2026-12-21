@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import { resolve } from "node:path";
 import type {
   EmbedderIdentity,
   Example,
@@ -70,7 +71,7 @@ import {
 } from "./indexer.ts";
 import { acquireWriteLock } from "./lock.ts";
 import { canonicalize, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
-import { openStore, type StoreSpec } from "./open-store.ts";
+import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
 import {
   DEFAULT_ORIGIN,
   documentText,
@@ -127,6 +128,7 @@ export class LocalIndex implements Index {
   readonly collection: string;
   private readonly o: LocalIndexOptions;
   private readonly store: Store;
+  private readonly root: string | Store;
   private readonly spaces: Embedder[];
   private engine!: SearchIndex;
   private listed = new Map<string, SourceDocument>();
@@ -135,6 +137,14 @@ export class LocalIndex implements Index {
     this.o = o;
     this.collection = o.collection ?? "default";
     this.store = store;
+    const spec = o.store ?? { dir: o.dir };
+    if (isStore(spec) || "memory" in spec) this.root = store;
+    else {
+      const place = storeLocation(spec);
+      this.root = place.remote
+        ? JSON.stringify([place.dir, place.storageOptions?.endpoint, place.storageOptions?.region])
+        : resolve(place.dir);
+    }
     this.spaces = [o.embedder, ...(o.spaces ?? [])];
     const source = o.source;
     const wrapped: Source = {
@@ -159,6 +169,10 @@ export class LocalIndex implements Index {
     this.wrapped = wrapped;
   }
   private readonly wrapped: Source;
+
+  sharesStore(other: Index): boolean {
+    return other instanceof LocalIndex && this.root === other.root;
+  }
 
   static async open(o: LocalIndexOptions): Promise<LocalIndex> {
     const spec = o.store ?? { dir: o.dir };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import {
@@ -12,6 +13,8 @@ import {
 import { type BlobSourceSettings, openBlobSource } from "../src/blob-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+import { startS3 } from "./helpers/s3.ts";
 
 const hashOf = (b: Buffer): string => createHash("sha256").update(b).digest("hex");
 const PRESENT = Buffer.from("present bytes");
@@ -207,12 +210,35 @@ describe("s3 source", () => {
     assert.deepEqual(credential, { kind: "key", id: "AKID", secret: "shh", sessionToken: "tok" });
   });
 
-  it("opens through GroveStore's own s3 adapter, which names the SDK it needs", async () => {
+  it("opens through GroveStore's own s3 adapter, which names the SDK it needs", async (t) => {
+    const hooks = registerHooks({
+      resolve(specifier, context, next) {
+        if (specifier === "@aws-sdk/client-s3") {
+          throw Object.assign(new Error("Missing optional SDK"), { code: "ERR_MODULE_NOT_FOUND" });
+        }
+        return next(specifier, context);
+      },
+    });
+    t.after(() => hooks.deregister());
     const e = await expectCode(
       () => openBlobSource({ uri: "s3://bucket", ...CREDS_ENV, env: ENV }),
       "store_settings_invalid",
     );
     assert.match(e.message, /@aws-sdk\/client-s3/);
+  });
+
+  it("reads the exact bytes under an S3 bucket prefix through GroveStore", async (t) => {
+    const { endpoint, region, bucket, credentials, put } = await startS3(t);
+    await put(`media/sha256/${PRESENT_HASH}`, PRESENT);
+    const source = await openBlobSource({
+      uri: `s3://${bucket}/media`,
+      options: { endpoint, region },
+      ...CREDS_ENV,
+      env: { ID: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+    });
+    const got = await source.read(PRESENT_HASH);
+    assert.ok(got.found);
+    assert.deepEqual(Buffer.from(got.bytes), PRESENT);
   });
 });
 

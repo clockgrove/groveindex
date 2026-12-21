@@ -110,6 +110,7 @@ const EMBEDDER_TABLE = "embedders";
 type Mode = "read" | "write";
 
 export class LanceStore implements Store {
+  readonly pendingHashes: NonNullable<Store["pendingHashes"]> = new WeakMap();
   readonly dir: string;
   private readonly m: LanceModules;
   private readonly spaces: { id: string; dimension: number; column: string }[];

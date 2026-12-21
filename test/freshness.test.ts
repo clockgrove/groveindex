@@ -51,7 +51,13 @@ describe("freshness", () => {
       };
       await pendingWork(o);
       assert.equal(loads, 2, "the plan loads both stale files");
+      const hashes = index.store.pendingHashes?.get(source);
+      assert.equal(hashes?.size, 2);
+      const other = new MemoryStore();
+      assert.notEqual(other.pendingHashes, new MemoryStore().pendingHashes);
+      assert.equal(other.pendingHashes.has(source), false);
       await refreshTree(o);
+      assert.equal(hashes?.size, 0);
       assert.equal(loads, 3, "the index loads only the changed one; the touched one is skipped");
     } finally {
       index.close();

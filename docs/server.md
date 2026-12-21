@@ -1,6 +1,6 @@
 # HTTP server
 
-A GroveIndex server puts one or more indexes behind an API key. The remote backend (`openIndex({ backend: "remote" })`) and `gidx --remote` talk to it, and any HTTP client can.
+The API key selects the server's single tenant, `default`, before any request is processed. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The remote backend (`openIndex({ backend: "remote" })`) and `gidx --remote` talk to it, and any HTTP client can.
 
 ## Start it
 
@@ -11,7 +11,17 @@ export GROVEINDEX_API_KEY=change-me
 gidx serve --folder ~/photos --port 7700
 ```
 
-From code, over any indexes:
+To serve the store root directly, use `--store ~/photos/.gidx` or a `file://` URL. For S3 or R2, set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN`. To name other variables use [`--store-credential`](cli.md#gidx-serve). The [blob source](#read-media-by-hash) is configured separately.
+
+```sh
+gidx serve --store s3://bucket/indexes/photos \
+  --store-endpoint https://s3.example.com --store-region auto \
+  --collection photos --host --body-limit 8388608
+```
+
+Here `--host` listens on all interfaces (`0.0.0.0`) and `--body-limit` sets an 8 MiB request limit. The limit must be a positive integer in bytes. The default and maximum are 268435456 bytes (256 MiB). An invalid limit fails startup with `invalid_input`.
+
+From code, [open a store](library.md#server-and-blob-source) or pass existing indexes:
 
 ```ts
 import { startServer } from "@clockgrove/groveindex";
@@ -21,22 +31,27 @@ console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option        | Default              | What it is                                                                                                 |
-| ------------- | -------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `indexes`     | required             | The indexes to serve. Each is served under its collection name, which must be unique.                      |
-| `key`         | none                 | The API key. When absent, read from the variable `keyVariable` names.                                      |
-| `keyVariable` | `GROVEINDEX_API_KEY` | The environment variable holding the key.                                                                  |
-| `host`        | `127.0.0.1`          | The address to listen on.                                                                                  |
-| `port`        | `0` (any free port)  | The port.                                                                                                  |
-| `bodyLimit`   | 256 MiB              | The largest request body, in bytes.                                                                        |
-| `blobSource`  | none                 | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                  |
-| `mcp`         | none                 | A web-standard request handler served at `/mcp` behind the same key. `gidx serve` passes the MCP server's. |
+| Option        | Default              | What it is                                                                                               |
+| ------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `store`       | unless `indexes`     | The store to open. The server closes its index on shutdown.                                              |
+| `collection`  | `default`            | The collection to serve from `store`.                                                                    |
+| `indexes`     | unless `store`       | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
+| `key`         | none                 | The API key. When absent, read from the variable `keyVariable` names.                                    |
+| `keyVariable` | `GROVEINDEX_API_KEY` | The environment variable holding the key.                                                                |
+| `host`        | `127.0.0.1`          | The address to listen on.                                                                                |
+| `port`        | `0` (any free port)  | The port.                                                                                                |
+| `bodyLimit`   | 256 MiB              | The largest request body, in bytes (1 to 268435456).                                                     |
+| `blobSource`  | none                 | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
+| `mcp`         | none                 | A web-standard request handler served at `/mcp` behind the same key.                                     |
+| `mcpForIndex` | none                 | Builds a handler from one queued index and its private state directory.                                  |
+
+The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
 A server without a key fails to start with `invalid_input`. There are no accounts, quotas or TLS. Put the server behind your own TLS terminator before it leaves the machine.
 
 ## Audio and hosted spaces
 
-`gidx serve` opens the folder's index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--remote`. The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --remote` does, and embeds hosted spaces itself.
+`gidx serve` opens the index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--remote`. The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --remote` does, and embeds hosted spaces itself.
 
 A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A caller of the remote sends only the server's API key, no vendor key.
 
@@ -78,7 +93,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 
-Writes (`sync`, `put`, `remove`) run one at a time across the whole server. Reads run alongside them.
+Writes (`sync`, `put`, `remove`) run one at a time within the tenant. Reads run alongside them. The local write lock does not coordinate separate servers writing to an S3 root. Run one writer per root.
 
 ## Errors
 
@@ -138,8 +153,10 @@ An `s3://` source needs GroveStore's optional peers, `@aws-sdk/client-s3` and `@
 pnpm add @aws-sdk/client-s3@3.1194.0 @aws-sdk/lib-storage@3.1194.0
 ```
 
-The server only reads one object by hash. It never writes, lists or deletes. For each view:
+For HTTP `put`, send a document such as `{ id: "photo-1", view: "", sha256, mediaType: "image/jpeg" }` in the `documents` array. The empty view name identifies the primary media. Give the SHA-256 digest as 64 lowercase hexadecimal characters and omit any other body. The server reads and verifies the bytes before indexing the document. This form is specific to HTTP.
 
-- A hash the index already holds is not read.
+The server only reads objects by hash from the blob source. It never writes, lists or deletes there. For each view:
+
+- During `sync`, the server skips the read when the index already holds a vector for that hash.
 - Bytes that do not match the hash are `hash_mismatch`, and nothing is indexed.
 - A hash the source lacks or refuses is `hash_unresolvable` (HTTP 422), with `details.reason` `"missing"` or `"refused"`.

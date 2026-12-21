@@ -176,8 +176,17 @@ export const putDocument = z
     retrievedAt: z.string().optional(),
   })
   .strict();
+const hashDocument = putDocument
+  .omit({ markdown: true, bytes: true, document: true, assetBytes: true, screenshot: true })
+  .extend({
+    view: z.literal(""),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    mediaType: z.string(),
+  });
+const httpDocument = z.union([putDocument, hashDocument]);
+type HttpDocument = PutDocument | z.infer<typeof hashDocument>;
 const put = z.object({
-  documents: z.union([putDocument, z.array(putDocument)]),
+  documents: z.union([httpDocument, z.array(httpDocument)]),
   client: z.object({ name: z.string(), version: z.string() }).optional(),
   transcriber: z.string().optional(),
 });
@@ -192,7 +201,7 @@ export interface RequestBodies {
   find: FindQuery;
   "example-vector": { example: Example; space?: string; embedQuery?: boolean };
   rank: RankRequest;
-  put: { documents: PutDocument | PutDocument[] } & PutOptions;
+  put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
   remove: { ids: string | string[] };
 }
 

@@ -6,9 +6,16 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
+import { Tenant, type TenantOptions } from "./tenant.ts";
+import type { BlobSource } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
-import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
+import {
+  type Index,
+  type PutDocument,
+  type SyncRequest,
+  type SyncView,
+  toBase64,
+} from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
@@ -25,8 +32,7 @@ import {
   statusFor,
 } from "./wire.ts";
 
-export interface ServerOptions {
-  indexes: Index[];
+export interface ServerOptions extends TenantOptions {
   /** The API key; read from the environment variable `keyVariable` when absent. */
   key?: string;
   keyVariable?: string;
@@ -35,10 +41,6 @@ export interface ServerOptions {
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
   bodyLimit?: number;
-  /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
-  blobSource?: BlobSourceSettings;
-  /** Serves `/mcp` (every method) behind the same API key and body limit: a web-standard handler, such as an MCP Streamable HTTP transport's. */
-  mcp?: (request: Request) => Promise<Response>;
 }
 
 export interface GroveIndexServer {
@@ -58,6 +60,48 @@ const byteless = (v: SyncView): boolean =>
 /** The blob a byte-less view's bytes are read as: audio for an audio view, else an image. */
 const blobKindOf = (kind: ViewKind | undefined): "image" | "audio" =>
   modalityOf(kind) === "audio" ? "audio" : "image";
+
+async function readView(
+  source: BlobSource,
+  p: { id: string; view: string; sha256: string },
+): Promise<string> {
+  const read = await source.read(p.sha256);
+  if (!read.found && read.reason === "mismatch") {
+    throw new GroveIndexError("hash_mismatch", `The blob source's bytes for ${p.sha256} differ.`, {
+      details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view },
+    });
+  }
+  if (!read.found) {
+    throw new GroveIndexError(
+      "hash_unresolvable",
+      `The blob source ${read.reason === "missing" ? "lacks" : "refuses"} ${p.sha256}.`,
+      {
+        hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
+        details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
+      },
+    );
+  }
+  return toBase64(read.bytes);
+}
+
+async function resolvePut(
+  documents: RequestBodies["put"]["documents"],
+  source: BlobSource | undefined,
+): Promise<PutDocument | PutDocument[]> {
+  const resolved: PutDocument[] = [];
+  for (const doc of Array.isArray(documents) ? documents : [documents]) {
+    if (!("sha256" in doc)) {
+      resolved.push(doc);
+      continue;
+    }
+    if (!source) {
+      throw new GroveIndexError("invalid_input", "Putting media by hash requires a blob source.");
+    }
+    const { view, sha256, ...rest } = doc;
+    resolved.push({ ...rest, bytes: await readView(source, { id: doc.id, view, sha256 }) });
+  }
+  return Array.isArray(documents) ? resolved : resolved[0]!;
+}
 
 /** The request with each byte-less view's bytes read from the source and checked against its hash. */
 async function resolveViews(
@@ -84,25 +128,7 @@ async function resolveViews(
   for (const p of pending) {
     const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
     if (held.has(mine) || blobs.has(p.sha256)) continue;
-    const read = await source.read(p.sha256);
-    if (!read.found && read.reason === "mismatch") {
-      throw new GroveIndexError(
-        "hash_mismatch",
-        `The blob source's bytes for ${p.sha256} differ.`,
-        { details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view } },
-      );
-    }
-    if (!read.found) {
-      throw new GroveIndexError(
-        "hash_unresolvable",
-        `The blob source ${read.reason === "missing" ? "lacks" : "refuses"} ${p.sha256}.`,
-        {
-          hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
-          details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
-        },
-      );
-    }
-    blobs.set(p.sha256, toBase64(read.bytes));
+    blobs.set(p.sha256, await readView(source, p));
   }
   return {
     ...request,
@@ -144,32 +170,19 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       details: { keyVariable: variable },
     });
   }
-  const blobs = o.blobSource === undefined ? undefined : await openBlobSource(o.blobSource);
-  const indexes = new Map<string, Index>();
-  for (const index of o.indexes) {
-    const { collection } = await index.describe();
-    if (indexes.has(collection)) {
-      throw new GroveIndexError("invalid_input", `Collection "${collection}" is served twice.`, {
-        details: { collection },
-      });
-    }
-    indexes.set(collection, index);
+  const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {
+    throw new GroveIndexError(
+      "invalid_input",
+      `bodyLimit must be an integer from 1 to ${DEFAULT_BODY_LIMIT} bytes.`,
+    );
   }
-
+  const tenant = await Tenant.open(o);
   const expected = digest(key);
-  // One write queue for the whole server: served collections may share one store, whose write
-  // lock covers every collection in it, so writes are serialized server-wide.
-  let writes: Promise<unknown> = Promise.resolve();
-  const queued = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = writes.then(work);
-    writes = run.catch(() => undefined);
-    return run;
-  };
-
   const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
     Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
 
-  const app = new Hono();
+  const app = new Hono<{ Variables: { tenant: Tenant } }>();
   app.use("*", async (c, next) => {
     const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
     if (!timingSafeEqual(digest(given), expected)) {
@@ -182,9 +195,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         401,
       );
     }
+    c.set("tenant", tenant);
     await next();
   });
-  const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   app.use(
     "*",
     bodyLimit({
@@ -196,13 +209,13 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }),
   );
   app.get(CAPABILITIES_PATH, (c) =>
-    c.json({ resolvesHashes: blobs !== undefined } satisfies Capabilities),
+    c.json({ resolvesHashes: c.var.tenant.blobs !== undefined } satisfies Capabilities),
   );
   app.get(COLLECTIONS_PATH, async (c) => {
     // A served collection is counted in its own index's table layout; any other, in the
     // first served index's that lists it.
     const byName = new Map<string, CollectionInfo>();
-    for (const [name, index] of indexes) {
+    for (const [name, index] of c.var.tenant.indexes) {
       for (const info of await index.collections()) {
         if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
       }
@@ -215,7 +228,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
-    const index = indexes.get(collection);
+    const tenant = c.var.tenant;
+    const index = tenant.indexes.get(collection);
     if (index === undefined) {
       return fail("invalid_input", `No collection "${collection}" is served here.`, 404, {
         collection,
@@ -260,8 +274,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "status":
         return c.json(await index.status(body));
       case "sync": {
+        const { blobs } = tenant;
         const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
-        return c.json(await queued(() => index.sync(request)));
+        return c.json(await tenant.queued(() => index.sync(request)));
       }
       case "pending":
         return c.json(await index.pending(body));
@@ -287,14 +302,16 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           ...(client && { client }),
           ...(transcriber !== undefined && { transcriber }),
         };
-        return c.json(await queued(() => index.put(documents, options)));
+        const resolved = await resolvePut(documents, tenant.blobs);
+        return c.json(await tenant.queued(() => index.put(resolved, options)));
       }
       case "remove":
-        return c.json(await queued(() => index.remove((body as RequestBodies["remove"]).ids)));
+        return c.json(
+          await tenant.queued(() => index.remove((body as RequestBodies["remove"]).ids)),
+        );
     }
   });
-  const mcp = o.mcp;
-  if (mcp !== undefined) app.all("/mcp", (c) => mcp(c.req.raw));
+  app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());
   app.notFound(() => fail("invalid_input", "No such route.", 404));
   app.onError((e, c) => {
     if (e instanceof GroveIndexError) {
@@ -307,11 +324,17 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   });
 
   const host = o.host ?? "127.0.0.1";
-  const server = serve({ fetch: app.fetch, hostname: host, port: o.port ?? 0 }) as Server;
-  await new Promise<void>((resolve, reject) => {
-    server.once("listening", resolve);
-    server.once("error", reject);
-  });
+  let server: Server;
+  try {
+    server = serve({ fetch: app.fetch, hostname: host, port: o.port ?? 0 }) as Server;
+    await new Promise<void>((resolve, reject) => {
+      server.once("listening", resolve);
+      server.once("error", reject);
+    });
+  } catch (error) {
+    await tenant.close();
+    throw error;
+  }
   const { port, address } = server.address() as AddressInfo;
   const shown = address.includes(":") ? `[${address}]` : address;
   return {
@@ -320,6 +343,6 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err === undefined ? resolve() : reject(err)));
         server.closeAllConnections();
-      }),
+      }).finally(() => tenant.close()),
   };
 }

@@ -52,7 +52,7 @@ With the default `siglip2`, every command that opens the local index also adds t
 | `gidx remove <ids...>`   | Remove documents you put                                            |
 | `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
-| `gidx serve`             | Serve the folder's index over HTTP, with MCP at `/mcp`              |
+| `gidx serve`             | Serve a folder or object store over HTTP, with MCP at `/mcp`        |
 | `gidx mcp`               | Run the MCP server over stdio                                       |
 
 ### gidx setup
@@ -403,17 +403,29 @@ GROVEINDEX_API_KEY=change-me gidx serve --folder ~/photos --port 7700
 GROVEINDEX_API_KEY=change-me gidx --remote http://127.0.0.1:7700 find red lantern
 ```
 
-Serves the folder's local index until SIGINT or SIGTERM, and prints `GroveIndex server at http://127.0.0.1:7700`. `index`, `find`, `rank`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
 
-| Option                               | Default     | What it does                                                                                                                                                           |
-| ------------------------------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--host <host>`                      | `127.0.0.1` | The address to listen on.                                                                                                                                              |
-| `--port <n>`                         | `7700`      | The port. `0` picks a free one.                                                                                                                                        |
-| `--allow-root <dir>`                 | none        | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root. |
-| `--blob-source <uri>`                | none        | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                                                       |
-| `--blob-endpoint <url>`              | none        | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                   |
-| `--blob-region <name>`               | none        | An `s3://` source's region.                                                                                                                                            |
-| `--blob-credential <field=VARIABLE>` | none        | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                  |
+| Option                                | Default     | What it does                                                                                                                                                           |
+| ------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--store <root>`                      | local index | The index root, a folder or a `file://` or `s3://` URL.                                                                                                                |
+| `--store-endpoint <url>`              | none        | The S3-compatible endpoint, for example an R2 endpoint.                                                                                                                |
+| `--store-region <region>`             | none        | The S3 region.                                                                                                                                                         |
+| `--store-credential <field=VARIABLE>` | see below   | Map `accessKeyId`, `secretAccessKey` and optionally `sessionToken` to environment variable names. Repeatable.                                                          |
+| `--body-limit <bytes>`                | 268435456   | Largest HTTP request body in bytes, from 1 to 268435456 (256 MiB). Larger bodies return HTTP 413 (`payload_too_large`).                                                |
+| `--host [host]`                       | `127.0.0.1` | Listen on this address. Bare `--host` binds all interfaces (`0.0.0.0`).                                                                                                |
+| `--port <n>`                          | `7700`      | The port. `0` picks a free one.                                                                                                                                        |
+| `--allow-root <dir>`                  | none        | A folder `/mcp` may read a `file` from, for `put`. Repeatable. With none, every `file` over HTTP is refused. A path is read only when its real path lies under a root. |
+| `--blob-source <uri>`                 | none        | A read-only content-addressed source of media bytes: a folder, `file://`, `https://` or `s3://`.                                                                       |
+| `--blob-endpoint <url>`               | none        | An `s3://` source's endpoint, for an S3-compatible store such as R2.                                                                                                   |
+| `--blob-region <name>`                | none        | An `s3://` source's region.                                                                                                                                            |
+| `--blob-credential <field=VARIABLE>`  | none        | An `s3://` credential field (`accessKeyId`, `secretAccessKey`, `sessionToken`), read from the named environment variable. Repeatable.                                  |
+
+For an S3 store, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--store-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
+
+```sh
+gidx serve --store ~/indexes/photos
+gidx serve --store s3://bucket/indexes/photos --store-endpoint https://s3.example.com --store-region auto --host --body-limit 8388608
+```
 
 The server needs its key in the variable `--key-env` names. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
 
@@ -439,6 +451,8 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                     | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits          |
 | `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                           | `public`, `save`, `mcp --public` | The key of each keyed provider, read only when it is named |
 | `GIDX_OPENVERSE_URL`, `GIDX_COMMONS_URL`, `GIDX_UNSPLASH_URL`, `GIDX_PEXELS_URL`, `GIDX_PIXABAY_URL` | `public`, `save`, `mcp --public` | Other endpoints for the providers, such as a test server   |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                    | `serve`                          | Default S3 store credentials                               |
+| the names given to `--store-credential`                                                              | `serve`, `collections`           | Explicit S3 store credentials                              |
 | the names given to `--blob-credential`                                                               | `serve`                          | `s3://` blob source credentials                            |
 
 ## Output and errors

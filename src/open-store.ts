@@ -101,6 +101,14 @@ export function storageOptions(settings: RemoteStoreSettings, env: Env): Record<
 
 export type StoreSpec = { memory: true } | { dir: string } | (RemoteStoreSettings & { env?: Env });
 
+const serverHttp = Symbol("serverHttp");
+
+export function withServerHttp(spec: StoreSpec): StoreSpec {
+  if (!("uri" in spec) || !spec.options?.endpoint?.startsWith("http://")) return spec;
+  const server = { ...spec, [serverHttp]: true };
+  return server;
+}
+
 export interface OpenStoreOptions {
   /** The first vector space (image and text). */
   embedder: Embedder;
@@ -126,11 +134,9 @@ export function storeLocation(spec: Exclude<StoreSpec, { memory: true }>): {
       { scheme, supported: ["file", "s3"] },
     );
   }
-  return {
-    dir: spec.uri,
-    storageOptions: storageOptions(spec, spec.env ?? process.env),
-    remote: true,
-  };
+  const options = storageOptions(spec, spec.env ?? process.env);
+  if (serverHttp in spec) options.allow_http = "true";
+  return { dir: spec.uri, storageOptions: options, remote: true };
 }
 
 export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
