@@ -411,7 +411,7 @@ Reciprocal Rank Fusion (k = 60)
 hits, each with the moment that matched
 ```
 
-A document is cut into views, and each view is embedded once. A query ranks the views by each signal, and Reciprocal Rank Fusion merges the rankings into one list. [Concepts](docs/concepts.md) explains how a search ranks.
+A document is cut into views, and each view is embedded once. A query ranks the views by each signal, and Reciprocal Rank Fusion merges each input's rankings into one list. A query with several inputs (its words and each example) fuses those lists again with equal weight. [Concepts](docs/concepts.md) explains how a search ranks.
 
 ## Models and requirements
 

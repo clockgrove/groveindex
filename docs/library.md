@@ -247,11 +247,11 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Search across indexes
 
-| Export                       | What it does                                                                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `findAcross(indexes, query)` | One query over several indexes, local or remote, fused per signal. They must describe the same spaces, or it fails with `embedder_changed`. |
-| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                             |
-| `RRF_K`                      | The fusion constant, 60                                                                                                                     |
+| Export                       | What it does                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findAcross(indexes, query)` | One query over several indexes, local or remote, merged per signal by score, then fused per input and across inputs like a single `find`. Ties break by the order the indexes are given, then each index's own order. When only one index has hits, the result is that index's own list. They must describe the same spaces, or it fails with `embedder_changed`. |
+| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                                                                                   |
+| `RRF_K`                      | The fusion constant, 60                                                                                                                                                                                                                                                                                                                                           |
 
 ## Embedders and transcribers
 

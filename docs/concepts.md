@@ -88,7 +88,7 @@ Two flags guard cost and privacy:
 
 ## How a search ranks
 
-A query can have words, examples, or both. Each produces one or more rankings, called signals:
+A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:
 
 | Signal           | Ranks by                                                                                                              |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -98,7 +98,11 @@ A query can have words, examples, or both. Each produces one or more rankings, c
 | `words-fulltext` | Full-text match on each document's text                                                                               |
 | `example`        | An example's vector against image and audio views                                                                     |
 
-Vector signals also name their `space`, and an example signal names the example's position in `like`. The signals fuse by Reciprocal Rank Fusion (k = 60) into one list. A hit's `score` is its fused score, and its `signals` list every ranking that placed it.
+Words bring the four `words-*` signals, per space where a space applies. An example brings an `example` signal in each space it has a vector in. Vector signals also name their `space`, and an example signal names the example's position in `like`.
+
+Each input's own signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, those lists fuse again by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. With one input, its fused list is the result.
+
+A hit's `score` is its fused score. With one input it is Σ 1/(60 + rank) over that input's signals. With several it is Σ over inputs of 1/(60 + the hit's rank in that input's list). A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
 Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits.
 
