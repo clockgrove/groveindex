@@ -5,13 +5,15 @@
  * means fresh tables, rebuilt from the source. LanceDB is pinned
  * exactly and imported only after the platform check.
  *
- * The store takes no lock itself: a writer holds the package's write lock (`lock.ts`) around
- * every write and `optimize()`. Reads never create, repair or write anything.
+ * Filesystem writers hold the package write lock. Remote writers acquire a fenced lease.
+ * Reads never create, repair or write anything.
  */
 import { rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
+import type { CommitStep } from "./commit-intent.ts";
+import { LanceCommit } from "./lance-commit.ts";
 import type { Retention } from "./hosted/route.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { sha256Hex } from "./source.ts";
@@ -46,7 +48,7 @@ export interface LanceStoreOptions {
   platform?: { platform: string; arch: string };
   /** For tests: how LanceDB is imported. */
   importLance?: () => Promise<LanceModules>;
-  /** Object-store options handed to LanceDB, and nothing else. */
+  /** Object-store options shared by LanceDB and the lease journal. */
   storageOptions?: Record<string, string>;
   /** The location is an object-store URI, not a local folder: table presence comes from the connection. */
   remote?: boolean;
@@ -114,7 +116,7 @@ export class LanceStore implements Store {
   private readonly spaces: { id: string; dimension: number; column: string }[];
   private readonly fields: Fields;
   private readonly storageOptions: Record<string, string> | undefined;
-  private readonly remote: boolean;
+  private readonly remote?: LanceCommit;
   private readonly rowsName: string;
   private readonly sourcesName: string;
   private readonly builtName: string;
@@ -131,7 +133,14 @@ export class LanceStore implements Store {
     }));
     this.fields = options.fields;
     this.storageOptions = options.storageOptions;
-    this.remote = options.remote ?? false;
+    if (options.remote) {
+      this.remote = new LanceCommit(
+        dir,
+        options.storageOptions ?? {},
+        () => this.connection(),
+        (step, guard) => this.apply(step, guard),
+      );
+    }
     this.rowsName = rowsTableName(options.embedders, options.fields);
     this.sourcesName = sourcesTableName(options.embedders, options.fields);
     this.builtName = builtTableName(options.embedders, options.fields);
@@ -216,6 +225,7 @@ export class LanceStore implements Store {
         str("localEndpoint"),
       ]);
     }
+    if (name !== this.builtName) throw new Error("Unknown Lance table layout");
     return new Schema([str("tree", false), str("head", false), str("at", false)]);
   }
 
@@ -251,15 +261,14 @@ export class LanceStore implements Store {
     }
     this.tables.delete(name);
     if (mode === "read") return undefined;
-    if (!this.remote) {
-      await rm(folder, { recursive: true, force: true });
-      if (name === this.rowsName) {
-        this.tables.delete(this.sourcesName);
-        await rm(join(this.dir, `${this.sourcesName}.lance`), { recursive: true, force: true });
-      }
-      // A deleted store folder leaves the connection pointing at nothing; connect afresh.
-      this.db = undefined;
+    if (this.remote) throw new Error("Remote creation requires a commit intent");
+    await rm(folder, { recursive: true, force: true });
+    if (name === this.rowsName) {
+      this.tables.delete(this.sourcesName);
+      await rm(join(this.dir, `${this.sourcesName}.lance`), { recursive: true, force: true });
     }
+    // A deleted store folder leaves the connection pointing at nothing; connect afresh.
+    this.db = undefined;
     const t = await (await this.connection()).createEmptyTable(name, this.schemas(name), {
       mode: "overwrite",
     });
@@ -274,12 +283,91 @@ export class LanceStore implements Store {
     return [];
   }
 
-  private async mergeInto(
-    name: string,
-    on: string | string[],
-    records: Record<string, unknown>[],
-  ): Promise<void> {
+  async batch(work: () => Promise<void>): Promise<void> {
+    if (this.remote) return this.remote.batch(() => work());
+    await work();
+  }
+
+  async releaseLease(): Promise<void> {
+    await this.remote?.release();
+  }
+
+  private async apply(
+    { table: name, kind, payload }: CommitStep,
+    guard: () => void,
+  ): Promise<boolean> {
+    const schema = this.schemas(name);
+    const db = await this.connection();
+    if (kind === "create" && payload === null) {
+      guard();
+      (await db.createEmptyTable(name, schema)).close();
+      return true;
+    }
+    const t = await db.openTable(name);
+    try {
+      const actual = (await t.schema()).fields;
+      if (
+        actual.length !== schema.fields.length ||
+        schema.fields.some(
+          (f, i) => f.name !== actual[i]?.name || String(f.type) !== String(actual[i]?.type),
+        )
+      )
+        throw new Error("Incompatible Lance table layout");
+      if (kind === "merge" && Array.isArray(payload) && payload.length) {
+        const data = this.m.lancedb.makeArrowTable(payload as Record<string, unknown>[], {
+          schema,
+        });
+        const on = this.mergeColumns(name);
+        guard();
+        await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
+      } else if (kind === "delete" && typeof payload === "string") {
+        guard();
+        // Lance commits a version even when no rows match.
+        await t.delete(payload);
+      } else if (kind === "index" && typeof payload === "string") {
+        const fts = name === this.rowsName && payload === "_searchText";
+        if (!fts && !this.scalarColumns(name).includes(payload))
+          throw new Error("Unknown Lance index");
+        if ((await this.hasIndex(t, payload)) || !(await t.countRows())) return false;
+        const { Index } = this.m.lancedb;
+        const config = fts ? Index.fts() : Index.btree();
+        guard();
+        await t.createIndex(payload, { config });
+      } else throw new Error("Invalid Lance commit operation");
+      return true;
+    } finally {
+      t.close();
+    }
+  }
+
+  private mergeColumns(name: string): string | string[] {
+    if (name === this.rowsName) return "key";
+    if (name === this.sourcesName) return ["tree", "path"];
+    if (name === this.builtName) return "tree";
+    if (name === EMBEDDER_TABLE) return "position";
+    return ["sha256", "view", "embedder"];
+  }
+
+  private async mergeInto(name: string, records: Record<string, unknown>[]): Promise<void> {
     if (records.length === 0) return;
+    if (this.remote)
+      return this.remote.batch(async (steps) => {
+        const t = await this.table(name, "read");
+        if (!t && !steps.some((s) => s.table === name && s.kind === "create"))
+          steps.push({ table: name, kind: "create", payload: null });
+        steps.push({ table: name, kind: "merge", payload: records as CommitStep["payload"] });
+        const columns = this.scalarColumns(name);
+        if (!columns.length) return;
+        const have = new Set((await t?.listIndices())?.flatMap((i) => i.columns));
+        for (const column of columns) {
+          if (
+            !have.has(column) &&
+            !steps.some((s) => s.table === name && s.kind === "index" && s.payload === column)
+          )
+            steps.push({ table: name, kind: "index", payload: column });
+        }
+      });
+    const on = this.mergeColumns(name);
     const t = (await this.table(name, "write")) as Lance.Table;
     const data = this.m.lancedb.makeArrowTable(records, { schema: this.schemas(name) });
     await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
@@ -294,6 +382,14 @@ export class LanceStore implements Store {
   }
 
   private async deleteFrom(name: string, where: string): Promise<void> {
+    if (this.remote)
+      return this.remote.batch(async (steps) => {
+        if (
+          steps.some((s) => s.table === name && s.kind === "create") ||
+          (await this.table(name, "read"))
+        )
+          steps.push({ table: name, kind: "delete", payload: where });
+      });
     const t = await this.table(name, "read");
     if (t) await t.delete(where);
   }
@@ -333,7 +429,7 @@ export class LanceStore implements Store {
       }
       return o;
     });
-    await this.mergeInto(this.rowsName, "key", records);
+    await this.mergeInto(this.rowsName, records);
   }
 
   async remove(keys: string[]): Promise<void> {
@@ -491,6 +587,17 @@ export class LanceStore implements Store {
   }
 
   async recordEmbedders(records: EmbedderRecord[]): Promise<void> {
+    const rows = records.map((r, position) => ({
+      position,
+      ...r,
+      retention: r.retention ?? null,
+      localEndpoint: r.localEndpoint ? JSON.stringify(r.localEndpoint) : null,
+    }));
+    if (this.remote)
+      return this.batch(async () => {
+        await this.deleteFrom(EMBEDDER_TABLE, "id IS NOT NULL");
+        await this.mergeInto(EMBEDDER_TABLE, rows);
+      });
     let t = (await this.table(EMBEDDER_TABLE, "write")) as Lance.Table;
     // Older ledgers lack the endpoint column. Each write replaces all records.
     if (!(await t.schema()).fields.some((f) => f.name === "localEndpoint")) {
@@ -503,12 +610,6 @@ export class LanceStore implements Store {
       this.tables.set(EMBEDDER_TABLE, t);
     }
     await t.delete("id IS NOT NULL");
-    const rows = records.map((r, position) => ({
-      position,
-      ...r,
-      retention: r.retention ?? null,
-      localEndpoint: r.localEndpoint ? JSON.stringify(r.localEndpoint) : null,
-    }));
     if (rows.length === 0) return;
     await t.add(this.m.lancedb.makeArrowTable(rows, { schema: this.schemas(EMBEDDER_TABLE) }));
   }
@@ -571,7 +672,7 @@ export class LanceStore implements Store {
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
-    await this.mergeInto(this.builtName, "tree", [{ tree, head: built.head, at: built.at }]);
+    await this.mergeInto(this.builtName, [{ tree, head: built.head, at: built.at }]);
   }
 
   async builtFrom(tree: string): Promise<BuiltFrom | undefined> {
@@ -623,11 +724,7 @@ export class LanceStore implements Store {
   }
 
   async putSources(rows: SourceRow[]): Promise<void> {
-    await this.mergeInto(
-      this.sourcesName,
-      ["tree", "path"],
-      rows as unknown as Record<string, unknown>[],
-    );
+    await this.mergeInto(this.sourcesName, rows as unknown as Record<string, unknown>[]);
   }
 
   async removeSources(tree: string, paths: string[]): Promise<void> {
@@ -663,7 +760,6 @@ export class LanceStore implements Store {
   async cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void> {
     await this.mergeInto(
       "vectors",
-      ["sha256", "view", "embedder"],
       vectors.map((v) => ({ sha256: v.sha256, view: v.view, embedder, vec: Array.from(v.vec) })),
     );
   }
@@ -691,7 +787,6 @@ export class LanceStore implements Store {
     if (jobs.length === 0) return;
     await this.mergeInto(
       "jobs",
-      ["sha256", "view", "embedder"],
       jobs.map((j) => ({
         sha256: j.sha256,
         view: j.view,
@@ -711,10 +806,20 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Builds the missing full-text index, then compacts every table and brings its
-   * indexes up to date. Run by a writer under the write lock after a batch, never per upsert.
+   * Builds the missing full-text index after a batch. Filesystem writers also
+   * compact each table and bring its indexes up to date under the write lock.
    */
   async optimize(): Promise<void> {
+    // Native optimize can publish multiple versions in a single call.
+    if (this.remote)
+      return this.remote.batch(async (steps) => {
+        const rows = await this.table(this.rowsName, "read");
+        if (
+          steps.some((s) => s.table === this.rowsName && s.kind === "merge") ||
+          (rows && (await rows.countRows()) && !(await this.hasIndex(rows, "_searchText")))
+        )
+          steps.push({ table: this.rowsName, kind: "index", payload: "_searchText" });
+      });
     const rows = await this.table(this.rowsName, "read");
     if (rows && (await rows.countRows()) > 0) {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
@@ -735,14 +840,15 @@ export class LanceStore implements Store {
       EMBEDDER_TABLE,
       ...(o.keepVectors ? [] : ["vectors", "jobs"]),
     ];
+    if (this.remote)
+      return this.batch(async () => {
+        for (const name of names) await this.deleteFrom(name, "true");
+      });
     for (const name of names) {
       this.tables.get(name)?.close();
       this.tables.delete(name);
       const folder = join(this.dir, `${name}.lance`);
-      if (this.remote) {
-        const db = await this.connection();
-        if ((await db.tableNames()).includes(name)) await db.dropTable(name);
-      } else if (
+      if (
         await stat(folder).then(
           () => true,
           () => false,
@@ -756,29 +862,33 @@ export class LanceStore implements Store {
 
   async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
     const scope = `tree = ${sqlString(tree)}`;
-    return resetOriginPaths(
-      this,
-      tree,
-      origin,
-      this.paths(this.rowsName, scope),
-      async (paths) => {
-        const keep = new Set<string>();
-        const where = `${scope} AND origin != ${sqlString(origin)} AND path IN (${sqlList(paths)})`;
-        for await (const page of this.paths(this.sourcesName, where)) {
-          for (const path of page) keep.add(path);
-        }
-        return keep;
-      },
-      () => this.clearBuild(tree, o),
+    return this.batch(() =>
+      resetOriginPaths(
+        this,
+        tree,
+        origin,
+        this.paths(this.rowsName, scope),
+        async (paths) => {
+          const keep = new Set<string>();
+          const where = `${scope} AND origin != ${sqlString(origin)} AND path IN (${sqlList(paths)})`;
+          for await (const page of this.paths(this.sourcesName, where)) {
+            for (const path of page) keep.add(path);
+          }
+          return keep;
+        },
+        () => this.clearBuild(tree, o),
+      ),
     );
   }
 
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
-    const where = `tree = ${sqlString(tree)}`;
-    for (const name of [this.rowsName, this.sourcesName]) {
-      await this.deleteFrom(name, where);
-    }
-    await this.clearBuild(tree, o);
+    return this.batch(async () => {
+      const where = `tree = ${sqlString(tree)}`;
+      for (const name of [this.rowsName, this.sourcesName]) {
+        await this.deleteFrom(name, where);
+      }
+      await this.clearBuild(tree, o);
+    });
   }
 
   private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
@@ -791,6 +901,7 @@ export class LanceStore implements Store {
 
   /** Closes the open tables and the connection. */
   close(): void {
+    this.remote?.close();
     for (const t of this.tables.values()) t.close();
     this.tables.clear();
     this.db?.close();

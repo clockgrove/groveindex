@@ -325,12 +325,13 @@ export class CommitJournal {
     return this.commit([]);
   }
 
-  async commit(steps: CommitStep[]) {
+  async commit(steps: CommitStep[], mode: "acquire" | "held" = "acquire") {
     if (this.active) throw new Error("Concurrent journal access");
     this.active = true;
     try {
       const work = z.array(step).parse(steps);
-      this.epoch = await this.lease.acquire();
+      if (mode === "held") await this.lease.beforeStep(this.epoch);
+      else this.epoch = await this.lease.acquire();
       const state = await this.load();
       const unstarted = state.pending?.next === 0 && !state.pending.attemptEpoch;
       if (unstarted) delete state.pending;
