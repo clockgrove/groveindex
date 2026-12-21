@@ -7,6 +7,10 @@ import {
   type RouteFactory,
 } from "../route.ts";
 
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function mediaPart(kind: HostedInput, bytes: Uint8Array) {
   const data = Buffer.from(bytes).toString("base64");
   if (kind === "audio") {
@@ -50,9 +54,11 @@ export const cloudflare: RouteFactory = (ctx) => {
         redirect: "error",
         body: JSON.stringify(body),
       });
-      const reply = await res.json().catch(() => null);
-      if (!res.ok || reply?.success === false) {
-        const code = reply?.errors?.[0]?.code;
+      const bodyJson: unknown = await res.json().catch(() => null);
+      const reply = record(bodyJson) ? bodyJson : {};
+      if (!res.ok || reply.success === false) {
+        const error = Array.isArray(reply.errors) && record(reply.errors[0]) ? reply.errors[0] : {};
+        const code = typeof error.code === "number" ? error.code : undefined;
         if (code === 10000 || code === 6003 || code === 9109) {
           throw new RejectedKeyError(res.status, res.headers);
         }
@@ -61,7 +67,7 @@ export const cloudflare: RouteFactory = (ctx) => {
           code === 3042 ||
           res.status === 413 ||
           /too long|exceeds.*(token|length)|no such model|model .*not found/i.test(
-            reply?.errors?.[0]?.message ?? "",
+            typeof error.message === "string" ? error.message : "",
           )
         ) {
           throw new GroveIndexError(
@@ -72,8 +78,10 @@ export const cloudflare: RouteFactory = (ctx) => {
         }
         throw new HttpStatusError(res.status, res.headers);
       }
-      const rows = reply?.result?.data;
-      const vector = gemma ? rows?.[0]?.embedding : rows?.[0];
+      const result = record(reply.result) ? reply.result : {};
+      const rows = result.data;
+      const row: unknown = Array.isArray(rows) ? rows[0] : undefined;
+      const vector = gemma ? (record(row) ? row.embedding : undefined) : row;
       if (
         !Array.isArray(rows) ||
         rows.length !== 1 ||
@@ -82,10 +90,12 @@ export const cloudflare: RouteFactory = (ctx) => {
       ) {
         throw new GroveIndexError("remote_failed", "invalid Workers AI embedding response");
       }
-      const promptTokens = reply.result.usage?.prompt_tokens;
+      const promptTokens = record(result.usage) ? result.usage.prompt_tokens : undefined;
       return {
         vectors: [vector],
-        ...(Number.isSafeInteger(promptTokens) && promptTokens >= 0 && { usage: { promptTokens } }),
+        ...(typeof promptTokens === "number" &&
+          Number.isSafeInteger(promptTokens) &&
+          promptTokens >= 0 && { usage: { promptTokens } }),
       };
     },
   };
