@@ -74,12 +74,37 @@ export class IngestLedger {
       let changed: IngestItem[] = [];
       await this.store.batch(async () => {
         changed = await stage();
+        if (changed.length > size) throw new RangeError("Ingest batch too large");
         await this.store.putIngest(changed.map(encode));
       });
       return changed;
     } finally {
       await lock.release();
     }
+  }
+
+  /** Recover any pending intent before discovering work, even on an otherwise idle server. */
+  async recover() {
+    await this.write(1, async () => []);
+    return this.read();
+  }
+
+  /** Serialize job identity checks and metadata updates with item transitions and publication. */
+  coordinate(job: string, update: (rows: IngestItem[], last: number) => IngestItem[]) {
+    return this.write(INGEST_BATCH_SIZE, async () => {
+      const rows = await this.read(job);
+      const changed = update(
+        rows,
+        rows.length ? rows.at(-1)!.sequence : await this.store.lastIngestSequence(),
+      );
+      for (const item of changed) {
+        if (item.job !== job || !item.collection.isWellFormed() || !item.id.isWellFormed())
+          throw new RangeError("Invalid ingest identifier");
+        if (!Number.isSafeInteger(item.sequence) || item.sequence < 1)
+          throw new RangeError("Invalid ingest sequence");
+      }
+      return changed;
+    });
   }
 
   async enqueue(batch: IngestInput[]) {
@@ -117,13 +142,20 @@ export class IngestLedger {
   }
 
   /** Publish index mutations first so even a local retry can replay an interrupted fold. */
-  fold(selection: number[], publish: (items: IngestItem[]) => Promise<void>) {
+  fold(
+    selection: number[],
+    publish: (items: IngestItem[]) => Promise<void>,
+    eligible?: () => Promise<boolean>,
+    cleanup?: (item: IngestItem) => void,
+  ) {
     const sequences = [...selection];
     return this.write(sequences.length, async () => {
+      if (eligible && !(await eligible())) return [];
       const items = (await this.read(sequences)).filter((item) => item.state === "embedded");
       const stale = await this.store.supersededIngest(items);
       const current = items.filter((item) => !stale.has(item.sequence));
       if (current.length) await publish(current);
+      if (cleanup) for (const item of items) cleanup(item);
       return items.map<IngestItem>((item) => ({
         ...item,
         state: stale.has(item.sequence) ? "superseded" : "committed",
