@@ -200,8 +200,9 @@ function execute(argv: string[], options: Options, filter: Buffer) {
       clearTimeout(timer);
       if (stopped) return reject(stopped);
       const stderr = Buffer.concat(diagnostics).toString("utf8");
-      // FFmpeg probes can exit nonzero even with usable stream metadata.
-      if (code && /\b(?:ENOMEM|Cannot allocate memory|Out of memory)\b/i.test(stderr)) {
+      // FFmpeg indents metadata (including arbitrary titles). Parser diagnostics
+      // start at the left margin, even when the parser recovers and exits zero.
+      if (/^(?=\S).*\b(?:ENOMEM|Cannot allocate memory|Out of memory)\b/im.test(stderr)) {
         return reject(failure("out of memory", stderr));
       }
       if (code === null || code >= 128) {

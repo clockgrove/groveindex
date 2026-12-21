@@ -75,7 +75,8 @@ test("the address space cap terminates an oversized parser with a typed error", 
 });
 
 test("cumulative allocations hit the hard address space limit and fail with decode_failed", async () => {
-  const probe = `
+  for (const status of [1, 0]) {
+    const probe = `
     const { writeSync } = require("node:fs");
     const retained = [];
     try {
@@ -83,17 +84,18 @@ test("cumulative allocations hit the hard address space limit and fail with deco
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       writeSync(2, "ENOMEM");
-      process.exit(1);
+      process.exit(${status});
     }
   `;
-  await assert.rejects(
-    runSandbox(process.execPath, ["-e", probe], { timeoutMs: 5000 }),
-    (e) =>
-      e instanceof GroveIndexError &&
-      e.code === "decode_failed" &&
-      e.details.reason === "out of memory" &&
-      e.cause === "ENOMEM",
-  );
+    await assert.rejects(
+      runSandbox(process.execPath, ["-e", probe], { timeoutMs: 5000 }),
+      (e) =>
+        e instanceof GroveIndexError &&
+        e.code === "decode_failed" &&
+        e.details.reason === "out of memory" &&
+        e.cause === "ENOMEM",
+    );
+  }
 });
 
 test("caught 3 GiB allocation cannot return success", async () => {
