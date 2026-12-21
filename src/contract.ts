@@ -560,7 +560,10 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   const all = results.flatMap((r, at) => r.hits.map((h) => ({ hit: renumber(h), at })));
   const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
 
-  if (results.filter((r) => r.hits.length > 0).length <= 1) {
+  // An example resolved in several spaces reaches each index as several examples, so an index's
+  // own fusion would weigh it as several inputs; only the regrouping below weighs it as one.
+  const split = new Set(callerOf).size !== callerOf.length;
+  if (!split && results.filter((r) => r.hits.length > 0).length <= 1) {
     return { hits: ranked(all.map((a) => a.hit).slice(0, limit)), fresh, indexes: freshness };
   }
   if (!all.some((a) => a.hit.signals.length > 0)) {
