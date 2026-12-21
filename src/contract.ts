@@ -325,7 +325,7 @@ export interface PutResult {
   transcribedSeconds: number;
 }
 
-/** Pushed document ids, or a nonempty conjunction of declared field filters. */
+/** Document ids, or a nonempty conjunction of declared field filters. */
 export type DocumentSelector = string | string[] | { filter: FilterTerm[] };
 
 export interface PatchResult {
@@ -506,9 +506,9 @@ export interface Index {
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
-  /** Sets declared fields on matching pushed documents without converting or embedding. */
+  /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
-  /** Removes matching pushed documents. Both mutations skip unknown ids and refuse explicit ids of another origin. */
+  /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
   remove(selector: DocumentSelector): Promise<RemoveResult>;
 }
 

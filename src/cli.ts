@@ -786,7 +786,7 @@ function build(io: Io): Command {
     const command = sub(operation)
       .description(
         operation === "patch"
-          ? "set declared fields on documents you put"
+          ? "set declared fields on documents of any origin"
           : "remove documents you put",
       )
       .argument("[ids...]", "document ids")

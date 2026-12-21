@@ -144,9 +144,9 @@ In both modes, an unchanged document sends no content.
 
 ## Patch and remove
 
-Use an unfiltered write key for the collection. Supply exactly one of `ids` (a string or array of strings) and `filter` (a nonempty array of terms, all of which must match). Only declared fields can appear in these filters. Both operations act on [pushed documents](library.md#put-and-remove) and return the number of documents affected. Both commit before the response and never stage work for a job.
+Use an unfiltered write key for the collection. Supply exactly one of `ids` (a string or array of strings) and `filter` (a nonempty array of terms, all of which must match). Only declared fields can appear in these filters. `patch` applies to pushed and synced documents. `remove` only deletes [pushed documents](library.md#put-and-remove). Both operations return the number of documents affected, commit before the response and never stage work for a job.
 
-For example, to make all drafts private, send this body to `patch`:
+For example, in a collection with a declared string field `state`, to make all drafts private, send this body to `patch`:
 
 ```json
 {

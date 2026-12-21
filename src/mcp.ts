@@ -581,7 +581,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     "patch",
     {
       description:
-        "Set declared fields on documents you put, by ids or a filter on declared fields.",
+        "Set declared fields on documents of any origin, by ids or a filter on declared fields.",
       inputSchema: { ...selection.shape, fields: wire.fields.unwrap() },
       outputSchema: loose,
     },
