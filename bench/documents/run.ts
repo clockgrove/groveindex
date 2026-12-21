@@ -111,6 +111,7 @@ export async function run(
     spaces?: Embedder[];
     textEndpoint?: LocalTextOptions;
     reranker?: Reranker;
+    onRanking?: (hits: Hit[]) => void;
   } = {},
 ) {
   const { documents, queries, bytes } = prepared;
@@ -145,10 +146,13 @@ export async function run(
       for (const { query } of queries) {
         const before = performance.now();
         const { hits } = await index.find({ words: query, limit: documents.length, mode });
+        if (mode === "hybrid" && options.reranker) queryMs += performance.now() - before;
+        options.onRanking?.(hits);
         if (mode === "hybrid" && options.reranker) {
-          queryMs += performance.now() - before;
           const start = performance.now();
-          reordered.push(await rerank(query, hits, options.reranker));
+          const ranked = await rerank(query, hits, options.reranker);
+          reordered.push(ranked);
+          options.onRanking?.(ranked);
           rerankMs += performance.now() - start;
         }
         for (const hit of hits) for (const { signal } of hit.signals) signals.add(signal);

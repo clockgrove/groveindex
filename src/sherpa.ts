@@ -1,5 +1,7 @@
+import { modelSession, type Provider } from "./device.ts";
+import { existsSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import { decodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -90,73 +92,87 @@ interface SherpaModule {
   OfflineRecognizer: { createAsync(config: unknown): Promise<SherpaRecognizer> };
 }
 
-function sherpaEngine(parakeetDir: string, vadFile: string): SherpaEngine {
-  let loaded: Promise<{ sherpa: SherpaModule; recognizer: SherpaRecognizer }> | undefined;
-  const load = () => {
-    loaded ??= (async () => {
-      const sherpa = createRequire(import.meta.url)("sherpa-onnx-node") as SherpaModule;
-      const recognizer = await sherpa.OfflineRecognizer.createAsync({
-        featConfig: { sampleRate: RATE, featureDim: 128 },
-        modelConfig: {
-          transducer: {
-            encoder: join(parakeetDir, "encoder.int8.onnx"),
-            decoder: join(parakeetDir, "decoder.int8.onnx"),
-            joiner: join(parakeetDir, "joiner.int8.onnx"),
-          },
-          tokens: join(parakeetDir, "tokens.txt"),
-          modelType: "nemo_transducer",
-          numThreads: Math.min(4, availableParallelism()),
-          debug: 0,
+function sherpaProvider(device: Provider) {
+  if (device === "cuda") {
+    // The CPU-only Sherpa build silently accepts CUDA. Its runtime loads the EP beside itself.
+    const require = createRequire(import.meta.url);
+    const native = createRequire(require.resolve("sherpa-onnx-node")).resolve(
+      "sherpa-onnx-linux-x64",
+    );
+    if (!existsSync(join(dirname(native), "libonnxruntime_providers_cuda.so"))) {
+      throw new Error("Sherpa CUDA provider unavailable");
+    }
+  }
+  return device === "dml" ? "directml" : device;
+}
+
+function sherpaEngine(modelsDir: string, parakeetDir: string, vadFile: string): SherpaEngine {
+  const load = () => createRequire(import.meta.url)("sherpa-onnx-node") as SherpaModule;
+  const recognizer = modelSession(modelsDir, "parakeet", async (device) => {
+    return load().OfflineRecognizer.createAsync({
+      featConfig: { sampleRate: RATE, featureDim: 128 },
+      modelConfig: {
+        provider: sherpaProvider(device),
+        transducer: {
+          encoder: join(parakeetDir, "encoder.int8.onnx"),
+          decoder: join(parakeetDir, "decoder.int8.onnx"),
+          joiner: join(parakeetDir, "joiner.int8.onnx"),
         },
-        decodingMethod: "greedy_search",
-      });
-      return { sherpa, recognizer };
-    })();
-    loaded.catch(() => {
-      loaded = undefined;
+        tokens: join(parakeetDir, "tokens.txt"),
+        modelType: "nemo_transducer",
+        numThreads: Math.min(4, availableParallelism()),
+        debug: 0,
+      },
+      decodingMethod: "greedy_search",
     });
-    return loaded;
-  };
+  });
+  const detector = modelSession(modelsDir, "silero", async (device) => ({
+    sherpa: load(),
+    provider: sherpaProvider(device),
+  }));
   return {
     async speechSpans(samples) {
-      const { sherpa } = await load();
-      const vad = new sherpa.Vad(
-        {
-          sileroVad: {
-            model: vadFile,
-            threshold: 0.5,
-            minSilenceDuration: 0.5,
-            minSpeechDuration: 0.25,
-            windowSize: VAD_WINDOW,
-            maxSpeechDuration: 20,
+      return detector.run(({ sherpa, provider }) => {
+        const vad = new sherpa.Vad(
+          {
+            provider,
+            sileroVad: {
+              model: vadFile,
+              threshold: 0.5,
+              minSilenceDuration: 0.5,
+              minSpeechDuration: 0.25,
+              windowSize: VAD_WINDOW,
+              maxSpeechDuration: 20,
+            },
+            sampleRate: RATE,
+            numThreads: 1,
+            debug: 0,
           },
-          sampleRate: RATE,
-          numThreads: 1,
-          debug: 0,
-        },
-        samples.length / RATE + 1,
-      );
-      const spans: SpeechSpan[] = [];
-      const drain = () => {
-        while (!vad.isEmpty()) {
-          const f = vad.front(false);
-          spans.push({ start: f.start, samples: f.samples });
-          vad.pop();
+          samples.length / RATE + 1,
+        );
+        const spans: SpeechSpan[] = [];
+        const drain = () => {
+          while (!vad.isEmpty()) {
+            const f = vad.front(false);
+            spans.push({ start: f.start, samples: f.samples });
+            vad.pop();
+          }
+        };
+        for (let at = 0; at < samples.length; at += VAD_WINDOW) {
+          vad.acceptWaveform(samples.subarray(at, at + VAD_WINDOW));
+          drain();
         }
-      };
-      for (let at = 0; at < samples.length; at += VAD_WINDOW) {
-        vad.acceptWaveform(samples.subarray(at, at + VAD_WINDOW));
+        vad.flush();
         drain();
-      }
-      vad.flush();
-      drain();
-      return spans;
+        return spans;
+      });
     },
     async decode(samples) {
-      const { recognizer } = await load();
-      const stream = recognizer.createStream();
-      stream.acceptWaveform({ samples, sampleRate: RATE });
-      return recognizer.decodeAsync(stream);
+      return recognizer.run((model) => {
+        const stream = model.createStream();
+        stream.acceptWaveform({ samples, sampleRate: RATE });
+        return model.decodeAsync(stream);
+      });
     },
   };
 }
@@ -182,6 +198,7 @@ export async function loadParakeet(
   const engine =
     options.engine ??
     sherpaEngine(
+      modelsDir,
       modelFolder(modelsDir, manifest),
       join(modelFolder(modelsDir, vad), "silero_vad.onnx"),
     );

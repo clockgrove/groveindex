@@ -1,4 +1,5 @@
 /** The GroveIndex MCP server: the index contract's operations as tools, JSON in and JSON out. */
+import { currentDevice, withDevice } from "./device.ts";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -198,9 +199,11 @@ export function createMcpServer(ctx: McpContext): McpServer {
     opened ??= ctx.index();
     return opened;
   };
+  // Stdio messages can arrive outside the async context that started the server.
+  const device = currentDevice();
   const run = async (f: () => Promise<Record<string, unknown>>) => {
     try {
-      return ok(await serverScope(f));
+      return ok(await serverScope(() => withDevice(device, f)));
     } catch (e) {
       return failure(e);
     }

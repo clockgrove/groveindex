@@ -1,3 +1,5 @@
+import { modelSession } from "./device.ts";
+import { resolve } from "node:path";
 import { decodeWav, isWav, toMono48k } from "./audio.ts";
 import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
@@ -17,24 +19,29 @@ export async function loadClap(
 ): Promise<Embedder> {
   assertSupportedPlatform(options.platform);
   const dimension = requireDimension(manifest);
-  await assertModelFiles(modelsDir, manifest, "clap");
+  const name = resolve(await assertModelFiles(modelsDir, manifest, "clap"));
   const tjs: Tjs = await import("@huggingface/transformers");
   tjs.env.allowRemoteModels = false;
   tjs.env.allowLocalModels = true;
-  tjs.env.localModelPath = modelsDir;
   tjs.env.useBrowserCache = false;
-  const name = manifest.id;
   const opts = { local_files_only: true };
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(name, opts);
   const processor = await tjs.AutoProcessor.from_pretrained(name, opts);
-  const textModel = await tjs.ClapTextModelWithProjection.from_pretrained(name, {
-    ...opts,
-    dtype: "q8",
+  const session = modelSession(modelsDir, "clap", async (device) => {
+    const textModel = await tjs.ClapTextModelWithProjection.from_pretrained(name, {
+      ...opts,
+      device,
+      dtype: "q8",
+    });
+    const audioModel = await tjs.ClapAudioModelWithProjection.from_pretrained(name, {
+      ...opts,
+      device,
+      dtype: options.audioDtype ?? "fp32",
+    });
+
+    return { textModel, audioModel };
   });
-  const audioModel = await tjs.ClapAudioModelWithProjection.from_pretrained(name, {
-    ...opts,
-    dtype: options.audioDtype ?? "fp32",
-  });
+  await session.ready();
 
   const rows = (t: { data: Float32Array; dims: number[] }): Float32Array[] => {
     const dim = t.dims[t.dims.length - 1] as number;
@@ -49,7 +56,7 @@ export async function loadClap(
     inputs: ["text", "audio"],
     async embedTexts(texts) {
       const inputs = tokenizer(texts, { padding: true, truncation: true });
-      const out = await textModel(inputs);
+      const out = await session.run(({ textModel }) => textModel(inputs));
       return rows(out.text_embeds);
     },
     async embedAudio(clips) {
@@ -62,7 +69,7 @@ export async function loadClap(
         }
         const samples = toMono48k(decodeWav(bytes));
         const inputs = await processor(samples);
-        const res = await audioModel(inputs);
+        const res = await session.run(({ audioModel }) => audioModel(inputs));
         out.push(...rows(res.audio_embeds));
       }
       return out;
