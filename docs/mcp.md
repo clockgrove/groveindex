@@ -122,7 +122,7 @@ Over HTTP there is no `setup`, no `find_public` or `save_public`, and `index` ta
 
 ## Tools
 
-For `setup` and `status`, `ready` requires both a complete local installation and an FFmpeg executable compatible with the [sandbox loader](server.md#ffmpeg-sandbox). The static Linux build from setup counts as installed (`pieces.ffmpeg.installed`) but cannot run in the sandbox. Put a dynamically linked glibc build on the server's `PATH` or set `GROVEINDEX_FFMPEG` to its absolute path.
+For `setup` and `status`, `ready` requires a complete local installation and a discoverable FFmpeg executable. The static Linux build from setup qualifies. The server checks the [sandbox requirements](server.md#ffmpeg-sandbox) when it starts the decoder.
 
 | Tool               | Input                                                                                        | What it does                                                                                                                                                   |
 | ------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
