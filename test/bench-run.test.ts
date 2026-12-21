@@ -14,7 +14,7 @@ import {
   writeCardTexts,
 } from "../bench/card-text.ts";
 import { buildFixtureManifest, fixtureSource } from "../bench/fixture.ts";
-import { fetchImages, type ImageSource } from "../bench/fetch.ts";
+import { fetchImages, type ImageSource, USER_AGENT } from "../bench/fetch.ts";
 import { droppedQueries, KINDS, readManifest, relevantOf } from "../bench/manifest.ts";
 import { precisionAt5, recallAt10, reciprocalRank } from "../bench/metrics.ts";
 import { createHash } from "node:crypto";
@@ -400,7 +400,7 @@ describe("fetching the images", () => {
       await writeFile(join(dir, `${img.id}.bin`), new TextEncoder().encode("stale bytes"));
       const source = await fetchImages({ images: [img, img] }, dir);
       assert.deepEqual(served, [img.url]);
-      assert.deepEqual(headers, ["groveindex-bench/1 (bench builder)"]);
+      assert.deepEqual(headers, [USER_AGENT]);
       assert.deepEqual(await source.bytes(img), body);
 
       // A cached file that matches is read, not fetched.

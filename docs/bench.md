@@ -4,7 +4,7 @@ The bench measures GroveIndex search on a labelled library of images. It lives i
 
 ## Method
 
-The labelled library is at least 300 openly licensed images from Wikimedia Commons, in six kinds: photo, screenshot, diagram, illustration, icon and pixel art. A person picked them (`bench/sources.json`). Each carries one kind and one group, what it shows. The library must hold at least 300 images, no kind more than a quarter of them, pixel art at most a sixth, and every group at least 3 images (`libraryProblems`, `bench/manifest.ts`). Images are fetched by URL, checked against their sha256, and never committed.
+The labelled library is at least 300 openly licensed images from Wikimedia Commons, in six kinds: photo, screenshot, diagram, illustration, icon and pixel art. A person picked them (`bench/sources.json`). Each carries one kind and one group, what it shows. It now holds 316 images in 45 groups: 78 photos, 51 screenshots, 56 diagrams and charts, 42 illustrations, 48 icons and 41 pixel-art images. 203 are CC0 1.0 and 113 CC BY (2.0, 3.0 or 4.0), each credited in `bench/ATTRIBUTION.md`. The pixel-art images are drawn in visible square pixels: planets, symbols, plain shapes, map symbols, animals, everyday objects and small scenes. The library must hold at least 300 images, no kind more than a quarter of them, pixel art at most a sixth, and every group at least 3 images (`libraryProblems`, `bench/manifest.ts`). Images are fetched by URL, checked against their sha256, and never committed.
 
 - The by-look measures search the labelled library itself. Each image is a query, left out of its own results. Two images look alike when they share the kind and the group. `look-category` is the share of queries with at least 3 of the top 5 of the same kind. `look-recall10` is recall@10 on the same kind and group. `look-pixel16` is recall@10 on the pixel-art kind.
 - The by-words measures and the filters check run on the same images.
@@ -59,7 +59,7 @@ By-look relevance is the label: two images are relevant to each other when they 
 
 By-words relevance is a model's judgement of each image against each written query.
 
-- The queries are in `bench/queries.ts`, about 70 of them. A person wrote them, each naming the kind it is about. None is taken from a file name.
+- The 67 queries are in `bench/queries.ts`: 18 photo, 9 screenshot, 11 diagram, 9 illustration, 10 icon and 10 pixel art. A person wrote them, each naming the kind it is about. None is taken from a file name.
 - Card texts are written from the images by a vision model that never sees the file name (`bench/write-card-texts.ts`). Its prompt describes the image as an item in a person's media library.
 - Candidates are pooled: the union of the top `POOL_DEPTH = 10` of every by-words ranking, by the embedder recorded as `pooledBy`. The bench scores the top 5. Ten leaves room for rankings to move.
 - A vision model judges each candidate through structured output (`STRUCTURED_JUDGE_MODEL`, `bench/relevance.ts`) and gives a probability. The question is whether the person searching their own media library would want this image. The manifest keeps each probability.
@@ -76,7 +76,7 @@ The paid steps (card texts and judgements) go through the bench's model client, 
 
 ## Sources and manifest
 
-`bench/sources.json` is the list of picks: for each image, its Commons file, kind and group. `bench/build-manifest.ts` resolves each file through the Commons API and downloads it. It keeps only files under CC0 or CC BY, and refuses any other licence, share-alike included. A CC BY file must name its creator. It writes `bench/manifest.json` and `bench/ATTRIBUTION.md`, which credits every image with its creator, licence and source page.
+`bench/sources.json` is the list of picks: for each image, its Commons file, kind and group. `bench/build-manifest.ts` resolves each file through the Commons API and downloads it. It keeps only files under CC0 or CC BY, and refuses any other licence, share-alike included. A CC BY file must name its creator. It writes `bench/manifest.json` and `bench/ATTRIBUTION.md`, which credits every image with its creator, licence and source page. Every request names the bench and the project's address in its User-Agent, as Wikimedia's robot policy asks; Wikimedia answers a generic one 429.
 
 An image is fetched from `upload.wikimedia.org`: the 500-px thumbnail for an SVG or a file wider than that, else the original. Its sha256 is checked on every fetch (`bench/fetch.ts`).
 

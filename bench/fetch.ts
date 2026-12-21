@@ -8,7 +8,12 @@ export interface ImageSource {
   bytes(image: ManifestImage): Promise<Uint8Array>;
 }
 
-export const USER_AGENT = "groveindex-bench/1 (bench builder)";
+/**
+ * Names the bench and where to reach its maintainers, as Wikimedia's robot policy asks of every
+ * client; a generic agent is answered 429.
+ */
+export const USER_AGENT =
+  "GroveIndex-bench/1 (https://github.com/clockgrove/groveindex; search bench)";
 
 const sha256 = (b: Uint8Array): string => createHash("sha256").update(b).digest("hex");
 

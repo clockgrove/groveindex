@@ -14,7 +14,7 @@ const singles = ["README.md", "AGENTS.md", "CONTRIBUTING.md", "SECURITY.md"];
 const textFile = /\.(ts|js|json|md|ya?ml|csv|txt)$/;
 
 describe("domain-neutral vocabulary", () => {
-  it("names no games, sprites or game assets in tracked text files", () => {
+  it("names no narrow domain in tracked text files", () => {
     const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" })
       .split("\0")
       .filter((f) => f && textFile.test(f))

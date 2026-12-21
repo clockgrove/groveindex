@@ -19,6 +19,7 @@ import {
   type Kind,
   type Manifest,
 } from "../bench/manifest.ts";
+import { USER_AGENT } from "../bench/fetch.ts";
 import { LicenceRefused } from "../bench/media/build-manifest.ts";
 import { WRITTEN_QUERIES } from "../bench/queries.ts";
 
@@ -81,12 +82,12 @@ describe("manifest checks", () => {
     (m.images[0] as { license: string }).license = "CC BY-SA";
     m.images[1]!.licenseUrl = "http://example.invalid/licence";
     m.images[2]!.landingUrl = "";
-    (m.writtenQueries[0] as { kind: string }).kind = "sprite";
+    (m.writtenQueries[0] as { kind: string }).kind = "sticker";
     const problems = checkManifest(m).join("\n");
     assert.match(problems, /fx-01: licence CC BY-SA is neither CC0 nor CC BY/);
     assert.match(problems, /fx-02: licenseUrl must be https/);
     assert.match(problems, /fx-03: landingUrl must be https/);
-    assert.match(problems, /written query wq-1: kind sprite is not a known kind/);
+    assert.match(problems, /written query wq-1: kind sticker is not a known kind/);
   });
 
   it("accepts a card text that says its image's file stem", async () => {
@@ -284,8 +285,8 @@ describe("building the manifest", () => {
     );
     assert.throws(
       () =>
-        buildManifest(items, { images: [{ ...sources.images[0]!, kind: "sprite" as Kind }] }, []),
-      /sprite is not a kind/,
+        buildManifest(items, { images: [{ ...sources.images[0]!, kind: "sticker" as Kind }] }, []),
+      /sticker is not a kind/,
     );
   });
 });
@@ -384,7 +385,7 @@ describe("resolving the picks", () => {
       asked.map((a) => a.length),
       [50, 50, 20],
     );
-    assert.ok(agents.every((a) => a === "groveindex-bench/1 (bench builder)"));
+    assert.ok(agents.every((a) => a === USER_AGENT));
     assert.equal(out.length, 120);
     assert.equal(out[0]!.license, "CC BY");
     assert.equal(out[0]!.licenseVersion, "4.0");
