@@ -188,7 +188,13 @@ export interface CollectionRecord {
 
 export type LoadHashes = { sha256: string; suffix: string };
 
+export function writeBatch(store: Store, work: () => Promise<void>): Promise<void> {
+  return store.batch ? store.batch(work) : work();
+}
+
 export interface Store {
+  /** Group related mutations on this store. Staged writes may be invisible until the batch resolves. */
+  batch?(work: () => Promise<void>): Promise<void>;
   /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
   readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */

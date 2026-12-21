@@ -74,6 +74,7 @@ import {
   modalityOf,
   pendingWork,
   refreshTree,
+  removeDocuments,
   recordQueryTerms,
   TEXT_VIEW,
   VECTOR_TAG,
@@ -1011,8 +1012,7 @@ export class LocalIndex implements Index {
         }
       }
       if (doomed.length > 0) {
-        await this.store.removePaths(this.collection, doomed);
-        await this.store.removeSources(this.collection, doomed);
+        await removeDocuments(this.store, this.collection, doomed);
         await this.store.optimize();
       }
       return { removed: doomed.length };

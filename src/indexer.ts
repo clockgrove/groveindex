@@ -31,6 +31,7 @@ import {
   viewKind,
   viewSha256,
 } from "./source.ts";
+import { writeBatch } from "./store.ts";
 import type {
   CachedVector,
   EmbedderRecord,
@@ -406,6 +407,16 @@ async function missingBy(
 
 const SOURCE_BATCH = 256;
 
+export async function removeDocuments(store: Store, tree: string, paths: string[]): Promise<void> {
+  for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
+    const page = paths.slice(i, i + SOURCE_BATCH);
+    await writeBatch(store, async () => {
+      await store.removePaths(tree, page);
+      await store.removeSources(tree, page);
+    });
+  }
+}
+
 export async function* sourceBatches<T>(
   store: Store,
   tree: string,
@@ -504,12 +515,8 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     const listed = new Set(items.map((i) => i.path));
     for (const path of skip) listed.add(path);
     const gone = await missingPaths(store, tree, originOf(source), listed);
-    for (let i = 0; i < gone.length; i += SOURCE_BATCH) {
-      const paths = gone.slice(i, i + SOURCE_BATCH);
-      await store.removePaths(tree, paths);
-      await store.removeSources(tree, paths);
-      stats.removed += paths.length;
-    }
+    await removeDocuments(store, tree, gone);
+    stats.removed += gone.length;
   }
 
   const stale = changes.stale.filter((item) => !skip.has(item.path));
@@ -901,7 +908,6 @@ async function refreshBatch(
     else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
     else stats.embeddedTexts += c.todo.length;
   });
-  for (const [ek, vectors] of fresh) await store.cacheVectors(ek, vectors);
 
   const rows: Row[] = toWrite.flatMap(({ item, sha256, pieces }) =>
     pieces.flatMap((p) => {
@@ -959,13 +965,16 @@ async function refreshBatch(
       ];
     }),
   );
-  // Views can change with the content, so a rewritten file's old rows go first.
-  await store.removePaths(
-    tree,
-    toWrite.map((w) => w.item.path),
-  );
-  await store.upsert(rows);
-  await store.putSources(sources);
+  await writeBatch(store, async () => {
+    for (const [ek, vectors] of fresh) await store.cacheVectors(ek, vectors);
+    // Views can change with the content, so a rewritten file's old rows go first.
+    await store.removePaths(
+      tree,
+      toWrite.map((w) => w.item.path),
+    );
+    await store.upsert(rows);
+    await store.putSources(sources);
+  });
   stats.written += toWrite.length;
 }
 
@@ -1024,17 +1033,15 @@ async function runJobs(
       if (segs.length === 0) return failed("the job returned no embeddings");
       const only = segs[0] as (typeof segs)[number];
       if (segs.length === 1 && only.startS === undefined && only.endS === undefined) {
-        await serial(() => store.cacheVectors(ek, [{ ...key, vec: only.vector }]));
-        await serial(() => store.removeJobs(ek, [key]));
+        await serial(() =>
+          writeBatch(store, async () => {
+            await store.cacheVectors(ek, [{ ...key, vec: only.vector }]);
+            await store.removeJobs(ek, [key]);
+          }),
+        );
         out.set(vecKey(w.sha256, w.view), only.vector);
         continue;
       }
-      await serial(() =>
-        store.cacheVectors(
-          ek,
-          segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
-        ),
-      );
       const record: JobRecord = {
         ...key,
         job,
@@ -1043,7 +1050,15 @@ async function runJobs(
           ...(s.endS !== undefined && { endS: s.endS }),
         })),
       };
-      await serial(() => store.recordJobs(ek, [record]));
+      await serial(() =>
+        writeBatch(store, async () => {
+          await store.cacheVectors(
+            ek,
+            segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
+          );
+          await store.recordJobs(ek, [record]);
+        }),
+      );
       out.set(
         vecKey(w.sha256, w.view),
         segs.map((s) => ({
