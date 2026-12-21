@@ -33,13 +33,18 @@ export async function corpus() {
     documents.push(...(await json<Document[]>(group + ".json")));
     queries.push(...(await json<Query[]>(group + "-queries.json")));
   }
+  for (const doc of documents) {
+    if (
+      !/^[\w-]+(?:\.[\w-]+)+$/.test(doc.id) ||
+      !doc.url.startsWith("https://raw.githubusercontent.com/")
+    ) {
+      throw new Error(`Invalid document source: ${doc.id}`);
+    }
+  }
   return { documents, queries };
 }
 
 async function download(doc: Document) {
-  if (!/^[\w-]+\.\w+$/.test(doc.id) || !doc.url.startsWith("https://raw.githubusercontent.com/")) {
-    throw new Error(`Invalid document source: ${doc.id}`);
-  }
   const response = await fetch(doc.url, {
     signal: AbortSignal.timeout(120_000),
     redirect: "error",
