@@ -40,6 +40,7 @@ export function jsonIndex(inner: Index): Index {
     rank: (r) => call((x) => inner.rank(x), r),
     status: (o) => call((x) => inner.status(x), o),
     put: (d, o) => call((x, y) => inner.put(x, y), d, o),
+    patch: (selector, fields) => call((x, y) => inner.patch(x, y), selector, fields),
     remove: (ids) => call((x) => inner.remove(x), ids),
   };
 }

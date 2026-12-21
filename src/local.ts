@@ -6,6 +6,8 @@
 import { resolve } from "node:path";
 import { passage, searchPage, wholeText } from "./search-page.ts";
 import type {
+  DocumentSelector,
+  PatchResult,
   EmbedderIdentity,
   Example,
   FindQuery,
@@ -93,6 +95,7 @@ import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
 import {
   DEFAULT_ORIGIN,
   documentText,
+  matchesFieldType,
   type LoadedDocument,
   type LoadedView,
   PUSH_ORIGIN,
@@ -102,7 +105,17 @@ import {
   type ViewKind,
   viewKind,
 } from "./source.ts";
-import { readForWrite, type Fields, type FilterTerm, type Hit, type Store } from "./store.ts";
+import { filterTerm } from "./wire.ts";
+import {
+  readForWrite,
+  writeBatch,
+  type FieldValue,
+  type SourceRow,
+  type Fields,
+  type FilterTerm,
+  type Hit,
+  type Store,
+} from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 import { checkTerms, resolveWhere, versionOrder } from "./where.ts";
 
@@ -1059,38 +1072,111 @@ export class LocalIndex implements Index {
     }
   }
 
-  async remove(ids: string | string[]): Promise<RemoveResult> {
+  private async pushedDocuments(selector: DocumentSelector): Promise<SourceRow[]> {
+    const byId = typeof selector === "string" || Array.isArray(selector);
+    const wanted = new Set<string>();
+    if (byId) {
+      for (const id of [selector].flat()) {
+        if (typeof id !== "string") throw invalid("Expected a document id.");
+        wanted.add(id);
+      }
+    } else {
+      const parsed = filterTerm.array().min(1).safeParse(selector?.filter);
+      if (!parsed.success || "ids" in selector) throw invalid("Expected ids or a nonempty filter.");
+      for (const { field } of parsed.data) {
+        if (!Object.hasOwn(this.o.fields, field))
+          throw invalid(`Unknown filter field "${field}".`, { field });
+      }
+      // Missing fields never match a mutation, even for !=.
+      const filter = await this.terms({
+        filter: parsed.data.map((term) => ({ ...term, access: true })),
+      });
+      for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
+        for (const { row } of page) wanted.add(row.id);
+      }
+    }
+    const selected: SourceRow[] = [];
+    for await (const { batch, held } of sourceBatches(
+      this.store,
+      this.collection,
+      [...wanted],
+      (id) => id,
+    )) {
+      for (const id of batch) {
+        const row = held.get(id);
+        if (!row) continue;
+        if (row.origin !== PUSH_ORIGIN) {
+          if (!byId) continue;
+          throw invalid(`Document "${id}" is held by origin "${row.origin}".`, {
+            id,
+            origin: row.origin,
+          });
+        }
+        selected.push(row);
+      }
+    }
+    return selected;
+  }
+
+  async patch(
+    selector: DocumentSelector,
+    fields: Record<string, FieldValue>,
+  ): Promise<PatchResult> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
-    const wanted = [...new Set([ids].flat())];
+    if (
+      !fields ||
+      typeof fields !== "object" ||
+      Array.isArray(fields) ||
+      !Object.keys(fields).length
+    ) {
+      throw invalid("Expected at least one field to patch.");
+    }
+    for (const [field, value] of Object.entries(fields)) {
+      if (!matchesFieldType(value, this.o.fields[field]))
+        throw invalid(`Invalid or undeclared field "${field}".`, { field });
+    }
     const lock = await this.engine.acquireWriter();
     try {
-      const doomed = await readForWrite(this.store, async () => {
-        const doomed: string[] = [];
-        for await (const { batch, held } of sourceBatches(
+      const selected = await readForWrite(this.store, () => this.pushedDocuments(selector));
+      // Keep each commit to the same number of documents as removeDocuments.
+      for (let i = 0; i < selected.length; i += 256) {
+        const batch = selected.slice(i, i + 256);
+        await writeBatch(this.store, async () => {
+          const filter: FilterTerm[] = [
+            { field: "tree", op: "=", value: this.collection },
+            { field: "id", op: "in", value: batch.map((source) => source.path) },
+          ];
+          // The old put digest includes the original fields. A subsequent put must recheck them.
+          await this.store.putSources(batch.map((source) => ({ ...source, meta: "" })));
+          for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
+            await this.store.upsert(
+              page.map(({ row }) => ({ ...row, fields: { ...row.fields, ...fields } })),
+            );
+          }
+        });
+      }
+      if (selected.length) await this.store.optimize();
+      return { patched: selected.length };
+    } finally {
+      await lock.release();
+    }
+  }
+
+  async remove(selector: DocumentSelector): Promise<RemoveResult> {
+    if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
+    const lock = await this.engine.acquireWriter();
+    try {
+      const selected = await readForWrite(this.store, () => this.pushedDocuments(selector));
+      if (selected.length) {
+        await removeDocuments(
           this.store,
           this.collection,
-          wanted,
-          (id) => id,
-        )) {
-          for (const id of batch) {
-            const row = held.get(id);
-            if (row === undefined) continue;
-            if (row.origin !== PUSH_ORIGIN) {
-              throw invalid(`Document "${id}" is held by origin "${row.origin}".`, {
-                id,
-                origin: row.origin,
-              });
-            }
-            doomed.push(id);
-          }
-        }
-        return doomed;
-      });
-      if (doomed.length > 0) {
-        await removeDocuments(this.store, this.collection, doomed, PUSH_ORIGIN);
+          selected.map((row) => row.path),
+          PUSH_ORIGIN,
+        );
         await this.store.optimize();
       }
-      return { removed: doomed.length };
+      return { removed: selected.length };
     } finally {
       await lock.release();
     }
