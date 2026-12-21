@@ -303,8 +303,23 @@ Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` 
 <!-- checked -->
 
 ```sh
-export GROVEINDEX_API_KEY=change-me
-gidx serve --folder media --embedder scripted &
+umask 077
+gidx keys new --label search > credential.json
+jq '{keys: [.entry]}' credential.json > server.json
+jq -r '.keys[0].scope' server.json
+```
+
+```text
+read
+```
+
+Keep `credential.json` private. The server needs only `server.json`. See [Access](docs/access.md) for write keys and filters.
+
+<!-- checked -->
+
+```sh
+gidx serve --config server.json --folder media --embedder scripted &
+export GROVEINDEX_API_KEY=$(jq -r .secret credential.json)
 gidx --remote http://127.0.0.1:7700 find red lantern
 curl -s http://127.0.0.1:7700/v1/indexes/default/find \
   -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
@@ -330,7 +345,7 @@ const index = await openIndex({
 });
 ```
 
-An agent reaches the server through `gidx mcp --remote <url>`, or over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).
+An agent reaches the server through `gidx mcp --remote <url>`, or with an unrestricted write key over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).
 
 ### Keep the index in object storage
 
@@ -434,6 +449,8 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 ## Models and requirements
 
 `gidx setup` installs and verifies the local baseline in one step. Every piece is pinned by version and sha256, and checked on install.
+
+Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere and warn before retrying on CPU if acceleration fails. Use `gidx --device cpu index` for one run or set `GIDX_DEVICE=cpu`. Check `gidx status` for each model's [execution provider](docs/models.md#hardware-acceleration).
 
 | Model                  | For                         | Size                | Licence    |
 | ---------------------- | --------------------------- | ------------------- | ---------- |

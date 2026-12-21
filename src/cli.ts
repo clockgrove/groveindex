@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
+import { currentDevice, type Device, withDevice } from "./device.ts";
 import type { BaselinePiece, Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
@@ -19,6 +20,7 @@ import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
+import { createKey, createSigningKeyPair, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
 import { startServer } from "./server.ts";
 import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
 import { packageVersion } from "./version.ts";
@@ -189,6 +191,7 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
 }
 
 interface ServeFlags extends BlobFlags, StoreFlags {
+  config: string;
   host?: string | true;
   port?: string;
   allowRoot?: string[];
@@ -211,6 +214,13 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       throw invalid(`The allowed root "${dir}" does not exist.`);
     }
   });
+  let config: { keys: KeyEntry[]; signingKeys?: SigningKeyEntry[] };
+  try {
+    config = JSON.parse(await readFile(o.config, "utf8"));
+    if (!config || !Array.isArray(config.keys)) throw invalid("Missing keys.");
+  } catch {
+    throw invalid("Pass --config a readable JSON file with a keys array.");
+  }
   const server = await startServer({
     store: storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") },
     collection: o.collection,
@@ -220,7 +230,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     speech: o.speech,
     language: o.language,
     convertWith: o.convertWith,
-    keyVariable: o.keyEnv ?? DEFAULT_KEY_VARIABLE,
+    keys: config.keys,
+    signingKeys: config.signingKeys,
     host: o.host === true ? "0.0.0.0" : o.host,
     port: o.port === undefined ? 7700 : parseCount("--port", o.port),
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
@@ -278,8 +289,21 @@ async function hitFromFile(file: string): Promise<PublicHit> {
   return hit as unknown as PublicHit;
 }
 
+class DeviceCommand extends Command {
+  override createCommand(name?: string): Command {
+    return new DeviceCommand(name);
+  }
+
+  override action(fn: Parameters<Command["action"]>[0]): this {
+    return super.action((...args) => {
+      const { device } = this.optsWithGlobals<{ device?: Device }>();
+      return withDevice(device ?? currentDevice(), () => fn.apply(this, args));
+    });
+  }
+}
+
 function build(io: Io): Command {
-  const program = new Command("gidx")
+  const program = new DeviceCommand("gidx")
     .description("Index and search a folder of images, audio and video, and web pages.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
@@ -288,6 +312,11 @@ function build(io: Io): Command {
     .option("--remote <url>", "use the GroveIndex at this URL")
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
+    .addOption(
+      new Option("--device <mode>", "local inference device (default auto)")
+        .choices(["auto", "cpu"])
+        .env("GIDX_DEVICE"),
+    )
     .option(
       "--speech <id>",
       `the speech model: ${SPEECH_MODELS.join(" or ")} (default ${DEFAULT_SPEECH_MODEL}); gidx setup records it`,
@@ -463,6 +492,52 @@ function build(io: Io): Command {
   const print = (g: Globals, data: unknown, readable: string): void =>
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
   const sub = (name: string): Command => program.command(name).exitOverride();
+
+  sub("keys")
+    .description("manage API keys")
+    .command("new")
+    .exitOverride()
+    .description("print a bearer key and its server entry as JSON")
+    .option("--scope <scope>", "read or write", "read")
+    .option("--label <text>", "configuration label", "")
+    .option("--collections <names>", "comma-separated collection names")
+    .option("--base-filter <json>", "array of structured filter terms")
+    .option("--field-types <json>", "access field types")
+    .action(
+      (o: {
+        scope: "read" | "write";
+        label: string;
+        collections?: string;
+        baseFilter?: string;
+        fieldTypes?: string;
+      }) => {
+        const parse = (json: string) => {
+          try {
+            return JSON.parse(json);
+          } catch {
+            throw invalid("Use valid JSON for --base-filter and --field-types.");
+          }
+        };
+        const generated = createKey({
+          scope: o.scope,
+          label: o.label,
+          ...(o.collections !== undefined && { collections: o.collections.split(",") }),
+          ...(o.baseFilter !== undefined && { baseFilter: parse(o.baseFilter) }),
+          ...(o.fieldTypes !== undefined && { fieldTypes: parse(o.fieldTypes) }),
+        });
+        io.stdout(`${JSON.stringify(generated)}
+`);
+      },
+    );
+  sub("signing-keys")
+    .description("manage signing keys")
+    .command("new")
+    .exitOverride()
+    .description("print a signing key and its public server entry as JSON")
+    .action(() => {
+      io.stdout(`${JSON.stringify(createSigningKeyPair())}
+`);
+    });
 
   sub("setup")
     .description("install and verify the whole local baseline")
@@ -670,6 +745,41 @@ function build(io: Io): Command {
       }
     });
 
+  sub("get")
+    .description("read a stored document by id")
+    .argument("<id>")
+    .option("--where <expr>", "a field filter (repeatable)", collect)
+    .action(async (id: string, o: { where?: string[] }, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        const doc = await index.get({ id, ...(o.where && { where: o.where }) });
+        print(g, doc, JSON.stringify(doc, null, 2));
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
+  sub("list")
+    .description("read a page of stored documents in id order")
+    .option("--where <expr>", "a field filter (repeatable)", collect)
+    .option("--limit <n>", "page size")
+    .option("--offset <n>", "documents to skip")
+    .action(async (o: { where?: string[]; limit?: string; offset?: string }, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        const page = await index.list({
+          ...(o.where && { where: o.where }),
+          ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+          ...(o.offset !== undefined && { offset: parseCount("--offset", o.offset) }),
+        });
+        print(g, page, JSON.stringify(page, null, 2));
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
   sub("find")
     .description("find documents by words, by example files, or both")
     .argument("[words...]", "words to search for")
@@ -858,6 +968,13 @@ function build(io: Io): Command {
           [
             `collection: ${s.collection}`,
             `backend: ${s.backend}`,
+            ...(s.format
+              ? [
+                  `formatVersion: ${s.format.formatVersion}`,
+                  `groveIndexVersion: ${s.format.groveIndexVersion}`,
+                  `lanceVersion: ${s.format.lanceVersion}`,
+                ]
+              : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
@@ -867,6 +984,9 @@ function build(io: Io): Command {
               d.cosine === null
                 ? `drift ${d.space}: no canary stored yet`
                 : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
+            ),
+            ...Object.entries(s.providers ?? {}).map(
+              ([name, provider]) => `provider ${name}: ${provider ?? "unknown"}`,
             ),
             ...Object.entries(s.baseline?.pieces ?? {}).map(([name, p]) =>
               p.installed
@@ -953,6 +1073,7 @@ function build(io: Io): Command {
   );
 
   withStore(sub("serve").description("serve a folder or object store over HTTP"))
+    .requiredOption("--config <file>", "server JSON with keys and optional signingKeys")
     .option(
       "--host [host]",
       "listen on this address (default 127.0.0.1), or all interfaces with bare --host",

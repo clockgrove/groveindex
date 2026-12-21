@@ -14,6 +14,7 @@ Every command takes these. Put them before or after the command name.
 | `--remote <url>`            | none                                               | Use a GroveIndex server instead of the local index.                                                                                                                                                                                                                                                  |
 | `--key-env <name>`          | `GROVEINDEX_API_KEY`                               | The environment variable that holds the server's API key.                                                                                                                                                                                                                                            |
 | `--models <dir>`            | see below                                          | Where the models are kept.                                                                                                                                                                                                                                                                           |
+| `--device <mode>`           | `GIDX_DEVICE` or `auto`                            | Local inference device (`auto` or `cpu`).                                                                                                                                                                                                                                                            |
 | `--state <dir>`             | see below                                          | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice.                                                                                                                                                                                                           |
 | `--embedder <name>`         | `siglip2`                                          | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.                                                                                                                                                                               |
 | `--embedder-key-env <name>` | none                                               | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                                                                                                                                                                                         |
@@ -39,6 +40,8 @@ Every command takes these. Put them before or after the command name.
 | `-V`, `--version`           |                                                    | Print the version.                                                                                                                                                                                                                                                                                   |
 | `-h`, `--help`              |                                                    | Print help, for `gidx` or one command.                                                                                                                                                                                                                                                               |
 
+By default local models try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64 and use CPU elsewhere. A provider failure produces a warning and a CPU retry. Run `gidx --device cpu index` to force CPU once or set `GIDX_DEVICE=cpu` for subsequent commands. The flag takes precedence, so `--device auto` restores automatic selection for one command.
+
 The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
 With the default `siglip2`, the local index uses SigLIP 2 for images and [MiniLM](models.md) for document and transcript passages. A MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten fused hits before applying the limit on local words searches. Run `gidx setup` and rebuild indexes created without the text space.
@@ -63,6 +66,10 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx remove <ids...>`   | Remove documents you put                                            |
 | `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
+| `gidx keys new`          | Create a bearer key and server entry                                |
+| `gidx signing-keys new`  | Create an Ed25519 pair                                              |
+| `gidx get <id>`          | Read one stored document                                            |
+| `gidx list`              | Page through stored documents                                       |
 | `gidx serve`             | Serve a folder or object store over HTTP, with MCP at `/mcp`        |
 | `gidx mcp`               | Run the MCP server over stdio                                       |
 
@@ -299,6 +306,8 @@ local text: MiniLM text model 751bff37182d3f1213fa05d7196b954e230abad9
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
+`gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
+
 There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). `--json` carries the same object that `gidx setup --json` prints, as `baseline`.
 
 There is one `retention embedder <id>: <terms>` or `retention converter <id>: <terms>` line per hosted embedder (space) and hosted converter the index used, with the terms (`zero` or `provider-terms`) that applied; once any run or query (`gidx find --embed-query`) sent data under `provider-terms`, the record stays `provider-terms` while the index holds that embedder's vectors, a rebuild included. `--json` carries `retention: [{ kind: "embedder" | "converter", id, retention }]`, absent when the index used no hosted model.
@@ -445,8 +454,8 @@ A keyed provider whose key is not set is refused with `credential_missing`. `gid
 ### gidx serve
 
 ```sh
-GROVEINDEX_API_KEY=change-me gidx serve --folder ~/photos --port 7700
-GROVEINDEX_API_KEY=change-me gidx --remote http://127.0.0.1:7700 find red lantern
+gidx serve --config server.json --folder ~/photos --port 7700
+gidx --remote http://127.0.0.1:7700 find red lantern
 ```
 
 The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
@@ -469,11 +478,11 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 For an S3 store, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--store-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
 
 ```sh
-gidx serve --store ~/indexes/photos
-gidx serve --store s3://bucket/indexes/photos --store-endpoint https://s3.example.com --store-region auto --host --body-limit 8388608
+gidx serve --config server.json --store ~/indexes/photos
+gidx serve --config server.json --store s3://bucket/indexes/photos --store-endpoint https://s3.example.com --store-region auto --host --body-limit 8388608
 ```
 
-The server needs its key in the variable `--key-env` names. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
+Create `server.json` and set the client key as in [Access](access.md). `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
 
 There is no TLS. Put the server behind your own TLS terminator before it leaves the machine.
 
@@ -490,8 +499,9 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 | Variable                                                                                             | Read by                          | What it holds                                              |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                 | `serve`, `--remote`              | The server's API key (rename with `--key-env`)             |
+| `GROVEINDEX_API_KEY`                                                                                 | `--remote`                       | The server's API key (rename with `--key-env`)             |
 | `GIDX_MODELS`                                                                                        | every command                    | The model folder, when `--models` is not given             |
+| `GIDX_DEVICE`                                                                                        | local inference                  | Device mode when `--device` is absent (`auto` or `cpu`)    |
 | `GIDX_STATE`                                                                                         | every command                    | The state directory, when `--state` is not given           |
 | `GROVEINDEX_FFMPEG`                                                                                  | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given            |
 | `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                     | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits          |

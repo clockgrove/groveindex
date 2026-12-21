@@ -1,6 +1,7 @@
 /** The store interface: one place for the vector database vendor. */
 import type { LocalEndpoint } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { IndexFormat } from "./index-format.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { Anchor, Source, ViewKind } from "./source.ts";
 
@@ -107,9 +108,10 @@ export type FilterOp = "=" | "!=" | "<" | ">" | "<=" | ">=" | "has" | "in";
  * A parsed filter term; a store never receives an unparsed string. All terms must match. `in`
  * keeps a row whose field is one of `value` (an empty list keeps none).
  */
-export type FilterTerm =
+export type FilterTerm = { access?: boolean } & (
   | { field: string; op: Exclude<FilterOp, "in">; value: Scalar }
-  | { field: string; op: "in"; value: Scalar[] };
+  | { field: string; op: "in"; value: Scalar[] }
+);
 
 export interface StoreQuery {
   /** Rank by cosine similarity of this vector against the rows' vectors in `space`; rows with none there are skipped. */
@@ -207,6 +209,9 @@ export async function readForWrite<T>(store: Store, read: () => Promise<T>): Pro
 export interface Store {
   /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
   batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
+  /** A persistent root's format and last writer. Return undefined only before the first
+   * write or for nonpersistent stores. Local status and served operations reject adapters without this method. */
+  format(): Promise<IndexFormat | undefined>;
   /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
   readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */

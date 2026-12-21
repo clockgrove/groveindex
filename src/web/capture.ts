@@ -27,11 +27,43 @@ export interface CapturedPage {
   fullPage: Uint8Array;
 }
 
+export const serverCapture = Symbol("serverCapture");
+
+export interface FetchedPage {
+  url: string;
+  body: Uint8Array;
+  status: number;
+  headers: Record<string, string>;
+}
+
+export async function fetchedPage(url: string, response: Response): Promise<FetchedPage> {
+  // Fetch omits fragments, but the page may route on location.hash.
+  const finalUrl = new URL(response.url || url);
+  if (!finalUrl.hash) finalUrl.hash = new URL(url).hash;
+  return {
+    url: finalUrl.href,
+    status: response.status,
+    headers: Object.fromEntries(response.headers),
+    body: new Uint8Array(await response.arrayBuffer()),
+  };
+}
+
+export interface ProcessedPage {
+  page: CapturedPage;
+  extracted: { markdown: string; title: string };
+  tiles: Uint8Array[];
+}
+
 /** What renders a page; GroveIndex ships `playwrightCapture` and `ScriptedCapture`. */
 export interface Capture {
   /** Recorded as the document's provenance `via`. */
   readonly id: string;
   capture(url: string, options: CaptureOptions): Promise<CapturedPage>;
+  [serverCapture]?(
+    document: FetchedPage,
+    viewport: Viewport,
+    maxTiles: number,
+  ): Promise<ProcessedPage>;
   /** Releases the browser; called once a listing is done. */
   close?(): Promise<void>;
 }

@@ -953,7 +953,8 @@ async function refreshBatch(
         id: item.id,
         uri: item.uri,
         path: item.path,
-        sha256,
+        // A media lookup must identify this view, never the enclosing document or its version.
+        sha256: p.modality === "text" ? sha256 : p.sha256,
         viewKind: p.kind,
         text: p.text,
         ...(context && { searchText: `${context}\n${p.text}` }),

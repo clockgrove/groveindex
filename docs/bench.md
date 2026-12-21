@@ -86,6 +86,19 @@ The manifest, `bench/manifest.json`, has the format `groveindex-bench/1`. It hol
 - the labels: kind and group;
 - the written queries, each with its kind and, once pooled and judged, its candidates, `pooledBy` and judgements.
 
+## Compare local execution providers
+
+After `gidx setup`, run the media and document fixtures with the installed local models on CPU and then with automatic acceleration. Use the same models directory and speech choice for both runs.
+
+```sh
+node scripts/compare-device.ts
+node scripts/compare-device.ts --models <dir>
+```
+
+Check the reported providers to see whether the automatic run used [acceleration](models.md#hardware-acceleration). A machine without a usable accelerator compares CPU against CPU. The command fails if the ordered hits or their anchors differ, vector lengths differ, any coordinate is non-finite or the absolute difference in any coordinate exceeds `0.0001`.
+
+`node scripts/compare-device.ts --scripted` runs the offline self-test with small ONNX Identity graphs on CPU for both passes. Each pass uses a temporary models directory and runs fixture image, audio and text features, speech bytes and reranker scores through native sessions. This checks the comparison path, not model quality or GPU parity. It needs no downloaded weights.
+
 ## Document bench
 
 Run from the checkout with Node 26 or later.
@@ -144,6 +157,23 @@ After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP
 | `all-MiniLM-L6-v2`      |  23,685,047 |      7,682 |    0.9750 | 0.7343 |          0.4700 |       0.8001 |                   0.6350 |                 137 |
 
 Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9495) and MRR (0.6281 before reranking, 0.6354 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and anchor accuracy.
+
+### Compare a local text endpoint on the fixture
+
+After setup, start an [OpenAI-compatible local embedding server](hosted.md) and use its base URL and model name. The comparison builds two fresh indexes of the same two Markdown files, first with the installed default MiniLM and then with the endpoint. Both runs use only the selected text encoder and omit reranking. Each prints one JSON report with scores under `byMode`.
+
+```sh
+node bench/documents/compare.ts --fixture --text-url http://127.0.0.1:11434/v1 --text-model multilingual-e5-small
+```
+
+At `1308266` on Linux with Node 26.15.0, both encoders ran on CPU and returned 384-dimensional vectors. A temporary Node HTTP server served the [pinned multilingual E5 model](../bench/documents/candidates.json) on loopback. To match its configuration, load that candidate with [`loadTextModel`](../src/text-model.ts) and pass the input strings from each `POST /v1/embeddings` to `embedTexts` unchanged, without query or passage prefixes.
+
+| Text encoder            | Route    | Quantized ONNX bytes | Vector recall@10 | Vector MRR | Vector anchor accuracy |
+| ----------------------- | -------- | -------------------: | ---------------: | ---------: | ---------------------: |
+| `all-MiniLM-L6-v2`      | Default  |           22,972,370 |             1.00 |       1.00 |                   1.00 |
+| `multilingual-e5-small` | Endpoint |          118,308,185 |             1.00 |       1.00 |                   1.00 |
+
+Hybrid and keyword search also returned the answering section first for both literal queries. With only two documents, both fit inside the top ten. The fixture checks that the endpoint works end to end, but cannot establish a quality advantage for the larger model.
 
 ## Media bench
 

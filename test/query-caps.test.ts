@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +15,7 @@ import type { ErrorBody } from "../src/wire.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const keyVariable = "GROVEINDEX_QUERY_CAPS_TEST";
-process.env[keyVariable] = "test";
+process.env[keyVariable] = bearer;
 
 const queryCaps = {
   maxLimit: 2,
@@ -33,7 +34,7 @@ async function serve(t: TestContext, blobs = false) {
   const logs = await open("logs");
   const server = await startServer({
     indexes: [notes, logs],
-    keyVariable,
+    keys,
     queryCaps,
     ...(blobs && { blobSource: { uri: dir } }),
   });
@@ -55,6 +56,7 @@ it("rejects query caps over HTTP before resolving examples, fields or collection
     ["maxLike", { like: [{ id: "a" }, { id: "b" }, { id: "c" }] }],
     ["maxLikeBytes", { like: [{ uri: "é" }, { id: "abc" }] }],
     ["maxLikeBytes", { like: { image: Buffer.alloc(5).toString("base64") } }],
+    ["maxLikeBytes", { like: { sha256: "a".repeat(64) } }],
     ["maxLikeBytes", { like: { vector: [1, 2] } }],
     ["maxCollections", { collections: ["notes", "logs", "other"] }],
     ["maxFilterTerms", { where: "id=a", filter: [{ field: "id", op: "=", value: "a" }] }],
@@ -121,7 +123,7 @@ it("limits overlapping reads across collections, isolates tenants and releases s
   try {
     const response = await fetch(url + "/v1/indexes/logs/status", {
       method: "POST",
-      headers: { authorization: "Bearer test" },
+      headers: { authorization: `Bearer ${bearer}` },
     });
     assert.equal(response.status, 429);
     const { error } = (await response.json()) as ErrorBody;

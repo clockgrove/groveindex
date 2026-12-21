@@ -1,0 +1,46 @@
+name: Local text bench
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-text-bench
+  cancel-in-progress: false
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  local-text:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Install Ollama and wait for the local server
+        run: |
+          curl -fsSL https://ollama.com/install.sh -o "$RUNNER_TEMP/install-ollama.sh"
+          sh "$RUNNER_TEMP/install-ollama.sh"
+          sudo systemctl start ollama
+          curl -fsS --retry 30 --retry-connrefused --retry-delay 1 --max-time 3 http://127.0.0.1:11434/api/version
+
+      - name: Pull the embedding model
+        run: ollama pull all-minilm
+
+      - name: Run the document fixture through Ollama
+        run: node bench/documents/run.ts --fixture --text-url http://127.0.0.1:11434/v1 --text-model all-minilm

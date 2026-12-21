@@ -4,6 +4,8 @@ import { z } from "zod";
 import type {
   Example,
   FindQuery,
+  GetRequest,
+  ListRequest,
   HeldViewsRequest,
   PutDocument,
   PutOptions,
@@ -12,6 +14,7 @@ import type {
   SyncRequest,
 } from "./contract.ts";
 import type { GroveIndexErrorCode } from "./errors.ts";
+import type { FilterTerm } from "./store.ts";
 
 export const OPERATIONS = [
   "describe",
@@ -22,6 +25,9 @@ export const OPERATIONS = [
   "find",
   "example-vector",
   "rank",
+  "get",
+  "list",
+  "media",
   "put",
   "remove",
 ] as const;
@@ -114,7 +120,9 @@ const syncRequest = z.object({
   transcriber: z.string().optional(),
 });
 
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const example = z.union([
+  z.object({ sha256: hash }),
   z.object({ id: z.string() }),
   z.object({ uri: z.string() }),
   z.object({ image: z.string() }),
@@ -122,13 +130,13 @@ const example = z.union([
   z.object({ vector, space: z.string().optional() }),
 ]);
 
-const filterTerm = z.union([
-  z.object({
-    field: z.string(),
+const filterField = z.object({ field: z.string(), access: z.boolean().optional() });
+export const filterTerm = z.union([
+  filterField.extend({
     op: z.enum(["=", "!=", "<", ">", "<=", ">=", "has"]),
     value: scalar,
   }),
-  z.object({ field: z.string(), op: z.literal("in"), value: z.array(scalar) }),
+  filterField.extend({ op: z.literal("in"), value: z.array(scalar) }),
 ]);
 
 const findQuery = z.object({
@@ -159,10 +167,12 @@ const heldViews = z.object({
 });
 const exampleVector = z.object({
   example,
+  filter: z.array(filterTerm).optional(),
   space: z.string().optional(),
   embedQuery: z.boolean().optional(),
 });
-const rank = z.object({ ids: z.array(z.string()) });
+const read = findQuery.pick({ where: true, filter: true });
+const rank = z.object({ ids: z.array(z.string()), filter: z.array(filterTerm).optional() });
 
 /** A document put over the wire: the server reads no path, so it has no `file`. */
 export const putDocument = z
@@ -208,8 +218,16 @@ export interface RequestBodies {
   pending: SyncRequest;
   "held-views": HeldViewsRequest;
   find: FindQuery;
-  "example-vector": { example: Example; space?: string; embedQuery?: boolean };
+  "example-vector": {
+    example: Example;
+    space?: string;
+    embedQuery?: boolean;
+    filter?: FilterTerm[];
+  };
   rank: RankRequest;
+  get: GetRequest;
+  list: ListRequest;
+  media: { sha256: string; filter?: FilterTerm[] };
   put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
   remove: { ids: string | string[] };
 }
@@ -223,6 +241,12 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   find: findQuery,
   "example-vector": exampleVector,
   rank,
+  get: read.extend({ id: z.string() }),
+  list: read.extend({
+    limit: z.number().int().positive().optional(),
+    offset: z.number().int().nonnegative().optional(),
+  }),
+  media: z.object({ sha256: hash, filter: z.array(filterTerm).optional() }),
   put,
   remove,
 };
@@ -238,10 +262,12 @@ export interface ErrorBody {
 
 const STATUS: Record<GroveIndexErrorCode, number> = {
   unauthorized: 401,
+  forbidden: 403,
   invalid_input: 400,
   payload_too_large: 413,
   store_settings_invalid: 400,
   source_unclean: 400,
+  index_format_unsupported: 409,
   store_locked: 409,
   embedder_changed: 409,
   model_missing: 500,

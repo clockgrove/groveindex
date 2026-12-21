@@ -30,6 +30,7 @@ export function queryCaps(options?: Partial<QueryCaps>): QueryCaps {
 function bytes(example: Example): number {
   if ("id" in example) return Buffer.byteLength(example.id);
   if ("uri" in example) return Buffer.byteLength(example.uri);
+  if ("sha256" in example) return Buffer.byteLength(example.sha256);
   if ("vector" in example)
     return (
       example.vector.length * Float32Array.BYTES_PER_ELEMENT +

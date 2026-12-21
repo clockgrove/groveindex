@@ -40,6 +40,12 @@ const index = await openIndex({
 
 `LocalIndex.open(options)` does the same without `backend`. A `LocalIndex` also has `localPaths(ids)`, which maps ids to the source's paths, and `close()`.
 
+#### Writing a store adapter
+
+Every `Store` must implement `format(): Promise<IndexStatus["format"]>`. A persistent adapter returns `undefined` only for a new root before its first write. On that write, create the [format record](concepts.md#index-format) at the root. Update the writer versions on every later write. Return the record from `format()` without changing it. A nonpersistent adapter such as `MemoryStore` explicitly returns `undefined`.
+
+Refuse reads and writes if an existing index has a missing or unreadable record or an unsupported format. If the adapter lacks `format()` at runtime, `LocalIndex.status()` raises a `GroveIndexError` with code `index_format_unsupported`, and served index operations return HTTP 409 with the same code.
+
 ### Remote options
 
 | Option        | Required | What it is                                                                                   |
@@ -307,6 +313,16 @@ const index = await openIndex({
 
 Optional `keyEnv` names the environment variable containing the bearer key. Set `dimension` to the expected vector length or let the embedder probe once with fixed text. Set `allowPublic: true` only if you intend to send text to [another address](privacy.md). The embedder budgets passages by UTF-8 byte length. The server handles tokenization. After indexing, `(await index.status()).localEndpoint` reports the recorded host, model, dimension and whether the address is local.
 
+Local loaders automatically try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64. Other machines use CPU. An acceleration failure triggers a warning and a retry on CPU. Set `GIDX_DEVICE=cpu` for the process or wrap model creation in `withDevice` to force CPU for specific models.
+
+```ts
+import { loadTextModel, withDevice } from "@clockgrove/groveindex";
+
+const text = await withDevice("cpu", () => loadTextModel(".models"));
+```
+
+The model keeps its device choice after the callback returns. Use `withDevice("auto", ...)` to select [automatic acceleration](models.md#hardware-acceleration) even when the environment specifies CPU.
+
 All spaces in a local index share passage boundaries and formatting. `openIndex` accepts at most one embedder with a `passageModel` across `embedder` and `spaces`. To preserve character-sized inputs for a hosted text space, omit the local passage encoder.
 
 | Export                                             | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -440,7 +456,7 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 
 | Export                     | What it does                                                                                                                                                                                                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, close() }`. See [HTTP server](server.md).                                                                                                                                                                                       |
+| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, close() }`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options.                                                                                                                                   |
 | `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
 | `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
 
@@ -448,6 +464,7 @@ Give `startServer` either open `indexes` or a `store` to open. The server closes
 
 ```ts
 const server = await startServer({
+  keys: [api.entry],
   store: {
     uri: "s3://bucket/indexes/photos",
     options: { endpoint: "https://s3.example.com", region: "auto" },

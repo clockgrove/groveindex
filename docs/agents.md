@@ -182,7 +182,7 @@ When a tool result is large, the agent may have it saved to a file rather than i
 - Over Streamable HTTP (`gidx serve`), a `file` is read only when its real path lies under a root given with `gidx serve --allow-root <dir>`, repeatable. Any other path is `invalid_input`, and with no roots every file is. A symlink that leads out of a root is refused. The rule holds for a document's own `file` too.
 
 ```sh
-GROVEINDEX_API_KEY=change-me gidx serve --folder ~/photos --allow-root /work/saved
+gidx serve --config server.json --folder ~/photos --allow-root /work/saved
 ```
 
 The REST `put` route never reads a file. Use `--remote` from the command line to send the bytes instead.

@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { listCollections } from "../src/collections.ts";
@@ -9,7 +10,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const KEY = "collections-remote-key";
+const KEY = bearer;
 const VARIABLE = "GROVEINDEX_COLLECTIONS_REMOTE_KEY";
 const WRONG = "GROVEINDEX_COLLECTIONS_REMOTE_WRONG";
 process.env[VARIABLE] = KEY;
@@ -36,7 +37,7 @@ describe("listing collections over loopback HTTP", () => {
     return index;
   };
   const serve = async (...indexes: LocalIndex[]) => {
-    const server = await startServer({ indexes, key: KEY, host: "127.0.0.1" });
+    const server = await startServer({ indexes, keys, host: "127.0.0.1" });
     servers.push(server);
     return server;
   };
@@ -63,6 +64,25 @@ describe("listing collections over loopback HTTP", () => {
         ["logs", 1],
         ["notes", 2],
       ],
+    );
+  });
+
+  it("filters the shared store listing by returned collection name", async () => {
+    const dir = await tempDir("collections-remote-scoped");
+    dirs.push(dir);
+    const notes = await local(dir, "notes");
+    const logs = await local(dir, "logs");
+    await notes.put({ id: "a", markdown: "lantern" });
+    await logs.put({ id: "b", markdown: "harbour" });
+    const server = await startServer({
+      indexes: [notes],
+      keys: keys.map((key) => ({ ...key, collections: ["logs"] })),
+    });
+    servers.push(server);
+    const remote = await RemoteIndex.open({ url: server.url, keyVariable: VARIABLE });
+    assert.deepEqual(
+      await remote.collections(),
+      (await logs.collections()).filter((c) => c.name === "logs"),
     );
   });
 

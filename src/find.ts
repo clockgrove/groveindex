@@ -340,7 +340,7 @@ async function* scan(store: Store, filter: FilterTerm[]): AsyncIterable<Hit[]> {
   }
 }
 
-async function* pages({ store, filter }: Searched, fields: Fields): AsyncIterable<Hit[]> {
+export async function* pages({ store, filter }: Searched, fields: Fields): AsyncIterable<Hit[]> {
   const ordered = filter.filter((t) => versionOrder(t, fields));
   const plain = filter.filter((t) => !versionOrder(t, fields));
   for await (const page of scan(store, plain)) {
@@ -577,6 +577,7 @@ export async function storedImageVector(
 export async function outliers(
   indexes: SearchIndex[],
   ids: string[],
+  filter: FilterTerm[] = [],
 ): Promise<{ members: number; ranking: RankedMember[] }> {
   for (const ix of indexes) await ix.assertSameEmbedder();
   const members: Member[] = [];
@@ -586,6 +587,7 @@ export async function outliers(
         filter: [
           { field: "tree", op: "=", value: ix.tree },
           { field: "id", op: "=", value: id },
+          ...filter,
         ],
         limit: 50,
       });
@@ -701,17 +703,15 @@ export class SearchIndex {
         { hint: "Commit or stash the changes, then index again." },
       );
     }
-    if (!options.rebuild) await readForWrite(this.store, () => this.assertSameEmbedder());
     const lock = await acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs });
     const { rebuild, before } = options;
     return this.refreshUnder(
       lock,
-      rebuild || before
-        ? async (store) => {
-            if (rebuild) await startOver(store, this.embedders, this.tree, originOf(this.o.source));
-            await before?.(store);
-          }
-        : undefined,
+      async (store) => {
+        if (rebuild) await startOver(store, this.embedders, this.tree, originOf(this.o.source));
+        else await readForWrite(store, () => this.assertSameEmbedder());
+        await before?.(store);
+      },
       true,
     );
   }
