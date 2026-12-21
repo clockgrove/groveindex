@@ -26,7 +26,7 @@ It exits 1 when a bar is missed. `--fixture` runs offline on a 24-image syntheti
 
 ## Bars
 
-Quality bars are the original spike's measured values minus two standard errors, rounded down to 0.05. Speed bars are measured on the 24-thread reference box. "Shipped mode" means the fused ranking `find` returns. `bench/bars.ts` parses this table. A row is `| id | measure | bar | where |`.
+Quality bars are the original spike's measured values minus two standard errors, rounded down to 0.05. Speed bars are measured on the 24-thread reference box. "Shipped mode" means the fused list `find` returns for the query's one input (its words, or one example image). `bench/bars.ts` parses this table. A row is `| id | measure | bar | where |`.
 
 | Id                    | Measure                                                 | Bar       | Where         |
 | --------------------- | ------------------------------------------------------- | --------- | ------------- |

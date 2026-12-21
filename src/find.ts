@@ -149,6 +149,10 @@ export const fullTextAt = (rankings: { signal: string }[]): number =>
  * since it locates the moment.
  */
 export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
+  return fuseRows(lists, k, fullText);
+}
+
+function fuseRows(lists: Hit[][], k: number, fullText: number, inputs?: Hit[][]): Hit[] {
   const fused = new Map<string, { row: Row; score: number; best: number; exact: boolean }>();
   lists.forEach((list, at) => {
     bestViewPerDocument(list).forEach((h, i) => {
@@ -158,7 +162,7 @@ export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
         (h.row.viewKind === "text" || h.row.viewKind === "transcript");
       const doc = documentOf(h);
       const had = fused.get(doc);
-      const add = 1 / (k + i + 1);
+      const add = inputs ? 0 : 1 / (k + i + 1);
       if (!had) fused.set(doc, { row: h.row, score: add, best: i, exact });
       else {
         had.score += add;
@@ -175,6 +179,15 @@ export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
       }
     });
   });
+  // Original signal ranks locate the view. Only the input ranks contribute to the outer score.
+  if (inputs) {
+    for (const input of inputs) {
+      input.forEach((hit, i) => {
+        const entry = fused.get(documentOf(hit));
+        if (entry) entry.score += 1 / (k + i + 1);
+      });
+    }
+  }
   return [...fused.values()]
     .map(({ row, score }) => ({ row, score }))
     .sort(
@@ -275,6 +288,38 @@ export function rankingsFor(
   return rankings;
 }
 
+/** Seed every requested input, even those with no signals in the returned hits. */
+export function fuseGroups<T>(
+  rankings: { example?: number }[],
+  inner: (positions: number[]) => T[],
+  outer: (inputs: T[][]) => T[],
+  requested = rankings,
+): T[] {
+  const groups = new Map<number | undefined, number[]>();
+  for (const input of requested) groups.set(input.example, []);
+  rankings.forEach((ranking, i) => groups.get(ranking.example)?.push(i));
+  const inputs = [...groups.values()].map(inner);
+  return inputs.length === 1 ? (inputs[0] as T[]) : outer(inputs);
+}
+
+/**
+ * Two-level fusion: each input's own rankings fuse into one list (the words' rankings; each
+ * example's), then those lists fuse with equal weight, so an input counts the same however many
+ * signals it brings. A lone ranking keeps its raw scores.
+ */
+export function fuseInputs(lists: Hit[][], rankings: Ranking[], k = RRF_K): Hit[] {
+  return fuseGroups(
+    rankings,
+    (at) => {
+      const picked = at.map((i) => lists[i] as Hit[]);
+      return picked.length === 1
+        ? bestViewPerDocument(picked[0] as Hit[])
+        : rrf(picked, k, fullTextAt(at.map((i) => rankings[i] as Ranking)));
+    },
+    (inputs) => fuseRows(lists, k, fullTextAt(rankings), inputs),
+  );
+}
+
 /**
  * One ranking's answers from several stores, merged by the ranking's own score, best first; ties
  * keep the earlier store first. A single list is returned unchanged.
@@ -318,8 +363,8 @@ export async function rankedLists(
 }
 
 /**
- * The shipped ranking: each ranking asked of every store, merged across stores by its own score,
- * then fused once. With no ranking, every store's filtered rows, local first.
+ * Merge each ranking across stores by score, fuse rankings within each input, then fuse the
+ * input lists with equal weight. With no ranking, every store's filtered rows, local first.
  */
 export async function rankAcross(
   asked: Searched[],
@@ -339,9 +384,7 @@ export async function rankAcross(
     return rows.flat();
   }
   const merged = await rankedLists(asked, rankings, fields);
-  return merged.length === 1
-    ? bestViewPerDocument(merged[0] as Hit[])
-    : rrf(merged, RRF_K, fullTextAt(rankings));
+  return fuseInputs(merged, rankings);
 }
 
 /**
@@ -729,9 +772,9 @@ export class SearchIndex {
   }
 
   /**
-   * Ranks across this index and `also`, each rankings merged by score across the stores and fused
-   * once. Writable indexes refresh first unless the embedder is paid, which embeds nothing: a paid
-   * query answers from text and stored vectors and reports not fresh.
+   * Merges each ranking by score across this index and `also`, then fuses rankings within each
+   * input and weighs the input lists equally. Writable indexes refresh first unless the embedder
+   * is paid. A paid query embeds nothing, answers from text and stored vectors and reports not fresh.
    */
   async find(q: FindOptions, o: { also?: SearchIndex[] } = {}): Promise<FindResult> {
     const indexes = [this, ...(o.also ?? [])];

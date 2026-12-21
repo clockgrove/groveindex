@@ -133,7 +133,7 @@ describe("a program that imports only groveindex", () => {
       like: { image: toBase64(Buffer.from("blue lantern hanging in a garden")) },
     });
     assert.deepEqual(wordsOnly, ["lantern", "rose", "bridge", "fern", "garden"]);
-    assert.deepEqual(fused, ["lantern", "rose", "garden", "bridge", "fern"]);
+    assert.deepEqual(fused, ["rose", "lantern", "garden", "fern", "bridge"]);
   });
 
   it("filters with =", async () => {

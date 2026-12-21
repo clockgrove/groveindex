@@ -23,6 +23,7 @@ import {
   MEDIA_FIELDS,
   mediaSource,
   WINDOW_LINES,
+  WINDOWS,
 } from "./helpers/media.ts";
 
 const TEST_KEY = "spaces-test-key";
@@ -31,6 +32,7 @@ process.env[KEY_VARIABLE] = TEST_KEY;
 
 const IMAGE_SPACE = "scripted";
 const AUDIO_SPACE = "scripted-audio";
+const bytes = (caption: string): Uint8Array => new Uint8Array(Buffer.from(caption));
 
 for (const backend of ["local", "json", "remote"] as const) {
   describe(`two vector spaces and timed views over the ${backend} backend`, () => {
@@ -331,6 +333,36 @@ for (const backend of ["local", "json", "remote"] as const) {
       assert.ok(signals.some((s) => s.signal === "words-audio" && s.space === AUDIO_SPACE));
       const collections = new Set(found.hits.map((h) => h.collection));
       assert.equal(collections.size, 2);
+    });
+
+    it("weighs an example found in two spaces as one input when only one index has hits", async () => {
+      const a = await open("a");
+      const empty = await open("empty");
+      const media = mediaSource();
+      media.change("talk/interview", "v2", [
+        { view: "still", image: bytes("harbour lighthouse at dusk") },
+        {
+          view: "window-0",
+          kind: "audio",
+          anchor: WINDOWS[0],
+          audio: bytes(WINDOW_LINES[0].join("\n")),
+        },
+      ]);
+      await syncSource(a.index, media.source);
+      await syncSource(empty.index, media.only([]));
+      const query = { words: "lantern", like: { id: "talk/interview" }, limit: 4 };
+      const own = await a.index.find(query);
+      const across = await findAcross([a.index, empty.index], query);
+      const view = (hits: IndexHit[]) =>
+        hits.map((h) => ({
+          id: h.id,
+          score: h.score,
+          signals: h.signals.map((x) => JSON.stringify(x)).sort(),
+        }));
+      assert.deepEqual(view(across.hits), view(own.hits));
+      const example = across.hits.find((h) => h.id === "talk/interview");
+      const spaces = example?.signals.filter((s) => s.signal === "example").map((s) => s.space);
+      assert.deepEqual(new Set(spaces), new Set([IMAGE_SPACE, AUDIO_SPACE]));
     });
 
     if (backend === "remote") {

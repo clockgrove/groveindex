@@ -88,7 +88,7 @@ Two flags guard cost and privacy:
 
 ## How a search ranks
 
-A query can have words, examples, or both. Each produces one or more rankings, called signals:
+A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:
 
 | Signal           | Ranks by                                                                                                              |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------- |
@@ -98,7 +98,13 @@ A query can have words, examples, or both. Each produces one or more rankings, c
 | `words-fulltext` | Full-text match on each document's text                                                                               |
 | `example`        | An example's vector against image and audio views                                                                     |
 
-Vector signals also name their `space`, and an example signal names the example's position in `like`. The signals fuse by Reciprocal Rank Fusion (k = 60) into one list. A hit's `score` is its fused score, and its `signals` list every ranking that placed it.
+Words bring the four `words-*` signals, per space where a space applies. An example brings an `example` signal in each space it has a vector in. Vector signals also name their `space`, and an example signal names the example's position in `like`.
+
+Each input's own signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, those lists fuse again by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. An input with no matches still has an empty list and contributes nothing to any score. With one input, its fused list is the result.
+
+When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With one input and several rankings, the score is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
+
+The original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
 
 Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits.
 

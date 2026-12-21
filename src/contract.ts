@@ -10,7 +10,7 @@ import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import type { PriceRow, Units } from "./hosted/prices.ts";
-import { poolFor, RRF_K, type SignalName } from "./find.ts";
+import { fuseGroups, poolFor, RRF_K, type SignalName } from "./find.ts";
 import {
   type Anchor,
   type LoadedView,
@@ -236,6 +236,8 @@ export interface PendingResult {
 }
 
 export interface FindQuery {
+  /** findAcross requests extra results while retaining the caller's limit and example grouping. */
+  merge?: { limit: number; examples: number[] };
   words?: string;
   like?: Example | Example[];
   where?: string | string[];
@@ -487,7 +489,7 @@ const SIGNAL_ORDER: Record<SignalName, number> = {
 const spaceLabels = (d: IndexDescription): string[] =>
   d.spaces.map((x) => `${x.id}@${x.revision}`).sort();
 
-/** One query across several indexes, each any implementation; their rankings fuse per signal. */
+/** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
   const [first] = indexes;
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
@@ -545,27 +547,47 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
         ...query,
         like: resolved.length === 0 ? undefined : resolved,
         limit: poolFor(limit),
+        merge: { limit, examples: callerOf },
       }),
     ),
   );
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
 
-  const all = results.flatMap((r) =>
-    r.hits.map((h) => ({
-      ...h,
-      signals: h.signals.map((s) =>
-        s.example === undefined ? s : { ...s, example: callerOf[s.example] ?? s.example },
-      ),
-    })),
-  );
-  if (!all.some((h) => h.signals.length > 0)) {
-    const hits = all.slice(0, limit).map((h, i) => ({ ...h, rank: i + 1, signals: [] }));
+  const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
+  const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
+
+  if (!all.some((a) => a.hit.signals.length > 0)) {
+    const hits = all.slice(0, limit).map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
     return { hits, fresh, indexes: freshness };
   }
 
   const keys = new Map<string, Signal>();
-  for (const h of all) for (const s of h.signals) keys.set(signalKey(s), s);
+  for (const { hit } of all) for (const s of hit.signals) keys.set(signalKey(s), s);
+  if (results.filter((r) => r.hits.length > 0).length === 1) {
+    // A lone ranking is raw locally, but merged scores have always been reciprocal ranks.
+    const hits = all
+      .slice(0, limit)
+      .map(({ hit }, i) => (keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit));
+    return { hits, fresh, indexes: freshness };
+  }
+
+  const docKey = (h: IndexHit): string => `${h.collection}\0${h.id}`;
+  const origin = new Map<string, { at: number; rank: number }>();
+  for (const { hit, at } of all) {
+    const known = origin.get(docKey(hit));
+    if (known === undefined || at < known.at || (at === known.at && hit.rank < known.rank)) {
+      origin.set(docKey(hit), { at, rank: hit.rank });
+    }
+  }
+  const byOrigin = (a: IndexHit, b: IndexHit): number => {
+    const x = origin.get(docKey(a)) as { at: number; rank: number };
+    const y = origin.get(docKey(b)) as { at: number; rank: number };
+    return x.at - y.at || x.rank - y.rank;
+  };
+  const fuse = (lists: IndexHit[][]): IndexHit[] =>
+    ranked(fuseHits(lists).sort((a, b) => b.score - a.score || byOrigin(a, b)));
+
   const spaceIndex = (name: string | undefined): number =>
     base.spaces.findIndex((x) => x.id === name);
   const ordered = [...keys.values()].sort(
@@ -575,18 +597,29 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
       (a.example ?? 0) - (b.example ?? 0),
   );
   const lists = ordered.map((key) => {
-    const carrying: { hit: IndexHit; signal: Signal }[] = [];
-    for (const h of all) {
-      const signal = h.signals.find((s) => signalKey(s) === signalKey(key));
-      if (signal !== undefined) carrying.push({ hit: h, signal });
+    const carrying: { hit: IndexHit; signal: Signal; at: number }[] = [];
+    for (const { hit, at } of all) {
+      const signal = hit.signals.find((s) => signalKey(s) === signalKey(key));
+      if (signal !== undefined) carrying.push({ hit, signal, at });
     }
-    carrying.sort((a, b) => b.signal.score - a.signal.score);
+    carrying.sort(
+      (a, b) => b.signal.score - a.signal.score || a.at - b.at || a.signal.rank - b.signal.rank,
+    );
     return carrying.map(({ hit, signal }, i) => ({
       ...hit,
       signals: [{ ...signal, rank: i + 1 }],
     }));
   });
-  return { hits: fuseHits(lists).slice(0, limit), fresh, indexes: freshness };
+  const requested: { example?: number }[] = [];
+  if (query.words?.trim()) requested.push({});
+  examples.forEach((_, example) => requested.push({ example }));
+  const fused = fuseGroups(
+    ordered,
+    (at) => fuse(at.map((i) => lists[i] as IndexHit[])),
+    fuse,
+    requested,
+  );
+  return { hits: ranked(fused.slice(0, limit)), fresh, indexes: freshness };
 }
 
 /** The source document a sync entry describes: what both the server and a caller compose its text from. */

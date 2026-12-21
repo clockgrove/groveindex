@@ -108,7 +108,7 @@ Each hit (`IndexHit`) has:
 | Key                       | What it is                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------ |
 | `collection`, `id`, `uri` | Which document                                                                             |
-| `rank`, `score`           | Its place and fused score                                                                  |
+| `rank`, `score`           | Its place and score (the raw score for a single ranking in a local search)                 |
 | `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
 | `anchor`                  | Where that view lies, when anchored                                                        |
 | `fields`                  | The document's field values                                                                |
@@ -247,11 +247,15 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Search across indexes
 
-| Export                       | What it does                                                                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `findAcross(indexes, query)` | One query over several indexes, local or remote, fused per signal. They must describe the same spaces, or it fails with `embedder_changed`. |
-| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                             |
-| `RRF_K`                      | The fusion constant, 60                                                                                                                     |
+| Export                       | What it does                                                                                                                                                                                                                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findAcross(indexes, query)` | One query over several indexes, local or remote, merged per signal by score, then fused per input and across inputs like a single `find`. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
+| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                |
+| `RRF_K`                      | The fusion constant, 60                                                                                                                                                                                                                                                                        |
+
+Each example counts as one input across all its spaces. When only one index has hits, `findAcross` preserves the order of a direct `find` with the same inputs and limit.
+
+With multiple indexes, `findAcross` uses Reciprocal Rank Fusion even when only one index has hits. For a single ranking, the first hit scores 1/61 and the second scores 1/62. With just one index supplied, `findAcross` returns its `find` result directly.
 
 ## Embedders and transcribers
 
