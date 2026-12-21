@@ -10,7 +10,7 @@ import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import type { PriceRow, Units } from "./hosted/prices.ts";
-import { poolFor, RRF_K, type SignalName } from "./find.ts";
+import { fuseGroups, poolFor, RRF_K, type SignalName } from "./find.ts";
 import {
   type Anchor,
   type LoadedView,
@@ -236,6 +236,8 @@ export interface PendingResult {
 }
 
 export interface FindQuery {
+  /** findAcross requests extra results while retaining the caller's limit and example grouping. */
+  merge?: { limit: number; examples: number[] };
   words?: string;
   like?: Example | Example[];
   where?: string | string[];
@@ -545,29 +547,28 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
         ...query,
         like: resolved.length === 0 ? undefined : resolved,
         limit: poolFor(limit),
+        merge: { limit, examples: callerOf },
       }),
     ),
   );
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
 
-  const renumber = (h: IndexHit): IndexHit => ({
-    ...h,
-    signals: h.signals.map((s) =>
-      s.example === undefined ? s : { ...s, example: callerOf[s.example] ?? s.example },
-    ),
-  });
-  const all = results.flatMap((r, at) => r.hits.map((h) => ({ hit: renumber(h), at })));
+  const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
   const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
 
-  // An example resolved in several spaces reaches each index as several examples, so an index's
-  // own fusion would weigh it as several inputs; only the regrouping below weighs it as one.
-  const split = new Set(callerOf).size !== callerOf.length;
-  if (!split && results.filter((r) => r.hits.length > 0).length <= 1) {
-    return { hits: ranked(all.map((a) => a.hit).slice(0, limit)), fresh, indexes: freshness };
-  }
   if (!all.some((a) => a.hit.signals.length > 0)) {
     const hits = all.slice(0, limit).map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
+    return { hits, fresh, indexes: freshness };
+  }
+
+  const keys = new Map<string, Signal>();
+  for (const { hit } of all) for (const s of hit.signals) keys.set(signalKey(s), s);
+  if (results.filter((r) => r.hits.length > 0).length === 1) {
+    // A lone ranking is raw locally, but merged scores have always been reciprocal ranks.
+    const hits = all
+      .slice(0, limit)
+      .map(({ hit }, i) => (keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit));
     return { hits, fresh, indexes: freshness };
   }
 
@@ -587,8 +588,6 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   const fuse = (lists: IndexHit[][]): IndexHit[] =>
     ranked(fuseHits(lists).sort((a, b) => b.score - a.score || byOrigin(a, b)));
 
-  const keys = new Map<string, Signal>();
-  for (const { hit } of all) for (const s of hit.signals) keys.set(signalKey(s), s);
   const spaceIndex = (name: string | undefined): number =>
     base.spaces.findIndex((x) => x.id === name);
   const ordered = [...keys.values()].sort(
@@ -597,8 +596,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
       spaceIndex(a.space) - spaceIndex(b.space) ||
       (a.example ?? 0) - (b.example ?? 0),
   );
-  const groups = new Map<string, IndexHit[][]>();
-  for (const key of ordered) {
+  const lists = ordered.map((key) => {
     const carrying: { hit: IndexHit; signal: Signal; at: number }[] = [];
     for (const { hit, at } of all) {
       const signal = hit.signals.find((s) => signalKey(s) === signalKey(key));
@@ -607,15 +605,20 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     carrying.sort(
       (a, b) => b.signal.score - a.signal.score || a.at - b.at || a.signal.rank - b.signal.rank,
     );
-    const list = carrying.map(({ hit, signal }, i) => ({
+    return carrying.map(({ hit, signal }, i) => ({
       ...hit,
       signals: [{ ...signal, rank: i + 1 }],
     }));
-    const input = key.signal === "example" ? `example:${key.example ?? 0}` : "words";
-    groups.set(input, [...(groups.get(input) ?? []), list]);
-  }
-  const perInput = [...groups.values()].map(fuse);
-  const fused = perInput.length === 1 ? (perInput[0] as IndexHit[]) : fuse(perInput);
+  });
+  const requested: { example?: number }[] = [];
+  if (query.words?.trim()) requested.push({});
+  examples.forEach((_, example) => requested.push({ example }));
+  const fused = fuseGroups(
+    ordered,
+    (at) => fuse(at.map((i) => lists[i] as IndexHit[])),
+    fuse,
+    requested,
+  );
   return { hits: ranked(fused.slice(0, limit)), fresh, indexes: freshness };
 }
 

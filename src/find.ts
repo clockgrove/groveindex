@@ -149,6 +149,10 @@ export const fullTextAt = (rankings: { signal: string }[]): number =>
  * since it locates the moment.
  */
 export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
+  return fuseRows(lists, k, fullText);
+}
+
+function fuseRows(lists: Hit[][], k: number, fullText: number, inputs?: Hit[][]): Hit[] {
   const fused = new Map<string, { row: Row; score: number; best: number; exact: boolean }>();
   lists.forEach((list, at) => {
     bestViewPerDocument(list).forEach((h, i) => {
@@ -158,7 +162,7 @@ export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
         (h.row.viewKind === "text" || h.row.viewKind === "transcript");
       const doc = documentOf(h);
       const had = fused.get(doc);
-      const add = 1 / (k + i + 1);
+      const add = inputs ? 0 : 1 / (k + i + 1);
       if (!had) fused.set(doc, { row: h.row, score: add, best: i, exact });
       else {
         had.score += add;
@@ -175,6 +179,15 @@ export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
       }
     });
   });
+  // Original signal ranks locate the view. Only the input ranks contribute to the outer score.
+  if (inputs) {
+    for (const input of inputs) {
+      input.forEach((hit, i) => {
+        const entry = fused.get(documentOf(hit));
+        if (entry) entry.score += 1 / (k + i + 1);
+      });
+    }
+  }
   return [...fused.values()]
     .map(({ row, score }) => ({ row, score }))
     .sort(
@@ -275,26 +288,36 @@ export function rankingsFor(
   return rankings;
 }
 
+/** Seed every requested input, even those with no signals in the returned hits. */
+export function fuseGroups<T>(
+  rankings: { example?: number }[],
+  inner: (positions: number[]) => T[],
+  outer: (inputs: T[][]) => T[],
+  requested = rankings,
+): T[] {
+  const groups = new Map<number | undefined, number[]>();
+  for (const input of requested) groups.set(input.example, []);
+  rankings.forEach((ranking, i) => groups.get(ranking.example)?.push(i));
+  const inputs = [...groups.values()].map(inner);
+  return inputs.length === 1 ? (inputs[0] as T[]) : outer(inputs);
+}
+
 /**
  * Two-level fusion: each input's own rankings fuse into one list (the words' rankings; each
  * example's), then those lists fuse with equal weight, so an input counts the same however many
  * signals it brings. A lone ranking keeps its raw scores.
  */
 export function fuseInputs(lists: Hit[][], rankings: Ranking[], k = RRF_K): Hit[] {
-  const groups = new Map<string, number[]>();
-  rankings.forEach((r, i) => {
-    const input = r.example === undefined ? "words" : `example:${r.example}`;
-    groups.set(input, [...(groups.get(input) ?? []), i]);
-  });
-  const fuse = (at: number[]): Hit[] => {
-    const picked = at.map((i) => lists[i] as Hit[]);
-    return picked.length === 1
-      ? bestViewPerDocument(picked[0] as Hit[])
-      : rrf(picked, k, fullTextAt(at.map((i) => rankings[i] as Ranking)));
-  };
-  const inputs = [...groups.values()];
-  if (inputs.length === 1) return fuse(inputs[0] as number[]);
-  return rrf(inputs.map(fuse), k);
+  return fuseGroups(
+    rankings,
+    (at) => {
+      const picked = at.map((i) => lists[i] as Hit[]);
+      return picked.length === 1
+        ? bestViewPerDocument(picked[0] as Hit[])
+        : rrf(picked, k, fullTextAt(at.map((i) => rankings[i] as Ranking)));
+    },
+    (inputs) => fuseRows(lists, k, fullTextAt(rankings), inputs),
+  );
 }
 
 /**

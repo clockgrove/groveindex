@@ -131,6 +131,9 @@ const filterTerm = z.union([
 ]);
 
 const findQuery = z.object({
+  merge: z
+    .object({ limit: z.number(), examples: z.array(z.number().int().nonnegative()) })
+    .optional(),
   words: z.string().optional(),
   like: z.union([example, z.array(example)]).optional(),
   where: z.union([z.string(), z.array(z.string())]).optional(),

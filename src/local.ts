@@ -753,12 +753,15 @@ export class LocalIndex implements Index {
     if (examples.length > 0) {
       vectors.examples = (
         await Promise.all(
-          examples.map((ex, i) => this.exampleVectors(ex, i, q.embedQuery === true)),
+          examples.map((ex, i) =>
+            this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true),
+          ),
         )
       ).flat();
     }
 
-    const rankings = rankingsFor(this.spaces, words, vectors, poolFor(limit));
+    const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
+    const rankings = rankingsFor(this.spaces, words, vectors, poolFor(candidateLimit));
     const asked = [{ store: this.store, filter: terms }];
     let ranked: Hit[];
     const signals = new Map<string, Signal[]>();
