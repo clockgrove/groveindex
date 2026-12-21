@@ -3,17 +3,19 @@ import { test, type TestContext } from "node:test";
 import { readFile } from "node:fs/promises";
 import { findAcross } from "../src/contract.ts";
 import { LocalIndex } from "../src/local.ts";
+import type { Reranker } from "../src/rerank.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-async function open(t: TestContext, collection: string) {
+async function open(t: TestContext, collection: string, reranker?: Reranker) {
   const dir = await tempDir("search-page");
   const index = await LocalIndex.open({
     dir,
     collection,
     embedder: new ScriptedEmbedder(),
     fields: {},
+    ...(reranker && { reranker }),
   });
   t.after(async () => {
     index.close();
@@ -115,6 +117,20 @@ test("find bounds text-only excerpts around the match", async (t) => {
     (await index.find({ ...query, include: ["documentText"] })).hits[0]?.documentText,
     text,
   );
+});
+
+test("reranker receives full row text before passage selection", async (t) => {
+  const calls: string[][] = [];
+  const index = await open(t, "books", async (_, texts) => {
+    calls.push(texts);
+    return texts.map(() => 1);
+  });
+  const text = "priority " + "plain ".repeat(200) + "zirconium";
+  await syncText(index, text);
+  const [hit] = (await index.find({ words: "zirconium", mode: "keyword" })).hits;
+  assert.deepEqual(calls, [[text]]);
+  assert.equal(hit?.text, text.slice(-512));
+  assert.ok(!("documentText" in hit));
 });
 
 async function syncText(index: LocalIndex, text: string, image?: Buffer) {

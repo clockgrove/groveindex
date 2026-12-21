@@ -846,7 +846,7 @@ export class LocalIndex implements Index {
         documents.slice(0, RERANK_LIMIT).map(async (hit) => {
           const row = await hitRow([this.store], hit.row);
           resolved.set(hit, row);
-          return { hit, media: row.viewKind, text: passage(row, words) };
+          return { hit, media: row.viewKind, text: row.text };
         }),
       );
       if (candidates.some((h) => h.media === "text" || h.media === "transcript")) {
