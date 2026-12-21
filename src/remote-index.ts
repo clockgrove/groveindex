@@ -1,6 +1,10 @@
 /** The remote backend of the index contract: a GroveIndex server reached by URL and API key. */
 import type { CollectionInfo } from "./collections.ts";
 import {
+  type GetRequest,
+  type ListRequest,
+  type ListResult,
+  type StoredDocument,
   type Example,
   type FindQuery,
   type FindResult,
@@ -178,6 +182,14 @@ export class RemoteIndex implements Index {
 
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult> {
     return this.call("held-views", request);
+  }
+
+  get(request: GetRequest): Promise<StoredDocument | null> {
+    return this.call("get", request);
+  }
+
+  list(request: ListRequest = {}): Promise<ListResult> {
+    return this.call("list", request);
   }
 
   async find(query: FindQuery): Promise<FindResult> {

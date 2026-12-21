@@ -36,7 +36,14 @@ import type {
 } from "./contract.ts";
 import { checkDrift } from "./canary.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
-import { fromBase64, sourceDocument } from "./contract.ts";
+import {
+  type GetRequest,
+  type ListRequest,
+  type ListResult,
+  type StoredDocument,
+  fromBase64,
+  sourceDocument,
+} from "./contract.ts";
 import { type Embedder, type EmbedderInput, hostedOf, inputsOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mediaSeconds } from "./hosted/media.ts";
@@ -47,6 +54,7 @@ import {
   fuseInputs,
   hitRow,
   type ExampleVector,
+  ordered,
   outliers,
   poolFor,
   type QueryVectors,
@@ -84,7 +92,7 @@ import {
   type ViewKind,
   viewKind,
 } from "./source.ts";
-import type { Fields, Hit, SourceRow, Store } from "./store.ts";
+import type { Fields, FilterTerm, Hit, SourceRow, Store } from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 
@@ -629,37 +637,12 @@ export class LocalIndex implements Index {
     return space;
   }
 
-  /** A stored vector in one space of media by content hash: the vector cache, then the rows holding it. */
-  private async storedByHash(
-    space: Embedder,
-    modality: "image" | "audio",
-    bytes: Uint8Array,
-  ): Promise<Float32Array | null> {
-    const sha256 = sha256Hex(bytes);
-    const [cached] = await this.store.cachedVectors(embedderKey(space), [
-      { sha256, view: VECTOR_TAG[modality] },
-    ]);
-    if (cached) return cached.vec;
-    const found = await this.store.query({
-      filter: [
-        { field: "tree", op: "=", value: this.collection },
-        { field: "sha256", op: "=", value: sha256 },
-      ],
-      limit: 1000,
-    });
-    return (
-      storedVector(
-        found.filter((h) => h.row.viewKind === modality),
-        space.id,
-      ) ?? null
-    );
-  }
-
   /** The vector of an example in one space, or null when the space has none for it. */
   private async vectorIn(
     ex: Example,
     space: Embedder,
     embedQuery = false,
+    filter: FilterTerm[] = [],
   ): Promise<Float32Array | null> {
     if ("vector" in ex) {
       const v = ex.vector;
@@ -679,16 +662,28 @@ export class LocalIndex implements Index {
       const modality = "image" in ex ? "image" : "audio";
       if (!inputsOf(space).includes(modality)) return null;
       const bytes = fromBase64("image" in ex ? ex.image : ex.audio);
-      if (space.paid === true && !embedQuery) return this.storedByHash(space, modality, bytes);
+      if (space.paid === true && !embedQuery) {
+        const found = await this.store.query({
+          filter: [
+            { field: "tree", op: "=", value: this.collection },
+            ...filter,
+            { field: "sha256", op: "=", value: sha256Hex(bytes) },
+          ],
+          kinds: [modality],
+          limit: 1000,
+        });
+        return storedVector(found, space.id) ?? null;
+      }
       const embed = modality === "image" ? space.embedImages : space.embedAudio;
       if (embed !== undefined) await this.recordQueryTerms([space]);
       return ((await embed?.call(space, [bytes])) ?? [])[0] ?? null;
     }
-    const field = "id" in ex ? "id" : "uri";
-    const value = "id" in ex ? ex.id : ex.uri;
+    const field = "id" in ex ? "id" : "uri" in ex ? "uri" : "sha256";
+    const value = "id" in ex ? ex.id : "uri" in ex ? ex.uri : ex.sha256;
     const found = await this.store.query({
       filter: [
         { field: "tree", op: "=", value: this.collection },
+        ...filter,
         { field, op: "=", value },
       ],
       limit: 1000,
@@ -718,11 +713,12 @@ export class LocalIndex implements Index {
     ex: Example,
     position: number,
     embedQuery: boolean,
+    filter: FilterTerm[],
   ): Promise<ExampleVector[]> {
     const spaces = "vector" in ex ? [this.spaceNamed(ex.space)] : this.spaces;
     const out: ExampleVector[] = [];
     for (const space of spaces) {
-      const value = await this.vectorIn(ex, space, embedQuery);
+      const value = await this.vectorIn(ex, space, embedQuery, filter);
       if (value !== null) out.push({ space: space.id, value, example: position });
     }
     if (out.length > 0) return out;
@@ -738,13 +734,64 @@ export class LocalIndex implements Index {
     throw invalid(`No indexed media for ${JSON.stringify(ex)}.`, { example: ex });
   }
 
-  async find(q: FindQuery): Promise<FindResult> {
+  private terms(q: Pick<FindQuery, "filter" | "where">): Promise<FilterTerm[]> {
     const fields = this.o.fields;
-    const terms = [
+    const filter = [
       ...(q.where === undefined ? [] : parseWhere(q.where, fields)),
       ...checkTerms(q.filter ?? [], fields),
       { field: "tree", op: "=" as const, value: this.collection },
     ];
+    return ordered({ store: this.store, filter }, fields);
+  }
+
+  async get(request: GetRequest): Promise<StoredDocument | null> {
+    const { documents } = await this.list({
+      where: request.where,
+      filter: [...(request.filter ?? []), { field: "id", op: "=", value: request.id }],
+      limit: 1,
+    });
+    return documents[0] ?? null;
+  }
+
+  async list(request: ListRequest = {}): Promise<ListResult> {
+    const { offset = 0, limit = 20 } = request;
+    if (
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 1000
+    ) {
+      throw invalid("Expected a non-negative offset and a limit from 1 to 1000.");
+    }
+    const filter = await this.terms(request);
+    const rows = await this.store.query({ filter, limit: Number.MAX_SAFE_INTEGER });
+    const unique = bestViewPerDocument(rows).sort(({ row: a }, { row: b }) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+    );
+    const end = offset + limit;
+    const documents = unique.slice(offset, end).map(({ row }) => ({
+      id: row.id,
+      uri: row.uri,
+      fields: { ...row.fields },
+      ...(row.metadata !== undefined && { metadata: row.metadata }),
+    }));
+    return { documents, ...(end < unique.length && { nextOffset: end }) };
+  }
+
+  async hasMedia(request: { sha256: string; filter?: FilterTerm[] }): Promise<boolean> {
+    const filter = await this.terms(request);
+    const rows = await this.store.query({
+      filter: [...filter, { field: "sha256", op: "=", value: request.sha256 }],
+      kinds: ["image", "audio", "video"],
+      limit: 1,
+    });
+    return rows.length > 0;
+  }
+
+  async find(q: FindQuery): Promise<FindResult> {
+    const fields = this.o.fields;
+    const terms = await this.terms(q);
     const examples = q.like === undefined ? [] : [q.like].flat();
     const limit = q.limit ?? 20;
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
@@ -768,7 +815,7 @@ export class LocalIndex implements Index {
       vectors.examples = (
         await Promise.all(
           examples.map((ex, i) =>
-            this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true),
+            this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true, terms),
           ),
         )
       ).flat();
@@ -946,7 +993,7 @@ export class LocalIndex implements Index {
   }
 
   async rank(req: RankRequest): Promise<RankResult> {
-    const r = await outliers([this.engine], req.ids);
+    const r = await outliers([this.engine], req.ids, await this.terms(req));
     return {
       members: r.members,
       ranking: r.ranking.map((m) => ({ id: m.id, distance: m.distance })),

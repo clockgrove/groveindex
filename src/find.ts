@@ -333,7 +333,7 @@ export function mergeByScore(lists: Hit[][]): Hit[] {
  * A store's filter with each `<` and `>` term on a version field resolved to the values its rows
  * (under the other terms) hold on the asked side, in version order ("2" before "10").
  */
-async function ordered(s: Searched, fields: Fields): Promise<FilterTerm[]> {
+export async function ordered(s: Searched, fields: Fields): Promise<FilterTerm[]> {
   return resolveOrdered(s.filter, fields, async (field, others) => {
     const rows = await s.store.query({ filter: others, limit: Number.MAX_SAFE_INTEGER });
     const values = rows.map(({ row }) => row.fields[field]);
@@ -523,6 +523,7 @@ export async function storedImageVector(
 export async function outliers(
   indexes: SearchIndex[],
   ids: string[],
+  filter: FilterTerm[] = [],
 ): Promise<{ members: number; ranking: RankedMember[] }> {
   for (const ix of indexes) await ix.assertSameEmbedder();
   const members: Member[] = [];
@@ -532,6 +533,7 @@ export async function outliers(
         filter: [
           { field: "tree", op: "=", value: ix.tree },
           { field: "id", op: "=", value: id },
+          ...filter,
         ],
         limit: 50,
       });

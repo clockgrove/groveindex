@@ -71,6 +71,7 @@ export interface IndexDescription {
  * vector in the named space (the first space when absent).
  */
 export type Example =
+  | { sha256: string }
   | { id: string }
   | { uri: string }
   | { image: string }
@@ -338,7 +339,29 @@ export interface FindResult {
   indexes: IndexFreshness[];
 }
 
+export interface StoredDocument {
+  id: string;
+  uri: string;
+  fields: Record<string, FieldValue>;
+  metadata?: Record<string, unknown>;
+}
+
+export interface GetRequest extends Pick<FindQuery, "where" | "filter"> {
+  id: string;
+}
+
+export interface ListRequest extends Pick<FindQuery, "where" | "filter"> {
+  offset?: number;
+  limit?: number;
+}
+
+export interface ListResult {
+  documents: StoredDocument[];
+  nextOffset?: number;
+}
+
 export interface RankRequest {
+  filter?: FilterTerm[];
   ids: string[];
 }
 
@@ -416,6 +439,9 @@ export interface Index {
   pending(request: SyncRequest): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
+  get(request: GetRequest): Promise<StoredDocument | null>;
+  list(request?: ListRequest): Promise<ListResult>;
+  hasMedia?(request: { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
   exampleVector(
@@ -499,7 +525,11 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
   if (indexes.length === 1) return first.find(query);
 
-  const described = await Promise.all(indexes.map((i) => i.describe()));
+  // A filtered credential can search but cannot read collection descriptions or vectors.
+  const described = await Promise.all(indexes.map((i) => i.describe())).catch((error) => {
+    if (error instanceof GroveIndexError && error.code === "forbidden") return [];
+    throw error;
+  });
   const base = described[0] as IndexDescription;
   for (const d of described) {
     if (JSON.stringify(spaceLabels(d)) !== JSON.stringify(spaceLabels(base))) {
@@ -515,7 +545,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   const resolved: Example[] = [];
   const callerOf: number[] = [];
   for (const [position, example] of examples.entries()) {
-    if ("vector" in example) {
+    if (described.length === 0 || "vector" in example) {
       resolved.push(example);
       callerOf.push(position);
       continue;
@@ -593,7 +623,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     ranked(fuseHits(lists).sort((a, b) => b.score - a.score || byOrigin(a, b)));
 
   const spaceIndex = (name: string | undefined): number =>
-    base.spaces.findIndex((x) => x.id === name);
+    base?.spaces.findIndex((x) => x.id === name) ?? -1;
   const ordered = [...keys.values()].sort(
     (a, b) =>
       SIGNAL_ORDER[a.signal] - SIGNAL_ORDER[b.signal] ||

@@ -122,7 +122,8 @@ export function compileFilter(terms: FilterTerm[], fields: Fields): string | und
         return `${col} IN (${t.value.map((v) => literal(v, t)).join(", ")})`;
       }
       const lit = literal(t.value, t);
-      if (t.op === "!=" && type !== "number") return `(${col} IS NULL OR ${col} != ${lit})`;
+      if (t.op === "!=" && !t.access && type !== "number")
+        return `(${col} IS NULL OR ${col} != ${lit})`;
       return `${col} ${t.op} ${lit}`;
     })
     .join(" AND ");

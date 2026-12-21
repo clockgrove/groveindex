@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { LocalIndex } from "../src/local.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { sha256Hex } from "../src/source.ts";
+import type { FilterTerm } from "../src/store.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+it("pages stored documents and resolves examples and rank only among matching rows", async (t) => {
+  const dir = await tempDir("access");
+  const index = await LocalIndex.open({
+    dir,
+    embedder: new ScriptedEmbedder(),
+    fields: { groupName: "string" },
+  });
+  t.after(async () => {
+    index.close();
+    await cleanup(dir);
+  });
+  await index.put(
+    ["c", "a", "b", "d"].map((id) => ({
+      id,
+      uri: "urn:" + id,
+      bytes: Buffer.from(id).toString("base64"),
+      mediaType: "image/png",
+      fields: id === "d" ? {} : { groupName: id === "b" ? "hidden" : "shown" },
+    })),
+  );
+  const filter: FilterTerm[] = [{ field: "groupName", op: "!=", value: "hidden", access: true }];
+  const page = await index.list({ filter, limit: 1 });
+  assert.deepEqual(page, {
+    documents: [{ id: "a", uri: "urn:a", fields: { groupName: "shown" } }],
+    nextOffset: 1,
+  });
+  assert.deepEqual(await index.list({ filter, offset: page.nextOffset }), {
+    documents: [{ id: "c", uri: "urn:c", fields: { groupName: "shown" } }],
+  });
+  assert.deepEqual(await index.get({ filter, id: "a" }), page.documents[0]);
+  assert.equal(await index.get({ filter, id: "b" }), null);
+  assert.equal(await index.get({ filter, id: "d" }), null);
+  assert.deepEqual(await index.rank({ ids: ["a", "b", "d"], filter }), { members: 1, ranking: [] });
+  const hash = (id: string) => sha256Hex(Buffer.from(id));
+  assert.equal(await index.hasMedia({ sha256: hash("b"), filter }), false);
+  assert.equal(await index.hasMedia({ sha256: hash("a"), filter }), true);
+  for (const like of [{ id: "b" }, { uri: "urn:b" }, { sha256: hash("b") }]) {
+    await assert.rejects(index.find({ filter, like }), { code: "invalid_input" });
+  }
+  assert.equal((await index.find({ filter, like: { sha256: hash("a") } })).hits.length, 2);
+  await assert.rejects(index.list({ where: "missing=value" }), { code: "invalid_input" });
+});

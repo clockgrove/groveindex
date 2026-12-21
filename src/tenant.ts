@@ -138,6 +138,8 @@ export class Tenant {
       status: (options) => index.status(options),
       pending: (request) => index.pending(request),
       heldViews: (request) => index.heldViews(request),
+      get: (request) => index.get(request),
+      list: (request) => index.list(request),
       find: (query) => index.find(query),
       exampleVector: (...args) => index.exampleVector(...args),
       rank: (request) => index.rank(request),
