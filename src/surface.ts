@@ -31,6 +31,7 @@ import { type PublicQuery, type PublicResult, searchPublic } from "./public/sear
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
 import { CLAP_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import { readProviders } from "./device.ts";
 import { loadClap } from "./clap.ts";
 import { chooseSpeech, chosenSpeech, loadSpeech, speechManifests } from "./speech.ts";
 import type { Transcriber } from "./transcriber.ts";
@@ -445,6 +446,7 @@ export async function folderStatus(
     ...(decoders !== undefined && { decoders }),
     ...(conversion !== undefined && { conversion }),
     ...(retention.length > 0 && { retention }),
+    providers: await readProviders(o.models ?? defaultModelsDir()),
     baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
       ...(o.speech !== undefined && { speech: o.speech }),
     }),
