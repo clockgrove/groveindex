@@ -99,38 +99,49 @@ export async function resolveWhere(
   store: Store,
   tree: string,
 ): Promise<FilterTerm[]> {
-  const terms: FilterTerm[] = [];
-  const dynamic = [];
-  for (const raw of [filters].flat()) {
-    const part = parts(raw, fields);
-    if (typeOf(part.field, fields)) terms.push(parseOne(raw, fields));
-    else dynamic.push({ ...part, raw });
-  }
-  if (dynamic.length === 0) return terms;
-  const sidecars = store.sidecars ? await store.sidecars(tree) : new Map<string, SidecarFields>();
-  if (!store.sidecars) {
-    const all = await store.query({
+  const parsed = [filters].flat().map((raw) => ({ ...parts(raw, fields), raw }));
+  if (parsed.every(({ field }) => (FIXED_FILTER_FIELDS as readonly string[]).includes(field)))
+    return parseWhere(filters, fields);
+
+  const rows = () =>
+    store.query({
       filter: [{ field: "tree", op: "=", value: tree }],
       limit: Number.MAX_SAFE_INTEGER,
     });
-    for (const { row } of all) if (row.sidecar) sidecars.set(row.id, row.sidecar);
+  const all = store.sidecars ? undefined : await rows();
+  const values = store.sidecars ? await store.sidecars(tree) : new Map<string, SidecarFields>();
+  for (const { row } of all ?? []) if (row.sidecar) values.set(row.id, row.sidecar);
+  const names = new Set<string>();
+  for (const fields of values.values()) for (const name of Object.keys(fields)) names.add(name);
+
+  const terms: FilterTerm[] = [];
+  const dynamic = [];
+  for (const part of parsed) {
+    if (names.has(part.field)) dynamic.push(part);
+    else terms.push(parseOne(part.raw, fields));
   }
-  const known = new Set<string>();
-  const ids: string[] = [];
-  for (const [id, values] of sidecars) {
-    let match = true;
-    for (const part of dynamic) {
-      if (Object.hasOwn(values, part.field)) known.add(part.field);
-      else {
-        match = false;
-        continue;
-      }
-      if (!matchesSidecar(values[part.field]!, part)) match = false;
+  if (dynamic.length === 0) return terms;
+  // A column and a sidecar can hold different types for the same name on different documents.
+  if (dynamic.some(({ field }) => Object.hasOwn(fields, field))) {
+    for (const { row } of all ?? (await rows())) {
+      values.set(row.id, { ...row.fields, ...row.sidecar });
     }
-    if (match) ids.push(id);
   }
-  for (const { raw, field } of dynamic) {
-    if (!known.has(field)) throw bad(raw, `Unknown filter field "${field}"`, fields);
+
+  const ids: string[] = [];
+  for (const [id, doc] of values) {
+    const match = dynamic.every((part) => {
+      const { field, op, value } = part;
+      const actual = doc[field];
+      if (actual === undefined)
+        return op === "!=" && ["string", "version"].includes(fields[field] ?? "");
+      if (fields[field] === "version" && typeof actual === "string" && (op === "<" || op === ">")) {
+        const order = compareVersions(actual, value);
+        return op === "<" ? order < 0 : order > 0;
+      }
+      return matchesSidecar(actual, part);
+    });
+    if (match) ids.push(id);
   }
   return [...terms, { field: "id", op: "in", value: ids }];
 }
