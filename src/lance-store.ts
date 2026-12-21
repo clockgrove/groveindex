@@ -448,28 +448,51 @@ export class LanceStore implements Store {
     )
       return [];
     const names = new Set(await (await this.connection()).tableNames());
-    const found = new Map<string, CollectionRecord>();
-    const entry = (name: string): CollectionRecord => {
-      let e = found.get(name);
-      if (!e) found.set(name, (e = { name, documents: 0, builtFrom: null }));
-      return e;
-    };
-    for (const name of [...names].sort()) {
-      const kind = /^(sources|built)_(.+)$/.exec(name);
-      if (!kind || !names.has(`rows_${kind[2]}`)) continue;
-      const t = await this.table(name, "read");
-      if (!t) continue;
-      const rows = (await t
-        .query()
-        .select(kind[1] === "built" ? ["tree", "head", "at"] : ["tree"])
-        .toArray()) as Record<string, unknown>[];
-      for (const o of rows) {
-        const e = entry(o.tree as string);
-        if (kind[1] === "built") e.builtFrom = { head: o.head as string, at: o.at as string };
-        else e.documents += 1;
+    // A store keeps one sources/built pair per table layout (embedders and fields). A store
+    // opened with a layout (an index's) counts only its own; one opened without (a listing
+    // from a store spec) takes, per collection, the layout whose ledgers were written last.
+    const own = this.rowsName.slice("rows_".length);
+    const layouts =
+      this.spaces.length > 0
+        ? [own]
+        : [...names].flatMap((n) => {
+            const m = /^rows_(.+)$/.exec(n);
+            return m ? [m[1]!] : [];
+          });
+    const chosen = new Map<string, { at: number; record: CollectionRecord }>();
+    for (const layout of layouts.sort()) {
+      if (!names.has(`rows_${layout}`)) continue;
+      const found = new Map<string, CollectionRecord>();
+      const entry = (name: string): CollectionRecord => {
+        let e = found.get(name);
+        if (!e) found.set(name, (e = { name, documents: 0, builtFrom: null }));
+        return e;
+      };
+      let at = 0;
+      for (const kind of ["sources", "built"] as const) {
+        const t = names.has(`${kind}_${layout}`)
+          ? await this.table(`${kind}_${layout}`, "read")
+          : undefined;
+        if (!t) continue;
+        for (const v of await t.listVersions()) at = Math.max(at, new Date(v.timestamp).getTime());
+        const rows = (await t
+          .query()
+          .select(kind === "built" ? ["tree", "head", "at"] : ["tree"])
+          .toArray()) as Record<string, unknown>[];
+        for (const o of rows) {
+          const e = entry(o.tree as string);
+          if (kind === "built") e.builtFrom = { head: o.head as string, at: o.at as string };
+          else e.documents += 1;
+        }
+      }
+      for (const record of found.values()) {
+        const prior = chosen.get(record.name);
+        if (!prior || at >= prior.at) chosen.set(record.name, { at, record });
       }
     }
-    return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return [...chosen.values()]
+      .map((c) => c.record)
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {

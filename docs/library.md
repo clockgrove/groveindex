@@ -364,7 +364,7 @@ An object-store `uri` is `s3://bucket/prefix` or `file://`; any other scheme is 
 `listCollections(store)` lists the collections in a store, sorted by name, without opening an index or loading a model. `store` is a store spec (`{ dir }`, a `file://` or `s3://` `uri` with `options`, `credentialsEnv` and `env` as above, including an S3-compatible store such as Cloudflare R2 through `options.endpoint`) or an open `Store`, `{ memory: true }` included. Each entry is `{ name, spaces, documents, builtFrom }`:
 
 - `spaces` are the store's recorded embedders, `{ id, revision, dimension, retention? }`, shared by every collection in the store.
-- `documents` is the count the store's sources ledger records, what `status().documents` reports, read without scanning rows.
+- `documents` is the count the store's sources ledger records, read without scanning rows. A store keeps one ledger per table layout (the index's embedders and fields), so the count is taken from one layout, never summed: `Index.collections()` and an open `Store` count in their own layout, what `status().documents` reports; a listing from a store spec takes, for each collection, the layout written last. `builtFrom` comes from the same layout.
 - `builtFrom` is `{ head, at }`, or `null` when none is recorded.
 
 It never writes: an empty store, or a folder that does not exist, lists `[]`. A URL that cannot be opened (an unsupported scheme, a credential variable not named or not set) is `store_settings_invalid`, as in `openStore`. `Store.collections()` returns the `{ name, documents, builtFrom }` records, and `Index.collections()` the listing of the index's own store.

@@ -5,6 +5,7 @@ import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { listCollections } from "../src/collections.ts";
 import { GroveIndexError } from "../src/errors.ts";
+import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { openStore, type StoreSpec } from "../src/open-store.ts";
@@ -77,6 +78,32 @@ describe("listCollections", () => {
     ];
     assert.deepEqual(await listCollections({ uri }), expected);
     assert.deepEqual(await listCollections({ dir }), expected);
+  });
+
+  it("counts each collection in one table layout when the store holds two", async () => {
+    const two = join(parent, "two-layouts");
+    const folder = (await openStore(
+      { dir: two },
+      { embedder, fields: FOLDER_FIELDS },
+    )) as LanceStore;
+    await fill(folder, { notes: 2 });
+    await new Promise((r) => setTimeout(r, 20));
+    const plain = (await openStore({ dir: two }, { embedder, fields: {} })) as LanceStore;
+    await fill(plain, { notes: 1 });
+    try {
+      const counts = (records: { name: string; documents: number }[]) =>
+        records.map((r) => [r.name, r.documents]);
+      // An index counts in its own layout, as its status() does.
+      assert.deepEqual(counts(await folder.collections()), [["notes", 2]]);
+      assert.deepEqual((await folder.sources("notes")).length, 2);
+      assert.deepEqual(counts(await plain.collections()), [["notes", 1]]);
+      assert.deepEqual((await plain.sources("notes")).length, 1);
+      // A listing from the spec takes the layout written last.
+      assert.deepEqual(counts(await listCollections({ dir: two })), [["notes", 1]]);
+    } finally {
+      folder.close();
+      plain.close();
+    }
   });
 
   it("lists nothing for an empty folder, and for a missing one without creating it", async () => {

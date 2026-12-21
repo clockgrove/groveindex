@@ -199,10 +199,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     c.json({ resolvesHashes: blobs !== undefined } satisfies Capabilities),
   );
   app.get(COLLECTIONS_PATH, async (c) => {
+    // A served collection is counted in its own index's table layout; any other, in the
+    // first served index's that lists it.
     const byName = new Map<string, CollectionInfo>();
-    for (const index of indexes.values()) {
+    for (const [name, index] of indexes) {
       for (const info of await index.collections()) {
-        if (!byName.has(info.name)) byName.set(info.name, info);
+        if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
       }
     }
     const collections = [...byName.values()].sort((a, b) =>

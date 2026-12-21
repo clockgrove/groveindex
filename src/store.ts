@@ -172,7 +172,10 @@ export interface EmbedderRecord {
 /** One collection (tree) a store holds, as its own ledgers record it. */
 export interface CollectionRecord {
   name: string;
-  /** documents the store's sources ledger records for it */
+  /**
+   * documents the store's sources ledger records for it, in one table layout: the store's own
+   * when it was opened with one, else the layout whose ledgers were written last
+   */
   documents: number;
   builtFrom: BuiltFrom | null;
 }
