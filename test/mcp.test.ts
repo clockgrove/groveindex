@@ -1,3 +1,4 @@
+import { bearer, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -14,7 +15,7 @@ import { spokenWav } from "./helpers/wav.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_TEST_KEY";
-const KEY = "secret-key";
+const KEY = bearer;
 
 const FILES: Record<string, string> = {
   "lamps/red-lantern.png": "red lantern glowing on a wooden porch",
@@ -195,8 +196,8 @@ describe("the MCP server over Streamable HTTP", () => {
         folder,
         "--models",
         join(folder, "..", "no-models-here"),
-        "--key-env",
-        KEY_VAR,
+        "--config",
+        await configFile(),
       ],
       { cwd: ROOT, env: { ...process.env, [KEY_VAR]: KEY } },
     );

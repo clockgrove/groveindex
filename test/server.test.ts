@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
 import { findAcross, type Index, type SyncRequest, syncSource } from "../src/contract.ts";
@@ -9,7 +10,7 @@ import { type Source, type SourceDocument, sha256Hex } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS, viewSource, withHead } from "./helpers/source.ts";
 
-const TEST_KEY = "server-test-key";
+const TEST_KEY = bearer;
 const KEY_VARIABLE = "GROVEINDEX_SERVER_TEST_KEY";
 const WRONG_KEY_VARIABLE = "GROVEINDEX_SERVER_TEST_WRONG_KEY";
 process.env[KEY_VARIABLE] = TEST_KEY;
@@ -73,7 +74,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
   }
 
   async function serve(index: Index) {
-    const server = await startServer({ indexes: [index], key: TEST_KEY, host: "127.0.0.1" });
+    const server = await startServer({ indexes: [index], keys, host: "127.0.0.1" });
     servers.push(server);
     return server;
   }
@@ -141,14 +142,11 @@ describe("a GroveIndex server over loopback HTTP", () => {
 
   it("refuses to start without an API key", async () => {
     const inner = await local("project");
-    await assert.rejects(
-      startServer({ indexes: [inner], keyVariable: "GROVEINDEX_SERVER_TEST_UNSET" }),
-      (e: unknown) => {
-        assert.ok(e instanceof GroveIndexError);
-        assert.equal(e.code, "invalid_input");
-        return true;
-      },
-    );
+    await assert.rejects(startServer({ indexes: [inner], keys: [] }), (e: unknown) => {
+      assert.ok(e instanceof GroveIndexError);
+      assert.equal(e.code, "invalid_input");
+      return true;
+    });
   });
 
   it("carries errors across intact: code, message, hint and details", async () => {
@@ -387,7 +385,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     };
     const server = await startServer({
       indexes: [await open("a"), await open("b")],
-      key: TEST_KEY,
+      keys,
       host: "127.0.0.1",
     });
     servers.push(server);
@@ -431,7 +429,7 @@ describe("a GroveIndex server's /mcp route", () => {
     const seen: { method: string; body: string }[] = [];
     const server = await startServer({
       indexes: [],
-      keyVariable: KEY_VARIABLE,
+      keys,
       port: 0,
       ...(withMcp && {
         mcp: async (request: Request) => {

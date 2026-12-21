@@ -9,6 +9,7 @@ Start with the [README](../README.md) to install GroveIndex and run a first sear
 | [Library reference](library.md)       | Look up an export, the `Index` contract, a query, a hit or a filter                     |
 | [Agent push](agents.md)               | Put a web scrape, a crawl, a retrieve or a blob fetch, or a saved result by path        |
 | [Recipes](recipes.md)                 | Index your own catalog, push agent content, serve, store remotely, search public images |
+| [Access](access.md)                   | Create keys and restrict operations, collections and documents                          |
 | [HTTP server](server.md)              | Call the server, choose a sync mode, read media by hash                                 |
 | [MCP server](mcp.md)                  | Connect an agent and learn each tool's input and result                                 |
 | [Errors](errors.md)                   | Find what an error code means and how to fix it                                         |

@@ -168,6 +168,9 @@ export class Tenant {
       status: (options) => this.read(() => index.status(options)),
       pending: (request) => this.read(() => index.pending(request)),
       heldViews: (request) => this.read(() => index.heldViews(request)),
+      get: (request) => this.read(() => index.get(request)),
+      list: (request) => this.read(() => index.list(request)),
+      hasMedia: (request) => this.read(() => index.hasMedia?.(request) ?? Promise.resolve(false)),
       findWithExamples: (query, examples, resolve) =>
         this.read(async () => {
           const q = checkedQuery(this.caps, query);

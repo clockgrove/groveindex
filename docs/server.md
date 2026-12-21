@@ -4,17 +4,16 @@ The API key selects the server's single tenant, `default`, before any request is
 
 ## Start it
 
-From the command line, over a folder:
+First [configure keys](access.md). From the command line, over a folder:
 
 ```sh
-export GROVEINDEX_API_KEY=change-me
-gidx serve --folder ~/photos --port 7700
+gidx serve --config server.json --folder ~/photos --port 7700
 ```
 
 To serve the store root directly, use `--store ~/photos/.gidx` or a `file://` URL. For S3 or R2, set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, for temporary credentials, `AWS_SESSION_TOKEN`. To name other variables use [`--store-credential`](cli.md#gidx-serve). The [blob source](#read-media-by-hash) is configured separately.
 
 ```sh
-gidx serve --store s3://bucket/indexes/photos \
+gidx serve --config server.json --store s3://bucket/indexes/photos \
   --store-endpoint https://s3.example.com --store-region auto \
   --collection photos --host --body-limit 8388608
 ```
@@ -26,24 +25,24 @@ From code, [open a store](library.md#server-and-blob-source) or pass existing in
 ```ts
 import { startServer } from "@clockgrove/groveindex";
 
-const server = await startServer({ indexes: [photos, notes], port: 7700 });
+const server = await startServer({ keys: config.keys, indexes: [photos, notes], port: 7700 });
 console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option        | Default              | What it is                                                                                               |
-| ------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
-| `store`       | unless `indexes`     | The store to open. The server closes its index on shutdown.                                              |
-| `collection`  | `default`            | The collection to serve from `store`.                                                                    |
-| `indexes`     | unless `store`       | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
-| `key`         | none                 | The API key. When absent, read from the variable `keyVariable` names.                                    |
-| `keyVariable` | `GROVEINDEX_API_KEY` | The environment variable holding the key.                                                                |
-| `host`        | `127.0.0.1`          | The address to listen on.                                                                                |
-| `port`        | `0` (any free port)  | The port.                                                                                                |
-| `bodyLimit`   | 256 MiB              | The largest request body, in bytes (1 to 268435456).                                                     |
-| `blobSource`  | none                 | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
-| `mcp`         | none                 | A web-standard request handler served at `/mcp` behind the same key.                                     |
-| `mcpForIndex` | none                 | Builds a handler from one queued index and its private state directory.                                  |
+| Option        | Default             | What it is                                                                                               |
+| ------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
+| `store`       | unless `indexes`    | The store to open. The server closes its index on shutdown.                                              |
+| `collection`  | `default`           | The collection to serve from `store`.                                                                    |
+| `indexes`     | unless `store`      | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
+| `keys`        | required            | Configured API key entries.                                                                              |
+| `signingKeys` | none                | Public signing-key entries.                                                                              |
+| `host`        | `127.0.0.1`         | The address to listen on.                                                                                |
+| `port`        | `0` (any free port) | The port.                                                                                                |
+| `bodyLimit`   | 256 MiB             | The largest request body, in bytes (1 to 268435456).                                                     |
+| `blobSource`  | none                | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
+| `mcp`         | none                | A web-standard request handler served at `/mcp` behind the same key.                                     |
+| `mcpForIndex` | none                | Builds a handler from one queued index and its private state directory.                                  |
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
@@ -91,20 +90,23 @@ A query over any size or count cap returns HTTP 400 (`invalid_input`). A read ar
 
 Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
 
-| Operation        | Body                                   | Answer             |
-| ---------------- | -------------------------------------- | ------------------ |
-| `find`           | a `FindQuery`                          | `FindResult`       |
-| `put`            | `{ documents, client?, transcriber? }` | `PutResult`        |
-| `remove`         | `{ ids }`                              | `{ removed }`      |
-| `rank`           | `{ ids }`                              | `RankResult`       |
-| `status`         | `{ checkDrift? }`                      | `IndexStatus`      |
-| `describe`       | `{}`                                   | `IndexDescription` |
-| `sync`           | a `SyncRequest`                        | `SyncResult`       |
-| `pending`        | a `SyncRequest`                        | `PendingResult`    |
-| `held-views`     | `{ views, kind? }`                     | `{ views }`        |
-| `example-vector` | `{ example, space?, embedQuery? }`     | `{ vector }`       |
+| Operation        | Body                                   | Answer                         |
+| ---------------- | -------------------------------------- | ------------------------------ |
+| `find`           | a `FindQuery`                          | `FindResult`                   |
+| `put`            | `{ documents, client?, transcriber? }` | `PutResult`                    |
+| `remove`         | `{ ids }`                              | `{ removed }`                  |
+| `get`            | `{ id, where?, filter? }`              | Stored document or `null`      |
+| `list`           | `{ limit?, offset?, where?, filter? }` | `{ documents, nextOffset? }`   |
+| `media`          | `{ sha256, filter? }`                  | Raw bytes from the blob source |
+| `rank`           | `{ ids, filter? }`                     | `RankResult`                   |
+| `status`         | `{ checkDrift? }`                      | `IndexStatus`                  |
+| `describe`       | `{}`                                   | `IndexDescription`             |
+| `sync`           | a `SyncRequest`                        | `SyncResult`                   |
+| `pending`        | a `SyncRequest`                        | `PendingResult`                |
+| `held-views`     | `{ views, kind? }`                     | `{ views }`                    |
+| `example-vector` | `{ example, space?, embedQuery? }`     | `{ vector }`                   |
 
-`GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, every collection in the store whether served or not. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
+`GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, limited to the permitted collection names. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
 
 `GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`: whether the server has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
@@ -133,7 +135,7 @@ In both modes, an unchanged document sends no content.
 
 ## Put and files
 
-The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
+The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --config server.json --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
 
 ## FFmpeg sandbox
 
@@ -166,13 +168,14 @@ Only install custom converters you trust. The sandbox handles GroveConvert's med
 With a blob source, a client can send a view as its hash and media type alone, `{ view, sha256, mediaType }`, and the server reads the bytes itself. The source is read-only and content-addressed: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash. That layout is the only contract between the source and the server. The server opens the source through [GroveStore](https://github.com/clockgrove/grovestore) (`@clockgrove/grovestore`, a dependency of GroveIndex).
 
 ```sh
-gidx serve --folder ~/photos \
+gidx serve --config server.json --folder ~/photos \
   --blob-source s3://media-bucket/blobs --blob-endpoint https://s3.example.com --blob-region auto \
   --blob-credential accessKeyId=BLOB_KEY_ID --blob-credential secretAccessKey=BLOB_SECRET
 ```
 
 ```ts
 await startServer({
+  keys: config.keys,
   indexes: [photos],
   blobSource: {
     uri: "s3://media-bucket/blobs",

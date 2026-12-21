@@ -339,7 +339,7 @@ async function* scan(store: Store, filter: FilterTerm[]): AsyncIterable<Hit[]> {
   }
 }
 
-async function* pages({ store, filter }: Searched, fields: Fields): AsyncIterable<Hit[]> {
+export async function* pages({ store, filter }: Searched, fields: Fields): AsyncIterable<Hit[]> {
   const ordered = filter.filter((t) => versionOrder(t, fields));
   const plain = filter.filter((t) => !versionOrder(t, fields));
   for await (const page of scan(store, plain)) {
@@ -574,6 +574,7 @@ export async function storedImageVector(
 export async function outliers(
   indexes: SearchIndex[],
   ids: string[],
+  filter: FilterTerm[] = [],
 ): Promise<{ members: number; ranking: RankedMember[] }> {
   for (const ix of indexes) await ix.assertSameEmbedder();
   const members: Member[] = [];
@@ -583,6 +584,7 @@ export async function outliers(
         filter: [
           { field: "tree", op: "=", value: ix.tree },
           { field: "id", op: "=", value: id },
+          ...filter,
         ],
         limit: 50,
       });

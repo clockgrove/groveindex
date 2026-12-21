@@ -1,6 +1,11 @@
 /** The remote backend of the index contract: a GroveIndex server reached by URL and API key. */
+import type { FilterTerm } from "./store.ts";
 import type { CollectionInfo } from "./collections.ts";
 import {
+  type GetRequest,
+  type ListRequest,
+  type ListResult,
+  type StoredDocument,
   type Example,
   type FindQuery,
   type FindResult,
@@ -180,6 +185,14 @@ export class RemoteIndex implements Index {
     return this.call("held-views", request);
   }
 
+  get(request: GetRequest): Promise<StoredDocument | null> {
+    return this.call("get", request);
+  }
+
+  list(request: ListRequest = {}): Promise<ListResult> {
+    return this.call("list", request);
+  }
+
   async find(query: FindQuery): Promise<FindResult> {
     const result = await this.call<FindResult>("find", query);
     return {
@@ -188,16 +201,32 @@ export class RemoteIndex implements Index {
     };
   }
 
+  findTogether(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined {
+    const collections: string[] = [];
+    for (const index of indexes) {
+      if (
+        !(index instanceof RemoteIndex) ||
+        index.url !== this.url ||
+        index.key !== this.key ||
+        index.fetcher !== this.fetcher
+      )
+        return undefined;
+      collections.push(index.collection);
+    }
+    return this.find({ ...query, collections });
+  }
+
   async exampleVector(
     example: Example,
     space?: string,
-    options?: { embedQuery?: boolean },
+    options?: { embedQuery?: boolean; filter?: FilterTerm[] },
   ): Promise<number[] | null> {
     return (
       await this.call<{ vector: number[] | null }>("example-vector", {
         example,
         ...(space !== undefined && { space }),
         ...(options?.embedQuery === true && { embedQuery: true }),
+        ...(options?.filter && { filter: options.filter }),
       })
     ).vector;
   }

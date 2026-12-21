@@ -107,9 +107,10 @@ export type FilterOp = "=" | "!=" | "<" | ">" | "<=" | ">=" | "has" | "in";
  * A parsed filter term; a store never receives an unparsed string. All terms must match. `in`
  * keeps a row whose field is one of `value` (an empty list keeps none).
  */
-export type FilterTerm =
+export type FilterTerm = { access?: boolean } & (
   | { field: string; op: Exclude<FilterOp, "in">; value: Scalar }
-  | { field: string; op: "in"; value: Scalar[] };
+  | { field: string; op: "in"; value: Scalar[] }
+);
 
 export interface StoreQuery {
   /** Rank by cosine similarity of this vector against the rows' vectors in `space`; rows with none there are skipped. */

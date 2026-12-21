@@ -1,3 +1,4 @@
+import { bearer, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
@@ -10,7 +11,7 @@ import { serveWeb, type WebFixture } from "./helpers/web.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const KEY_VAR = "GIDX_WEB_CLI_KEY";
-const env = { ...process.env, [KEY_VAR]: "web-key" };
+const env = { ...process.env, [KEY_VAR]: bearer };
 
 interface Run {
   code: number;
@@ -183,8 +184,8 @@ describe("gidx index --urls against gidx serve", () => {
         join(dir, "index"),
         "--folder",
         dir,
-        "--key-env",
-        KEY_VAR,
+        "--config",
+        await configFile(),
       ],
       { cwd: ROOT, env },
     );
