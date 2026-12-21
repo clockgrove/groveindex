@@ -3,6 +3,7 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
+import { checkDeadline } from "./deadline.ts";
 import { AUDIO_RATE, decodeWav, encodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
@@ -314,6 +315,7 @@ function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
   const takes = inputsOf(space);
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
+    checkDeadline();
     if (!takes.includes(p.modality)) continue;
     const view = VECTOR_TAG[p.modality];
     const key = vecKey(p.sha256, view);
@@ -348,13 +350,16 @@ async function missingBy(
 > {
   return Promise.all(
     spaces.map(async (space) => {
+      checkDeadline();
       const wanted = wantedBy(space, pieces);
       const cached = new Map<string, Float32Array>();
       const segmented = new Map<string, JobSegment[]>();
       const submitted = new Set<string>();
       const ek = embedderKey(space);
       if (wanted.size > 0) {
+        checkDeadline();
         for (const c of await store.cachedVectors(ek, [...wanted.values()])) {
+          checkDeadline();
           cached.set(vecKey(c.sha256, c.view), c.vec);
         }
       }
@@ -365,23 +370,28 @@ async function missingBy(
           )
         : [];
       if (jobs && asked.length > 0) {
+        checkDeadline();
         const records = await store.jobs(
           ek,
           asked.map(([, w]) => w),
         );
         const wantedViews: { sha256: string; view: string }[] = [];
         for (const r of records) {
+          checkDeadline();
           r.segments?.forEach((_, i) =>
             wantedViews.push({ sha256: r.sha256, view: `${r.view}#s${i}` }),
           );
         }
         const vectors = new Map<string, Float32Array>();
         if (wantedViews.length > 0) {
+          checkDeadline();
           for (const c of await store.cachedVectors(ek, wantedViews)) {
+            checkDeadline();
             vectors.set(vecKey(c.sha256, c.view), c.vec);
           }
         }
         for (const r of records) {
+          checkDeadline();
           if (!r.segments) {
             submitted.add(vecKey(r.sha256, r.view));
             continue;
@@ -506,6 +516,7 @@ function measureOf(wanted: Wanted[], m: Measure): Measured {
   const plus = (sum: number | undefined, n: number | undefined) =>
     sum === undefined || n === undefined ? undefined : sum + n;
   for (const w of wanted) {
+    checkDeadline();
     if (w.modality === "text") tokens = plus(tokens, m.tokens?.(w.content as string));
     else if (w.modality === "image")
       pixels = plus(pixels, w.pixels ?? imagePixels(w.content as Uint8Array));
@@ -555,7 +566,9 @@ export async function pendingWork(o: {
 }): Promise<PendingWork> {
   const { store, source, fields, tree } = o;
   const items = await source.list();
+  checkDeadline();
   const all = await store.sources(tree);
+  checkDeadline();
   assertNotHeldElsewhere(all, items, originOf(source));
   const known = new Map(
     (o.rebuild ? [] : all.filter((s) => s.origin === originOf(source))).map((s) => [s.path, s]),
@@ -570,7 +583,9 @@ export async function pendingWork(o: {
   const changed: string[][] = [];
   let transcribeSeconds = 0;
   for (const item of stale) {
+    checkDeadline();
     const loaded = await source.load(item);
+    checkDeadline();
     const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
     const suffix = contextSuffix(loaded.views);
     hashed.set(hashKey(tree, item), { sha256, suffix });
@@ -592,9 +607,11 @@ export async function pendingWork(o: {
     o.embedders,
     pieces,
   )) {
+    checkDeadline();
     const work: SpaceWork = { space: space.id, images: 0, texts: 0, audio: 0, video: 0 };
     const todo: Wanted[] = [];
     for (const [k, w] of wanted) {
+      checkDeadline();
       // A submitted job is only polled: nothing of it is sent again, so nothing of it is counted.
       if (cached.has(k) || segmented.has(k) || submitted.has(k) || w.content === undefined) {
         continue;
@@ -607,6 +624,7 @@ export async function pendingWork(o: {
         windows.add(w.sha256);
       } else work.texts++;
     }
+    checkDeadline();
     if (isHosted(space) && !(await storedCanary(store, space))) {
       work.texts++;
       todo.push({
@@ -616,10 +634,12 @@ export async function pendingWork(o: {
         content: CANARY_TEXT,
       });
     }
+    checkDeadline();
     const m = o.measure?.(space);
     if (m) work.measured = measureOf(todo, m);
     spaces.push(work);
   }
+  checkDeadline();
   const fingerprint = sha256Hex(
     JSON.stringify({
       changed: changed.sort(),

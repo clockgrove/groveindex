@@ -1,3 +1,4 @@
+import { checkDeadline } from "./deadline.ts";
 import type { SpaceDrift } from "./contract.ts";
 import { cosine, type Embedder, embedderKey, hostedOf } from "./embedder.ts";
 import { sha256Hex } from "./source.ts";
@@ -43,13 +44,16 @@ export async function storeCanaries(store: Store, spaces: Embedder[]): Promise<n
 export async function checkDrift(store: Store, spaces: Embedder[]): Promise<SpaceDrift[]> {
   const out: SpaceDrift[] = [];
   for (const space of spaces) {
+    checkDeadline();
     if (!isHosted(space)) continue;
     const stored = await storedCanary(store, space);
+    checkDeadline();
     if (!stored) {
       out.push({ space: space.id, cosine: null });
       continue;
     }
     const [fresh] = await space.embedTexts([CANARY_TEXT]);
+    checkDeadline();
     out.push({ space: space.id, cosine: fresh ? cosine(stored, fresh) : null });
   }
   return out;

@@ -1,4 +1,5 @@
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
+import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
@@ -298,7 +299,10 @@ export function mcpSetup(
 /** The converters a call names and those the collection's settings name, each once. */
 async function namedConverters(index: Index, o: FolderOptions): Promise<FolderOptions> {
   const convertWith = [
-    ...new Set([...(o.convertWith ?? []), ...((await index.describe()).convertWith ?? [])]),
+    ...new Set([
+      ...(o.convertWith ?? []),
+      ...((await index.describe(readOptions())).convertWith ?? []),
+    ]),
   ];
   return { ...o, convertWith };
 }
@@ -320,10 +324,15 @@ export async function indexFolder(
 export async function pendingFolder(
   index: Index,
   folder: string,
-  { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
+  { rebuild, ...o }: { rebuild?: boolean } & FolderOptions & ReadOptions = {},
 ): Promise<PendingResult> {
-  const source = folderSourceFor(folder, await namedConverters(index, o));
-  return pendingSource(index, source, rebuild === undefined ? {} : { rebuild });
+  return withDeadline(o, async () => {
+    const source = folderSourceFor(folder, await namedConverters(index, o));
+    return pendingSource(index, source, {
+      ...readOptions(),
+      ...(rebuild !== undefined && { rebuild }),
+    });
+  });
 }
 
 export function indexFeeds(
@@ -424,34 +433,39 @@ export function surfaceCapture(
 export async function folderStatus(
   index: Index,
   folder: string,
-  { checkDrift, ...o }: FolderOptions & { checkDrift?: boolean } = {},
+  { checkDrift, ...o }: FolderOptions & { checkDrift?: boolean } & ReadOptions = {},
 ): Promise<IndexStatus> {
-  const {
-    decoders: _theirs,
-    conversion: _own,
-    retention: theirRetention,
-    ...status
-  } = await index.status(checkDrift === true ? { checkDrift } : {});
-  const source = folderSourceFor(folder, await namedConverters(index, o));
-  const decoders = source.decoders?.();
-  const conversion = await source.conversionStatus?.();
-  const retention = [
-    ...(theirRetention ?? []).filter((r) => r.kind === "embedder"),
-    ...(conversion?.retention ?? []).map((r) => ({
-      kind: "converter" as const,
-      id: r.converter,
-      retention: r.retention,
-    })),
-  ];
-  return {
-    ...status,
-    ...(decoders !== undefined && { decoders }),
-    ...(conversion !== undefined && { conversion }),
-    ...(retention.length > 0 && { retention }),
-    baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
-      ...(o.speech !== undefined && { speech: o.speech }),
-    }),
-  };
+  return withDeadline(o, async () => {
+    const {
+      decoders: _theirs,
+      conversion: _own,
+      retention: theirRetention,
+      ...status
+    } = await index.status({ ...readOptions(), ...(checkDrift === true && { checkDrift }) });
+    const source = folderSourceFor(folder, await namedConverters(index, o));
+    checkDeadline();
+    const decoders = source.decoders?.();
+    checkDeadline();
+    const conversion = await source.conversionStatus?.();
+    checkDeadline();
+    const retention = [
+      ...(theirRetention ?? []).filter((r) => r.kind === "embedder"),
+      ...(conversion?.retention ?? []).map((r) => ({
+        kind: "converter" as const,
+        id: r.converter,
+        retention: r.retention,
+      })),
+    ];
+    return {
+      ...status,
+      ...(decoders !== undefined && { decoders }),
+      ...(conversion !== undefined && { conversion }),
+      ...(retention.length > 0 && { retention }),
+      baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
+        ...(o.speech !== undefined && { speech: o.speech }),
+      }),
+    };
+  });
 }
 
 /**

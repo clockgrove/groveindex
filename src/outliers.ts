@@ -4,6 +4,7 @@
  * never a verdict: it tracks subject and pose as much as style, so a caller decides which of the
  * most distant members are really different.
  */
+import { checkDeadline } from "./deadline.ts";
 /** A set smaller than this has no spread to rank. */
 const MIN_MEMBERS = 3;
 
@@ -43,6 +44,7 @@ export function findOutliers(members: readonly Member[]): RankedMember[] {
   const sums = members.map(() => 0);
   for (let i = 0; i < members.length; i++)
     for (let j = i + 1; j < members.length; j++) {
+      checkDeadline();
       const d = distance((members[i] as Member).vector, (members[j] as Member).vector);
       sums[i] = (sums[i] as number) + d;
       sums[j] = (sums[j] as number) + d;

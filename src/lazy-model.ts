@@ -1,3 +1,4 @@
+import { checkDeadline } from "./deadline.ts";
 import type { Embedder } from "./embedder.ts";
 import type { ModelManifest } from "./model-manifest.ts";
 import { requireDimension } from "./siglip2.ts";
@@ -8,8 +9,9 @@ function deferred<T>(load: () => Promise<T>) {
   let loaded = false;
   return {
     ready: () => loaded,
-    get: () =>
-      (pending ??= load().then(
+    async get() {
+      checkDeadline();
+      const result = await (pending ??= load().then(
         (model) => {
           loaded = true;
           return model;
@@ -18,7 +20,10 @@ function deferred<T>(load: () => Promise<T>) {
           pending = undefined;
           throw error;
         },
-      )),
+      ));
+      checkDeadline();
+      return result;
+    },
   };
 }
 
