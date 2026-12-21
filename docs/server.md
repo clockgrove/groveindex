@@ -95,6 +95,8 @@ An unknown collection, operation or route is 404 with `invalid_input`. A body th
 
 Writes (`sync`, `put`, `remove`) run one at a time within the tenant. Reads run alongside them. The local write lock does not coordinate separate servers writing to an S3 root. Run one writer per root.
 
+The first write creates the [format record](concepts.md#index-format) in the store root. The `status` response includes it as `format`, with `formatVersion` and the most recent writer's `groveIndexVersion` and `lanceVersion`. If an existing index lacks a valid record or its format is unsupported, reads and writes return HTTP 409 `index_format_unsupported`. The server leaves the index unchanged.
+
 ## Errors
 
 An error crosses as:

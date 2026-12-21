@@ -145,3 +145,17 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 - **`remote`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
 
 One writer writes at a time. A writer waits for the lock up to `lockTimeoutMs` (60 seconds by default), then fails with `store_locked`. A server runs one write at a time across all its collections.
+
+### Index format
+
+The first write to an empty LanceDB store creates a one-row `index_format` table at the store root, shared by all collections. Each write records the GroveIndex and LanceDB versions that wrote the index. The format version determines whether the index is readable.
+
+`index.status()` reports the record in `format`, and `gidx status` shows the same values.
+
+| Field               | Meaning                                       |
+| ------------------- | --------------------------------------------- |
+| `formatVersion`     | The index format. GroveIndex reads format 1.  |
+| `groveIndexVersion` | The last writer's GroveIndex version.         |
+| `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
+
+An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409).
