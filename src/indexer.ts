@@ -11,9 +11,11 @@ import {
   type EmbedderInput,
   embedderKey,
   hostedOf,
-  inputsOf,
+  indexedInputs,
+  passageModelOf,
   type JobSegment,
 } from "./embedder.ts";
+import { passageInput, passages, type PassageModel } from "./passages.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
 import {
   type Anchor,
@@ -235,6 +237,7 @@ interface Piece {
   /** What is embedded: bytes for an image or audio, a string for text; none when the view carries none. */
   content?: Uint8Array | string;
   context?: string;
+  passage?: { sha256: string; content: string };
   /** Original passage text. */
   text: string;
   /** An image's width times height, as the view says. */
@@ -244,7 +247,16 @@ interface Piece {
 }
 
 /** With `counting`, a media view without bytes still counts as content to embed. */
-function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] {
+function piecesOf(
+  views: LoadedView[],
+  item: SourceDocument,
+  fields: Fields,
+  model: PassageModel | undefined,
+  counting = false,
+): Piece[] {
+  const anchored =
+    model && item.textInViews && views.some((v) => modalityOf(viewKind(v)) === "text");
+  const text = anchored ? "" : documentText(item, fields);
   const pieces: Piece[] = views.map((v) => {
     const kind = viewKind(v);
     const modality = modalityOf(kind);
@@ -266,6 +278,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
       ...(v.seconds !== undefined && { seconds: v.seconds }),
     };
   });
+  if (anchored) return pieces;
   pieces.push({
     view: views[0]?.view ?? "",
     // A document without views has only this row, keyed by the empty view.
@@ -300,20 +313,21 @@ interface Wanted {
 }
 
 /** The distinct content one space embeds or reads from its cache for these pieces, by cache key. */
-function wantedBy(space: Embedder, pieces: Piece[]): Map<string, Wanted> {
-  const takes = inputsOf(space);
+function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<string, Wanted> {
+  const takes = indexedInputs(space, spaces);
   const out = new Map<string, Wanted>();
   for (const p of pieces) {
     if (!takes.includes(p.modality)) continue;
     const view = VECTOR_TAG[p.modality];
-    const key = vecKey(p.sha256, view);
-    if (p.content === undefined && out.has(key)) continue;
+    const { sha256, content } = space.passageModel && p.passage ? p.passage : p;
+    const key = vecKey(sha256, view);
+    if (content === undefined && out.has(key)) continue;
     const seconds = secondsOf(p.anchor) ?? p.seconds;
     out.set(key, {
-      sha256: p.sha256,
+      sha256,
       view,
       modality: p.modality,
-      ...(p.content !== undefined && { content: p.content }),
+      ...(content !== undefined && { content }),
       ...(seconds !== undefined && { seconds }),
       ...(p.pixels !== undefined && { pixels: p.pixels }),
     });
@@ -338,7 +352,7 @@ async function missingBy(
 > {
   return Promise.all(
     spaces.map(async (space) => {
-      const wanted = wantedBy(space, pieces);
+      const wanted = wantedBy(space, spaces, pieces);
       const cached = new Map<string, Float32Array>();
       const segmented = new Map<string, JobSegment[]>();
       const submitted = new Set<string>();
@@ -620,7 +634,8 @@ export async function pendingWork(o: {
   const changed: string[][] = [];
   let transcribeSeconds = 0;
   for (const item of stale) {
-    const loaded = await source.load(item);
+    const model = passageModelOf(o.embedders);
+    const loaded = await source.load(item, model);
     const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
     const suffix = contextSuffix(loaded.views);
     hashed.set(hashKey(tree, item), { sha256, suffix });
@@ -628,7 +643,7 @@ export async function pendingWork(o: {
     const was = previous.get(item.path);
     changed.push([item.path, item.version, meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
-    pieces.push(...piecesOf(loaded.views, documentText(item, fields), true));
+    pieces.push(...preparePassages(model, item, piecesOf(loaded.views, item, fields, model, true)));
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       for (const v of loaded.views) {
         if (viewKind(v) === "audio") transcribeSeconds += secondsOf(v.anchor) ?? 0;
@@ -713,11 +728,42 @@ function leadAudio(views: LoadedView[]): Uint8Array {
 function passageContext(item: SourceDocument, piece: Piece): string {
   if (piece.context !== undefined) return piece.context;
   const title =
-    [item.fields?.title, item.fields?.name, item.path.split("/").at(-1)].find(
+    [item.passageTitle, item.fields?.title, item.fields?.name, item.path.split("/").at(-1)].find(
       (value): value is string => typeof value === "string" && value.trim() !== "",
     ) ?? item.id;
   const path = piece.anchor && "section" in piece.anchor ? piece.anchor.section : [];
   return [title, ...path].join(" › ");
+}
+
+// Canonical views have already been split at source boundaries. Arbitrary source views,
+// document fields and generated transcript segments still need the same window guard.
+function preparePassages(
+  model: PassageModel | undefined,
+  item: SourceDocument,
+  pieces: Piece[],
+): Piece[] {
+  if (!model) return pieces;
+  return pieces.flatMap((piece): Piece[] => {
+    if (piece.modality !== "text") return [piece];
+    const label = passageContext(item, piece);
+    const input = passageInput(model, label, piece.text);
+    if (model.count(input) <= model.window) {
+      return [{ ...piece, context: label, passage: { content: input, sha256: sha256Hex(input) } }];
+    }
+    const [title = "", ...path] = label.split(" › ");
+    return passages(model, title, path, piece.text).map(({ text, context }, i) => {
+      const content = passageInput(model, context, text);
+      return {
+        ...piece,
+        keyView: i === 0 ? piece.keyView : `${piece.keyView}#p${i}`,
+        text,
+        context,
+        content: text,
+        sha256: sha256Hex(text),
+        passage: { content, sha256: sha256Hex(content) },
+      };
+    });
+  });
 }
 
 async function refreshBatch(
@@ -754,12 +800,13 @@ async function refreshBatch(
       });
       continue;
     }
-    const loaded = await source.load(item);
+    const model = passageModelOf(o.embedders);
+    const loaded = await source.load(item, model);
     const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
     const meta = listedMeta + contextSuffix(loaded.views);
     sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
     if (identical(sha256, meta)) continue;
-    const pieces = piecesOf(loaded.views, documentText(item, fields));
+    const pieces = piecesOf(loaded.views, item, fields, model);
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       let language = o.language;
       let detected = language !== undefined;
@@ -792,7 +839,7 @@ async function refreshBatch(
         stats.transcribedSeconds += secondsOf(v.anchor) ?? segments[segments.length - 1]?.endS ?? 0;
       }
     }
-    toWrite.push({ item, sha256, pieces });
+    toWrite.push({ item, sha256, pieces: preparePassages(model, item, pieces) });
   }
 
   // Vectors by content: each space's cache first, its embedder only for what it has never seen.
@@ -859,8 +906,9 @@ async function refreshBatch(
     pieces.flatMap((p) => {
       const vectors: Row["vectors"] = {};
       for (const space of embedders) {
-        if (!inputsOf(space).includes(p.modality)) continue;
-        const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
+        if (!indexedInputs(space, embedders).includes(p.modality)) continue;
+        const hash = space.passageModel && p.passage ? p.passage.sha256 : p.sha256;
+        const vec = bySpace.get(space.id)?.get(vecKey(hash, VECTOR_TAG[p.modality]));
         if (vec) vectors[space.id] = vec;
       }
       const context = p.modality === "text" ? passageContext(item, p) : "";

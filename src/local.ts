@@ -34,10 +34,18 @@ import type {
   SyncRequest,
   SyncResult,
 } from "./contract.ts";
+import { rerank, RERANK_LIMIT, type Reranker } from "./rerank.ts";
 import { checkDrift } from "./canary.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import { fromBase64, sourceDocument } from "./contract.ts";
-import { type Embedder, type EmbedderInput, hostedOf, inputsOf } from "./embedder.ts";
+import {
+  type Embedder,
+  type EmbedderInput,
+  hostedOf,
+  indexedInputs,
+  inputsOf,
+  passageModelOf,
+} from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
@@ -97,6 +105,8 @@ export interface LocalIndexOptions {
   embedder: Embedder;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
+  /** Rescore the leading fused documents for local words-only queries. */
+  reranker?: Reranker;
   /** Transcribes the audio of changed documents into transcript views. */
   transcriber?: Transcriber;
   /** The language the collection's speech is in; detected per document when absent. */
@@ -130,6 +140,9 @@ export class LocalIndex implements Index {
   private readonly store: Store;
   private readonly root: string | Store;
   private readonly spaces: Embedder[];
+  get passageModel() {
+    return passageModelOf(this.spaces);
+  }
   private engine!: SearchIndex;
   private listed = new Map<string, SourceDocument>();
 
@@ -160,7 +173,7 @@ export class LocalIndex implements Index {
         if (source === undefined || original === undefined) {
           throw invalid(`The source did not list "${doc.id}".`, { id: doc.id });
         }
-        return source.load(original);
+        return source.load(original, this.passageModel);
       },
       ...(source?.head && { head: () => source.head!() }),
       ...(source?.changedSince && { changedSince: (c: string) => source.changedSince!(c) }),
@@ -175,6 +188,12 @@ export class LocalIndex implements Index {
   }
 
   static async open(o: LocalIndexOptions): Promise<LocalIndex> {
+    const encoders = [o.embedder, ...(o.spaces ?? [])].filter((space) => space.passageModel);
+    if (encoders.length > 1) {
+      throw invalid("An index supports only one passage model.", {
+        spaces: encoders.map((space) => space.id),
+      });
+    }
     const spec = o.store ?? { dir: o.dir };
     const store = isStore(spec)
       ? spec
@@ -233,7 +252,7 @@ export class LocalIndex implements Index {
       const hosted = hostedOf(e);
       return {
         ...this.identity(e),
-        inputs: inputsOf(e),
+        inputs: [...indexedInputs(e, this.spaces)],
         ...(hosted && {
           hosted: {
             ...hosted,
@@ -304,6 +323,7 @@ export class LocalIndex implements Index {
             const view: LoadedView = { view: v.view, sha256: v.sha256 };
             if (v.kind !== undefined) view.kind = v.kind;
             if (v.anchor !== undefined) view.anchor = v.anchor;
+            if (v.context !== undefined) view.context = v.context;
             if (v.pixels !== undefined) view.pixels = v.pixels;
             if (v.seconds !== undefined) view.seconds = v.seconds;
             else if ((kind === "audio" || kind === "video") && v[kind] !== undefined) {
@@ -752,7 +772,9 @@ export class LocalIndex implements Index {
     if (words !== "") {
       const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
-      const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
+      const embedded = await Promise.all(
+        free.map((e) => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+      );
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
           string,
@@ -793,12 +815,16 @@ export class LocalIndex implements Index {
         });
       });
     }
+    const classify =
+      words && !examples.length && !q.merge && !this.spaces.some(hostedOf)
+        ? this.o.reranker
+        : undefined;
     const top = await Promise.all(
       bestViewPerDocument(ranked)
-        .slice(0, limit)
+        .slice(0, classify ? Math.max(limit, RERANK_LIMIT) : limit)
         .map(async (h) => ({ row: await hitRow([this.store], h.row), score: h.score })),
     );
-    const hits = top.map(({ row, score }, i): IndexHit => {
+    const fused = top.map(({ row, score }, i): IndexHit => {
       const hit: IndexHit = {
         collection: this.collection,
         id: row.id,
@@ -816,6 +842,15 @@ export class LocalIndex implements Index {
       if (row.metadata !== undefined) hit.metadata = row.metadata;
       return hit;
     });
+    const hasPassage = fused
+      .slice(0, RERANK_LIMIT)
+      .some((h) => h.media === "text" || h.media === "transcript");
+    const hits =
+      classify && hasPassage
+        ? (await rerank(words, fused, classify))
+            .slice(0, limit)
+            .map((hit, i) => ({ ...hit, rank: i + 1 }))
+        : fused.slice(0, limit);
     return {
       hits,
       fresh,
@@ -851,6 +886,7 @@ export class LocalIndex implements Index {
         options,
         limit,
         read.sourcePath,
+        this.passageModel,
       );
       docs.push(source);
       canonical.set(source.id, loaded);

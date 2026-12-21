@@ -64,6 +64,8 @@ async function exercise(client: Client, folder: string, withSetup: boolean) {
   assert.equal(status.data.documents, 5);
   assert.deepEqual(Object.keys(status.data.baseline.pieces), [
     "siglip2",
+    "text",
+    "reranker",
     "clap",
     "speech",
     "ffmpeg",
@@ -250,7 +252,10 @@ describe("the MCP setup tool", () => {
     const readiness = {
       ready: true,
       pieces: Object.fromEntries(
-        ["siglip2", "clap", "speech", "ffmpeg", "browser"].map((n) => [n, piece(n)]),
+        ["siglip2", "text", "reranker", "clap", "speech", "ffmpeg", "browser"].map((n) => [
+          n,
+          piece(n),
+        ]),
       ),
     } as unknown as BaselineReadiness;
     const server = createMcpServer({

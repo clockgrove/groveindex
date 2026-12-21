@@ -3,7 +3,7 @@
  * unless another process holds the write lock, in which case the query answers at once from the
  * current table with `fresh: false` and writes nothing.
  */
-import { type Embedder, inputsOf } from "./embedder.ts";
+import { type Embedder, indexedInputs } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   embedderKey,
@@ -242,7 +242,7 @@ export function rankingsFor(
   for (const space of spaces) {
     const value = vectors.words?.[space.id];
     if (!value) continue;
-    const takes = inputsOf(space);
+    const takes = indexedInputs(space, spaces);
     const vector = { space: space.id, value };
     if (takes.includes("image")) {
       rankings.push({
@@ -845,7 +845,9 @@ export class SearchIndex {
     if (words !== "") {
       const free = this.embedders.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
-      const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
+      const embedded = await Promise.all(
+        free.map((e) => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+      );
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
           string,
