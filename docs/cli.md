@@ -118,7 +118,17 @@ The folder argument does the same as `--folder`. Each non-hidden file in the fol
 - Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image`, `audio` or `video`). There is nothing to configure.
 - A file [`gidx save`](#gidx-save) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
 - Its text is its string fields, so words in a path match.
-- Its version is its size and modification time, and its sidecar's when it has one.
+- Its version is its size and modification time, plus a hash of the sidecar contents when present.
+
+To add fields to any file, put a JSON object beside it in `.<file>.public.json`, including the full filename and extension after the leading dot. This is the same rule [`gidx save`](#gidx-save) uses. For example, beside `desk.png` put `.desk.png.public.json` containing:
+
+```json
+{ "tempo": 120, "tag": ["desk", "lamp"], "available": false, "colour": "red" }
+```
+
+Run `gidx index` in that folder, then `gidx find desk --where 'tempo>=100' --where tag=lamp`. A string array matches any of its members. Strings, finite numbers and booleans also work, for example `--where available=false`. Run `gidx index` again after editing or deleting the sidecar to refresh or remove its fields.
+
+Field names start with an ASCII letter and continue with letters, digits or underscores. Fixed columns and the `vec_` prefix are reserved. Sidecars cannot replace `folder`, `name`, `ext`, `size` or `media`. The file and its valid fields are still indexed. In `gidx index --json`, `leftOut` lists each omission by file `id`, `field` when applicable and `reason` (`invalid_json`, `invalid_value`, `invalid_field` or `reserved_field`).
 
 A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window and the speech model turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. WAV decodes in GroveIndex's own code. Every other format decodes through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
 
@@ -212,7 +222,7 @@ gidx find lamp --where folder=lamps --where 'size<16000'
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
-A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`.
+A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a [sidecar field](#gidx-index), a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the built-in fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`.
 
 Output, one line per hit: rank, id and fused score.
 

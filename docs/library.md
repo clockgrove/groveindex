@@ -182,6 +182,8 @@ A text body becomes a canonical document whose markdown is split into anchored v
 | `sha256Hex(data)`                                                                                    | The lower-case hex sha256 of bytes or a string                                                                                                                                                                                                                                                                                                                                               |
 | `sourceDocument(syncDocument)`                                                                       | The `SourceDocument` a sync entry describes                                                                                                                                                                                                                                                                                                                                                  |
 
+`folderSource` reads [JSON sidecars](cli.md#gidx-index) beside files. Extra fields travel in `SourceDocument.sidecar` and appear in a hit's `fields`. Pass `onLeftOut` to receive sidecar diagnostics and continue past malformed JSON. Without it, listing a folder with malformed sidecar JSON throws `invalid_input`.
+
 ### Web pages
 
 `webSource(options)` is a `Source` that indexes web pages, as `gidx index --urls` and `--sitemap` do. Each page is one document with origin `web`; see [web pages](cli.md#index-web-pages) for its views and fields.
