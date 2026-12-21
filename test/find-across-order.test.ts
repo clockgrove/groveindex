@@ -17,7 +17,7 @@ const TWINS: Record<string, FixtureFile> = Object.fromEntries(
     `twin/${name}.png`,
     {
       caption: "red lantern glowing on a wooden porch",
-      card: { kind: "sprite", title: "Twin lantern", text: "A red lantern by the door." },
+      card: { kind: "still", title: "Twin lantern", text: "A red lantern by the door." },
     },
   ]),
 );
@@ -140,7 +140,7 @@ describe("findAcross over a local and a shared index", () => {
       const porch: Record<string, FixtureFile> = {
         "one/porch.png": {
           caption: "red lantern glowing on a wooden porch",
-          card: { kind: "sprite", title: "Porch", text: "A red lantern by the door." },
+          card: { kind: "photo", title: "Porch", text: "A red lantern by the door." },
         },
       };
       const bridge: Record<string, FixtureFile> = {
@@ -164,7 +164,7 @@ describe("findAcross over a local and a shared index", () => {
     it("matches that index's own order", async () => {
       const { mine, shared } = await pair({ ...PROJECT, ...TWINS }, ARCHIVE);
       for (const [, query] of queries) {
-        const full = { ...query, where: "kind=sprite", limit: 100 };
+        const full = { ...query, where: "kind=still", limit: 100 };
         const merged = keys((await findAcross([mine, shared], full)).hits);
         assert.deepEqual(merged, await own(mine, full));
         assert.ok(merged.length > 1);
@@ -176,7 +176,7 @@ describe("findAcross over a local and a shared index", () => {
     it("matches the shared index's order when only it has hits", async () => {
       const { mine, shared } = await pair(ARCHIVE, { ...PROJECT, ...TWINS });
       for (const [, query] of queries) {
-        const full = { ...query, where: "kind=sprite", limit: 100 };
+        const full = { ...query, where: "kind=still", limit: 100 };
         const merged = keys((await findAcross([mine, shared], full)).hits);
         assert.deepEqual(merged, await own(shared, full));
         assert.ok(merged.length > 1);

@@ -59,7 +59,9 @@ describe("the search index", () => {
       like: { image: Buffer.from("stone bridge") },
       limit: 5,
     });
-    assert.equal(both.hits[0]?.id, "pick/lantern");
+    // Each input counts the same: the words' best and the example's best both reach the top three.
+    const top3 = both.hits.slice(0, 3).map((h) => h.id);
+    assert.ok(top3.includes("pick/lantern") && top3.includes("pick/bridge"), top3.join());
     assert.ok(rankOf(both) < rankOf(wordsOnly), "the image list lifts the bridge");
     await assert.rejects(index.find({ like: { id: "none" }, limit: 3 }), invalid);
   });

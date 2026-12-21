@@ -9,7 +9,7 @@ import { FIELDS, withHead } from "./helpers/source.ts";
 
 const file = (caption: string, title: string, text: string): FixtureFile => ({
   caption,
-  card: { kind: "sprite", title, text },
+  card: { kind: "photo", title, text },
 });
 
 const FILES: Record<string, FixtureFile> = {
