@@ -4,11 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { syncSource } from "../../src/contract.ts";
-import { FOLDER_FIELDS, folderSource } from "../../src/folder.ts";
-import { LocalIndex } from "../../src/local.ts";
-import { defaultModelsDir } from "../../src/paths.ts";
-import { ScriptedEmbedder } from "../../src/scripted.ts";
-import { loadSiglip2 } from "../../src/siglip2.ts";
+import { folderSource } from "../../src/folder.ts";
+import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
 import { type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
 
 interface Document {
@@ -103,11 +100,10 @@ async function run(root: string, fixture: boolean) {
   const folder = join(root, "documents");
   await mkdir(folder);
   const { documents, queries, bytes } = await prepare(folder, fixture);
-  const embedder = fixture ? new ScriptedEmbedder() : await loadSiglip2(defaultModelsDir());
-  const index = await LocalIndex.open({
-    dir: join(root, "index"),
-    fields: FOLDER_FIELDS,
-    embedder,
+  const index = await openSurfaceIndex({
+    folder,
+    index: join(root, "index"),
+    ...(fixture && { embedder: "scripted" }),
   });
   try {
     const converted = new Set<string>();
@@ -131,7 +127,7 @@ async function run(root: string, fixture: boolean) {
       peakRssMB: (process.resourceUsage().maxRSS * 1024) / 1_000_000,
     };
   } finally {
-    index.close();
+    await closeIndex(index);
   }
 }
 
