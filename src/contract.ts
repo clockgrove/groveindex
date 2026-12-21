@@ -3,6 +3,7 @@
  * it takes and returns is plain data that survives a JSON round trip.
  */
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
+import type { Providers } from "./device.ts";
 import type { CollectionInfo } from "./collections.ts";
 import { searchPage } from "./search-page.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -433,6 +434,8 @@ export interface IndexStatus {
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */
   baseline?: BaselineReadiness;
+  /** Last provider recorded for each local model in this folder surface's models directory. */
+  providers?: Providers;
   /** The source's conversions, when it converts. */
   conversion?: ConversionStatus;
   /** The retention terms each hosted embedder and converter this index used worked under; absent when none is hosted. */
