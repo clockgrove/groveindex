@@ -1,8 +1,8 @@
 /**
- * The one index contract every caller codes against. A backend implements `Index`; everything
- * it takes and returns is plain data that survives a JSON round trip.
+ * The index contract uses plain JSON data except for library-only cancellation signals.
  */
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
+import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
 import type { Providers } from "./device.ts";
 import type { CollectionInfo } from "./collections.ts";
 import { searchPage } from "./search-page.ts";
@@ -150,7 +150,7 @@ export interface SyncRequest {
 }
 
 /** View content hashes of one kind. */
-export interface HeldViewsRequest {
+export interface HeldViewsRequest extends ReadOptions {
   views: string[];
   /** Whose vectors are asked after: `image` when absent. */
   kind?: "image" | "audio" | "video";
@@ -255,7 +255,7 @@ export interface PendingResult {
   conversion?: ConversionForecast;
 }
 
-export interface FindQuery {
+export interface FindQuery extends ReadOptions {
   mode?: "hybrid" | "keyword" | "vector";
   minScore?: number;
   cursor?: string;
@@ -379,11 +379,11 @@ export interface StoredDocument {
   metadata?: Record<string, unknown>;
 }
 
-export interface GetRequest extends Pick<FindQuery, "where" | "filter"> {
+export interface GetRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   id: string;
 }
 
-export interface ListRequest extends Pick<FindQuery, "where" | "filter"> {
+export interface ListRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   offset?: number;
   limit?: number;
 }
@@ -393,7 +393,7 @@ export interface ListResult {
   nextOffset?: number;
 }
 
-export interface RankRequest {
+export interface RankRequest extends ReadOptions {
   filter?: FilterTerm[];
   ids: string[];
 }
@@ -418,7 +418,7 @@ export interface SpaceDrift {
   cosine: number | null;
 }
 
-export interface StatusOptions {
+export interface StatusOptions extends ReadOptions {
   /** Re-embed each hosted space's canary and report the cosine; sends the canary to each hosted service. */
   checkDrift?: boolean;
 }
@@ -479,19 +479,23 @@ export interface IndexStatus {
 
 export interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
-  format?(): Promise<IndexFormat | undefined>;
+  format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
   /** Local source preparation only. Never sent to a remote index. */
   readonly passageModel?: PassageModel | undefined;
-  describe(): Promise<IndexDescription>;
+  /** Open existing tables and load the collection's query models. */
+  warm(options?: ReadOptions): Promise<Record<string, never>>;
+  /** Probe live store and model state without starting a load. */
+  ready?(options?: ReadOptions): Promise<boolean>;
+  describe(options?: ReadOptions): Promise<IndexDescription>;
   /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
-  collections(): Promise<CollectionInfo[]>;
+  collections(options?: ReadOptions): Promise<CollectionInfo[]>;
   sync(request: SyncRequest): Promise<SyncResult>;
-  pending(request: SyncRequest): Promise<PendingResult>;
+  pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   /** Which of the given view hashes of one kind this index already holds vectors for, so they need not be sent; under a transcriber, no audio view is held. */
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
-  hasMedia?(request: { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
+  hasMedia?(request: ReadOptions & { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
   /** Delegate a joint query when only the server can inspect the collections' spaces. */
   findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
@@ -499,7 +503,7 @@ export interface Index {
   exampleVector(
     example: Example,
     space?: string,
-    options?: { embedQuery?: boolean; filter?: FilterTerm[] },
+    options?: ReadOptions & { embedQuery?: boolean; filter?: FilterTerm[] },
   ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
   rank(request: RankRequest): Promise<RankResult>;
@@ -584,17 +588,21 @@ async function settleReads<T>(reads: Promise<T>[]): Promise<T[]> {
 
 /** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
+  return withDeadline(query, () => searchIndexes(indexes, query));
+}
+
+async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindResult> {
   let page = searchPage(query);
   const [first] = indexes;
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
-  if (indexes.length === 1) return first.find(query);
+  if (indexes.length === 1) return first.find({ ...query, ...readOptions() });
 
   let described: IndexDescription[];
   try {
-    described = await settleReads(indexes.map(async (i) => i.describe()));
+    described = await settleReads(indexes.map(async (i) => i.describe(readOptions())));
   } catch (error) {
     if (error instanceof GroveIndexError && error.code === "forbidden") {
-      const delegated = first.findTogether?.(indexes, query);
+      const delegated = first.findTogether?.(indexes, { ...query, ...readOptions() });
       if (delegated) return delegated;
     }
     throw error;
@@ -627,6 +635,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     for (const space of base.spaces) {
       for (const index of indexes) {
         const vector = await index.exampleVector(example, space.id, {
+          ...readOptions(),
           ...(query.embedQuery === true && { embedQuery: true }),
           ...(access?.length && { filter: access }),
         });
@@ -655,6 +664,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
       const local = described[at]?.backend === "local";
       const request = {
         ...query,
+        ...readOptions(),
         minScore: unranked ? query.minScore : undefined,
         cursor: undefined,
         like: resolved.length === 0 ? undefined : resolved,
@@ -666,7 +676,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
       const hits = [...result.hits];
       let cursor = result.nextCursor;
       while (cursor !== undefined && hits.length < pool) {
-        const next = await index.find({ ...request, cursor });
+        const next = await index.find({ ...request, ...readOptions(), cursor });
         if (!next.hits.length) break;
         hits.push(...next.hits);
         cursor = next.nextCursor;
@@ -694,7 +704,11 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
       let chunk: FindResult = result;
       // Built-in indexes report the count, so a deep page never replays earlier pages.
       if (total !== undefined && skip > 0) {
-        chunk = await result.index.find({ ...result.request, cursor: String(skip) });
+        chunk = await result.index.find({
+          ...result.request,
+          ...readOptions(),
+          cursor: String(skip),
+        });
         skip = 0;
       }
       for (;;) {
@@ -716,7 +730,11 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
           };
         }
         if (!chunk.nextCursor || !chunk.hits.length) break;
-        chunk = await result.index.find({ ...result.request, cursor: chunk.nextCursor });
+        chunk = await result.index.find({
+          ...result.request,
+          ...readOptions(),
+          cursor: chunk.nextCursor,
+        });
       }
     }
     return { hits, fresh, indexes: freshness };
@@ -969,9 +987,9 @@ export async function syncSource(
 export async function pendingSource(
   index: Index,
   source: Source,
-  o: { rebuild?: boolean } = {},
+  o: ReadOptions & { rebuild?: boolean } = {},
 ): Promise<PendingResult> {
-  return pendingListing(index, source, await source.list(), o);
+  return withDeadline(o, async () => pendingListing(index, source, await source.list(), o));
 }
 
 async function pendingListing(
@@ -984,8 +1002,9 @@ async function pendingListing(
   const request: SyncRequest = { documents };
   if (o.rebuild !== undefined) request.rebuild = o.rebuild;
   if (source.origin !== undefined) request.origin = source.origin;
-  const first = await index.pending(request);
+  const first = await index.pending({ ...request, ...readOptions() });
   const needed = new Set(first.needed);
+  checkDeadline();
   const forecast = source.forecastConversions
     ? await source.forecastConversions(docs.filter((d) => needed.has(d.id)))
     : undefined;
@@ -1001,11 +1020,12 @@ async function pendingListing(
       withContent.push(entry);
       continue;
     }
+    checkDeadline();
     const content = await loadContent(index, source, doc, false);
     if (content !== undefined) withContent.push({ ...entry, content });
   }
   const second: SyncRequest = { documents: withContent };
   if (o.rebuild !== undefined) second.rebuild = o.rebuild;
   if (source.origin !== undefined) second.origin = source.origin;
-  return withForecast(await index.pending(second));
+  return withForecast(await index.pending({ ...second, ...readOptions() }));
 }

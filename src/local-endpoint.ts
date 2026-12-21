@@ -1,4 +1,5 @@
 import { BlockList, isIP } from "node:net";
+import { readOptions } from "./deadline.ts";
 import { type Embedder, normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { loadPeer } from "./hosted/peer.ts";
@@ -90,8 +91,13 @@ export async function localTextEmbedder({
 
   async function batch(values: string[]): Promise<Float32Array[]> {
     let result: Awaited<ReturnType<typeof endpoint.doEmbed>>;
+    const { signal } = readOptions();
+    const timeout = AbortSignal.timeout(30_000);
     try {
-      result = await endpoint.doEmbed({ values, abortSignal: AbortSignal.timeout(30_000) });
+      result = await endpoint.doEmbed({
+        values,
+        abortSignal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
     } catch {
       // Provider errors can contain authorization headers, input text and response bodies.
       throw new GroveIndexError("unavailable", `Text endpoint ${host} is unavailable.`, {

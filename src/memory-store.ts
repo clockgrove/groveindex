@@ -69,6 +69,10 @@ export class MemoryStore implements Store {
     this.fields = fields;
   }
 
+  async ready(): Promise<boolean> {
+    return true;
+  }
+
   async format(): Promise<undefined> {
     return undefined;
   }
@@ -134,6 +138,10 @@ export class MemoryStore implements Store {
     }
     trim();
     return hits;
+  }
+
+  async clearBuiltFrom(tree: string): Promise<void> {
+    this.built.delete(tree);
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
@@ -269,7 +277,7 @@ export class MemoryStore implements Store {
   }
 
   private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
-    this.built.delete(tree);
+    await this.clearBuiltFrom(tree);
     if (!o.keepVectors) {
       this.vectors.clear();
       this.jobLedger.clear();

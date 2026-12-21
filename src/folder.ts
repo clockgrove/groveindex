@@ -17,6 +17,7 @@
  * The scene threshold and the floor are options and are part of the version and the loaded hash.
  * Without FFmpeg a video yields no views and is indexed by its text and fields alone.
  */
+import { checkDeadline, readOptions } from "./deadline.ts";
 import { constants } from "node:fs";
 import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -80,6 +81,7 @@ async function readSidecar(
   try {
     if (!(await lstat(path)).isFile()) return undefined;
     bytes = await readFile(path, {
+      signal: readOptions().signal,
       flag: constants.O_RDONLY | constants.O_NOFOLLOW,
     });
   } catch (e) {
@@ -252,9 +254,12 @@ export function folderSource(
     onOmit?: (item: SourceOmission) => void,
     onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<void> {
+    checkDeadline();
     const entries = await readdir(join(root, rel), { withFileTypes: true });
+    checkDeadline();
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
+      checkDeadline();
       if (e.name.startsWith(".")) continue;
       const relPath = rel === "" ? e.name : `${rel}/${e.name}`;
       if (e.isDirectory()) await walk(relPath, out, present, ffmpeg, onOmit, onSidecarOmit);
@@ -262,10 +267,14 @@ export function folderSource(
         const abs = join(root, relPath);
         const ext = extname(e.name).slice(1).toLowerCase();
         const s = await stat(abs);
-        if (pointerSize(s.size) && isLfsPointer(await readFile(abs))) {
+        if (
+          pointerSize(s.size) &&
+          isLfsPointer(await readFile(abs, { signal: readOptions().signal }))
+        ) {
           onOmit?.({ path: relPath, reason: "lfs_pointer" });
           continue;
         }
+        checkDeadline();
         const sidecar = await readSidecar(
           abs,
           relPath,
@@ -274,6 +283,7 @@ export function folderSource(
         );
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
+        checkDeadline();
         const isVideo = VIDEO_EXTENSIONS.has(ext);
         present.add(relPath);
         const native = isNative(ext);
@@ -281,6 +291,7 @@ export function folderSource(
         const ocrImage = NATIVE_IMAGES.has(ext)
           ? (await conversions.plan(relPath, abs, s)).ocr === true
           : false;
+        checkDeadline();
         const undecoded =
           (isVideo || (AUDIO_EXTENSIONS.has(ext) && ext !== "wav")) && ffmpeg() === null;
         out.push({
@@ -355,6 +366,7 @@ export function folderSource(
             }
           : (onSidecarOmit ?? options.onLeftOut),
       );
+      checkDeadline();
       await conversions.prune(present);
       return out;
     },
@@ -418,10 +430,12 @@ export function folderSource(
     async forecastConversions(docs) {
       const items = [];
       for (const d of docs) {
+        checkDeadline();
         if (isNative(extname(d.path).slice(1).toLowerCase())) continue;
         const abs = resolveInside(root, d.path);
         items.push({ id: d.id, relPath: d.path, abs, stat: await stat(abs) });
       }
+      checkDeadline();
       return conversions.forecast(items);
     },
     conversionStatus: () => conversions.status(),

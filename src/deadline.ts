@@ -1,0 +1,97 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { GroveIndexError } from "./errors.ts";
+
+export interface ReadOptions {
+  deadlineMs?: number;
+  signal?: AbortSignal;
+}
+
+// Query models and hosted clients are shared. Keep cancellation scoped to the calling read.
+const reads = new AsyncLocalStorage<{ end: number; signal: AbortSignal }>();
+const expired = () => new GroveIndexError("deadline_exceeded", "The read deadline expired.");
+
+export function checkDeadline(): void {
+  const read = reads.getStore();
+  if (read && (read.signal.aborted || performance.now() >= read.end)) throw expired();
+}
+
+// A local write batch cannot roll back once it starts replacing searchable rows.
+export function publishChanges(write: () => Promise<void>): Promise<void> {
+  checkDeadline();
+  return reads.exit(write);
+}
+
+export function readOptions(): ReadOptions {
+  checkDeadline();
+  const read = reads.getStore();
+  if (!read) return {};
+  const { end, signal } = read;
+  return Number.isFinite(end)
+    ? { signal, deadlineMs: Math.max(0, Math.ceil(end - performance.now())) }
+    : { signal };
+}
+
+export function readFetch(adapter?: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const request = adapter ?? globalThis.fetch;
+    const { signal } = readOptions();
+    if (!signal) return request(input, init);
+    const existing = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return request(input, {
+      ...init,
+      signal: existing ? AbortSignal.any([existing, signal]) : signal,
+    });
+  };
+}
+
+export async function withDeadline<T>(
+  options: ReadOptions | undefined,
+  work: (signal?: AbortSignal) => Promise<T>,
+): Promise<T> {
+  checkDeadline();
+  const parent = reads.getStore();
+  const { deadlineMs, signal: requested } = options ?? {};
+  const signal =
+    parent && requested && requested !== parent.signal
+      ? AbortSignal.any([parent.signal, requested])
+      : (requested ?? parent?.signal);
+  if (deadlineMs !== undefined && (!Number.isSafeInteger(deadlineMs) || deadlineMs < 0)) {
+    throw new GroveIndexError("invalid_input", "deadlineMs must be a nonnegative integer.");
+  }
+  if (signal?.aborted || deadlineMs === 0) throw expired();
+  if (!signal && deadlineMs === undefined) return work();
+  const end = Math.min(parent?.end ?? Infinity, performance.now() + (deadlineMs ?? Infinity));
+  const controller = new AbortController();
+  const stopped = Promise.withResolvers<never>();
+  const cancel = () => {
+    const error = expired();
+    stopped.reject(error);
+    controller.abort(error);
+  };
+  let timer: NodeJS.Timeout | undefined;
+  const schedule = () => {
+    const remaining = end - performance.now();
+    if (remaining <= 0) cancel();
+    else timer = setTimeout(schedule, Math.min(Math.ceil(remaining), 2_147_483_647));
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+
+  try {
+    return await reads.run({ end, signal: controller.signal }, async () => {
+      try {
+        const result = Promise.resolve().then(() => {
+          checkDeadline();
+          return work(controller.signal);
+        });
+        const race = Promise.race([stopped.promise, result]);
+        if (Number.isFinite(end)) schedule();
+        return await race;
+      } finally {
+        checkDeadline();
+      }
+    });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+  }
+}

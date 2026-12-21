@@ -17,6 +17,7 @@ import type { GroveIndexErrorCode } from "./errors.ts";
 import type { FilterTerm } from "./store.ts";
 
 export const OPERATIONS = [
+  "warm",
   "describe",
   "status",
   "sync",
@@ -160,7 +161,8 @@ const findQuery = z.object({
   embedQuery: z.boolean().optional(),
 });
 
-const empty = z.object({});
+const budget = { deadlineMs: z.number().int().nonnegative().optional() };
+type Budget = { deadlineMs?: number };
 const statusOptions = z.object({ checkDrift: z.boolean().optional() });
 const heldViews = z.object({
   views: z.array(z.string()),
@@ -172,7 +174,7 @@ const exampleVector = z.object({
   space: z.string().optional(),
   embedQuery: z.boolean().optional(),
 });
-const read = findQuery.pick({ where: true, filter: true });
+const read = findQuery.pick({ where: true, filter: true }).extend(budget);
 const rank = z.object({ ids: z.array(z.string()), filter: z.array(filterTerm).optional() });
 
 /** A document put over the wire: the server reads no path, so it has no `file`. */
@@ -219,13 +221,14 @@ const patch = z.union([byIds.extend(update), byFilter.extend(update)]);
 const remove = z.union([byIds, byFilter]);
 
 export interface RequestBodies {
-  describe: Record<string, never>;
+  warm: Budget;
+  describe: Budget;
   status: StatusOptions;
   sync: SyncRequest;
-  pending: SyncRequest;
+  pending: SyncRequest & Budget;
   "held-views": HeldViewsRequest;
   find: FindQuery;
-  "example-vector": {
+  "example-vector": Budget & {
     example: Example;
     space?: string;
     embedQuery?: boolean;
@@ -234,27 +237,28 @@ export interface RequestBodies {
   rank: RankRequest;
   get: GetRequest;
   list: ListRequest;
-  media: { sha256: string; filter?: FilterTerm[] };
+  media: Budget & { sha256: string; filter?: FilterTerm[] };
   put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
   patch: z.infer<typeof patch>;
   remove: z.infer<typeof remove>;
 }
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
-  describe: empty,
-  status: statusOptions,
+  warm: z.object(budget),
+  describe: z.object(budget),
+  status: statusOptions.extend(budget),
   sync: syncRequest,
-  pending: syncRequest,
-  "held-views": heldViews,
-  find: findQuery,
-  "example-vector": exampleVector,
-  rank,
+  pending: syncRequest.extend(budget),
+  "held-views": heldViews.extend(budget),
+  find: findQuery.extend(budget),
+  "example-vector": exampleVector.extend(budget),
+  rank: rank.extend(budget),
   get: read.extend({ id: z.string() }),
   list: read.extend({
     limit: z.number().int().positive().optional(),
     offset: z.number().int().nonnegative().optional(),
   }),
-  media: z.object({ sha256: hash, filter: z.array(filterTerm).optional() }),
+  media: z.object({ ...budget, sha256: hash, filter: z.array(filterTerm).optional() }),
   put,
   patch,
   remove,
@@ -280,6 +284,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   index_format_unsupported: 409,
   store_locked: 409,
   embedder_changed: 409,
+  deadline_exceeded: 504,
   model_missing: 500,
   browser_missing: 500,
   model_unpinned: 500,

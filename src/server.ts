@@ -1,4 +1,5 @@
-/** A GroveIndex server: indexes of the contract behind HTTP, every request holding the API key. */
+/** A GroveIndex server: indexes of the contract behind HTTP, with public health probes. */
+import { checkDeadline, type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
 import {
   credentials,
   checkAccessFields,
@@ -58,6 +59,7 @@ export interface GroveIndexServer {
 }
 
 const rules = {
+  warm: "metadata",
   find: "row",
   rank: "row",
   get: "row",
@@ -76,7 +78,7 @@ const rules = {
 
 function permits(key: Access, op: string, collection: string) {
   if (key.collections && !key.collections.includes(collection)) return false;
-  const rule = isOperation(op) ? rules[op] : op === "warm" ? "metadata" : "write";
+  const rule = isOperation(op) ? rules[op] : "write";
   return (
     rule === "row" ||
     (!key.token && !key.baseFilter && (rule === "metadata" || key.scope === "write"))
@@ -98,7 +100,9 @@ async function readBlob(
   source: BlobSource,
   p: { id?: string; view?: string; sha256: string },
 ): Promise<Uint8Array> {
+  checkDeadline();
   const read = await source.read(p.sha256);
+  checkDeadline();
   if (!read.found && read.reason === "mismatch") {
     throw new GroveIndexError("hash_mismatch", `The blob source's bytes for ${p.sha256} differ.`, {
       details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view },
@@ -221,6 +225,18 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
 
   const app = new Hono<{ Variables: { tenant: Tenant; key: Access } }>();
+  app.get("/healthz", (c) => c.body(null, 200));
+  app.get("/readyz", async (c) => {
+    if (tenant.indexes.size === 0) return c.body(null, 503);
+    try {
+      for (const index of tenant.indexes.values()) {
+        if (!(await index.ready?.())) return c.body(null, 503);
+      }
+      return c.body(null, 200);
+    } catch {
+      return c.body(null, 503);
+    }
+  });
   app.use("*", async (c, next) => {
     const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
     const key = await authenticate(given);
@@ -274,29 +290,34 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         }),
     }),
   );
-  app.get(CAPABILITIES_PATH, (c) =>
-    c.json({ resolvesHashes: c.var.tenant.blobs !== undefined } satisfies Capabilities),
-  );
-  app.get(
-    COLLECTIONS_PATH,
-    (c, next) => c.var.tenant.read(next),
-    async (c) => {
-      // A served collection is counted in its own index's table layout; any other, in the
-      // first served index's that lists it.
-      const byName = new Map<string, CollectionInfo>();
-      const allowed = c.var.key.collections;
-      for (const [name, index] of c.var.tenant.indexes) {
-        for (const info of await index.collections()) {
-          if (allowed && !allowed.includes(info.name)) continue;
-          if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
-        }
+  app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
+    const value = c.req.query("deadlineMs");
+    if (value !== undefined && !/^\d+$/.test(value)) {
+      return fail("invalid_input", "deadlineMs must be a nonnegative integer.", 400);
+    }
+    const deadlineMs = value === undefined ? undefined : Number(value);
+    return withDeadline({ deadlineMs, signal: c.req.raw.signal }, async () => {
+      if (c.req.path === CAPABILITIES_PATH) {
+        return c.json({ resolvesHashes: c.var.tenant.blobs !== undefined } satisfies Capabilities);
       }
-      const collections = [...byName.values()].sort((a, b) =>
-        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-      );
-      return c.json({ collections });
-    },
-  );
+      return c.var.tenant.read(async () => {
+        // A served collection is counted in its own index's table layout; any other, in the
+        // first served index's that lists it.
+        const byName = new Map<string, CollectionInfo>();
+        const allowed = c.var.key.collections;
+        for (const [name, index] of c.var.tenant.indexes) {
+          for (const info of await index.collections(readOptions())) {
+            if (allowed && !allowed.includes(info.name)) continue;
+            if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
+          }
+        }
+        const collections = [...byName.values()].sort((a, b) =>
+          a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+        );
+        return c.json({ collections });
+      });
+    });
+  });
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
@@ -345,95 +366,14 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }
     // Validated above; the schemas mirror the contract's request types.
     const index = tenant.served(raw, format);
-    const key = c.var.key;
-    const access = key.baseFilter?.map((term) => ({ ...term, access: true }));
-    const selected = "collections" in parsed.data ? parsed.data.collections : undefined;
-    if (selected?.some((name) => !permits(key, op, name))) return forbidden();
-    const where = "where" in parsed.data ? parsed.data.where : undefined;
-    const filter = "filter" in parsed.data ? parsed.data.filter : undefined;
-    if (access || where !== undefined || filter?.length) {
-      for (const name of selected ?? [collection]) {
-        const target = tenant.indexes.get(name);
-        if (!target) continue;
-        const { fields } = await tenant.served(target, target.format?.bind(target)).describe();
-        if (access) {
-          try {
-            checkAccessFields(key, fields);
-          } catch (e) {
-            if (key.token && e instanceof GroveIndexError)
-              return fail("unauthorized", "Invalid token.", 401);
-            throw e;
-          }
-        }
-        // Local where resolution also discovers sidecars, including those on hidden rows.
-        if (where !== undefined) parseWhere(where, fields);
-        if (filter) checkTerms(filter, fields);
-      }
-    }
-    const body = (
-      access
-        ? {
-            ...parsed.data,
-            filter: [...access, ...(filter ?? [])],
-          }
-        : parsed.data
-    ) as never;
+    const body = parsed.data;
     switch (op) {
-      case "describe":
-        return c.json(await index.describe());
-      case "status":
-        return c.json(await index.status(body));
       case "sync": {
         const { blobs } = tenant;
-        const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
+        const sync = body as RequestBodies["sync"];
+        const request = blobs === undefined ? sync : await resolveViews(sync, index, blobs);
         return c.json(await index.sync(request));
       }
-      case "pending":
-        return c.json(await index.pending(body));
-      case "held-views":
-        return c.json(await index.heldViews(body));
-      case "find": {
-        const result = await index.find(body);
-        // A collection's head and freshness reflect writes outside the visible set.
-        return c.json(
-          access
-            ? {
-                hits: result.hits,
-                nextCursor: result.nextCursor,
-                merge: result.merge,
-                fresh: false,
-                indexes: result.indexes.map(({ collection, backend }) => ({
-                  collection,
-                  backend,
-                  fresh: false,
-                  builtFrom: null,
-                })),
-              }
-            : result,
-        );
-      }
-      case "get":
-        return c.json(await index.get(body));
-      case "list":
-        return c.json(await index.list(body));
-      case "media": {
-        const request = body as RequestBodies["media"];
-        if (!tenant.blobs || !(await index.hasMedia?.(request))) {
-          return fail("hash_unresolvable", "No such media.", 404);
-        }
-        const bytes = await readBlob(tenant.blobs, { sha256: request.sha256 });
-        return new Response(new Uint8Array(bytes), {
-          headers: { "Content-Type": "application/octet-stream" },
-        });
-      }
-      case "example-vector": {
-        const { example, space, embedQuery, filter } = body as RequestBodies["example-vector"];
-        return c.json({
-          vector: await index.exampleVector(example, space, { embedQuery, filter }),
-        });
-      }
-      case "rank":
-        return c.json(await index.rank(body));
       case "put": {
         const { documents, client, transcriber } = body as RequestBodies["put"];
         const options = {
@@ -457,6 +397,97 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         return c.json(await index.remove("ids" in request ? request.ids : request));
       }
     }
+
+    const { deadlineMs } = body as ReadOptions;
+    return withDeadline({ deadlineMs, signal: c.req.raw.signal }, async () => {
+      const key = c.var.key;
+      const access = key.baseFilter?.map((term) => ({ ...term, access: true }));
+      const selected = op === "find" ? (body as RequestBodies["find"]).collections : undefined;
+      if (selected?.some((name) => !permits(key, op, name))) return forbidden();
+      const { where, filter } = body as Pick<RequestBodies["find"], "where" | "filter">;
+      if (access || where !== undefined || filter?.length) {
+        for (const name of selected ?? [collection]) {
+          const target = tenant.indexes.get(name);
+          if (!target) continue;
+          const { fields } = await tenant
+            .served(target, target.format?.bind(target))
+            .describe(readOptions());
+          if (access) {
+            try {
+              checkAccessFields(key, fields);
+            } catch (e) {
+              if (key.token && e instanceof GroveIndexError)
+                return fail("unauthorized", "Invalid token.", 401);
+              throw e;
+            }
+          }
+          // Local where resolution also discovers sidecars, including those on hidden rows.
+          if (where !== undefined) parseWhere(where, fields);
+          if (filter) checkTerms(filter, fields);
+        }
+      }
+
+      const options = readOptions();
+      const request = {
+        ...body,
+        ...options,
+        ...(access && { filter: [...access, ...(filter ?? [])] }),
+      } as never;
+      switch (op) {
+        case "warm":
+          return c.json(await index.warm(options));
+        case "describe":
+          return c.json(await index.describe(options));
+        case "status":
+          return c.json(await index.status(request));
+        case "pending":
+          return c.json(await index.pending(request));
+        case "held-views":
+          return c.json(await index.heldViews(request));
+        case "find": {
+          const result = await index.find(request);
+          // A collection's head and freshness reflect writes outside the visible set.
+          return c.json(
+            access
+              ? {
+                  hits: result.hits,
+                  nextCursor: result.nextCursor,
+                  merge: result.merge,
+                  fresh: false,
+                  indexes: result.indexes.map(({ collection, backend }) => ({
+                    collection,
+                    backend,
+                    fresh: false,
+                    builtFrom: null,
+                  })),
+                }
+              : result,
+          );
+        }
+        case "get":
+          return c.json(await index.get(request));
+        case "list":
+          return c.json(await index.list(request));
+        case "media": {
+          const media = request as RequestBodies["media"];
+          if (!tenant.blobs || !(await index.hasMedia?.(media))) {
+            return fail("hash_unresolvable", "No such media.", 404);
+          }
+          const bytes = await readBlob(tenant.blobs, { sha256: media.sha256 });
+          return new Response(new Uint8Array(bytes), {
+            headers: { "Content-Type": "application/octet-stream" },
+          });
+        }
+        case "example-vector": {
+          const { example, space, embedQuery, filter } = request as RequestBodies["example-vector"];
+          return c.json({
+            vector: await index.exampleVector(example, space, { ...options, embedQuery, filter }),
+          });
+        }
+        case "rank":
+          return c.json(await index.rank(request));
+      }
+    });
   });
   app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());
   app.notFound(() => fail("invalid_input", "No such route.", 404));

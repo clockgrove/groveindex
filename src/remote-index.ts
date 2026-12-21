@@ -1,4 +1,5 @@
 /** The remote backend of the index contract: a GroveIndex server reached by URL and API key. */
+import { type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
 import type { FieldValue, FilterTerm } from "./store.ts";
 import type { CollectionInfo } from "./collections.ts";
 import {
@@ -102,18 +103,40 @@ export class RemoteIndex implements Index {
     return this.request<T>("POST", operationPath(this.collection, op), body);
   }
 
-  async collections(): Promise<CollectionInfo[]> {
-    return (await this.request<{ collections: CollectionInfo[] }>("GET", COLLECTIONS_PATH))
-      .collections;
+  private read<T>(op: Operation, options: ReadOptions): Promise<T> {
+    return withDeadline(options, () => {
+      const { signal, deadlineMs } = readOptions();
+      const body = { ...options, signal: undefined, deadlineMs };
+      return this.request<T>("POST", operationPath(this.collection, op), body, signal);
+    });
   }
 
-  private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  warm(options: ReadOptions = {}): Promise<Record<string, never>> {
+    return this.read("warm", options);
+  }
+
+  collections(options?: ReadOptions): Promise<CollectionInfo[]> {
+    return withDeadline(options, async () => {
+      const { signal, deadlineMs } = readOptions();
+      const path = COLLECTIONS_PATH + (deadlineMs === undefined ? "" : `?deadlineMs=${deadlineMs}`);
+      return (await this.request<{ collections: CollectionInfo[] }>("GET", path, undefined, signal))
+        .collections;
+    });
+  }
+
+  private async request<T>(
+    method: "GET" | "POST",
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     const url = this.url + path;
     let response: Response;
     let text: string;
     try {
       response = await this.fetcher(url, {
         method,
+        signal,
         headers: {
           authorization: `Bearer ${this.key}`,
           ...(method === "POST" && { "content-type": "application/json" }),
@@ -164,12 +187,12 @@ export class RemoteIndex implements Index {
     return this.description;
   }
 
-  async describe(): Promise<IndexDescription> {
-    return { ...(await this.call<IndexDescription>("describe", {})), backend: "remote" };
+  async describe(options: ReadOptions = {}): Promise<IndexDescription> {
+    return { ...(await this.read<IndexDescription>("describe", options)), backend: "remote" };
   }
 
   async status(options: StatusOptions = {}): Promise<IndexStatus> {
-    return { ...(await this.call<IndexStatus>("status", options)), backend: "remote" };
+    return { ...(await this.read<IndexStatus>("status", options)), backend: "remote" };
   }
 
   async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutResult> {
@@ -189,24 +212,24 @@ export class RemoteIndex implements Index {
     return this.call("remove", selection(selector));
   }
 
-  pending(request: SyncRequest): Promise<PendingResult> {
-    return this.call("pending", request);
+  pending(request: SyncRequest & ReadOptions): Promise<PendingResult> {
+    return this.read("pending", request);
   }
 
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult> {
-    return this.call("held-views", request);
+    return this.read("held-views", request);
   }
 
   get(request: GetRequest): Promise<StoredDocument | null> {
-    return this.call("get", request);
+    return this.read("get", request);
   }
 
   list(request: ListRequest = {}): Promise<ListResult> {
-    return this.call("list", request);
+    return this.read("list", request);
   }
 
   async find(query: FindQuery): Promise<FindResult> {
-    const result = await this.call<FindResult>("find", query);
+    const result = await this.read<FindResult>("find", query);
     return {
       ...result,
       indexes: result.indexes.map((i) => ({ ...i, backend: "remote" })),
@@ -231,20 +254,14 @@ export class RemoteIndex implements Index {
   async exampleVector(
     example: Example,
     space?: string,
-    options?: { embedQuery?: boolean; filter?: FilterTerm[] },
+    options?: ReadOptions & { embedQuery?: boolean; filter?: FilterTerm[] },
   ): Promise<number[] | null> {
-    return (
-      await this.call<{ vector: number[] | null }>("example-vector", {
-        example,
-        ...(space !== undefined && { space }),
-        ...(options?.embedQuery === true && { embedQuery: true }),
-        ...(options?.filter && { filter: options.filter }),
-      })
-    ).vector;
+    const body = { ...options, example, space };
+    return (await this.read<{ vector: number[] | null }>("example-vector", body)).vector;
   }
 
   rank(request: RankRequest): Promise<RankResult> {
-    return this.call("rank", request);
+    return this.read("rank", request);
   }
 
   async sync(request: SyncRequest): Promise<SyncResult> {

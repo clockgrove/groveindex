@@ -86,12 +86,27 @@ async function updateWriter(table: Table, { groveIndexVersion, lanceVersion }: I
   if (result.rowsUpdated !== 1) throw unsupportedFormat();
 }
 
-export async function checkFormat(db: Connection, writing: boolean): Promise<IndexFormat> {
+export async function checkFormat(
+  db: Connection,
+  writing: boolean,
+  handles?: Map<string, Table>,
+): Promise<IndexFormat> {
   let table: Table | undefined;
   try {
     let rows;
     try {
-      table = await db.openTable(FORMAT_TABLE);
+      // Reuse the handle only. Every guard still reads and validates the live record.
+      table = handles?.get(FORMAT_TABLE);
+      if (!table) {
+        const opened = await db.openTable(FORMAT_TABLE);
+        // Another reader may have installed a handle while this one was opening.
+        table = handles?.get(FORMAT_TABLE);
+        if (table) opened.close();
+        else {
+          table = opened;
+          handles?.set(FORMAT_TABLE, table);
+        }
+      }
       rows = await table.query().limit(2).toArray();
     } catch (cause) {
       throw unsupportedFormat(cause);
@@ -114,6 +129,6 @@ export async function checkFormat(db: Connection, writing: boolean): Promise<Ind
     }
     return record;
   } finally {
-    table?.close();
+    if (!handles) table?.close();
   }
 }

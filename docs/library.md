@@ -65,7 +65,7 @@ A remote index holds no vendor key. The server embeds audio and its hosted space
 
 ## The Index contract
 
-Every backend implements these methods. Everything they take and return survives a JSON round trip.
+Every backend implements these methods. Except for the library-only `signal`, their inputs and results survive a JSON round trip.
 
 | Method                                            | Returns            | What it does                                                                                                                                                                                 |
 | ------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -75,12 +75,33 @@ Every backend implements these methods. Everything they take and return survives
 | `remove(selector)`                                | `{ removed }`      | Removes pushed documents by id or filter.                                                                                                                                                    |
 | `rank({ ids })`                                   | `RankResult`       | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty.                           |
 | `status({ checkDrift? })`                         | `IndexStatus`      | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift`                                                                  |
-| `collections()`                                   | `CollectionInfo[]` | The collections in the store this index lives in, as `listCollections` lists them; a remote index asks the server's `GET /v1/collections`                                                    |
-| `describe()`                                      | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields                                                                                                     |
+| `collections(options?)`                           | `CollectionInfo[]` | The collections in the store this index lives in, as `listCollections` lists them; a remote index asks the server's `GET /v1/collections`                                                    |
+| `describe(options?)`                              | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields                                                                                                     |
+| `warm(options?)`                                  | `{}`               | Opens existing tables and loads the query models used by the collection’s spaces                                                                                                             |
 | `sync(request)`                                   | `SyncResult`       | One step of a sync. `syncSource` drives it.                                                                                                                                                  |
 | `pending(request)`                                | `PendingResult`    | Counts what a sync would embed, per space, without embedding                                                                                                                                 |
 | `heldViews({ views, kind? })`                     | `{ views }`        | Which view hashes of one kind (`image` default, or `audio`) already have vectors                                                                                                             |
 | `exampleVector(example, space?, { embedQuery? })` | `number[] \| null` | The vector an example ranks by in one space, or `null` when there is none. A hosted space embeds an image or audio example only with `embedQuery`; otherwise it answers from stored vectors. |
+
+### Read deadlines and cancellation
+
+Every local and remote index read accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `rank`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local `hasMedia` check takes the same request options. Pass the options directly to the local `format` and `ready` probes. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
+
+```ts
+await index.warm({ deadlineMs: 30000 });
+const controller = new AbortController();
+const result = await index.find({
+  words: "red lantern",
+  deadlineMs: 500,
+  signal: controller.signal,
+});
+```
+
+Zero expires immediately. If the budget expires or the signal aborts, the read rejects with a `GroveIndexError` whose code is `deadline_exceeded` (HTTP 504). A native operation already in progress may finish, but its result is discarded. If a source refresh has started writing a batch, it finishes that batch to keep the index consistent. You never get a partial ranking.
+
+A custom store needs `clearBuiltFrom` to refresh an existing build when a read has a deadline or signal. Without that hook, the refresh fails with `invalid_input` before replacing or removing documents so a cancelled refresh cannot leave new rows under an earlier build head.
+
+Call `warm` before the first query to pay the table and model startup cost in advance. With a remote index, this warms the selected collection on the server. [Check readiness](server.md#warm-up-and-health) with `GET /readyz` before sending traffic. `GET /healthz` checks only that the process is up.
 
 ### find
 
