@@ -72,12 +72,21 @@ function* encode(records: Extract<CommitStep["payload"], unknown[]>) {
   if (used) yield chunk.subarray(0, used);
 }
 
+const layout = z.strictObject({
+  embedders: z.array(
+    z.strictObject({ id: z.string(), revision: z.string(), dimension: z.int().positive() }),
+  ),
+  fields: z.record(z.string(), z.enum(["string", "strings", "number", "version"])),
+});
+export type CommitLayout = z.infer<typeof layout>;
+
 const batch = z
   .strictObject({
     batchId: z.uuid(),
     epoch: z.int().positive(),
     tables: z.array(tableName),
     steps: z.array(storedStep).nonempty(),
+    layout: layout.optional(),
     attemptEpoch: z.int().positive().optional(),
     next: z.int().nonnegative(),
   })
@@ -164,7 +173,7 @@ async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
   }
 }
 
-type Apply = (step: CommitStep, guard: () => number) => Promise<boolean>;
+type Apply = (step: CommitStep, guard: () => number, layout?: CommitLayout) => Promise<boolean>;
 
 /**
  * One instance per serialized writer. The adopter validates payloads against its
@@ -453,7 +462,7 @@ export class CommitJournal {
       } else {
         if (current !== before) throw new Error("Lance version changed before commit");
         committed = await this.mutate(
-          (guard) => this.apply(operation, guard),
+          (guard) => this.apply(operation, guard, pending.layout),
           async () => {
             // The first renewal must succeed before recovery is allowed to replay.
             // Creation can be adopted, so persist its writer on every retry.
@@ -484,7 +493,7 @@ export class CommitJournal {
     return this.commit([]);
   }
 
-  async commit(steps: CommitStep[], mode: "acquire" | "held" = "acquire") {
+  async commit(steps: CommitStep[], mode: "acquire" | "held" = "acquire", origin?: CommitLayout) {
     if (this.active) throw new Error("Concurrent journal access");
     this.active = true;
     try {
@@ -514,7 +523,14 @@ export class CommitJournal {
           state.versions[name] = { version: await this.current(name), epoch: 0, batchId };
         }
       }
-      state.pending = { batchId, epoch: this.epoch, tables, steps: work, next: 0 };
+      state.pending = {
+        batchId,
+        epoch: this.epoch,
+        tables,
+        steps: work,
+        next: 0,
+        layout: origin && layout.parse(origin),
+      };
       await this.prepare(state.versions, state.pending);
       await this.save(state);
       await this.replay(state);

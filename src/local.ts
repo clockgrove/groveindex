@@ -89,7 +89,6 @@ import {
   TEXT_VIEW,
   VECTOR_TAG,
 } from "./indexer.ts";
-import { acquireWriteLock } from "./lock.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
 import {
@@ -109,7 +108,7 @@ import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 import { checkTerms, resolveWhere, versionOrder } from "./where.ts";
 
 export interface LocalIndexOptions {
-  /** The backend's folder: it holds the write lock, and the LanceDB store unless `store` says otherwise. */
+  /** The backend's folder. S3 stores coordinate writers in the bucket. */
   dir: string;
   /** The collection's key, chosen by the caller; "default" when absent. */
   collection?: string;
@@ -196,6 +195,10 @@ export class LocalIndex implements Index {
     this.wrapped = wrapped;
   }
   private readonly wrapped: Source;
+
+  get leasedStore() {
+    return this.engine.leasedStore;
+  }
 
   sharesStore(other: Index): boolean {
     return other instanceof LocalIndex && this.root === other.root;
@@ -406,7 +409,7 @@ export class LocalIndex implements Index {
     const docs = this.documents(req);
     const origin = this.originOf(req);
     this.checkVectors(req);
-    const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
+    const lock = await this.engine.acquireWriter();
     try {
       const { contents, changes, needed } = await readForWrite(this.store, async () => {
         if (!req.rebuild) await this.engine.assertSameEmbedder();
@@ -759,7 +762,7 @@ export class LocalIndex implements Index {
   private recordQueryTerms(embedding: Embedder[]): Promise<void> {
     return recordQueryTerms(this.store, this.spaces, embedding, {
       readOnly: this.o.readOnly === true,
-      lock: () => acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs }),
+      lock: () => this.engine.acquireWriter(),
     });
   }
 
@@ -1075,7 +1078,7 @@ export class LocalIndex implements Index {
       docs.push(source);
       canonical.set(source.id, loaded);
     }
-    const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
+    const lock = await this.engine.acquireWriter();
     try {
       const changes = await readForWrite(this.store, async () => {
         await this.engine.assertSameEmbedder();
@@ -1131,7 +1134,7 @@ export class LocalIndex implements Index {
   async remove(ids: string | string[]): Promise<RemoveResult> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
     const wanted = [...new Set([ids].flat())];
-    const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
+    const lock = await this.engine.acquireWriter();
     try {
       const doomed = await readForWrite(this.store, async () => {
         const doomed: string[] = [];

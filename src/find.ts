@@ -18,6 +18,7 @@ import {
   isDocumentTextRow,
 } from "./indexer.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
+import { LeaseContention } from "./lease.ts";
 import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
 import {
   DEFAULT_ORIGIN,
@@ -644,7 +645,7 @@ export class SearchIndex {
 
   /** `recordHead`: record the source's head as built-from even when nothing changed (`index`). */
   private async refreshUnder(
-    lock: WriteLock,
+    lock: Pick<WriteLock, "release">,
     before?: (store: Store) => Promise<void>,
     recordHead = false,
   ): Promise<RefreshStats> {
@@ -674,6 +675,17 @@ export class SearchIndex {
     }
   }
 
+  get leasedStore() {
+    return this.store instanceof LanceStore && this.store.usesLease ? this.store : undefined;
+  }
+
+  acquireWriter() {
+    return (
+      this.leasedStore?.writerSlot() ??
+      acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs })
+    );
+  }
+
   private async sharedFreshness(): Promise<boolean> {
     const { source } = this.o;
     return sharedFresh(
@@ -689,9 +701,18 @@ export class SearchIndex {
    */
   async refresh(): Promise<{ fresh: boolean; stats?: RefreshStats }> {
     if (this.o.readOnly) return { fresh: await this.sharedFreshness() };
-    const lock = await tryAcquireWriteLock(this.dir);
+    const remote = this.leasedStore;
+    if (remote?.writing) return { fresh: false };
+    const lock = await (remote?.writerSlot() ?? tryAcquireWriteLock(this.dir));
     if (!lock) return { fresh: false };
-    return { fresh: true, stats: await this.refreshUnder(lock) };
+    try {
+      return { fresh: true, stats: await this.refreshUnder(lock) };
+    } catch (error) {
+      if (remote && error instanceof LeaseContention) {
+        return { fresh: false };
+      }
+      throw error;
+    }
   }
 
   /**
@@ -714,7 +735,7 @@ export class SearchIndex {
         { hint: "Commit or stash the changes, then index again." },
       );
     }
-    const lock = await acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs });
+    const lock = await this.acquireWriter();
     const { rebuild, before } = options;
     return this.refreshUnder(
       lock,
@@ -805,7 +826,7 @@ export class SearchIndex {
   private recordQueryTerms(embedding: Embedder[]): Promise<void> {
     return recordQueryTerms(this.store, this.embedders, embedding, {
       readOnly: this.o.readOnly === true,
-      lock: () => acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs }),
+      lock: () => this.acquireWriter(),
     });
   }
 

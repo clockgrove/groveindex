@@ -152,7 +152,7 @@ export function widenedRecords(
 /**
  * Before hosted spaces embed a query: the record widened to "provider-terms" for each of `embedding`
  * under those terms, as an indexing run that sent data under them widens it (with no record yet,
- * every space of `all` is recorded). The write is taken under `write.lock`; a read-only index
+ * every space of `all` is recorded). The write takes the store’s writer slot; a read-only index
  * cannot write it, so it refuses such a query as `invalid_input` before anything is sent.
  */
 export async function recordQueryTerms(
@@ -188,8 +188,10 @@ export async function recordQueryTerms(
   }
   const lock = await write.lock();
   try {
-    const records = next(await store.embedders());
-    if (records !== undefined) await store.recordEmbedders(records);
+    await writeBatch(store, async () => {
+      const records = next(await store.embedders());
+      if (records !== undefined) await store.recordEmbedders(records);
+    });
   } finally {
     await lock.release();
   }

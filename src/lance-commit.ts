@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Connection } from "@lancedb/lancedb";
-import { CheckpointTooLarge, CommitJournal, type CommitStep } from "./commit-intent.ts";
+import {
+  CheckpointTooLarge,
+  CommitJournal,
+  type CommitLayout,
+  type CommitStep,
+} from "./commit-intent.ts";
 import type { IndexFormat } from "./index-format.ts";
 import { S3Lease } from "./lease.ts";
 
@@ -9,6 +14,7 @@ type Batch = { steps: CommitStep[]; open: boolean };
 
 /** Only calls descended from work can append to its intent. Other callers queue. */
 export class LanceCommit {
+  private readonly layout: CommitLayout;
   private readonly context = new AsyncLocalStorage<Batch>();
   private tail = Promise.resolve();
   private owner?: Owner;
@@ -21,7 +27,9 @@ export class LanceCommit {
     connection: () => Promise<Connection>,
     apply: ConstructorParameters<typeof CommitJournal>[4],
     readFormat: () => Promise<IndexFormat | undefined>,
+    layout: CommitLayout,
   ) {
+    this.layout = layout;
     this.create = async () => {
       if (this.closed) throw new Error("Closed Lance store");
       const db = await connection();
@@ -46,7 +54,7 @@ export class LanceCommit {
       const batch: Batch = { steps: [], open: true };
       const commit = async (steps: CommitStep[]) => {
         try {
-          if (steps.length) await journal.commit(steps, "held");
+          if (steps.length) await journal.commit(steps, "held", this.layout);
           else await journal.recover();
         } catch (error) {
           if (!(error instanceof CheckpointTooLarge)) this.owner = undefined;

@@ -59,8 +59,10 @@ export function s3Root(uri: string, options: Record<string, string>) {
   };
 }
 
-function locked(expiry = Date.now() + spacingMs, cause?: unknown) {
-  return new GroveIndexError(
+export class LeaseContention extends GroveIndexError {}
+
+function locked(expiry = Date.now() + spacingMs, cause?: unknown, ErrorType = GroveIndexError) {
+  return new ErrorType(
     "store_locked",
     "Could not establish exclusive write access to the S3 store.",
     {
@@ -150,7 +152,7 @@ export class S3Lease {
     return { ...value, etag: ETag, writtenAt: Date.now() };
   }
 
-  private async change<T>(operation: () => Promise<T>): Promise<T> {
+  private async change<T>(mode: "acquire" | "replace", operation: () => Promise<T>): Promise<T> {
     if (this.busy || this.closed.signal.aborted) throw locked();
     this.busy = true;
     const expiry = this.held?.expiresAt;
@@ -172,6 +174,14 @@ export class S3Lease {
             new AggregateError([error, lookupError], "Lease conflict and winner lookup failed"),
           );
         }
+        if (
+          mode === "acquire" &&
+          winner &&
+          winner.holder !== this.holder &&
+          winner.expiresAt > Date.now()
+        ) {
+          throw locked(winner.expiresAt, error, LeaseContention);
+        }
         throw locked(winner?.expiresAt, error);
       }
       throw locked(expiry, error);
@@ -186,9 +196,13 @@ export class S3Lease {
       await this.beforeStep(epoch);
       return epoch;
     }
-    return this.change(async () => {
+    return this.change("acquire", async () => {
       const current = await this.read();
-      if (current && current.expiresAt > Date.now()) throw locked(current.expiresAt);
+      if (current && current.expiresAt > Date.now()) {
+        if (current.holder !== this.holder)
+          throw locked(current.expiresAt, undefined, LeaseContention);
+        throw locked(current.expiresAt);
+      }
       // A release timestamps expiry before its PUT. Space takeover from the GET
       // that observed it, even when the release spent time in flight.
       if (current) await sleep(spacingMs, undefined, { signal: this.closed.signal });
@@ -220,7 +234,7 @@ export class S3Lease {
   private async replace(epoch: number, release: boolean) {
     const current = this.held;
     if (!current || current.epoch !== epoch) throw locked();
-    await this.change(async () => {
+    await this.change("replace", async () => {
       const wait = current.writtenAt + spacingMs - Date.now();
       if (wait > 0) await sleep(wait, undefined, { signal: this.closed.signal });
       if (Date.now() >= current.expiresAt) {

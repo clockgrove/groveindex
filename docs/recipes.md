@@ -160,9 +160,11 @@ A credential variable that is not set fails with `store_settings_invalid` before
 
 ### One writer per tenant
 
-Both `openIndex` and the server use a lease at `_groveindex/lease.json` under the tenant's S3 root to coordinate writes across hosts. The local write lock still applies to processes sharing `dir`. The server uses a private scratch directory for that lock. Deleting local files cannot bypass the S3 lease.
+Both `openIndex` and the server use a lease at `_groveindex/lease.json` under the tenant's S3 root to coordinate writes across hosts. The object records the holder ID, epoch and expiry. A writer creates it with `If-None-Match: *` and uses `If-Match` on its ETag to renew or take over an expired lease. Keep the hosts' clocks synchronized. Deleting local files cannot bypass the S3 lease.
 
-If another writer holds the lease, the write fails with a retryable `store_locked` (HTTP 409). Wait `details.retryAfterMs` milliseconds before retrying. The holder can renew during writes, so a retry can encounter the same error. Closing the index or stopping the server can leave the lease in place until expiry. Allow time for expiry when restarting a writer.
+If another writer holds the lease, the write fails with a retryable `store_locked` (HTTP 409). Wait `details.retryAfterMs` milliseconds before retrying. The holder can renew during writes, so a retry can encounter the same error. The tenant queue shares the lease across writes. Renewals are spaced more than a second apart. The holder checks the remaining time before each step and renews between steps of a multi-table write. A failed renewal stops the write.
+
+On SIGTERM the server stops taking writes, lets the active write settle and releases its lease by expiring the object. This preserves the epoch for the next writer. A direct index close, crash or forced shutdown can leave a live lease. Expiry lets the next writer recover even if the previous one never released it.
 
 Each takeover increments the lease epoch. Before changing tables, the writer records the intended changes and epoch in the tenant's S3 journal. A stalled writer can still finish one table commit after its last lease check, even after another writer takes over. On takeover, the new holder checks table versions against the journal's recorded versions and epochs, restores affected tables to their last confirmed versions and replays interrupted work. A late commit that lands after this check may remain until the next takeover.
 

@@ -12,6 +12,7 @@ import {
 } from "./query-caps.ts";
 import { findAcross, type Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
@@ -57,7 +58,11 @@ export class Tenant {
   readonly indexes = new Map<string, Index>();
   readonly blobs?: BlobSource;
   mcp?: Mcp;
-  private writes: Promise<unknown> = Promise.resolve();
+  private readonly pending: Array<() => Promise<void>> = [];
+  private draining?: Promise<void>;
+  private stopped = false;
+  private readonly idle = Promise.withResolvers<void>();
+  private readonly stores = new Set<LanceStore>();
   private owned?: Index;
   private scratch?: string;
 
@@ -81,7 +86,7 @@ export class Tenant {
       if (o.store !== undefined) {
         const store = withServerHttp(serverStore(o.store));
         const place = "memory" in store ? undefined : storeLocation(store);
-        // The local backend needs a filesystem lock directory even when its tables live in S3.
+        // Keep conversion state out of the bucket and separate across tenants.
         if (!place || place.remote) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
         const dir = tenant.scratch ?? place!.dir;
         tenant.owned = await openSurfaceIndex(
@@ -134,6 +139,9 @@ export class Tenant {
         const handler = o.mcp;
         tenant.mcp = (request) => tenant.queued(() => handler(request));
       }
+      for (const index of tenant.indexes.values()) {
+        if (index instanceof LocalIndex && index.leasedStore) tenant.stores.add(index.leasedStore);
+      }
       return tenant;
     } catch (error) {
       await tenant.close();
@@ -141,13 +149,48 @@ export class Tenant {
     }
   }
 
-  queued<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.writes.then(work);
-    this.writes = run.catch(() => undefined);
-    return run;
+  private admit() {
+    if (this.stopped) throw new GroveIndexError("unavailable", "The server is stopping.");
+  }
+
+  async queued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
+    this.admit();
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    this.pending.push(async () => {
+      try {
+        this.admit();
+        // Separately opened collections can have distinct handles to the same S3 root.
+        if (index instanceof LocalIndex && index.leasedStore) {
+          for (const store of this.stores) {
+            if (store !== index.leasedStore) await store.releaseLease();
+          }
+          this.admit();
+        }
+        resolve(await work());
+      } catch (error) {
+        reject(error);
+      }
+    });
+    this.draining ??= Promise.resolve().then(() => this.drain());
+    return promise;
+  }
+
+  private async drain() {
+    // Share one paced lease across waiting jobs, preserving request order and individual errors.
+    while (this.pending.length) {
+      const batch = this.pending.splice(0, 64);
+      for (const job of batch) await job();
+    }
+    this.draining = undefined;
+  }
+
+  stop() {
+    this.stopped = true;
+    if (!this.reads) this.idle.resolve();
   }
 
   async read<T>(work: () => Promise<T>): Promise<T> {
+    this.admit();
     if (this.reads >= this.caps.maxConcurrentReads) {
       throw new GroveIndexError("quota_exceeded", "Too many concurrent reads.", {
         details: { retryAfterMs: 100 },
@@ -158,6 +201,7 @@ export class Tenant {
       return await work();
     } finally {
       this.reads--;
+      if (this.stopped && !this.reads) this.idle.resolve();
     }
   }
 
@@ -206,16 +250,21 @@ export class Tenant {
           return index.exampleVector(...args);
         }),
       rank: (request) => read(() => index.rank(request)),
-      sync: (request) => this.queued(() => index.sync(request)),
-      put: (documents, options) => this.queued(() => index.put(documents, options)),
-      remove: (ids) => this.queued(() => index.remove(ids)),
+      sync: (request) => this.queued(() => index.sync(request), index),
+      put: (documents, options) => this.queued(() => index.put(documents, options), index),
+      remove: (ids) => this.queued(() => index.remove(ids), index),
     };
   }
 
   async close(): Promise<void> {
-    await this.writes;
+    this.stop();
+    await Promise.all([this.draining, this.idle.promise]);
     try {
-      if (this.owned) await closeIndex(this.owned);
+      try {
+        for (const store of this.stores) await store.releaseLease();
+      } finally {
+        if (this.owned) await closeIndex(this.owned);
+      }
     } finally {
       if (this.scratch) await rm(this.scratch, { recursive: true, force: true });
     }

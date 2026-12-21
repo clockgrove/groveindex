@@ -505,10 +505,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const shown = address.includes(":") ? `[${address}]` : address;
   return {
     url: `http://${shown}:${port}`,
-    close: () =>
-      new Promise<void>((resolve, reject) => {
+    close: () => {
+      tenant.stop();
+      return new Promise<void>((resolve, reject) => {
         server.close((err) => (err === undefined ? resolve() : reject(err)));
         server.closeAllConnections();
-      }).finally(() => tenant.close()),
+      }).finally(() => tenant.close());
+    },
   };
 }

@@ -132,7 +132,11 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 
-Writes (`sync`, `put`, `remove`) run one at a time within the tenant. Reads run alongside them. The local write lock does not coordinate separate servers writing to an S3 root. Run one writer per root.
+Writes (`sync`, `put`, `remove`) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
+
+Servers sharing an S3 root coordinate through a [lease](recipes.md#one-writer-per-tenant) that expires 60 seconds after acquisition or renewal. A competing write returns HTTP 409 with the retryable code `store_locked`. Wait `error.details.retryAfterMs` milliseconds before trying again. A renewal can extend the wait.
+
+On SIGTERM, `gidx serve` stops accepting writes, rejects queued work and lets the active write settle. It releases the lease on its store before exiting. If the process dies first, another writer can take over after expiry.
 
 The first write creates the [format record](concepts.md#index-format) in the store root. The `status` response includes it as `format`, with `formatVersion` and the most recent writer's `groveIndexVersion` and `lanceVersion`. If an existing index lacks a valid record or its format is unsupported, reads and writes return HTTP 409 `index_format_unsupported`. The server leaves the index unchanged.
 
