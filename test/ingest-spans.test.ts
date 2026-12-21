@@ -97,7 +97,6 @@ test("converted PDF outputs are keyed by source bytes and page range with both v
   const pages = [
     { kind: "pages", first: 1, last: 10 },
     { kind: "pages", first: 11, last: 11 },
-    { kind: "whole" },
   ];
   assert.deepEqual(
     spans.map(({ views, ...rest }) => rest),
@@ -108,14 +107,18 @@ test("converted PDF outputs are keyed by source bytes and page range with both v
       key: JSON.stringify([sha256, span]),
     })),
   );
+  const first = Array.from({ length: 10 }, (_, i) => i + 1);
   assert.deepEqual(
-    spans.flatMap((s) => s.views),
-    doc.views,
+    spans.map((s) =>
+      s.views.map((v) => [v.view, v.anchor && "page" in v.anchor ? v.anchor.page : undefined]),
+    ),
+    [first, [11]].map((range) => [
+      ...range.map((page) => [`m${page - 1}`, page]),
+      ...range.map((page) => [`i${page - 1}`, page]),
+    ]),
   );
-  assert.deepEqual(
-    spans.map((s) => s.views.map((v) => (v.anchor && "page" in v.anchor ? v.anchor.page : v.view))),
-    [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [11], Array.from({ length: 11 }, (_, i) => `i${i}`)],
-  );
+  const byName = (a: { view: string }, b: { view: string }) => a.view.localeCompare(b.view);
+  assert.deepEqual(spans.flatMap((s) => s.views).sort(byName), [...doc.views].sort(byName));
 });
 
 test("sparse anchors leave no empty intermediate spans and reject excessive expansion", () => {
