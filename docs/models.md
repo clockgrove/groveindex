@@ -1,6 +1,6 @@
 # Local models
 
-`gidx setup` installs the [local baseline](cli.md#gidx-setup). Each model has a pinned revision and a SHA-256 digest per file. `gidx status --json` reports the installed text model under `baseline.pieces.text`. Run setup again and rebuild an index created before the text space was added.
+`gidx setup` installs the [local baseline](cli.md#gidx-setup). Each model has a pinned revision and a SHA-256 digest per file. `gidx status --json` reports the installed text model under `baseline.pieces.text` and the cross-encoder under `baseline.pieces.reranker`. Run setup again and rebuild an index created before the text space was added.
 
 ## Documents and transcripts
 
@@ -8,8 +8,12 @@ The default text encoder is `Xenova/all-MiniLM-L6-v2` (Apache 2.0). Its [manifes
 
 MiniLM converts words and passages to 384-dimensional unit vectors. Each [passage](documents.md#views) fits in 256 tokens including the title, heading path and special tokens. A search combines the vector ranking with full-text results. The hit carries the original text and anchor, such as the page or time span.
 
+## Reranking
+
+The default local reranker is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes). It scores the query and each candidate passage together, after the document, media and full-text rankings have been combined. [Reranking the first ten hits](concepts.md#how-a-search-ranks) raised mean reciprocal rank on the [document bench](bench.md#document-bars) from 0.7343 to 0.8001. It added an average of 137 ms per query on the test CPU. The reranker runs at query time and stores no vectors.
+
 ## Images, sound and speech
 
 SigLIP 2 matches images to words and example images. CLAP matches sound to words. Whisper or Parakeet transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.
 
-In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Hosted spaces remain optional.
+In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Pass `await loadReranker(modelsDir)` as the `reranker` option. Hosted spaces remain optional.

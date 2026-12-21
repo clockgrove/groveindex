@@ -421,11 +421,12 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 | ---------------------- | --------------------------- | ------------------- | ---------- |
 | SigLIP 2 base          | images and words for images | 689,657,771 bytes   | Apache 2.0 |
 | all-MiniLM-L6-v2       | documents and transcripts   | 23,685,047 bytes    | Apache 2.0 |
+| ms-marco-MiniLM-L-6-v2 | passage reranking           | 23,856,961 bytes    | Apache 2.0 |
 | CLAP                   | sound                       | 246,243,365 bytes   | Apache 2.0 |
 | Whisper large-v3-turbo | speech, many languages      | 2,991,020,839 bytes | MIT        |
 | Parakeet TDT 0.6B v2   | speech, English only        | 663,096,048 bytes   | CC-BY-4.0  |
 
-For local document search, [MiniLM](docs/models.md) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches and returns the original passage and anchor. Run `gidx setup` and rebuild existing indexes to use the new text space.
+For local document search, [MiniLM](docs/models.md) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches. For a local words search, a second MiniLM model reads the query together with each of the top ten hits to refine their order. You get the original passage and anchor. Run `gidx setup` and rebuild existing indexes to use the new text space.
 
 Whisper is the default speech model; it detects each recording's language, or takes the collection's `language`. Parakeet is the smaller choice for English: `gidx setup --speech parakeet-tdt-0.6b-v2`. It ignores `language`, and its size includes Silero VAD (MIT, 1,807,522 bytes), which cuts audio into speech spans first. A paid or off-machine transcriber you pass in code runs only when named ([recipe](docs/recipes.md#see-the-work-before-a-paid-transcriber-runs)).
 
