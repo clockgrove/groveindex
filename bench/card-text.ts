@@ -7,12 +7,12 @@ import { CARD_PROMPT, type Manifest } from "./manifest.ts";
 export { CARD_PROMPT, markSpotChecked, spotCheckSample } from "./manifest.ts";
 
 /**
- * Added to the prompt of a real run. A sprite's transparent background reaches the model as a plain
+ * Added to the prompt of a real run. A transparent background reaches the model as a plain
  * colour, and a spot-check found texts describing "a white background" the image does not have.
  */
 export const BACKGROUND_NOTE =
-  "A plain white or transparent background is not part of the asset: do not describe the background. " +
-  "The image may be a small sprite scaled up.";
+  "A plain white or transparent background is not part of the image: do not describe the background. " +
+  "The image may be a small one scaled up.";
 
 /** The long side, in pixels, a smaller PNG is scaled up to before the vision call. */
 export const MIN_VISION_SIDE = 256;
@@ -25,7 +25,7 @@ export const isPng = (bytes: Uint8Array): boolean =>
 
 /**
  * The bytes the vision model is shown. A PNG whose long side is under MIN_VISION_SIDE is scaled up by
- * a whole factor with nearest neighbour, so a 16-pixel sprite keeps its hard pixels and the model can
+ * a whole factor with nearest neighbour, so a small pixel-art image keeps its hard pixels and the model can
  * read it: a spot-check found wrong texts only on images that small. Other bytes pass unchanged.
  */
 export function forVision(bytes: Uint8Array): Uint8Array {

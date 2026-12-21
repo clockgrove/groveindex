@@ -14,10 +14,9 @@ import {
   writeCardTexts,
 } from "../bench/card-text.ts";
 import { buildFixtureManifest, fixtureSource } from "../bench/fixture.ts";
-import { fetchImages, type ImageSource } from "../bench/fetch.ts";
-import { readLookLibrary, type LookLibrary } from "../bench/library.ts";
-import { droppedQueries, readManifest, relevantOf } from "../bench/manifest.ts";
-import { precisionAt5 } from "../bench/metrics.ts";
+import { fetchImages, type ImageSource, USER_AGENT } from "../bench/fetch.ts";
+import { droppedQueries, KINDS, readManifest, relevantOf } from "../bench/manifest.ts";
+import { precisionAt5, recallAt10, reciprocalRank } from "../bench/metrics.ts";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -30,7 +29,7 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const fixtureUrl = new URL("../bench/fixture/manifest.json", import.meta.url);
 
-describe("bench on the 20-image fixture", () => {
+describe("bench on the 24-image fixture", () => {
   it("runs offline, prints one entry per bar, the dropped queries and the machine, padded to 10,000", async () => {
     const manifest = await readManifest(fixtureUrl);
     const bars = await readBars();
@@ -52,16 +51,15 @@ describe("bench on the 20-image fixture", () => {
     assert.equal(report.entries.find((e) => e.bar === "filters-rebuild")?.pass, true);
     assert.equal(report.paddedTo, 10_000);
     assert.ok(report.machine.threads >= 1 && report.machine.cpu.length > 0);
-    // The fixture's fourth query is judged to have two relevant images: dropped and reported.
-    assert.deepEqual(report.dropped, [
-      { id: "wq-4", text: "armored knight with sword", relevant: 2 },
-    ]);
-    assert.equal(report.entries.find((e) => e.bar === "words-shipped-p5")?.n, 3);
+    // The fixture's last query is judged to have two relevant images: dropped and reported.
+    assert.deepEqual(report.dropped, [{ id: "wq-7", text: "sailing ship at sea", relevant: 2 }]);
+    assert.equal(report.entries.find((e) => e.bar === "words-shipped-p5")?.n, 6);
     const lines = formatReport(report).map((l) => JSON.parse(l));
-    assert.equal(lines.length, bars.size + 3);
-    assert.deepEqual(lines[bars.size].dropped, report.dropped);
-    assert.deepEqual(lines[bars.size + 1].indexing, report.indexing);
-    assert.ok("machine" in lines[bars.size + 2]);
+    assert.equal(lines.length, bars.size + 4);
+    assert.deepEqual(lines[bars.size].perKind, report.perKind);
+    assert.deepEqual(lines[bars.size + 1].dropped, report.dropped);
+    assert.deepEqual(lines[bars.size + 2].indexing, report.indexing);
+    assert.ok("machine" in lines[bars.size + 3]);
 
     // A missed quality bar counts everywhere; a missed speed bar only on the reference box.
     const entry = (bar: string, pass: boolean, reference?: boolean) => ({
@@ -79,6 +77,61 @@ describe("bench on the 20-image fixture", () => {
     assert.deepEqual(
       with_(entry("indexing", false, true)).map((e) => e.bar),
       ["indexing"],
+    );
+  });
+
+  it("reports recall@10 and MRR per kind, by look and by words, in the order of the kinds", async () => {
+    const run = async (edit?: (m: Awaited<ReturnType<typeof readManifest>>) => void) => {
+      const manifest = await readManifest(fixtureUrl);
+      edit?.(manifest);
+      return runBench({
+        manifest,
+        source: fixtureSource(),
+        embedder: new ScriptedEmbedder(),
+        bars: await readBars(),
+        padTo: 0,
+        timedQueries: 1,
+        freshnessFiles: 1,
+        scriptedJudgements: true,
+      });
+    };
+    const report = await run();
+    assert.deepEqual(
+      report.perKind.map((k) => k.kind),
+      [...KINDS],
+    );
+    for (const k of report.perKind) {
+      // Four images of a kind: two groups of two, so every look query has one relevant image.
+      assert.equal(k.look.n, 4, k.kind);
+      assert.equal(k.words.n, 1, k.kind);
+      for (const m of [k.look, k.words]) {
+        assert.ok(m.recall10 >= 0 && m.recall10 <= 1 && m.mrr >= 0 && m.mrr <= 1, k.kind);
+      }
+    }
+    // A kind with no written query left reports n 0 and 0; a dropped query is not counted.
+    const without = await run((m) => {
+      m.writtenQueries = m.writtenQueries.filter((q) => q.kind !== "pixel-art");
+    });
+    assert.deepEqual(without.perKind.at(-1)?.words, { n: 0, recall10: 0, mrr: 0 });
+    assert.equal(without.perKind.at(-1)?.look.n, 4);
+    assert.equal(without.perKind[3]?.words.n, 1);
+  });
+
+  it("refuses a look query that has no label", async () => {
+    const manifest = await readManifest(fixtureUrl);
+    manifest.lookQueries.push("nope");
+    await assert.rejects(
+      runBench({
+        manifest,
+        source: fixtureSource(),
+        embedder: new ScriptedEmbedder(),
+        bars: await readBars(),
+        padTo: 0,
+        timedQueries: 1,
+        freshnessFiles: 1,
+        scriptedJudgements: true,
+      }),
+      /look query nope has no label/,
     );
   });
 
@@ -194,7 +247,7 @@ describe("card texts", () => {
       provider: new ScriptedVision(),
       now: () => new Date("2026-01-02T03:04:05Z"),
     });
-    assert.equal(n, 20);
+    assert.equal(n, 24);
     for (const i of manifest.images) {
       assert.equal(i.card?.model, "scripted-vision");
       assert.equal(i.card?.date, "2026-01-02T03:04:05.000Z");
@@ -251,6 +304,21 @@ describe("card texts", () => {
   });
 });
 
+describe("recall and rank", () => {
+  it("recall@10 is capped by what exists; the reciprocal rank is of the first relevant image", () => {
+    assert.equal(recallAt10(["a", "x"], ["a"]), 1);
+    assert.equal(recallAt10(["x", "y"], ["a"]), 0);
+    assert.equal(recallAt10(["a"], []), 0);
+    const twelve = Array.from({ length: 12 }, (_, i) => `r${i}`);
+    assert.equal(recallAt10(twelve, twelve), 1);
+    assert.equal(recallAt10(["r11", "r0"], twelve), 0.2);
+    assert.equal(recallAt10(["x", "y", "z", "a"], ["a", "b"]), 0.5);
+    assert.equal(reciprocalRank(["x", "y", "a", "b"], ["a", "b"]), 1 / 3);
+    assert.equal(reciprocalRank(["a"], ["a"]), 1);
+    assert.equal(reciprocalRank(["x"], ["a"]), 0);
+  });
+});
+
 describe("by-words precision", () => {
   it("scores 1 for a perfect ranking even when fewer than five images are relevant", () => {
     assert.equal(precisionAt5(["a", "x", "y", "z", "w"], ["a"]), 1);
@@ -262,7 +330,7 @@ describe("by-words precision", () => {
     const m = await readManifest(fixtureUrl);
     const dropped = new Set(droppedQueries(m).map((q) => q.id));
     const scored = m.writtenQueries.filter((q) => !dropped.has(q.id));
-    assert.equal(scored.length, 3);
+    assert.equal(scored.length, 6);
     const best = scored.map((q) => precisionAt5(relevantOf(q), relevantOf(q)));
     assert.equal(best.reduce((a, b) => a + b, 0) / best.length, 1);
   });
@@ -308,51 +376,31 @@ describe("the image a vision model is shown", () => {
   });
 });
 
-describe("the by-look library", () => {
-  it("is the full inventory: 1,728 images, the labelled 300 inside it unchanged", async () => {
-    const lib = await readLookLibrary();
-    const m = await readManifest(new URL("../bench/manifest.json", import.meta.url));
-    assert.equal(lib.images.length, 1728);
-    assert.equal(new Set(lib.images.map((i) => i.id)).size, 1728);
-    assert.equal(new Set(lib.images.map((i) => i.sha256)).size, 1728);
-    for (const i of lib.images) {
-      assert.match(i.url, /^https:\/\/[^#]+\.zip#.+/);
-      assert.match(i.sha256, /^[0-9a-f]{64}$/);
-    }
-    const image = new Map(lib.images.map((i) => [i.id, i]));
-    const label = new Map(lib.labels.map((l) => [l.image, l]));
-    for (const i of m.images) {
-      assert.equal(image.get(i.id)?.sha256, i.sha256);
-      assert.equal(image.get(i.id)?.url, i.url);
-    }
-    for (const l of m.labels) assert.deepEqual(label.get(l.image), l);
-    for (const q of m.lookQueries) assert.ok(image.has(q));
-    assert.ok(lib.labels.filter((l) => l.pixel === 16).length > 0);
-  });
-
+describe("fetching the images", () => {
   it("is fetched once per image, each file checked against its sha256", async () => {
     const dir = await tempDir("fetch");
     const realFetch = globalThis.fetch;
     const served: string[] = [];
     const body = new TextEncoder().encode("served image");
-    globalThis.fetch = (async (url: string | URL | Request) => {
+    const headers: string[] = [];
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       served.push(String(url));
+      if (headers.length === 0) headers.push(new Headers(init?.headers).get("user-agent") ?? "");
       return new Response(body);
     }) as typeof fetch;
     try {
       const sha256 = createHash("sha256").update(body).digest("hex");
       const img = {
-        id: "kn-0000000000",
-        file: "a.png",
+        ...buildFixtureManifest().images[0]!,
+        id: "cm-0000000000",
         url: "https://fixtures.invalid/a.png",
         sha256,
-        width: 1,
-        height: 1,
       };
       // A cached file whose bytes do not match is not trusted: the image is fetched again.
       await writeFile(join(dir, `${img.id}.bin`), new TextEncoder().encode("stale bytes"));
       const source = await fetchImages({ images: [img, img] }, dir);
       assert.deepEqual(served, [img.url]);
+      assert.deepEqual(headers, [USER_AGENT]);
       assert.deepEqual(await source.bytes(img), body);
 
       // A cached file that matches is read, not fetched.
@@ -360,7 +408,7 @@ describe("the by-look library", () => {
       assert.equal(served.length, 1);
 
       // A served file whose bytes do not match the listed sha256 is refused and not cached.
-      const bad = { ...img, id: "kn-0000000001", sha256: "0".repeat(64) };
+      const bad = { ...img, id: "cm-0000000001", sha256: "0".repeat(64) };
       await assert.rejects(fetchImages({ images: [bad] }, dir), /sha256 does not match/);
       await assert.rejects(readFile(join(dir, `${bad.id}.bin`)), { code: "ENOENT" });
     } finally {
@@ -369,70 +417,53 @@ describe("the by-look library", () => {
     }
   });
 
-  const pixelDecoys = (): { look: LookLibrary; captions: Map<string, string> } => {
-    const manifest = buildFixtureManifest();
+  it("searches the manifest's images, and look-pixel16 is recall@10 of the pixel-art look queries", async () => {
+    const manifest = await readManifest(fixtureUrl);
+    const base = fixtureSource();
+    const bars = await readBars();
+    // Ten exact look-alikes of each pixel-art image, in another group: same kind, not relevant.
+    const decoyed = await readManifest(fixtureUrl);
     const captions = new Map<string, string>();
-    const look: LookLibrary = { images: [...manifest.images], labels: [...manifest.labels] };
-    // Ten exact look-alikes of each pixel image, in another pack: same category, not relevant.
-    for (const l of manifest.labels.filter((x) => x.pixel === 16)) {
+    for (const l of manifest.labels.filter((x) => x.kind === "pixel-art")) {
+      const image = manifest.images.find((i) => i.id === l.image)!;
       for (let n = 0; n < 10; n++) {
         const id = `zz-${l.image}-${n}`;
         captions.set(id, l.image);
-        look.images.push({ id, file: `${id}.png`, url: "", sha256: id, width: 16, height: 16 });
-        look.labels.push({ image: id, category: l.category, pack: "pack-z", pixel: 16 });
+        decoyed.images.push({ ...image, id, file: `${id}.png`, sha256: id });
+        decoyed.labels.push({ image: id, kind: "pixel-art", group: "decoys" });
       }
     }
-    return { look, captions };
-  };
-
-  it("searches the whole look library, and look-pixel16 is recall@10, not category share", async () => {
-    const manifest = await readManifest(fixtureUrl);
-    const bars = await readBars();
-    const base = fixtureSource();
-    const { look, captions } = pixelDecoys();
     // A look-alike's bytes are its original's caption.
     const source: ImageSource = {
       bytes: async (image) => base.bytes({ ...image, id: captions.get(image.id) ?? image.id }),
     };
-    const opts = {
+    const opts = { embedder: new ScriptedEmbedder(), bars, padTo: 0, timedQueries: 1 };
+    const alone = await runBench({
+      ...opts,
       manifest,
-      embedder: new ScriptedEmbedder(),
-      bars,
-      padTo: 0,
-      timedQueries: 1,
+      source: base,
+      freshnessFiles: 1,
       scriptedJudgements: true,
-    };
-    const alone = await runBench({ ...opts, source: base, freshnessFiles: 1 });
-    const inFull = await runBench({ ...opts, source, lookLibrary: look, freshnessFiles: 1 });
+    });
+    const decoys = await runBench({
+      ...opts,
+      manifest: decoyed,
+      source,
+      freshnessFiles: 1,
+      scriptedJudgements: true,
+    });
     const get = (r: typeof alone, id: string) => r.entries.find((e) => e.bar === id)!;
+    const pixel = (r: typeof alone) => r.perKind.find((k) => k.kind === "pixel-art")!;
     assert.equal(get(alone, "look-pixel16").n, 4);
     assert.equal(get(alone, "look-pixel16").measured, 1);
-    // Every top 10 of a pixel query is now its look-alikes from pack-z: still the same category,
-    // so a category share would stay 1, but none is relevant, so recall@10 is 0.
-    assert.equal(get(inFull, "look-pixel16").measured, 0);
-    assert.equal(get(inFull, "look-pixel16").n, 4);
-    assert.ok(get(inFull, "look-recall10").measured < get(alone, "look-recall10").measured);
-    // By words still runs on the labelled images alone.
-    assert.equal(get(inFull, "words-shipped-p5").measured, get(alone, "words-shipped-p5").measured);
-    assert.equal(inFull.images, manifest.images.length);
-  });
-
-  it("refuses a look query that is not in the look library", async () => {
-    const manifest = await readManifest(fixtureUrl);
-    await assert.rejects(
-      runBench({
-        manifest,
-        source: fixtureSource(),
-        embedder: new ScriptedEmbedder(),
-        bars: await readBars(),
-        lookLibrary: { images: [], labels: [] },
-        padTo: 0,
-        timedQueries: 1,
-        freshnessFiles: 1,
-        scriptedJudgements: true,
-      }),
-      /not in the look library/,
-    );
+    assert.deepEqual(pixel(alone).look, { n: 4, recall10: 1, mrr: 1 });
+    // Every top 10 of a pixel-art query is now its look-alikes: still the same kind, so a kind
+    // share would stay 1, but none is relevant, so recall@10 is 0.
+    assert.equal(get(decoys, "look-pixel16").measured, 0);
+    assert.equal(get(decoys, "look-pixel16").n, 4);
+    assert.deepEqual(pixel(decoys).look, { n: 4, recall10: 0, mrr: 0 });
+    assert.ok(get(decoys, "look-recall10").measured < get(alone, "look-recall10").measured);
+    assert.equal(decoys.images, decoyed.images.length);
   });
 });
 
@@ -479,8 +510,8 @@ describe("bench on the search that ships", () => {
       });
       assert.deepEqual(report.entries.map((e) => e.bar).sort(), [...bars.keys()].sort());
       assert.equal(report.entries.find((e) => e.bar === "filters-rebuild")?.pass, true);
-      // The sync embeds the 20 images in one batch, not one image a call.
-      assert.equal(imageBatches[0], 20);
+      // The sync embeds the 24 images in one batch, not one image a call.
+      assert.equal(imageBatches[0], 24);
       // The full-text ranking is LanceDB's, its index built by the sync's optimize.
       assert.ok(fullText.some((n) => n > 0));
       // Every find checks freshness first, as the index's find does.
@@ -489,11 +520,11 @@ describe("bench on the search that ships", () => {
 
       // The indexing bar is the sync's time per image, and the report splits it.
       const split = report.indexing;
-      assert.equal(split.images, 20);
-      assert.equal(split.embeddedImages, 20);
-      assert.ok(split.embeddedTexts > 0 && split.embeddedTexts <= 20);
+      assert.equal(split.images, 24);
+      assert.equal(split.embeddedImages, 24);
+      assert.ok(split.embeddedTexts > 0 && split.embeddedTexts <= 24);
       assert.equal(report.entries.find((e) => e.bar === "indexing")?.measured, split.perImageMs);
-      assert.ok(Math.abs(split.perImageMs * 20 - split.totalMs) < 0.05);
+      assert.ok(Math.abs(split.perImageMs * 24 - split.totalMs) < 0.05);
       const parts = split.embedImagesMs + split.embedTextsMs + split.writeMs + split.otherMs;
       assert.ok(Math.abs(parts - split.totalMs) < 0.01);
       for (const ms of [split.embedImagesMs, split.embedTextsMs, split.writeMs]) {

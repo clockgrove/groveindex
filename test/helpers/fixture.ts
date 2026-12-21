@@ -23,10 +23,10 @@ export interface FixtureFile {
 
 /** A small collection: varied card fields, a two-view turntable, and awkward literal values. */
 export const COLLECTION: Record<string, FixtureFile> = {
-  "sprites/lantern-porch.png": {
+  "photos/lantern-porch.png": {
     caption: "red lantern glowing on a wooden porch",
     card: {
-      kind: "sprite",
+      kind: "photo",
       subject: "lantern",
       tags: ["light", "prop"],
       state: "approved",
@@ -36,10 +36,10 @@ export const COLLECTION: Record<string, FixtureFile> = {
       text: "Porch lantern. A red lantern hanging by the door of a wooden porch.",
     },
   },
-  "sprites/crystal-cave.png": {
+  "photos/crystal-cave.png": {
     caption: "blue crystal cluster inside a dark cave",
     card: {
-      kind: "sprite",
+      kind: "photo",
       subject: "crystal",
       tags: ["gem"],
       state: "pending",
@@ -80,10 +80,10 @@ export const COLLECTION: Record<string, FixtureFile> = {
       },
     },
   },
-  "sprites/quoted.png": {
+  "photos/quoted.png": {
     caption: "a signpost with painted words",
     card: {
-      kind: "sprite",
+      kind: "photo",
       subject: `it's "x"; DROP TABLE rows; --`,
       tags: ["o'brien", "sign"],
       state: "pending",
@@ -180,7 +180,7 @@ export const cleanup = (...dirs: string[]) =>
 export const PROJECT: Record<string, FixtureFile> = {
   "pick/lantern.png": {
     caption: "red lantern glowing on a wooden porch",
-    card: { kind: "sprite", title: "Porch lantern", text: "A red lantern by the door." },
+    card: { kind: "photo", title: "Porch lantern", text: "A red lantern by the door." },
   },
   "pick/bridge.png": {
     caption: "stone bridge over a river at dawn",
@@ -192,7 +192,7 @@ export const PROJECT: Record<string, FixtureFile> = {
   },
   "candidate/lamp.png": {
     caption: "yellow street lamp at night",
-    card: { kind: "sprite", title: "Street lamp", text: "A yellow street lamp." },
+    card: { kind: "photo", title: "Street lamp", text: "A yellow street lamp." },
   },
   "folder/forest.png": {
     caption: "concept painting of a misty forest",

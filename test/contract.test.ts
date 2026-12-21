@@ -141,7 +141,7 @@ for (const backend of ["local", "json", "remote"] as const) {
       await writeFixture(f.root, {
         "pick/new.png": {
           caption: "pink balloon over a field",
-          card: { kind: "sprite", title: "Balloon" },
+          card: { kind: "photo", title: "Balloon" },
         },
       });
       assert.equal((await syncSource(f.index, f.source)).written, 1);
@@ -192,7 +192,7 @@ for (const backend of ["local", "json", "remote"] as const) {
           id: "shared/doc",
           uri: "doc://shared/doc",
           version: `1:${mtimeMs}`,
-          fields: { kind: "sprite" },
+          fields: { kind: "photo" },
           content: {
             sha256: sha,
             views: [{ view: "", sha256: sha, image: toBase64(Buffer.from(sha)) }],
@@ -283,7 +283,7 @@ for (const backend of ["local", "json", "remote"] as const) {
       assert.equal(top?.id, "pick/lantern");
       assert.equal(top?.uri, "doc://pick/lantern");
       assert.equal(top?.text, "A red lantern by the door.");
-      assert.equal(top?.fields.kind, "sprite");
+      assert.equal(top?.fields.kind, "photo");
       assert.equal(top?.fields.title, "Porch lantern");
       const names = top?.signals.map((s) => s.signal) ?? [];
       for (const n of ["words-image", "words-text", "words-fulltext"])
@@ -324,17 +324,17 @@ for (const backend of ["local", "json", "remote"] as const) {
 
     it("combines words, several examples and a field filter", async () => {
       const like = [{ id: "pick/lantern" }, { id: "candidate/lamp" }];
-      const viaWhere = await index.find({ words: "lantern lamp", like, where: "kind=sprite" });
+      const viaWhere = await index.find({ words: "lantern lamp", like, where: "kind=photo" });
       assert.ok(viaWhere.hits.length > 0);
-      assert.ok(viaWhere.hits.every((h) => h.fields.kind === "sprite"));
+      assert.ok(viaWhere.hits.every((h) => h.fields.kind === "photo"));
       const viaFilter = await index.find({
         words: "lantern lamp",
         like,
-        filter: [{ field: "kind", op: "in", value: ["sprite", "concept"] }],
+        filter: [{ field: "kind", op: "in", value: ["photo", "concept"] }],
       });
       assert.ok(viaFilter.hits.length > 0);
       assert.ok(
-        viaFilter.hits.every((h) => ["sprite", "concept"].includes(h.fields.kind as string)),
+        viaFilter.hits.every((h) => ["photo", "concept"].includes(h.fields.kind as string)),
       );
     });
 
@@ -400,7 +400,7 @@ for (const backend of ["local", "json", "remote"] as const) {
         },
         "extra/lantern.png": {
           caption: LANTERN,
-          card: { kind: "sprite", title: "Second lantern" },
+          card: { kind: "photo", title: "Second lantern" },
         },
       });
       dirs.push(other);

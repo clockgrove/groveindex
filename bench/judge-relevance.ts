@@ -71,7 +71,7 @@ function labelSource(m: Manifest): ImageSource {
   return {
     bytes: async (i) =>
       new TextEncoder().encode(
-        `a ${labels.get(i.id)?.category ?? "game asset"} from the ${labels.get(i.id)?.pack ?? "library"} pack`,
+        `a ${labels.get(i.id)?.kind ?? "picture"} image of ${labels.get(i.id)?.group ?? "something"}`,
       ),
   };
 }

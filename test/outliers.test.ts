@@ -42,7 +42,7 @@ describe("set ranking", () => {
     // Each painterly document has five painterly neighbours, so a five-nearest-neighbour score hid
     // all six; the mean distance to the whole set does not.
     const set: Record<string, string> = {};
-    SUBJECTS.forEach((s, i) => (set[`pixel-${i}`] = `pixel art crisp sprite ${s}`));
+    SUBJECTS.forEach((s, i) => (set[`pixel-${i}`] = `pixel art crisp photo ${s}`));
     for (let i = 0; i < 6; i++)
       set[`painterly-${i}`] = `painterly brushwork oil canvas ${SUBJECTS[i]}`;
     const ranking = findOutliers(await members(set));
@@ -60,8 +60,8 @@ describe("set ranking", () => {
 
   it("returns one alternate pose among near-identical frames as a ranking, not a flag", async () => {
     const set: Record<string, string> = {};
-    for (let i = 0; i < 12; i++) set[`walk-${i}`] = "pixel knight walk frame";
-    set["crouch"] = "pixel knight crouch frame";
+    for (let i = 0; i < 12; i++) set[`walk-${i}`] = "pixel cat walk frame";
+    set["crouch"] = "pixel cat crouch frame";
     const ranking = findOutliers(await members(set));
     assert.equal(ranking.length, 13);
     assert.equal(ranking[0]!.id, "crouch");

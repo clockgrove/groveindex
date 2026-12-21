@@ -78,9 +78,9 @@ export async function poolCandidates(o: PoolOptions): Promise<number> {
 
 /** What the judge is shown before the image; `{query}` is replaced by the query's words. */
 export const JUDGE_PROMPT =
-  'A game developer searched a library of game assets for: "{query}".\n' +
-  "The image is one asset from the library. A plain white or transparent background is not part " +
-  "of the asset. The image may be a small sprite scaled up.";
+  'A person searched their own media library for: "{query}".\n' +
+  "The image is one item from the library. A plain white or transparent background is not part " +
+  "of the image. The image may be a small one scaled up.";
 
 /** The typed question the judging model answers, with its probability. */
 export interface JudgeQuestion {
@@ -92,12 +92,11 @@ export interface JudgeQuestion {
 
 export const JUDGE_QUESTION: JudgeQuestion = {
   type: "boolean",
-  instructions:
-    "Would a game developer searching for this query want this image among the results?",
+  instructions: "Would the person searching for this query want this image among the results?",
   whenTrue:
-    "the image shows what the query asks for, so the developer would want to see it in the results",
+    "the image shows what the query asks for, so the person would want to see it in the results",
   whenFalse:
-    "the image shows something else, or only shares a colour, a style or a pack with what the query asks for",
+    "the image shows something else, or only shares a colour, a style or a kind with what the query asks for",
 };
 
 /** The whole prompt as the manifest records it: the text, then the question. */

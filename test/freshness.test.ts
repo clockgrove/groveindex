@@ -39,9 +39,9 @@ describe("freshness", () => {
       let loads = 0;
       const source = { ...base, load: (item: never) => (loads++, base.load(item)) };
       await writeFile(join(repo, "tiles/stone-bridge.png"), "a new bridge");
-      await appendFile(join(repo, "sprites/quoted.png"), "");
+      await appendFile(join(repo, "photos/quoted.png"), "");
       const touched = new Date(Date.now() + 5000);
-      await utimes(join(repo, "sprites/quoted.png"), touched, touched);
+      await utimes(join(repo, "photos/quoted.png"), touched, touched);
       const o = {
         store: index.store,
         embedders: [embedder],
@@ -99,28 +99,28 @@ describe("freshness", () => {
       // Added.
       embedder.reset();
       await writeFixture(repo, {
-        "sprites/anvil.png": { caption: "iron anvil", card: { kind: "sprite", text: "An anvil." } },
+        "photos/anvil.png": { caption: "iron anvil", card: { kind: "photo", text: "An anvil." } },
       });
       const hits = (await index.find({ words: "iron anvil", limit: 1 })).hits;
       assert.deepEqual([embedder.images, embedder.texts], [1, 2]);
-      assert.equal(hits[0]?.uri, "doc://sprites/anvil");
+      assert.equal(hits[0]?.uri, "doc://photos/anvil");
 
       // A card edit alone re-embeds only its text.
       embedder.reset();
       await writeFile(
-        join(repo, "sprites/anvil.card.json"),
-        JSON.stringify({ kind: "sprite", text: "A blacksmith's anvil." }),
+        join(repo, "photos/anvil.card.json"),
+        JSON.stringify({ kind: "photo", text: "A blacksmith's anvil." }),
       );
       await index.find({});
       assert.deepEqual([embedder.images, embedder.texts], [0, 1]);
 
       // Deleted: its rows are gone, nothing embedded.
       embedder.reset();
-      await unlink(join(repo, "sprites/anvil.png"));
+      await unlink(join(repo, "photos/anvil.png"));
       await unlink(join(repo, "models/lantern-turntable.png"));
       const left = await uris(index);
       assert.equal(left.length, N - 1);
-      assert.ok(!left.includes("doc://sprites/anvil"));
+      assert.ok(!left.includes("doc://photos/anvil"));
       assert.ok(!left.includes("doc://models/lantern-turntable"));
       assert.equal(embedder.images + embedder.texts, 0);
       const raw = await index.store.query({
@@ -142,17 +142,17 @@ describe("freshness", () => {
     try {
       await index.find({});
       git(repo, "checkout", "-q", "-b", "feature");
-      await writeFile(join(repo, "sprites/crystal-cave.png"), "green crystal shard on moss");
+      await writeFile(join(repo, "photos/crystal-cave.png"), "green crystal shard on moss");
       await rm(join(repo, "tiles"), { recursive: true });
       await writeFixture(repo, {
-        "sprites/well.png": { caption: "village well", card: { kind: "sprite", text: "A well." } },
+        "photos/well.png": { caption: "village well", card: { kind: "photo", text: "A well." } },
       });
       git(repo, "add", "-A");
       git(repo, "commit", "-q", "-m", "feature");
       embedder.reset();
       const onFeature = await uris(index);
       assert.ok(embedder.images > 0, "the feature branch has new content");
-      assert.ok(onFeature.includes("doc://sprites/well"));
+      assert.ok(onFeature.includes("doc://photos/well"));
       assert.ok(!onFeature.includes("doc://tiles/stone-bridge"));
 
       embedder.reset();
@@ -160,7 +160,7 @@ describe("freshness", () => {
       const onMain = await uris(index);
       assert.deepEqual([embedder.images, embedder.texts], [0, 0]);
       assert.ok(onMain.includes("doc://tiles/stone-bridge"));
-      assert.ok(!onMain.includes("doc://sprites/well"));
+      assert.ok(!onMain.includes("doc://photos/well"));
       const main = await index.find({});
       assert.equal(main.builtFrom?.head, git(repo, "rev-parse", "HEAD").trim());
 
@@ -180,9 +180,9 @@ describe("freshness", () => {
     const second = join(await tempDir("wt"), "second");
     git(repo, "worktree", "add", "-q", "-b", "other", second);
     await writeFixture(second, {
-      "sprites/well.png": { caption: "village well", card: { kind: "sprite", text: "A well." } },
+      "photos/well.png": { caption: "village well", card: { kind: "photo", text: "A well." } },
     });
-    await unlink(join(second, "sprites/quoted.png"));
+    await unlink(join(second, "photos/quoted.png"));
     const a = await openIndex(store, repo);
     const b = await openIndex(store, second);
     try {
@@ -190,8 +190,8 @@ describe("freshness", () => {
       assert.equal(a.index.tree, treeKey(repo));
       const inA = await uris(a.index);
       const inB = await uris(b.index);
-      assert.ok(inA.includes("doc://sprites/quoted") && !inA.includes("doc://sprites/well"));
-      assert.ok(inB.includes("doc://sprites/well") && !inB.includes("doc://sprites/quoted"));
+      assert.ok(inA.includes("doc://photos/quoted") && !inA.includes("doc://photos/well"));
+      assert.ok(inB.includes("doc://photos/well") && !inB.includes("doc://photos/quoted"));
       // The second tree's shared files came from the content cache.
       assert.equal(b.embedder.images, 1);
       // Removing a file in one tree leaves the other's row.
@@ -257,7 +257,7 @@ describe("the write lock", () => {
       const first = await index.find({ words: "lantern" });
       await writeFile(join(store, "write.lock"), `${holder.pid}\n`);
       await writeFile(join(repo, "tiles/stone-bridge.png"), "a changed bridge");
-      await appendFile(join(repo, "sprites/quoted.png"), " changed");
+      await appendFile(join(repo, "photos/quoted.png"), " changed");
       embedder.reset();
       const before = await snapshot(store);
       const started = performance.now();
@@ -321,8 +321,8 @@ describe("the write lock", () => {
   it("two writer processes in turn both finish with every row present", async () => {
     const one = await fixtureRepo();
     const two = await fixtureRepo({
-      "a/well.png": { caption: "village well", card: { kind: "sprite" } },
-      "a/cart.png": { caption: "hay cart", card: { kind: "sprite" } },
+      "a/well.png": { caption: "village well", card: { kind: "photo" } },
+      "a/cart.png": { caption: "hay cart", card: { kind: "photo" } },
     });
     const store = await tempDir("store");
     try {
@@ -417,7 +417,7 @@ describe("rebuild and platform", () => {
         { words: "red lantern" },
         { words: "stone bridge river", where: "state=approved" },
         { words: "crystal" },
-        { where: ["kind=sprite", "tags=light"] },
+        { where: ["kind=photo", "tags=light"] },
         { where: "release!=caves" },
       ];
       const first = [];

@@ -245,8 +245,8 @@ export async function remoteRoundTrip(o: RoundTripOptions): Promise<RoundTrip> {
         query: { like: { id }, limit: 10 },
       })),
       {
-        name: `where category=${first.category} like ${first.image}`,
-        query: { where: [`category=${first.category}`], like: { id: first.image }, limit: 10 },
+        name: `where kind=${first.kind} like ${first.image}`,
+        query: { where: [`kind=${first.kind}`], like: { id: first.image }, limit: 10 },
       },
     ];
     const differences = await compareSearches(tree.index, reader, queries);

@@ -1,0 +1,1584 @@
+{
+  "images": [
+    {
+      "commons": "File:Elements of the Human Body.0 ml.svg",
+      "kind": "diagram",
+      "group": "anatomy"
+    },
+    {
+      "commons": "File:Human body features ar.svg",
+      "kind": "diagram",
+      "group": "anatomy"
+    },
+    {
+      "commons": "File:Micro schematic diagram of human anatomy in Lego minifigure.jpg",
+      "kind": "diagram",
+      "group": "anatomy"
+    },
+    {
+      "commons": "File:Regions of Human Body.jpg",
+      "kind": "diagram",
+      "group": "anatomy"
+    },
+    {
+      "commons": "File:Bar chart of the top 20 domains cited by ChatGPT (2025 data from Recover Reputation).jpg",
+      "kind": "diagram",
+      "group": "bar-chart"
+    },
+    {
+      "commons": "File:Bar chart, historical book production.png",
+      "kind": "diagram",
+      "group": "bar-chart"
+    },
+    {
+      "commons": "File:Ipcc 2014 bar graph.png",
+      "kind": "diagram",
+      "group": "bar-chart"
+    },
+    {
+      "commons": "File:Temperature Bar Chart Ocean-Indian Ocean--1851-2020--2021-07-13.png",
+      "kind": "diagram",
+      "group": "bar-chart"
+    },
+    {
+      "commons": "File:Temperature Bar Chart Ocean-North Atlantic--1850-2020--2021-07-13.png",
+      "kind": "diagram",
+      "group": "bar-chart"
+    },
+    {
+      "commons": "File:Temperature Bar Chart Pacific-Nauru--1909-2020--2021-07-13.png",
+      "kind": "diagram",
+      "group": "bar-chart"
+    },
+    {
+      "commons": "File:Titanic survivor by class bar charts.png",
+      "kind": "diagram",
+      "group": "bar-chart"
+    },
+    {
+      "commons": "File:Circuit ouvert - répartition des charges et des tensions.png",
+      "kind": "diagram",
+      "group": "circuit"
+    },
+    {
+      "commons": "File:Electret condenser microphone schematic.svg",
+      "kind": "diagram",
+      "group": "circuit"
+    },
+    {
+      "commons": "File:FullSch.jpg",
+      "kind": "diagram",
+      "group": "circuit"
+    },
+    {
+      "commons": "File:Purple machine deciphering circuit.agr.jpg",
+      "kind": "diagram",
+      "group": "circuit"
+    },
+    {
+      "commons": "File:Raspberry Pi LED diagram.svg",
+      "kind": "diagram",
+      "group": "circuit"
+    },
+    {
+      "commons": "File:Real current source.svg",
+      "kind": "diagram",
+      "group": "circuit"
+    },
+    {
+      "commons": "File:Two port generic application one-way unbalanced.jpg",
+      "kind": "diagram",
+      "group": "circuit"
+    },
+    {
+      "commons": "File:Flowchart CNN.jpg",
+      "kind": "diagram",
+      "group": "flowchart"
+    },
+    {
+      "commons": "File:Flowchart icon.svg",
+      "kind": "diagram",
+      "group": "flowchart"
+    },
+    {
+      "commons": "File:Flowchart of a code health checker program.png",
+      "kind": "diagram",
+      "group": "flowchart"
+    },
+    {
+      "commons": "File:Flowchart of study selection for meta-analysis finding carrot intake is consistently negatively associated with cancer incidence.jpg",
+      "kind": "diagram",
+      "group": "flowchart"
+    },
+    {
+      "commons": "File:Template edit request flowchart (part 1).svg",
+      "kind": "diagram",
+      "group": "flowchart"
+    },
+    {
+      "commons": "File:Template edit request flowchart (part 2).svg",
+      "kind": "diagram",
+      "group": "flowchart"
+    },
+    {
+      "commons": "File:Template edit request flowchart (part 3).svg",
+      "kind": "diagram",
+      "group": "flowchart"
+    },
+    {
+      "commons": "File:2015 Wiki articles by cat over time.jpg",
+      "kind": "diagram",
+      "group": "line-chart"
+    },
+    {
+      "commons": "File:73 series operation chart of last run on tsurumi line.jpg",
+      "kind": "diagram",
+      "group": "line-chart"
+    },
+    {
+      "commons": "File:Line graph1.svg",
+      "kind": "diagram",
+      "group": "line-chart"
+    },
+    {
+      "commons": "File:Line graph3.svg",
+      "kind": "diagram",
+      "group": "line-chart"
+    },
+    {
+      "commons": "File:Line graph4.svg",
+      "kind": "diagram",
+      "group": "line-chart"
+    },
+    {
+      "commons": "File:Total bitcoins over time.png",
+      "kind": "diagram",
+      "group": "line-chart"
+    },
+    {
+      "commons": "File:Caledon Village locator map.svg",
+      "kind": "diagram",
+      "group": "map"
+    },
+    {
+      "commons": "File:India China Japan Southeast Asia locator map.svg",
+      "kind": "diagram",
+      "group": "map"
+    },
+    {
+      "commons": "File:Kivalliq locator map 2021.svg",
+      "kind": "diagram",
+      "group": "map"
+    },
+    {
+      "commons": "File:Locator map of Bangladesh and Slovenia.png",
+      "kind": "diagram",
+      "group": "map"
+    },
+    {
+      "commons": "File:Locator map of Qingyang District.svg",
+      "kind": "diagram",
+      "group": "map"
+    },
+    {
+      "commons": "File:Queensland locator-MJC.svg",
+      "kind": "diagram",
+      "group": "map"
+    },
+    {
+      "commons": "File:Sinai Peninsula locator map.jpg",
+      "kind": "diagram",
+      "group": "map"
+    },
+    {
+      "commons": "File:Agency for Cultural Affairs Organizational chart 20230327.png",
+      "kind": "diagram",
+      "group": "org-chart"
+    },
+    {
+      "commons": "File:CPSC Organizational Chart.png",
+      "kind": "diagram",
+      "group": "org-chart"
+    },
+    {
+      "commons": "File:English Wikipedia power structure.svg",
+      "kind": "diagram",
+      "group": "org-chart"
+    },
+    {
+      "commons": "File:Philippine Navy Organization chart.jpeg",
+      "kind": "diagram",
+      "group": "org-chart"
+    },
+    {
+      "commons": "File:Wiki Club BUAP Organigrama creado en Hackaton BAM 2026.png",
+      "kind": "diagram",
+      "group": "org-chart"
+    },
+    {
+      "commons": "File:Composition of Milk Pie Chart-te.svg",
+      "kind": "diagram",
+      "group": "pie-chart"
+    },
+    {
+      "commons": "File:Employment pie chart - Bistrița-Năsăud County.svg",
+      "kind": "diagram",
+      "group": "pie-chart"
+    },
+    {
+      "commons": "File:Language family pie chart fi.svg",
+      "kind": "diagram",
+      "group": "pie-chart"
+    },
+    {
+      "commons": "File:Percentage pie chart 2.png",
+      "kind": "diagram",
+      "group": "pie-chart"
+    },
+    {
+      "commons": "File:Pie chart of century high school, santa ana california.png",
+      "kind": "diagram",
+      "group": "pie-chart"
+    },
+    {
+      "commons": "File:Pie-chart.jpg",
+      "kind": "diagram",
+      "group": "pie-chart"
+    },
+    {
+      "commons": "File:Pie-chart.svg",
+      "kind": "diagram",
+      "group": "pie-chart"
+    },
+    {
+      "commons": "File:4-set Euler diagram in blue transparent 01.svg",
+      "kind": "diagram",
+      "group": "venn"
+    },
+    {
+      "commons": "File:Diagramme venn differents types quadrilateres.svg",
+      "kind": "diagram",
+      "group": "venn"
+    },
+    {
+      "commons": "File:Diagramme venn hyperonymes parallelogrammes.svg",
+      "kind": "diagram",
+      "group": "venn"
+    },
+    {
+      "commons": "File:Diagramme venn hyponymes parallelogrammes.svg",
+      "kind": "diagram",
+      "group": "venn"
+    },
+    {
+      "commons": "File:Venn diagram Q5 and Q215627.svg",
+      "kind": "diagram",
+      "group": "venn"
+    },
+    {
+      "commons": "File:Venn-AA up Blank.png",
+      "kind": "diagram",
+      "group": "venn"
+    },
+    {
+      "commons": "File:Blue down arrow icon with slight gradient.svg",
+      "kind": "icon",
+      "group": "arrows"
+    },
+    {
+      "commons": "File:Codex icon arrowNext.svg",
+      "kind": "icon",
+      "group": "arrows"
+    },
+    {
+      "commons": "File:Icon Arrow Down 256x256.png",
+      "kind": "icon",
+      "group": "arrows"
+    },
+    {
+      "commons": "File:Icon Arrow Left 256x256.png",
+      "kind": "icon",
+      "group": "arrows"
+    },
+    {
+      "commons": "File:Icon Arrow Right 256x256.png",
+      "kind": "icon",
+      "group": "arrows"
+    },
+    {
+      "commons": "File:Icon Arrow Up 256x256.png",
+      "kind": "icon",
+      "group": "arrows"
+    },
+    {
+      "commons": "File:Icon Arrow Up 26x26.png",
+      "kind": "icon",
+      "group": "arrows"
+    },
+    {
+      "commons": "File:Envelope-letter (CoreUI Icons v1.0.0).svg",
+      "kind": "icon",
+      "group": "communication"
+    },
+    {
+      "commons": "File:Envelope-letter-icon.png",
+      "kind": "icon",
+      "group": "communication"
+    },
+    {
+      "commons": "File:Mail Icon Black.png",
+      "kind": "icon",
+      "group": "communication"
+    },
+    {
+      "commons": "File:Mail maill.svg",
+      "kind": "icon",
+      "group": "communication"
+    },
+    {
+      "commons": "File:Mail+chat icon (partly blue).png",
+      "kind": "icon",
+      "group": "communication"
+    },
+    {
+      "commons": "File:PICOL icon Mail.svg",
+      "kind": "icon",
+      "group": "communication"
+    },
+    {
+      "commons": "File:Paomedia small-n-flat envelope-letter.svg",
+      "kind": "icon",
+      "group": "communication"
+    },
+    {
+      "commons": "File:DOC icon bold.svg",
+      "kind": "icon",
+      "group": "files"
+    },
+    {
+      "commons": "File:DOCX icon bold.svg",
+      "kind": "icon",
+      "group": "files"
+    },
+    {
+      "commons": "File:Document file.svg",
+      "kind": "icon",
+      "group": "files"
+    },
+    {
+      "commons": "File:Green icon - File.ZGH.png",
+      "kind": "icon",
+      "group": "files"
+    },
+    {
+      "commons": "File:Icon data file.svg",
+      "kind": "icon",
+      "group": "files"
+    },
+    {
+      "commons": "File:Icon odp file.svg",
+      "kind": "icon",
+      "group": "files"
+    },
+    {
+      "commons": "File:Noun Project JS Document icon 596290.svg",
+      "kind": "icon",
+      "group": "files"
+    },
+    {
+      "commons": "File:Codex icon user-active (v2.6.0 beta).svg",
+      "kind": "icon",
+      "group": "people"
+    },
+    {
+      "commons": "File:Green icon - User.ZGH.png",
+      "kind": "icon",
+      "group": "people"
+    },
+    {
+      "commons": "File:Person Icon in header.png",
+      "kind": "icon",
+      "group": "people"
+    },
+    {
+      "commons": "File:Sample User Icon.svg",
+      "kind": "icon",
+      "group": "people"
+    },
+    {
+      "commons": "File:User icon-cp.svg",
+      "kind": "icon",
+      "group": "people"
+    },
+    {
+      "commons": "File:User-plus-solid.svg",
+      "kind": "icon",
+      "group": "people"
+    },
+    {
+      "commons": "File:User-secret-solid.svg",
+      "kind": "icon",
+      "group": "people"
+    },
+    {
+      "commons": "File:Call up.png",
+      "kind": "icon",
+      "group": "tools"
+    },
+    {
+      "commons": "File:Codex-like icon tools.svg",
+      "kind": "icon",
+      "group": "tools"
+    },
+    {
+      "commons": "File:Icon for wikisource export tool HTML.svg",
+      "kind": "icon",
+      "group": "tools"
+    },
+    {
+      "commons": "File:Icon for wikisource export tool RTF.svg",
+      "kind": "icon",
+      "group": "tools"
+    },
+    {
+      "commons": "File:Icon for wikisource export tool TXT.svg",
+      "kind": "icon",
+      "group": "tools"
+    },
+    {
+      "commons": "File:Tools icon.png",
+      "kind": "icon",
+      "group": "tools"
+    },
+    {
+      "commons": "File:Car - The Noun Project.svg",
+      "kind": "icon",
+      "group": "transport"
+    },
+    {
+      "commons": "File:Car icon transparent.png",
+      "kind": "icon",
+      "group": "transport"
+    },
+    {
+      "commons": "File:Electric cable car icon 1.png",
+      "kind": "icon",
+      "group": "transport"
+    },
+    {
+      "commons": "File:Electric car 8 icon.png",
+      "kind": "icon",
+      "group": "transport"
+    },
+    {
+      "commons": "File:Electric car icon 2.png",
+      "kind": "icon",
+      "group": "transport"
+    },
+    {
+      "commons": "File:Electric car icon 4.png",
+      "kind": "icon",
+      "group": "transport"
+    },
+    {
+      "commons": "File:Hot weather icon.svg",
+      "kind": "icon",
+      "group": "weather"
+    },
+    {
+      "commons": "File:Weather Icons - mist.svg",
+      "kind": "icon",
+      "group": "weather"
+    },
+    {
+      "commons": "File:Weather Icons.png",
+      "kind": "icon",
+      "group": "weather"
+    },
+    {
+      "commons": "File:Weather icon - complete set.svg",
+      "kind": "icon",
+      "group": "weather"
+    },
+    {
+      "commons": "File:Weather icon - fog.svg",
+      "kind": "icon",
+      "group": "weather"
+    },
+    {
+      "commons": "File:Weather icon - frost.svg",
+      "kind": "icon",
+      "group": "weather"
+    },
+    {
+      "commons": "File:Weather icon - tornado.svg",
+      "kind": "icon",
+      "group": "weather"
+    },
+    {
+      "commons": "File:Weather icon - windy.svg",
+      "kind": "icon",
+      "group": "weather"
+    },
+    {
+      "commons": "File:A line drawing of a lion with wings (public domain).jpg",
+      "kind": "illustration",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Ailes, planche - Wings, birds, animals, insects, line drawings etc. - Public domain illustration from Larousse du XXème siècle 1932.jpg",
+      "kind": "illustration",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Antilopines, cornes, planche - Antilopinae, horns, plate with line drawings etc. - Public domain illustration from Larousse du XXème siècle 1932.jpg",
+      "kind": "illustration",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Depictions of animals and birds in the illustrations from the Subika Laisaba (ꯁꯨꯕꯤꯀꯥ ꯂꯥꯏꯁꯥꯕ), an 18-19th century Meitei language manuscript in Meitei script.jpg",
+      "kind": "illustration",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Pukeko vector drawing (simplified).svg",
+      "kind": "illustration",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Zoo Animal Study by thefluffyshrimp (flamingo).jpg",
+      "kind": "illustration",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Zoo Animal Study by thefluffyshrimp.jpg",
+      "kind": "illustration",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Botanical illustration of ginger medicinal plant 2026.jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Cinnamomum propinquum botanical sketch by Cyril Tennison White.jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Grassy grass plant.svg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Physochlaina physaloides F. Sansom Curtis’s botanical magazine 1805, brightened.jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Planche botanique de Melaleuca citrina (rince-bouteilles).jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Planche botanique de l’oranger doux (Citrus sinensis).jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Plant by Rosa Fiveash.jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Plante planche - Plants, botanical illustrations - Public domain illustration from Larousse du XXème siècle 1932.jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Plantes médicinales planche 1 - Medicinal plants, medical herbs, botanical illustrations, plate 1 - Public domain illustration from Larousse du XXème siècle 1932.jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Plantes médicinales planche 2 - Medicinal plants, medical herbs, botanical illustrations, plate 2 - Public domain illustration from Larousse du XXème siècle 1932.jpg",
+      "kind": "illustration",
+      "group": "botanical"
+    },
+    {
+      "commons": "File:Apple IIe computer cartoon drawing (52436566591).png",
+      "kind": "illustration",
+      "group": "cartoon"
+    },
+    {
+      "commons": "File:Apple cartoon with transparent background.png",
+      "kind": "illustration",
+      "group": "cartoon"
+    },
+    {
+      "commons": "File:Cartoon space rocket.png",
+      "kind": "illustration",
+      "group": "cartoon"
+    },
+    {
+      "commons": "File:Cute smiling cartoon girl face with black hair and pink cheeks-42829.svg",
+      "kind": "illustration",
+      "group": "cartoon"
+    },
+    {
+      "commons": "File:Fat cat drawing on a Bright robot vacuum cleaner in Tuntorp, Brastad.jpg",
+      "kind": "illustration",
+      "group": "cartoon"
+    },
+    {
+      "commons": "File:Goose cartoon 04.svg",
+      "kind": "illustration",
+      "group": "cartoon"
+    },
+    {
+      "commons": "File:John Tenniel - Drawing for a `Punch' Cartoon - B2003.1 - Yale Center for British Art.jpg",
+      "kind": "illustration",
+      "group": "cartoon"
+    },
+    {
+      "commons": "File:Running cartoon Border Collie.png",
+      "kind": "illustration",
+      "group": "cartoon"
+    },
+    {
+      "commons": "File:'Abstract landscape with sun' - large acrylic painting on canvas, painted in 1990 by Dutch artist Fons Heijnsbroek, free image of art in high resolutions.jpg",
+      "kind": "illustration",
+      "group": "landscape-painting"
+    },
+    {
+      "commons": "File:'Snow dunes' - abstract winter landscape painting on canvas, painted in 1990 by Fons Heijnsbroek - art in free image, high resolution.jpg",
+      "kind": "illustration",
+      "group": "landscape-painting"
+    },
+    {
+      "commons": "File:Abstract large painting 'Dune landscape' painted by Dutch artist Fons Heijnsbroek in acryl paint in 1990; free download art image.jpg",
+      "kind": "illustration",
+      "group": "landscape-painting"
+    },
+    {
+      "commons": "File:Abstract snow landscape painting in the Dutch dunes by Fons Heijnsbroek, painted in 1989.jpg",
+      "kind": "illustration",
+      "group": "landscape-painting"
+    },
+    {
+      "commons": "File:Landscape Painting 01.jpg",
+      "kind": "illustration",
+      "group": "landscape-painting"
+    },
+    {
+      "commons": "File:Landscape Painting 02.jpg",
+      "kind": "illustration",
+      "group": "landscape-painting"
+    },
+    {
+      "commons": "File:Dingkal Barman creating a portrait of Zubeen Garg at the “Monor Nijanot” memorial event in Tihu.jpg",
+      "kind": "illustration",
+      "group": "portraits"
+    },
+    {
+      "commons": "File:Fan Noli - Portrait from Gazmend Freitag.jpg",
+      "kind": "illustration",
+      "group": "portraits"
+    },
+    {
+      "commons": "File:Jan Willem Pieneman - Portrait of praying woman.png",
+      "kind": "illustration",
+      "group": "portraits"
+    },
+    {
+      "commons": "File:Lady in Red (1928) by Amarasekara.png",
+      "kind": "illustration",
+      "group": "portraits"
+    },
+    {
+      "commons": "File:MANNapoli 9058 couple painting.jpg",
+      "kind": "illustration",
+      "group": "portraits"
+    },
+    {
+      "commons": "File:Martinus Rørbye, Portræt af maleren C.A. Lorentzen, 1827, 0218NMK, Nivaagaards Malerisamling.jpg",
+      "kind": "illustration",
+      "group": "portraits"
+    },
+    {
+      "commons": "File:Self-portrait of Luisa Augier.jpg",
+      "kind": "illustration",
+      "group": "portraits"
+    },
+    {
+      "commons": "File:Gobekli Tepe childbirth stone engraving (cropped).jpg",
+      "kind": "illustration",
+      "group": "vintage-engraving"
+    },
+    {
+      "commons": "File:Gobekli Tepe childbirth stone engraving.jpg",
+      "kind": "illustration",
+      "group": "vintage-engraving"
+    },
+    {
+      "commons": "File:Illustration from Punch By CE Brock (1870-1938) by courtesy of Wellcome Collection - Senility.jpg",
+      "kind": "illustration",
+      "group": "vintage-engraving"
+    },
+    {
+      "commons": "File:William Finden - A Vintage - B1977.14.7414 - Yale Center for British Art.jpg",
+      "kind": "illustration",
+      "group": "vintage-engraving"
+    },
+    {
+      "commons": "File:Ardea herodias -Illinois, USA -flying-8.jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Bird flying with insect in beak (June 2018).jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Flying Bird on air.jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Flying Common Kestrel bird, Kodagu, Karnataka, India (2024).jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Flying bird in black and white.jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Flying birds in the sky.jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Large bird flying near a communication tower.jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Silhouettes of birds flying under a cloudy sky.jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Yellow-legged Gull flying, Ibiza.jpg",
+      "kind": "photo",
+      "group": "birds"
+    },
+    {
+      "commons": "File:Grampian 26 sailboat Beyond The Sea 5782.jpg",
+      "kind": "photo",
+      "group": "boats"
+    },
+    {
+      "commons": "File:Hunter 260 sailboat Sea Esta 1246.jpg",
+      "kind": "photo",
+      "group": "boats"
+    },
+    {
+      "commons": "File:Hunter 260 sailboat Sea Esta 3784.jpg",
+      "kind": "photo",
+      "group": "boats"
+    },
+    {
+      "commons": "File:Sailboat on The Inland Sea, Japan (1914 by Elstner Hilton).jpg",
+      "kind": "photo",
+      "group": "boats"
+    },
+    {
+      "commons": "File:Sea Scouts Ship 400 Sailboat Building.jpg",
+      "kind": "photo",
+      "group": "boats"
+    },
+    {
+      "commons": "File:Sonic 23 sailboat Gyp Sea 5020.jpg",
+      "kind": "photo",
+      "group": "boats"
+    },
+    {
+      "commons": "File:Sonic 23 sailboat Gyp Sea 5121.jpg",
+      "kind": "photo",
+      "group": "boats"
+    },
+    {
+      "commons": "File:20190417 Zhuilu Suspension Bridge-1.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:20190417 Zhuilu Suspension Bridge-3.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:Clifton Suspension Bridge in 1954.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:Devghat suspension bridge.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:Menai Suspension Bridge Gwynedd 2019 Day.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:Menai Suspension Bridge Gwynedd 2019 Night.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:Palpa, Suspension footbridge, Nepal.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:Suspension Bridge Gumbalimba Park Honduras 2025.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:The Clifton Suspension Bridge at midday.jpg",
+      "kind": "photo",
+      "group": "bridges"
+    },
+    {
+      "commons": "File:Black cat sitting on gravel.jpg",
+      "kind": "photo",
+      "group": "cats"
+    },
+    {
+      "commons": "File:Cat is sitting on the wall.jpg",
+      "kind": "photo",
+      "group": "cats"
+    },
+    {
+      "commons": "File:Cat sitting in the concrete.jpg",
+      "kind": "photo",
+      "group": "cats"
+    },
+    {
+      "commons": "File:Cat sitting in the table.jpg",
+      "kind": "photo",
+      "group": "cats"
+    },
+    {
+      "commons": "File:Cute gray cat sitting in bed.jpg",
+      "kind": "photo",
+      "group": "cats"
+    },
+    {
+      "commons": "File:Larry the cat sitting besides a wooden lawn chair in Auderghem, Belgium (DSCF2368).jpg",
+      "kind": "photo",
+      "group": "cats"
+    },
+    {
+      "commons": "File:Larry the cat sitting on a bed (DSC 0010).jpg",
+      "kind": "photo",
+      "group": "cats"
+    },
+    {
+      "commons": "File:Orange Tabby Cat sitting on a couch.jpg",
+      "kind": "photo",
+      "group": "cats"
+    },
+    {
+      "commons": "File:City lake, evening. Ivano-Frankivsk.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:Evening at Moscow City 2025.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:Grazing in the glow of evening in Abu Dhabi.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:Moscow - 2026 - Savyolovsky City residential complex, view from Butyrskaya Street.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:Moscow - Evening view of Zaryadye and Moskvoretskaya Street from Vasilyevsky descent.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:Pedestrians crossing a snowy street in Quebec City at night.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:Terrasse Dufferin in the evening 02, Quebec City.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:Terrasse Dufferin in the evening, Quebec City.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:The Bassin Louise in the evening, Quebec City.jpg",
+      "kind": "photo",
+      "group": "city-streets"
+    },
+    {
+      "commons": "File:01 Its a dogs life.jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:Beautiful golden retriever dog in the park.jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:Callie the golden retriever puppy.jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:Cane in corsa nell’area cani recintata dei Giardini pubblici Indro Montanelli, Milano.jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:Dogs and people in snowy dog park.jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:Golden Retriever Chewing A Stick.jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:Golden-retriever-dog-1362597631o6g.jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:Running Wild (Explored August 2021) - Flickr - G. Lamar.jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:Snickerdoodle at Fleet Peeples Park in Winter Park, FL (GEDC0036).jpg",
+      "kind": "photo",
+      "group": "dogs"
+    },
+    {
+      "commons": "File:(Yucca blossom close-up in unidentified location) - DPLA - 1418bab1afa43e4b81f3af9cbc6dbe61.jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:Bright yellow-orange Cosmos sulphureus flower blossom close-up.jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:Cherry blossom - Flickr - Stiller Beobachter.jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:Dogwood blossom - Flickr - Stiller Beobachter.jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:Ouyat Blossom.jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:Spring blossom - Flickr - Stiller Beobachter.jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:White blossom - Flickr - Stiller Beobachter.jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:White blossom in close-up (Unsplash).jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:White tree blossom in close-up (Unsplash).jpg",
+      "kind": "photo",
+      "group": "flowers"
+    },
+    {
+      "commons": "File:13-09-01-kochtreffen-wien-RalfR-02.jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:3-in-1 (fast food dish).jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:Fish dish on a black plate.jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:Fried potatoes, Dried flowers, Food collage, Plate with food, Rostov-on-Don, Russia.jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:La Casa Restaurant - Sarah Stierch - May 2018.jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:Party food dish 6 Flor's Gold food for the gods dessert.jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:Party food dish 8 salad tomatoes cheese lettuce spinach.jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:Piece of chocolate cake on a white plate decorated with chocolate sauce.jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:Vegetarian Meatball Sub (+ Fries).jpg",
+      "kind": "photo",
+      "group": "food"
+    },
+    {
+      "commons": "File:Dombay, Dzhuguturlyuchat massif and glacier, Caucasus Mountains, Karachay-Cherkessia.jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:Kelso Mountain from Grays Peak, snow.jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:McClellan Peak seen from Upper Snow Lake.jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:Mountains in snow, Mountain lake, Chola Valley, Nepal, Himalayas.jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:Nuptse and other peaks in snow from Kala Patthar, Nepal.jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:Pumori Peak, Nepal, Asia.jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:Pyramid Mountain and Spire Peaks.jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:Snow-capped mountain peak.jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:Tall snow-capped mountain peak (Unsplash).jpg",
+      "kind": "photo",
+      "group": "mountains"
+    },
+    {
+      "commons": "File:Bird Pixel art 1.png",
+      "kind": "pixel-art",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Bird pixel art.png",
+      "kind": "pixel-art",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Boxy the Pig.png",
+      "kind": "pixel-art",
+      "group": "animals"
+    },
+    {
+      "commons": "File:CatPencilIconn.png",
+      "kind": "pixel-art",
+      "group": "animals"
+    },
+    {
+      "commons": "File:Heating Plant map icon.png",
+      "kind": "pixel-art",
+      "group": "map-symbols"
+    },
+    {
+      "commons": "File:House Pixel icon.png",
+      "kind": "pixel-art",
+      "group": "map-symbols"
+    },
+    {
+      "commons": "File:Incineration plant map icon.png",
+      "kind": "pixel-art",
+      "group": "map-symbols"
+    },
+    {
+      "commons": "File:Oil or gas pump map icon.png",
+      "kind": "pixel-art",
+      "group": "map-symbols"
+    },
+    {
+      "commons": "File:Solar Updraft Tower map icon.png",
+      "kind": "pixel-art",
+      "group": "map-symbols"
+    },
+    {
+      "commons": "File:Wate water treatment map icon.png",
+      "kind": "pixel-art",
+      "group": "map-symbols"
+    },
+    {
+      "commons": "File:Water Pumping station map icon.png",
+      "kind": "pixel-art",
+      "group": "map-symbols"
+    },
+    {
+      "commons": "File:Apple-with-rays.png",
+      "kind": "pixel-art",
+      "group": "objects"
+    },
+    {
+      "commons": "File:Free-Donuts.png",
+      "kind": "pixel-art",
+      "group": "objects"
+    },
+    {
+      "commons": "File:Heart pixelart.png",
+      "kind": "pixel-art",
+      "group": "objects"
+    },
+    {
+      "commons": "File:Icon pdf file.png",
+      "kind": "pixel-art",
+      "group": "objects"
+    },
+    {
+      "commons": "File:PC ICON - Blue Screen.png",
+      "kind": "pixel-art",
+      "group": "objects"
+    },
+    {
+      "commons": "File:Pixel floppy.png",
+      "kind": "pixel-art",
+      "group": "objects"
+    },
+    {
+      "commons": "File:Vest in Pixel Art.png",
+      "kind": "pixel-art",
+      "group": "objects"
+    },
+    {
+      "commons": "File:Cel icon earth.png",
+      "kind": "pixel-art",
+      "group": "planets"
+    },
+    {
+      "commons": "File:Cel icon jupiter.png",
+      "kind": "pixel-art",
+      "group": "planets"
+    },
+    {
+      "commons": "File:Cel icon mars.png",
+      "kind": "pixel-art",
+      "group": "planets"
+    },
+    {
+      "commons": "File:Cel icon mercury.png",
+      "kind": "pixel-art",
+      "group": "planets"
+    },
+    {
+      "commons": "File:Cel icon moon.png",
+      "kind": "pixel-art",
+      "group": "planets"
+    },
+    {
+      "commons": "File:Cel icon neptune.png",
+      "kind": "pixel-art",
+      "group": "planets"
+    },
+    {
+      "commons": "File:Cel icon saturn.png",
+      "kind": "pixel-art",
+      "group": "planets"
+    },
+    {
+      "commons": "File:Cel icon venus.png",
+      "kind": "pixel-art",
+      "group": "planets"
+    },
+    {
+      "commons": "File:Grass32x32480x480x1500.png",
+      "kind": "pixel-art",
+      "group": "scenes"
+    },
+    {
+      "commons": "File:PixelatedGreenTreeSide.png",
+      "kind": "pixel-art",
+      "group": "scenes"
+    },
+    {
+      "commons": "File:Upscaled pixel art of a city at night.png",
+      "kind": "pixel-art",
+      "group": "scenes"
+    },
+    {
+      "commons": "File:Pixel blue square.png",
+      "kind": "pixel-art",
+      "group": "shapes"
+    },
+    {
+      "commons": "File:Pixel green circle.png",
+      "kind": "pixel-art",
+      "group": "shapes"
+    },
+    {
+      "commons": "File:Pixel orange square.png",
+      "kind": "pixel-art",
+      "group": "shapes"
+    },
+    {
+      "commons": "File:Pixel purple circle.png",
+      "kind": "pixel-art",
+      "group": "shapes"
+    },
+    {
+      "commons": "File:Pixel red square.png",
+      "kind": "pixel-art",
+      "group": "shapes"
+    },
+    {
+      "commons": "File:Pixel yellow circle.png",
+      "kind": "pixel-art",
+      "group": "shapes"
+    },
+    {
+      "commons": "File:Pixel circle down.png",
+      "kind": "pixel-art",
+      "group": "symbols"
+    },
+    {
+      "commons": "File:Pixel circle minus.png",
+      "kind": "pixel-art",
+      "group": "symbols"
+    },
+    {
+      "commons": "File:Pixel circle no.png",
+      "kind": "pixel-art",
+      "group": "symbols"
+    },
+    {
+      "commons": "File:Pixel circle plus.png",
+      "kind": "pixel-art",
+      "group": "symbols"
+    },
+    {
+      "commons": "File:Pixel circle up.png",
+      "kind": "pixel-art",
+      "group": "symbols"
+    },
+    {
+      "commons": "File:Pixel circle yes.png",
+      "kind": "pixel-art",
+      "group": "symbols"
+    },
+    {
+      "commons": "File:920 Text Editor screenshot.png",
+      "kind": "screenshot",
+      "group": "code-editor"
+    },
+    {
+      "commons": "File:Abstract Wikipedia Editor v4.0.3.png",
+      "kind": "screenshot",
+      "group": "code-editor"
+    },
+    {
+      "commons": "File:Arduino-IDE-2x-Blink.png",
+      "kind": "screenshot",
+      "group": "code-editor"
+    },
+    {
+      "commons": "File:Code editor example.png",
+      "kind": "screenshot",
+      "group": "code-editor"
+    },
+    {
+      "commons": "File:Javaee sample eclipse.png",
+      "kind": "screenshot",
+      "group": "code-editor"
+    },
+    {
+      "commons": "File:Screenshot from 2025-01-28 21-22-10.png",
+      "kind": "screenshot",
+      "group": "code-editor"
+    },
+    {
+      "commons": "File:Unreachable code in eclipse.png",
+      "kind": "screenshot",
+      "group": "code-editor"
+    },
+    {
+      "commons": "File:Wiring-Blink.png",
+      "kind": "screenshot",
+      "group": "code-editor"
+    },
+    {
+      "commons": "File:20230705 19 28 34-QGIS, Anwendungsbeispiel Digitales Geländemodell 1m.png",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:20230705 19 29 28-Anwendungsbeispiel 3D-Gebäudemodelle (LoD2).png",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:A full wmaker desktop run on top of manjaro openrc.jpg",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:BBC News web accessibility demo.jpg",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:Cc0-remote desktop-dion dresschers.png",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:GEdit with dark colour scheme.png",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:GNUstep desktop.png",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:Kali-screenshot-20221021.png",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:Screenshot SHS hile on windows desktop.png",
+      "kind": "screenshot",
+      "group": "desktop"
+    },
+    {
+      "commons": "File:2nd dose percentage of pop per 4 nations.png",
+      "kind": "screenshot",
+      "group": "maps-app"
+    },
+    {
+      "commons": "File:Pałac Kultury i Nauki - OpenStreetMap demo.png",
+      "kind": "screenshot",
+      "group": "maps-app"
+    },
+    {
+      "commons": "File:Punta Brava (locator in Havana, OpenStreetMap).png",
+      "kind": "screenshot",
+      "group": "maps-app"
+    },
+    {
+      "commons": "File:QGIS Interface Screenshot with Map of Median Income in Houston (2010).png",
+      "kind": "screenshot",
+      "group": "maps-app"
+    },
+    {
+      "commons": "File:Samsung DeX dock with S8, plugged into monitor.jpg",
+      "kind": "screenshot",
+      "group": "maps-app"
+    },
+    {
+      "commons": "File:Screenshot Application Baba Ecran Carte fond OpenTopoMap.jpg",
+      "kind": "screenshot",
+      "group": "maps-app"
+    },
+    {
+      "commons": "File:Screenshot QGIS RWS NDW.png",
+      "kind": "screenshot",
+      "group": "maps-app"
+    },
+    {
+      "commons": "File:Screenshot of the Route for Bridport Road.jpg",
+      "kind": "screenshot",
+      "group": "maps-app"
+    },
+    {
+      "commons": "File:Consistent header across all pages.png",
+      "kind": "screenshot",
+      "group": "mobile-app"
+    },
+    {
+      "commons": "File:Explore feed card for Suggested Edits.png",
+      "kind": "screenshot",
+      "group": "mobile-app"
+    },
+    {
+      "commons": "File:IOS App 3.1.1 - screenshot 1.png",
+      "kind": "screenshot",
+      "group": "mobile-app"
+    },
+    {
+      "commons": "File:IOS App 3.1.1 - screenshot 2.png",
+      "kind": "screenshot",
+      "group": "mobile-app"
+    },
+    {
+      "commons": "File:IOS App 3.1.1 - screenshot 4.png",
+      "kind": "screenshot",
+      "group": "mobile-app"
+    },
+    {
+      "commons": "File:Logged-out view of contribute tab.png",
+      "kind": "screenshot",
+      "group": "mobile-app"
+    },
+    {
+      "commons": "File:Taxigo screenshot.JPG",
+      "kind": "screenshot",
+      "group": "mobile-app"
+    },
+    {
+      "commons": "File:Wikipedia mobile on Android.jpg",
+      "kind": "screenshot",
+      "group": "mobile-app"
+    },
+    {
+      "commons": "File:Calculus01-faktorial.png",
+      "kind": "screenshot",
+      "group": "spreadsheet"
+    },
+    {
+      "commons": "File:Datamatrixdecodierung.png",
+      "kind": "screenshot",
+      "group": "spreadsheet"
+    },
+    {
+      "commons": "File:Hook-Survey-Events-WE5.2.1-FY24-25.png",
+      "kind": "screenshot",
+      "group": "spreadsheet"
+    },
+    {
+      "commons": "File:LibreOffice 6.4 import CSV file wizard.png",
+      "kind": "screenshot",
+      "group": "spreadsheet"
+    },
+    {
+      "commons": "File:SUM formula in LibreOffice Calc.png",
+      "kind": "screenshot",
+      "group": "spreadsheet"
+    },
+    {
+      "commons": "File:Sample spreadsheet prep input to QS for creation of item Q105805067.png",
+      "kind": "screenshot",
+      "group": "spreadsheet"
+    },
+    {
+      "commons": "File:\"Hello World\" Application in PHP.png",
+      "kind": "screenshot",
+      "group": "terminal"
+    },
+    {
+      "commons": "File:Python request to wikipedia.png",
+      "kind": "screenshot",
+      "group": "terminal"
+    },
+    {
+      "commons": "File:TECOC on Linux.png",
+      "kind": "screenshot",
+      "group": "terminal"
+    },
+    {
+      "commons": "File:Zoc Main-Window Screenshot.png",
+      "kind": "screenshot",
+      "group": "terminal"
+    },
+    {
+      "commons": "File:Arc Browser Windows Screenshot (version 1.3.2).png",
+      "kind": "screenshot",
+      "group": "web-page"
+    },
+    {
+      "commons": "File:Badwolf browser on OpenBSD 7.0.png",
+      "kind": "screenshot",
+      "group": "web-page"
+    },
+    {
+      "commons": "File:Ladybird Screenshot September 2022.png",
+      "kind": "screenshot",
+      "group": "web-page"
+    },
+    {
+      "commons": "File:NCSA Mosaic Browser Screenshot.png",
+      "kind": "screenshot",
+      "group": "web-page"
+    },
+    {
+      "commons": "File:Screenshot Brave Browser v1.92.144 shield.png",
+      "kind": "screenshot",
+      "group": "web-page"
+    },
+    {
+      "commons": "File:Screenshot of browser based file manager in ownCloud2.png",
+      "kind": "screenshot",
+      "group": "web-page"
+    },
+    {
+      "commons": "File:Vivaldi Browser 3.0.jpg",
+      "kind": "screenshot",
+      "group": "web-page"
+    },
+    {
+      "commons": "File:Vivaldi Browser on macOS.png",
+      "kind": "screenshot",
+      "group": "web-page"
+    }
+  ]
+}

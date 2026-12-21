@@ -112,7 +112,7 @@ describe("bench remote round trip", () => {
         async afterWrite({ uri }) {
           const store = await openStore({ uri }, { embedder, fields: BENCH_FIELDS });
           const rows = await store.query({
-            filter: [{ field: "category", op: "=", value: "tiles" }],
+            filter: [{ field: "kind", op: "=", value: "icon" }],
             limit: 100,
           });
           assert.ok(rows.length > 0);

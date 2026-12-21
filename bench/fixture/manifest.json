@@ -1,27 +1,45 @@
 {
   "format": "groveindex-bench/1",
-  "description": "Synthetic 20-image fixture for the offline bench test. Not the labelled library.",
+  "description": "Synthetic 24-image fixture for the offline bench test. Not the labelled library.",
   "strata": {
-    "categories": ["characters", "tiles", "icons", "props", "pixel"],
-    "packs": ["pack-a", "pack-b", "pack-c"],
-    "minPixel16": 4
+    "kinds": ["photo", "screenshot", "diagram", "illustration", "icon", "pixel-art"],
+    "groups": [
+      "birds",
+      "bridges",
+      "phone-app",
+      "spreadsheets",
+      "bar-charts",
+      "flowcharts",
+      "foxes",
+      "ships",
+      "houses",
+      "cameras",
+      "pixel-houses",
+      "pixel-hearts"
+    ]
   },
   "prompts": {
-    "7c9eec3e647a": "Describe this game asset image in one or two plain sentences for a searchable card: what it shows, its subject, materials, colours and style. Do not mention a file name or an asset id.",
-    "c9b4ba0735bd": "A game developer searched a library of game assets for: \"{query}\".\nThe image is one asset from the library. A plain white or transparent background is not part of the asset. The image may be a small sprite scaled up.\n\nQuestion: Would a game developer searching for this query want this image among the results?\nTrue: the image shows what the query asks for, so the developer would want to see it in the results\nFalse: the image shows something else, or only shares a colour, a style or a pack with what the query asks for"
+    "ef8c80a6e218": "Describe this image from a personal media library in one or two plain sentences for a searchable card: what it shows, its subject, setting, colours and style, and any text it shows. Do not mention a file name or an id.",
+    "31dec0c07023": "A person searched their own media library for: \"{query}\".\nThe image is one item from the library. A plain white or transparent background is not part of the image. The image may be a small one scaled up.\n\nQuestion: Would the person searching for this query want this image among the results?\nTrue: the image shows what the query asks for, so the person would want to see it in the results\nFalse: the image shows something else, or only shares a colour, a style or a kind with what the query asks for"
   },
   "images": [
     {
       "id": "fx-01",
-      "file": "characters_1.png",
+      "file": "photo_1.png",
       "url": "https://fixtures.invalid/bench/fx-01.png",
-      "sha256": "11bd513785b92211189013177986148c650bd7348ed76961840eb456b50985dc",
+      "sha256": "c9c1dead2cbb2193221060e8d526db51e9f40222f54f1cbe3da37173b3ec956e",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "outdoor photo of a small brown bird on a branch",
+      "landingUrl": "https://fixtures.invalid/bench/fx-01",
       "card": {
-        "text": "A picture showing armored knight with sword.",
+        "text": "A picture showing outdoor photo of a small brown bird on a branch.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z",
         "spotCheck": {
           "by": "fixture",
@@ -31,113 +49,161 @@
     },
     {
       "id": "fx-02",
-      "file": "characters_2.png",
+      "file": "photo_2.png",
       "url": "https://fixtures.invalid/bench/fx-02.png",
-      "sha256": "4ffe6d154e68dea1f39a7e5506c30aa8ce39ed6f3741a4b55f00f2179f533e64",
+      "sha256": "935e9aa8a56f5a4d8b49bbddfd6098d47e2601f9d8edccb2959ae6d157dfc138",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "outdoor photo of a small brown bird on a fence",
+      "landingUrl": "https://fixtures.invalid/bench/fx-02",
       "card": {
-        "text": "A picture showing hooded mage with staff.",
+        "text": "A picture showing outdoor photo of a small brown bird on a fence.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-03",
-      "file": "characters_3.png",
+      "file": "photo_3.png",
       "url": "https://fixtures.invalid/bench/fx-03.png",
-      "sha256": "b75a47142b8a3659fbd2d595d7f05e51148ae7c2ecc9c487127ad48506098119",
+      "sha256": "af3e110537ec2242a4e49c2ab91bd470082877586910b50101209a1e13d8a6de",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "outdoor photo of an old stone bridge over a river",
+      "landingUrl": "https://fixtures.invalid/bench/fx-03",
       "card": {
-        "text": "A picture showing green goblin warrior.",
+        "text": "A picture showing outdoor photo of an old stone bridge over a river.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-04",
-      "file": "characters_4.png",
+      "file": "photo_4.png",
       "url": "https://fixtures.invalid/bench/fx-04.png",
-      "sha256": "404a0fc9fd00684182afcf06c4e96059365e889a51df480bf752379414c06496",
+      "sha256": "0521953ba74625a971c2561e30ecea2abb7fcb0512b1a119ec0642d1b84aa16b",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "outdoor photo of an iron bridge over a river",
+      "landingUrl": "https://fixtures.invalid/bench/fx-04",
       "card": {
-        "text": "A picture showing armored knight with sword in blue.",
+        "text": "A picture showing outdoor photo of an iron bridge over a river.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-05",
-      "file": "tiles_5.png",
+      "file": "screenshot_5.png",
       "url": "https://fixtures.invalid/bench/fx-05.png",
-      "sha256": "6ef141d3fd50d2549f229a605fe6155ff78955e71de18941f4e071f0976ec24f",
+      "sha256": "ec7f18c1ad743a0914ddb7e1050a083c4d9825cc6fa5743fc39362f85253dcf9",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "screenshot of a settings screen in a phone app",
+      "landingUrl": "https://fixtures.invalid/bench/fx-05",
       "card": {
-        "text": "A picture showing grass tile with flowers.",
+        "text": "A picture showing screenshot of a settings screen in a phone app.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-06",
-      "file": "tiles_6.png",
+      "file": "screenshot_6.png",
       "url": "https://fixtures.invalid/bench/fx-06.png",
-      "sha256": "01a3dc246f5fb8fa4d22d1b2e7fdf1a742321f21deb6c3ce6fcece69ee66a178",
+      "sha256": "5c993b7e51afe8e9576eefb7f8caa8d122da61b596081ca081a47f16790cef85",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "screenshot of a login screen in a phone app",
+      "landingUrl": "https://fixtures.invalid/bench/fx-06",
       "card": {
-        "text": "A picture showing cobblestone road tile.",
+        "text": "A picture showing screenshot of a login screen in a phone app.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-07",
-      "file": "tiles_7.png",
+      "file": "screenshot_7.png",
       "url": "https://fixtures.invalid/bench/fx-07.png",
-      "sha256": "ad9aa47b0c35b5756708a55af4cfb9a24abf98dde266dbbc69d1f3b391203f85",
+      "sha256": "af6f9defc4e818388d606a9c705277c06b557d64852591a566df7e4c66f39f6f",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "screenshot of a spreadsheet with a table of totals",
+      "landingUrl": "https://fixtures.invalid/bench/fx-07",
       "card": {
-        "text": "A picture showing sand dune tile.",
+        "text": "A picture showing screenshot of a spreadsheet with a table of totals.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-08",
-      "file": "tiles_8.png",
+      "file": "screenshot_8.png",
       "url": "https://fixtures.invalid/bench/fx-08.png",
-      "sha256": "e03f59a575794c821f8a5a0363575a912cba3f32d175d2fb2d0094db684b10c0",
+      "sha256": "8a5a637f46c5fd0647355bfae05a74f57a38cc7994794bd251dad869cfce633b",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "screenshot of a spreadsheet with a table of names",
+      "landingUrl": "https://fixtures.invalid/bench/fx-08",
       "card": {
-        "text": "A picture showing grass tile with flowers in autumn.",
+        "text": "A picture showing screenshot of a spreadsheet with a table of names.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-09",
-      "file": "icons_9.png",
+      "file": "diagram_9.png",
       "url": "https://fixtures.invalid/bench/fx-09.png",
-      "sha256": "4ec5d7a1855fd55821e2eee53ffd7233d0d4453f756d22c6d602d4a0917ff887",
+      "sha256": "6ec0af9903471013b639020ff7c4d95c3c8ab2bf7fc3fd2d16ba1ae028fc01d4",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "diagram with a bar chart of monthly rainfall",
+      "landingUrl": "https://fixtures.invalid/bench/fx-09",
       "card": {
-        "text": "A picture showing health potion icon red.",
+        "text": "A picture showing diagram with a bar chart of monthly rainfall.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z",
         "spotCheck": {
           "by": "fixture",
@@ -147,155 +213,301 @@
     },
     {
       "id": "fx-10",
-      "file": "icons_10.png",
+      "file": "diagram_10.png",
       "url": "https://fixtures.invalid/bench/fx-10.png",
-      "sha256": "bf610244342942ac87804e375b06ca07084fa86cd1898a8fad6838d104f69585",
+      "sha256": "407a6cd27ed51ddc0c56657f2daebf02901acb288606832d7430cce527950abd",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "diagram with a bar chart of yearly sales",
+      "landingUrl": "https://fixtures.invalid/bench/fx-10",
       "card": {
-        "text": "A picture showing gold coin icon.",
+        "text": "A picture showing diagram with a bar chart of yearly sales.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-11",
-      "file": "icons_11.png",
+      "file": "diagram_11.png",
       "url": "https://fixtures.invalid/bench/fx-11.png",
-      "sha256": "dd70c2ad0211c5db2d704a6d852d6835eede9ac0dad833990379e8a211e18bcf",
+      "sha256": "8392a69adc3ed182283028687a87f38cfdcdabba768580b3aacd34f130909e9b",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "diagram of a login process as a flow chart with boxes",
+      "landingUrl": "https://fixtures.invalid/bench/fx-11",
       "card": {
-        "text": "A picture showing iron key icon.",
+        "text": "A picture showing diagram of a login process as a flow chart with boxes.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-12",
-      "file": "icons_12.png",
+      "file": "diagram_12.png",
       "url": "https://fixtures.invalid/bench/fx-12.png",
-      "sha256": "e7e30b6ff5100ac032ef17ab7806571a05ea08519007280c5b35995597f347ec",
+      "sha256": "24e45363dcaef1baa51997a5b947d3f33a5cd2365f11a1fd3875a67b9ab24714",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "diagram of an order process as a flow chart with boxes",
+      "landingUrl": "https://fixtures.invalid/bench/fx-12",
       "card": {
-        "text": "A picture showing magic scroll icon.",
+        "text": "A picture showing diagram of an order process as a flow chart with boxes.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-13",
-      "file": "props_13.png",
+      "file": "illustration_13.png",
       "url": "https://fixtures.invalid/bench/fx-13.png",
-      "sha256": "585f28088fb4db17e98519a6bd685b15220e339d7da35f61fc8c88656c7b0649",
+      "sha256": "d5ed84766a5b0330384bd34369fc58fa36498cf0ff4d16b5ce63e4ba1fc03122",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "hand-drawn watercolor illustration of a red fox in snow",
+      "landingUrl": "https://fixtures.invalid/bench/fx-13",
       "card": {
-        "text": "A picture showing wooden treasure chest.",
+        "text": "A picture showing hand-drawn watercolor illustration of a red fox in snow.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-14",
-      "file": "props_14.png",
+      "file": "illustration_14.png",
       "url": "https://fixtures.invalid/bench/fx-14.png",
-      "sha256": "4f66f1783b967890e3212fcc83c111e813c7f021f94bdd4e4897fafcd8981b2a",
+      "sha256": "35f0cc9e4045527d91898b098a9d2cba6cf8dc608ebe853534956471dff305cb",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "hand-drawn watercolor illustration of a sleeping fox in grass",
+      "landingUrl": "https://fixtures.invalid/bench/fx-14",
       "card": {
-        "text": "A picture showing stone altar with candles.",
+        "text": "A picture showing hand-drawn watercolor illustration of a sleeping fox in grass.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-15",
-      "file": "props_15.png",
+      "file": "illustration_15.png",
       "url": "https://fixtures.invalid/bench/fx-15.png",
-      "sha256": "d5eb3fdf8ac8c5871e2d9e16d80922f41eee2f6b31f084d14a0c14503e6627cd",
+      "sha256": "973174057c71cd3bf9cb240e36ac1714e5b7917103a9304de9cd4f5378574afa",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "hand-drawn ink illustration of a sailing ship at sea",
+      "landingUrl": "https://fixtures.invalid/bench/fx-15",
       "card": {
-        "text": "A picture showing barrel of ale.",
+        "text": "A picture showing hand-drawn ink illustration of a sailing ship at sea.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-16",
-      "file": "props_16.png",
+      "file": "illustration_16.png",
       "url": "https://fixtures.invalid/bench/fx-16.png",
-      "sha256": "f1fac98cc8033fa83d0a14ab3cae3a7c343c31317ab27e448043fa85688a8b55",
+      "sha256": "49a35893bb1b40de9e7f9f98b586596ad3ffde5729821654327b546c76952098",
       "width": 64,
       "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "hand-drawn ink illustration of a sailing ship in a storm",
+      "landingUrl": "https://fixtures.invalid/bench/fx-16",
       "card": {
-        "text": "A picture showing iron lantern hanging.",
+        "text": "A picture showing hand-drawn ink illustration of a sailing ship in a storm.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-17",
-      "file": "pixel_17.png",
+      "file": "icon_17.png",
       "url": "https://fixtures.invalid/bench/fx-17.png",
-      "sha256": "d6ac9fc5b185d097de1f22eb1af5dc2e200c0623fd5df836e859aaf6726f0a9f",
-      "width": 16,
-      "height": 16,
+      "sha256": "27e31b02e05a81ae0463085b37251421ca7c36ef9f5300bf52eb97e907a8fc39",
+      "width": 64,
+      "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "outline icon of a house",
+      "landingUrl": "https://fixtures.invalid/bench/fx-17",
       "card": {
-        "text": "A picture showing pixel heart sprite.",
+        "text": "A picture showing outline icon of a house.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-18",
-      "file": "pixel_18.png",
+      "file": "icon_18.png",
       "url": "https://fixtures.invalid/bench/fx-18.png",
-      "sha256": "fc2be17fff43d2b5c95a0a44dbe631a56156f7d45b3b7b7a7acdf8254e59bf6e",
-      "width": 16,
-      "height": 16,
+      "sha256": "851657f1e2488ebe77b8bcf39cab814eccef4d3c90b7088ee87fb1ae345e5b48",
+      "width": 64,
+      "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "filled icon of a house",
+      "landingUrl": "https://fixtures.invalid/bench/fx-18",
       "card": {
-        "text": "A picture showing pixel sword sprite.",
+        "text": "A picture showing filled icon of a house.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-19",
-      "file": "pixel_19.png",
+      "file": "icon_19.png",
       "url": "https://fixtures.invalid/bench/fx-19.png",
-      "sha256": "5e85b00110979fcd940aff127aefd0724631ef75541eadc2a8d7affc366bd877",
-      "width": 16,
-      "height": 16,
+      "sha256": "838cffdf25328ff057a306645658db0b9389d64f168a98986b909c063b7fbb7a",
+      "width": 64,
+      "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "outline icon of a camera",
+      "landingUrl": "https://fixtures.invalid/bench/fx-19",
       "card": {
-        "text": "A picture showing pixel mushroom sprite.",
+        "text": "A picture showing outline icon of a camera.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     },
     {
       "id": "fx-20",
-      "file": "pixel_20.png",
+      "file": "icon_20.png",
       "url": "https://fixtures.invalid/bench/fx-20.png",
-      "sha256": "07614ec04805e906b6a47625eb47d45dfa64e094fc612e0594d091df75a5f41f",
+      "sha256": "dede4ea49e3a0b191d5f57d03eea2bffa9ec02090b5283b240bf50f8bc6519d8",
+      "width": 64,
+      "height": 64,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "filled icon of a camera",
+      "landingUrl": "https://fixtures.invalid/bench/fx-20",
+      "card": {
+        "text": "A picture showing filled icon of a camera.",
+        "model": "scripted-vision",
+        "prompt": "ef8c80a6e218",
+        "date": "2026-11-14T00:00:00.000Z"
+      }
+    },
+    {
+      "id": "fx-21",
+      "file": "pixel-art_21.png",
+      "url": "https://fixtures.invalid/bench/fx-21.png",
+      "sha256": "aa640189f3ca863a13cf7946363900a26306619ccd2c858630ebb42d1775d9dd",
       "width": 16,
       "height": 16,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "pixel art house with a red roof",
+      "landingUrl": "https://fixtures.invalid/bench/fx-21",
       "card": {
-        "text": "A picture showing pixel skull sprite.",
+        "text": "A picture showing pixel art house with a red roof.",
         "model": "scripted-vision",
-        "prompt": "7c9eec3e647a",
+        "prompt": "ef8c80a6e218",
+        "date": "2026-11-14T00:00:00.000Z"
+      }
+    },
+    {
+      "id": "fx-22",
+      "file": "pixel-art_22.png",
+      "url": "https://fixtures.invalid/bench/fx-22.png",
+      "sha256": "c12402498ef2596171a8776f7bc5d8b9084326f60f4cd9a564a2154ff9743cb1",
+      "width": 16,
+      "height": 16,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "pixel art house with a blue roof",
+      "landingUrl": "https://fixtures.invalid/bench/fx-22",
+      "card": {
+        "text": "A picture showing pixel art house with a blue roof.",
+        "model": "scripted-vision",
+        "prompt": "ef8c80a6e218",
+        "date": "2026-11-14T00:00:00.000Z"
+      }
+    },
+    {
+      "id": "fx-23",
+      "file": "pixel-art_23.png",
+      "url": "https://fixtures.invalid/bench/fx-23.png",
+      "sha256": "bd4084d9367b1d4f9dff29f02829ffc53453027b64d4a0a3cfaf169fe5b611f6",
+      "width": 16,
+      "height": 16,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "pixel art heart in red",
+      "landingUrl": "https://fixtures.invalid/bench/fx-23",
+      "card": {
+        "text": "A picture showing pixel art heart in red.",
+        "model": "scripted-vision",
+        "prompt": "ef8c80a6e218",
+        "date": "2026-11-14T00:00:00.000Z"
+      }
+    },
+    {
+      "id": "fx-24",
+      "file": "pixel-art_24.png",
+      "url": "https://fixtures.invalid/bench/fx-24.png",
+      "sha256": "7426d35ef7b6a79628553fb9212370d725b06fe8889660d12c2193cc264cef27",
+      "width": 16,
+      "height": 16,
+      "license": "CC0",
+      "licenseVersion": "1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "creator": "fixture",
+      "title": "pixel art heart in gold",
+      "landingUrl": "https://fixtures.invalid/bench/fx-24",
+      "card": {
+        "text": "A picture showing pixel art heart in gold.",
+        "model": "scripted-vision",
+        "prompt": "ef8c80a6e218",
         "date": "2026-11-14T00:00:00.000Z"
       }
     }
@@ -303,107 +515,123 @@
   "labels": [
     {
       "image": "fx-01",
-      "category": "characters",
-      "pack": "pack-a"
+      "kind": "photo",
+      "group": "birds"
     },
     {
       "image": "fx-02",
-      "category": "characters",
-      "pack": "pack-a"
+      "kind": "photo",
+      "group": "birds"
     },
     {
       "image": "fx-03",
-      "category": "characters",
-      "pack": "pack-a"
+      "kind": "photo",
+      "group": "bridges"
     },
     {
       "image": "fx-04",
-      "category": "characters",
-      "pack": "pack-a"
+      "kind": "photo",
+      "group": "bridges"
     },
     {
       "image": "fx-05",
-      "category": "tiles",
-      "pack": "pack-a"
+      "kind": "screenshot",
+      "group": "phone-app"
     },
     {
       "image": "fx-06",
-      "category": "tiles",
-      "pack": "pack-a"
+      "kind": "screenshot",
+      "group": "phone-app"
     },
     {
       "image": "fx-07",
-      "category": "tiles",
-      "pack": "pack-a"
+      "kind": "screenshot",
+      "group": "spreadsheets"
     },
     {
       "image": "fx-08",
-      "category": "tiles",
-      "pack": "pack-a"
+      "kind": "screenshot",
+      "group": "spreadsheets"
     },
     {
       "image": "fx-09",
-      "category": "icons",
-      "pack": "pack-b"
+      "kind": "diagram",
+      "group": "bar-charts"
     },
     {
       "image": "fx-10",
-      "category": "icons",
-      "pack": "pack-b"
+      "kind": "diagram",
+      "group": "bar-charts"
     },
     {
       "image": "fx-11",
-      "category": "icons",
-      "pack": "pack-b"
+      "kind": "diagram",
+      "group": "flowcharts"
     },
     {
       "image": "fx-12",
-      "category": "icons",
-      "pack": "pack-b"
+      "kind": "diagram",
+      "group": "flowcharts"
     },
     {
       "image": "fx-13",
-      "category": "props",
-      "pack": "pack-b"
+      "kind": "illustration",
+      "group": "foxes"
     },
     {
       "image": "fx-14",
-      "category": "props",
-      "pack": "pack-b"
+      "kind": "illustration",
+      "group": "foxes"
     },
     {
       "image": "fx-15",
-      "category": "props",
-      "pack": "pack-b"
+      "kind": "illustration",
+      "group": "ships"
     },
     {
       "image": "fx-16",
-      "category": "props",
-      "pack": "pack-b"
+      "kind": "illustration",
+      "group": "ships"
     },
     {
       "image": "fx-17",
-      "category": "pixel",
-      "pack": "pack-c",
-      "pixel": 16
+      "kind": "icon",
+      "group": "houses"
     },
     {
       "image": "fx-18",
-      "category": "pixel",
-      "pack": "pack-c",
-      "pixel": 16
+      "kind": "icon",
+      "group": "houses"
     },
     {
       "image": "fx-19",
-      "category": "pixel",
-      "pack": "pack-c",
-      "pixel": 16
+      "kind": "icon",
+      "group": "cameras"
     },
     {
       "image": "fx-20",
-      "category": "pixel",
-      "pack": "pack-c",
-      "pixel": 16
+      "kind": "icon",
+      "group": "cameras"
+    },
+    {
+      "image": "fx-21",
+      "kind": "pixel-art",
+      "group": "pixel-houses"
+    },
+    {
+      "image": "fx-22",
+      "kind": "pixel-art",
+      "group": "pixel-houses"
+    },
+    {
+      "image": "fx-23",
+      "kind": "pixel-art",
+      "group": "pixel-hearts"
+    },
+    {
+      "image": "fx-24",
+      "kind": "pixel-art",
+      "group": "pixel-hearts"
     }
   ],
   "lookQueries": [
@@ -426,23 +654,29 @@
     "fx-17",
     "fx-18",
     "fx-19",
-    "fx-20"
+    "fx-20",
+    "fx-21",
+    "fx-22",
+    "fx-23",
+    "fx-24"
   ],
   "writtenQueries": [
     {
       "id": "wq-1",
-      "text": "ground tile",
+      "kind": "photo",
+      "text": "photo of a bird",
       "candidates": [
-        "fx-06",
-        "fx-07",
-        "fx-05",
-        "fx-08",
-        "fx-01",
         "fx-02",
-        "fx-03",
+        "fx-01",
+        "fx-07",
+        "fx-08",
         "fx-04",
-        "fx-09",
-        "fx-10"
+        "fx-17",
+        "fx-18",
+        "fx-03",
+        "fx-05",
+        "fx-06",
+        "fx-11"
       ],
       "pooledBy": {
         "embedder": "scripted",
@@ -452,85 +686,204 @@
       },
       "judgements": [
         {
-          "image": "fx-06",
-          "probability": 0.5,
+          "image": "fx-02",
+          "probability": 1,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-07",
-          "probability": 0.5,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-05",
-          "probability": 0.5,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-08",
-          "probability": 0.5,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-01",
-          "probability": 0,
+          "probability": 1,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
-          "image": "fx-02",
+          "image": "fx-07",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
-          "image": "fx-03",
+          "image": "fx-08",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-04",
-          "probability": 0,
+          "probability": 0.5,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
-          "image": "fx-09",
+          "image": "fx-17",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
-          "image": "fx-10",
+          "image": "fx-18",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-03",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-05",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-06",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-11",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         }
       ]
     },
     {
       "id": "wq-2",
-      "text": "pixel sprite",
+      "kind": "screenshot",
+      "text": "screenshot of a screen",
       "candidates": [
+        "fx-05",
+        "fx-06",
+        "fx-07",
+        "fx-08",
         "fx-17",
         "fx-18",
         "fx-19",
         "fx-20",
+        "fx-11",
+        "fx-01",
+        "fx-02",
+        "fx-16"
+      ],
+      "pooledBy": {
+        "embedder": "scripted",
+        "revision": "1",
+        "depth": 10,
+        "rankings": ["image-vector", "card-text-vector", "full-text", "fused"]
+      },
+      "judgements": [
+        {
+          "image": "fx-05",
+          "probability": 1,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-06",
+          "probability": 1,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-07",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-08",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-17",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-18",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-19",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-20",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-11",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-01",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-02",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-16",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "wq-3",
+      "kind": "diagram",
+      "text": "bar chart",
+      "candidates": [
+        "fx-09",
+        "fx-10",
+        "fx-12",
+        "fx-11",
         "fx-01",
         "fx-02",
         "fx-03",
@@ -546,85 +899,417 @@
       },
       "judgements": [
         {
-          "image": "fx-17",
+          "image": "fx-09",
           "probability": 1,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
-          "image": "fx-18",
+          "image": "fx-10",
           "probability": 1,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
-          "image": "fx-19",
-          "probability": 1,
+          "image": "fx-12",
+          "probability": 0.5,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
-          "image": "fx-20",
-          "probability": 1,
+          "image": "fx-11",
+          "probability": 0.5,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-01",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-02",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-03",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-04",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-05",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-06",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         }
       ]
     },
     {
-      "id": "wq-3",
-      "text": "game icon",
+      "id": "wq-4",
+      "kind": "illustration",
+      "text": "illustration of a fox",
       "candidates": [
-        "fx-10",
+        "fx-13",
+        "fx-14",
+        "fx-07",
+        "fx-16",
+        "fx-08",
+        "fx-17",
+        "fx-18",
+        "fx-15",
+        "fx-05",
+        "fx-06",
         "fx-11",
-        "fx-12",
-        "fx-09",
+        "fx-01"
+      ],
+      "pooledBy": {
+        "embedder": "scripted",
+        "revision": "1",
+        "depth": 10,
+        "rankings": ["image-vector", "card-text-vector", "full-text", "fused"]
+      },
+      "judgements": [
+        {
+          "image": "fx-13",
+          "probability": 1,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-14",
+          "probability": 1,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-07",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-16",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-08",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-17",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-18",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-15",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-05",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-06",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-11",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-01",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "wq-5",
+      "kind": "icon",
+      "text": "icon of a house",
+      "candidates": [
+        "fx-17",
+        "fx-18",
+        "fx-19",
+        "fx-20",
+        "fx-07",
+        "fx-08",
+        "fx-05",
+        "fx-06",
+        "fx-11",
+        "fx-02",
+        "fx-01",
+        "fx-21",
+        "fx-22"
+      ],
+      "pooledBy": {
+        "embedder": "scripted",
+        "revision": "1",
+        "depth": 10,
+        "rankings": ["image-vector", "card-text-vector", "full-text", "fused"]
+      },
+      "judgements": [
+        {
+          "image": "fx-17",
+          "probability": 1,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z",
+          "spotCheck": {
+            "by": "fixture",
+            "date": "2026-11-15T00:00:00.000Z"
+          }
+        },
+        {
+          "image": "fx-18",
+          "probability": 1,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-19",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-20",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-07",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z",
+          "spotCheck": {
+            "by": "fixture",
+            "date": "2026-11-15T00:00:00.000Z"
+          }
+        },
+        {
+          "image": "fx-08",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-05",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-06",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-11",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-02",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-01",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-21",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-22",
+          "probability": 0.5,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "wq-6",
+      "kind": "pixel-art",
+      "text": "pixel art house",
+      "candidates": [
+        "fx-23",
+        "fx-24",
+        "fx-21",
+        "fx-22",
+        "fx-17",
+        "fx-18",
+        "fx-01",
+        "fx-02",
+        "fx-03",
+        "fx-04"
+      ],
+      "pooledBy": {
+        "embedder": "scripted",
+        "revision": "1",
+        "depth": 10,
+        "rankings": ["image-vector", "card-text-vector", "full-text", "fused"]
+      },
+      "judgements": [
+        {
+          "image": "fx-23",
+          "probability": 0.6666666666666666,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-24",
+          "probability": 0.6666666666666666,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-21",
+          "probability": 1,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-22",
+          "probability": 1,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-17",
+          "probability": 0.3333333333333333,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-18",
+          "probability": 0.3333333333333333,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-01",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-02",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-03",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        },
+        {
+          "image": "fx-04",
+          "probability": 0,
+          "model": "scripted-judge",
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
+        }
+      ]
+    },
+    {
+      "id": "wq-7",
+      "kind": "illustration",
+      "text": "sailing ship at sea",
+      "candidates": [
+        "fx-15",
+        "fx-16",
         "fx-01",
         "fx-02",
         "fx-03",
@@ -632,9 +1317,7 @@
         "fx-05",
         "fx-06",
         "fx-07",
-        "fx-13",
-        "fx-15",
-        "fx-16"
+        "fx-08"
       ],
       "pooledBy": {
         "embedder": "scripted",
@@ -644,203 +1327,73 @@
       },
       "judgements": [
         {
-          "image": "fx-10",
-          "probability": 0.5,
+          "image": "fx-15",
+          "probability": 1,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
-          "image": "fx-11",
-          "probability": 0.5,
+          "image": "fx-16",
+          "probability": 0.6666666666666666,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-12",
-          "probability": 0.5,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z",
-          "spotCheck": {
-            "by": "fixture",
-            "date": "2026-11-15T00:00:00.000Z"
-          }
-        },
-        {
-          "image": "fx-09",
-          "probability": 0.5,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-01",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-02",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-03",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-04",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-05",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z",
-          "spotCheck": {
-            "by": "fixture",
-            "date": "2026-11-15T00:00:00.000Z"
-          }
+          "prompt": "31dec0c07023",
+          "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-06",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-07",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-13",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-15",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-16",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        }
-      ]
-    },
-    {
-      "id": "wq-4",
-      "text": "armored knight with sword",
-      "candidates": [
-        "fx-01",
-        "fx-04",
-        "fx-18",
-        "fx-14",
-        "fx-02",
-        "fx-05",
-        "fx-08",
-        "fx-03",
-        "fx-06",
-        "fx-07"
-      ],
-      "pooledBy": {
-        "embedder": "scripted",
-        "revision": "1",
-        "depth": 10,
-        "rankings": ["image-vector", "card-text-vector", "full-text", "fused"]
-      },
-      "judgements": [
-        {
-          "image": "fx-01",
-          "probability": 1,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-04",
-          "probability": 1,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-18",
-          "probability": 0.3333333333333333,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-14",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-02",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-05",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         },
         {
           "image": "fx-08",
           "probability": 0,
           "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-03",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-06",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
-          "date": "2026-11-15T00:00:00.000Z"
-        },
-        {
-          "image": "fx-07",
-          "probability": 0,
-          "model": "scripted-judge",
-          "prompt": "c9b4ba0735bd",
+          "prompt": "31dec0c07023",
           "date": "2026-11-15T00:00:00.000Z"
         }
       ]

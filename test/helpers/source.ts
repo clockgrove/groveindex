@@ -146,7 +146,7 @@ export function viewSource(
     uri: "doc://turn/table",
     path: "turn/table.png",
     version: `1:${mtimeMs.current}`,
-    fields: { kind: "sprite" },
+    fields: { kind: "photo" },
   });
   const source: Source = {
     list: async () => [doc()],
