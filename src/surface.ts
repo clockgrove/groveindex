@@ -255,7 +255,7 @@ export async function installedAudioModels(
 
 /** Records the browser pages are captured with when one is chosen (no choice keeps the recorded one), then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
-  o: Pick<SurfaceOptions, "models" | "state" | "speech">,
+  o: Pick<SurfaceOptions, "models" | "state" | "speech" | "ffmpeg">,
   onProgress?: (message: string) => void,
   browser: BrowserChoice = {},
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
@@ -267,6 +267,7 @@ export async function setup(
   if (o.speech !== undefined) await chooseSpeech(modelsDir, o.speech);
   return setupBaseline({
     modelsDir,
+    ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     ...(onProgress !== undefined && { onProgress }),
     ...seams,
   });
@@ -274,13 +275,17 @@ export async function setup(
 
 /** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser or speech choice, so the recorded ones are kept and installed. */
 export function mcpSetup(
-  o: Pick<SurfaceOptions, "models" | "state">,
+  o: Pick<SurfaceOptions, "models" | "state" | "ffmpeg">,
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
 ): () => Promise<BaselineReadiness> {
-  const { models, state } = o;
+  const { models, state, ffmpeg } = o;
   return () =>
     setup(
-      { ...(models !== undefined && { models }), ...(state !== undefined && { state }) },
+      {
+        ...(models !== undefined && { models }),
+        ...(state !== undefined && { state }),
+        ...(ffmpeg !== undefined && { ffmpeg }),
+      },
       undefined,
       {},
       seams,
@@ -433,6 +438,7 @@ export async function folderStatus(
     ...(conversion !== undefined && { conversion }),
     ...(retention.length > 0 && { retention }),
     baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
+      ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
       ...(o.speech !== undefined && { speech: o.speech }),
     }),
   };

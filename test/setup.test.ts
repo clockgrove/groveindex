@@ -11,6 +11,7 @@ import {
   BASELINE_PIECES,
   type BaselinePins,
   baselineReadiness,
+  installedFfmpegPath,
   setupBaseline,
 } from "../src/baseline.ts";
 import { browserChoiceFile, readBrowserChoice } from "../src/web/setup.ts";
@@ -489,7 +490,10 @@ describe("setup", () => {
     const server = createMcpServer({
       folder: "/unused",
       index: async () => assert.fail("no index"),
-      setup: mcpSetup({ models, state }, await counted()),
+      setup: mcpSetup(
+        { models, state, ffmpeg: installedFfmpegPath(models, { platform: "linux", arch: "x64" }) },
+        await counted(),
+      ),
     });
     const [a, b] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "test", version: "0" });
@@ -498,14 +502,14 @@ describe("setup", () => {
       const r = await client.callTool({ name: "setup", arguments: {} });
       assert.notEqual(r.isError, true);
       const viaMcp = r.structuredContent as unknown as BaselineReadiness;
-      assert.equal(viaMcp.ready, true);
+      assert.equal(viaMcp.ready, false, "the installed fixture cannot load in the server sandbox");
       assert.deepEqual(Object.keys(viaMcp.pieces), BASELINE_PIECES);
       for (const p of Object.values(viaMcp.pieces)) assert.equal(p.installed, true);
       assert.ok(fetched.length > 0);
       fetched.length = 0;
       const viaCli = await setup({ models, state }, undefined, undefined, await counted());
       assert.deepEqual(fetched, [], "gidx setup after the MCP tool downloads nothing");
-      assert.deepEqual(JSON.parse(JSON.stringify(viaCli)), viaMcp);
+      assert.deepEqual(JSON.parse(JSON.stringify(viaCli)), { ...viaMcp, ready: true });
       assert.deepEqual(await readBrowserChoice(state), { connect: "ws://127.0.0.1:1" });
     } finally {
       await client.close();

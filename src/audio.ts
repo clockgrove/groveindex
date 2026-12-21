@@ -6,7 +6,7 @@ import { ffmpegPathFor, missingPiece } from "./pieces.ts";
 import { GroveIndexError } from "./errors.ts";
 import { defaultModelsDir } from "./paths.ts";
 
-import { inServer, runSandbox } from "./sandbox.ts";
+import { canLoadParser, inServer, runSandbox } from "./sandbox.ts";
 
 export const AUDIO_RATE = 48000;
 export const WINDOW_S = 10;
@@ -201,8 +201,8 @@ export function ffmpegCommand(ffmpeg: string): { command: string; args: string[]
 
 const isExecutable = (path: string): boolean => {
   try {
-    if (!isScript(path)) accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
+    if (inServer() || !isScript(path)) accessSync(path, constants.X_OK);
+    return statSync(path).isFile() && (!inServer() || canLoadParser(path));
   } catch {
     return false;
   }

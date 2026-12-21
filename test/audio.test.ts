@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
   audioWindows,
@@ -12,7 +12,9 @@ import {
   isWav,
   resolveFfmpeg,
 } from "../src/index.ts";
-import { decodeWithFfmpeg, runFfmpeg, toMono48k } from "../src/audio.ts";
+import { ffmpegPathFor } from "../src/pieces.ts";
+import { serverScope } from "../src/sandbox.ts";
+import { audioDecoders, decodeWithFfmpeg, runFfmpeg, toMono48k } from "../src/audio.ts";
 import { heardText, ScriptedAudioEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { FFMPEG_NAME, fakeFfmpeg } from "./helpers/ffmpeg.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -145,6 +147,24 @@ function script(dir: string, name: string, body: string): string {
   chmodSync(path, 0o755);
   return path;
 }
+
+test("server discovery rejects an installed executable the sandbox loader cannot use", (t) => {
+  const modelsDir = mkdtempSync(join(tmpdir(), "gi-decoder-"));
+  t.after(() => rmSync(modelsDir, { recursive: true, force: true }));
+  const installed = ffmpegPathFor(modelsDir);
+  mkdirSync(dirname(installed), { recursive: true });
+  writeFileSync(installed, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const options = { modelsDir, env: { PATH: "" } };
+  assert.equal(resolveFfmpeg(options), installed);
+  serverScope(() => {
+    assert.equal(resolveFfmpeg(options), null);
+    assert.deepEqual(audioDecoders(options)[1], {
+      name: "ffmpeg",
+      found: false,
+      formats: "video and every audio format but WAV",
+    });
+  });
+});
 
 test("resolveFfmpeg prefers the option, then the variable, then PATH", () => {
   const dir = mkdtempSync(join(tmpdir(), "gi-ffmpeg-"));

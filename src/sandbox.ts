@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +15,22 @@ export function inServer(): boolean {
 
 export function serverScope<T>(fn: () => T): T {
   return requests.run(true, fn);
+}
+
+const loader =
+  process.arch === "x64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1";
+
+/** Ask the same loader used in the sandbox to verify dynamic linkage without running the parser. */
+export function canLoadParser(path: string): boolean {
+  if (process.platform !== "linux" || (process.arch !== "x64" && process.arch !== "arm64"))
+    return false;
+  const result = spawnSync(loader, ["--verify", resolve(path)], {
+    env: {},
+    stdio: "ignore",
+    timeout: 2000,
+    killSignal: "SIGKILL",
+  });
+  return result.status === 0 && !result.error;
 }
 
 interface Options {
@@ -156,7 +172,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
       "--",
       "/env",
       "-i",
-      process.arch === "x64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1",
+      loader,
       "--preload",
       "/memory.so",
       "/parser",
