@@ -4,6 +4,10 @@ import { once } from "node:events";
 import type { TestContext } from "node:test";
 
 export async function serveCli(t: TestContext, flags: string[], env: NodeJS.ProcessEnv = {}) {
+  return (await serveProcess(t, flags, env)).url;
+}
+
+export async function serveProcess(t: TestContext, flags: string[], env: NodeJS.ProcessEnv) {
   const child = spawn(
     process.execPath,
     [
@@ -42,7 +46,7 @@ export async function serveCli(t: TestContext, flags: string[], env: NodeJS.Proc
   );
   try {
     const { url } = JSON.parse(await address.promise) as { url: string };
-    return url;
+    return { url, child, closed };
   } finally {
     clearTimeout(timer);
   }

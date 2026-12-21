@@ -1,9 +1,15 @@
+import { randomUUID } from "node:crypto";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { LocalIndex } from "../src/local.ts";
+import { withServerHttp } from "../src/open-store.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { mcpHttpHandler } from "../src/mcp.ts";
 import { DEFAULT_BODY_LIMIT } from "../src/push.ts";
 import { startServer } from "../src/server.ts";
@@ -185,4 +191,149 @@ it("rejects distinct supplied store roots even with unique collections", async (
     startServer({ indexes, keys }).then((server) => server.close()),
     { code: "invalid_input" },
   );
+});
+
+it("shutdown drains only the active write and rejects pending and new jobs", async () => {
+  const tenant = await Tenant.open({ store: { memory: true }, embedder: "scripted" });
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<number>();
+  const active = tenant.queued(() => {
+    entered.resolve();
+    return gate.promise;
+  });
+  const pending = tenant.queued(async () => assert.fail("pending job started"));
+  await entered.promise;
+  const closed = tenant.close();
+  const refused = assert.rejects(pending, { code: "unavailable" });
+  await assert.rejects(
+    tenant.queued(async () => 0),
+    { code: "unavailable" },
+  );
+  gate.resolve(7);
+  assert.equal(await active, 7);
+  await Promise.all([closed, refused]);
+});
+
+it("batches S3 writes under one lease and passes it between supplied collection handles", async (t) => {
+  const { bucket, endpoint, region, credentials, puts } = await startConditionalS3(t);
+  const dir = await tempDir("tenant-s3");
+  const store = withServerHttp({
+    uri: `s3://${bucket}/index`,
+    options: { endpoint, region },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+  });
+  const open = (collection: string) =>
+    LocalIndex.open({
+      collection,
+      dir,
+      store,
+      fields: {},
+      embedder: new ScriptedEmbedder(),
+      lockTimeoutMs: 0,
+      source: { list: async () => [], load: async () => assert.fail("empty source") },
+    });
+  const first = await open("first");
+  const second = await open("second");
+  const tenant = await Tenant.open({ indexes: [first, second] });
+  t.after(async () => {
+    first.close();
+    second.close();
+    await cleanup(dir);
+  });
+  await writeFile(join(dir, "write.lock"), String(process.pid));
+  const leases = () => puts.filter((p) => p.key.endsWith("lease.json")).map((p) => p.status);
+  try {
+    const index = tenant.served(first);
+    assert.deepEqual(await Promise.all([index.remove("x"), index.remove("y")]), [
+      { removed: 0 },
+      { removed: 0 },
+    ]);
+    assert.deepEqual(leases(), [200]);
+    assert.equal((await tenant.served(second).find({})).fresh, false);
+    assert.deepEqual(await tenant.served(second).remove("z"), { removed: 0 });
+    assert.deepEqual(leases(), [200, 200, 200]);
+  } finally {
+    await tenant.close();
+  }
+  assert.deepEqual(leases(), [200, 200, 200, 200]);
+  assert.equal((await first.status()).documents, 0);
+});
+
+it("recovers an interrupted reset through a supplied collection with different fields", async (t) => {
+  const { bucket, endpoint, region, credentials, collide, puts } = await startConditionalS3(t);
+  const dir = await tempDir("tenant-replay");
+  const store = withServerHttp({
+    uri: `s3://${bucket}/index`,
+    options: { endpoint, region },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+  });
+  const open = (collection: string, fields: Record<string, "string">) =>
+    LocalIndex.open({
+      collection,
+      dir,
+      store,
+      fields,
+      embedder: new ScriptedEmbedder(8),
+      source: { list: async () => [], load: async () => assert.fail("empty source") },
+    });
+  const first = await open("first", { label: "string" });
+  const second = await open("second", {});
+  const tenant = await Tenant.open({ indexes: [first, second] });
+  const client = new S3Client({
+    endpoint,
+    region,
+    credentials,
+    forcePathStyle: true,
+    maxAttempts: 1,
+  });
+  t.after(async () => {
+    client.destroy();
+    first.close();
+    second.close();
+    await cleanup(dir);
+  });
+  try {
+    const writer = first.leasedStore!;
+    const saved = { head: "saved", at: "then" };
+    await tenant.queued(
+      () =>
+        writer.batch(async () => {
+          await writer.putSources([
+            { tree: "first", path: "a", origin: "push", version: "1", sha256: "a", meta: "m" },
+          ]);
+          await writer.recordBuiltFrom("first", saved);
+        }),
+      first,
+    );
+
+    // Replace the lease just as the holder renews between the sources and built deletes.
+    let committed = false;
+    let replacement: Promise<unknown> | undefined;
+    collide((key) => {
+      if (key.includes("/commits/sources_")) committed = true;
+      if (!committed || !key.endsWith("/lease.json")) return false;
+      replacement ??= client.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Body: JSON.stringify({ holder: randomUUID(), epoch: 2, expiresAt: 0 }),
+        }),
+        { abortSignal: AbortSignal.timeout(5000) },
+      );
+      return true;
+    });
+    await assert.rejects(
+      tenant.queued(() => writer.reset({ keepVectors: true }), first),
+      { code: "store_locked" },
+    );
+    await replacement;
+    assert.equal(puts.filter((p) => p.key.includes("/commits/built_")).length, 2);
+    assert.deepEqual(await writer.builtFrom("first"), saved);
+    assert.deepEqual(await tenant.served(second).remove("absent"), { removed: 0 });
+    assert.equal(await writer.builtFrom("first"), undefined);
+  } finally {
+    await tenant.close();
+  }
 });
