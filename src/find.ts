@@ -17,6 +17,7 @@ import {
   isDocumentTextRow,
 } from "./indexer.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
+import { LeaseContention } from "./lease.ts";
 import { findOutliers, type Member, type RankedMember } from "./outliers.ts";
 import {
   DEFAULT_ORIGIN,
@@ -696,7 +697,7 @@ export class SearchIndex {
     try {
       return { fresh: true, stats: await this.refreshUnder(lock) };
     } catch (error) {
-      if (remote && error instanceof GroveIndexError && error.code === "store_locked") {
+      if (remote && error instanceof LeaseContention) {
         return { fresh: false };
       }
       throw error;
