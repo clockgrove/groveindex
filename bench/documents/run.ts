@@ -105,7 +105,12 @@ export async function run(
   root: string,
   folder: string,
   prepared: Awaited<ReturnType<typeof prepare>>,
-  options: { embedder?: Embedder | "scripted"; spaces?: Embedder[]; reranker?: Reranker } = {},
+  options: {
+    embedder?: Embedder | "scripted";
+    spaces?: Embedder[];
+    reranker?: Reranker;
+    onRanking?: (hits: Hit[]) => void;
+  } = {},
 ) {
   const { documents, queries, bytes } = prepared;
   const index = await openSurfaceIndex({
@@ -135,9 +140,12 @@ export async function run(
       const before = performance.now();
       const { hits } = await index.find({ words: query, limit: documents.length });
       queryMs += performance.now() - before;
+      options.onRanking?.(hits);
       if (options.reranker) {
         const start = performance.now();
-        reordered.push(await rerank(query, hits, options.reranker));
+        const ranked = await rerank(query, hits, options.reranker);
+        reordered.push(ranked);
+        options.onRanking?.(ranked);
         rerankMs += performance.now() - start;
       }
       rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
