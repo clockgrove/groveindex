@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Connection } from "@lancedb/lancedb";
 import { CheckpointTooLarge, CommitJournal, type CommitStep } from "./commit-intent.ts";
+import type { IndexFormat } from "./index-format.ts";
 import { S3Lease } from "./lease.ts";
 
 type Owner = { lease: S3Lease; journal: CommitJournal };
@@ -19,13 +20,14 @@ export class LanceCommit {
     options: Record<string, string>,
     connection: () => Promise<Connection>,
     apply: ConstructorParameters<typeof CommitJournal>[4],
+    readFormat: () => Promise<IndexFormat | undefined>,
   ) {
     this.create = async () => {
       if (this.closed) throw new Error("Closed Lance store");
       const db = await connection();
       if (this.closed) throw new Error("Closed Lance store");
       const lease = new S3Lease(uri, options);
-      return { lease, journal: new CommitJournal(uri, options, lease, db, apply) };
+      return { lease, journal: new CommitJournal(uri, options, lease, db, apply, readFormat) };
     };
   }
 

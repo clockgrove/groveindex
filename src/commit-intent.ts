@@ -3,6 +3,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { GetObjectCommand, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import type { Connection, Table } from "@lancedb/lancedb";
 import { z } from "zod";
+import {
+  checkFormat,
+  FORMAT_TABLE,
+  formatStep,
+  type IndexFormat,
+  verifyFormatCreation,
+} from "./index-format.ts";
 import { type S3Lease, s3Root } from "./lease.ts";
 
 const maxBytes = 64 * 1024 * 1024;
@@ -17,7 +24,7 @@ function validateKeys(value: unknown) {
 
 const step = z.strictObject({
   table: tableName,
-  kind: z.enum(["create", "merge", "delete", "index", "optimize"]),
+  kind: z.enum(["create", "update", "merge", "delete", "index", "optimize"]),
   payload: z.preprocess((value) => {
     validateKeys(value);
     return value;
@@ -161,7 +168,7 @@ type Apply = (step: CommitStep, guard: () => number) => Promise<boolean>;
 
 /**
  * One instance per serialized writer. The adopter validates payloads against its
- * schema and applies exactly one idempotent mutation per step. Creation is empty.
+ * schema and applies exactly one idempotent mutation per step. Only the format record is created populated.
  * Call guard immediately before native dispatch, after any awaits. Return true
  * for a committed version and false for a no-op.
  * Abandon the instance on failure: an uncancellable native commit may still land.
@@ -171,6 +178,7 @@ export class CommitJournal {
   private readonly lease: S3Lease;
   private readonly db: Connection;
   private readonly apply: Apply;
+  private readonly readFormat?: () => Promise<IndexFormat | undefined>;
   private etag?: string;
   private writtenAt = 0;
   private active = false;
@@ -183,11 +191,13 @@ export class CommitJournal {
     lease: S3Lease,
     db: Connection,
     apply: Apply,
+    readFormat?: () => Promise<IndexFormat | undefined>,
   ) {
     this.root = s3Root(uri, options);
     this.lease = lease;
     this.db = db;
     this.apply = apply;
+    this.readFormat = readFormat;
   }
 
   destroy() {
@@ -319,21 +329,34 @@ export class CommitJournal {
     await this.save(state);
   }
 
+  private async verifyCreation(name: string, payload: CommitStep["payload"]) {
+    if (name === FORMAT_TABLE) {
+      const record = await capped(this.lease.stepMs, () => checkFormat(this.db, false));
+      verifyFormatCreation(record, payload);
+    } else if (
+      (await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.countRows()))) !== 0
+    )
+      throw new Error("Nonempty Lance creation");
+  }
+
   private async reconcile(state: Checkpoint) {
     for (const [name, known] of Object.entries(state.versions)) {
       const actual = await this.current(name);
       if (actual === known.version) continue;
       if (actual < known.version) throw new Error("Missing committed Lance version");
       if (!known.version) {
-        // A crash after empty creation, before checkpointing version one.
+        // A crash after creation, before checkpointing version one.
+        const pending = state.pending;
+        const operation = pending?.steps[pending.next];
         if (
           actual === 1 &&
-          state.pending?.attemptEpoch &&
-          state.pending.steps[state.pending.next]?.table === name &&
-          state.pending.steps[state.pending.next]?.kind === "create" &&
-          (await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.countRows()))) === 0
-        )
+          pending?.attemptEpoch &&
+          operation?.table === name &&
+          operation.kind === "create"
+        ) {
+          await this.verifyCreation(name, operation.payload);
           continue;
+        }
         throw new Error("Unexpected Lance table");
       }
       await this.inspect(name, async (table) => {
@@ -426,15 +449,14 @@ export class CommitJournal {
       if (operation.kind === "create" && !before && current === 1 && pending.attemptEpoch) {
         epoch = pending.attemptEpoch;
         committed = true;
-        if ((await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.countRows()))) !== 0)
-          throw new Error("Nonempty Lance creation");
+        await this.verifyCreation(name, operation.payload);
       } else {
         if (current !== before) throw new Error("Lance version changed before commit");
         committed = await this.mutate(
           (guard) => this.apply(operation, guard),
           async () => {
             // The first renewal must succeed before recovery is allowed to replay.
-            // Empty creation can be adopted, so persist its writer on every retry.
+            // Creation can be adopted, so persist its writer on every retry.
             if (!pending.next || (operation.kind === "create" && !before)) {
               pending.attemptEpoch = this.epoch;
               await this.save(state);
@@ -469,6 +491,8 @@ export class CommitJournal {
       const work = z.array(step).parse(steps);
       if (mode === "held") await this.lease.beforeStep(this.epoch);
       else this.epoch = await this.lease.acquire();
+      // Recovery can itself restore or replay tables. Refuse incompatible roots first.
+      if (this.readFormat) await this.stagingRead(this.readFormat);
       const state = await this.load();
       const unstarted = state.pending?.next === 0 && !state.pending.attemptEpoch;
       if (unstarted) delete state.pending;
@@ -479,6 +503,10 @@ export class CommitJournal {
       await this.reconcile(state);
       await this.replay(state);
       if (!work.length) return;
+      if (this.readFormat) {
+        const format = formatStep(await this.stagingRead(this.readFormat));
+        if (format) work.unshift(format);
+      }
       const batchId = randomUUID();
       const tables = [...new Set(work.map((s) => s.table))];
       for (const name of tables) {

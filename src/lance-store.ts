@@ -16,6 +16,7 @@ import type { CommitStep } from "./commit-intent.ts";
 import { LanceCommit } from "./lance-commit.ts";
 import type { Retention } from "./hosted/route.ts";
 import {
+  applyFormat,
   checkFormat,
   FORMAT_TABLE,
   type IndexFormat,
@@ -146,6 +147,7 @@ export class LanceStore implements Store {
         options.storageOptions ?? {},
         () => this.connection(),
         (step, guard) => this.apply(step, guard),
+        () => this.format(),
       );
     }
     this.rowsName = rowsTableName(options.embedders, options.fields);
@@ -261,10 +263,10 @@ export class LanceStore implements Store {
         )
           .filter((entry) => entry.isDirectory() && entry.name.endsWith(".lance"))
           .map((entry) => entry.name.slice(0, -6));
-    if (names.includes(FORMAT_TABLE)) return checkFormat(await this.connection(), mode !== "read");
+    if (names.includes(FORMAT_TABLE))
+      return checkFormat(await this.connection(), !this.remote && mode !== "read");
     if (names.length) throw unsupportedFormat();
-    if (mode !== "write") return undefined;
-    if (this.remote) return initializeFormat(await this.connection());
+    if (this.remote || mode !== "write") return undefined;
 
     // Lance creates a visible directory before committing its first manifest. Publish both
     // together so concurrent readers see either a new root or a complete format record.
@@ -342,15 +344,11 @@ export class LanceStore implements Store {
     await this.remote?.release();
   }
 
-  private async apply(
-    { table: name, kind, payload }: CommitStep,
-    guard: () => number,
-  ): Promise<boolean> {
-    const schema = this.schemas(name);
-    // Remote commits and recovery bypass table(), including on the first write.
-    guard();
-    await this.guard(kind === "create" ? "write" : "modify");
+  private async apply(step: CommitStep, guard: () => number): Promise<boolean> {
+    const { table: name, kind, payload } = step;
     const db = await this.connection();
+    if (name === FORMAT_TABLE) return applyFormat(db, step, guard);
+    const schema = this.schemas(name);
     if (kind === "create" && payload === null) {
       guard();
       (await db.createEmptyTable(name, schema)).close();
@@ -441,7 +439,7 @@ export class LanceStore implements Store {
       return this.remote.batch(async (steps) => {
         if (
           steps.some((s) => s.table === name && s.kind === "create") ||
-          (await this.stagingRead(() => this.table(name, "modify")))
+          (await this.stagingRead(() => this.table(name, "read")))
         )
           steps.push({ table: name, kind: "delete", payload: where });
       });
@@ -885,7 +883,6 @@ export class LanceStore implements Store {
     // Native optimize can publish multiple versions in a single call.
     if (this.remote)
       return this.remote.batch(async (steps) => {
-        await this.guard("modify");
         for (const name of [this.rowsName, this.sourcesName, "vectors", "jobs"]) {
           const table = await this.table(name, "read");
           const merging = steps.some((s) => s.table === name && s.kind === "merge");
@@ -917,7 +914,7 @@ export class LanceStore implements Store {
   }
 
   async reset(o: { keepVectors: boolean }): Promise<void> {
-    await this.guard("modify");
+    if (!this.remote) await this.guard("modify");
     const names = [
       this.rowsName,
       this.sourcesName,
