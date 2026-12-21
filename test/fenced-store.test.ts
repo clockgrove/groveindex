@@ -212,3 +212,29 @@ test("a remote reset renews while staging pages across a lease duration", {
   assert.equal(await f.writer.builtFrom("tree"), undefined);
   assert.equal((await f.checkpoint()).epoch, 1);
 });
+
+test("takeover replays a single document larger than the checkpoint", {
+  timeout: 90_000,
+}, async (t) => {
+  const f = await setup(t);
+  await f.writer.releaseLease();
+  const next = await f.open();
+  const value = "\\".repeat(17 * 1024 * 1024);
+  await assert.rejects(
+    next.batch(async () => {
+      await next.upsert([{ ...row("large"), metadata: { value } }]);
+      await f.invalidate(3);
+    }),
+    { code: "store_locked" },
+  );
+  const partial = await f.checkpoint();
+  assert.equal(partial.pending.next, 1);
+  assert.equal(partial.pending.steps[1].chunks.length, 5);
+  const successor = await f.open();
+  await successor.batch(async () => {
+    const hits = await successor.query({ limit: 2 });
+    assert.equal(hits.length, 1);
+    assert.ok(hits[0]?.row.metadata?.value === value);
+  });
+  assert.equal((await f.checkpoint()).pending, undefined);
+});

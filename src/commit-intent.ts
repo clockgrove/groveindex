@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { GetObjectCommand, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import type { Connection, Table } from "@lancedb/lancedb";
@@ -24,12 +24,53 @@ const step = z.strictObject({
   }, z.json()),
 });
 export type CommitStep = z.infer<typeof step>;
+const chunkBytes = 16 * 1024 * 1024;
+const maxChunks = 64;
+const storedStep = step
+  .extend({
+    chunks: z
+      .array(
+        z.strictObject({
+          bytes: z.int().positive().max(chunkBytes),
+          sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        }),
+      )
+      .min(1)
+      .max(maxChunks)
+      .optional(),
+  })
+  .refine((s) => !s.chunks || (s.kind === "merge" && s.payload === null));
+
+function payloadKey(id: string, index: number, part: number) {
+  return `_groveindex/payloads/${id}/${index}/${part}`;
+}
+
+// Newline-delimited JSON lets replay decode a single record at a time.
+function* encode(records: Extract<CommitStep["payload"], unknown[]>) {
+  let chunk = Buffer.allocUnsafe(chunkBytes);
+  let used = 0;
+  for (const record of records) {
+    const bytes = Buffer.from(JSON.stringify(record) + "\n");
+    for (let offset = 0; offset < bytes.length; ) {
+      const copied = bytes.copy(chunk, used, offset);
+      used += copied;
+      offset += copied;
+      if (used === chunkBytes) {
+        yield chunk;
+        chunk = Buffer.allocUnsafe(chunkBytes);
+        used = 0;
+      }
+    }
+  }
+  if (used) yield chunk.subarray(0, used);
+}
+
 const batch = z
   .strictObject({
     batchId: z.uuid(),
     epoch: z.int().positive(),
     tables: z.array(tableName),
-    steps: z.array(step).nonempty(),
+    steps: z.array(storedStep).nonempty(),
     attemptEpoch: z.int().positive().optional(),
     next: z.int().nonnegative(),
   })
@@ -87,8 +128,23 @@ function checkCapacity(versions: Checkpoint["versions"], pending: z.infer<typeof
       ]),
     ),
   };
-  if (Buffer.byteLength(JSON.stringify(largest)) > maxBytes)
-    throw new CheckpointTooLarge("S3 checkpoint exceeds 64 MiB");
+  let bytes = Buffer.byteLength(
+    JSON.stringify({
+      ...largest,
+      pending: { ...largest.pending, steps: [] },
+    }),
+  );
+  for (const [i, operation] of pending.steps.entries()) {
+    if (i) bytes++;
+    if (Array.isArray(operation.payload)) {
+      bytes += Buffer.byteLength(JSON.stringify({ ...operation, payload: [] }));
+      for (const [j, record] of operation.payload.entries()) {
+        bytes += (j ? 1 : 0) + Buffer.byteLength(JSON.stringify(record));
+        if (bytes > maxBytes) return false;
+      }
+    } else bytes += Buffer.byteLength(JSON.stringify(operation));
+  }
+  return bytes <= maxBytes;
 }
 
 async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
@@ -139,30 +195,37 @@ export class CommitJournal {
     this.lease.destroy();
   }
 
-  private async load(): Promise<Checkpoint> {
+  private async get(key: string, limit: number) {
     const { client, target } = this.root;
     const abortSignal = AbortSignal.timeout(5_000);
+    const { Body, ETag, ContentLength } = await client.send(new GetObjectCommand(target(key)), {
+      abortSignal,
+    });
+    if (!Body || !("destroy" in Body)) throw new Error("Missing S3 checkpoint body");
+    if (!ETag || !ContentLength || ContentLength > limit || abortSignal.aborted) {
+      Body.destroy();
+      throw new Error("Invalid S3 checkpoint");
+    }
+    const abort = () => Body.destroy(abortSignal.reason);
+    abortSignal.addEventListener("abort", abort, { once: true });
     try {
-      const { Body, ETag, ContentLength } = await client.send(new GetObjectCommand(target(head)), {
-        abortSignal,
-      });
-      if (!Body || !("destroy" in Body)) throw new Error("Missing S3 checkpoint body");
-      if (!ETag || !ContentLength || ContentLength > maxBytes || abortSignal.aborted) {
-        Body.destroy();
-        throw new Error("Invalid S3 checkpoint");
-      }
-      const abort = () => Body.destroy(abortSignal.reason);
-      abortSignal.addEventListener("abort", abort, { once: true });
-      try {
-        const value = checkpoint.parse(JSON.parse(await Body.transformToString()));
-        abortSignal.throwIfAborted();
-        if (value.epoch > this.epoch) throw new Error("Stale lease epoch");
-        this.etag = ETag;
-        this.writtenAt = Date.now();
-        return value;
-      } finally {
-        abortSignal.removeEventListener("abort", abort);
-      }
+      const bytes = Buffer.from(await Body.transformToByteArray());
+      abortSignal.throwIfAborted();
+      if (bytes.length !== ContentLength) throw new Error("Incomplete S3 object");
+      return { bytes, ETag };
+    } finally {
+      abortSignal.removeEventListener("abort", abort);
+    }
+  }
+
+  private async load(): Promise<Checkpoint> {
+    try {
+      const { bytes, ETag } = await this.get(head, maxBytes);
+      const value = checkpoint.parse(JSON.parse(bytes.toString()));
+      if (value.epoch > this.epoch) throw new Error("Stale lease epoch");
+      this.etag = ETag;
+      this.writtenAt = Date.now();
+      return value;
     } catch (error) {
       if (error instanceof S3ServiceException && error.name === "NoSuchKey" && !this.etag)
         return { epoch: this.epoch, versions: {} };
@@ -171,7 +234,7 @@ export class CommitJournal {
   }
 
   private async put(key: string, value: unknown, etag?: string) {
-    const Body = JSON.stringify(value);
+    const Body = Buffer.isBuffer(value) ? value : JSON.stringify(value);
     if (Buffer.byteLength(Body) > maxBytes) throw new Error("S3 checkpoint exceeds 64 MiB");
     await this.lease.beforeStep(this.epoch);
     const { client, target } = this.root;
@@ -286,11 +349,75 @@ export class CommitJournal {
     }
   }
 
+  private async prepare(versions: Checkpoint["versions"], pending: z.infer<typeof batch>) {
+    if (checkCapacity(versions, pending)) return;
+    const paths = new Set<string>();
+    for (const { kind, payload } of pending.steps) {
+      if (kind !== "merge" || !Array.isArray(payload)) continue;
+      for (const record of payload) {
+        if (
+          record &&
+          typeof record === "object" &&
+          "path" in record &&
+          typeof record.path === "string"
+        )
+          paths.add(record.path);
+      }
+    }
+    if (paths.size !== 1) throw new CheckpointTooLarge("S3 checkpoint exceeds 64 MiB");
+    for (const [i, operation] of pending.steps.entries()) {
+      if (
+        operation.kind !== "merge" ||
+        !Array.isArray(operation.payload) ||
+        !operation.payload.length
+      )
+        continue;
+      const chunks = [];
+      for (const bytes of encode(operation.payload)) {
+        if (chunks.length >= maxChunks) throw new Error("S3 merge payload exceeds 1 GiB");
+        await this.put(payloadKey(pending.batchId, i, chunks.length), bytes);
+        chunks.push({
+          bytes: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        });
+      }
+      pending.steps[i] = { ...operation, payload: null, chunks };
+      if (checkCapacity(versions, pending)) return;
+    }
+    throw new CheckpointTooLarge("S3 checkpoint exceeds 64 MiB");
+  }
+
+  private async materialize(pending: z.infer<typeof batch>): Promise<CommitStep> {
+    const { chunks, ...operation } = pending.steps[pending.next]!;
+    if (!chunks) return operation;
+    const records = [];
+    let parts: Buffer[] = [];
+    for (const [i, chunk] of chunks.entries()) {
+      await this.lease.beforeStep(this.epoch);
+      const { bytes } = await this.get(payloadKey(pending.batchId, pending.next, i), chunk.bytes);
+      if (
+        bytes.length !== chunk.bytes ||
+        createHash("sha256").update(bytes).digest("hex") !== chunk.sha256
+      )
+        throw new Error("Invalid S3 merge payload");
+      let start = 0;
+      for (let end = bytes.indexOf(10); end >= 0; end = bytes.indexOf(10, start)) {
+        parts.push(bytes.subarray(start, end));
+        records.push(JSON.parse(Buffer.concat(parts).toString()));
+        parts = [];
+        start = end + 1;
+      }
+      if (start < bytes.length) parts.push(bytes.subarray(start));
+    }
+    if (parts.length || !records.length) throw new Error("Incomplete S3 merge payload");
+    return step.parse({ ...operation, payload: records });
+  }
+
   private async replay(state: Checkpoint) {
     const pending = state.pending;
     if (!pending) return;
     while (pending.next < pending.steps.length) {
-      const operation = pending.steps[pending.next]!;
+      const operation = await this.materialize(pending);
       const name = operation.table;
       const before = state.versions[name]!.version;
       const current = await this.current(name);
@@ -360,7 +487,7 @@ export class CommitJournal {
         }
       }
       state.pending = { batchId, epoch: this.epoch, tables, steps: work, next: 0 };
-      checkCapacity(state.versions, state.pending);
+      await this.prepare(state.versions, state.pending);
       await this.save(state);
       await this.replay(state);
     } catch (error) {
