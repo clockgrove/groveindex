@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { syncSource } from "../../src/contract.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import { rerank, type Reranker } from "../../src/rerank.ts";
+import { localTextEmbedder, type LocalTextOptions } from "../../src/local-endpoint.ts";
 import { folderSource } from "../../src/folder.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
 import { type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
@@ -105,7 +106,12 @@ export async function run(
   root: string,
   folder: string,
   prepared: Awaited<ReturnType<typeof prepare>>,
-  options: { embedder?: Embedder | "scripted"; spaces?: Embedder[]; reranker?: Reranker } = {},
+  options: {
+    embedder?: Embedder | "scripted";
+    spaces?: Embedder[];
+    textEndpoint?: LocalTextOptions;
+    reranker?: Reranker;
+  } = {},
 ) {
   const { documents, queries, bytes } = prepared;
   const index = await openSurfaceIndex({
@@ -113,8 +119,11 @@ export async function run(
     index: join(root, "index"),
     embedder: options.embedder,
     spaces: options.spaces,
-    // The comparison shares one CLAP instance across candidates. Avoid loading it twice.
-    ...(options.spaces && { models: join(root, "isolated-models") }),
+    textEndpoint: options.textEndpoint,
+    // Explicit encoders must not pick up extra audio rankings from installed models.
+    ...((options.spaces || typeof options.embedder === "object") && {
+      models: join(root, "isolated-models"),
+    }),
   });
   try {
     const converted = new Set<string>();
@@ -153,6 +162,10 @@ export async function run(
       vector: await measure("vector"),
     };
     return {
+      ...((options.textEndpoint ||
+        (typeof options.embedder === "object" && options.embedder.localEndpoint)) && {
+        localEndpoint: (await index.status()).localEndpoint,
+      }),
       quality: byMode.hybrid.quality,
       byMode,
       ...(options.reranker && {
@@ -168,24 +181,56 @@ export async function run(
   }
 }
 
-if (import.meta.main) {
+export function benchOptions() {
   const { values } = parseArgs({
     options: {
       fixture: { type: "boolean", default: false },
       measure: { type: "boolean", default: false },
+      "text-url": { type: "string" },
+      "text-model": { type: "string" },
+      "text-dimension": { type: "string" },
+      "text-key-env": { type: "string" },
+      "allow-public-text": { type: "boolean" },
     },
   });
+  const {
+    fixture,
+    measure,
+    "text-url": baseURL,
+    "text-model": model,
+    "text-dimension": dimension,
+    "text-key-env": keyEnv,
+    "allow-public-text": allowPublic,
+  } = values;
+  let textEndpoint: LocalTextOptions | undefined;
+  if ([baseURL, model, dimension, keyEnv, allowPublic].some((value) => value !== undefined)) {
+    if (!baseURL || !model) throw new Error("Give both --text-url and --text-model.");
+    textEndpoint = {
+      baseURL,
+      model,
+      keyEnv,
+      allowPublic,
+      dimension: dimension === undefined ? undefined : Number(dimension),
+    };
+  }
+  return { fixture, measure, textEndpoint };
+}
+
+if (import.meta.main) {
+  const { fixture, measure, textEndpoint } = benchOptions();
   const root = await mkdtemp(join(tmpdir(), "groveindex-documents-"));
   try {
     const folder = join(root, "documents");
-    const report = await run(
-      root,
-      folder,
-      await prepare(folder, values.fixture),
-      values.fixture ? { embedder: "scripted" } : {},
-    );
+    const report = await run(root, folder, await prepare(folder, fixture), {
+      embedder: fixture
+        ? textEndpoint
+          ? await localTextEmbedder(textEndpoint)
+          : "scripted"
+        : undefined,
+      textEndpoint: fixture ? undefined : textEndpoint,
+    });
     console.log(JSON.stringify(report, null, 2));
-    if (!values.fixture && !values.measure) {
+    if (!fixture && !measure) {
       const failures = regressions(report.quality, await json<Report>("bars.json"));
       if (failures.length) throw new Error(failures.join("\n"));
     }
