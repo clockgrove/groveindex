@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CollectionInfo, listCollections } from "../src/collections.ts";
 import type { FindResult, PutResult } from "../src/contract.ts";
-import { storeLocation, withServerHttp } from "../src/open-store.ts";
+import * as store from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
 import { startS3 } from "./helpers/s3.ts";
 import { serveCli } from "./helpers/serve.ts";
@@ -14,7 +14,7 @@ test("direct store settings do not enable HTTP for an S3 endpoint", () => {
     env: { KEY: "test", SECRET: "test" },
     credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
   };
-  assert.equal(storeLocation(spec).storageOptions?.allow_http, undefined);
+  assert.equal(store.storeLocation(spec).storageOptions?.allow_http, undefined);
 });
 
 test("serve stores collections in S3, reads a put by hash from a bucket prefix and finds it", async (t) => {
@@ -81,7 +81,7 @@ test("serve stores collections in S3, reads a put by hash from a bucket prefix a
     [["photos", 1]],
   );
   const fresh = await listCollections(
-    withServerHttp({
+    store.withServerHttp({
       uri,
       options: { endpoint, region },
       env,
