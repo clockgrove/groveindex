@@ -264,6 +264,16 @@ With multiple indexes, `findAcross` uses Reciprocal Rank Fusion even when only o
 
 ## Embedders and transcribers
 
+Local loaders automatically try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64. Other machines use CPU. An acceleration failure triggers a warning and a retry on CPU. Set `GIDX_DEVICE=cpu` for the process or wrap model creation in `withDevice` to force CPU for specific models.
+
+```ts
+import { loadTextModel, withDevice } from "@clockgrove/groveindex";
+
+const text = await withDevice("cpu", () => loadTextModel(".models"));
+```
+
+The model keeps its device choice after the callback returns. Use `withDevice("auto", ...)` to select [automatic acceleration](models.md#hardware-acceleration) even when the environment specifies CPU.
+
 All spaces in a local index share passage boundaries and formatting. `openIndex` accepts at most one embedder with a `passageModel` across `embedder` and `spaces`. To preserve character-sized inputs for a hosted text space, omit the local passage encoder.
 
 | Export                                             | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
