@@ -267,9 +267,13 @@ test("local FFmpeg receives an explicit empty environment and the input protocol
   t.after(() => delete process.env.GI_FFMPEG_SENTINEL);
   const result = await runFfmpeg(script, ["-i", "pipe:0"]);
   assert.equal(result.code, 0, result.stderr);
-  const [env, args] = JSON.parse(Buffer.from(result.stdout).toString()) as [Record<string, string>, string[]];
+  const [env, args] = JSON.parse(Buffer.from(result.stdout).toString()) as [
+    Record<string, string>,
+    string[],
+  ];
   assert.deepEqual(args, ["-protocol_whitelist", "file,pipe", "-i", "pipe:0"]);
   // macOS and Windows add a few variables of their own to every new process; none comes from the parent.
-  for (const name of ["GI_FFMPEG_SENTINEL", "PATH", "HOME"]) assert.equal(env[name], undefined, `${name} leaked from the parent`);
+  for (const name of ["GI_FFMPEG_SENTINEL", "PATH", "HOME"])
+    assert.equal(env[name], undefined, `${name} leaked from the parent`);
   if (process.platform === "linux") assert.deepEqual(env, {});
 });
