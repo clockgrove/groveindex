@@ -637,6 +637,7 @@ describe("filtered findAcross on one server", () => {
         fields: { groupName: "string" },
       });
       locals.push(local);
+      if (collection === "other") continue;
       await local.sync({
         documents: ["shown", "hidden"].map((groupName) => {
           const id = collection + groupName;
