@@ -3,7 +3,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { decodeWithFfmpeg, encodeWav, resolveFfmpeg, runFfmpeg } from "../src/audio.ts";
+import {
+  type FfmpegRun,
+  decodeWithFfmpeg,
+  encodeWav,
+  resolveFfmpeg,
+  runFfmpeg,
+} from "../src/audio.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { serverScope } from "../src/sandbox.ts";
 import { decodeVideo } from "../src/video.ts";
@@ -51,7 +57,7 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
     await writeFile(path, playlist("segment.ts"));
     // Some versions refuse to auto-detect HLS under an mp4 extension.
     // Force each demuxer to test the protocol policy independently.
-    const readSegment = (source: string, input?: Uint8Array) =>
+    const readSegment = (source: string, input?: Uint8Array): Promise<FfmpegRun> =>
       runFfmpeg(
         ffmpeg,
         [
