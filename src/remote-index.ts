@@ -1,7 +1,9 @@
 /** The remote backend of the index contract: a GroveIndex server reached by URL and API key. */
-import type { FilterTerm } from "./store.ts";
+import type { FieldValue, FilterTerm } from "./store.ts";
 import type { CollectionInfo } from "./collections.ts";
 import {
+  type DocumentSelector,
+  type PatchResult,
   type GetRequest,
   type ListRequest,
   type ListResult,
@@ -42,6 +44,12 @@ import {
   type Operation,
   operationPath,
 } from "./wire.ts";
+
+function selection(selector: DocumentSelector) {
+  return typeof selector === "string" || Array.isArray(selector)
+    ? { ids: [selector].flat() }
+    : selector;
+}
 
 export interface RemoteIndexOptions {
   /** The server's base URL. */
@@ -173,8 +181,12 @@ export class RemoteIndex implements Index {
     });
   }
 
-  remove(ids: string | string[]): Promise<RemoveResult> {
-    return this.call("remove", { ids: [ids].flat() });
+  patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult> {
+    return this.call("patch", { ...selection(selector), fields });
+  }
+
+  remove(selector: DocumentSelector): Promise<RemoveResult> {
+    return this.call("remove", selection(selector));
   }
 
   pending(request: SyncRequest): Promise<PendingResult> {

@@ -251,7 +251,8 @@ export class Tenant {
       rank: (request) => read(() => index.rank(request)),
       sync: (request) => this.queued(() => index.sync(request), index),
       put: (documents, options) => this.queued(() => index.put(documents, options), index),
-      remove: (ids) => this.queued(() => index.remove(ids), index),
+      patch: (selector, fields) => this.queued(() => index.patch(selector, fields), index),
+      remove: (selector) => this.queued(() => index.remove(selector), index),
     };
   }
 

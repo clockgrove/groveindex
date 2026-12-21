@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CompactSign, UnsecuredJWT } from "jose";
 import { createSigningKeyPair, signToken, type SigningKeyEntry } from "../src/keys.ts";
+import { withServerHttp } from "../src/open-store.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { bearer, keys } from "./helpers/access.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { LocalIndex } from "../src/local.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -198,6 +202,7 @@ test("token, signer and request filters intersect on all row routes and tokens c
     });
     for (const op of [
       "put",
+      "patch",
       "remove",
       "sync",
       "status",
@@ -228,4 +233,74 @@ test("token, signer and request filters intersect on all row routes and tokens c
     (await request(token, "find", { words: "visible", collections: ["one", "two"] })).status,
     403,
   );
+});
+
+test("patch hides a document from a filtered token on the lease holder and the next server read", async (t) => {
+  // Release the writer lease before the S3 harness shuts down.
+  const close: Array<() => Promise<void>> = [];
+  t.after(async () => {
+    await Promise.all(close.map((stop) => stop()));
+  });
+  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+  const store = withServerHttp({
+    uri: `s3://${bucket}/index`,
+    options: { endpoint, region },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+  });
+  const signer = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
+  async function open() {
+    const dir = await tempDir("patch-token");
+    const index = await LocalIndex.open({
+      dir,
+      store,
+      collection: "one",
+      fields: { state: "string" },
+      embedder: new ScriptedEmbedder(),
+    });
+    const server = await startServer({
+      indexes: [index],
+      keys,
+      signingKeys: [signer.entry],
+      tokenLifetimeCeilingSeconds: 120,
+    });
+    close.push(async () => {
+      await server.close();
+      index.close();
+      await cleanup(dir);
+    });
+    return async (key: string, op: string, body: unknown) => {
+      const response = await fetch(server.url + "/v1/indexes/one/" + op, {
+        method: "POST",
+        headers: { authorization: "Bearer " + key },
+        body: JSON.stringify(body),
+      });
+      const result = JSON.parse(await response.text());
+      assert.equal(response.status, 200, JSON.stringify(result));
+      return result;
+    };
+  }
+  const holder = await open();
+  const reader = await open();
+  const iat = Math.floor(Date.now() / 1000);
+  const token = await signToken(signer.secret, signer.entry.keyId, {
+    tid: "default",
+    iat,
+    exp: iat + 120,
+    col: ["one"],
+    flt: [{ field: "state", op: "=", value: "public" }],
+  });
+  const id = "note";
+  await holder(bearer, "put", {
+    documents: { id, markdown: "a lantern", fields: { state: "public" } },
+  });
+  for (const request of [holder, reader])
+    assert.equal((await request(token, "get", { id })).id, id);
+  assert.deepEqual(await holder(bearer, "patch", { ids: id, fields: { state: "private" } }), {
+    patched: 1,
+  });
+  for (const request of [holder, reader]) {
+    assert.equal(await request(token, "get", { id }), null);
+    assert.deepEqual((await request(bearer, "get", { id })).fields, { state: "private" });
+  }
 });

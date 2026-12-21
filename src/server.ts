@@ -70,6 +70,7 @@ const rules = {
   pending: "write",
   "held-views": "write",
   put: "write",
+  patch: "write",
   remove: "write",
 } satisfies Record<Operation, "row" | "metadata" | "write">;
 
@@ -339,7 +340,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }
     // Even configuration-only reads must check the root, inside the tenant's read slot.
     const format = raw.format?.bind(raw);
-    if (format && (op === "sync" || op === "put" || op === "remove")) {
+    if (format && (op === "sync" || op === "put" || op === "patch" || op === "remove")) {
       await tenant.queued(format);
     }
     // Validated above; the schemas mirror the contract's request types.
@@ -442,8 +443,19 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         const resolved = await resolvePut(documents, tenant.blobs);
         return c.json(await index.put(resolved, options));
       }
-      case "remove":
-        return c.json(await index.remove((body as RequestBodies["remove"]).ids));
+      case "patch": {
+        const request = body as RequestBodies["patch"];
+        return c.json(
+          await index.patch(
+            "ids" in request ? request.ids : { filter: request.filter },
+            request.fields,
+          ),
+        );
+      }
+      case "remove": {
+        const request = body as RequestBodies["remove"];
+        return c.json(await index.remove("ids" in request ? request.ids : request));
+      }
     }
   });
   app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());
