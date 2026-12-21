@@ -98,6 +98,12 @@ export interface RefreshOptions {
   recordBuiltFrom?: boolean;
 }
 
+// Listing can check the first digest alone. A version change lets us compare loaded context too.
+function contextSuffix(views: LoadedView[]): string {
+  const labels = views.flatMap((v) => (v.context === undefined ? [] : [[v.view, v.context]]));
+  return labels.length ? `:${sha256Hex(JSON.stringify(labels))}` : "";
+}
+
 /** The items whose version or meta differ from what `known` holds, or that it lacks. */
 export function staleDocuments(
   known: Map<string, SourceRow>,
@@ -106,7 +112,9 @@ export function staleDocuments(
 ): SourceDocument[] {
   return items.filter((item) => {
     const s = known.get(item.path);
-    return !s || s.version !== item.version || s.meta !== documentMeta(item, fields);
+    return (
+      !s || s.version !== item.version || s.meta.split(":", 1)[0] !== documentMeta(item, fields)
+    );
   });
 }
 
@@ -197,8 +205,9 @@ export async function recordQueryTerms(
  * this one; within that, keyed by the version the index already trusts, so a changed file misses.
  * Each tree's entries are replaced by its next `pendingWork` and deleted as `refreshTree` consumes them.
  */
-const memos = new WeakMap<Store, WeakMap<Source, Map<string, string>>>();
-function memoFor(store: Store, source: Source): Map<string, string> {
+type LoadHashes = { sha256: string; suffix: string };
+const memos = new WeakMap<Store, WeakMap<Source, Map<string, LoadHashes>>>();
+function memoFor(store: Store, source: Source): Map<string, LoadHashes> {
   let bySource = memos.get(store);
   if (!bySource) memos.set(store, (bySource = new WeakMap()));
   let m = bySource.get(source);
@@ -236,7 +245,8 @@ interface Piece {
   sha256: string;
   /** What is embedded: bytes for an image or audio, a string for text; none when the view carries none. */
   content?: Uint8Array | string;
-  /** The row's full-text column. */
+  context?: string;
+  /** Original passage text. */
   text: string;
   /** An image's width times height, as the view says. */
   pixels?: number;
@@ -252,6 +262,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
     return {
       view: v.view,
       keyView: keyPart(v.view),
+      context: v.context,
       kind,
       ...(v.anchor && { anchor: v.anchor }),
       modality,
@@ -270,6 +281,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
     view: views[0]?.view ?? "",
     // A document without views has only this row, keyed by the empty view.
     keyView: views.length > 0 ? TEXT_VIEW : "",
+    context: "",
     kind: "text",
     modality: "text",
     sha256: sha256Hex(text),
@@ -561,8 +573,9 @@ export async function pendingWork(o: {
   for (const item of stale) {
     const loaded = await source.load(item);
     const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
-    hashed.set(hashKey(tree, item), sha256);
-    const meta = documentMeta(item, fields);
+    const suffix = contextSuffix(loaded.views);
+    hashed.set(hashKey(tree, item), { sha256, suffix });
+    const meta = documentMeta(item, fields) + suffix;
     const was = known.get(item.path);
     changed.push([item.path, item.version, meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
@@ -648,6 +661,16 @@ function leadAudio(views: LoadedView[]): Uint8Array {
   return encodeWav(lead.subarray(0, at), AUDIO_RATE);
 }
 
+function passageContext(item: SourceDocument, piece: Piece): string {
+  if (piece.context !== undefined) return piece.context;
+  const title =
+    [item.fields?.title, item.fields?.name, item.path.split("/").at(-1)].find(
+      (value): value is string => typeof value === "string" && value.trim() !== "",
+    ) ?? item.id;
+  const path = piece.anchor && "section" in piece.anchor ? piece.anchor.section : [];
+  return [title, ...path].join(" › ");
+}
+
 async function refreshBatch(
   o: RefreshOptions,
   batch: SourceDocument[],
@@ -666,18 +689,27 @@ async function refreshBatch(
     const key = hashKey(tree, item);
     const memo = hashed.get(key);
     hashed.delete(key);
-    const meta = documentMeta(item, fields);
+    const listedMeta = documentMeta(item, fields);
     const was = known.get(item.path);
-    const identical = (sha: string) => was !== undefined && was.sha256 === sha && was.meta === meta;
+    const identical = (sha: string, meta: string) =>
+      was !== undefined && was.sha256 === sha && was.meta === meta;
     // Touched but identical: only the version changes, and the file need not be read again.
-    if (memo !== undefined && identical(memo)) {
-      sources.push({ tree, path: item.path, origin, version: item.version, sha256: memo, meta });
+    if (memo !== undefined && identical(memo.sha256, listedMeta + memo.suffix)) {
+      sources.push({
+        tree,
+        path: item.path,
+        origin,
+        version: item.version,
+        sha256: memo.sha256,
+        meta: listedMeta + memo.suffix,
+      });
       continue;
     }
     const loaded = await source.load(item);
-    const sha256 = loaded.sha256 ?? memo ?? sha256Hex(loaded.bytes);
+    const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
+    const meta = listedMeta + contextSuffix(loaded.views);
     sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
-    if (identical(sha256)) continue;
+    if (identical(sha256, meta)) continue;
     const pieces = piecesOf(loaded.views, documentText(item, fields));
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       let language = o.language;
@@ -782,6 +814,7 @@ async function refreshBatch(
         const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
         if (vec) vectors[space.id] = vec;
       }
+      const context = p.modality === "text" ? passageContext(item, p) : "";
       const own = {
         tree,
         id: item.id,
@@ -790,6 +823,7 @@ async function refreshBatch(
         sha256,
         viewKind: p.kind,
         text: p.text,
+        ...(context && { searchText: `${context}\n${p.text}` }),
         fields: Object.fromEntries(
           Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),
         ) as Row["fields"],
