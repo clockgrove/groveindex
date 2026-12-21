@@ -86,6 +86,51 @@ The manifest, `bench/manifest.json`, has the format `groveindex-bench/1`. It hol
 - the labels: kind and group;
 - the written queries, each with its kind and, once pooled and judged, its candidates, `pooledBy` and judgements.
 
+## Document bench
+
+Run from the checkout with Node 26 or later.
+
+```sh
+node bench/documents/run.ts --fixture
+node src/cli.ts setup
+node bench/documents/run.ts
+```
+
+The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner loads SigLIP2 from the models folder (overridable with `GIDX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
+
+### Documents and labels
+
+The attribution files under `bench/documents/` double as download manifests. Each gives the title, author, licence, licence link, source URL and digest for each file.
+
+- [office.json](../bench/documents/office.json) covers Microsoft MarkItDown's MIT-licensed Word documents, PowerPoint slides and Excel workbooks.
+- [pdf.json](../bench/documents/pdf.json) covers Posit's text-layer reference sheets (CC BY-SA in the footers and CC BY 4.0 in the repository) and the Forat Electronics scan (CC BY-SA 3.0 in OCRmyPDF's REUSE metadata).
+- [web.json](../bench/documents/web.json) covers the Markdown Open Source Guides (CC BY 4.0) and Creative Commons HTML legal texts (CC0 1.0).
+
+Each matching `*-queries.json` pairs written questions with the file and location containing the answer. Labels come from reading the sources and checking converted locations, using the transcription for the scan. Literal questions use words from the source. Paraphrases ask for the same sort of information in different language, often with little vocabulary in common. Where the paper and slides overlap, the question can specify which one to consult.
+
+### Document bars
+
+Every question searches the entire index. Recall@10 averages the fraction of relevant documents in the first ten distinct documents. MRR averages the reciprocal rank of the first relevant document across the full ranking, with zero for a miss. Anchor accuracy counts questions whose first hit has both the right document and the answering page, section path or slide, or an overlapping cell range on the right sheet. A missing anchor misses. Format groups use the answer's format and keep the global ranking.
+
+The baseline below used the default local SigLIP2 model on Linux with Node 26.15.0 at `7f62383`. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
+
+| Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
+| ---------- | --------: | --------: | -----: | --------------: |
+| Overall    |       200 |    0.8350 | 0.4032 |          0.2150 |
+| literal    |       101 |    0.9010 | 0.4693 |          0.2871 |
+| paraphrase |        99 |    0.7677 | 0.3357 |          0.1414 |
+| docx       |        24 |    0.8750 | 0.3049 |          0.0833 |
+| pptx       |        15 |    1.0000 | 0.7100 |          0.4667 |
+| xlsx       |        31 |    0.7097 | 0.1940 |          0.0323 |
+| scan       |        14 |    1.0000 | 0.8810 |          0.7857 |
+| pdf        |        36 |    1.0000 | 0.8843 |          0.6111 |
+| md         |        60 |    0.6500 | 0.1422 |          0.0000 |
+| html       |        20 |    1.0000 | 0.1976 |          0.0000 |
+
+No Markdown or HTML question landed on the answering section at rank one. Those zero floors leave room for improvement. The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
+
+The same run measured 10,098 ms per MB of input during sync, including conversion and indexing, and 5,521 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
+
 ## Media bench
 
 The media bench measures GroveIndex search on sounds, speech and short videos. Each clip has a kind: `sound`, `speech` or `video`. It lives in `bench/media/`.
