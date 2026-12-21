@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError } from "commander";
 import type { BaselinePiece, Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
+import { type CollectionInfo, listCollections } from "./collections.ts";
+import type { StoreSpec } from "./open-store.ts";
+import { RemoteIndex } from "./remote-index.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
@@ -92,6 +96,61 @@ const folderOptions = (g: Globals) => ({
 
 const CREDENTIAL_FIELDS = ["accessKeyId", "secretAccessKey", "sessionToken"] as const;
 
+function parseCredentials(flag: string, credentials: string[]): Record<string, string> {
+  const credentialsEnv: Record<string, string> = {};
+  for (const c of credentials) {
+    const at = c.indexOf("=");
+    const field = at < 0 ? "" : c.slice(0, at);
+    const variable = at < 0 ? "" : c.slice(at + 1);
+    if (!(CREDENTIAL_FIELDS as readonly string[]).includes(field) || variable === "") {
+      throw invalid(
+        `${flag} must be <field=VARIABLE>, not "${c}".`,
+        `field is one of ${CREDENTIAL_FIELDS.join(", ")}; VARIABLE names an environment variable.`,
+      );
+    }
+    credentialsEnv[field] = variable;
+  }
+  return credentialsEnv;
+}
+
+export interface StoreFlags {
+  store?: string;
+  storeEndpoint?: string;
+  storeRegion?: string;
+  storeCredential?: string[];
+}
+
+/** The store `--store` names: a `scheme://` URL, or else a folder; undefined when no store flag is given. */
+export function storeSpecOptions(o: StoreFlags): StoreSpec | undefined {
+  const credentials = o.storeCredential ?? [];
+  if (o.store === undefined) {
+    if (o.storeEndpoint !== undefined || o.storeRegion !== undefined || credentials.length > 0) {
+      throw invalid(
+        "--store-endpoint, --store-region and --store-credential need --store.",
+        "Add --store <url>.",
+      );
+    }
+    return undefined;
+  }
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(o.store)) {
+    if (o.storeEndpoint !== undefined || o.storeRegion !== undefined || credentials.length > 0) {
+      throw invalid("--store-* options apply to a store URL.", "Give --store a scheme:// URL.");
+    }
+    return { dir: resolve(o.store) };
+  }
+  const options = {
+    ...(o.storeEndpoint !== undefined && { endpoint: o.storeEndpoint }),
+    ...(o.storeRegion !== undefined && { region: o.storeRegion }),
+  };
+  return {
+    uri: o.store,
+    ...(Object.keys(options).length > 0 && { options }),
+    ...(credentials.length > 0 && {
+      credentialsEnv: parseCredentials("--store-credential", credentials),
+    }),
+  };
+}
+
 export interface BlobFlags {
   blobSource?: string;
   blobEndpoint?: string;
@@ -111,19 +170,7 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
     }
     return undefined;
   }
-  const credentialsEnv: Record<string, string> = {};
-  for (const c of credentials) {
-    const at = c.indexOf("=");
-    const field = at < 0 ? "" : c.slice(0, at);
-    const variable = at < 0 ? "" : c.slice(at + 1);
-    if (!(CREDENTIAL_FIELDS as readonly string[]).includes(field) || variable === "") {
-      throw invalid(
-        `--blob-credential must be <field=VARIABLE>, not "${c}".`,
-        `field is one of ${CREDENTIAL_FIELDS.join(", ")}; VARIABLE names an environment variable.`,
-      );
-    }
-    credentialsEnv[field] = variable;
-  }
+  const credentialsEnv = parseCredentials("--blob-credential", credentials);
   const options = {
     ...(o.blobEndpoint !== undefined && { endpoint: o.blobEndpoint }),
     ...(o.blobRegion !== undefined && { region: o.blobRegion }),
@@ -793,6 +840,55 @@ function build(io: Io): Command {
       } finally {
         await closeIndex(index);
       }
+    });
+
+  sub("collections")
+    .description("list the collections in a store")
+    .option("--store <url>", "the store to list: a folder, file:// or s3:// URL")
+    .option(
+      "--store-endpoint <url>",
+      "the s3:// store's endpoint: an S3-compatible store such as R2",
+    )
+    .option("--store-region <region>", "the s3:// store's region")
+    .option(
+      "--store-credential <field=VARIABLE>",
+      "a credential of the s3:// store: field is accessKeyId, secretAccessKey or sessionToken; VARIABLE names an environment variable (repeatable)",
+      collect,
+    )
+    .action(async (o: StoreFlags, cmd: Command) => {
+      const g = globals(cmd);
+      const spec = storeSpecOptions(o);
+      if (spec !== undefined && g.remote !== undefined) {
+        throw invalid("--store lists a store directly.", "Drop --remote or --store.");
+      }
+      let collections: CollectionInfo[];
+      if (spec !== undefined) {
+        collections = await listCollections(spec);
+      } else if (g.remote !== undefined) {
+        const remote = await RemoteIndex.open({
+          url: g.remote,
+          ...(g.keyEnv !== undefined && { keyVariable: g.keyEnv }),
+        });
+        try {
+          collections = await remote.collections();
+        } finally {
+          await closeIndex(remote);
+        }
+      } else {
+        collections = await listCollections({ dir: g.index ?? join(g.folder, ".gidx") });
+      }
+      print(
+        g,
+        { collections },
+        collections.length === 0
+          ? "no collections"
+          : collections
+              .map(
+                (c) =>
+                  `${c.name}  ${c.documents} documents  spaces ${c.spaces.map((s) => `${s.id}@${s.revision}`).join(", ")}  builtFrom ${c.builtFrom === null ? "none" : JSON.stringify(c.builtFrom)}`,
+              )
+              .join("\n"),
+      );
     });
 
   sub("serve")
