@@ -9,6 +9,11 @@ import { after, before, describe, it } from "node:test";
 
 const repo = join(import.meta.dirname, "..");
 
+const shared = {
+  "@clockgrove/grovestore": "^1.0.1",
+  "@clockgrove/groveconvert": "^1.0.0",
+};
+
 function pnpm(args: string[], cwd: string): void {
   const execPath = process.env.npm_execpath;
   assert.ok(execPath, "npm_execpath is not set: run this test with `pnpm test`");
@@ -32,6 +37,7 @@ function npmInstall(tarball: string, cwd: string, cache: string): void {
       npmCli,
       "install",
       tarball,
+      ...Object.entries(shared).map(([name, range]) => `${name}@${range}`),
       "--omit=dev",
       "--ignore-scripts",
       "--no-audit",
@@ -113,6 +119,33 @@ describe("published tarball", { timeout: 600_000 }, () => {
     });
     assert.equal(manifest.bin.gidx, "./dist/cli.js");
     assert.deepEqual(manifest.files, ["dist", "LICENSE", "README.md"]);
+  });
+
+  it("publishes optional peer ranges starting at the tested versions", async () => {
+    const source = JSON.parse(await readFile(join(repo, "package.json"), "utf8"));
+    const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
+    const ranges = Object.fromEntries(
+      Object.keys(source.peerDependenciesMeta).map((name) => [
+        name,
+        `^${source.devDependencies[name]}`,
+      ]),
+    );
+    assert.deepEqual(manifest.peerDependencies, ranges);
+    assert.deepEqual(manifest.peerDependenciesMeta, source.peerDependenciesMeta);
+  });
+
+  it("shares one installed copy each of GroveStore and GroveConvert with the project", async () => {
+    const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
+    const lock = JSON.parse(await readFile(join(project, "package-lock.json"), "utf8"));
+    for (const [name, range] of Object.entries(shared)) {
+      assert.equal(manifest.dependencies[name], range);
+      const path = `node_modules/${name}`;
+      const copies = Object.keys(lock.packages).filter(
+        (key) => key === path || key.endsWith(`/${path}`),
+      );
+      assert.deepEqual(copies, [path]);
+      assert.ok(existsSync(join(project, path, "package.json")));
+    }
   });
 
   it("links the gidx binary", () => {
