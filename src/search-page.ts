@@ -45,20 +45,31 @@ export function searchPage(query: FindQuery) {
   };
 }
 
-/** Media and synthetic rows carry the whole document instead of a view's own text. */
 export function passage(row: Row, words: string): string | undefined {
   const text = row.text;
-  if (
-    text === undefined ||
-    text.length <= 512 ||
-    (!isDocumentTextRow(row) &&
-      row.view !== "" &&
-      (row.viewKind === "text" || row.viewKind === "transcript"))
-  )
-    return text;
-  const match = text.toLowerCase().indexOf(words.toLowerCase());
-  const start = Math.max(0, Math.min(text.length - 512, match - 128));
-  return text.slice(start, start + 512);
+  if (!isDocumentTextRow(row)) {
+    // Media rows carry the document text for indexing, but have no passage of their own.
+    if (row.viewKind !== "text" && row.viewKind !== "transcript") return undefined;
+    if (row.view !== "") return text;
+  }
+  if (text === undefined || text.length <= 512) return text;
+
+  const lower = text.toLowerCase();
+  let match = lower.indexOf(words.toLowerCase());
+  if (match < 0) {
+    const terms = new Set(words.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+    for (const token of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+      if (terms.has(token[0].toLowerCase())) {
+        match = token.index;
+        break;
+      }
+    }
+  }
+  let start = Math.max(0, Math.min(text.length - 512, match - 128));
+  let end = start + 512;
+  if (text.charCodeAt(start) >= 0xdc00 && text.charCodeAt(start) <= 0xdfff) start++;
+  if (text.charCodeAt(end) >= 0xdc00 && text.charCodeAt(end) <= 0xdfff) end--;
+  return text.slice(start, end);
 }
 
 export async function wholeText(store: Store, row: Row): Promise<string | undefined> {

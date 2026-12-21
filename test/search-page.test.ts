@@ -106,18 +106,7 @@ test("findAcross pages merged scores and filters after fusion", async (t) => {
 test("find bounds text-only excerpts around the match", async (t) => {
   const index = await open(t, "books");
   const text = "plain ".repeat(200) + "zirconium";
-  await index.sync({
-    documents: [
-      {
-        id: "one",
-        uri: "doc://one",
-        version: "1",
-        text,
-        content: { sha256: sha256Hex(text), views: [] },
-      },
-    ],
-    vectorsBy: [{ id: "scripted", revision: "1" }],
-  });
+  await syncText(index, text);
   const query = { words: "zirconium", mode: "keyword" as const };
   const [hit] = (await index.find(query)).hits;
   assert.equal(hit?.text, text.slice(-512));
@@ -126,4 +115,60 @@ test("find bounds text-only excerpts around the match", async (t) => {
     (await index.find({ ...query, include: ["documentText"] })).hits[0]?.documentText,
     text,
   );
+});
+
+async function syncText(index: LocalIndex, text: string, image?: Buffer) {
+  await index.sync({
+    documents: [
+      {
+        id: "one",
+        uri: "doc://one",
+        version: "1",
+        text,
+        content: {
+          sha256: sha256Hex(text),
+          views: image
+            ? [{ view: "cover", image: image.toString("base64"), sha256: sha256Hex(image) }]
+            : [],
+        },
+      },
+    ],
+    vectorsBy: [{ id: "scripted", revision: "1" }],
+  });
+}
+
+test("an image match omits unrelated document text unless included", async (t) => {
+  const index = await open(t, "photos");
+  const text = "First paragraph.\n\nSecond paragraph.";
+  await syncText(index, text, Buffer.from("lantern"));
+  const query = { words: "lantern", mode: "vector" as const };
+  const [hit] = (await index.find(query)).hits;
+  assert.equal(hit?.media, "image");
+  assert.ok(!("text" in hit));
+  assert.ok(!("documentText" in hit));
+  assert.deepEqual((await index.find({ ...query, include: ["documentText"] })).hits, [
+    { ...hit, documentText: text },
+  ]);
+});
+
+test("keyword excerpts locate separate terms when the phrase is absent", async (t) => {
+  const index = await open(t, "books");
+  const text = "plain ".repeat(200) + "zirconium red flanges";
+  await syncText(index, text);
+  const [hit] = (await index.find({ words: "zirconium flanges", mode: "keyword" })).hits;
+  assert.equal(hit?.text, text.slice(-512));
+});
+
+test("text excerpts preserve complete characters at both boundaries", async (t) => {
+  const index = await open(t, "books");
+  const left = "lantern " + "x".repeat(503);
+  const right = "x".repeat(503) + " flanges";
+  await syncText(index, left + "🌲" + right);
+  for (const [words, expected] of [
+    ["lantern", left],
+    ["flanges", right],
+  ] as const) {
+    const [hit] = (await index.find({ words, mode: "keyword" })).hits;
+    assert.equal(hit?.text, expected);
+  }
 });
