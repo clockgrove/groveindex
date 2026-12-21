@@ -808,7 +808,8 @@ export class LocalIndex implements Index {
         });
       });
     }
-    const { hits: top, ...continuation } = page.slice(bestViewPerDocument(ranked));
+    const documents = bestViewPerDocument(ranked);
+    const { hits: top, ...continuation } = page.slice(documents);
     const hits = await Promise.all(
       top.map(async ({ row: original, score }, i): Promise<IndexHit> => {
         const row = await hitRow([this.store], original);
@@ -837,6 +838,12 @@ export class LocalIndex implements Index {
     );
     return {
       ...continuation,
+      ...(q.merge && {
+        merge: {
+          limit: candidateLimit,
+          ...(rankings.length === 0 && { total: (q.minScore ?? 0) > 0 ? 0 : documents.length }),
+        },
+      }),
       hits,
       fresh,
       indexes: [{ collection: this.collection, backend: "local", fresh, builtFrom }],

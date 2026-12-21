@@ -134,7 +134,7 @@ const filterTerm = z.union([
 const findQuery = z.object({
   merge: z
     .object({
-      limit: z.number().int().positive(),
+      limit: z.number().int().positive().optional(),
       examples: z.array(z.number().int().nonnegative()),
     })
     .optional(),
