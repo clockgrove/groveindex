@@ -1,4 +1,5 @@
 /** The remote backend of the index contract: a GroveIndex server reached by URL and API key. */
+import type { CollectionInfo } from "./collections.ts";
 import {
   type Example,
   type FindQuery,
@@ -29,7 +30,13 @@ import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
 import { readPutFile } from "./push.ts";
 import { documentText } from "./source.ts";
-import { DEFAULT_KEY_VARIABLE, isErrorCode, type Operation, operationPath } from "./wire.ts";
+import {
+  COLLECTIONS_PATH,
+  DEFAULT_KEY_VARIABLE,
+  isErrorCode,
+  type Operation,
+  operationPath,
+} from "./wire.ts";
 
 export interface RemoteIndexOptions {
   /** The server's base URL. */
@@ -78,15 +85,27 @@ export class RemoteIndex implements Index {
     return new RemoteIndex(o, key);
   }
 
-  private async call<T>(op: Operation, body: unknown): Promise<T> {
-    const url = this.url + operationPath(this.collection, op);
+  private call<T>(op: Operation, body: unknown): Promise<T> {
+    return this.request<T>("POST", operationPath(this.collection, op), body);
+  }
+
+  async collections(): Promise<CollectionInfo[]> {
+    return (await this.request<{ collections: CollectionInfo[] }>("GET", COLLECTIONS_PATH))
+      .collections;
+  }
+
+  private async request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+    const url = this.url + path;
     let response: Response;
     let text: string;
     try {
       response = await this.fetcher(url, {
-        method: "POST",
-        headers: { authorization: `Bearer ${this.key}`, "content-type": "application/json" },
-        body: JSON.stringify(body),
+        method,
+        headers: {
+          authorization: `Bearer ${this.key}`,
+          ...(method === "POST" && { "content-type": "application/json" }),
+        },
+        ...(method === "POST" && { body: JSON.stringify(body) }),
       });
       text = await response.text();
     } catch (cause) {

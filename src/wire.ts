@@ -34,6 +34,9 @@ export const DEFAULT_KEY_VARIABLE = "GROVEINDEX_API_KEY";
 
 export const CAPABILITIES_PATH = "/v1/capabilities";
 
+/** GET; answers `{ collections: CollectionInfo[] }`, the collections of every served store, sorted by name. */
+export const COLLECTIONS_PATH = "/v1/collections";
+
 /** What a server can do beyond the contract's operations. */
 export interface Capabilities {
   /** True when the server reads a view sent as `sha256` and `mediaType` alone from its blob source. */

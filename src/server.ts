@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
+import type { CollectionInfo } from "./collections.ts";
 import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
@@ -14,6 +15,7 @@ import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import type { ViewKind } from "./source.ts";
 import {
   CAPABILITIES_PATH,
+  COLLECTIONS_PATH,
   type Capabilities,
   DEFAULT_KEY_VARIABLE,
   type ErrorBody,
@@ -196,6 +198,18 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   app.get(CAPABILITIES_PATH, (c) =>
     c.json({ resolvesHashes: blobs !== undefined } satisfies Capabilities),
   );
+  app.get(COLLECTIONS_PATH, async (c) => {
+    const byName = new Map<string, CollectionInfo>();
+    for (const index of indexes.values()) {
+      for (const info of await index.collections()) {
+        if (!byName.has(info.name)) byName.set(info.name, info);
+      }
+    }
+    const collections = [...byName.values()].sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    return c.json({ collections });
+  });
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
