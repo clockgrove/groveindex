@@ -30,7 +30,7 @@ test("device comparison runs the media and document fixtures on CPU twice", asyn
   assert.equal(result.maxDelta, 0);
   assert.equal(result.tolerance, 1e-4);
   assert(result.vectors > 0);
-  assert.equal(result.rankings, 14);
+  assert.equal(result.rankings, 18);
 });
 
 test("device comparison rejects reordered hits, drift and non-finite values", () => {
