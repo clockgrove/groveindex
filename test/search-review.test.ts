@@ -98,7 +98,7 @@ it("keeps reciprocal scores for one merged ranking", async (t) => {
 });
 
 it("preserves the literal page when the example ranks its image first", async (t) => {
-  const near = doc("a", "lamp", image("lantern"));
+  const near = doc("a", "lantern hanging in a forest beside a quiet lake", image("lantern"));
   const [vector] = await new ScriptedEmbedder().embedTexts(["lantern"]);
   assert.ok(near.content && vector);
   near.content.textVectors = { scripted: Array.from(vector) };
