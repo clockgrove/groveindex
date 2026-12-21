@@ -1,3 +1,4 @@
+export { createKey, createSigningKeyPair, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
 export * from "./contract.ts";
 export { withDevice, type Device, type Provider, type Providers } from "./device.ts";
 export { CANARY_TEXT } from "./canary.ts";

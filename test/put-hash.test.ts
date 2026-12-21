@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ it("HTTP put verifies a folder view by hash and indexes the same document as inl
   const root = await tempDir("put-hash");
   const server = await startServer({
     store: { dir: join(root, "index") },
-    key: "test",
+    keys,
     embedder: "scripted",
     blobSource: { uri: root },
   });
@@ -23,7 +24,7 @@ it("HTTP put verifies a folder view by hash and indexes the same document as inl
   const put = (documents: unknown) =>
     fetch(server.url + operationPath("default", "put"), {
       method: "POST",
-      headers: { authorization: "Bearer test" },
+      headers: { authorization: `Bearer ${bearer}` },
       body: JSON.stringify({ documents }),
     });
   const bytes = Buffer.from("red lantern on a porch");

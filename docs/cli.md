@@ -66,6 +66,10 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx remove <ids...>`   | Remove documents you put                                            |
 | `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
+| `gidx keys new`          | Create a bearer key and server entry                                |
+| `gidx signing-keys new`  | Create an Ed25519 pair                                              |
+| `gidx get <id>`          | Read one stored document                                            |
+| `gidx list`              | Page through stored documents                                       |
 | `gidx serve`             | Serve a folder or object store over HTTP, with MCP at `/mcp`        |
 | `gidx mcp`               | Run the MCP server over stdio                                       |
 
@@ -450,8 +454,8 @@ A keyed provider whose key is not set is refused with `credential_missing`. `gid
 ### gidx serve
 
 ```sh
-GROVEINDEX_API_KEY=change-me gidx serve --folder ~/photos --port 7700
-GROVEINDEX_API_KEY=change-me gidx --remote http://127.0.0.1:7700 find red lantern
+gidx serve --config server.json --folder ~/photos --port 7700
+gidx --remote http://127.0.0.1:7700 find red lantern
 ```
 
 The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
@@ -474,11 +478,11 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 For an S3 store, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, plus `AWS_SESSION_TOKEN` for temporary credentials. Use `--store-credential` to supply a different mapping. A bucket used as a blob source has its own explicit `--blob-credential` mapping and [SDK requirements](server.md#read-media-by-hash).
 
 ```sh
-gidx serve --store ~/indexes/photos
-gidx serve --store s3://bucket/indexes/photos --store-endpoint https://s3.example.com --store-region auto --host --body-limit 8388608
+gidx serve --config server.json --store ~/indexes/photos
+gidx serve --config server.json --store s3://bucket/indexes/photos --store-endpoint https://s3.example.com --store-region auto --host --body-limit 8388608
 ```
 
-The server needs its key in the variable `--key-env` names. `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
+Create `server.json` and set the client key as in [Access](access.md). `--blob-endpoint`, `--blob-region` and `--blob-credential` without `--blob-source` are `invalid_input`. [HTTP server](server.md) covers the blob source and the API.
 
 There is no TLS. Put the server behind your own TLS terminator before it leaves the machine.
 
@@ -495,7 +499,7 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 | Variable                                                                                             | Read by                          | What it holds                                              |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                 | `serve`, `--remote`              | The server's API key (rename with `--key-env`)             |
+| `GROVEINDEX_API_KEY`                                                                                 | `--remote`                       | The server's API key (rename with `--key-env`)             |
 | `GIDX_MODELS`                                                                                        | every command                    | The model folder, when `--models` is not given             |
 | `GIDX_DEVICE`                                                                                        | local inference                  | Device mode when `--device` is absent (`auto` or `cpu`)    |
 | `GIDX_STATE`                                                                                         | every command                    | The state directory, when `--state` is not given           |

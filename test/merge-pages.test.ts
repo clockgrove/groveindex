@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
@@ -11,7 +12,7 @@ import { Tenant } from "../src/tenant.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const keyVariable = "GROVEINDEX_MERGE_PAGES_TEST";
-process.env[keyVariable] = "test";
+process.env[keyVariable] = bearer;
 
 async function open(t: TestContext, maxLimit = 20) {
   const dir = await tempDir("merge-pages");
@@ -21,7 +22,7 @@ async function open(t: TestContext, maxLimit = 20) {
   const notes = await local("notes");
   const logs = await local("logs");
   const indexes = [notes, logs];
-  const server = await startServer({ indexes, keyVariable, queryCaps: { maxLimit } });
+  const server = await startServer({ indexes, keys, queryCaps: { maxLimit } });
   t.after(async () => {
     await server.close();
     notes.close();

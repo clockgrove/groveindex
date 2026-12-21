@@ -1,3 +1,4 @@
+import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -62,14 +63,14 @@ it("startServer builds one default tenant and enforces its request byte limit af
     store: { dir },
     collection: "photos",
     embedder: "scripted",
-    key: "test",
+    keys,
     bodyLimit: 2,
   });
   t.after(async () => {
     await server.close();
     await cleanup(dir);
   });
-  const post = (body: string, key = "test") =>
+  const post = (body: string, key = bearer) =>
     fetch(`${server.url}/v1/indexes/photos/describe`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}` },
@@ -93,7 +94,7 @@ it("startServer builds one default tenant and enforces its request byte limit af
 });
 
 it("rejects invalid body limits and accepts exactly 256 MiB", async () => {
-  const options = { indexes: [], key: "test" };
+  const options = { indexes: [], keys };
   for (const bodyLimit of [0, -1, 1.5, NaN, DEFAULT_BODY_LIMIT + 1]) {
     await assert.rejects(startServer({ ...options, bodyLimit }), { code: "invalid_input" });
   }
@@ -181,7 +182,7 @@ it("rejects distinct supplied store roots even with unique collections", async (
   });
   const indexes = tenants.flatMap((tenant) => [...tenant.indexes.values()]);
   await assert.rejects(
-    startServer({ indexes, key: "test" }).then((server) => server.close()),
+    startServer({ indexes, keys }).then((server) => server.close()),
     { code: "invalid_input" },
   );
 });

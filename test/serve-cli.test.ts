@@ -1,3 +1,4 @@
+import { bearer, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -25,7 +26,7 @@ test("serve --store writes to that folder, binds all interfaces with --host and 
   const post = (body: string) =>
     fetch(`${url.replace("0.0.0.0", "127.0.0.1")}/v1/indexes/photos/put`, {
       method: "POST",
-      headers: { authorization: "Bearer serve-test" },
+      headers: { authorization: `Bearer ${bearer}` },
       body,
     });
   const tooBig = await post(" ".repeat(101));
@@ -42,14 +43,10 @@ test("serve --store writes to that folder, binds all interfaces with --host and 
   );
 });
 
-test("serve rejects an out-of-range body limit before opening the store", async (t) => {
-  process.env.SERVE_CLI_TEST_KEY = "serve-test";
-  t.after(() => {
-    delete process.env.SERVE_CLI_TEST_KEY;
-  });
+test("serve rejects an out-of-range body limit before opening the store", async () => {
   let error = "";
   const code = await main(
-    ["serve", "--key-env", "SERVE_CLI_TEST_KEY", "--body-limit", "268435457", "--json"],
+    ["serve", "--config", await configFile(), "--body-limit", "268435457", "--json"],
     {
       stdout: () => {},
       stderr: (s) => {

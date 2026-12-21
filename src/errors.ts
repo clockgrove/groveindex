@@ -14,6 +14,7 @@ export type GroveIndexErrorCode =
   | "embedder_changed"
   | "source_unclean"
   | "unauthorized"
+  | "forbidden"
   | "remote_failed"
   | "unavailable"
   | "credential_missing"

@@ -456,7 +456,7 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 
 | Export                     | What it does                                                                                                                                                                                                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, close() }`. See [HTTP server](server.md).                                                                                                                                                                                       |
+| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, close() }`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options.                                                                                                                                   |
 | `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
 | `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
 
@@ -464,6 +464,7 @@ Give `startServer` either open `indexes` or a `store` to open. The server closes
 
 ```ts
 const server = await startServer({
+  keys: [api.entry],
   store: {
     uri: "s3://bucket/indexes/photos",
     options: { endpoint: "https://s3.example.com", region: "auto" },

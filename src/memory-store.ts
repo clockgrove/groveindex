@@ -35,7 +35,7 @@ function matches(row: Row, t: FilterTerm, fields: Fields): boolean {
   const v = valueOf(row, t.field);
   if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
   if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
-  if (fields[t.field] === "number" && v === undefined) return false;
+  if ((t.access || fields[t.field] === "number") && v === undefined) return false;
   switch (t.op) {
     case "=":
       return v === t.value;

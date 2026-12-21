@@ -1,5 +1,5 @@
 /** A GroveIndex server: indexes of the contract behind HTTP, every request holding the API key. */
-import { createHash, timingSafeEqual } from "node:crypto";
+import { credentials, checkAccessFields, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
@@ -20,12 +20,13 @@ import { GroveIndexError } from "./errors.ts";
 import { serverScope } from "./sandbox.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
+import { checkTerms, parseWhere } from "./where.ts";
 import type { ViewKind } from "./source.ts";
 import {
   CAPABILITIES_PATH,
   COLLECTIONS_PATH,
   type Capabilities,
-  DEFAULT_KEY_VARIABLE,
+  type Operation,
   type ErrorBody,
   isOperation,
   REQUEST_SCHEMAS,
@@ -34,9 +35,8 @@ import {
 } from "./wire.ts";
 
 export interface ServerOptions extends TenantOptions {
-  /** The API key; read from the environment variable `keyVariable` when absent. */
-  key?: string;
-  keyVariable?: string;
+  keys: KeyEntry[];
+  signingKeys?: SigningKeyEntry[];
   host?: string;
   /** 0 picks any free port. */
   port?: number;
@@ -49,7 +49,27 @@ export interface GroveIndexServer {
   close(): Promise<void>;
 }
 
-const digest = (s: string): Buffer => createHash("sha256").update(s).digest();
+const rules = {
+  find: "row",
+  rank: "row",
+  get: "row",
+  list: "row",
+  media: "row",
+  status: "metadata",
+  describe: "metadata",
+  "example-vector": "metadata",
+  sync: "write",
+  pending: "write",
+  "held-views": "write",
+  put: "write",
+  remove: "write",
+} satisfies Record<Operation, "row" | "metadata" | "write">;
+
+function permits(key: KeyEntry, op: string, collection: string) {
+  if (key.collections && !key.collections.includes(collection)) return false;
+  const rule = isOperation(op) ? rules[op] : op === "warm" ? "metadata" : "write";
+  return rule === "row" || (!key.baseFilter && (rule === "metadata" || key.scope === "write"));
+}
 
 /** Whether a view is sent as its hash and media type alone, for the blob source to fill in. */
 const byteless = (v: SyncView): boolean =>
@@ -62,10 +82,10 @@ const byteless = (v: SyncView): boolean =>
 const blobKindOf = (kind: ViewKind | undefined): "image" | "audio" =>
   modalityOf(kind) === "audio" ? "audio" : "image";
 
-async function readView(
+async function readBlob(
   source: BlobSource,
-  p: { id: string; view: string; sha256: string },
-): Promise<string> {
+  p: { id?: string; view?: string; sha256: string },
+): Promise<Uint8Array> {
   const read = await source.read(p.sha256);
   if (!read.found && read.reason === "mismatch") {
     throw new GroveIndexError("hash_mismatch", `The blob source's bytes for ${p.sha256} differ.`, {
@@ -82,7 +102,14 @@ async function readView(
       },
     );
   }
-  return toBase64(read.bytes);
+  return read.bytes;
+}
+
+async function readView(
+  source: BlobSource,
+  p: { id: string; view: string; sha256: string },
+): Promise<string> {
+  return toBase64(await readBlob(source, p));
 }
 
 async function resolvePut(
@@ -163,14 +190,7 @@ const bodyOf = (e: GroveIndexError): ErrorBody => ({
 });
 
 export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
-  const variable = o.keyVariable ?? DEFAULT_KEY_VARIABLE;
-  const key = o.key ?? process.env[variable];
-  if (key === undefined || key === "") {
-    throw new GroveIndexError("invalid_input", "The server has no API key.", {
-      hint: `Pass \`key\`, or set the environment variable ${variable}.`,
-      details: { keyVariable: variable },
-    });
-  }
+  const authenticate = credentials(o.keys, o.signingKeys);
   const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {
     throw new GroveIndexError(
@@ -179,14 +199,15 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     );
   }
   const tenant = await Tenant.open(o);
-  const expected = digest(key);
+  const forbidden = () => fail("forbidden", "The key does not permit this request.", 403);
   const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
     Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
 
-  const app = new Hono<{ Variables: { tenant: Tenant } }>();
+  const app = new Hono<{ Variables: { tenant: Tenant; key: KeyEntry } }>();
   app.use("*", async (c, next) => {
     const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
-    if (!timingSafeEqual(digest(given), expected)) {
+    const key = authenticate(given);
+    if (!key) {
       return c.json(
         bodyOf(
           new GroveIndexError("unauthorized", "The API key is missing or wrong.", {
@@ -196,9 +217,34 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         401,
       );
     }
+    c.set("key", key);
     c.set("tenant", tenant);
     await serverScope(next);
   });
+  app.use("/v1/indexes/:collection/:op", async (c, next) => {
+    if (!permits(c.var.key, c.req.param("op"), c.req.param("collection"))) return forbidden();
+    await next();
+  });
+  app.use("/v1/indexes/:collection/jobs/*", async (c, next) => {
+    if (!permits(c.var.key, "jobs", c.req.param("collection"))) return forbidden();
+    await next();
+  });
+  app.use("/v1/jobs/*", async (c, next) => {
+    const key = c.var.key;
+    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
+    await next();
+  });
+  app.use("/mcp", async (c, next) => {
+    const key = c.var.key;
+    if (key.scope !== "write" || key.baseFilter || key.collections) return forbidden();
+    await next();
+  });
+  for (const path of [CAPABILITIES_PATH, COLLECTIONS_PATH]) {
+    app.use(path, async (c, next) => {
+      if (c.var.key.baseFilter) return forbidden();
+      await next();
+    });
+  }
   app.use(
     "*",
     bodyLimit({
@@ -219,8 +265,10 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       // A served collection is counted in its own index's table layout; any other, in the
       // first served index's that lists it.
       const byName = new Map<string, CollectionInfo>();
+      const allowed = c.var.key.collections;
       for (const [name, index] of c.var.tenant.indexes) {
         for (const info of await index.collections()) {
+          if (allowed && !allowed.includes(info.name)) continue;
           if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
         }
       }
@@ -278,7 +326,31 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }
     // Validated above; the schemas mirror the contract's request types.
     const index = tenant.served(raw, format);
-    const body = parsed.data as never;
+    const key = c.var.key;
+    const access = key.baseFilter?.map((term) => ({ ...term, access: true }));
+    const selected = "collections" in parsed.data ? parsed.data.collections : undefined;
+    if (selected?.some((name) => !permits(key, op, name))) return forbidden();
+    const where = "where" in parsed.data ? parsed.data.where : undefined;
+    const filter = "filter" in parsed.data ? parsed.data.filter : undefined;
+    if (access || where !== undefined || filter?.length) {
+      for (const name of selected ?? [collection]) {
+        const target = tenant.indexes.get(name);
+        if (!target) continue;
+        const { fields } = await tenant.served(target, target.format?.bind(target)).describe();
+        if (access) checkAccessFields(key, fields);
+        // Local where resolution also discovers sidecars, including those on hidden rows.
+        if (where !== undefined) parseWhere(where, fields);
+        if (filter) checkTerms(filter, fields);
+      }
+    }
+    const body = (
+      access
+        ? {
+            ...parsed.data,
+            filter: [...access, ...(filter ?? [])],
+          }
+        : parsed.data
+    ) as never;
     switch (op) {
       case "describe":
         return c.json(await index.describe());
@@ -293,18 +365,46 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         return c.json(await index.pending(body));
       case "held-views":
         return c.json(await index.heldViews(body));
-      case "find":
-        return c.json(await index.find(body));
-      case "example-vector":
-        return c.json({
-          vector: await index.exampleVector(
-            (body as { example: never }).example,
-            (body as { space?: string }).space,
-            (body as { embedQuery?: boolean }).embedQuery === true
-              ? { embedQuery: true }
-              : undefined,
-          ),
+      case "find": {
+        const result = await index.find(body);
+        // A collection's head and freshness reflect writes outside the visible set.
+        return c.json(
+          access
+            ? {
+                hits: result.hits,
+                nextCursor: result.nextCursor,
+                merge: result.merge,
+                fresh: false,
+                indexes: result.indexes.map(({ collection, backend }) => ({
+                  collection,
+                  backend,
+                  fresh: false,
+                  builtFrom: null,
+                })),
+              }
+            : result,
+        );
+      }
+      case "get":
+        return c.json(await index.get(body));
+      case "list":
+        return c.json(await index.list(body));
+      case "media": {
+        const request = body as RequestBodies["media"];
+        if (!tenant.blobs || !(await index.hasMedia?.(request))) {
+          return fail("hash_unresolvable", "No such media.", 404);
+        }
+        const bytes = await readBlob(tenant.blobs, { sha256: request.sha256 });
+        return new Response(new Uint8Array(bytes), {
+          headers: { "Content-Type": "application/octet-stream" },
         });
+      }
+      case "example-vector": {
+        const { example, space, embedQuery, filter } = body as RequestBodies["example-vector"];
+        return c.json({
+          vector: await index.exampleVector(example, space, { embedQuery, filter }),
+        });
+      }
       case "rank":
         return c.json(await index.rank(body));
       case "put": {
