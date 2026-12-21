@@ -133,9 +133,8 @@ export const DECISION_JUDGE_MODEL = "perplexity/pplx-decider-v1.2";
 
 /**
  * The gateway's decision models, asked the relevance question as one boolean-typed question with
- * the image. The committed judgements come from the structured judge: the decision models did not
- * pass the spot-check on this library's small images (docs/bench.md). Refuses before any request
- * when there is no key.
+ * the image. The judgements come from the structured judge, the default (docs/bench.md); these are
+ * the alternative `--judge decision` asks. Refuses before any request when there is no key.
  */
 export function gatewayJudge(
   model: string,

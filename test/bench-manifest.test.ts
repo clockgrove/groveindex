@@ -168,7 +168,15 @@ describe("library rules", () => {
   it("catches a group of fewer than three images", () => {
     const m = library(even);
     m.labels[0]!.group = "lonely";
-    assert.match(libraryProblems(m).join("\n"), /group lonely has 1 images, need 3/);
+    assert.match(libraryProblems(m).join("\n"), /group lonely \(photo\) has 1 images, need 3/);
+  });
+
+  it("counts a group by kind: a name shared across kinds is two groups", () => {
+    const m = library(even);
+    const pixel = m.labels.filter((l) => l.kind === "pixel-art").slice(0, 2);
+    const photos = m.labels.filter((l) => l.kind === "photo").slice(0, 5);
+    for (const l of [...pixel, ...photos]) l.group = "animals";
+    assert.match(libraryProblems(m).join("\n"), /group animals \(pixel-art\) has 2 images, need 3/);
   });
 });
 

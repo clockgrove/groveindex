@@ -96,15 +96,20 @@ export interface FetchOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-async function get(
+/**
+ * A throttled GET that refuses a non-ok answer; any failure is rethrown with `id` and the URL.
+ * `userAgent` names the builder asking.
+ */
+export async function get(
   f: typeof fetch,
   id: string,
   url: string,
   sleep?: (ms: number) => Promise<void>,
+  userAgent: string = USER_AGENT,
 ): Promise<Response> {
   try {
     const res = await fetchThrottled(f, url, {
-      headers: { "User-Agent": USER_AGENT },
+      headers: { "User-Agent": userAgent },
       timeoutMs: REQUEST_TIMEOUT_MS,
       ...(sleep ? { sleep } : {}),
     });
@@ -115,8 +120,8 @@ async function get(
   }
 }
 
-type Json = Record<string, unknown>;
-const asObject = (v: unknown): Json =>
+export type Json = Record<string, unknown>;
+export const asObject = (v: unknown): Json =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : {};
 
 interface Described extends Licence {

@@ -21,8 +21,14 @@ import {
   type ManifestImage,
   type WrittenQuery,
 } from "./manifest.ts";
-import { commonsLicence, LicenceRefused, stripTags } from "./media/build-manifest.ts";
-import { fetchThrottled } from "./media/fetch.ts";
+import {
+  asObject,
+  commonsLicence,
+  get as getChecked,
+  type Json,
+  LicenceRefused,
+  stripTags,
+} from "./media/build-manifest.ts";
 import { WRITTEN_QUERIES } from "./queries.ts";
 
 export { attribution };
@@ -43,7 +49,6 @@ export type Resolved = ManifestImage & { commons: string };
 
 const API = "https://commons.wikimedia.org/w/api.php";
 const BATCH = 50;
-const REQUEST_TIMEOUT_MS = 5 * 60_000;
 const THUMB_WIDTH = 500;
 
 /** A Commons title as the API normalises it: spaces, not underscores. */
@@ -59,9 +64,6 @@ export function resolvedFrom(m: Manifest): Resolved[] {
   return m.images.map((i) => ({ ...i, commons: titleOfLanding(i.landingUrl) }));
 }
 
-type Json = Record<string, unknown>;
-const asObject = (v: unknown): Json =>
-  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Json) : {};
 const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
 export interface FetchOptions {
@@ -69,20 +71,6 @@ export interface FetchOptions {
   /** Where the downloaded images are kept, as `<id>.bin`, the names `fetchImages` reads. */
   imagesDir?: string;
   sleep?: (ms: number) => Promise<void>;
-}
-
-async function get(f: typeof fetch, what: string, url: string, sleep?: FetchOptions["sleep"]) {
-  try {
-    const res = await fetchThrottled(f, url, {
-      headers: { "User-Agent": USER_AGENT },
-      timeoutMs: REQUEST_TIMEOUT_MS,
-      ...(sleep ? { sleep } : {}),
-    });
-    if (!res.ok) throw new Error(`answered ${res.status}`);
-    return res;
-  } catch (e) {
-    throw new Error(`${what}: ${url} ${e instanceof Error ? e.message : String(e)}`);
-  }
 }
 
 /**
@@ -126,7 +114,7 @@ export async function resolveImages(sources: Sources, o: FetchOptions = {}): Pro
     }))
       api.searchParams.set(k, v);
     const query = asObject(
-      asObject(await (await get(f, "Commons", api.href, o.sleep)).json()).query,
+      asObject(await (await getChecked(f, "Commons", api.href, o.sleep, USER_AGENT)).json()).query,
     );
     // A title the API normalised comes back under its new name; a redirect has no image and fails below.
     const renamed = new Map<string, string>();
@@ -159,7 +147,7 @@ export async function resolveImages(sources: Sources, o: FetchOptions = {}): Pro
       throw new Error(`${pick.commons}: a CC BY image needs a creator to credit`);
     const where = downloadUrl(info);
     const body = new Uint8Array(
-      await (await get(f, pick.commons, where.url, o.sleep)).arrayBuffer(),
+      await (await getChecked(f, pick.commons, where.url, o.sleep, USER_AGENT)).arrayBuffer(),
     );
     const digest = sha256(body);
     const id = `cm-${digest.slice(0, 10)}`;

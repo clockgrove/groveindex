@@ -290,7 +290,8 @@ export const MIN_GROUP_IMAGES = 3;
 /**
  * Why the library is not the one the bench is set on: fewer than `MIN_IMAGES` images, a kind
  * missing, a kind holding more than a quarter of the images (pixel art more than a sixth), or a
- * group of fewer than `MIN_GROUP_IMAGES`. Empty means it is.
+ * kind's group (one kind and one group, the cell by-look relevance reads) of fewer than
+ * `MIN_GROUP_IMAGES`. Empty means it is.
  */
 export function libraryProblems(m: Manifest): string[] {
   const problems: string[] = [];
@@ -300,7 +301,8 @@ export function libraryProblems(m: Manifest): string[] {
   const byGroup = new Map<string, number>();
   for (const l of m.labels) {
     byKind.set(l.kind, (byKind.get(l.kind) ?? 0) + 1);
-    byGroup.set(l.group, (byGroup.get(l.group) ?? 0) + 1);
+    const cell = `${l.group} (${l.kind})`;
+    byGroup.set(cell, (byGroup.get(cell) ?? 0) + 1);
   }
   for (const [kind, n] of byKind) {
     if (n === 0) problems.push(`kind ${kind} has no image`);
