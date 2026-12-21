@@ -3,13 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-  type FfmpegRun,
-  decodeWithFfmpeg,
-  encodeWav,
-  resolveFfmpeg,
-  runFfmpeg,
-} from "../src/audio.ts";
+import { decodeWithFfmpeg, encodeWav, resolveFfmpeg, runFfmpeg } from "../src/audio.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { serverScope } from "../src/sandbox.ts";
 import { decodeVideo } from "../src/video.ts";
@@ -53,46 +47,59 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
   const video = await serverScope(() => decodeVideo(ffmpeg, segment));
   assert.equal(video.frames.length, 1);
   assert.deepEqual([...video.frames[0]!.image.slice(0, 4)], [137, 80, 78, 71]);
+  const frames = await mkdtemp(join(dir, "frames-"));
+  const invalid = Buffer.from("not media");
+  await writeFile(join(frames, "invalid.ts"), invalid);
   for (const [name, playlist] of Object.entries(playlists)) {
     await writeFile(path, playlist("segment.ts"));
     // Some versions refuse to auto-detect HLS under an mp4 extension.
     // Force each demuxer to test the protocol policy independently.
-    const readSegment = (source: string, input?: Uint8Array): Promise<FfmpegRun> =>
-      runFfmpeg(
-        ffmpeg,
-        [
-          "-v",
-          "error",
-          "-f",
-          name.toLowerCase(),
-          "-i",
-          source,
-          "-map",
-          "0:v:0",
-          "-f",
-          "mpegts",
-          "pipe:1",
-        ],
-        { input },
-      );
-    const read = await readSegment(path);
+    const args = (source: string) => [
+      "-v",
+      "debug",
+      "-f",
+      name.toLowerCase(),
+      "-i",
+      source,
+      "-map",
+      "0:v:0",
+      "-f",
+      "mpegts",
+      "pipe:1",
+    ];
+    const read = await runFfmpeg(ffmpeg, args(path));
     assert.equal(read.code, 0, name + read.stderr);
     assert.ok(read.stdout.length > 0);
+    const bytesRead = async (input: Buffer) => {
+      let stderr: string;
+      try {
+        const result = await serverScope(() =>
+          runFfmpeg(ffmpeg, args("/input.mp4"), { input, outputDir: frames }),
+        );
+        assert.notEqual(result.code, 0);
+        assert.equal(result.stdout.length, 0);
+        stderr = result.stderr;
+      } catch (e) {
+        // Some FFmpeg versions return negative error numbers as high exit codes.
+        assert.ok(e instanceof GroveIndexError && e.code === "decode_failed");
+        assert.match(String(e.details.reason), /^terminated \(\d+\)$/);
+        const cause = e.cause;
+        assert.ok(
+          cause && typeof cause === "object" && "stdoutBytes" in cause && "stderr" in cause,
+        );
+        assert.equal(cause.stdoutBytes, 0);
+        assert.ok(typeof cause.stderr === "string");
+        stderr = cause.stderr;
+      }
+      return Array.from(stderr.matchAll(/Statistics: (\d+) bytes read/g), (m) => Number(m[1]));
+    };
+    // A successful nested read followed by a decode failure reports two AVIO contexts.
+    const control = Buffer.from(playlist("frames/invalid.ts"));
+    assert.deepEqual(await bytesRead(control), [invalid.length, control.length], name);
     for (const reference of ["segment.ts", "file:///etc/passwd", "http://169.254.169.254/"]) {
       const input = Buffer.from(playlist(reference));
       await writeFile(path, input);
-      try {
-        const refused = await serverScope(() => readSegment("/input.mp4", input));
-        assert.notEqual(refused.code, 0);
-        assert.equal(refused.stdout.length, 0);
-      } catch (e) {
-        // Some FFmpeg versions return negative error numbers as high exit codes.
-        assert.ok(
-          e instanceof GroveIndexError &&
-            e.code === "decode_failed" &&
-            String(e.details.reason).startsWith("terminated"),
-        );
-      }
+      assert.deepEqual(await bytesRead(input), [input.length], name + " " + reference);
       await assert.rejects(
         serverScope(() => decodeVideo(ffmpeg, path)),
         { code: "decode_failed" },

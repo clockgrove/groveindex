@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Writable } from "node:stream";
 import { GroveIndexError } from "./errors.ts";
 
 const requests = new AsyncLocalStorage<boolean>();
@@ -18,12 +19,62 @@ export function serverScope<T>(fn: () => T): T {
 interface Options {
   stdin?: Uint8Array;
   timeoutMs?: number;
-  memoryBytes?: number;
   input?: Uint8Array;
   outputDir?: string;
 }
 
 const MiB = 1024 * 1024;
+const memory = 2048 * MiB;
+
+// RLIMIT_AS bounds total address space but returns a catchable ENOMEM. Kill
+// the process at syscall entry for a mapping larger than the entire budget.
+function memoryFilter() {
+  const abi =
+    process.arch === "x64"
+      ? { arch: 0xc000003e, mmap: 9, mremap: 25 }
+      : process.arch === "arm64"
+        ? { arch: 0xc00000b7, mmap: 222, mremap: 216 }
+        : undefined;
+  if (!abi) throw failure("unsupported Linux architecture");
+
+  // Linux seccomp_data offsets: nr = 0, arch = 4, args[n] = 16 + 8*n.
+  // Each classic BPF instruction is { u16 code, u8 jt, u8 jf, u32 k }.
+  function instruction(code: number, yes: number, no: number, value: number) {
+    const bytes = Buffer.alloc(8);
+    bytes.writeUInt16LE(code);
+    bytes.writeUInt8(yes, 2);
+    bytes.writeUInt8(no, 3);
+    bytes.writeUInt32LE(value, 4);
+    return bytes;
+  }
+  const load = (offset: number) => instruction(0x20, 0, 0, offset);
+  const equal = (value: number, yes: number, no: number) => instruction(0x15, yes, no, value);
+  const greater = (value: number, yes: number) => instruction(0x25, yes, 0, value);
+  const kill = instruction(0x06, 0, 0, 0x80000000);
+  const allow = instruction(0x06, 0, 0, 0x7fff0000);
+  const checkLength = (offset: number) => [
+    load(offset + 4),
+    greater(0, 3),
+    load(offset),
+    greater(memory, 1),
+    allow,
+    kill,
+  ];
+  const mmap = checkLength(24);
+  return Buffer.concat([
+    load(4),
+    equal(abi.arch, 1, 0),
+    kill,
+    load(0),
+    instruction(0x35, 0, 1, 0x40000000),
+    kill, // Reject x32 syscall numbers.
+    equal(abi.mmap, 2, 0),
+    equal(abi.mremap, 1 + mmap.length, 0),
+    allow,
+    ...mmap,
+    ...checkLength(32),
+  ]);
+}
 
 function failure(reason: string, cause?: unknown) {
   return new GroveIndexError("decode_failed", `Parser sandbox: ${reason}`, {
@@ -37,7 +88,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
   if (process.platform !== "linux" || !process.getuid?.()) {
     throw failure("requires a non-root Linux user");
   }
-  const memory = options.memoryBytes ?? 2048 * MiB;
+  const filter = memoryFilter();
   let dir: string | undefined;
   try {
     const mounts: string[] = [];
@@ -69,6 +120,8 @@ export async function runSandbox(command: string, args: string[], options: Optio
       "--cap-drop",
       "ALL",
       "--clearenv",
+      "--seccomp",
+      "3",
       "--ro-bind",
       "/usr/lib",
       "/usr/lib",
@@ -105,7 +158,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
       "/parser",
       ...args,
     ];
-    return await execute(argv, options);
+    return await execute(argv, options, filter);
   } catch (cause) {
     if (cause instanceof GroveIndexError) throw cause;
     throw failure("could not start", cause);
@@ -114,9 +167,12 @@ export async function runSandbox(command: string, args: string[], options: Optio
   }
 }
 
-function execute(argv: string[], options: Options) {
+function execute(argv: string[], options: Options, filter: Buffer) {
   return new Promise<{ code: number; stdout: Uint8Array; stderr: string }>((accept, reject) => {
-    const child = spawn("/usr/bin/prlimit", argv, { env: {}, stdio: "pipe" });
+    const child = spawn("/usr/bin/prlimit", argv, {
+      env: {},
+      stdio: ["pipe", "pipe", "pipe", "pipe"],
+    });
     let stopped: GroveIndexError | undefined;
     const stop = (reason: string) => {
       if (stopped) return;
@@ -133,7 +189,7 @@ function execute(argv: string[], options: Options) {
         else chunks.push(chunk);
       });
       stream.on("error", () => stop("pipe failed"));
-      return () => Buffer.concat(chunks);
+      return chunks;
     }
     const output = collect(child.stdout, 512 * MiB);
     const diagnostics = collect(child.stderr, 16 * MiB);
@@ -143,13 +199,21 @@ function execute(argv: string[], options: Options) {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (stopped) return reject(stopped);
-      if (code === null || code >= 128) return reject(failure(`terminated (${signal ?? code})`));
-      const stderr = diagnostics().toString("utf8");
+      const stderr = Buffer.concat(diagnostics).toString("utf8");
+      if (code === null || code >= 128) {
+        const stdoutBytes = output.reduce((size, chunk) => size + chunk.length, 0);
+        return reject(failure(`terminated (${signal ?? code})`, { stderr, stdoutBytes }));
+      }
       if (code && /^(prlimit|unshare|bwrap|\/env):/.test(stderr)) {
         return reject(failure("could not start", stderr));
       }
-      accept({ code, stdout: output(), stderr });
+      accept({ code, stdout: Buffer.concat(output), stderr });
     });
+    const rules = child.stdio[3];
+    if (rules instanceof Writable) {
+      rules.on("error", () => stop("filter pipe failed"));
+      rules.end(filter);
+    } else stop("missing filter pipe");
     child.stdin.on("error", () => {});
     child.stdin.end(options.stdin);
   });

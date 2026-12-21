@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { constants } from "node:os";
 import { test } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
 import { inServer, runSandbox, serverScope } from "../src/sandbox.ts";
@@ -62,12 +63,12 @@ test("the address space cap terminates an oversized parser with a typed error", 
   await assert.rejects(
     runSandbox(
       process.execPath,
-      ["--abort-on-uncaught-exception", "-e", "Buffer.alloc(3 * 1024 ** 3)"],
+      ["-e", "try { Buffer.alloc(3 * 1024 ** 3) } catch { process.exit(0) }"],
       { timeoutMs: 5000 },
     ),
     (e) =>
       e instanceof GroveIndexError &&
       e.code === "decode_failed" &&
-      String(e.details.reason).startsWith("terminated"),
+      e.details.reason === `terminated (${128 + constants.signals.SIGSYS})`,
   );
 });

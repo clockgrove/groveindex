@@ -120,9 +120,11 @@ The server serves `put` and `remove` too. It never reads a path a request names:
 
 ## FFmpeg sandbox
 
-To process audio or video with FFmpeg in HTTP or MCP requests (including MCP over stdio), run the server as a non-root Linux user. Install Bubblewrap (`bwrap`) and util-linux (`unshare` and `prlimit`). The host must allow unprivileged user namespaces and the creation of network, mount and PID namespaces. If the sandbox cannot start, the operation fails with `decode_failed`. The server never falls back to running FFmpeg directly.
+To process audio or video with FFmpeg in HTTP or MCP requests (including MCP over stdio), run the server as a non-root user on x64 or arm64 Linux. Install Bubblewrap (`bwrap`) with seccomp support and util-linux (`unshare` and `prlimit`). The host must allow unprivileged user namespaces and the creation of network, mount and PID namespaces.
 
-The parent reads the input and collects the results. Each FFmpeg process gets an empty environment, a private temporary directory, its input, read-only access to its executable and runtime libraries, and no network access. Video frame extraction also gets a private output directory. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation and the address space limit is 2 GiB per process.
+If the sandbox cannot start, the FFmpeg invocation fails with `decode_failed`. The server never falls back to running FFmpeg directly. The enclosing request can still succeed. For example, when an audio preview fails to decode, the MCP `find_public` tool records the preview error and keeps the candidate in provider order.
+
+The parent reads the input and collects the results. Each FFmpeg process gets an empty environment, a private temporary directory, its input, read-only access to its executable and runtime libraries, and no network access. Video frame extraction also gets a private output directory. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation. Each process has a hard 2 GiB address space limit. A single `mmap` or `mremap` request for a mapping larger than 2 GiB causes the kernel to kill the process. Smaller requests that together exceed the limit can return an allocation error.
 
 The `-protocol_whitelist file,pipe` option still permits local file references in nested inputs. The isolated filesystem keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
 
