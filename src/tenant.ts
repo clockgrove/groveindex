@@ -2,7 +2,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
-import { checkedQuery, checkLike, queryCaps, type QueryCaps } from "./query-caps.ts";
+import {
+  checkedQuery,
+  checkLike,
+  type ExampleSearch,
+  queryCaps,
+  resolveExamples,
+  type QueryCaps,
+} from "./query-caps.ts";
 import { findAcross, type Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { LocalIndex } from "./local.ts";
@@ -154,13 +161,19 @@ export class Tenant {
     }
   }
 
-  served(index: Index): Index {
+  served(index: Index): Index & ExampleSearch {
     return {
       describe: () => this.read(() => index.describe()),
       collections: () => this.read(() => index.collections()),
       status: (options) => this.read(() => index.status(options)),
       pending: (request) => this.read(() => index.pending(request)),
       heldViews: (request) => this.read(() => index.heldViews(request)),
+      findWithExamples: (query, examples, resolve) =>
+        this.read(async () => {
+          const q = checkedQuery(this.caps, query);
+          const like = await resolveExamples(this.caps, examples, resolve);
+          return index.find({ ...q, like });
+        }),
       find: (query) =>
         this.read(() => {
           const { collections, ...q } = checkedQuery(this.caps, query);

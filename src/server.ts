@@ -280,7 +280,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         return c.json(await index.status(body));
       case "sync": {
         const { blobs } = tenant;
-        const request = blobs === undefined ? body : await resolveViews(body, raw, blobs);
+        const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
         return c.json(await index.sync(request));
       }
       case "pending":

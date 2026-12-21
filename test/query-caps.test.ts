@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { mcpHttpHandler } from "../src/mcp.ts";
+import { Tenant } from "../src/tenant.ts";
 import type { FindQuery } from "../src/contract.ts";
 import { it, type TestContext } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
@@ -21,13 +25,18 @@ const queryCaps = {
   maxConcurrentReads: 1,
 };
 
-async function serve(t: TestContext) {
+async function serve(t: TestContext, blobs = false) {
   const dir = await tempDir("query-caps");
   const open = (collection: string) =>
     LocalIndex.open({ dir, collection, fields: FOLDER_FIELDS, embedder: new ScriptedEmbedder() });
   const notes = await open("notes");
   const logs = await open("logs");
-  const server = await startServer({ indexes: [notes, logs], keyVariable, queryCaps });
+  const server = await startServer({
+    indexes: [notes, logs],
+    keyVariable,
+    queryCaps,
+    ...(blobs && { blobSource: { uri: dir } }),
+  });
   t.after(async () => {
     await server.close();
     notes.close();
@@ -129,4 +138,91 @@ it("limits overlapping reads across collections, isolates tenants and releases s
   }
   await assert.rejects(remote.find({ where: "unknown=field" }), { code: "invalid_input" });
   assert.equal((await remote.status()).documents, 0);
+});
+
+it("counts decoded media bytes despite base64 whitespace", async (t) => {
+  const { remote } = await serve(t);
+  const image = Buffer.from("tree").toString("base64");
+  const plain = await remote.exampleVector({ image });
+  assert.ok(plain);
+  assert.deepEqual(await remote.exampleVector({ image: image + "\r\n" }), plain);
+});
+
+it("admits held view lookups during blob sync as tenant reads", async (t) => {
+  const { remote, notes } = await serve(t, true);
+  const release = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const status = notes.status.bind(notes);
+  t.mock.method(notes, "status", async () => {
+    entered.resolve();
+    await release.promise;
+    return status();
+  });
+  const pending = remote.status();
+  await entered.promise;
+  try {
+    const sha256 = "a".repeat(64);
+    await assert.rejects(
+      remote.sync({
+        documents: [
+          {
+            id: "tree",
+            uri: "doc://tree",
+            version: "1",
+            fields: {},
+            content: { sha256, views: [{ view: "image", mediaType: "image/png", sha256 }] },
+          },
+        ],
+      }),
+      { code: "quota_exceeded", details: { retryAfterMs: 100 } },
+    );
+  } finally {
+    release.resolve();
+    await pending;
+  }
+});
+
+it("admits MCP reads and checks count and cumulative bytes before opening more files", async (t) => {
+  const folder = await tempDir("caps-mcp");
+  const tenant = await Tenant.open({
+    store: { dir: folder },
+    embedder: "scripted",
+    queryCaps,
+    mcpForIndex: (index) => mcpHttpHandler(() => ({ folder, index: async () => index })),
+  });
+  t.after(async () => {
+    await tenant.close();
+    await cleanup(folder);
+  });
+  const find = async (...files: string[]) => {
+    const response = await tenant.mcp!(
+      new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "find", arguments: { examples: files.map((file) => ({ file })) } },
+        }),
+      }),
+    );
+    const { result } = (await response.json()) as { result: { content: { text: string }[] } };
+    return JSON.parse(result.content[0]!.text).error;
+  };
+  const missing = "missing.jpg";
+  await tenant.read(async () => {
+    const error = await find(missing);
+    assert.equal(error.code, "quota_exceeded");
+    assert.deepEqual(error.details, { retryAfterMs: 100 });
+  });
+  assert.deepEqual((await find(missing, missing, missing)).details, { cap: "maxLike", maximum: 2 });
+  await writeFile(join(folder, "large.jpg"), "trees");
+  assert.deepEqual((await find("large.jpg", missing)).details, { cap: "maxLikeBytes", maximum: 4 });
+  await writeFile(join(folder, "one.jpg"), "one");
+  assert.deepEqual((await find("one.jpg", "one.jpg")).details, { cap: "maxLikeBytes", maximum: 4 });
+  assert.equal(await find("one.jpg"), undefined);
 });
