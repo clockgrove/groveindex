@@ -1,6 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { createRequire } from "node:module";
-import { extname, join } from "node:path";
+import { extname } from "node:path";
 import { sha256Hex } from "./source.ts";
 import {
   ConvertError,
@@ -20,48 +18,11 @@ import type {
   VisionRoute,
 } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
-import { runSandbox } from "./sandbox.ts";
+import { nodeRuntime, runSandbox } from "./sandbox.ts";
 
 const ext = extname(import.meta.filename);
 
-// Recreate the installed dependency graph under private names. In particular,
-// pnpm links often point outside a package and hoisted installs share a root
-// with unrelated applications. Neither the project nor its ancestors are mounted.
-function runtime() {
-  const files: [string, string][] = [
-    [join(import.meta.dirname, "../package.json"), "/app/package.json"],
-  ];
-  const links: [string, string][] = [];
-  for (const name of ["parser-worker", "canonical", "version", "errors"]) {
-    files.push([join(import.meta.dirname, name + ext), "/app/src/" + name + ext]);
-  }
-  const packages = new Map<string, string>();
-  function mount(from: string, parent: string, name: string) {
-    const paths = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
-    const location = paths
-      .filter((p) => p.endsWith("/node_modules"))
-      .map((p) => join(p, name))
-      .find((p) => existsSync(join(p, "package.json")));
-    if (!location) return;
-    const root = realpathSync(location);
-    const dest = join(parent, "node_modules", name);
-    const known = packages.get(root);
-    const dir = known ?? "/deps/" + packages.size;
-    links.push([dir + "/pkg", dest]);
-    if (known) return;
-    packages.set(root, dir);
-    files.push([root, dir + "/pkg"]);
-    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-    for (const dep of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies })) {
-      mount(root, dir, dep);
-    }
-  }
-  for (const name of ["@clockgrove/groveconvert", "ajv", "ajv-formats", "csv-parse"])
-    mount(import.meta.dirname, "/app", name);
-  return { files, links };
-}
-
-let modules: ReturnType<typeof runtime> | undefined;
+let modules: ReturnType<typeof nodeRuntime> | undefined;
 type Assets = [string, string][];
 type Prepared = { mediaType: string; forecast?: Estimate };
 type Hosted = { model: string; route?: VisionRoute };
@@ -96,7 +57,10 @@ async function parse<T>(bytes: Uint8Array, request: Request): Promise<T> {
       {
         input: bytes,
         stdin: Buffer.from(JSON.stringify(request)),
-        runtime: (modules ??= runtime()),
+        runtime: (modules ??= nodeRuntime(
+          ["parser-worker", "canonical", "version", "errors"],
+          ["@clockgrove/groveconvert", "ajv", "ajv-formats", "csv-parse"],
+        )),
       },
     );
     if (code !== 0) throw new Error(stderr);

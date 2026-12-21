@@ -1,7 +1,9 @@
 import { access } from "node:fs/promises";
 import { missingPiece } from "../pieces.ts";
 import { GroveIndexError } from "../errors.ts";
-import type { Capture, CapturedPage, CaptureOptions } from "./capture.ts";
+import { inServer } from "../sandbox.ts";
+import { renderInSandbox } from "./browser.ts";
+import { serverCapture, type Capture, type CapturedPage, type CaptureOptions } from "./capture.ts";
 
 interface PageLike {
   goto(
@@ -120,7 +122,12 @@ export function playwrightCapture(options: PlaywrightCaptureOptions = {}): Captu
 
   return {
     id: "playwright",
+    [serverCapture]: (document, viewport, maxTiles) =>
+      renderInSandbox(options, document, viewport, maxTiles),
     async capture(url: string, { viewport }: CaptureOptions): Promise<CapturedPage> {
+      if (inServer()) {
+        return (await renderInSandbox(options, url, viewport, 0)).page;
+      }
       started ??= start();
       let browser: BrowserLike;
       try {
