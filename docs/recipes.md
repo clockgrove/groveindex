@@ -131,7 +131,7 @@ The remote index has the same methods and errors as the local one. Serve over TL
 
 ## Keep the index in object storage
 
-The index's rows can live in an S3-compatible bucket, Google Cloud Storage or Azure Blob Storage. The lock and coordination stay in `dir`. Credentials come only from the environment variables you name.
+The index's rows can live in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3 (`s3://`). The lock and coordination stay in `dir`. Credentials come only from the environment variables you name.
 
 ```ts
 import { loadSiglip2, openIndex } from "@clockgrove/groveindex";
