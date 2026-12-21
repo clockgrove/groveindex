@@ -15,7 +15,7 @@ import type * as Lance from "@lancedb/lancedb";
 import type { Retention } from "./hosted/route.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { sha256Hex } from "./source.ts";
-import { checkFields, FIXED_COLUMNS, VECTOR_COLUMN_PREFIX } from "./store.ts";
+import { checkFields, FIXED_COLUMNS, resetOriginPaths, VECTOR_COLUMN_PREFIX } from "./store.ts";
 import { compileFilter } from "./where.ts";
 import type {
   SidecarFields,
@@ -560,12 +560,16 @@ export class LanceStore implements Store {
 
   async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
     if (!(await this.table(this.rowsName, "read"))) return;
-    const t = await this.table(this.sourcesName, "read");
+    yield* this.paths(
+      this.sourcesName,
+      `tree = ${sqlString(tree)} AND origin = ${sqlString(origin)}`,
+    );
+  }
+
+  private async *paths(name: string, where: string): AsyncIterable<string[]> {
+    const t = await this.table(name, "read");
     if (!t) return;
-    const query = t
-      .query()
-      .select(["path"])
-      .where(`tree = ${sqlString(tree)} AND origin = ${sqlString(origin)}`);
+    const query = t.query().select(["path"]).where(where);
     for await (const batch of query) {
       const paths = batch.getChild("path");
       if (!paths) continue;
@@ -721,11 +725,22 @@ export class LanceStore implements Store {
   }
 
   async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
-    for await (const paths of this.sourcePaths(tree, origin)) {
-      await this.removePaths(tree, paths);
-      await this.removeSources(tree, paths);
-    }
-    await this.clearBuild(tree, o);
+    const scope = `tree = ${sqlString(tree)}`;
+    return resetOriginPaths(
+      this,
+      tree,
+      origin,
+      this.paths(this.rowsName, scope),
+      async (paths) => {
+        const keep = new Set<string>();
+        const where = `${scope} AND origin != ${sqlString(origin)} AND path IN (${sqlList(paths)})`;
+        for await (const page of this.paths(this.sourcesName, where)) {
+          for (const path of page) keep.add(path);
+        }
+        return keep;
+      },
+      () => this.clearBuild(tree, o),
+    );
   }
 
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {

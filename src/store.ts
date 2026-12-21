@@ -222,7 +222,7 @@ export interface Store {
    * other trees and the embedder record stay. The caller holds the write lock.
    */
   resetTree(tree: string, o: { keepVectors: boolean }): Promise<void>;
-  /** As resetTree, but delete only the rows and sources belonging to one origin. */
+  /** As resetTree, preserving paths held by other origins. */
   resetOrigin?(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void>;
   /** Cached vectors of one embedder (`<id>@<revision>`), by `sha256` and `view`. */
   cachedVectors(
@@ -238,4 +238,25 @@ export interface Store {
   removeJobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
+}
+
+/** A failed write can leave searchable rows without a source. Only another origin's ledger entry protects a path. */
+export async function resetOriginPaths(
+  store: Store & Required<Pick<Store, "sourcePaths">>,
+  tree: string,
+  origin: string,
+  rows: AsyncIterable<string[]>,
+  protectedPaths: (paths: string[]) => Promise<Set<string>>,
+  clearBuild: () => Promise<void>,
+): Promise<void> {
+  for await (const page of rows) {
+    const paths = [...new Set(page)];
+    const keep = await protectedPaths(paths);
+    const remove = paths.filter((path) => !keep.has(path));
+    if (remove.length) await store.removePaths(tree, remove);
+  }
+  for await (const paths of store.sourcePaths(tree, origin)) {
+    await store.removeSources(tree, paths);
+  }
+  await clearBuild();
 }

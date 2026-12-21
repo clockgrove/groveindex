@@ -14,7 +14,7 @@ import type {
   Store,
   StoreQuery,
 } from "./store.ts";
-import { FIXED_COLUMNS } from "./store.ts";
+import { FIXED_COLUMNS, resetOriginPaths } from "./store.ts";
 
 const FIXED = FIXED_COLUMNS.filter(
   (c) =>
@@ -160,9 +160,21 @@ export class MemoryStore implements Store {
   }
 
   async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
+    yield* this.paths(this.sourceRows.values(), tree, origin);
+  }
+
+  private async *paths(
+    rows: Iterable<Row | SourceRow>,
+    tree: string,
+    origin?: string,
+  ): AsyncIterable<string[]> {
     let page: string[] = [];
-    for (const row of this.sourceRows.values()) {
-      if (row.tree !== tree || row.origin !== origin) continue;
+    for (const row of rows) {
+      if (
+        row.tree !== tree ||
+        (origin !== undefined && (!("origin" in row) || row.origin !== origin))
+      )
+        continue;
       page.push(row.path);
       if (page.length === 256) {
         yield page;
@@ -222,11 +234,19 @@ export class MemoryStore implements Store {
   }
 
   async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
-    for await (const paths of this.sourcePaths(tree, origin)) {
-      await this.removePaths(tree, paths);
-      await this.removeSources(tree, paths);
-    }
-    await this.clearBuild(tree, o);
+    return resetOriginPaths(
+      this,
+      tree,
+      origin,
+      this.paths(this.rows.values(), tree),
+      async (paths) =>
+        new Set(
+          (await this.sourcesByPaths(tree, paths))
+            .filter((s) => s.origin !== origin)
+            .map((s) => s.path),
+        ),
+      () => this.clearBuild(tree, o),
+    );
   }
 
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
