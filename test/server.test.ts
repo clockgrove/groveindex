@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
+import { connect } from "@lancedb/lancedb";
+import { Tenant } from "../src/tenant.ts";
 import { findAcross, type Index, type SyncRequest, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -83,6 +85,64 @@ describe("a GroveIndex server over loopback HTTP", () => {
     dirs.push(root);
     return withHead(root);
   }
+
+  it("refuses a newer format on describe through a served index wrapper", async (t) => {
+    const dir = await tempDir("wrapped");
+    dirs.push(dir);
+    const tenant = await Tenant.open({ store: { dir }, embedder: "scripted" });
+    t.after(() => tenant.close());
+    const index = tenant.served(tenant.indexes.get("default")!);
+    await index.put({ id: "note", markdown: LANTERN });
+    const db = await connect(dir);
+    try {
+      const table = await db.openTable("index_format");
+      await table.update({ values: { formatVersion: 2 } });
+      table.close();
+    } finally {
+      db.close();
+    }
+    const { url } = await serve(index);
+    const response = await fetch(url + "/v1/indexes/default/describe", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TEST_KEY}` },
+    });
+    assert.equal(response.status, 409);
+    const body = (await response.json()) as { error: { code: string } };
+    assert.equal(body.error.code, "index_format_unsupported");
+  });
+
+  it("admits the format check and read in one tenant slot", async (t) => {
+    const index = await local("project");
+    const server = await startServer({
+      indexes: [index],
+      key: TEST_KEY,
+      queryCaps: { maxConcurrentReads: 1 },
+    });
+    servers.push(server);
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const checks = t.mock.method(index, "format");
+    const describe = index.describe.bind(index);
+    t.mock.method(index, "describe", async () => {
+      entered.resolve();
+      await release.promise;
+      return describe();
+    });
+    const post = (op: string) =>
+      fetch(`${server.url}/v1/indexes/project/${op}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${TEST_KEY}` },
+      });
+    const first = post("describe");
+    await entered.promise;
+    try {
+      assert.equal((await post("status")).status, 429);
+      assert.equal(checks.mock.callCount(), 1);
+    } finally {
+      release.resolve();
+      assert.equal((await first).status, 200);
+    }
+  });
 
   it("refuses a missing or wrong key with unauthorized before any work", async () => {
     const inner = await local("project");

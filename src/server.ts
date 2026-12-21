@@ -19,7 +19,6 @@ import {
 import { GroveIndexError } from "./errors.ts";
 import { serverScope } from "./sandbox.ts";
 import { modalityOf } from "./indexer.ts";
-import { LocalIndex } from "./local.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import type { ViewKind } from "./source.ts";
 import {
@@ -272,14 +271,13 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         issues: parsed.error.issues,
       });
     }
-    // Even config-only operations must refuse an unreadable index before serving it.
-    if (raw instanceof LocalIndex) {
-      // A second writer must wait for the first to commit the format table's initial manifest.
-      if (op === "sync" || op === "put" || op === "remove") await tenant.queued(() => raw.format());
-      else await raw.format();
+    // Even configuration-only reads must check the root, inside the tenant's read slot.
+    const format = raw.format?.bind(raw);
+    if (format && (op === "sync" || op === "put" || op === "remove")) {
+      await tenant.queued(format);
     }
     // Validated above; the schemas mirror the contract's request types.
-    const index = tenant.served(raw);
+    const index = tenant.served(raw, format);
     const body = parsed.data as never;
     switch (op) {
       case "describe":

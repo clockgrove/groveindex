@@ -161,21 +161,27 @@ export class Tenant {
     }
   }
 
-  served(index: Index): Index & ExampleSearch {
+  served(index: Index, beforeRead?: () => Promise<unknown>): Index & ExampleSearch {
+    const read = <T>(work: () => Promise<T>) =>
+      this.read(async () => {
+        await beforeRead?.();
+        return work();
+      });
     return {
-      describe: () => this.read(() => index.describe()),
-      collections: () => this.read(() => index.collections()),
-      status: (options) => this.read(() => index.status(options)),
-      pending: (request) => this.read(() => index.pending(request)),
-      heldViews: (request) => this.read(() => index.heldViews(request)),
+      format: index.format?.bind(index),
+      describe: () => read(() => index.describe()),
+      collections: () => read(() => index.collections()),
+      status: (options) => read(() => index.status(options)),
+      pending: (request) => read(() => index.pending(request)),
+      heldViews: (request) => read(() => index.heldViews(request)),
       findWithExamples: (query, examples, resolve) =>
-        this.read(async () => {
+        read(async () => {
           const q = checkedQuery(this.caps, query);
           const like = await resolveExamples(this.caps, examples, resolve);
           return index.find({ ...q, like });
         }),
       find: (query) =>
-        this.read(() => {
+        read(() => {
           const { collections, ...q } = checkedQuery(this.caps, query);
           if (!collections) return index.find(q);
           if (new Set(collections).size !== collections.length)
@@ -191,11 +197,11 @@ export class Tenant {
           return findAcross(indexes, q);
         }),
       exampleVector: (...args) =>
-        this.read(() => {
+        read(() => {
           checkLike(this.caps, args[0]);
           return index.exampleVector(...args);
         }),
-      rank: (request) => this.read(() => index.rank(request)),
+      rank: (request) => read(() => index.rank(request)),
       sync: (request) => this.queued(() => index.sync(request)),
       put: (documents, options) => this.queued(() => index.put(documents, options)),
       remove: (ids) => this.queued(() => index.remove(ids)),

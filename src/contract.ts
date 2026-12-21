@@ -445,6 +445,8 @@ export interface IndexStatus {
 }
 
 export interface Index {
+  /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
+  format?(): Promise<IndexFormat | undefined>;
   /** Local source preparation only. Never sent to a remote index. */
   readonly passageModel?: PassageModel | undefined;
   describe(): Promise<IndexDescription>;
