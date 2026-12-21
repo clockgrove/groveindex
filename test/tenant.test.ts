@@ -75,7 +75,7 @@ it("startServer builds one default tenant and enforces its request byte limit af
   assert.equal((await post("{} ", "wrong")).status, 401);
   const exact = await post("{}");
   assert.equal(exact.status, 200);
-  assert.equal((await exact.json()).collection, "photos");
+  assert.equal(((await exact.json()) as { collection: string }).collection, "photos");
   const over = await post("{} ");
   assert.equal(over.status, 413);
   assert.deepEqual(await over.json(), {
