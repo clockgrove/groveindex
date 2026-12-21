@@ -231,6 +231,23 @@ export class LanceStore implements Store {
         str("segments"),
       ]);
     }
+    if (name === "ingest") {
+      return new Schema([
+        num("sequence"),
+        str("job", false),
+        str("collection", false),
+        str("id", false),
+        str("operation", false),
+        str("format", false),
+        str("embedder", false),
+        str("sha256"),
+        str("state", false),
+        num("attempts"),
+        num("retryAt"),
+        str("error"),
+        str("details"),
+      ]);
+    }
     if (name === EMBEDDER_TABLE) {
       return new Schema([
         num("position"),
@@ -439,6 +456,7 @@ export class LanceStore implements Store {
     if (name === layout.sourcesName) return ["tree", "path"];
     if (name === layout.builtName) return "tree";
     if (name === EMBEDDER_TABLE) return "position";
+    if (name === "ingest") return "sequence";
     return ["sha256", "view", "embedder"];
   }
 
@@ -874,6 +892,66 @@ export class LanceStore implements Store {
       "vectors",
       vectors.map((v) => ({ sha256: v.sha256, view: v.view, embedder, vec: Array.from(v.vec) })),
     );
+  }
+
+  async ingestRows(filter?: string | number[]) {
+    if (Array.isArray(filter) && !filter.length) return [];
+    const where =
+      typeof filter === "string"
+        ? `job = ${sqlString(filter)}`
+        : filter
+          ? `sequence IN (${filter.join(", ")})`
+          : "true";
+    return this.stagingRead(() => this.select("ingest", where));
+  }
+
+  async lastIngestSequence(): Promise<number> {
+    return this.stagingRead(async () => {
+      const table = await this.table("ingest", "read");
+      if (!table) return 0;
+      const [last] = await table
+        .query()
+        .select(["sequence"])
+        .orderBy({ columnName: "sequence", ascending: false })
+        .limit(1)
+        .toArray();
+      return last?.sequence ?? 0;
+    });
+  }
+
+  async supersededIngest(items: { collection: string; id: string; sequence: number }[]) {
+    return this.stagingRead(async () => {
+      const stale = new Set<number>();
+      if (!items.length) return stale;
+      const table = await this.table("ingest", "read");
+      if (!table) return stale;
+      const where = items
+        .map(
+          ({ collection, id, sequence }) =>
+            `(collection = ${sqlString(collection)} AND id = ${sqlString(id)} AND sequence > ${sequence})`,
+        )
+        .join(" OR ");
+      for await (const batch of table
+        .query()
+        .where(where)
+        .select(["collection", "id", "sequence"])) {
+        for (const row of batch) {
+          for (const item of items) {
+            if (
+              item.collection === row.collection &&
+              item.id === row.id &&
+              item.sequence < row.sequence
+            )
+              stale.add(item.sequence);
+          }
+        }
+      }
+      return stale;
+    });
+  }
+
+  putIngest(records: Record<string, unknown>[]) {
+    return this.mergeInto("ingest", records);
   }
 
   async jobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<JobRecord[]> {

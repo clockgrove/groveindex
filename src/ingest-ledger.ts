@@ -1,0 +1,123 @@
+import type { GroveIndexErrorCode } from "./errors.ts";
+import type { LanceStore } from "./lance-store.ts";
+import { acquireWriteLock } from "./lock.ts";
+
+export const INGEST_BATCH_SIZE = 64;
+
+export interface IngestInput {
+  job: string;
+  collection: string;
+  id: string;
+  operation: "put" | "remove";
+  format: string;
+  embedder: string;
+  sha256?: string;
+  details?: unknown;
+}
+
+export interface IngestItem extends IngestInput {
+  sequence: number;
+  state: "queued" | "converting" | "embedded" | "committed" | "failed" | "superseded" | "cancelled";
+  attempts: number;
+  retryAt: number;
+  error?: { code: GroveIndexErrorCode; message: string; hint?: string };
+}
+
+export type IngestPatch = Partial<
+  Pick<IngestItem, "attempts" | "retryAt" | "error" | "details" | "sha256">
+> & {
+  state?: Exclude<IngestItem["state"], "committed" | "superseded">;
+};
+
+function encode(item: IngestItem) {
+  return {
+    ...item,
+    sha256: item.sha256 ?? null,
+    details: JSON.stringify(item.details) ?? null,
+    error: JSON.stringify(item.error) ?? null,
+  };
+}
+
+function decode(row: Record<string, unknown>): IngestItem {
+  const { sha256, details, error, ...item } = row;
+  return {
+    ...item,
+    ...(sha256 != null && { sha256 }),
+    ...(details != null && { details: JSON.parse(String(details)) }),
+    ...(error != null && { error: JSON.parse(String(error)) }),
+  } as IngestItem;
+}
+
+export class IngestLedger {
+  private readonly store: LanceStore;
+
+  constructor(store: LanceStore) {
+    this.store = store;
+  }
+
+  async read(job?: string | number[]) {
+    if (Array.isArray(job) && job.some((n) => !Number.isSafeInteger(n) || n < 1))
+      throw new RangeError("Invalid ingest sequence");
+    return (await this.store.ingestRows(job)).map(decode).sort((a, b) => a.sequence - b.sequence);
+  }
+
+  private async write(size: number, stage: () => Promise<IngestItem[]>) {
+    if (!size) return [];
+    if (size > INGEST_BATCH_SIZE) throw new RangeError("Ingest batch too large");
+    const lock = await (this.store.usesLease
+      ? this.store.writerSlot()
+      : acquireWriteLock(this.store.dir));
+    try {
+      let changed: IngestItem[] = [];
+      await this.store.batch(async () => {
+        changed = await stage();
+        await this.store.putIngest(changed.map(encode));
+      });
+      return changed;
+    } finally {
+      await lock.release();
+    }
+  }
+
+  enqueue(inputs: IngestInput[]) {
+    return this.write(inputs.length, async () => {
+      let sequence = await this.store.lastIngestSequence();
+      if (!Number.isSafeInteger(sequence + inputs.length))
+        throw new RangeError("Ingest sequence exhausted");
+      return inputs.map<IngestItem>((input) => ({
+        ...input,
+        sequence: ++sequence,
+        state: "queued",
+        attempts: 0,
+        retryAt: 0,
+      }));
+    });
+  }
+
+  transition(sequences: number[], update: (item: IngestItem) => IngestPatch | undefined) {
+    return this.write(sequences.length, async () => {
+      const changed: IngestItem[] = [];
+      for (const item of await this.read(sequences)) {
+        if (item.state !== "queued" && item.state !== "converting" && item.state !== "embedded")
+          continue;
+        const patch = update(item);
+        if (patch) changed.push({ ...item, ...patch });
+      }
+      return changed;
+    });
+  }
+
+  /** Publish index mutations first so even a local retry can replay an interrupted fold. */
+  fold(sequences: number[], publish: (items: IngestItem[]) => Promise<void>) {
+    return this.write(sequences.length, async () => {
+      const items = (await this.read(sequences)).filter((item) => item.state === "embedded");
+      const stale = await this.store.supersededIngest(items);
+      const current = items.filter((item) => !stale.has(item.sequence));
+      if (current.length) await publish(current);
+      return items.map<IngestItem>((item) => ({
+        ...item,
+        state: stale.has(item.sequence) ? "superseded" : "committed",
+      }));
+    });
+  }
+}
