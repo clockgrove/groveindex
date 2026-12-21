@@ -405,6 +405,8 @@ A `PublicQuery` is `{ words, media?, example?, providers?, limit?, licences?, dr
 
 A `PublicHit` has `provider`, `media`, `id`, `title`, `landing`, `licence` (`"unknown"` when the provider reports none it recognises), `licenceVersion?`, `licenceUrl?`, `creator?`, `attribution`, `description?`, `backlink?`, `url?` (the image, audio or video file), `thumbnail?` (for video, its poster), `preview?` (an audio hit's clip), `duration?` (seconds), `credit?` (Openverse's `made using Openverse`), `rank`, `score` and `signals`. Titles, attribution and descriptions are the provider's text: `find_public` returns them under `shared`, as data.
 
+For video hits, `savePublic` writes the poster filename as `gidxPoster` in the sidecar. The folder source uses this marker to recognize the saved poster and omits it from searchable fields. Older unmarked posters are recognized only for built-in providers. Save older custom-provider hits again to keep `media` set to `video`.
+
 ## Audio helpers
 
 | Export                                   | What it is                                                                                          |

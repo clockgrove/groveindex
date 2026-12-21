@@ -68,6 +68,7 @@ export function serializeProvenance(fields: Record<string, unknown>): string {
     "creator",
     "media",
     "mediaUrl",
+    "gidxPoster",
   ];
   return `${JSON.stringify(fields, keys, 2)}\n`;
 }
@@ -177,6 +178,7 @@ export async function savePublic(
     ...(hit.url !== undefined && { mediaUrl: hit.url }),
   };
   await writeFile(path, bytes);
-  await writeFile(join(dir, `.${name}.public.json`), serializeProvenance(fields));
+  const provenance = media === "video" ? { ...fields, gidxPoster: name } : fields;
+  await writeFile(join(dir, `.${name}.public.json`), serializeProvenance(provenance));
   return { id: posix.join("public", safeName(provider.id), name), path, fields, calls };
 }

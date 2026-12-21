@@ -135,3 +135,28 @@ test("pendingFolder propagates malformed sidecar errors", () =>
     await writeFile(join(folder, ".a.txt.public.json"), "{");
     await assert.rejects(pendingFolder(index, folder, { state }), { code: "invalid_input" });
   }));
+
+test("unmarked custom metadata in the exact legacy save format cannot override media", async () => {
+  const root = await tempDir("sidecar-unmarked");
+  try {
+    const dir = join(root, "public", "custom");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "a.jpg"), "image");
+    const metadata = {
+      provider: "custom",
+      licence: "by",
+      attribution: "Ana",
+      landing: "https://example.org/a",
+      media: "video",
+    };
+    await writeFile(join(dir, ".a.jpg.public.json"), `${JSON.stringify(metadata, null, 2)}\n`);
+    const leftOut: unknown[] = [];
+    const [doc] = await folderSource(root, { onLeftOut: (entry) => leftOut.push(entry) }).list();
+    assert.equal(doc?.fields?.media, "image");
+    assert.deepEqual(leftOut, [
+      { id: "public/custom/a.jpg", field: "media", reason: "reserved_field" },
+    ]);
+  } finally {
+    await cleanup(root);
+  }
+});

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { encodeWav } from "../src/audio.ts";
 import { folderSource } from "../src/folder.ts";
@@ -282,5 +282,56 @@ test("saved posters retain video provenance for fallback extensions and parent l
         ["library/public/openverse/poster.jpg", "video"],
       ],
     );
+  });
+});
+
+test("savePublic marks custom posters with the saved filename", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    const [first] = providers;
+    assert.ok(first);
+    await savePublic(
+      {
+        provider: "custom",
+        id: "a",
+        title: "video",
+        thumbnail: server.base + "/poster",
+        ...licence,
+        media: "video",
+      },
+      { folder, providers: [{ ...first, id: "custom" }] },
+    );
+    const path = folder + "/public/custom/.a.jpg.public.json";
+    assert.equal(JSON.parse(await readFile(path, "utf8")).gidxPoster, "a.jpg");
+    const [doc] = await folderSource(folder).list();
+    assert.equal(doc?.fields?.media, "video");
+    assert.equal(doc?.sidecar?.gidxPoster, undefined);
+  });
+});
+
+test("legacy CLI posters retain video but a mismatched poster filename rejects media", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    const { fields } = await savePublic(
+      {
+        provider: "openverse",
+        id: "a",
+        title: "video",
+        thumbnail: server.base + "/poster",
+        ...licence,
+        media: "video",
+      },
+      { folder, providers },
+    );
+    const path = folder + "/public/openverse/.a.jpg.public.json";
+    await writeFile(path, `${JSON.stringify(fields, null, 2)}\n`);
+    const [legacy] = await folderSource(folder).list();
+    assert.equal(legacy?.fields?.media, "video");
+    await writeFile(path, `${JSON.stringify({ ...fields, gidxPoster: "b.jpg" }, null, 2)}\n`);
+    const leftOut: unknown[] = [];
+    const [doc] = await folderSource(folder, { onLeftOut: (entry) => leftOut.push(entry) }).list();
+    assert.equal(doc?.fields?.media, "image");
+    assert.equal(doc?.sidecar?.gidxPoster, "b.jpg");
+    assert.deepEqual(leftOut, [
+      { id: "public/openverse/a.jpg", field: "media", reason: "reserved_field" },
+    ]);
   });
 });
