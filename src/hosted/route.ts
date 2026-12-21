@@ -1,13 +1,14 @@
 import type { EmbedderInput } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
 
-/** Whether a gateway or openrouter request asks for zero data retention, or accepts the serving host's own terms. */
+/** Whether a gateway request asks for zero data retention, or accepts the serving host's own terms. */
 export type Retention = "zero" | "provider-terms";
 
 /** What a hosted model may take: the engine's inputs, and document pages (each a page image). */
 export type HostedInput = EmbedderInput | "document";
 
 export type RouteName =
+  | "cloudflare"
   | "gateway"
   | "openrouter"
   | "openai"
@@ -20,6 +21,7 @@ export type RouteName =
   | "twelvelabs";
 
 export const ROUTE_NAMES: readonly RouteName[] = [
+  "cloudflare",
   "gateway",
   "openrouter",
   "openai",
@@ -48,6 +50,7 @@ export interface RouteContext {
   retention: Retention;
   fetch: typeof fetch;
   region?: string;
+  cloudflare?: { accountId: string; gatewayId: string };
   /** Route only to providers that do not collect data (openrouter only). */
   dataCollection?: "deny";
   /** The OpenRouter provider slug to pin (openrouter only). */
@@ -103,6 +106,8 @@ export async function loadRoute(name: RouteName): Promise<RouteFactory> {
       return (await import("./routes/bedrock.ts")).bedrock;
     case "mistral":
       return (await import("./routes/mistral.ts")).mistral;
+    case "cloudflare":
+      return (await import("./routes/cloudflare.ts")).cloudflare;
     case "jina":
       return (await import("./routes/jina.ts")).jina;
     case "twelvelabs":
@@ -129,6 +134,8 @@ export class HttpStatusError extends Error {
     );
   }
 }
+
+export class RejectedKeyError extends HttpStatusError {}
 
 function headersRecord(h: unknown): Record<string, string> {
   const out: Record<string, string> = {};
@@ -167,7 +174,7 @@ export function keyRejected(err: unknown, depth = 0): boolean {
   if (!err || typeof err !== "object" || depth > 4) return false;
   const e = err as Record<string, unknown>;
   const status = statusOf(e);
-  if (status === 401) return true;
+  if (status === 401 || err instanceof RejectedKeyError) return true;
   if (status === 403 && AWS_REJECTED.has(String(e.name))) return true;
   if (status === 400 && `${e.message} ${e.responseBody ?? ""}`.includes("API_KEY_INVALID")) {
     return true;

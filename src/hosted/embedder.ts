@@ -13,12 +13,14 @@ import {
   openrouterProvider,
   ROUTES,
 } from "./catalog.ts";
+import { pricesFor } from "./prices.ts";
 import {
   type HostedInput,
   loadRoute,
   type Retention,
   type RouteClient,
   type RouteCost,
+  type RouteContext,
   type RouteFactory,
   type RouteName,
   type RouteUsage,
@@ -42,6 +44,9 @@ export interface HostedOptions {
   fetch?: typeof fetch;
   baseURL?: string;
   region?: string;
+  /** Cloudflare identifier variable names, defaulting to CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID. */
+  accountIdEnv?: string;
+  gatewayIdEnv?: string;
   /**
    * The model's own tokenizer, when the caller has one: tokens of one text. With it `pending()`
    * counts tokens and prices text from the table; without it text has no price (`"unknown"`).
@@ -54,7 +59,7 @@ export interface HostedOptions {
   /** The OpenRouter provider slug to pin; openrouter only. Default: the one docs/openrouter.md lists; required for a model it does not list. */
   provider?: string;
   /**
-   * `"zero"` (default) asks the gateway and openrouter routes for zero data retention; a model with no such host fails with its typed error.
+   * `"zero"` (default) asks the cloudflare, gateway and openrouter routes for zero data retention; a model with no such host fails with its typed error.
    * `"provider-terms"` omits that request, so inputs go under the serving host's own retention terms (openrouter pins the catalog's retaining host where it has one).
    * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`.
    */
@@ -144,6 +149,7 @@ class Hosted implements HostedEmbedder {
   /** One page image per item. */
   embedDocuments?: (pages: Uint8Array[]) => Promise<Float32Array[]>;
   #key: string;
+  #cloudflare?: RouteContext["cloudflare"];
   #options: HostedOptions;
   #factory: RouteFactory | undefined;
   #limit: number;
@@ -174,7 +180,12 @@ class Hosted implements HostedEmbedder {
     if (retention !== "zero" && retention !== "provider-terms") {
       throw new GroveIndexError("invalid_input", 'retention must be "zero" or "provider-terms"');
     }
-    if (route !== "gateway" && route !== "openrouter" && retention !== "provider-terms") {
+    if (
+      route !== "cloudflare" &&
+      route !== "gateway" &&
+      route !== "openrouter" &&
+      retention !== "provider-terms"
+    ) {
       throw new GroveIndexError(
         "invalid_input",
         `the ${route} route sends inputs under the caller's own ${route} account's retention terms; give retention: "provider-terms"`,
@@ -218,6 +229,38 @@ class Hosted implements HostedEmbedder {
       throw new GroveIndexError("invalid_input", 'dataCollection must be "deny"');
     }
     const known = catalogModel(route, vendor, model);
+    if (route === "cloudflare") {
+      if (!known || options.baseURL !== undefined) {
+        throw new GroveIndexError(
+          "invalid_input",
+          "cloudflare requires a catalog model and its fixed API endpoint",
+        );
+      }
+      const rows = pricesFor(route, vendor, model);
+      for (const input of options.inputs ?? known.inputs) {
+        if (!rows.some((r) => r.input === input && typeof r.usd === "number")) {
+          throw new GroveIndexError(
+            "invalid_input",
+            `${model} has no cloudflare price for ${input}`,
+          );
+        }
+      }
+      const identifier = (name: string) => {
+        const value = (options.env ?? process.env)[name];
+        if (!value)
+          throw new GroveIndexError(
+            "credential_missing",
+            `the environment variable ${name} is not set`,
+          );
+        if (!/^[a-zA-Z0-9_-]+$/.test(value))
+          throw new GroveIndexError("invalid_input", `invalid Cloudflare identifier in ${name}`);
+        return value;
+      };
+      this.#cloudflare = {
+        accountId: identifier(options.accountIdEnv ?? "CLOUDFLARE_ACCOUNT_ID"),
+        gatewayId: identifier(options.gatewayIdEnv ?? "CLOUDFLARE_GATEWAY_ID"),
+      };
+    }
     const dimension = options.dimension ?? known?.dims;
     if (dimension === undefined) {
       throw new GroveIndexError(
@@ -245,7 +288,7 @@ class Hosted implements HostedEmbedder {
       throw new GroveIndexError("invalid_input", "a hosted embedder must take text");
     }
     this.#key = key;
-    this.#options = options;
+    this.#options = route === "cloudflare" ? { ...options, key: { ...options.key } } : options;
     this.#factory = seam.factory;
     this.#seam = seam;
     this.#concurrency = ROUTES[route].concurrency;
@@ -475,6 +518,7 @@ class Hosted implements HostedEmbedder {
     const factory = this.#factory ?? (await loadRoute(o.route));
     return factory({
       key: this.#key,
+      ...(this.#cloudflare && { cloudflare: this.#cloudflare }),
       vendor: o.vendor,
       model: o.model,
       dimension: this.dimension,

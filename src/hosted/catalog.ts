@@ -11,6 +11,13 @@ export interface RouteInfo {
 }
 
 export const ROUTES: Record<RouteName, RouteInfo> = {
+  cloudflare: {
+    baseURL: "https://api.cloudflare.com/client/v4",
+    maxInputs: 1,
+    concurrency: 1,
+    source:
+      "https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/ (one input per request here)",
+  },
   openai: {
     baseURL: "https://api.openai.com/v1",
     maxInputs: 2048,
@@ -128,6 +135,7 @@ export interface CatalogModel {
   version: string;
   inputs: HostedInput[];
   dims: number;
+  contextTokens?: number;
   /** Other dimensions the model can be asked for. */
   allowedDims: number[];
   dtype: "float32";
@@ -181,6 +189,23 @@ const OPENROUTER: [string, string, number, EmbedderInput[], number[], string, st
 ];
 
 export const CATALOG: readonly CatalogModel[] = [
+  { ...m("cloudflare", "baai", "bge-small-en-v1.5", 384), contextTokens: 512 },
+  { ...m("cloudflare", "baai", "bge-base-en-v1.5", 768), contextTokens: 512 },
+  { ...m("cloudflare", "baai", "bge-large-en-v1.5", 1024), contextTokens: 512 },
+  { ...m("cloudflare", "baai", "bge-m3", 1024), contextTokens: 60000 },
+  { ...m("cloudflare", "pfnet", "plamo-embedding-1b", 2048), contextTokens: 4096 },
+  { ...m("cloudflare", "qwen", "qwen3-embedding-0.6b", 1024), contextTokens: 8192 },
+  {
+    ...m(
+      "cloudflare",
+      "google",
+      "embeddinggemma-2",
+      768,
+      ["text", "image", "audio", "video"],
+      [128, 256, 512],
+    ),
+    contextTokens: 8192,
+  },
   m("openai", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m(
     "google",
