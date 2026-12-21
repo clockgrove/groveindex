@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { GroveIndexError } from "../src/errors.ts";
+import { inServer, runSandbox, serverScope } from "../src/sandbox.ts";
+
+test("server scope follows only the request", async () => {
+  const inside = serverScope(async () => {
+    await Promise.resolve();
+    return inServer();
+  });
+  assert.equal(inServer(), false);
+  assert.equal(await inside, true);
+});
+
+test("a non-root parser has empty environment, private scratch, no host files or network", async () => {
+  const probe = `
+    const fs = require("node:fs");
+    const net = require("node:net");
+    fs.writeFileSync("private", "test", {flag:"wx"});
+    const client = net.connect(80, "127.0.0.1");
+    client.on("connect", () => process.exit(1));
+    client.on("error", (error) => {
+      console.log(JSON.stringify({
+        uid: process.getuid(), env: process.env, cwd: process.cwd(),
+        passwordFile: fs.existsSync("/etc/passwd"), network: error.code,
+        input: fs.readFileSync("/input.mp4","utf8")
+      }));
+    });
+  `;
+  process.env.GROVEINDEX_TEST_SIGNING_KEY = "parent-only";
+  try {
+    for (const input of ["one", "two"]) {
+      const result = await runSandbox(process.execPath, ["-e", probe], {
+        input: Buffer.from(input),
+      });
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(JSON.parse(Buffer.from(result.stdout).toString()), {
+        uid: process.getuid?.(),
+        env: {},
+        cwd: "/tmp",
+        passwordFile: false,
+        network: "ENETUNREACH",
+        input,
+      });
+    }
+  } finally {
+    delete process.env.GROVEINDEX_TEST_SIGNING_KEY;
+  }
+});
+
+test("the deadline kills the parser and fails its item", async () => {
+  await assert.rejects(
+    runSandbox(process.execPath, ["-e", "for (;;) {}"], { timeoutMs: 500 }),
+    (e) =>
+      e instanceof GroveIndexError &&
+      e.code === "decode_failed" &&
+      e.details.reason === "timed out",
+  );
+});
+
+test("the address space cap terminates an oversized parser with a typed error", async () => {
+  await assert.rejects(
+    runSandbox(
+      process.execPath,
+      ["--abort-on-uncaught-exception", "-e", "Buffer.alloc(3 * 1024 ** 3)"],
+      { timeoutMs: 5000 },
+    ),
+    (e) =>
+      e instanceof GroveIndexError &&
+      e.code === "decode_failed" &&
+      String(e.details.reason).startsWith("terminated"),
+  );
+});

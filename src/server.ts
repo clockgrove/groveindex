@@ -17,6 +17,7 @@ import {
   toBase64,
 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import { serverScope } from "./sandbox.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import type { ViewKind } from "./source.ts";
@@ -196,7 +197,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       );
     }
     c.set("tenant", tenant);
-    await next();
+    await serverScope(next);
   });
   app.use(
     "*",
