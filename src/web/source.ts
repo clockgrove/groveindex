@@ -6,6 +6,7 @@
  */
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { inServer } from "../sandbox.ts";
 import { wrapText } from "../canonical.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
@@ -18,7 +19,16 @@ import {
 import type { Fields } from "../store.ts";
 import type { PassageModel } from "../passages.ts";
 import { viewsOf } from "../views.ts";
-import { type Capture, DEFAULT_VIEWPORT, MAX_TILES, pageTiles, type Viewport } from "./capture.ts";
+import {
+  type Capture,
+  type CapturedPage,
+  DEFAULT_VIEWPORT,
+  MAX_TILES,
+  pageTiles,
+  serverCapture,
+  type ProcessedPage,
+  type Viewport,
+} from "./capture.ts";
 import { extractMarkdown } from "./extract.ts";
 import { listWeb } from "./list.ts";
 import { robotsGate, WEB_USER_AGENT } from "./robots.ts";
@@ -75,6 +85,7 @@ export function webPageDir(stateDir: string, url: string): string {
 }
 
 interface Fetched {
+  url: string;
   status: number;
   headers: Headers;
   body: string;
@@ -134,9 +145,14 @@ export function webSource(o: WebSourceOptions): Source {
     });
     if (response.status === 304) {
       await response.body?.cancel();
-      return { status: 304, headers: response.headers, body: "" };
+      return { url: response.url || url, status: 304, headers: response.headers, body: "" };
     }
-    return { status: response.status, headers: response.headers, body: await response.text() };
+    return {
+      url: response.url || url,
+      status: response.status,
+      headers: response.headers,
+      body: await response.text(),
+    };
   };
 
   return {
@@ -243,14 +259,35 @@ export function webSource(o: WebSourceOptions): Source {
 
           capture ??= o.capture();
           started ??= await capture;
-          const page = await started.capture(url, { viewport });
+          let processed: ProcessedPage | undefined;
+          let page: CapturedPage;
+          const maxTiles = o.maxTiles ?? MAX_TILES;
+          if (inServer() && started[serverCapture]) {
+            fetched ??= await get(url, {});
+            if (fetched.status >= 400) {
+              refused(fetched.status);
+              continue;
+            }
+            processed = await started[serverCapture](
+              { ...fetched, headers: Object.fromEntries(fetched.headers) },
+              viewport,
+              maxTiles,
+            );
+            page = processed.page;
+          } else {
+            page = await started.capture(url, { viewport });
+          }
           if (page.status >= 400) {
             refused(page.status);
             continue;
           }
-          const extracted = await extractMarkdown(page.html, page.finalUrl);
+          const extracted = processed
+            ? processed.extracted
+            : await extractMarkdown(page.html, page.finalUrl);
           const title = page.title || extracted.title || url;
-          const tiles = pageTiles(page.fullPage, viewport.height, o.maxTiles ?? MAX_TILES);
+          const tiles = processed
+            ? processed.tiles
+            : pageTiles(page.fullPage, viewport.height, maxTiles);
           const version = sha256Hex(
             JSON.stringify({
               markdown: extracted.markdown,

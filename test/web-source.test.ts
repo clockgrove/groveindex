@@ -5,6 +5,8 @@ import { after, before, describe, it } from "node:test";
 import { syncSource } from "../src/contract.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { serverScope } from "../src/sandbox.ts";
+import { serverCapture, type Capture } from "../src/web/capture.ts";
 import { ScriptedCapture } from "../src/web/scripted-capture.ts";
 import { WEB_FIELDS, WEB_ORIGIN, webPageDir, webSource } from "../src/web/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -70,6 +72,57 @@ function reset(pages: WebFixture["pages"]) {
 }
 
 describe("a web source", () => {
+  it("reuses server responses for a stand-in capture, including forced sitemap pages", async () => {
+    const html = article("A", ["One", "words"]);
+    reset({ "/a": { html, etag: '"v1"', lastmod: "2026-01-01" } });
+    web.sitemap.on = true;
+    const s = await setup();
+    const url = web.url("/a");
+    let renders = 0;
+    const adapter: Capture = {
+      id: "fixture",
+      async capture() {
+        assert.fail("server capture cannot navigate independently");
+      },
+      async [serverCapture](document, size, maxTiles) {
+        renders++;
+        assert.equal(document.url, url);
+        assert.equal(document.body, html);
+        assert.equal(document.headers.etag, '"v1"');
+        assert.equal(document.status, 200);
+        assert.deepEqual(size, viewport);
+        assert.equal(maxTiles, 1);
+        return {
+          page: {
+            finalUrl: url,
+            status: 200,
+            headers: {},
+            html,
+            title: "A",
+            viewport: new Uint8Array(),
+            fullPage: new Uint8Array(),
+          },
+          extracted: { markdown: "Rendered", title: "A" },
+          tiles: [],
+        };
+      },
+    };
+    const options = { capture: () => adapter, maxTiles: 1 };
+    await serverScope(async () => {
+      const source = s.make({ ...options, urls: [url] });
+      await source.list();
+      await source.list();
+      assert.equal(renders, 1);
+      await s.make({ ...options, sitemap: web.url("/sitemap.xml"), force: true }).list();
+    });
+    assert.equal(renders, 2);
+    assert.deepEqual(
+      web.requests.filter((r) => r.path === "/a").map((r) => r.headers["if-none-match"]),
+      [undefined, '"v1"', undefined],
+    );
+    assert.equal(await readFile(join(webPageDir(s.stateDir, url), "page.md"), "utf8"), "Rendered");
+  });
+
   it("lists the pages of a URL file and a sitemap and follows no links", async () => {
     reset({
       "/a": { html: `${article("Alpha", ["One", "alpha words"])}<a href="/linked">more</a>` },
