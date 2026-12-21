@@ -8,6 +8,7 @@ import {
   type StoreAdapter,
   type StoreError,
 } from "@clockgrove/grovestore";
+import { readOptions } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type CredentialsEnv, credentialValues, settingsInvalid } from "./open-store.ts";
 
@@ -137,7 +138,16 @@ export async function openBlobSource(settings: BlobSourceSettings): Promise<Blob
     store = await openBlobStore(target, {
       ...(settings.adapters !== undefined && { adapters: settings.adapters }),
       credentialSources,
-      ...(settings.fetch !== undefined && { fetch: settings.fetch }),
+      fetch(input, init) {
+        const request = settings.fetch ?? fetch;
+        const { signal } = readOptions();
+        if (!signal) return request(input, init);
+        const existing = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+        return request(input, {
+          ...init,
+          signal: existing ? AbortSignal.any([existing, signal]) : signal,
+        });
+      },
     });
   } catch (cause) {
     if (isStoreError(cause)) throw openFailure(settings, cause);

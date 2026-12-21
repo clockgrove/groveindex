@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { LocalIndex } from "../src/local.ts";
+import { MemoryStore } from "../src/memory-store.ts";
 import { RemoteIndex } from "../src/remote-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
+import { sha256Hex } from "../src/source.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -38,4 +42,65 @@ test("get, list and media honor cancellation locally and deadlines over HTTP", a
     assert.deepEqual(Object.keys(body), ["error"]);
     assert.equal(body.error.code, "deadline_exceeded");
   }
+});
+
+test("media deadline disconnects an in-flight HTTPS blob download", {
+  timeout: 5000,
+}, async (t) => {
+  const disconnected = Promise.withResolvers<void>();
+  const upstream = createServer((_req, res) => {
+    res.once("close", () => disconnected.resolve());
+    res.write("partial");
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  t.after(() => {
+    upstream.closeAllConnections();
+    return upstream[Symbol.asyncDispose]();
+  });
+  const address = upstream.address();
+  assert.ok(address && typeof address !== "string");
+  const local = await LocalIndex.open({
+    dir: ".",
+    store: new MemoryStore(),
+    fields: {},
+    embedder: new ScriptedEmbedder(),
+  });
+  const sha256 = sha256Hex("doc");
+  await local.sync({
+    documents: [
+      {
+        id: "doc",
+        uri: "doc://doc",
+        version: "1",
+        fields: {},
+        content: {
+          sha256,
+          views: [{ view: "v", sha256, image: Buffer.from("doc").toString("base64") }],
+        },
+      },
+    ],
+  });
+  const server = await startServer({
+    indexes: [local],
+    keys,
+    blobSource: {
+      uri: "https://blobs.example",
+      fetch: (_url, init) => fetch(`http://127.0.0.1:${address.port}`, init),
+    },
+  });
+  t.after(async () => {
+    await server.close();
+    local.close();
+  });
+  const response = await fetch(server.url + "/v1/indexes/default/media", {
+    method: "POST",
+    headers: { authorization: `Bearer ${bearer}` },
+    body: JSON.stringify({ sha256, deadlineMs: 500 }),
+  });
+  assert.equal(response.status, 504);
+  const body = (await response.json()) as { error: { code: string } };
+  assert.deepEqual(Object.keys(body), ["error"]);
+  assert.equal(body.error.code, "deadline_exceeded");
+  await disconnected.promise;
 });
