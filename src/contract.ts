@@ -372,11 +372,11 @@ export interface StoredDocument {
   metadata?: Record<string, unknown>;
 }
 
-export interface GetRequest extends Pick<FindQuery, "where" | "filter"> {
+export interface GetRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   id: string;
 }
 
-export interface ListRequest extends Pick<FindQuery, "where" | "filter"> {
+export interface ListRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   offset?: number;
   limit?: number;
 }
@@ -488,7 +488,7 @@ export interface Index {
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
   list(request?: ListRequest): Promise<ListResult>;
-  hasMedia?(request: { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
+  hasMedia?(request: ReadOptions & { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
   /** Delegate a joint query when only the server can inspect the collections' spaces. */
   findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;

@@ -75,7 +75,7 @@ The response contains `hits`, `fresh` and `indexes`. When it also has `nextCurso
 
 ## Read deadlines
 
-For `find`, `rank`, `status`, `describe`, `pending`, `held-views`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
+For `find`, `rank`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
 
 The budget is a nonnegative integer in milliseconds. Zero expires immediately. If time runs out, the server returns HTTP 504 with code `deadline_exceeded` and no partial result.
 
@@ -86,7 +86,7 @@ Before sending traffic, call `POST /v1/indexes/{collection}/warm` with the API k
 Both probes return an empty body and require no API key.
 
 - `GET /healthz` returns 200 while the process is up.
-- `GET /readyz` returns 200 when the store root is reachable and all served collections' query models are loaded, or 503 otherwise. Probing doesn't load models. Whisper loads lazily and plays no part in readiness.
+- `GET /readyz` returns 200 when the store root is reachable and all served collections' query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.
 

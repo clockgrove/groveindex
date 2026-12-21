@@ -173,7 +173,7 @@ const exampleVector = z.object({
   space: z.string().optional(),
   embedQuery: z.boolean().optional(),
 });
-const read = findQuery.pick({ where: true, filter: true });
+const read = findQuery.pick({ where: true, filter: true }).extend(budget);
 const rank = z.object({ ids: z.array(z.string()), filter: z.array(filterTerm).optional() });
 
 /** A document put over the wire: the server reads no path, so it has no `file`. */
@@ -230,7 +230,7 @@ export interface RequestBodies {
   rank: RankRequest;
   get: GetRequest;
   list: ListRequest;
-  media: { sha256: string; filter?: FilterTerm[] };
+  media: Budget & { sha256: string; filter?: FilterTerm[] };
   put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
   remove: { ids: string | string[] };
 }
@@ -250,7 +250,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
     limit: z.number().int().positive().optional(),
     offset: z.number().int().nonnegative().optional(),
   }),
-  media: z.object({ sha256: hash, filter: z.array(filterTerm).optional() }),
+  media: z.object({ ...budget, sha256: hash, filter: z.array(filterTerm).optional() }),
   put,
   remove,
 };

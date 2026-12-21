@@ -209,11 +209,11 @@ export class RemoteIndex implements Index {
   }
 
   get(request: GetRequest): Promise<StoredDocument | null> {
-    return this.call("get", request);
+    return this.read("get", request);
   }
 
   list(request: ListRequest = {}): Promise<ListResult> {
-    return this.call("list", request);
+    return this.read("list", request);
   }
 
   async find(query: FindQuery): Promise<FindResult> {

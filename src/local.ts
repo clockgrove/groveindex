@@ -831,6 +831,8 @@ export class LocalIndex implements Index {
 
   async get(request: GetRequest): Promise<StoredDocument | null> {
     const { documents } = await this.list({
+      deadlineMs: request.deadlineMs,
+      signal: request.signal,
       where: request.where,
       filter: [...(request.filter ?? []), { field: "id", op: "=", value: request.id }],
       limit: 1,
@@ -839,6 +841,10 @@ export class LocalIndex implements Index {
   }
 
   async list(request: ListRequest = {}): Promise<ListResult> {
+    return withDeadline(request, () => this.readList(request));
+  }
+
+  private async readList(request: ListRequest): Promise<ListResult> {
     const { offset = 0, limit = 20 } = request;
     if (
       !Number.isSafeInteger(offset) ||
@@ -850,7 +856,9 @@ export class LocalIndex implements Index {
       throw invalid("Expected a non-negative offset and a limit from 1 to 1000.");
     }
     const filter = await this.storeTerms(request);
+    checkDeadline();
     const rows = await this.store.query({ filter, limit: Number.MAX_SAFE_INTEGER });
+    checkDeadline();
     const unique = bestViewPerDocument(rows).sort(({ row: a }, { row: b }) =>
       a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
     );
@@ -864,14 +872,19 @@ export class LocalIndex implements Index {
     return { documents, ...(end < unique.length && { nextOffset: end }) };
   }
 
-  async hasMedia(request: { sha256: string; filter?: FilterTerm[] }): Promise<boolean> {
-    const filter = await this.storeTerms(request);
-    const rows = await this.store.query({
-      filter: [...filter, { field: "sha256", op: "=", value: request.sha256 }],
-      kinds: ["image", "audio", "video"],
-      limit: 1,
+  async hasMedia(
+    request: ReadOptions & { sha256: string; filter?: FilterTerm[] },
+  ): Promise<boolean> {
+    return withDeadline(request, async () => {
+      const filter = await this.storeTerms(request);
+      checkDeadline();
+      const rows = await this.store.query({
+        filter: [...filter, { field: "sha256", op: "=", value: request.sha256 }],
+        kinds: ["image", "audio", "video"],
+        limit: 1,
+      });
+      return rows.length > 0;
     });
-    return rows.length > 0;
   }
 
   async find(q: FindQuery): Promise<FindResult> {

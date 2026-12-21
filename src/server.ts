@@ -1,5 +1,5 @@
 /** A GroveIndex server: indexes of the contract behind HTTP, with public health probes. */
-import { type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
+import { checkDeadline, type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
 import {
   credentials,
   checkAccessFields,
@@ -99,7 +99,9 @@ async function readBlob(
   source: BlobSource,
   p: { id?: string; view?: string; sha256: string },
 ): Promise<Uint8Array> {
+  checkDeadline();
   const read = await source.read(p.sha256);
+  checkDeadline();
   if (!read.found && read.reason === "mismatch") {
     throw new GroveIndexError("hash_mismatch", `The blob source's bytes for ${p.sha256} differ.`, {
       details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view },
