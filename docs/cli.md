@@ -46,6 +46,7 @@ With the default `siglip2`, every command that opens the local index also adds t
 | `gidx index [folder]`    | Bring the index up to date with the folder                          |
 | `gidx find [words...]`   | Find documents by words, example files, indexed documents, or a mix |
 | `gidx rank <ids...>`     | Order documents by distance from the rest, most distant first       |
+| `gidx warm`              | Open existing tables and load query models                          |
 | `gidx status`            | Show the index's state                                              |
 | `gidx collections`       | List the collections in a store                                     |
 | `gidx put [file]`        | Index documents you hand over, by id                                |
@@ -237,6 +238,15 @@ Orders the given documents by the distance of each from the rest, most distant f
 
 Only documents with an image or audio view count. An id that is not indexed, or a text-only document, is skipped. With fewer than three such documents the ranking is empty, and the command prints a blank line.
 
+### gidx warm
+
+```sh
+gidx warm --index ./my-index
+GROVEINDEX_API_KEY=change-me gidx --remote http://127.0.0.1:7700 warm
+```
+
+Opens existing tables and loads the query models for the selected collection. Use `--remote` to warm the running server before sending traffic. Local handles and models last only for the CLI process. See [warm-up and health](server.md#warm-up-and-health) for readiness checks.
+
 ### gidx status
 
 ```sh
@@ -403,7 +413,7 @@ GROVEINDEX_API_KEY=change-me gidx serve --folder ~/photos --port 7700
 GROVEINDEX_API_KEY=change-me gidx --remote http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `warm`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
 
 | Option                                | Default     | What it does                                                                                                                                                           |
 | ------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
