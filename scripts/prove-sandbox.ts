@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { constants } from "node:os";
 import { test } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
@@ -89,4 +90,36 @@ test("cumulative allocations kill the parser even if it catches allocation error
       e.code === "decode_failed" &&
       e.details.reason === `terminated (${128 + constants.signals.SIGKILL})`,
   );
+});
+
+test("caught 3 GiB allocation cannot return success", async () => {
+  const args = [
+    "-e",
+    `
+      const { writeSync } = require("node:fs");
+      writeSync(2, "allocating\\n");
+      try {
+        Buffer.alloc(3 * 1024 ** 3);
+      } catch (error) {
+        writeSync(2, error.name + "\\n");
+      }
+      writeSync(2, "continued\\n");
+    `,
+  ];
+  const limit = 2 * 1024 ** 3;
+  const control = spawnSync(
+    "/usr/bin/prlimit",
+    [`--as=${limit}:${limit}`, process.execPath, ...args],
+    { env: {}, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL" },
+  );
+  assert.equal(control.status, 0, control.stderr);
+  assert.equal(control.stderr, "allocating\nRangeError\ncontinued\n");
+
+  await assert.rejects(runSandbox(process.execPath, args, { timeoutMs: 5000 }), (error) => {
+    assert.ok(error instanceof GroveIndexError);
+    assert.equal(error.code, "decode_failed");
+    assert.equal(error.details.reason, `terminated (${128 + constants.signals.SIGSYS})`);
+    assert.deepEqual(error.cause, { stderr: "allocating\n", stdoutBytes: 0 });
+    return true;
+  });
 });
