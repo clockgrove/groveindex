@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import type { Tensor } from "@huggingface/transformers";
 import { type Embedder, normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import { type ModelManifest, TEXT_MANIFEST } from "./model-manifest.ts";
+import { type ModelManifest, RERANKER_MANIFEST, TEXT_MANIFEST } from "./model-manifest.ts";
 import type { PassageModel } from "./passages.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { assertModelFiles, requireDimension } from "./siglip2.ts";
@@ -14,9 +14,9 @@ const options = {
   session_options: { intraOpNumThreads: Math.min(4, availableParallelism()), interOpNumThreads: 1 },
 };
 
-async function localModel(modelsDir: string, manifest: ModelManifest) {
+async function localModel(modelsDir: string, manifest: ModelManifest, piece: "text" | "reranker") {
   assertSupportedPlatform();
-  const dir = resolve(await assertModelFiles(modelsDir, manifest, "text"));
+  const dir = resolve(await assertModelFiles(modelsDir, manifest, piece));
   const tjs = await import("@huggingface/transformers");
   const tokenizer = await tjs.AutoTokenizer.from_pretrained(dir, { local_files_only: true });
   return { dir, tokenizer, tjs };
@@ -45,7 +45,7 @@ export async function loadTextModel(
 > {
   const dimension = requireDimension(manifest);
   const { id, revision } = manifest;
-  const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest);
+  const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "text");
   const encoder = await tjs.AutoModel.from_pretrained(dir, options);
   const bge = id === "bge-small-en-v1.5";
   const e5 = id === "multilingual-e5-small";
@@ -89,8 +89,8 @@ export async function loadTextModel(
   };
 }
 
-export async function loadReranker(modelsDir: string, manifest: ModelManifest) {
-  const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest);
+export async function loadReranker(modelsDir: string, manifest: ModelManifest = RERANKER_MANIFEST) {
+  const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "reranker");
   const model = await tjs.AutoModelForSequenceClassification.from_pretrained(dir, options);
   return async (query: string, texts: string[]): Promise<number[]> => {
     if (texts.length === 0) return [];

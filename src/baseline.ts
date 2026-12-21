@@ -12,6 +12,7 @@ import {
   CLAP_MANIFEST,
   MODEL_MANIFEST,
   TEXT_MANIFEST,
+  RERANKER_MANIFEST,
   type ModelManifest,
 } from "./model-manifest.ts";
 import { assertSupportedPlatform } from "./platform.ts";
@@ -45,6 +46,7 @@ export interface BaselinePins {
   models: {
     siglip2: ModelManifest;
     text: ModelManifest;
+    reranker: ModelManifest;
     clap: ModelManifest;
     speech?: ModelManifest[];
   };
@@ -71,6 +73,7 @@ export const BASELINE_PINS: BaselinePins = {
   models: {
     siglip2: MODEL_MANIFEST,
     text: TEXT_MANIFEST,
+    reranker: RERANKER_MANIFEST,
     clap: CLAP_MANIFEST,
   },
   ffmpeg: {
@@ -206,7 +209,7 @@ export async function baselineReadiness(
   const key = platformKey(options.platform);
   const pieces = {} as Record<BaselinePieceName, BaselinePiece>;
   const hf = ["huggingface.co", "github.com"];
-  for (const name of ["siglip2", "text", "clap"] as const) {
+  for (const name of ["siglip2", "text", "reranker", "clap"] as const) {
     const m = pins.models[name];
     const dir = modelFolder(modelsDir, m);
     pieces[name] = {
@@ -358,6 +361,7 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
   const models: [string, string, ModelManifest[]][] = [
     ["siglip2", BASELINE_TITLES.siglip2, [pins.models.siglip2]],
     ["text", BASELINE_TITLES.text, [pins.models.text]],
+    ["reranker", BASELINE_TITLES.reranker, [pins.models.reranker]],
     ["clap", BASELINE_TITLES.clap, [pins.models.clap]],
     ["speech", speech.title, speech.manifests],
   ];

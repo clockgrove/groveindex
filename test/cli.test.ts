@@ -125,6 +125,7 @@ describe("gidx over a folder with audio", () => {
       assert.deepEqual(Object.keys(s.baseline.pieces), [
         "siglip2",
         "text",
+        "reranker",
         "clap",
         "speech",
         "ffmpeg",
@@ -135,7 +136,7 @@ describe("gidx over a folder with audio", () => {
       }
       const r = await gidx(args);
       assert.match(r.stdout, /^local text: MiniLM text model [0-9a-f]{40}$/m);
-      for (const name of ["siglip2", "text", "clap", "speech", "ffmpeg", "browser"]) {
+      for (const name of ["siglip2", "text", "reranker", "clap", "speech", "ffmpeg", "browser"]) {
         assert.match(r.stdout, new RegExp(`^baseline ${name}: missing \\(run gidx setup\\)$`, "m"));
       }
     } finally {

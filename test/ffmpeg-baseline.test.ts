@@ -68,6 +68,7 @@ function pins(script: Buffer): BaselinePins {
     models: {
       siglip2: model("siglip2"),
       text: model("text"),
+      reranker: model("reranker"),
       clap: model("clap"),
       speech: [model("whisper")],
     },

@@ -365,7 +365,14 @@ export interface StatusOptions {
   checkDrift?: boolean;
 }
 
-export type BaselinePieceName = "siglip2" | "text" | "clap" | "speech" | "ffmpeg" | "browser";
+export type BaselinePieceName =
+  | "siglip2"
+  | "text"
+  | "reranker"
+  | "clap"
+  | "speech"
+  | "ffmpeg"
+  | "browser";
 
 export interface BaselinePiece {
   /** Present with its pinned size; not hashed. */
