@@ -47,7 +47,7 @@ console.log(server.url); // http://127.0.0.1:7700
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
-A server without a key fails to start with `invalid_input`. There are no accounts, quotas or TLS. Put the server behind your own TLS terminator before it leaves the machine.
+A server without a key fails to start with `invalid_input`. There are no accounts or built-in TLS. Put the server behind your own TLS terminator before it leaves the machine.
 
 ## Audio and hosted spaces
 
@@ -68,7 +68,24 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
   -d '{"words": "red lantern", "limit": 5}'
 ```
 
-The answer is the `FindResult` the library returns: `{ "hits": [...], "fresh": true, "indexes": [...] }`.
+The [library and remote client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`.
+
+The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller. To search several served collections in one request, set `collections` to a list of names in place of the URL's collection.
+
+## Query caps
+
+Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: { maxLimit: 50, maxConcurrentReads: 4 }`. Each tenant has its own allowance. A dedicated server has one tenant, `default`.
+
+| Setting              | Default | Counts                                                                  |
+| -------------------- | ------: | ----------------------------------------------------------------------- |
+| `maxLimit`           |     100 | Hits per page                                                           |
+| `maxLike`            |      16 | Examples in `like`                                                      |
+| `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
+| `maxCollections`     |       8 | Collections per `find`                                                  |
+| `maxFilterTerms`     |      64 | Terms in `where` and `filter` together                                  |
+| `maxConcurrentReads` |      16 | Reads in progress across the tenant's collections                       |
+
+A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
 
 ## Routes
 

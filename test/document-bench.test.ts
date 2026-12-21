@@ -18,6 +18,11 @@ test("offline document CLI converts Markdown, indexes and finds answering sectio
     byKind: { literal: perfect },
     byFormat: { md: perfect },
   });
+  assert.deepEqual(result.byMode, {
+    hybrid: { quality: result.quality, signals: ["words-fulltext", "words-text"] },
+    keyword: { quality: result.quality, signals: ["words-fulltext"] },
+    vector: { quality: result.quality, signals: ["words-text"] },
+  });
   for (const measurement of [result.indexMsPerMB, result.peakRssMB])
     assert.ok(Number.isFinite(measurement) && measurement > 0);
 });

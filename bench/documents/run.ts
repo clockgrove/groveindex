@@ -116,13 +116,24 @@ async function run(root: string, fixture: boolean) {
     const indexMsPerMB = ((performance.now() - start) * 1_000_000) / bytes;
     for (const { id } of documents)
       if (!converted.has(id)) throw new Error(`${id} was not converted`);
-    const rankings: Hit[][] = [];
-    for (const { query } of queries) {
-      const { hits } = await index.find({ words: query, limit: documents.length });
-      rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
+    async function measure(mode: "hybrid" | "keyword" | "vector") {
+      const rankings: Hit[][] = [];
+      const signals = new Set<string>();
+      for (const { query } of queries) {
+        const { hits } = await index.find({ words: query, limit: documents.length, mode });
+        for (const hit of hits) for (const { signal } of hit.signals) signals.add(signal);
+        rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
+      }
+      return { quality: score(queries, rankings, documents), signals: [...signals].sort() };
     }
+    const byMode = {
+      hybrid: await measure("hybrid"),
+      keyword: await measure("keyword"),
+      vector: await measure("vector"),
+    };
     return {
-      quality: score(queries, rankings, documents),
+      quality: byMode.hybrid.quality,
+      byMode,
       indexMsPerMB,
       peakRssMB: (process.resourceUsage().maxRSS * 1024) / 1_000_000,
     };
