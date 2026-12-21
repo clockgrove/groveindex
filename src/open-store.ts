@@ -111,16 +111,14 @@ export interface OpenStoreOptions {
   importLance?: LanceStoreOptions["importLance"];
 }
 
-export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
-  if ("memory" in spec) return new MemoryStore(o.fields);
-  const lance = {
-    embedders: [o.embedder, ...(o.spaces ?? [])],
-    fields: o.fields,
-    platform: o.platform,
-    importLance: o.importLance,
-  };
-  if ("dir" in spec) return LanceStore.open(spec.dir, lance);
-  if (spec.uri.startsWith("file://")) return LanceStore.open(fileURLToPath(spec.uri), lance);
+/** Where a store spec lives; throws `store_settings_invalid` for one that cannot be opened. */
+export function storeLocation(spec: Exclude<StoreSpec, { memory: true }>): {
+  dir: string;
+  storageOptions?: Record<string, string>;
+  remote?: true;
+} {
+  if ("dir" in spec) return { dir: spec.dir };
+  if (spec.uri.startsWith("file://")) return { dir: fileURLToPath(spec.uri) };
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(spec.uri)?.[1]?.toLowerCase();
   if (scheme !== "s3") {
     throw settingsInvalid(
@@ -128,9 +126,21 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
       { scheme, supported: ["file", "s3"] },
     );
   }
-  return LanceStore.open(spec.uri, {
-    ...lance,
+  return {
+    dir: spec.uri,
     storageOptions: storageOptions(spec, spec.env ?? process.env),
     remote: true,
+  };
+}
+
+export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
+  if ("memory" in spec) return new MemoryStore(o.fields);
+  const { dir, ...place } = storeLocation(spec);
+  return LanceStore.open(dir, {
+    embedders: [o.embedder, ...(o.spaces ?? [])],
+    fields: o.fields,
+    platform: o.platform,
+    importLance: o.importLance,
+    ...place,
   });
 }

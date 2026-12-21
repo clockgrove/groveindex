@@ -2,6 +2,7 @@ import { cosine } from "./embedder.ts";
 import type {
   BuiltFrom,
   CachedVector,
+  CollectionRecord,
   JobRecord,
   EmbedderRecord,
   Fields,
@@ -118,6 +119,23 @@ export class MemoryStore implements Store {
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
     this.built.set(tree, built);
+  }
+
+  async collections(): Promise<CollectionRecord[]> {
+    const names = new Set<string>(this.built.keys());
+    for (const r of this.rows.values()) names.add(r.tree);
+    const documents = new Map<string, number>();
+    for (const s of this.sourceRows.values()) {
+      names.add(s.tree);
+      documents.set(s.tree, (documents.get(s.tree) ?? 0) + 1);
+    }
+    return [...names]
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+      .map((name) => ({
+        name,
+        documents: documents.get(name) ?? 0,
+        builtFrom: this.built.has(name) ? { ...(this.built.get(name) as BuiltFrom) } : null,
+      }));
   }
 
   async builtFrom(tree: string): Promise<BuiltFrom | undefined> {

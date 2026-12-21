@@ -20,6 +20,7 @@ import { compileFilter } from "./where.ts";
 import type {
   BuiltFrom,
   CachedVector,
+  CollectionRecord,
   JobRecord,
   EmbedderRecord,
   Fields,
@@ -435,6 +436,40 @@ export class LanceStore implements Store {
     const rows = records.map((r, position) => ({ position, ...r, retention: r.retention ?? null }));
     if (rows.length === 0) return;
     await t.add(this.m.lancedb.makeArrowTable(rows, { schema: this.schemas(EMBEDDER_TABLE) }));
+  }
+
+  async collections(): Promise<CollectionRecord[]> {
+    if (
+      !this.remote &&
+      !(await stat(this.dir).then(
+        () => true,
+        () => false,
+      ))
+    )
+      return [];
+    const names = new Set(await (await this.connection()).tableNames());
+    const found = new Map<string, CollectionRecord>();
+    const entry = (name: string): CollectionRecord => {
+      let e = found.get(name);
+      if (!e) found.set(name, (e = { name, documents: 0, builtFrom: null }));
+      return e;
+    };
+    for (const name of [...names].sort()) {
+      const kind = /^(sources|built)_(.+)$/.exec(name);
+      if (!kind || !names.has(`rows_${kind[2]}`)) continue;
+      const t = await this.table(name, "read");
+      if (!t) continue;
+      const rows = (await t
+        .query()
+        .select(kind[1] === "built" ? ["tree", "head", "at"] : ["tree"])
+        .toArray()) as Record<string, unknown>[];
+      for (const o of rows) {
+        const e = entry(o.tree as string);
+        if (kind[1] === "built") e.builtFrom = { head: o.head as string, at: o.at as string };
+        else e.documents += 1;
+      }
+    }
+    return [...found.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {

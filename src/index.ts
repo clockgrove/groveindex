@@ -69,6 +69,7 @@ export { checkFields } from "./store.ts";
 export type {
   BuiltFrom,
   CachedVector,
+  CollectionRecord,
   EmbedderRecord,
   Fields,
   FieldType,
@@ -88,6 +89,8 @@ export { MemoryStore } from "./memory-store.ts";
 export { blobKey, openBlobSource } from "./blob-source.ts";
 export type { BlobRead, BlobSource, BlobSourceSettings } from "./blob-source.ts";
 export { openStore } from "./open-store.ts";
+export { listCollections } from "./collections.ts";
+export type { CollectionInfo } from "./collections.ts";
 export type {
   CredentialsEnv,
   OpenStoreOptions,
