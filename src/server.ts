@@ -392,8 +392,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       const access = key.baseFilter?.map((term) => ({ ...term, access: true }));
       const selected = op === "find" ? (body as RequestBodies["find"]).collections : undefined;
       if (selected?.some((name) => !permits(key, op, name))) return forbidden();
-      const where = "where" in parsed.data ? parsed.data.where : undefined;
-      const filter = "filter" in parsed.data ? parsed.data.filter : undefined;
+      const { where, filter } = body as Pick<RequestBodies["find"], "where" | "filter">;
       if (access || where !== undefined || filter?.length) {
         for (const name of selected ?? [collection]) {
           const target = tenant.indexes.get(name);
