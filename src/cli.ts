@@ -4,7 +4,8 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
+import { currentDevice, type Device, withDevice } from "./device.ts";
 import type { BaselinePiece, Example, FindQuery, Index, PutDocument } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
@@ -278,8 +279,21 @@ async function hitFromFile(file: string): Promise<PublicHit> {
   return hit as unknown as PublicHit;
 }
 
+class DeviceCommand extends Command {
+  override createCommand(name?: string): Command {
+    return new DeviceCommand(name);
+  }
+
+  override action(fn: Parameters<Command["action"]>[0]): this {
+    return super.action((...args) => {
+      const { device } = this.optsWithGlobals<{ device?: Device }>();
+      return withDevice(device ?? currentDevice(), () => fn.apply(this, args));
+    });
+  }
+}
+
 function build(io: Io): Command {
-  const program = new Command("gidx")
+  const program = new DeviceCommand("gidx")
     .description("Index and search a folder of images, audio and video, and web pages.")
     .version(packageVersion)
     .option("--folder <dir>", "the folder to index", process.cwd())
@@ -288,6 +302,11 @@ function build(io: Io): Command {
     .option("--remote <url>", "use the GroveIndex at this URL")
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
+    .addOption(
+      new Option("--device <mode>", "local inference device (default auto)")
+        .choices(["auto", "cpu"])
+        .env("GIDX_DEVICE"),
+    )
     .option(
       "--speech <id>",
       `the speech model: ${SPEECH_MODELS.join(" or ")} (default ${DEFAULT_SPEECH_MODEL}); gidx setup records it`,
@@ -874,6 +893,9 @@ function build(io: Io): Command {
               d.cosine === null
                 ? `drift ${d.space}: no canary stored yet`
                 : `drift ${d.space}: cosine ${d.cosine.toFixed(6)}`,
+            ),
+            ...Object.entries(s.providers ?? {}).map(
+              ([name, provider]) => `provider ${name}: ${provider ?? "unknown"}`,
             ),
             ...Object.entries(s.baseline?.pieces ?? {}).map(([name, p]) =>
               p.installed

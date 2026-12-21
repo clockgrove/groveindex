@@ -1,9 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Writable } from "node:stream";
 import { GroveIndexError } from "./errors.ts";
 
 const requests = new AsyncLocalStorage<boolean>();
@@ -21,6 +20,7 @@ interface Options {
   timeoutMs?: number;
   input?: Uint8Array;
   outputDir?: string;
+  runtime?: { files: [string, string][]; links: [string, string][] };
 }
 
 const MiB = 1024 * 1024;
@@ -93,6 +93,18 @@ export async function runSandbox(command: string, args: string[], options: Optio
   try {
     dir = await mkdtemp(join(tmpdir(), "groveindex-parser-"));
     const mounts: string[] = [];
+    if (options.runtime) {
+      // Node's os.homedir() needs a passwd entry when HOME is absent. GroveConvert
+      // puts its bundled OCR data in this job's private cache.
+      const passwd = join(dir, "passwd");
+      await writeFile(
+        passwd,
+        `parser:x:${process.getuid()}:${process.getgid?.()}::/tmp:/bin/false\n`,
+      );
+      mounts.push("--ro-bind", passwd, "/etc/passwd");
+      for (const [file, dest] of options.runtime.files) mounts.push("--ro-bind", file, dest);
+      for (const [target, dest] of options.runtime.links) mounts.push("--symlink", target, dest);
+    }
     if (options.input !== undefined) {
       const input = join(dir, "input");
       await writeFile(input, options.input, { mode: 0o600 });
@@ -101,8 +113,11 @@ export async function runSandbox(command: string, args: string[], options: Optio
     if (options.outputDir) mounts.push("--bind", options.outputDir, "/frames");
     // unshare leaves even loopback down. The nested user namespace prevents
     // the parser from acquiring capabilities in the network namespace.
+    // GroveConvert starts a second V8 isolate with its own reserved code range.
+    // Keep the 2 GiB single-mapping filter for both runtimes.
+    const addressSpace = options.runtime ? 4096 * MiB : memory;
     const argv = [
-      `--as=${memory}:${memory}`,
+      `--as=${addressSpace}:${addressSpace}`,
       "--core=0:0",
       "--",
       "/usr/bin/unshare",
@@ -158,7 +173,16 @@ export async function runSandbox(command: string, args: string[], options: Optio
       "/parser",
       ...args,
     ];
-    return await execute(argv, options, filter);
+    // Supply the complete filter before launch so an early exit cannot mask
+    // the launcher's diagnostic with a broken pipe.
+    const path = join(dir, "seccomp");
+    await writeFile(path, filter, { mode: 0o600 });
+    const rules = await open(path, "r");
+    try {
+      return await execute(argv, options, rules.fd);
+    } finally {
+      await rules.close();
+    }
   } catch (cause) {
     if (cause instanceof GroveIndexError) throw cause;
     throw failure("could not start", cause);
@@ -167,11 +191,11 @@ export async function runSandbox(command: string, args: string[], options: Optio
   }
 }
 
-function execute(argv: string[], options: Options, filter: Buffer) {
+function execute(argv: string[], options: Options, filterFd: number) {
   return new Promise<{ code: number; stdout: Uint8Array; stderr: string }>((accept, reject) => {
     const child = spawn("/usr/bin/prlimit", argv, {
       env: {},
-      stdio: ["pipe", "pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe", filterFd],
     });
     let stopped: GroveIndexError | undefined;
     const stop = (reason: string) => {
@@ -191,8 +215,15 @@ function execute(argv: string[], options: Options, filter: Buffer) {
       stream.on("error", () => stop("pipe failed"));
       return chunks;
     }
-    const output = collect(child.stdout, 512 * MiB);
-    const diagnostics = collect(child.stderr, 16 * MiB);
+    const { stdin, stdout, stderr } = child;
+    if (!stdin || !stdout || !stderr) {
+      stop("missing parser pipe");
+      clearTimeout(timer);
+      child.on("error", reject);
+      return reject(stopped);
+    }
+    const output = collect(stdout, 512 * MiB);
+    const diagnostics = collect(stderr, 16 * MiB);
     child.on("error", (cause) => {
       stopped ??= failure("could not start", cause);
     });
@@ -214,12 +245,7 @@ function execute(argv: string[], options: Options, filter: Buffer) {
       }
       accept({ code, stdout: Buffer.concat(output), stderr });
     });
-    const rules = child.stdio[3];
-    if (rules instanceof Writable) {
-      rules.on("error", () => stop("filter pipe failed"));
-      rules.end(filter);
-    } else stop("missing filter pipe");
-    child.stdin.on("error", () => {});
-    child.stdin.end(options.stdin);
+    stdin.on("error", () => {});
+    stdin.end(options.stdin);
   });
 }

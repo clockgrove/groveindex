@@ -66,6 +66,7 @@ export interface MediaBenchOptions {
   env?: NodeJS.ProcessEnv;
   sceneThreshold?: number;
   slots: Map<string, Bar | null>;
+  onRanking?: (hits: IndexHit[]) => void;
 }
 
 const mean = (xs: number[]): number =>
@@ -143,6 +144,7 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
     const rows: QueryRow[] = [];
     for (const q of o.manifest.queries) {
       const { hits } = await index.find({ words: q.words, limit: 10, embedQuery: o.embedQuery });
+      o.onRanking?.(hits);
       const byClip = new Map<string, IndexHit>();
       hits.forEach((h) => {
         const clip = files.get(h.id);

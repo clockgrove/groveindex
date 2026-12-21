@@ -86,6 +86,19 @@ The manifest, `bench/manifest.json`, has the format `groveindex-bench/1`. It hol
 - the labels: kind and group;
 - the written queries, each with its kind and, once pooled and judged, its candidates, `pooledBy` and judgements.
 
+## Compare local execution providers
+
+After `gidx setup`, run the media and document fixtures with the installed local models on CPU and then with automatic acceleration. Use the same models directory and speech choice for both runs.
+
+```sh
+node scripts/compare-device.ts
+node scripts/compare-device.ts --models <dir>
+```
+
+Check the reported providers to see whether the automatic run used [acceleration](models.md#hardware-acceleration). A machine without a usable accelerator compares CPU against CPU. The command fails if the ordered hits or their anchors differ, vector lengths differ, any coordinate is non-finite or the absolute difference in any coordinate exceeds `0.0001`.
+
+`node scripts/compare-device.ts --scripted` runs the offline self-test with small ONNX Identity graphs on CPU for both passes. Each pass uses a temporary models directory and runs fixture image, audio and text features, speech bytes and reranker scores through native sessions. This checks the comparison path, not model quality or GPU parity. It needs no downloaded weights.
+
 ## Document bench
 
 Run from the checkout with Node 26 or later.

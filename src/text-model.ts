@@ -1,3 +1,4 @@
+import { modelSession } from "./device.ts";
 import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import type { Tensor } from "@huggingface/transformers";
@@ -46,7 +47,10 @@ export async function loadTextModel(
   const dimension = requireDimension(manifest);
   const { id, revision } = manifest;
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "text");
-  const encoder = await tjs.AutoModel.from_pretrained(dir, options);
+  const session = modelSession(modelsDir, "text", (device) =>
+    tjs.AutoModel.from_pretrained(dir, { ...options, device }),
+  );
+  await session.ready();
   const bge = id === "bge-small-en-v1.5";
   const e5 = id === "multilingual-e5-small";
   const queryPrefix = bge
@@ -70,7 +74,7 @@ export async function loadTextModel(
       if ((inputs.input_ids.dims[1] as number) > passageModel.window) {
         throw new GroveIndexError("invalid_input", `Passage exceeds the ${id} token window.`);
       }
-      const { last_hidden_state } = await encoder(inputs);
+      const { last_hidden_state } = await session.run((encoder) => encoder(inputs));
       vectors.push(...(await poolText(last_hidden_state, inputs.attention_mask, bge)));
     }
     return vectors;
@@ -121,13 +125,16 @@ export async function rerankerInputs(
 
 export async function loadReranker(modelsDir: string, manifest: ModelManifest = RERANKER_MANIFEST) {
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "reranker");
-  const model = await tjs.AutoModelForSequenceClassification.from_pretrained(dir, options);
+  const session = modelSession(modelsDir, "reranker", (device) =>
+    tjs.AutoModelForSequenceClassification.from_pretrained(dir, { ...options, device }),
+  );
+  await session.ready();
   return async (query: string, texts: string[]): Promise<number[]> => {
     if (texts.length === 0) return [];
     if (texts.length > 10)
       throw new GroveIndexError("invalid_input", "Reranking accepts at most ten hits.");
     const inputs = await rerankerInputs(tokenizer, query, texts);
-    const { logits } = await model(inputs);
+    const { logits } = await session.run((model) => model(inputs));
     return Array.from(logits.data as Float32Array);
   };
 }
