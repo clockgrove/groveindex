@@ -308,7 +308,7 @@ test("savePublic marks custom posters with the saved filename", async () => {
   });
 });
 
-test("legacy CLI posters retain video but a mismatched poster filename rejects media", async () => {
+test("missing and mismatched poster filenames both reject media for built-in providers", async () => {
   await withSetup(async ({ server, folder, providers }) => {
     const { fields } = await savePublic(
       {
@@ -322,16 +322,17 @@ test("legacy CLI posters retain video but a mismatched poster filename rejects m
       { folder, providers },
     );
     const path = folder + "/public/openverse/.a.jpg.public.json";
-    await writeFile(path, `${JSON.stringify(fields, null, 2)}\n`);
-    const [legacy] = await folderSource(folder).list();
-    assert.equal(legacy?.fields?.media, "video");
-    await writeFile(path, `${JSON.stringify({ ...fields, gidxPoster: "b.jpg" }, null, 2)}\n`);
-    const leftOut: unknown[] = [];
-    const [doc] = await folderSource(folder, { onLeftOut: (entry) => leftOut.push(entry) }).list();
-    assert.equal(doc?.fields?.media, "image");
-    assert.equal(doc?.sidecar?.gidxPoster, "b.jpg");
-    assert.deepEqual(leftOut, [
-      { id: "public/openverse/a.jpg", field: "media", reason: "reserved_field" },
-    ]);
+    for (const gidxPoster of [undefined, "b.jpg"]) {
+      await writeFile(path, `${JSON.stringify({ ...fields, gidxPoster }, null, 2)}\n`);
+      const leftOut: unknown[] = [];
+      const [doc] = await folderSource(folder, {
+        onLeftOut: (entry) => leftOut.push(entry),
+      }).list();
+      assert.equal(doc?.fields?.media, "image");
+      assert.equal(doc?.sidecar?.gidxPoster, gidxPoster);
+      assert.deepEqual(leftOut, [
+        { id: "public/openverse/a.jpg", field: "media", reason: "reserved_field" },
+      ]);
+    }
   });
 });

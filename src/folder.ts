@@ -32,7 +32,6 @@ import {
 } from "./audio.ts";
 import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
-import { publicProviders } from "./public/providers.ts";
 import { isLicence } from "./public/provider.ts";
 import { safeName, serializeProvenance } from "./public/save.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
@@ -69,8 +68,6 @@ export const FOLDER_FIELDS: Fields = {
 };
 
 type Omission = NonNullable<SyncResult["leftOut"]>[number];
-
-const legacyProviders = new Set(publicProviders({ env: {} }).map((provider) => provider.id));
 
 async function readSidecar(
   abs: string,
@@ -118,9 +115,7 @@ async function readSidecar(
   result.poster =
     values.media === "video" &&
     typeof values.provider === "string" &&
-    (values.gidxPoster === undefined
-      ? legacyProviders.has(values.provider)
-      : values.gidxPoster === basename(abs)) &&
+    values.gidxPoster === basename(abs) &&
     basename(dirname(dirname(abs))) === "public" &&
     basename(dirname(abs)) === safeName(values.provider) &&
     typeof values.licence === "string" &&
