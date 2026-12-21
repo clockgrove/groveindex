@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { GetObjectCommand, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
+import { PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { s3Root } from "./lease.ts";
+import { readS3Object } from "./s3-read.ts";
 
 const requestMs = 5_000;
 const resultLimit = 64 * 1024 * 1024;
@@ -30,27 +31,9 @@ export class IngestObjects {
   }
 
   private async read(key: string, limit: number) {
-    const { client, target } = this.root;
-    const abortSignal = AbortSignal.timeout(requestMs);
     try {
-      const { Body, ContentLength, ETag } = await client.send(new GetObjectCommand(target(key)), {
-        abortSignal,
-      });
-      if (!Body || !("destroy" in Body)) throw new Error("Missing ingest object body");
-      if (!ETag || ContentLength === undefined || ContentLength > limit || abortSignal.aborted) {
-        Body.destroy();
-        throw new Error("Invalid ingest object response");
-      }
-      const abort = () => Body.destroy(abortSignal.reason);
-      abortSignal.addEventListener("abort", abort, { once: true });
-      try {
-        const bytes = Buffer.from(await Body.transformToByteArray());
-        abortSignal.throwIfAborted();
-        if (bytes.length !== ContentLength) throw new Error("Incomplete ingest object");
-        return { bytes, etag: ETag };
-      } finally {
-        abortSignal.removeEventListener("abort", abort);
-      }
+      const { bytes, ETag } = await readS3Object(this.root, key, limit);
+      return { bytes, etag: ETag };
     } catch (error) {
       if (error instanceof S3ServiceException && error.name === "NoSuchKey") return;
       throw error;
@@ -73,11 +56,7 @@ export class IngestObjects {
       if (!ETag) throw new Error("Missing ingest object ETag");
       return ETag;
     } catch (error) {
-      if (
-        error instanceof S3ServiceException &&
-        [409, 412].includes(error.$metadata.httpStatusCode ?? 0)
-      )
-        return;
+      if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412) return;
       throw error;
     }
   }

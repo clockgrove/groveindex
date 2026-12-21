@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { test, type TestContext } from "node:test";
 import { IngestObjects } from "../src/ingest-objects.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
@@ -92,4 +95,28 @@ test("immutable results are isolated by tenant, item and claim attempt", async (
   assert.deepEqual(await open().result(item, first.token), values[staged.indexOf(true)]);
   assert.deepEqual(await open().result(item, next.token), Buffer.from("retry"));
   await assert.rejects(a.stage(item, next.token, Buffer.alloc(64 * 1024 * 1024 + 1)), RangeError);
+});
+
+test("staging propagates a conditional request conflict instead of reporting a duplicate", async (t) => {
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(409, { "Content-Type": "application/xml" });
+    res.end("<Error><Code>ConditionalRequestConflict</Code></Error>");
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server[Symbol.asyncDispose]());
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const objects = new IngestObjects("s3://bucket/a", {
+    endpoint: `http://127.0.0.1:${address.port}`,
+    region: "us-east-1",
+    allow_http: "true",
+    aws_access_key_id: "test",
+    aws_secret_access_key: "test",
+  });
+  t.after(() => objects.destroy());
+  await assert.rejects(objects.stage("item", randomUUID(), Buffer.from("result")), {
+    name: "ConditionalRequestConflict",
+  });
 });

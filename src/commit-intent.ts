@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { GetObjectCommand, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
+import { PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import type { Connection, Table } from "@lancedb/lancedb";
 import { z } from "zod";
 import {
@@ -11,6 +11,7 @@ import {
   verifyFormatCreation,
 } from "./index-format.ts";
 import { type S3Lease, s3Root } from "./lease.ts";
+import { readS3Object } from "./s3-read.ts";
 
 const maxBytes = 64 * 1024 * 1024;
 const head = "_groveindex/checkpoint.json";
@@ -215,26 +216,9 @@ export class CommitJournal {
   }
 
   private async get(key: string, limit: number) {
-    const { client, target } = this.root;
-    const abortSignal = AbortSignal.timeout(5_000);
-    const { Body, ETag, ContentLength } = await client.send(new GetObjectCommand(target(key)), {
-      abortSignal,
-    });
-    if (!Body || !("destroy" in Body)) throw new Error("Missing S3 checkpoint body");
-    if (!ETag || !ContentLength || ContentLength > limit || abortSignal.aborted) {
-      Body.destroy();
-      throw new Error("Invalid S3 checkpoint");
-    }
-    const abort = () => Body.destroy(abortSignal.reason);
-    abortSignal.addEventListener("abort", abort, { once: true });
-    try {
-      const bytes = Buffer.from(await Body.transformToByteArray());
-      abortSignal.throwIfAborted();
-      if (bytes.length !== ContentLength) throw new Error("Incomplete S3 object");
-      return { bytes, ETag };
-    } finally {
-      abortSignal.removeEventListener("abort", abort);
-    }
+    const object = await readS3Object(this.root, key, limit);
+    if (!object.bytes.length) throw new Error("Invalid S3 checkpoint");
+    return object;
   }
 
   private async load(): Promise<Checkpoint> {
