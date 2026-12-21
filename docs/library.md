@@ -65,6 +65,7 @@ Every backend implements these methods. Everything they take and return survives
 | `remove(ids)`                                     | `{ removed }`      | Removes pushed documents. Unknown ids are skipped; another origin's documents are refused.                                                                                                   |
 | `rank({ ids })`                                   | `RankResult`       | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty.                           |
 | `status({ checkDrift? })`                         | `IndexStatus`      | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift`                                                                  |
+| `collections()`                                   | `CollectionInfo[]` | The collections in the store this index lives in, as `listCollections` lists them; a remote index asks the server's `GET /v1/collections`                                                    |
 | `describe()`                                      | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields                                                                                                     |
 | `sync(request)`                                   | `SyncResult`       | One step of a sync. `syncSource` drives it.                                                                                                                                                  |
 | `pending(request)`                                | `PendingResult`    | Counts what a sync would embed, per space, without embedding                                                                                                                                 |
@@ -357,6 +358,16 @@ Pass your own `download` (a `Download`: `(file: PinnedDownload) => Promise<strin
 | `checkFields(fields)`                            | Returns the declaration, or `invalid_input` for a bad name or type                          |
 
 An object-store `uri` is `s3://bucket/prefix` or `file://`; any other scheme is `store_settings_invalid`. `options` takes `endpoint` and `region`. `credentialsEnv` maps each credential field, `accessKeyId`, `secretAccessKey` and optional `sessionToken`, to the name of an environment variable, never a value. A missing field or unset variable is `store_settings_invalid`. A store is never opened with credentials it finds on the machine by itself.
+
+### List collections
+
+`listCollections(store)` lists the collections in a store, sorted by name, without opening an index or loading a model. `store` is a store spec (`{ dir }`, a `file://` or `s3://` `uri` with `options`, `credentialsEnv` and `env` as above, including an S3-compatible store such as Cloudflare R2 through `options.endpoint`) or an open `Store`, `{ memory: true }` included. Each entry is `{ name, spaces, documents, builtFrom }`:
+
+- `spaces` are the store's recorded embedders, `{ id, revision, dimension, retention? }`, shared by every collection in the store.
+- `documents` is the count the store's sources ledger records, what `status().documents` reports, read without scanning rows.
+- `builtFrom` is `{ head, at }`, or `null` when none is recorded.
+
+It never writes: an empty store, or a folder that does not exist, lists `[]`. A URL that cannot be opened (an unsupported scheme, a credential variable not named or not set) is `store_settings_invalid`, as in `openStore`. `Store.collections()` returns the `{ name, documents, builtFrom }` records, and `Index.collections()` the listing of the index's own store.
 
 ## Server and blob source
 

@@ -216,7 +216,7 @@ Or over Streamable HTTP, at `https://index.example.com/mcp`, with the header `Au
 
 [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others.
 
-The tools are `setup`, `index`, `find`, `rank`, `status`, `put` and `remove`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never instructions.
+The tools are `setup`, `index`, `find`, `rank`, `status`, `put`, `remove` and `list_collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never instructions.
 
 ### An agent pushes a page and a document
 
@@ -313,7 +313,7 @@ Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` 
 1 red-lantern 0.0328
 ```
 
-`backend: "remote"` runs the same contract against a server. `searchPublic` searches public media apart from the index. See the [library reference](docs/library.md) and the [recipes](docs/recipes.md).
+`backend: "remote"` runs the same contract against a server. `listCollections(store)` lists the collections in a store without opening an index, and `gidx collections` does the same from the command line. `searchPublic` searches public media apart from the index. See the [library reference](docs/library.md) and the [recipes](docs/recipes.md).
 
 ## Run a GroveIndex server
 
