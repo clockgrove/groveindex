@@ -292,7 +292,9 @@ export class LanceStore implements Store {
           .filter((entry) => entry.isDirectory() && entry.name.endsWith(".lance"))
           .map((entry) => entry.name.slice(0, -6));
     if (names.includes(FORMAT_TABLE))
-      return checkFormat(await this.connection(), !this.remote && mode !== "read");
+      return checkFormat(await this.connection(), !this.remote && mode !== "read", this.tables);
+    this.tables.get(FORMAT_TABLE)?.close();
+    this.tables.delete(FORMAT_TABLE);
     if (names.length) throw unsupportedFormat();
     if (this.remote || mode !== "write") return undefined;
 

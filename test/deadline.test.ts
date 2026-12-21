@@ -12,6 +12,12 @@ const expired = { name: "GroveIndexError", code: "deadline_exceeded" };
 it("rejects the entire search and stops after an in-flight store call returns", async () => {
   const gate = Promise.withResolvers<void>();
   const store = new MemoryStore();
+  let scanned = false;
+  const scan = store.scan.bind(store);
+  store.scan = async function* (filter) {
+    scanned = true;
+    yield* scan(filter);
+  };
   let queried = false;
   store.embedders = async () => {
     await gate.promise;
@@ -28,7 +34,10 @@ it("rejects the entire search and stops after an in-flight store call returns", 
   gate.resolve();
   await setImmediate();
   assert.equal(queried, false);
+  assert.equal(scanned, false);
   await slow.find({});
+  assert.equal(scanned, true);
+  await slow.find({ words: "lantern", mode: "keyword" });
   assert.equal(queried, true);
 });
 

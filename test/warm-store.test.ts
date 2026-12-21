@@ -4,7 +4,8 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import * as lancedb from "@lancedb/lancedb";
 import * as arrow from "apache-arrow";
-import { LanceStore } from "../src/lance-store.ts";
+import { FORMAT_TABLE } from "../src/index-format.ts";
+import { builtTableName, LanceStore } from "../src/lance-store.ts";
 import { lazyEmbedder, lazySpeech } from "../src/lazy-model.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
 import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
@@ -26,7 +27,7 @@ test("warm opens existing Lance tables once and readiness follows the live root"
   ]);
   await writer.recordBuiltFrom("tree", { head: "v1", at: "today" });
   writer.close();
-  const db = await lancedb.connect(root);
+  const db = await lancedb.connect(root, { readConsistencyInterval: 0 });
   const opened = t.mock.method(db, "openTable");
   const reader = await LanceStore.open(root, {
     ...options,
@@ -36,10 +37,25 @@ test("warm opens existing Lance tables once and readiness follows the live root"
   assert.equal(await reader.ready(), true);
   assert.equal(opened.mock.callCount(), 0);
   await reader.warm();
-  assert.equal(opened.mock.callCount(), 2);
+  assert.deepEqual(
+    opened.mock.calls.map((call) => call.arguments[0]).sort(),
+    [FORMAT_TABLE, "embedders", builtTableName(options.embedders, options.fields)].sort(),
+  );
   assert.equal((await reader.embedders())[0]?.id, embedder.id);
   assert.equal((await reader.builtFrom("tree"))?.head, "v1");
-  assert.equal(opened.mock.callCount(), 2);
+  assert.deepEqual(
+    opened.mock.calls.map((call) => call.arguments[0]).sort(),
+    [FORMAT_TABLE, "embedders", builtTableName(options.embedders, options.fields)].sort(),
+  );
+  const other = await lancedb.connect(root);
+  try {
+    const format = await other.openTable(FORMAT_TABLE);
+    await format.update({ values: { formatVersion: 2 } });
+    format.close();
+    await assert.rejects(reader.embedders(), { code: "index_format_unsupported" });
+  } finally {
+    other.close();
+  }
   await rename(root, join(dir, "moved"));
   assert.equal(await reader.ready(), false);
   await mkdir(root);

@@ -119,7 +119,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `media`          | `{ sha256, filter? }`                  | Raw bytes from the blob source |
 | `rank`           | `{ ids, filter? }`                     | `RankResult`                   |
 | `status`         | `{ checkDrift? }`                      | `IndexStatus`                  |
-| `warm`           | `{ deadlineMs? }`                      | `{}`                             |
+| `warm`           | `{ deadlineMs? }`                      | `{}`                           |
 | `describe`       | `{}`                                   | `IndexDescription`             |
 | `sync`           | a `SyncRequest`                        | `SyncResult`                   |
 | `pending`        | a `SyncRequest`                        | `PendingResult`                |

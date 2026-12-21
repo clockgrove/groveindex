@@ -94,12 +94,13 @@ test("generated configuration authorizes by route and collection before parsing"
     const path = "/v1/indexes/one/" + op;
     const row = ["find", "rank", "get", "list", "media"].includes(op);
     const metadata = ["describe", "status", "warm", "example-vector"].includes(op);
-    const valid = op === "warm" || op.startsWith("jobs") ? 404 : 400;
+    const valid = op.startsWith("jobs") ? 404 : 400;
     assert.equal(await request(filtered.secret, path, "{"), row ? 400 : 403, op);
     assert.equal(await request(read.secret, path, "{"), row || metadata ? valid : 403, op);
     assert.equal(await request(write.secret, path, "{"), valid, op);
     assert.equal(await request(read.secret, path.replace("/one/", "/two/"), "{"), 403, op);
   }
+  assert.equal(await request(read.secret, "/v1/indexes/one/warm", "{}"), 200);
   for (const path of ["/v1/collections", "/v1/capabilities"]) {
     assert.equal(await request(read.secret, path), 200);
     assert.equal(await request(write.secret, path), 200);

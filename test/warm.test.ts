@@ -8,10 +8,11 @@ import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-ma
 import { RemoteIndex } from "../src/remote-index.ts";
 import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
+import { bearer as key, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const keyVariable = "GROVEINDEX_WARM_TEST_KEY";
-const key = "test-warm";
+
 process.env[keyVariable] = key;
 const headers = { authorization: `Bearer ${key}` };
 
@@ -26,7 +27,7 @@ async function serve(t: TestContext) {
     spaces: [lazyEmbedder(CLAP_MANIFEST, "audio", load)],
     transcriber: lazySpeech(WHISPER_MANIFEST, speech),
   });
-  const server = await startServer({ indexes: [index], key });
+  const server = await startServer({ indexes: [index], keys });
   t.after(async () => {
     await server.close();
     index.close();
@@ -117,7 +118,7 @@ test("aborting a remote read disconnects the HTTP request and cancels work on th
 });
 
 test("a server with no store is live but unready", async (t) => {
-  const server = await startServer({ indexes: [], key });
+  const server = await startServer({ indexes: [], keys });
   t.after(() => server.close());
   assert.equal((await fetch(server.url + "/healthz")).status, 200);
   assert.equal((await fetch(server.url + "/readyz")).status, 503);
