@@ -88,8 +88,10 @@ export interface Row {
   viewKind: ViewKind;
   /** Where in the document the view lies. */
   anchor?: Anchor;
-  /** Full-text searched. */
+  /** Original text returned with a hit. */
   text?: string;
+  /** Contextual passage for full-text search, falling back to text. */
+  searchText?: string;
   /** The values of the collection's declared fields. */
   fields: Record<string, FieldValue>;
   sidecar?: SidecarFields;
@@ -140,7 +142,7 @@ export interface SourceRow {
   version: string;
   /** sha256 of the file's bytes. */
   sha256: string;
-  /** sha256 of the document's id, uri, text and fields, so a field edit alone re-embeds only its text. */
+  /** Digest of the listed id, URI, text and fields, optionally followed by ":" and a loaded view context digest. */
   meta: string;
 }
 

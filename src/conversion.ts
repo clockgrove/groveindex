@@ -201,19 +201,23 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     ...(c.leavesMachine && { retention: converterRetention(c) }),
   });
 
-  async function plan(relPath: string, abs: string, s: FileStat): Promise<FilePlan> {
+  async function plan(
+    relPath: string,
+    abs: string,
+    s: FileStat,
+    content?: Uint8Array,
+  ): Promise<FilePlan> {
     const entries = await files();
     const known = entries[relPath];
     let sha: string;
     let mediaType: string | undefined;
     let error: Problem | undefined;
-    let bytes: Uint8Array | undefined;
     if (known && known.size === s.size && known.mtimeMs === s.mtimeMs) {
       sha = known.sha256;
       mediaType = known.mediaType;
       if (mediaType === undefined) error = known.error;
     } else {
-      bytes = new Uint8Array(await readFile(abs));
+      const bytes = content ?? new Uint8Array(await readFile(abs));
       sha = sha256Hex(bytes);
       ({ mediaType, error } = await detect(relPath, bytes));
       entries[relPath] = {
@@ -285,9 +289,13 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     }
   }
 
-  async function load(relPath: string, abs: string, s: FileStat): Promise<FileLoad> {
+  async function load(
+    relPath: string,
+    abs: string,
+    s: FileStat,
+    bytes: Uint8Array,
+  ): Promise<FileLoad> {
     const entries = await files();
-    const bytes = new Uint8Array(await readFile(abs));
     const sha = sha256Hex(bytes);
     const known = entries[relPath];
     if (!known || known.sha256 !== sha || known.size !== bytes.length) {

@@ -66,7 +66,7 @@ const byKey = (a: { key: string }, b: { key: string }): number =>
   a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 
 /** Bumped whenever the tables' columns change, so tables of another layout are never opened. */
-const LAYOUT = "3";
+const LAYOUT = "4";
 
 const safe = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
@@ -168,6 +168,7 @@ export class LanceStore implements Store {
         str("viewKind", false),
         str("viewAnchor"),
         str("text"),
+        str("_searchText"),
         str("provenance"),
         str("metadata"),
         ...Object.entries(this.fields).map(([n, type]) =>
@@ -302,6 +303,7 @@ export class LanceStore implements Store {
         viewKind: r.viewKind,
         viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
         text: r.text ?? null,
+        _searchText: r.searchText ?? r.text ?? null,
         provenance: r.provenance ? JSON.stringify(r.provenance) : null,
         // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
         metadata: r.sidecar
@@ -354,6 +356,7 @@ export class LanceStore implements Store {
       fields[n] = type === "strings" ? Array.from(list(o[n])) : o[n];
     }
     r.fields = fields;
+    if (present(o._searchText) && o._searchText !== o.text) r.searchText = o._searchText;
     if (present(o.viewKind)) r.viewKind = o.viewKind;
     if (present(o.viewAnchor)) r.anchor = JSON.parse(o.viewAnchor as string);
     if (present(o.provenance)) r.provenance = JSON.parse(o.provenance as string);
@@ -413,10 +416,10 @@ export class LanceStore implements Store {
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
-      if (q.text.trim() === "" || !(await this.hasIndex(t, "text"))) return [];
+      if (q.text.trim() === "" || !(await this.hasIndex(t, "_searchText"))) return [];
       let fq = t
         .query()
-        .fullTextSearch(q.text, { columns: ["text"] })
+        .fullTextSearch(q.text, { columns: ["_searchText"] })
         .limit(q.limit);
       if (where) fq = fq.where(where);
       const found = (await fq.toArray()) as Record<string, unknown>[];
@@ -646,7 +649,7 @@ export class LanceStore implements Store {
       for (const [column] of SCALAR_INDEXES) {
         if (!have.has(column)) await rows.createIndex(column, { config: Index.btree() });
       }
-      if (!have.has("text")) await rows.createIndex("text", { config: Index.fts() });
+      if (!have.has("_searchText")) await rows.createIndex("_searchText", { config: Index.fts() });
     }
     for (const name of [this.rowsName, this.sourcesName, "vectors", "jobs", this.builtName]) {
       const t = await this.table(name, "read");

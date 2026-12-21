@@ -17,6 +17,8 @@ import {
   type MediaKind,
   type Source,
   type SourceDocument,
+  type SourceOmission,
+  SourceOmitted,
   sha256Hex,
   type ViewKind,
   viewKind,
@@ -153,11 +155,15 @@ export interface HeldViewsResult {
 
 /** `needed` lists the ids whose content the backend still wants. */
 export interface SyncResult {
-  leftOut?: {
-    id: string;
-    field?: string;
-    reason: "invalid_json" | "invalid_value" | "invalid_field" | "reserved_field";
-  }[];
+  /** Files, sidecars and individual fields omitted during sync. */
+  leftOut?: (
+    | SourceOmission
+    | {
+        id: string;
+        field?: string;
+        reason: "invalid_json" | "invalid_value" | "invalid_field" | "reserved_field";
+      }
+  )[];
   needed: string[];
   written: number;
   removed: number;
@@ -697,6 +703,25 @@ function assertKeepsLocal(d: IndexDescription): void {
   }
 }
 
+async function loadContent(
+  source: Source,
+  doc: SourceDocument,
+  includeBytes: boolean,
+  leftOut?: SourceOmission[],
+): Promise<SyncContent | undefined> {
+  try {
+    const loaded = await source.load(doc);
+    return {
+      sha256: loaded.sha256 ?? sha256Hex(loaded.bytes),
+      views: loaded.views.map((v) => syncView(v, includeBytes)),
+    };
+  } catch (error) {
+    if (!(error instanceof SourceOmitted)) throw error;
+    leftOut?.push(error.omission);
+    return undefined;
+  }
+}
+
 /** Syncs a source: lists it, then loads and sends only the documents the backend asks for. */
 export async function syncSource(
   index: Index,
@@ -723,9 +748,10 @@ export async function syncSource(
     );
     if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
   }
-  const docs = await source.list();
+  const leftOut: SourceOmission[] = [];
+  const docs = await source.list((item) => leftOut.push(item));
   const head = await source.head?.();
-  const documents = listing(docs);
+  let documents = listing(docs);
   const byId = new Map(docs.map((d) => [d.id, d]));
   const batch = Math.max(1, o.batch ?? 64);
 
@@ -751,12 +777,11 @@ export async function syncSource(
           },
         );
       }
-      const loaded = await source.load(doc);
-      content.set(id, {
-        sha256: (loaded as { sha256?: string }).sha256 ?? sha256Hex(loaded.bytes),
-        views: loaded.views.map((v) => syncView(v, true)),
-      });
+      const loaded = await loadContent(source, doc, true, leftOut);
+      if (loaded === undefined) byId.delete(id);
+      else content.set(id, loaded);
     }
+    if (byId.size !== documents.length) documents = documents.filter((d) => byId.has(d.id));
     const request: SyncRequest = {
       documents: documents.map((d) => {
         const c = content.get(d.id);
@@ -784,6 +809,7 @@ export async function syncSource(
       );
     }
   }
+  if (leftOut.length) total.leftOut = leftOut;
   return { ...total, needed: result.needed };
 }
 
@@ -815,14 +841,8 @@ export async function pendingSource(
       withContent.push(entry);
       continue;
     }
-    const loaded = await source.load(doc);
-    withContent.push({
-      ...entry,
-      content: {
-        sha256: (loaded as { sha256?: string }).sha256 ?? sha256Hex(loaded.bytes),
-        views: loaded.views.map((v) => syncView(v, false)),
-      },
-    });
+    const content = await loadContent(source, doc, false);
+    if (content !== undefined) withContent.push({ ...entry, content });
   }
   const second: SyncRequest = { documents: withContent };
   if (o.rebuild !== undefined) second.rebuild = o.rebuild;

@@ -105,7 +105,7 @@ export class MemoryStore implements Store {
       const terms = words(q.text);
       hits = rows
         .map((row) => {
-          const have = words(row.text ?? "");
+          const have = words(row.searchText ?? row.text ?? "");
           return { row, score: terms.filter((t) => have.includes(t)).length / (terms.length || 1) };
         })
         .filter((h) => h.score > 0);
