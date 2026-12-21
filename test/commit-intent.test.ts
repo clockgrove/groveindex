@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand, PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { connect, type Connection } from "@lancedb/lancedb";
 import { CommitJournal, type CommitStep } from "../src/commit-intent.ts";
 import { S3Lease, s3Root } from "../src/lease.ts";
@@ -15,7 +15,7 @@ const steps: CommitStep[] = ["rows", "sources"].map((table) => ({
 }));
 
 async function setup(t: TestContext) {
-  const { bucket, endpoint, region, credentials, puts } = await startConditionalS3(t);
+  const { bucket, endpoint, region, credentials, puts, collide } = await startConditionalS3(t);
   const options = {
     endpoint,
     region,
@@ -51,6 +51,16 @@ async function setup(t: TestContext) {
     rows,
     sources,
     puts,
+    collide,
+    unblock: (Key: string) =>
+      client.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key,
+          IfMatch: '"missing"',
+          Body: "probe",
+        }),
+      ),
     journal,
     open,
     read,
@@ -160,4 +170,49 @@ test("failed conditional renewal drops the lease before either Lance table chang
   assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [1, 1]);
   await f.rows.add([{ id: "external" }]);
   assert.equal(await f.rows.version(), 2);
+});
+
+test("a timed-out manifest lands once and the next epoch restores and replays it", {
+  timeout: 30_000,
+}, async (t) => {
+  const f = await setup(t);
+  const first = await f.open();
+  const lease = f.lease(4_000, 2_000);
+  let manifest: string | undefined;
+  f.collide((key) => {
+    if (!key.endsWith(".manifest")) return false;
+    manifest = key;
+    return true;
+  });
+  const landed = Promise.withResolvers<void>();
+  const writer = f.journal(first, lease, async (step) => {
+    await merge(first, step).then(landed.resolve, landed.reject);
+    await landed.promise;
+  });
+  await assert.rejects(writer.commit(steps), /deadline exceeded/);
+  assert.equal(lease.remainingMs(1), 0);
+  assert.ok(manifest);
+  // A deliberately mismatched precondition frees the real PUT without writing a competing manifest.
+  await assert.rejects(
+    f.unblock(manifest),
+    (error: unknown) =>
+      error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412,
+  );
+  await landed.promise;
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [2, 1]);
+  assert.equal((await f.read()).pending.next, 0);
+  const stored = await f.read("_groveindex/lease.json");
+  await sleep(Math.max(0, stored.expiresAt - Date.now() + 1));
+  const second = await f.open();
+  const successor = f.journal(second, f.lease(), async (step) => {
+    if (step.kind === "create" && (await second.tableNames()).includes(step.table)) return;
+    await merge(second, step);
+  });
+  await successor.recover();
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [4, 2]);
+  const state = await f.read();
+  assert.equal(state.pending, undefined);
+  assert.equal(state.versions.rows.epoch, 2);
+  await successor.commit([{ table: "rows", kind: "create", payload: null }]);
+  assert.deepEqual((await f.read()).versions, state.versions);
 });

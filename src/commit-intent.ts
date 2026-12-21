@@ -47,6 +47,33 @@ const checkpoint = z
   );
 type Checkpoint = z.infer<typeof checkpoint>;
 
+function metadataPath(name: string, version: number, id: string) {
+  return `_groveindex/commits/${name}/${version}/${id}.json`;
+}
+
+// A valid intent must fit even after every tracked table has been restored
+// and the pending step counter and lease epoch have grown.
+function checkCapacity(versions: Checkpoint["versions"], pending: z.infer<typeof batch>) {
+  const max = Number.MAX_SAFE_INTEGER;
+  const largest = {
+    epoch: max,
+    pending: { ...pending, next: max },
+    versions: Object.fromEntries(
+      Object.keys(versions).map((name) => [
+        name,
+        {
+          epoch: max,
+          version: max,
+          batchId: pending.batchId,
+          metadata: metadataPath(name, max, pending.batchId),
+        },
+      ]),
+    ),
+  };
+  if (Buffer.byteLength(JSON.stringify(largest)) > maxBytes)
+    throw new Error("S3 checkpoint exceeds 64 MiB");
+}
+
 async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
   const timeout = Promise.withResolvers<never>();
   const timer = setTimeout(() => timeout.reject(new Error("Lance commit deadline exceeded")), ms);
@@ -147,7 +174,17 @@ export class CommitJournal {
   }
 
   private async inspect<T>(name: string, read: (table: Table) => Promise<T>): Promise<T> {
-    const table = await this.db.openTable(name);
+    const opening = this.db.openTable(name);
+    let table: Table;
+    try {
+      table = await capped(this.lease.stepMs, () => opening);
+    } catch (error) {
+      void opening.then(
+        (t) => t.close(),
+        () => {},
+      );
+      throw error;
+    }
     try {
       return await read(table);
     } finally {
@@ -156,8 +193,8 @@ export class CommitJournal {
   }
 
   private async current(name: string) {
-    if (!(await this.db.tableNames()).includes(name)) return 0;
-    return this.inspect(name, (t) => t.version());
+    if (!(await capped(this.lease.stepMs, () => this.db.tableNames())).includes(name)) return 0;
+    return this.inspect(name, (t) => capped(this.lease.stepMs, () => t.version()));
   }
 
   private async mutate(run: () => Promise<void>) {
@@ -168,7 +205,7 @@ export class CommitJournal {
   }
 
   private async record(state: Checkpoint, name: string, batchId: string, actual: number) {
-    const metadata = `_groveindex/commits/${name}/${actual}/${randomUUID()}.json`;
+    const metadata = metadataPath(name, actual, randomUUID());
     const entry = { version: actual, epoch: this.epoch, batchId, metadata };
     // Only the CAS checkpoint selects a record. An abandoned PUT is never authoritative.
     await this.put(metadata, { table: name, ...entry });
@@ -187,13 +224,13 @@ export class CommitJournal {
           actual === 1 &&
           state.pending?.steps[state.pending.next]?.table === name &&
           state.pending.steps[state.pending.next]?.kind === "create" &&
-          (await this.inspect(name, (t) => t.countRows())) === 0
+          (await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.countRows()))) === 0
         )
           continue;
         throw new Error("Unexpected Lance table");
       }
       await this.inspect(name, async (table) => {
-        await table.checkout(known.version);
+        await capped(this.lease.stepMs, () => table.checkout(known.version));
         await this.mutate(() => table.restore());
       });
       const restored = await this.current(name);
@@ -211,7 +248,7 @@ export class CommitJournal {
       const before = state.versions[name]!.version;
       const current = await this.current(name);
       if (operation.kind === "create" && !before && current === 1) {
-        if ((await this.inspect(name, (t) => t.countRows())) !== 0)
+        if ((await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.countRows()))) !== 0)
           throw new Error("Nonempty Lance creation");
       } else {
         if (current !== before) throw new Error("Lance version changed before commit");
@@ -222,7 +259,8 @@ export class CommitJournal {
         throw new Error("Unexpected Lance commit version");
       pending.next++;
       if (pending.next === pending.steps.length) delete state.pending;
-      await this.record(state, name, pending.batchId, after);
+      if (after === before) await this.save(state);
+      else await this.record(state, name, pending.batchId, after);
     }
   }
 
@@ -252,6 +290,7 @@ export class CommitJournal {
         }
       }
       state.pending = { batchId, epoch: this.epoch, tables, steps: work, next: 0 };
+      checkCapacity(state.versions, state.pending);
       await this.save(state);
       await this.replay(state);
     } catch (error) {
