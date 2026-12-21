@@ -6,6 +6,7 @@ export { openIndex } from "./open-index.ts";
 export type { OpenIndexOptions } from "./open-index.ts";
 export { RemoteIndex } from "./remote-index.ts";
 export type { RemoteIndexOptions } from "./remote-index.ts";
+export type { QueryCaps } from "./query-caps.ts";
 export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
