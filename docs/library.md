@@ -40,6 +40,12 @@ const index = await openIndex({
 
 `LocalIndex.open(options)` does the same without `backend`. A `LocalIndex` also has `localPaths(ids)`, which maps ids to the source's paths, and `close()`.
 
+#### Writing a store adapter
+
+Every `Store` must implement `format(): Promise<IndexStatus["format"]>`. A persistent adapter returns `undefined` only for a new root before its first write. On that write, create the [format record](concepts.md#index-format) at the root. Update the writer versions on every later write. Return the record from `format()` without changing it. A nonpersistent adapter such as `MemoryStore` explicitly returns `undefined`.
+
+Refuse reads and writes if an existing index has a missing or unreadable record or an unsupported format. If the adapter lacks `format()` at runtime, `LocalIndex.status()` raises a `GroveIndexError` with code `index_format_unsupported`, and served index operations return HTTP 409 with the same code.
+
 ### Remote options
 
 | Option        | Required | What it is                                                                                   |
