@@ -18,7 +18,7 @@ import {
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { VIDEO_EXTENSIONS } from "./video.ts";
 import { GroveIndexError } from "./errors.ts";
-import { type Embedder, hostedOf } from "./embedder.ts";
+import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import type { StoreSpec } from "./open-store.ts";
@@ -189,7 +189,11 @@ export function publicSurface(
 
 export async function openSurfaceIndex(
   o: SurfaceOptions,
-  { readOnly, store }: { readOnly?: boolean; store?: StoreSpec } = {},
+  {
+    readOnly,
+    store,
+    load = loadEmbedder,
+  }: { readOnly?: boolean; store?: StoreSpec; load?: typeof loadEmbedder } = {},
 ): Promise<Index> {
   const collection = o.collection ?? "default";
   if (o.remote !== undefined) {
@@ -200,12 +204,16 @@ export async function openSurfaceIndex(
       collection,
     });
   }
-  const embedder = await loadEmbedder(o);
+  const embedder = await load(o);
   const audio =
     o.embedder === "scripted"
       ? {}
       : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
-  const defaults = o.embedder === undefined || o.embedder === "siglip2";
+  // Pending and sync share the source views across spaces. Hosted text must
+  // keep its character-sized inputs and cache keys.
+  const defaults =
+    (o.embedder === undefined || o.embedder === "siglip2") &&
+    !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
   const spaces = [
     ...(defaults ? [await loadTextModel(o.models ?? defaultModelsDir())] : []),
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
