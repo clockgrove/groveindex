@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { createPublicKey } from "node:crypto";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { compactVerify } from "jose";
 import { test } from "node:test";
 import { main } from "../src/cli.ts";
 import { startServer } from "../src/server.ts";
@@ -21,7 +25,7 @@ async function run(...args: string[]) {
 
 test("generated CLI entries configure remote get and paged list", async (t) => {
   const key = await run("keys", "new", "--scope", "write", "--label", "indexer");
-  const signing = await run("signing-keys", "new");
+  const signing = await run("signing-keys", "new", "--max-token-lifetime-seconds", "300");
   assert.equal(key.entry.label, "indexer");
   assert.equal(signing.secret.startsWith("-----BEGIN PRIVATE KEY-----"), true);
   const dir = await tempDir("access-cli");
@@ -30,6 +34,7 @@ test("generated CLI entries configure remote get and paged list", async (t) => {
     embedder: "scripted",
     keys: [key.entry],
     signingKeys: [signing.entry],
+    tokenLifetimeCeilingSeconds: 600,
   });
   process.env.GIDX_ACCESS_CLI_TEST = key.secret;
   t.after(async () => {
@@ -51,4 +56,71 @@ test("generated CLI entries configure remote get and paged list", async (t) => {
   assert.deepEqual(first.documents, [doc]);
   assert.equal((await run(...flags, "list", "--offset", "1")).documents[0].id, "b");
   assert.equal(await run(...flags, "get", "unknown"), null);
+});
+
+test("offline CLI signs structured read claims with the generated Ed25519 key", async (t) => {
+  const dir = await tempDir("offline-token");
+  t.after(() => cleanup(dir));
+  const pem = join(dir, "signing.pem");
+  const now = Math.floor(Date.now() / 1000);
+  const baseFilter = [{ field: "state", op: "=", value: "published" }];
+  const { entry, secret } = await run(
+    "signing-keys",
+    "new",
+    "--max-token-lifetime-seconds",
+    "300",
+    "--collections",
+    "one,two",
+    "--base-filter",
+    JSON.stringify(baseFilter),
+    "--expires-at",
+    String(now + 600),
+  );
+  const publicKey = createPublicKey(entry.publicKey);
+  assert.equal(publicKey.asymmetricKeyType, "ed25519");
+  assert.deepEqual(entry, {
+    keyId: entry.keyId,
+    tenantId: "default",
+    scope: "read",
+    publicKey: publicKey.export({ format: "pem", type: "spki" }),
+    collections: ["one", "two"],
+    baseFilter,
+    fieldTypes: { state: "string" },
+    expiresAt: now + 600,
+    maxTokenLifetimeSeconds: 300,
+  });
+  await writeFile(pem, secret, { mode: 0o600 });
+  const flt = [{ field: "groupId", op: "=", value: "g7" }];
+  const { token } = await run(
+    "token",
+    "--private-key",
+    pem,
+    "--kid",
+    entry.keyId,
+    "--exp",
+    String(now + 120),
+    "--collections",
+    "two",
+    "--filter",
+    JSON.stringify(flt),
+    "--sub",
+    "u42",
+    "--jti",
+    "id1",
+  );
+  const { protectedHeader, payload } = await compactVerify(token, publicKey, {
+    algorithms: ["EdDSA"],
+  });
+  assert.deepEqual(protectedHeader, { alg: "EdDSA", kid: entry.keyId });
+  const claims = JSON.parse(new TextDecoder().decode(payload));
+  assert.ok(claims.iat >= now && claims.iat <= Math.floor(Date.now() / 1000));
+  assert.deepEqual(claims, {
+    tid: "default",
+    col: ["two"],
+    flt,
+    iat: claims.iat,
+    exp: now + 120,
+    sub: "u42",
+    jti: "id1",
+  });
 });

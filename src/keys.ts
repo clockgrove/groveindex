@@ -1,10 +1,13 @@
 import {
   createHash,
   createPublicKey,
+  createPrivateKey,
+  type KeyObject,
   generateKeyPairSync,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
+import { CompactSign, compactVerify, decodeProtectedHeader } from "jose";
 import { z } from "zod";
 import { GroveIndexError } from "./errors.ts";
 import type { FieldType, Fields } from "./store.ts";
@@ -23,7 +26,29 @@ const policy = z.strictObject({
   fieldTypes: z.record(z.string(), z.enum(["string", "number", "strings", "version"])).optional(),
 });
 const keyEntry = policy.extend({ ...identity, secretHash: z.string().regex(/^[0-9a-f]{64}$/) });
-const signingKeyEntry = z.strictObject({ ...identity, publicKey: z.string() });
+const signingPolicy = policy.omit({ scope: true, label: true }).extend({
+  maxTokenLifetimeSeconds: z.int().positive(),
+  expiresAt: z.int().optional(),
+  revoked: z.boolean().optional(),
+});
+const signingKeyEntry = signingPolicy.extend({
+  ...identity,
+  publicKey: z.string(),
+  scope: z.literal("read"),
+});
+const header = z.strictObject({ alg: z.literal("EdDSA"), kid: identity.keyId });
+const claims = z
+  .strictObject({
+    tid: identity.tenantId,
+    col: policy.shape.collections,
+    flt: z.array(filterTerm).optional(),
+    exp: z.int(),
+    iat: z.int(),
+    sub: z.string().optional(),
+    jti: z.string().optional(),
+  })
+  .refine(({ iat, exp }) => exp > iat);
+export type Access = Omit<z.infer<typeof policy>, "label"> & { token?: true; sub?: string };
 export type KeyEntry = z.infer<typeof keyEntry>;
 export type SigningKeyEntry = z.infer<typeof signingKeyEntry>;
 
@@ -32,9 +57,11 @@ const digest = (s: string) => createHash("sha256").update(s).digest();
 const invalid = () => new GroveIndexError("invalid_input", "Invalid server key configuration.");
 
 // Bind each access field to one declaration, even when the key spans collections.
-function pinned(entry: KeyEntry): KeyEntry {
+function pinned<T extends Access>(entry: T): T {
   if (!entry.baseFilter) return entry;
   const types: Record<string, FieldType> = Object.create(null);
+  // Signing keys can also declare fields referenced only by future tokens.
+  if ("publicKey" in entry) Object.assign(types, entry.fieldTypes);
   for (const t of entry.baseFilter) {
     const value = t.op === "in" ? t.value[0] : t.value;
     types[t.field] =
@@ -50,7 +77,7 @@ function pinned(entry: KeyEntry): KeyEntry {
   return { ...entry, fieldTypes: types };
 }
 
-export function checkAccessFields(entry: KeyEntry, fields: Fields) {
+export function checkAccessFields(entry: Access, fields: Fields) {
   for (const term of entry.baseFilter ?? []) {
     if (!Object.hasOwn(fields, term.field) || fields[term.field] !== entry.fieldTypes?.[term.field])
       throw new GroveIndexError(
@@ -64,7 +91,7 @@ export function createKey(options: z.infer<typeof policy>): { secret: string; en
   const secret = randomBytes(32).toString("hex");
   const validated = policy.safeParse(options);
   if (!validated.success) throw invalid();
-  const entry = pinned({
+  const entry = pinned<KeyEntry>({
     ...validated.data,
     tenantId: "default",
     keyId: id(),
@@ -73,35 +100,120 @@ export function createKey(options: z.infer<typeof policy>): { secret: string; en
   return { secret: `gidx_${entry.tenantId}_${entry.keyId}_${secret}`, entry };
 }
 
-export function createSigningKeyPair(): { secret: string; entry: SigningKeyEntry } {
+export function createSigningKeyPair(options: z.infer<typeof signingPolicy>): {
+  secret: string;
+  entry: SigningKeyEntry;
+} {
+  const validated = signingPolicy.safeParse(options);
+  if (!validated.success) throw invalid();
   const pair = generateKeyPairSync("ed25519", {
     publicKeyEncoding: { type: "spki", format: "pem" },
     privateKeyEncoding: { type: "pkcs8", format: "pem" },
   });
   return {
     secret: pair.privateKey,
-    entry: { tenantId: "default", keyId: id(), publicKey: pair.publicKey },
+    entry: pinned({
+      ...validated.data,
+      scope: "read",
+      tenantId: "default",
+      keyId: id(),
+      publicKey: pair.publicKey,
+    }),
   };
 }
 
-export function credentials(keys: KeyEntry[], signingKeys: SigningKeyEntry[] = []) {
+export async function signToken(
+  privateKey: string,
+  kid: string,
+  payload: unknown,
+): Promise<string> {
+  try {
+    const key = createPrivateKey(privateKey);
+    if (key.asymmetricKeyType !== "ed25519") throw invalid();
+    return await new CompactSign(new TextEncoder().encode(JSON.stringify(claims.parse(payload))))
+      .setProtectedHeader(header.parse({ alg: "EdDSA", kid }))
+      .sign(key);
+  } catch {
+    throw new GroveIndexError("invalid_input", "Invalid token claims or Ed25519 private key.");
+  }
+}
+
+type Signer = { entry: SigningKeyEntry; key: KeyObject };
+
+async function verifyToken(
+  given: string,
+  signers: Map<string, Signer>,
+  skew: number,
+): Promise<Access | "token_expired" | undefined> {
+  try {
+    const { kid } = header.parse(decodeProtectedHeader(given));
+    const signer = signers.get(kid);
+    if (!signer || signer.entry.revoked) return;
+    const { entry, key } = signer;
+    const { payload } = await compactVerify(given, key, { algorithms: ["EdDSA"] });
+    const { col, flt, exp, iat, sub } = claims.parse(
+      JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)),
+    );
+    const now = Math.floor(Date.now() / 1000);
+    // Startup bounds every signer's lifetime by the operator ceiling.
+    if (
+      iat > now + skew ||
+      exp - iat > entry.maxTokenLifetimeSeconds ||
+      (entry.expiresAt !== undefined && (now >= entry.expiresAt || exp > entry.expiresAt)) ||
+      (entry.collections && col?.some((name) => !entry.collections!.includes(name)))
+    )
+      return;
+    if (exp <= now) return "token_expired";
+    const terms = [...(entry.baseFilter ?? []), ...(flt ?? [])];
+    return pinned<Access>({
+      scope: "read",
+      token: true,
+      sub,
+      collections: col ?? entry.collections,
+      baseFilter: terms.length ? terms : undefined,
+      fieldTypes: entry.fieldTypes,
+    });
+  } catch {
+    return;
+  }
+}
+
+export function credentials(
+  keys: KeyEntry[],
+  signingKeys: SigningKeyEntry[] = [],
+  tokenLifetimeCeilingSeconds?: number,
+  clockSkewSeconds = 0,
+) {
   const entries = z.array(keyEntry).safeParse(keys);
-  const signing = z.array(signingKeyEntry).safeParse(signingKeys);
-  if (!entries.success || !signing.success) throw invalid();
-  if (!entries.data.length)
+  if (
+    !entries.success ||
+    !Array.isArray(signingKeys) ||
+    !z.int().nonnegative().safeParse(clockSkewSeconds).success
+  )
+    throw invalid();
+  if (!entries.data.length && !signingKeys.length)
     throw new GroveIndexError("invalid_input", "The server has no configured keys.");
-  const ids = new Set<string>();
-  for (const entry of signing.data) {
-    if (ids.has(entry.keyId)) throw invalid();
-    ids.add(entry.keyId);
+  const signers = new Map<string, Signer>();
+  for (const raw of signingKeys) {
     try {
+      const entry = pinned(signingKeyEntry.parse(raw));
       if (
+        signers.has(entry.keyId) ||
+        entry.maxTokenLifetimeSeconds > z.int().positive().parse(tokenLifetimeCeilingSeconds) ||
         !entry.publicKey.startsWith("-----BEGIN PUBLIC KEY-----") ||
-        createPublicKey(entry.publicKey).asymmetricKeyType !== "ed25519"
+        !entry.publicKey.trimEnd().endsWith("-----END PUBLIC KEY-----") ||
+        entry.publicKey.includes("PRIVATE KEY")
       )
         throw invalid();
+      const key = createPublicKey(entry.publicKey);
+      if (key.asymmetricKeyType !== "ed25519") throw invalid();
+      signers.set(entry.keyId, { entry, key });
     } catch {
-      throw invalid();
+      const name = identity.keyId.safeParse(raw?.keyId);
+      throw new GroveIndexError(
+        "invalid_input",
+        `Invalid signing key ${name.success ? name.data : "(unknown)"}. Check maxTokenLifetimeSeconds and tokenLifetimeCeilingSeconds.`,
+      );
     }
   }
   const byId = new Map<string, KeyEntry>();
@@ -110,7 +222,9 @@ export function credentials(keys: KeyEntry[], signingKeys: SigningKeyEntry[] = [
     byId.set(entry.keyId, pinned(entry));
   }
   const dummy = Buffer.alloc(32);
-  return (given: string) => {
+  return async (given: string): Promise<Access | "token_expired" | undefined> => {
+    if (signers.size && !given.startsWith("gidx_"))
+      return verifyToken(given, signers, clockSkewSeconds);
     const [, tenant, keyId, secret] = /^gidx_([^_]+)_([^_]+)_(.+)$/.exec(given) ?? [];
     const entry = keyId ? byId.get(keyId) : undefined;
     const expected = entry ? Buffer.from(entry.secretHash, "hex") : dummy;

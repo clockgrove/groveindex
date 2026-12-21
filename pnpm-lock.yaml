@@ -222,6 +222,9 @@ importers:
       htmlparser2:
         specifier: 12.0.0
         version: 12.0.0
+      jose:
+        specifier: 6.3.1
+        version: 6.3.1
       linkedom:
         specifier: 0.18.12
         version: 0.18.12

@@ -20,7 +20,13 @@ import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
-import { createKey, createSigningKeyPair, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
+import {
+  createKey,
+  createSigningKeyPair,
+  signToken,
+  type KeyEntry,
+  type SigningKeyEntry,
+} from "./keys.ts";
 import { startServer } from "./server.ts";
 import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
 import { packageVersion } from "./version.ts";
@@ -214,7 +220,12 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       throw invalid(`The allowed root "${dir}" does not exist.`);
     }
   });
-  let config: { keys: KeyEntry[]; signingKeys?: SigningKeyEntry[] };
+  let config: {
+    keys: KeyEntry[];
+    signingKeys?: SigningKeyEntry[];
+    tokenLifetimeCeilingSeconds?: number;
+    clockSkewSeconds?: number;
+  };
   try {
     config = JSON.parse(await readFile(o.config, "utf8"));
     if (!config || !Array.isArray(config.keys)) throw invalid("Missing keys.");
@@ -232,6 +243,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     convertWith: o.convertWith,
     keys: config.keys,
     signingKeys: config.signingKeys,
+    tokenLifetimeCeilingSeconds: config.tokenLifetimeCeilingSeconds,
+    clockSkewSeconds: config.clockSkewSeconds,
     host: o.host === true ? "0.0.0.0" : o.host,
     port: o.port === undefined ? 7700 : parseCount("--port", o.port),
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
@@ -493,51 +506,88 @@ function build(io: Io): Command {
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
   const sub = (name: string): Command => program.command(name).exitOverride();
 
-  sub("keys")
-    .description("manage API keys")
-    .command("new")
-    .exitOverride()
+  const parseKeyJson = (flag: string, json?: string) => {
+    if (json === undefined) return;
+    try {
+      return JSON.parse(json);
+    } catch {
+      throw invalid(`Use valid JSON for ${flag}.`);
+    }
+  };
+  type Restrictions = { collections?: string; baseFilter?: string; fieldTypes?: string };
+  const restrictions = (o: Restrictions) => ({
+    collections: o.collections?.split(","),
+    baseFilter: parseKeyJson("--base-filter", o.baseFilter),
+    fieldTypes: parseKeyJson("--field-types", o.fieldTypes),
+  });
+  const newKey = (name: string, description: string) =>
+    sub(name)
+      .description(description)
+      .command("new")
+      .exitOverride()
+      .option("--collections <names>", "comma-separated collection names")
+      .option("--base-filter <json>", "array of structured filter terms")
+      .option("--field-types <json>", "access field types");
+
+  newKey("keys", "manage API keys")
     .description("print a bearer key and its server entry as JSON")
     .option("--scope <scope>", "read or write", "read")
     .option("--label <text>", "configuration label", "")
+    .action((o: Restrictions & { scope: "read" | "write"; label: string }) => {
+      const generated = createKey({ scope: o.scope, label: o.label, ...restrictions(o) });
+      io.stdout(`${JSON.stringify(generated)}\n`);
+    });
+
+  newKey("signing-keys", "manage signing keys")
+    .description("print a signing key and its public server entry as JSON")
+    .requiredOption("--max-token-lifetime-seconds <seconds>", "maximum signed token lifetime")
+    .option("--expires-at <seconds>", "signing key expiry in Unix seconds")
+    .action((o: Restrictions & { maxTokenLifetimeSeconds: string; expiresAt?: string }) => {
+      const generated = createSigningKeyPair({
+        ...restrictions(o),
+        maxTokenLifetimeSeconds: parseCount(
+          "--max-token-lifetime-seconds",
+          o.maxTokenLifetimeSeconds,
+        ),
+        expiresAt: o.expiresAt === undefined ? undefined : parseCount("--expires-at", o.expiresAt),
+      });
+      io.stdout(`${JSON.stringify(generated)}\n`);
+    });
+
+  sub("token")
+    .description("mint a signed read token offline as JSON")
+    .requiredOption("--private-key <file>", "Ed25519 private key PEM")
+    .requiredOption("--kid <id>", "signing key id")
+    .requiredOption("--exp <seconds>", "token expiry in Unix seconds")
     .option("--collections <names>", "comma-separated collection names")
-    .option("--base-filter <json>", "array of structured filter terms")
-    .option("--field-types <json>", "access field types")
+    .option("--filter <json>", "array of structured filter terms")
+    .option("--sub <id>", "opaque user id")
+    .option("--jti <id>", "token id")
     .action(
-      (o: {
-        scope: "read" | "write";
-        label: string;
+      async (o: {
+        privateKey: string;
+        kid: string;
+        exp: string;
         collections?: string;
-        baseFilter?: string;
-        fieldTypes?: string;
+        filter?: string;
+        sub?: string;
+        jti?: string;
       }) => {
-        const parse = (json: string) => {
-          try {
-            return JSON.parse(json);
-          } catch {
-            throw invalid("Use valid JSON for --base-filter and --field-types.");
-          }
-        };
-        const generated = createKey({
-          scope: o.scope,
-          label: o.label,
-          ...(o.collections !== undefined && { collections: o.collections.split(",") }),
-          ...(o.baseFilter !== undefined && { baseFilter: parse(o.baseFilter) }),
-          ...(o.fieldTypes !== undefined && { fieldTypes: parse(o.fieldTypes) }),
+        const key = await readFile(o.privateKey, "utf8").catch(() => {
+          throw invalid("Pass --private-key a readable Ed25519 PEM file.");
         });
-        io.stdout(`${JSON.stringify(generated)}
-`);
+        const token = await signToken(key, o.kid, {
+          tid: "default",
+          iat: Math.floor(Date.now() / 1000),
+          exp: parseCount("--exp", o.exp),
+          col: o.collections?.split(","),
+          flt: parseKeyJson("--filter", o.filter),
+          sub: o.sub,
+          jti: o.jti,
+        });
+        io.stdout(`${JSON.stringify({ token })}\n`);
       },
     );
-  sub("signing-keys")
-    .description("manage signing keys")
-    .command("new")
-    .exitOverride()
-    .description("print a signing key and its public server entry as JSON")
-    .action(() => {
-      io.stdout(`${JSON.stringify(createSigningKeyPair())}
-`);
-    });
 
   sub("setup")
     .description("install and verify the whole local baseline")
