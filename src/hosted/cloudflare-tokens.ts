@@ -14,6 +14,9 @@ const vocabularies = new Map([
 ]);
 const tokenizers = new Map<string, Tokenizer>();
 
+// BertNormalizer iterates UTF-16 units, missing these supplementary is_chinese_char ranges.
+const supplementaryChinese = /[\u{20000}-\u{2a6df}\u{2a700}-\u{2ceaf}\u{2f800}-\u{2fa1f}]/gu;
+
 export function cloudflareTokenCounter(model: string): (text: string) => number {
   const name = vocabularies.get(model);
   if (!name)
@@ -24,5 +27,16 @@ export function cloudflareTokenCounter(model: string): (text: string) => number 
     tokenizer = new Tokenizer(JSON.parse(gunzipSync(readFileSync(file)).toString("utf8")), {});
     tokenizers.set(name, tokenizer);
   }
-  return (text) => tokenizer.encode(text).ids.length;
+  return (text) => {
+    const input = name === "bge" ? text.replace(supplementaryChinese, " $& ") : text;
+    try {
+      return tokenizer.encode(input).ids.length;
+    } catch (cause) {
+      // The tokenizer spreads long token sequences into push, exceeding V8's argument limit.
+      if (cause instanceof RangeError && cause.message === "Maximum call stack size exceeded") {
+        throw new GroveIndexError("invalid_input", "Cloudflare input too long", { cause });
+      }
+      throw cause;
+    }
+  };
 }

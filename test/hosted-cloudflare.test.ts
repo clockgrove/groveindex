@@ -188,6 +188,27 @@ describe("Cloudflare Workers AI", () => {
     assert.equal(calls.length, 2);
   });
 
+  it("counts supplementary Chinese characters separately before BGE Base dispatch", async () => {
+    const { calls, fetch } = replay(replies.unauthorized);
+    const client = hostedEmbedder({ ...options, vendor: "baai", model: "bge-base-en-v1.5", fetch });
+    await assert.rejects(client.embedTexts(["𠮷a ".repeat(256)]), {
+      code: "invalid_input",
+      message: "Cloudflare input too long",
+      details: { contextTokens: 512, count: 514, unit: "tokens" },
+    });
+    assert.equal(calls.length, 0);
+  });
+
+  it("rejects oversized BGE-M3 input with a typed error before dispatch", async () => {
+    const { calls, fetch } = replay(replies.unauthorized);
+    const client = hostedEmbedder({ ...options, vendor: "baai", model: "bge-m3", fetch });
+    await assert.rejects(client.embedTexts(["é".repeat(150000)]), {
+      code: "invalid_input",
+      message: "Cloudflare input too long",
+    });
+    assert.equal(calls.length, 0);
+  });
+
   it("preflights the other BGE and PLaMo models offline", async () => {
     for (const [vendor, model] of [
       ["baai", "bge-small-en-v1.5"],
