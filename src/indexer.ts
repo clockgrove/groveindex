@@ -257,7 +257,16 @@ interface Piece {
 }
 
 /** With `counting`, a media view without bytes still counts as content to embed. */
-function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] {
+function piecesOf(
+  views: LoadedView[],
+  item: SourceDocument,
+  fields: Fields,
+  model: PassageModel | undefined,
+  counting = false,
+): Piece[] {
+  const anchored =
+    model && item.textInViews && views.some((v) => modalityOf(viewKind(v)) === "text");
+  const text = anchored ? "" : documentText(item, fields);
   const pieces: Piece[] = views.map((v) => {
     const kind = viewKind(v);
     const modality = modalityOf(kind);
@@ -279,6 +288,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
       ...(v.seconds !== undefined && { seconds: v.seconds }),
     };
   });
+  if (anchored) return pieces;
   pieces.push({
     view: views[0]?.view ?? "",
     // A document without views has only this row, keyed by the empty view.
@@ -583,9 +593,7 @@ export async function pendingWork(o: {
     const was = known.get(item.path);
     changed.push([item.path, item.version, meta]);
     if (was && was.sha256 === sha256 && was.meta === meta) continue;
-    pieces.push(
-      ...preparePassages(model, item, piecesOf(loaded.views, documentText(item, fields), true)),
-    );
+    pieces.push(...preparePassages(model, item, piecesOf(loaded.views, item, fields, model, true)));
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       for (const v of loaded.views) {
         if (viewKind(v) === "audio") transcribeSeconds += secondsOf(v.anchor) ?? 0;
@@ -670,7 +678,7 @@ function leadAudio(views: LoadedView[]): Uint8Array {
 function passageContext(item: SourceDocument, piece: Piece): string {
   if (piece.context !== undefined) return piece.context;
   const title =
-    [item.fields?.title, item.fields?.name, item.path.split("/").at(-1)].find(
+    [item.passageTitle, item.fields?.title, item.fields?.name, item.path.split("/").at(-1)].find(
       (value): value is string => typeof value === "string" && value.trim() !== "",
     ) ?? item.id;
   const path = piece.anchor && "section" in piece.anchor ? piece.anchor.section : [];
@@ -748,7 +756,7 @@ async function refreshBatch(
     const meta = listedMeta + contextSuffix(loaded.views);
     sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
     if (identical(sha256, meta)) continue;
-    const pieces = piecesOf(loaded.views, documentText(item, fields));
+    const pieces = piecesOf(loaded.views, item, fields, model);
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       let language = o.language;
       let detected = language !== undefined;

@@ -340,6 +340,7 @@ export function feedSource(o: FeedSourceOptions): Source {
         path: id,
         uri: link ? absolute(link, feedUrl) : encUrl,
         version: `${guid}\n${encUrl}\n${length ?? ""}${media === "video" ? videoStamp : ""}${undecoded ? ":no-ffmpeg" : ""}`,
+        passageTitle: title,
         text: `${title}\n\n${plainText(notes)}`.trim(),
         fields: {
           ...(feedTitle === undefined ? {} : { feed: feedTitle }),

@@ -281,7 +281,7 @@ export function canonicalize(
     uri,
     path: doc.id,
     version,
-    ...(canonical !== undefined && { text: canonical.markdown }),
+    ...(canonical !== undefined && { text: canonical.markdown, textInViews: true }),
     ...(doc.fields !== undefined && { fields: doc.fields }),
     provenance,
     ...(doc.metadata !== undefined && { metadata: doc.metadata }),

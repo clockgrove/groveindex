@@ -97,6 +97,7 @@ function documentOf(meta: PageMeta, markdown: string): SourceDocument {
     path: meta.url,
     version: meta.version,
     text: markdown,
+    textInViews: true,
     fields: {
       title: meta.title,
       host: new URL(meta.url).host,
@@ -307,7 +308,7 @@ export function webSource(o: WebSourceOptions): Source {
       const views: LoadedView[] = viewsOf(
         convert(doc.id, bytes, "text/markdown"),
         {},
-        doc.id,
+        prev.meta.title || doc.id,
         model,
       );
       const image = async (name: string) => new Uint8Array(await readFile(join(dir, name)));

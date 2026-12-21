@@ -124,6 +124,8 @@ export interface SyncDocument {
   uri: string;
   version: string;
   text?: string;
+  textInViews?: boolean;
+  passageTitle?: string;
   fields?: Record<string, FieldValue>;
   sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
@@ -653,6 +655,8 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     path: d.id,
     version: d.version,
     ...(d.text !== undefined && { text: d.text }),
+    ...(d.textInViews !== undefined && { textInViews: d.textInViews }),
+    ...(d.passageTitle !== undefined && { passageTitle: d.passageTitle }),
     ...(d.fields !== undefined && { fields: d.fields }),
     ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
     ...(d.provenance !== undefined && { provenance: d.provenance }),
@@ -663,6 +667,8 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
   return docs.map((d) => {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
     if (d.text !== undefined) entry.text = d.text;
+    if (d.textInViews !== undefined) entry.textInViews = d.textInViews;
+    if (d.passageTitle !== undefined) entry.passageTitle = d.passageTitle;
     if (d.fields !== undefined) entry.fields = d.fields;
     if (d.sidecar !== undefined) entry.sidecar = d.sidecar;
     if (d.provenance !== undefined) entry.provenance = d.provenance;
