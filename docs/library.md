@@ -264,6 +264,27 @@ With multiple indexes, `findAcross` uses Reciprocal Rank Fusion even when only o
 
 ## Embedders and transcribers
 
+To use a [local model server](hosted.md#local-model-servers), pass `localTextEmbedder` in `spaces` in place of `loadTextModel`. For example, with the baseline media models installed:
+
+```ts
+import { loadClap, loadSiglip2, localTextEmbedder, openIndex } from "@clockgrove/groveindex";
+
+const text = await localTextEmbedder({
+  baseURL: "http://127.0.0.1:11434/v1",
+  model: "qwen3-embedding:4b",
+});
+const index = await openIndex({
+  backend: "local",
+  dir: ".index",
+  collection: "media",
+  embedder: await loadSiglip2(".models"),
+  spaces: [text, await loadClap(".models")],
+  fields: {},
+});
+```
+
+Optional `keyEnv` names the environment variable containing the bearer key. Set `dimension` to the expected vector length or let the embedder probe once with fixed text. Set `allowPublic: true` only if you intend to send text to [another address](privacy.md). The embedder budgets passages by UTF-8 byte length. The server handles tokenization. After indexing, `(await index.status()).localEndpoint` reports the recorded host, model, dimension and whether the address is local.
+
 All spaces in a local index share passage boundaries and formatting. `openIndex` accepts at most one embedder with a `passageModel` across `embedder` and `spaces`. To preserve character-sized inputs for a hosted text space, omit the local passage encoder.
 
 | Export                                             | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
