@@ -813,6 +813,10 @@ export class LanceStore implements Store {
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
 
+  async clearBuiltFrom(tree: string): Promise<void> {
+    await this.deleteFrom(this.layout.builtName, `tree = ${sqlString(tree)}`);
+  }
+
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
     await this.mergeInto(this.layout.builtName, [{ tree, head: built.head, at: built.at }]);
   }
@@ -1068,7 +1072,7 @@ export class LanceStore implements Store {
   }
 
   private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
-    await this.deleteFrom(this.layout.builtName, `tree = ${sqlString(tree)}`);
+    await this.clearBuiltFrom(tree);
     if (!o.keepVectors) {
       await this.deleteFrom("vectors", "sha256 IS NOT NULL");
       await this.deleteFrom("jobs", "sha256 IS NOT NULL");

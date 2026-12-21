@@ -234,6 +234,8 @@ export interface Store {
   scan?(filter: FilterTerm[]): AsyncIterable<Hit[]>;
   /** When supported, look up sidecars without reading vectors or text. */
   sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
+  /** Invalidate the old head before publishing changed rows and source versions. */
+  clearBuiltFrom?(tree: string): Promise<void>;
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
   builtFrom(tree: string): Promise<BuiltFrom | undefined>;
   sources(tree: string): Promise<SourceRow[]>;

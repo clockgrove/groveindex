@@ -424,6 +424,7 @@ export async function removeDocuments(
   tree: string,
   paths: string[],
   origin: string,
+  invalidateBuild = false,
 ): Promise<void> {
   for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
     const page = paths.slice(i, i + SOURCE_BATCH);
@@ -437,6 +438,7 @@ export async function removeDocuments(
           origin,
         );
       await publishChanges(async () => {
+        if (invalidateBuild && i === 0) await store.clearBuiltFrom?.(tree);
         await store.removePaths(tree, page);
         await store.removeSources(tree, page);
       });
@@ -562,7 +564,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     const listed = new Set(items.map((i) => i.path));
     for (const path of skip) listed.add(path);
     const gone = await missingPaths(store, tree, originOf(source), listed);
-    await removeDocuments(store, tree, gone, originOf(source));
+    await removeDocuments(store, tree, gone, originOf(source), o.recordBuiltFrom !== false);
     stats.removed += gone.length;
   }
 
@@ -1050,6 +1052,10 @@ async function refreshBatch(
           if (mine.length) await store.cacheVectors(ek, mine);
         }
         await publishChanges(async () => {
+          // An interrupted refresh may have no stale paths left to rewrite on retry.
+          if (o.recordBuiltFrom !== false && stats.written + stats.removed === 0 && from === 0) {
+            await store.clearBuiltFrom?.(tree);
+          }
           // Views can change with the content, so a rewritten file's old rows go first.
           await store.removePaths(
             tree,

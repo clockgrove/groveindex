@@ -17,6 +17,7 @@ it("finishes replacing rows and sources when find is aborted during publication"
     fields: {},
     store,
     source: {
+      head: async () => version,
       list: async () => [
         { id: "a", path: "a", uri: "doc://a", version, text: version, fields: {} },
       ],
@@ -28,6 +29,7 @@ it("finishes replacing rows and sources when find is aborted during publication"
     await cleanup(dir);
   });
   await index.find({ words: version });
+  assert.equal((await store.builtFrom(index.collection))?.head, version);
   version = "second";
   const controller = new AbortController();
   const remove = store.removePaths.bind(store);
@@ -41,6 +43,7 @@ it("finishes replacing rows and sources when find is aborted during publication"
   // The caller stops waiting immediately. Inspect the committed batch after the writer exits.
   const lock = await acquireWriteLock(dir);
   try {
+    assert.equal(await store.builtFrom(index.collection), undefined);
     assert.deepEqual(
       (await store.sources(index.collection)).map((s) => s.version),
       [version],
@@ -51,5 +54,26 @@ it("finishes replacing rows and sources when find is aborted during publication"
     );
   } finally {
     await lock.release();
+  }
+  await index.find({ words: version });
+  assert.equal((await store.builtFrom(index.collection))?.head, version);
+
+  const previous = await LocalIndex.open({
+    dir,
+    embedder,
+    fields: {},
+    readOnly: true,
+    source: {
+      head: async () => "first",
+      list: async () => [],
+      load: async () => assert.fail("read-only index loaded a document"),
+    },
+  });
+  try {
+    const result = await previous.find({ words: version });
+    assert.equal(result.fresh, false);
+    assert.equal(result.indexes[0]?.builtFrom?.head, version);
+  } finally {
+    previous.close();
   }
 });
