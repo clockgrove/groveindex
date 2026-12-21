@@ -69,6 +69,10 @@ export class MemoryStore implements Store {
     this.fields = fields;
   }
 
+  async format(): Promise<undefined> {
+    return undefined;
+  }
+
   async embedders(): Promise<EmbedderRecord[]> {
     return this.records.map((r) => ({ ...r }));
   }

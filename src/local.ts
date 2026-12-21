@@ -48,6 +48,7 @@ import {
   passageModelOf,
 } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import { unsupportedFormat } from "./index-format.ts";
 import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
@@ -245,7 +246,8 @@ export class LocalIndex implements Index {
   }
 
   async format(): Promise<IndexStatus["format"]> {
-    return this.store.format?.();
+    if (!this.store.format) throw unsupportedFormat();
+    return this.store.format();
   }
 
   collections(): Promise<CollectionInfo[]> {
@@ -1034,8 +1036,9 @@ export class LocalIndex implements Index {
   }
 
   async status(options?: StatusOptions): Promise<IndexStatus> {
-    const format = await this.format();
     const engine = await this.engine.status();
+    // A first write observed by the engine must also be visible to the format lookup.
+    const format = await this.format();
     const recorded = engine.recordedEmbedder;
     const endpoint = engine.recordedEmbedders.find((r) => r.localEndpoint);
     // The decoders are the source's: it decodes, so the report describes what runs.
