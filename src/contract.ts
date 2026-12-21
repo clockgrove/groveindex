@@ -409,6 +409,10 @@ export interface IndexStatus {
 }
 
 export interface Index {
+  /** Open existing tables and load the collection's query models. */
+  warm(options?: ReadOptions): Promise<Record<string, never>>;
+  /** Probe live store and model state without starting a load. */
+  ready?(): Promise<boolean>;
   describe(options?: ReadOptions): Promise<IndexDescription>;
   /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
   collections(options?: ReadOptions): Promise<CollectionInfo[]>;

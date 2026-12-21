@@ -1,4 +1,4 @@
-/** A GroveIndex server: indexes of the contract behind HTTP, every request holding the API key. */
+/** A GroveIndex server: indexes of the contract behind HTTP, with public health probes. */
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -16,6 +16,7 @@ import {
   type SyncView,
   toBase64,
 } from "./contract.ts";
+import { type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
@@ -183,6 +184,18 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
 
   const app = new Hono<{ Variables: { tenant: Tenant } }>();
+  app.get("/healthz", (c) => c.body(null, 200));
+  app.get("/readyz", async (c) => {
+    if (tenant.indexes.size === 0) return c.body(null, 503);
+    try {
+      for (const index of tenant.indexes.values()) {
+        if (!(await index.ready?.())) return c.body(null, 503);
+      }
+      return c.body(null, 200);
+    } catch {
+      return c.body(null, 503);
+    }
+  });
   app.use("*", async (c, next) => {
     const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
     if (!timingSafeEqual(digest(given), expected)) {
@@ -208,22 +221,29 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         }),
     }),
   );
-  app.get(CAPABILITIES_PATH, (c) =>
-    c.json({ resolvesHashes: c.var.tenant.blobs !== undefined } satisfies Capabilities),
-  );
-  app.get(COLLECTIONS_PATH, async (c) => {
-    // A served collection is counted in its own index's table layout; any other, in the
-    // first served index's that lists it.
-    const byName = new Map<string, CollectionInfo>();
-    for (const [name, index] of c.var.tenant.indexes) {
-      for (const info of await index.collections()) {
-        if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
-      }
+  app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
+    const value = c.req.query("deadlineMs");
+    if (value !== undefined && !/^\d+$/.test(value)) {
+      return fail("invalid_input", "deadlineMs must be a nonnegative integer.", 400);
     }
-    const collections = [...byName.values()].sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    );
-    return c.json({ collections });
+    const deadlineMs = value === undefined ? undefined : Number(value);
+    return withDeadline({ deadlineMs, signal: c.req.raw.signal }, async () => {
+      if (c.req.path === CAPABILITIES_PATH) {
+        return c.json({ resolvesHashes: c.var.tenant.blobs !== undefined } satisfies Capabilities);
+      }
+      // A served collection is counted in its own index's table layout; any other, in the
+      // first served index's that lists it.
+      const byName = new Map<string, CollectionInfo>();
+      for (const [name, index] of c.var.tenant.indexes) {
+        for (const info of await index.collections(readOptions())) {
+          if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
+        }
+      }
+      const collections = [...byName.values()].sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      );
+      return c.json({ collections });
+    });
   });
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
@@ -267,35 +287,14 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       });
     }
     // Validated above; the schemas mirror the contract's request types.
-    const body = parsed.data as never;
+    const body = parsed.data;
     switch (op) {
-      case "describe":
-        return c.json(await index.describe());
-      case "status":
-        return c.json(await index.status(body));
       case "sync": {
         const { blobs } = tenant;
-        const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
+        const sync = body as RequestBodies["sync"];
+        const request = blobs === undefined ? sync : await resolveViews(sync, index, blobs);
         return c.json(await tenant.queued(() => index.sync(request)));
       }
-      case "pending":
-        return c.json(await index.pending(body));
-      case "held-views":
-        return c.json(await index.heldViews(body));
-      case "find":
-        return c.json(await index.find(body));
-      case "example-vector":
-        return c.json({
-          vector: await index.exampleVector(
-            (body as { example: never }).example,
-            (body as { space?: string }).space,
-            (body as { embedQuery?: boolean }).embedQuery === true
-              ? { embedQuery: true }
-              : undefined,
-          ),
-        });
-      case "rank":
-        return c.json(await index.rank(body));
       case "put": {
         const { documents, client, transcriber } = body as RequestBodies["put"];
         const options = {
@@ -310,6 +309,33 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           await tenant.queued(() => index.remove((body as RequestBodies["remove"]).ids)),
         );
     }
+    const { deadlineMs } = parsed.data as ReadOptions;
+    return withDeadline({ deadlineMs, signal: c.req.raw.signal }, async () => {
+      const options = readOptions();
+      const request = { ...body, ...options };
+      switch (op) {
+        case "warm":
+          return c.json(await index.warm(options));
+        case "describe":
+          return c.json(await index.describe(options));
+        case "status":
+          return c.json(await index.status(request as RequestBodies["status"]));
+        case "pending":
+          return c.json(await index.pending(request as RequestBodies["pending"]));
+        case "held-views":
+          return c.json(await index.heldViews(request as RequestBodies["held-views"]));
+        case "find":
+          return c.json(await index.find(request as RequestBodies["find"]));
+        case "example-vector": {
+          const { example, space, embedQuery } = body as RequestBodies["example-vector"];
+          return c.json({
+            vector: await index.exampleVector(example, space, { ...options, embedQuery }),
+          });
+        }
+        case "rank":
+          return c.json(await index.rank(request as RequestBodies["rank"]));
+      }
+    });
   });
   app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());
   app.notFound(() => fail("invalid_input", "No such route.", 404));

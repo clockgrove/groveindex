@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { rename } from "node:fs/promises";
+import { test, type TestContext } from "node:test";
+import { main } from "../src/cli.ts";
+import { lazyEmbedder, lazySpeech } from "../src/lazy-model.ts";
+import { LocalIndex } from "../src/local.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import { RemoteIndex } from "../src/remote-index.ts";
+import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
+import { startServer } from "../src/server.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const keyVariable = "GROVEINDEX_WARM_TEST_KEY";
+const key = "test-warm";
+process.env[keyVariable] = key;
+const headers = { authorization: `Bearer ${key}` };
+
+async function serve(t: TestContext) {
+  const dir = await tempDir("warm-server");
+  const load = t.mock.fn(async () => new ScriptedEmbedder());
+  const speech = t.mock.fn(async () => new ScriptedTranscriber());
+  const index = await LocalIndex.open({
+    dir,
+    fields: {},
+    embedder: lazyEmbedder(MODEL_MANIFEST, "image", load),
+    spaces: [lazyEmbedder(CLAP_MANIFEST, "audio", load)],
+    transcriber: lazySpeech(WHISPER_MANIFEST, speech),
+  });
+  const server = await startServer({ indexes: [index], key });
+  t.after(async () => {
+    await server.close();
+    index.close();
+    await cleanup(dir, dir + "-moved");
+  });
+  const remote = await RemoteIndex.open({ url: server.url, keyVariable });
+  return { dir, index, load, speech, remote, url: server.url };
+}
+
+test("authenticated CLI and remote warm load both spaces once and public probes follow live state", async (t) => {
+  const { dir, load, speech, remote, url } = await serve(t);
+  async function probe(path: string, status: number) {
+    const response = await fetch(url + path);
+    assert.equal(response.status, status);
+    assert.equal(await response.text(), "");
+  }
+  await probe("/healthz", 200);
+  await probe("/readyz", 503);
+  assert.equal((await fetch(url + "/v1/indexes/default/warm", { method: "POST" })).status, 401);
+  assert.equal(load.mock.callCount(), 0);
+  let output = "";
+  assert.equal(
+    await main(["--remote", url, "--key-env", keyVariable, "warm", "--json"], {
+      stdout: (s) => {
+        output += s;
+      },
+      stderr: (s) => assert.fail(s),
+    }),
+    0,
+  );
+  assert.deepEqual(JSON.parse(output), {});
+  assert.equal(load.mock.callCount(), 2);
+  await probe("/readyz", 200);
+  assert.deepEqual(await remote.warm({ deadlineMs: 5000 }), {});
+  assert.equal(load.mock.callCount(), 2);
+  assert.equal(speech.mock.callCount(), 0);
+  await rename(dir, dir + "-moved");
+  await probe("/readyz", 503);
+  await probe("/healthz", 200);
+});
+
+test("wire deadlines reject slow work without returning a partial result", async (t) => {
+  const { index, url } = await serve(t);
+  let stopped = false;
+  t.mock.method(index, "find", async ({ signal }: { signal: AbortSignal }) => {
+    await new Promise<void>((resolve) =>
+      signal.addEventListener("abort", () => {
+        stopped = true;
+        resolve();
+      }),
+    );
+    return { hits: [{ id: "partial" }] };
+  });
+  const response = await fetch(url + "/v1/indexes/default/find", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ words: "query", deadlineMs: 50 }),
+  });
+  assert.equal(response.status, 504);
+  const body = (await response.json()) as { error: { code: string } };
+  assert.deepEqual(Object.keys(body), ["error"]);
+  assert.equal(body.error.code, "deadline_exceeded");
+  assert.equal(stopped, true);
+  for (const path of ["/v1/collections", "/v1/capabilities"]) {
+    assert.equal((await fetch(url + path + "?deadlineMs=0", { headers })).status, 504);
+    assert.equal((await fetch(url + path + "?deadlineMs=-1", { headers })).status, 400);
+  }
+});
+
+test("aborting a remote read disconnects the HTTP request and cancels work on the server", {
+  timeout: 5000,
+}, async (t) => {
+  const { index, remote } = await serve(t);
+  const started = Promise.withResolvers<void>();
+  const stopped = Promise.withResolvers<void>();
+  t.mock.method(index, "collections", async ({ signal }: { signal: AbortSignal }) => {
+    signal.addEventListener("abort", () => stopped.resolve());
+    started.resolve();
+    await stopped.promise;
+    return [];
+  });
+  const controller = new AbortController();
+  const result = remote.collections({ signal: controller.signal });
+  await started.promise;
+  controller.abort();
+  await assert.rejects(result, { code: "deadline_exceeded" });
+  await stopped.promise;
+});
+
+test("a server with no store is live but unready", async (t) => {
+  const server = await startServer({ indexes: [], key });
+  t.after(() => server.close());
+  assert.equal((await fetch(server.url + "/healthz")).status, 200);
+  assert.equal((await fetch(server.url + "/readyz")).status, 503);
+});

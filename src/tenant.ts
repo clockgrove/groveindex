@@ -133,8 +133,9 @@ export class Tenant {
 
   private forMcp(index: Index): Index {
     return {
-      describe: () => index.describe(),
-      collections: () => index.collections(),
+      warm: (options) => index.warm(options),
+      describe: (options) => index.describe(options),
+      collections: (options) => index.collections(options),
       status: (options) => index.status(options),
       pending: (request) => index.pending(request),
       heldViews: (request) => index.heldViews(request),

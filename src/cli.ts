@@ -795,6 +795,18 @@ function build(io: Io): Command {
       }
     });
 
+  sub("warm")
+    .description("open existing tables and load query models")
+    .action(async (_o, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g, { readOnly: true });
+      try {
+        print(g, await index.warm(), "warmed");
+      } finally {
+        await closeIndex(index);
+      }
+    });
+
   sub("status")
     .description("show the index's state")
     .option(

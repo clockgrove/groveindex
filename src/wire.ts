@@ -14,6 +14,7 @@ import type {
 import type { GroveIndexErrorCode } from "./errors.ts";
 
 export const OPERATIONS = [
+  "warm",
   "describe",
   "status",
   "sync",
@@ -142,7 +143,8 @@ const findQuery = z.object({
   embedQuery: z.boolean().optional(),
 });
 
-const empty = z.object({});
+const budget = { deadlineMs: z.number().int().nonnegative().optional() };
+type Budget = { deadlineMs?: number };
 const statusOptions = z.object({ checkDrift: z.boolean().optional() });
 const heldViews = z.object({
   views: z.array(z.string()),
@@ -193,27 +195,29 @@ const put = z.object({
 const remove = z.object({ ids: z.union([z.string(), z.array(z.string())]) });
 
 export interface RequestBodies {
-  describe: Record<string, never>;
+  warm: Budget;
+  describe: Budget;
   status: StatusOptions;
   sync: SyncRequest;
-  pending: SyncRequest;
+  pending: SyncRequest & Budget;
   "held-views": HeldViewsRequest;
   find: FindQuery;
-  "example-vector": { example: Example; space?: string; embedQuery?: boolean };
+  "example-vector": Budget & { example: Example; space?: string; embedQuery?: boolean };
   rank: RankRequest;
   put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
   remove: { ids: string | string[] };
 }
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
-  describe: empty,
-  status: statusOptions,
+  warm: z.object(budget),
+  describe: z.object(budget),
+  status: statusOptions.extend(budget),
   sync: syncRequest,
-  pending: syncRequest,
-  "held-views": heldViews,
-  find: findQuery,
-  "example-vector": exampleVector,
-  rank,
+  pending: syncRequest.extend(budget),
+  "held-views": heldViews.extend(budget),
+  find: findQuery.extend(budget),
+  "example-vector": exampleVector.extend(budget),
+  rank: rank.extend(budget),
   put,
   remove,
 };

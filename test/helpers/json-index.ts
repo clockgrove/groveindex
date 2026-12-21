@@ -11,7 +11,14 @@ const roundTrip = <T>(value: T): T =>
 export function jsonIndex(inner: Index): Index {
   const call = async <A extends unknown[], R>(fn: (...a: A) => Promise<R>, ...args: A) => {
     try {
-      return roundTrip(await fn(...(roundTrip(args) as A)));
+      const sent = args.map((arg) => {
+        if (arg && typeof arg === "object" && "signal" in arg) {
+          const { signal, ...body } = arg;
+          return { ...roundTrip(body), signal };
+        }
+        return roundTrip(arg);
+      });
+      return roundTrip(await fn(...(sent as A)));
     } catch (e) {
       if (!(e instanceof GroveIndexError)) throw e;
       const wire = roundTrip({
@@ -27,14 +34,15 @@ export function jsonIndex(inner: Index): Index {
     }
   };
   return {
-    describe: () => call(() => inner.describe()),
-    collections: () => call(() => inner.collections()),
+    warm: (o) => call((x) => inner.warm(x), o),
+    describe: (o) => call((x) => inner.describe(x), o),
+    collections: (o) => call((x) => inner.collections(x), o),
     sync: (r) => call((x) => inner.sync(x), r),
     pending: (r) => call((x) => inner.pending(x), r),
     heldViews: (r) => call((x) => inner.heldViews(x), r),
     find: (q) => call((x) => inner.find(x), q),
     exampleVector: (e, space, o) =>
-      call((x, sp, op) => inner.exampleVector(x, sp ?? undefined, op ?? undefined), e, space, o),
+      call((x, sp, op) => inner.exampleVector(x, sp, op), e, space, o),
     rank: (r) => call((x) => inner.rank(x), r),
     status: (o) => call((x) => inner.status(x), o),
     put: (d, o) => call((x, y) => inner.put(x, y), d, o),

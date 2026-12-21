@@ -227,6 +227,24 @@ export class LocalIndex implements Index {
     return this.spaces.some((e) => e.paid === true);
   }
 
+  warm(options?: ReadOptions): Promise<Record<string, never>> {
+    return withDeadline(options, async (signal) => {
+      await this.store.warm?.(signal);
+      for (const space of this.spaces) {
+        checkDeadline();
+        await space.warm?.();
+      }
+      return {};
+    });
+  }
+
+  async ready(): Promise<boolean> {
+    return (
+      this.spaces.every((space) => space.ready?.() ?? true) &&
+      ((await this.store.ready?.()) ?? true)
+    );
+  }
+
   collections(options?: ReadOptions): Promise<CollectionInfo[]> {
     return listCollections(this.store, options);
   }
