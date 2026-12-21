@@ -4,7 +4,7 @@ import type { FieldType, Fields, FilterTerm, Scalar, SidecarFields, Store } from
 /** Fixed columns a filter may name besides the declared fields. */
 const FIXED_FILTER_FIELDS = ["id", "uri", "path", "view"] as const;
 /** Columns only the package filters by. */
-const INTERNAL_COLUMNS = ["tree", "sha256"] as const;
+const INTERNAL_COLUMNS = ["tree", "sha256", "key"] as const;
 const OPS = ["!=", "<=", ">=", "=", "<", ">"] as const;
 const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/;
 
@@ -225,6 +225,9 @@ export function compareVersions(a: string, b: string): number {
   return a.localeCompare(b, "en", { numeric: true });
 }
 
+export const versionOrder = (t: FilterTerm, fields: Fields): boolean =>
+  (t.op === "<" || t.op === ">") && fields[t.field] === "version";
+
 /**
  * Replaces each `<` and `>` term on a `version` field with `in (...)`: of the values `valuesOf`
  * finds for it, those before (`<`) or after (`>`) the term's value by `compareVersions`. SQL and
@@ -236,8 +239,7 @@ export async function resolveOrdered(
   fields: Fields,
   valuesOf: (field: string, others: FilterTerm[]) => Promise<Scalar[]>,
 ): Promise<FilterTerm[]> {
-  const ordered = (t: FilterTerm): boolean =>
-    (t.op === "<" || t.op === ">") && fields[t.field] === "version";
+  const ordered = (t: FilterTerm) => versionOrder(t, fields);
   if (!terms.some(ordered)) return terms;
   const others = terms.filter((t) => !ordered(t));
   const out: FilterTerm[] = [];

@@ -199,7 +199,7 @@ export interface Store {
   remove(keys: string[]): Promise<void>;
   /** Removes every row of these paths in one tree. */
   removePaths(tree: string, paths: string[]): Promise<void>;
-  /** With neither vector nor text, returns filtered rows in key order. */
+  /** With neither vector nor text, returns filtered rows in UTF-8 key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** When supported, look up sidecars without reading vectors or text. */
   sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
@@ -222,6 +222,8 @@ export interface Store {
    * other trees and the embedder record stay. The caller holds the write lock.
    */
   resetTree(tree: string, o: { keepVectors: boolean }): Promise<void>;
+  /** As resetTree, but delete only the rows and sources belonging to one origin. */
+  resetOrigin?(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void>;
   /** Cached vectors of one embedder (`<id>@<revision>`), by `sha256` and `view`. */
   cachedVectors(
     embedder: string,

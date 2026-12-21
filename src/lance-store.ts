@@ -439,11 +439,11 @@ export class LanceStore implements Store {
       hits = found.map((o) => ({ row: this.toRow(o), score: o._score as number }));
     } else {
       const query = where ? t.query().where(where) : t.query();
-      const found = (await query.toArray()) as Record<string, unknown>[];
-      return found
-        .map((o) => ({ row: this.toRow(o), score: 0 }))
-        .sort((a, b) => byKey(a.row, b.row))
-        .slice(0, q.limit);
+      const found = await query
+        .orderBy({ columnName: "key", ascending: true, nullsFirst: false })
+        .limit(q.limit)
+        .toArray();
+      return found.map((o) => ({ row: this.toRow(o), score: 0 }));
     }
     // Ties break by key, so equal stores answer in equal order.
     return hits.sort((a, b) => b.score - a.score || byKey(a.row, b.row));
@@ -720,11 +720,24 @@ export class LanceStore implements Store {
     }
   }
 
+  async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
+    for await (const paths of this.sourcePaths(tree, origin)) {
+      await this.removePaths(tree, paths);
+      await this.removeSources(tree, paths);
+    }
+    await this.clearBuild(tree, o);
+  }
+
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
     const where = `tree = ${sqlString(tree)}`;
-    for (const name of [this.rowsName, this.sourcesName, this.builtName]) {
+    for (const name of [this.rowsName, this.sourcesName]) {
       await this.deleteFrom(name, where);
     }
+    await this.clearBuild(tree, o);
+  }
+
+  private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
+    await this.deleteFrom(this.builtName, `tree = ${sqlString(tree)}`);
     if (!o.keepVectors) {
       await this.deleteFrom("vectors", "sha256 IS NOT NULL");
       await this.deleteFrom("jobs", "sha256 IS NOT NULL");
