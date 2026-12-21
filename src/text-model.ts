@@ -89,6 +89,36 @@ export async function loadTextModel(
   };
 }
 
+export async function rerankerInputs(
+  tokenizer: Awaited<ReturnType<typeof localModel>>["tokenizer"],
+  query: string,
+  texts: string[],
+) {
+  const { Tensor } = await import("@huggingface/transformers");
+  // MiniLM uses [CLS] query [SEP] passage [SEP]. Keep up to 256 passage
+  // tokens before spending the remaining window on a long query.
+  const queryIds = tokenizer.encode(query);
+  const passages = texts.map((text) => tokenizer.encode(text).slice(1));
+  const longest = Math.max(...passages.map((ids) => ids.length));
+  const queryWidth = Math.min(queryIds.length, 512 - Math.min(257, longest));
+  const prefix = queryIds.slice(0, queryWidth - 1).concat(queryIds.slice(-1));
+  const width = Math.min(512, queryWidth + longest);
+  const rows = passages.map((ids) =>
+    prefix.concat(ids.slice(0, Math.min(ids.length, width - queryWidth) - 1), ids.slice(-1)),
+  );
+  function tensor(value: (row: number[], i: number) => number) {
+    const data = rows.flatMap((row) =>
+      Array.from({ length: width }, (_, i) => BigInt(value(row, i))),
+    );
+    return new Tensor("int64", BigInt64Array.from(data), [rows.length, width]);
+  }
+  return {
+    input_ids: tensor((row, i) => row[i] ?? tokenizer.pad_token_id),
+    attention_mask: tensor((row, i) => Number(i < row.length)),
+    token_type_ids: tensor((row, i) => Number(i >= queryWidth && i < row.length)),
+  };
+}
+
 export async function loadReranker(modelsDir: string, manifest: ModelManifest = RERANKER_MANIFEST) {
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "reranker");
   const model = await tjs.AutoModelForSequenceClassification.from_pretrained(dir, options);
@@ -96,15 +126,7 @@ export async function loadReranker(modelsDir: string, manifest: ModelManifest = 
     if (texts.length === 0) return [];
     if (texts.length > 10)
       throw new GroveIndexError("invalid_input", "Reranking accepts at most ten hits.");
-    const inputs = tokenizer(
-      texts.map(() => query),
-      {
-        text_pair: texts,
-        padding: true,
-        truncation: true,
-        max_length: 512,
-      },
-    );
+    const inputs = await rerankerInputs(tokenizer, query, texts);
     const { logits } = await model(inputs);
     return Array.from(logits.data as Float32Array);
   };
