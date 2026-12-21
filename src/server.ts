@@ -9,7 +9,13 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { Tenant, type TenantOptions } from "./tenant.ts";
 import type { BlobSource } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
-import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
+import {
+  type Index,
+  type PutDocument,
+  type SyncRequest,
+  type SyncView,
+  toBase64,
+} from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
@@ -55,6 +61,48 @@ const byteless = (v: SyncView): boolean =>
 const blobKindOf = (kind: ViewKind | undefined): "image" | "audio" =>
   modalityOf(kind) === "audio" ? "audio" : "image";
 
+async function readView(
+  source: BlobSource,
+  p: { id: string; view: string; sha256: string },
+): Promise<string> {
+  const read = await source.read(p.sha256);
+  if (!read.found && read.reason === "mismatch") {
+    throw new GroveIndexError("hash_mismatch", `The blob source's bytes for ${p.sha256} differ.`, {
+      details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view },
+    });
+  }
+  if (!read.found) {
+    throw new GroveIndexError(
+      "hash_unresolvable",
+      `The blob source ${read.reason === "missing" ? "lacks" : "refuses"} ${p.sha256}.`,
+      {
+        hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
+        details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
+      },
+    );
+  }
+  return toBase64(read.bytes);
+}
+
+async function resolvePut(
+  documents: RequestBodies["put"]["documents"],
+  source: BlobSource | undefined,
+): Promise<PutDocument | PutDocument[]> {
+  const resolved: PutDocument[] = [];
+  for (const doc of Array.isArray(documents) ? documents : [documents]) {
+    if (!("sha256" in doc)) {
+      resolved.push(doc);
+      continue;
+    }
+    if (!source) {
+      throw new GroveIndexError("invalid_input", "Putting media by hash requires a blob source.");
+    }
+    const { view, sha256, ...rest } = doc;
+    resolved.push({ ...rest, bytes: await readView(source, { id: doc.id, view, sha256 }) });
+  }
+  return Array.isArray(documents) ? resolved : resolved[0]!;
+}
+
 /** The request with each byte-less view's bytes read from the source and checked against its hash. */
 async function resolveViews(
   request: SyncRequest,
@@ -80,25 +128,7 @@ async function resolveViews(
   for (const p of pending) {
     const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
     if (held.has(mine) || blobs.has(p.sha256)) continue;
-    const read = await source.read(p.sha256);
-    if (!read.found && read.reason === "mismatch") {
-      throw new GroveIndexError(
-        "hash_mismatch",
-        `The blob source's bytes for ${p.sha256} differ.`,
-        { details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view } },
-      );
-    }
-    if (!read.found) {
-      throw new GroveIndexError(
-        "hash_unresolvable",
-        `The blob source ${read.reason === "missing" ? "lacks" : "refuses"} ${p.sha256}.`,
-        {
-          hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
-          details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
-        },
-      );
-    }
-    blobs.set(p.sha256, toBase64(read.bytes));
+    blobs.set(p.sha256, await readView(source, p));
   }
   return {
     ...request,
@@ -272,7 +302,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           ...(client && { client }),
           ...(transcriber !== undefined && { transcriber }),
         };
-        return c.json(await tenant.queued(() => index.put(documents, options)));
+        const resolved = await resolvePut(documents, tenant.blobs);
+        return c.json(await tenant.queued(() => index.put(resolved, options)));
       }
       case "remove":
         return c.json(
