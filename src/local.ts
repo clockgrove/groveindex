@@ -33,6 +33,7 @@ import type {
   SyncRequest,
   SyncResult,
 } from "./contract.ts";
+import { rerank, RERANK_LIMIT, type Reranker } from "./rerank.ts";
 import { checkDrift } from "./canary.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import { fromBase64, sourceDocument } from "./contract.ts";
@@ -103,6 +104,8 @@ export interface LocalIndexOptions {
   embedder: Embedder;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
+  /** Rescore the leading fused documents for local words-only queries. */
+  reranker?: Reranker;
   /** Transcribes the audio of changed documents into transcript views. */
   transcriber?: Transcriber;
   /** The language the collection's speech is in; detected per document when absent. */
@@ -796,12 +799,16 @@ export class LocalIndex implements Index {
         });
       });
     }
+    const classify =
+      words && !examples.length && !q.merge && !this.spaces.some(hostedOf)
+        ? this.o.reranker
+        : undefined;
     const top = await Promise.all(
       bestViewPerDocument(ranked)
-        .slice(0, limit)
+        .slice(0, classify ? Math.max(limit, RERANK_LIMIT) : limit)
         .map(async (h) => ({ row: await hitRow([this.store], h.row), score: h.score })),
     );
-    const hits = top.map(({ row, score }, i): IndexHit => {
+    const fused = top.map(({ row, score }, i): IndexHit => {
       const hit: IndexHit = {
         collection: this.collection,
         id: row.id,
@@ -819,6 +826,15 @@ export class LocalIndex implements Index {
       if (row.metadata !== undefined) hit.metadata = row.metadata;
       return hit;
     });
+    const hasPassage = fused
+      .slice(0, RERANK_LIMIT)
+      .some((h) => h.media === "text" || h.media === "transcript");
+    const hits =
+      classify && hasPassage
+        ? (await rerank(words, fused, classify))
+            .slice(0, limit)
+            .map((hit, i) => ({ ...hit, rank: i + 1 }))
+        : fused.slice(0, limit);
     return {
       hits,
       fresh,

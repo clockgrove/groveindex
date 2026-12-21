@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { syncSource } from "../../src/contract.ts";
 import type { Embedder } from "../../src/embedder.ts";
+import { rerank, type Reranker } from "../../src/rerank.ts";
 import { folderSource } from "../../src/folder.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
 import { type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
@@ -98,23 +99,7 @@ export async function prepare(folder: string, fixture: boolean) {
   return { documents, queries, bytes };
 }
 
-type Reranker = (query: string, texts: string[]) => Promise<number[]>;
-
-export async function rerank(query: string, hits: (Hit & { text?: string })[], classify: Reranker) {
-  const top = hits.slice(0, 10);
-  if (!top.length) return [];
-  const scores = await classify(
-    query,
-    top.map((hit) => hit.text ?? ""),
-  );
-  if (scores.length !== top.length || !scores.every(Number.isFinite))
-    throw new Error("Invalid reranker scores");
-  return top
-    .map((hit, i) => ({ hit, score: scores[i] as number }))
-    .sort((a, b) => b.score - a.score)
-    .map(({ hit }) => hit)
-    .concat(hits.slice(top.length));
-}
+export { rerank };
 
 export async function run(
   root: string,

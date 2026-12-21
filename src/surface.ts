@@ -18,7 +18,7 @@ import {
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { VIDEO_EXTENSIONS } from "./video.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { Embedder } from "./embedder.ts";
+import { type Embedder, hostedOf } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import { openIndex } from "./open-index.ts";
@@ -35,7 +35,7 @@ import { chooseSpeech, chosenSpeech, loadSpeech, speechManifests } from "./speec
 import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
-import { loadTextModel } from "./text-model.ts";
+import { loadReranker, loadTextModel } from "./text-model.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
@@ -201,10 +201,9 @@ export async function openSurfaceIndex(
     o.embedder === "scripted"
       ? {}
       : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
+  const defaults = o.embedder === undefined || o.embedder === "siglip2";
   const spaces = [
-    ...(o.embedder === undefined || o.embedder === "siglip2"
-      ? [await loadTextModel(o.models ?? defaultModelsDir())]
-      : []),
+    ...(defaults ? [await loadTextModel(o.models ?? defaultModelsDir())] : []),
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
     ...(o.spaces ?? []),
   ];
@@ -217,6 +216,8 @@ export async function openSurfaceIndex(
     ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
     ...audioRest,
     ...(spaces.length > 0 && { spaces }),
+    ...(defaults &&
+      !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields: SURFACE_FIELDS,
