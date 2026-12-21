@@ -263,10 +263,17 @@ test("local FFmpeg receives an explicit empty environment and the input protocol
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const script = join(dir, "environment.mjs");
   writeFileSync(script, "console.log(JSON.stringify([process.env, process.argv.slice(2)]))");
+  process.env.GI_FFMPEG_SENTINEL = "parent-secret";
+  t.after(() => delete process.env.GI_FFMPEG_SENTINEL);
   const result = await runFfmpeg(script, ["-i", "pipe:0"]);
   assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(JSON.parse(Buffer.from(result.stdout).toString()), [
-    {},
-    ["-protocol_whitelist", "file,pipe", "-i", "pipe:0"],
-  ]);
+  const [env, args] = JSON.parse(Buffer.from(result.stdout).toString()) as [
+    Record<string, string>,
+    string[],
+  ];
+  assert.deepEqual(args, ["-protocol_whitelist", "file,pipe", "-i", "pipe:0"]);
+  // macOS and Windows add a few variables of their own to every new process; none comes from the parent.
+  for (const name of ["GI_FFMPEG_SENTINEL", "PATH", "HOME"])
+    assert.equal(env[name], undefined, `${name} leaked from the parent`);
+  if (process.platform === "linux") assert.deepEqual(env, {});
 });
