@@ -6,7 +6,8 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
+import { Tenant, type TenantOptions } from "./tenant.ts";
+import type { BlobSource } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import { type Index, type SyncRequest, type SyncView, toBase64 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -25,8 +26,7 @@ import {
   statusFor,
 } from "./wire.ts";
 
-export interface ServerOptions {
-  indexes: Index[];
+export interface ServerOptions extends TenantOptions {
   /** The API key; read from the environment variable `keyVariable` when absent. */
   key?: string;
   keyVariable?: string;
@@ -35,10 +35,6 @@ export interface ServerOptions {
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
   bodyLimit?: number;
-  /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
-  blobSource?: BlobSourceSettings;
-  /** Serves `/mcp` (every method) behind the same API key and body limit: a web-standard handler, such as an MCP Streamable HTTP transport's. */
-  mcp?: (request: Request) => Promise<Response>;
 }
 
 export interface GroveIndexServer {
@@ -144,32 +140,19 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       details: { keyVariable: variable },
     });
   }
-  const blobs = o.blobSource === undefined ? undefined : await openBlobSource(o.blobSource);
-  const indexes = new Map<string, Index>();
-  for (const index of o.indexes) {
-    const { collection } = await index.describe();
-    if (indexes.has(collection)) {
-      throw new GroveIndexError("invalid_input", `Collection "${collection}" is served twice.`, {
-        details: { collection },
-      });
-    }
-    indexes.set(collection, index);
+  const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {
+    throw new GroveIndexError(
+      "invalid_input",
+      `bodyLimit must be an integer from 1 to ${DEFAULT_BODY_LIMIT} bytes.`,
+    );
   }
-
+  const tenant = await Tenant.open(o);
   const expected = digest(key);
-  // One write queue for the whole server: served collections may share one store, whose write
-  // lock covers every collection in it, so writes are serialized server-wide.
-  let writes: Promise<unknown> = Promise.resolve();
-  const queued = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = writes.then(work);
-    writes = run.catch(() => undefined);
-    return run;
-  };
-
   const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
     Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
 
-  const app = new Hono();
+  const app = new Hono<{ Variables: { tenant: Tenant } }>();
   app.use("*", async (c, next) => {
     const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
     if (!timingSafeEqual(digest(given), expected)) {
@@ -182,9 +165,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         401,
       );
     }
+    c.set("tenant", tenant);
     await next();
   });
-  const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   app.use(
     "*",
     bodyLimit({
@@ -196,13 +179,13 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }),
   );
   app.get(CAPABILITIES_PATH, (c) =>
-    c.json({ resolvesHashes: blobs !== undefined } satisfies Capabilities),
+    c.json({ resolvesHashes: c.var.tenant.blobs !== undefined } satisfies Capabilities),
   );
   app.get(COLLECTIONS_PATH, async (c) => {
     // A served collection is counted in its own index's table layout; any other, in the
     // first served index's that lists it.
     const byName = new Map<string, CollectionInfo>();
-    for (const [name, index] of indexes) {
+    for (const [name, index] of c.var.tenant.indexes) {
       for (const info of await index.collections()) {
         if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
       }
@@ -215,7 +198,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
-    const index = indexes.get(collection);
+    const tenant = c.var.tenant;
+    const index = tenant.indexes.get(collection);
     if (index === undefined) {
       return fail("invalid_input", `No collection "${collection}" is served here.`, 404, {
         collection,
@@ -260,8 +244,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "status":
         return c.json(await index.status(body));
       case "sync": {
+        const { blobs } = tenant;
         const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
-        return c.json(await queued(() => index.sync(request)));
+        return c.json(await tenant.queued(() => index.sync(request)));
       }
       case "pending":
         return c.json(await index.pending(body));
@@ -287,14 +272,15 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           ...(client && { client }),
           ...(transcriber !== undefined && { transcriber }),
         };
-        return c.json(await queued(() => index.put(documents, options)));
+        return c.json(await tenant.queued(() => index.put(documents, options)));
       }
       case "remove":
-        return c.json(await queued(() => index.remove((body as RequestBodies["remove"]).ids)));
+        return c.json(
+          await tenant.queued(() => index.remove((body as RequestBodies["remove"]).ids)),
+        );
     }
   });
-  const mcp = o.mcp;
-  if (mcp !== undefined) app.all("/mcp", (c) => mcp(c.req.raw));
+  app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());
   app.notFound(() => fail("invalid_input", "No such route.", 404));
   app.onError((e, c) => {
     if (e instanceof GroveIndexError) {
@@ -307,11 +293,17 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   });
 
   const host = o.host ?? "127.0.0.1";
-  const server = serve({ fetch: app.fetch, hostname: host, port: o.port ?? 0 }) as Server;
-  await new Promise<void>((resolve, reject) => {
-    server.once("listening", resolve);
-    server.once("error", reject);
-  });
+  let server: Server;
+  try {
+    server = serve({ fetch: app.fetch, hostname: host, port: o.port ?? 0 }) as Server;
+    await new Promise<void>((resolve, reject) => {
+      server.once("listening", resolve);
+      server.once("error", reject);
+    });
+  } catch (error) {
+    await tenant.close();
+    throw error;
+  }
   const { port, address } = server.address() as AddressInfo;
   const shown = address.includes(":") ? `[${address}]` : address;
   return {
@@ -320,6 +312,6 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err === undefined ? resolve() : reject(err)));
         server.closeAllConnections();
-      }),
+      }).finally(() => tenant.close()),
   };
 }

@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { DEFAULT_BODY_LIMIT } from "../src/push.ts";
+import { startServer } from "../src/server.ts";
+import { sha256Hex } from "../src/source.ts";
+import { Tenant } from "../src/tenant.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+it("isolates tenant table handles, cached vectors and pending writes across two roots", async (t) => {
+  const dirs = await Promise.all([tempDir("tenant-a"), tempDir("tenant-b")]);
+  const open = (dir: string) => Tenant.open({ store: { dir }, embedder: "scripted" });
+  const [a, b] = await Promise.all([open(dirs[0]!), open(dirs[1]!)]);
+  t.after(async () => {
+    await Promise.all([a.close(), b.close()]);
+    await cleanup(...dirs);
+  });
+  const left = a.indexes.get("default")!;
+  const right = b.indexes.get("default")!;
+  assert.notEqual(left, right);
+  const bytes = Buffer.from("red lantern on a wooden porch");
+  const hash = sha256Hex(bytes);
+  await left.sync({
+    documents: [
+      {
+        id: "porch",
+        uri: "doc://porch",
+        version: "1",
+        fields: {},
+        content: {
+          sha256: hash,
+          views: [{ view: "v", sha256: hash, image: bytes.toString("base64") }],
+        },
+      },
+    ],
+  });
+  assert.deepEqual((await left.heldViews({ views: [hash] })).views, [hash]);
+  assert.deepEqual((await right.heldViews({ views: [hash] })).views, []);
+  assert.equal((await left.status()).documents, 1);
+  assert.equal((await right.status()).documents, 0);
+
+  const gate = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const pending = a.queued(() => gate.promise);
+  const next = a.queued(async () => order.push("a"));
+  const other = b.queued(async () => order.push("b"));
+  await setImmediate();
+  const early = [...order];
+  gate.resolve();
+  await Promise.all([pending, next, other]);
+  assert.deepEqual(early, ["b"]);
+  assert.deepEqual(order, ["b", "a"]);
+});
+
+it("startServer builds one default tenant and enforces its request byte limit after authentication", async (t) => {
+  const dir = await tempDir("tenant-server");
+  const opened = t.mock.method(Tenant, "open");
+  const server = await startServer({
+    store: { dir },
+    collection: "photos",
+    embedder: "scripted",
+    key: "test",
+    bodyLimit: 2,
+  });
+  t.after(async () => {
+    await server.close();
+    await cleanup(dir);
+  });
+  const post = (body: string, key = "test") =>
+    fetch(`${server.url}/v1/indexes/photos/describe`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${key}` },
+      body,
+    });
+  assert.equal((await post("{} ", "wrong")).status, 401);
+  const exact = await post("{}");
+  assert.equal(exact.status, 200);
+  assert.equal((await exact.json()).collection, "photos");
+  const over = await post("{} ");
+  assert.equal(over.status, 413);
+  assert.deepEqual(await over.json(), {
+    error: {
+      code: "payload_too_large",
+      message: "The request body is over the limit of 2 bytes.",
+      details: { limit: 2 },
+    },
+  });
+  assert.equal(opened.mock.callCount(), 1);
+  assert.equal((await opened.mock.calls[0]!.result)!.name, "default");
+});
+
+it("rejects invalid body limits and accepts exactly 256 MiB", async () => {
+  const options = { indexes: [], key: "test" };
+  for (const bodyLimit of [0, -1, 1.5, NaN, DEFAULT_BODY_LIMIT + 1]) {
+    await assert.rejects(startServer({ ...options, bodyLimit }), { code: "invalid_input" });
+  }
+  const server = await startServer({ ...options, bodyLimit: 256 * 1024 * 1024 });
+  await server.close();
+});

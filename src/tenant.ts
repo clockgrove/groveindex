@@ -1,0 +1,143 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
+import type { Index } from "./contract.ts";
+import { GroveIndexError } from "./errors.ts";
+import { type StoreSpec, storeLocation } from "./open-store.ts";
+import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
+
+type Mcp = (request: Request) => Promise<Response>;
+
+export interface TenantOptions
+  extends Pick<
+    SurfaceOptions,
+    "collection" | "embedder" | "spaces" | "models" | "speech" | "language" | "convertWith"
+  > {
+  /** Already-open collections, closed by their owner. Supply either indexes or store. */
+  indexes?: Index[];
+  /** The store whose selected collection the server opens and closes. */
+  store?: StoreSpec;
+  /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
+  blobSource?: BlobSourceSettings;
+  /** Serves /mcp behind the same authentication and body limit. */
+  mcp?: Mcp;
+  /** Build an MCP handler over the server's collection, sharing its write queue. */
+  mcpForIndex?: (index: Index) => Mcp;
+}
+
+function serverStore(store: StoreSpec): StoreSpec {
+  if (!("uri" in store) || !store.uri.startsWith("s3://") || store.credentialsEnv !== undefined)
+    return store;
+  return {
+    ...store,
+    credentialsEnv: {
+      accessKeyId: "AWS_ACCESS_KEY_ID",
+      secretAccessKey: "AWS_SECRET_ACCESS_KEY",
+      ...((store.env ?? process.env).AWS_SESSION_TOKEN && { sessionToken: "AWS_SESSION_TOKEN" }),
+    },
+  };
+}
+
+export class Tenant {
+  readonly name = "default";
+  readonly indexes = new Map<string, Index>();
+  readonly blobs?: BlobSource;
+  mcp?: Mcp;
+  private writes: Promise<unknown> = Promise.resolve();
+  private owned?: Index;
+  private scratch?: string;
+
+  private constructor(blobs?: BlobSource) {
+    this.blobs = blobs;
+  }
+
+  static async open(o: TenantOptions): Promise<Tenant> {
+    if ((o.indexes === undefined) === (o.store === undefined)) {
+      throw new GroveIndexError("invalid_input", "Supply either indexes or a store.");
+    }
+    const tenant = new Tenant(o.blobSource && (await openBlobSource(o.blobSource)));
+    try {
+      if (o.store !== undefined) {
+        const store = serverStore(o.store);
+        const place = "memory" in store ? undefined : storeLocation(store);
+        // The local backend needs a filesystem lock directory even when its tables live in S3.
+        if (!place || place.remote) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
+        const dir = tenant.scratch ?? place!.dir;
+        tenant.owned = await openSurfaceIndex(
+          {
+            folder: dir,
+            index: dir,
+            collection: o.collection,
+            embedder: o.embedder,
+            spaces: o.spaces,
+            models: o.models,
+            speech: o.speech,
+            language: o.language,
+            convertWith: o.convertWith,
+          },
+          { store },
+        );
+      }
+      for (const index of tenant.owned ? [tenant.owned] : o.indexes!) {
+        const { collection } = await index.describe();
+        if (tenant.indexes.has(collection)) {
+          throw new GroveIndexError(
+            "invalid_input",
+            `Collection "${collection}" is served twice.`,
+            {
+              details: { collection },
+            },
+          );
+        }
+        tenant.indexes.set(collection, index);
+      }
+      tenant.mcp = o.mcp;
+      if (o.mcpForIndex) {
+        const index = tenant.indexes.values().next().value;
+        if (!index || tenant.indexes.size !== 1 || o.mcp) {
+          throw new GroveIndexError(
+            "invalid_input",
+            "mcpForIndex needs one index and no mcp handler.",
+          );
+        }
+        tenant.mcp = o.mcpForIndex(tenant.forMcp(index));
+      }
+      return tenant;
+    } catch (error) {
+      await tenant.close();
+      throw error;
+    }
+  }
+
+  queued<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.writes.then(work);
+    this.writes = run.catch(() => undefined);
+    return run;
+  }
+
+  private forMcp(index: Index): Index {
+    return {
+      describe: () => index.describe(),
+      collections: () => index.collections(),
+      status: (options) => index.status(options),
+      pending: (request) => index.pending(request),
+      heldViews: (request) => index.heldViews(request),
+      find: (query) => index.find(query),
+      exampleVector: (...args) => index.exampleVector(...args),
+      rank: (request) => index.rank(request),
+      sync: (request) => this.queued(() => index.sync(request)),
+      put: (documents, options) => this.queued(() => index.put(documents, options)),
+      remove: (ids) => this.queued(() => index.remove(ids)),
+    };
+  }
+
+  async close(): Promise<void> {
+    await this.writes;
+    try {
+      if (this.owned) await closeIndex(this.owned);
+    } finally {
+      if (this.scratch) await rm(this.scratch, { recursive: true, force: true });
+    }
+  }
+}

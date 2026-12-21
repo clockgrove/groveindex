@@ -21,6 +21,7 @@ import { GroveIndexError } from "./errors.ts";
 import type { Embedder } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
+import type { StoreSpec } from "./open-store.ts";
 import { openIndex } from "./open-index.ts";
 import { defaultModelsDir, defaultStateDir } from "./paths.ts";
 import { publicProviders } from "./public/providers.ts";
@@ -184,7 +185,7 @@ export function publicSurface(
 
 export async function openSurfaceIndex(
   o: SurfaceOptions,
-  { readOnly }: { readOnly?: boolean } = {},
+  { readOnly, store }: { readOnly?: boolean; store?: StoreSpec } = {},
 ): Promise<Index> {
   const collection = o.collection ?? "default";
   if (o.remote !== undefined) {
@@ -208,6 +209,7 @@ export async function openSurfaceIndex(
   return openIndex({
     backend: "local",
     dir: o.index ?? join(o.folder, ".gidx"),
+    store,
     collection,
     embedder,
     ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
