@@ -94,3 +94,26 @@ test("gidx reports malformed JSON, invalid values and built-in clashes while ind
     ],
   );
 });
+
+test("gidx filters mixed sidecar types alongside declared columns", async (t) => {
+  const folder = await tempDir("sidecar-mixed");
+  t.after(async () => {
+    await cleanup(folder);
+  });
+  const mixed = { duration: "short", creator: ["Ana", "Sam"] };
+  const declared = { duration: 120, creator: "Sam" };
+  for (const [name, fields] of Object.entries({ "a.png": mixed, "b.png": declared })) {
+    await writeFile(join(folder, name), "light");
+    await writeFile(join(folder, `.${name}.public.json`), JSON.stringify(fields));
+  }
+  const result = await index(folder);
+  assert.deepEqual(result.leftOut ?? [], []);
+  const a = { id: "a.png", fields: { ...builtIns("a.png"), ...mixed } };
+  const b = { id: "b.png", fields: { ...builtIns("b.png"), ...declared } };
+  assert.deepEqual(await find(folder, "duration=short", "creator=Ana"), [a]);
+  assert.deepEqual(await find(folder, "duration>=100"), [b]);
+  assert.deepEqual(
+    (await find(folder, "creator=Sam")).sort((x, y) => x.id.localeCompare(y.id)),
+    [a, b],
+  );
+});
