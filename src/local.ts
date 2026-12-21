@@ -55,6 +55,7 @@ import {
   passageModelOf,
 } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
+import { unsupportedFormat } from "./index-format.ts";
 import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
@@ -252,6 +253,11 @@ export class LocalIndex implements Index {
     return this.spaces.some((e) => e.paid === true);
   }
 
+  async format(): Promise<IndexStatus["format"]> {
+    if (!this.store.format) throw unsupportedFormat();
+    return this.store.format();
+  }
+
   collections(): Promise<CollectionInfo[]> {
     return listCollections(this.store);
   }
@@ -374,9 +380,9 @@ export class LocalIndex implements Index {
     const docs = this.documents(req);
     const origin = this.originOf(req);
     this.checkVectors(req);
-    if (!req.rebuild) await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
+      if (!req.rebuild) await this.engine.assertSameEmbedder();
       const { contents, changes, needed } = await this.checkListing(req, docs, origin);
       this.checkTranscriberNamed(req, changes.stale);
       if (req.rebuild) await startOver(this.store, this.spaces, this.collection, origin);
@@ -994,9 +1000,9 @@ export class LocalIndex implements Index {
       docs.push(source);
       canonical.set(source.id, loaded);
     }
-    await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
+      await this.engine.assertSameEmbedder();
       const changes = await sourceChanges(
         this.store,
         this.collection,
@@ -1096,6 +1102,8 @@ export class LocalIndex implements Index {
 
   async status(options?: StatusOptions): Promise<IndexStatus> {
     const engine = await this.engine.status();
+    // A first write observed by the engine must also be visible to the format lookup.
+    const format = await this.format();
     const recorded = engine.recordedEmbedder;
     const endpoint = engine.recordedEmbedders.find((r) => r.localEndpoint);
     // The decoders are the source's: it decodes, so the report describes what runs.
@@ -1117,6 +1125,7 @@ export class LocalIndex implements Index {
       collection: this.collection,
       backend: "local",
       embedder: this.identity(),
+      ...(format && { format }),
       ...(endpoint?.localEndpoint && {
         localEndpoint: { ...endpoint.localEndpoint, dimension: endpoint.dimension },
       }),

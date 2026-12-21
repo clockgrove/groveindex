@@ -163,3 +163,17 @@ The first write to each table builds a B-tree on each of these columns.
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. LanceDB updates the cache indexes as entries are written. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.
+
+### Index format
+
+The first write to an empty LanceDB store creates a one-row `index_format` table at the store root, shared by all collections. Each write records the GroveIndex and LanceDB versions that wrote the index. The format version determines whether the index is readable.
+
+`index.status()` reports the record in `format`, and `gidx status` shows the same values.
+
+| Field               | Meaning                                       |
+| ------------------- | --------------------------------------------- |
+| `formatVersion`     | The index format. GroveIndex reads format 1.  |
+| `groveIndexVersion` | The last writer's GroveIndex version.         |
+| `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
+
+An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409).
