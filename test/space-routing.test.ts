@@ -34,6 +34,7 @@ it("hosted text keeps one character-sized passage in pending and sync with defau
     { folder: dir, models: dir, spaces: [hosted] },
     { load: async () => media },
   );
+  assert.ok(index instanceof LocalIndex);
   t.after(async () => {
     index.close();
     await cleanup(dir);
