@@ -30,7 +30,9 @@ The producer of a converted document is `{ name: "groveindex", version, converte
 
 ## Views
 
-The markdown is split into `text` views at headings, at anchor changes and at paragraphs past 2,000 characters. Each view carries the anchor in force at its start: the segment covering it, else its heading path `{ section: [...] }`.
+GroveIndex splits markdown into `text` views at headings and anchor changes. The default local model allows 256 tokens per view, including the document title, heading path and special tokens. Longer sections split at paragraphs, then sentences, then words where possible. Running prose can overlap by up to 16 tokens within the same section and anchor. Each view carries the anchor in force at its start: the segment covering it, else its heading path `{ section: [...] }`.
+
+MiniLM and full-text search see the same context, for example `Install guide › macOS`. If the complete label will not fit, GroveIndex keeps the nearest headings first. The returned text excludes this added label. Sources without a passage tokenizer use the character-based splitter.
 
 - Segments anchored in time become `transcript` views.
 - Segments anchored to a sheet become record `text` views.

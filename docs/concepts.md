@@ -69,16 +69,19 @@ An embedder turns images, text or audio into vectors. Each embedder defines one 
 - Each embedder declares its `inputs` (`image`, `text`, `audio`, `video`). A space only gets views of those kinds.
 - A `transcriber` turns each audio view of a changed document into `transcript` views, anchored in time, which are then searchable as text.
 
-GroveIndex pins three local models, each downloaded once and checked by hash:
+The default local index uses [MiniLM](models.md) for text and transcripts. It embeds each passage with the document title and heading path within a 256-token window. Full-text search indexes that same context. SigLIP2 embeds images and the words used to find them. CLAP does the same for sound.
 
-| Model                                                       | Loader         | Role                                                          | Installed by                               |
-| ----------------------------------------------------------- | -------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| SigLIP2 base (`siglip2-base`, 768 dimensions)               | `loadSiglip2`  | `embedder`: images and text                                   | `gidx setup`                               |
-| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)   | `loadClap`     | an entry in `spaces`: audio and text, so words find a sound   | `gidx setup`                               |
-| Whisper large-v3-turbo (`whisper-large-v3-turbo`)           | `loadWhisper`  | `transcriber`: speech to `transcript` views                   | `gidx setup`                               |
-| Parakeet TDT 0.6B v2 (`parakeet-tdt-0.6b-v2`, English only) | `loadParakeet` | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup --speech parakeet-tdt-0.6b-v2` |
+GroveIndex pins these local models and checks each download by hash.
 
-`gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. Speech is transcribed in the collection's `language` when the index names one; otherwise Whisper detects each document's language. Parakeet is English only: it ignores `language`. It cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
+| Model                                                       | Loader          | Role                                                          | Installed by                               |
+| ----------------------------------------------------------- | --------------- | ------------------------------------------------------------- | ------------------------------------------ |
+| SigLIP2 base (`siglip2-base`, 768 dimensions)               | `loadSiglip2`   | `embedder`: images and word queries for images                | `gidx setup`                               |
+| MiniLM (`all-MiniLM-L6-v2`, 384 dimensions)                 | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries   | `gidx setup`                               |
+| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)   | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound   | `gidx setup`                               |
+| Whisper large-v3-turbo (`whisper-large-v3-turbo`)           | `loadWhisper`   | `transcriber`: speech to `transcript` views                   | `gidx setup`                               |
+| Parakeet TDT 0.6B v2 (`parakeet-tdt-0.6b-v2`, English only) | `loadParakeet`  | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup --speech parakeet-tdt-0.6b-v2` |
+
+The default `gidx` index requires MiniLM. Rebuild indexes created without it. `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. Speech is transcribed in the collection's `language` when the index names one; otherwise Whisper detects each document's language. Parakeet is English only: it ignores `language`. It cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 
 Two flags guard cost and privacy:
 
@@ -90,13 +93,13 @@ Two flags guard cost and privacy:
 
 A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:
 
-| Signal           | Ranks by                                                                                                              |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `words-image`    | The words' vector against image views                                                                                 |
-| `words-audio`    | The words' vector against audio views                                                                                 |
-| `words-text`     | The words' vector against text and transcript views, including the document's own text, in each space that takes text |
-| `words-fulltext` | Full-text match on each document's text                                                                               |
-| `example`        | An example's vector against image and audio views                                                                     |
+| Signal           | Ranks by                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `words-image`    | The words' vector against image views                                                                                         |
+| `words-audio`    | The words' vector against audio views                                                                                         |
+| `words-text`     | The words' vector against text and transcript views, including the document's own text, in each space that indexes text views |
+| `words-fulltext` | Full-text match on each document's text                                                                                       |
+| `example`        | An example's vector against image and audio views                                                                             |
 
 Words bring the four `words-*` signals, per space where a space applies. An example brings an `example` signal in each space it has a vector in. Vector signals also name their `space`, and an example signal names the example's position in `like`.
 

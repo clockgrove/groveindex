@@ -191,6 +191,7 @@ import {
   WEB_FIELDS,
   defaultStateDir,
   loadSiglip2,
+  loadTextModel,
   openIndex,
   playwrightCapture,
   syncSource,
@@ -201,6 +202,7 @@ const index = await openIndex({
   backend: "local",
   dir: ".index",
   embedder: await loadSiglip2(".models"),
+  spaces: [await loadTextModel(".models")],
   fields: WEB_FIELDS,
 });
 await syncSource(
@@ -262,6 +264,7 @@ With multiple indexes, `findAcross` uses Reciprocal Rank Fusion even when only o
 | Export                                             | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `loadSiglip2(modelsDir)`                           | The SigLIP2 embedder (`siglip2-base`, 768 dimensions; images and text). `model_missing` until set up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `loadTextModel(modelsDir)`                         | MiniLM (`all-MiniLM-L6-v2`, 384 dimensions). Add it to `spaces` for [contextual text and transcript search](models.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `loadClap(modelsDir)`                              | The CLAP audio embedder (`clap-htsat-unfused`, 512 dimensions; audio and text). Pass it in `spaces`. `model_missing` until set up.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `loadWhisper(modelsDir, manifest?, { language? })` | The Whisper transcriber (Whisper large-v3-turbo, or the manifest's model). Pass it as `transcriber`. A call transcribes as its own `language`, else the loader's; with neither, Transformers.js assumes English. `detectLanguage(wav)` reads the language from the first 30 seconds, which the index uses per document when it names no `language`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `loadSpeech(id, modelsDir, { language? })`         | The speech model `id` names (`SPEECH_MODELS`: `whisper-large-v3-turbo`, `parakeet-tdt-0.6b-v2`). Parakeet is English only and ignores `language`. `chooseSpeech(modelsDir, id)` records the choice `gidx` loads, and `chosenSpeech(modelsDir)` reads it: `DEFAULT_SPEECH_MODEL` when none is recorded, `invalid_input` when the record cannot be read or names no speech model.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -313,31 +316,33 @@ A `Transcriber` is `{ id, revision, paid?, leavesMachine?, transcribe(audio) }`,
 
 ## Model setup
 
-| Export                                                                                            | What it does                                                                                                              |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `setupModel({ modelsDir, manifest?, download?, onProgress? })`                                    | Downloads each missing file of one model into `<modelsDir>/<manifest id>`, checking its pinned sha256. Returns `{ dir }`. |
-| `modelIsInstalled(modelsDir, manifest?)`                                                          | `true` when every file is present with its pinned hash                                                                    |
-| `modelFolder(modelsDir, manifest?)`                                                               | `<modelsDir>/<manifest id>`, such as `<modelsDir>/siglip2-base`                                                           |
-| `pinnedDownload(modelsDir, { fetch? })`                                                           | The default downloader. Tries each URL in order, stops on a hash mismatch, skips a file already present.                  |
-| `MODEL_MANIFEST`, `CLAP_MANIFEST`, `WHISPER_MANIFEST`, `PARAKEET_MANIFEST`, `SILERO_VAD_MANIFEST` | Each model's pinned repository, revision, files, sizes and hashes. `manifest` defaults to `MODEL_MANIFEST` (SigLIP2).     |
+| Export                                                                                                             | What it does                                                                                                              |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `setupModel({ modelsDir, manifest?, download?, onProgress? })`                                                     | Downloads each missing file of one model into `<modelsDir>/<manifest id>`, checking its pinned sha256. Returns `{ dir }`. |
+| `modelIsInstalled(modelsDir, manifest?)`                                                                           | `true` when every file is present with its pinned hash                                                                    |
+| `modelFolder(modelsDir, manifest?)`                                                                                | `<modelsDir>/<manifest id>`, such as `<modelsDir>/siglip2-base`                                                           |
+| `pinnedDownload(modelsDir, { fetch? })`                                                                            | The default downloader. Tries each URL in order, stops on a hash mismatch, skips a file already present.                  |
+| `MODEL_MANIFEST`, `TEXT_MANIFEST`, `CLAP_MANIFEST`, `WHISPER_MANIFEST`, `PARAKEET_MANIFEST`, `SILERO_VAD_MANIFEST` | Each model's pinned repository, revision, files, sizes and hashes. `manifest` defaults to `MODEL_MANIFEST` (SigLIP2).     |
 
 `speechManifests(id)` lists every manifest a speech model needs (Parakeet needs `PARAKEET_MANIFEST` and `SILERO_VAD_MANIFEST`), so `speechManifests("parakeet-tdt-0.6b-v2")` installs it the same way. `SPEECH_TITLES` names each speech model. `loadParakeet(modelsDir, manifest?, { platform?, vad?, engine? })` runs Parakeet through `sherpa-onnx-node` behind Silero VAD, and `sentenceSegments` turns its token timestamps into one segment per sentence.
 
-`gidx setup` installs more than these models; see [the CLI](cli.md#gidx-setup) for every piece. To install the audio models alone, call `setupModel` once with `manifest: CLAP_MANIFEST` and once with `manifest: WHISPER_MANIFEST`:
+`gidx setup` installs more than these models; see [the CLI](cli.md#gidx-setup) for every piece. For the default image, text, audio and speech models, call `setupModel` once per manifest.
 
 ```ts
 import {
   CLAP_MANIFEST,
+  TEXT_MANIFEST,
   WHISPER_MANIFEST,
   loadClap,
   loadSiglip2,
+  loadTextModel,
   loadWhisper,
   openIndex,
   setupModel,
 } from "@clockgrove/groveindex";
 
 const modelsDir = ".models";
-for (const manifest of [undefined, CLAP_MANIFEST, WHISPER_MANIFEST]) {
+for (const manifest of [undefined, TEXT_MANIFEST, CLAP_MANIFEST, WHISPER_MANIFEST]) {
   await setupModel({ modelsDir, ...(manifest && { manifest }) });
 }
 const index = await openIndex({
@@ -345,7 +350,7 @@ const index = await openIndex({
   dir: ".index",
   collection: "media",
   embedder: await loadSiglip2(modelsDir),
-  spaces: [await loadClap(modelsDir)],
+  spaces: [await loadTextModel(modelsDir), await loadClap(modelsDir)],
   transcriber: await loadWhisper(modelsDir),
   fields: {},
 });

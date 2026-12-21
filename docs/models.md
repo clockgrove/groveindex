@@ -1,0 +1,15 @@
+# Local models
+
+`gidx setup` installs the [local baseline](cli.md#gidx-setup). Each model has a pinned revision and a SHA-256 digest per file. `gidx status --json` reports the installed text model under `baseline.pieces.text`. Run setup again and rebuild an index created before the text space was added.
+
+## Documents and transcripts
+
+The default text encoder is `Xenova/all-MiniLM-L6-v2` (Apache 2.0). Its [manifest](../src/text-manifest.json) pins the tokenizer, configuration and quantized ONNX weights, 23,685,047 bytes in total. Inference runs locally in Node on Linux x64, macOS arm64 and Windows x64. Only installation needs the [model download hosts](privacy.md).
+
+MiniLM converts words and passages to 384-dimensional unit vectors. Each [passage](documents.md#views) fits in 256 tokens including the title, heading path and special tokens. A search combines the vector ranking with full-text results. The hit carries the original text and anchor, such as the page or time span.
+
+## Images, sound and speech
+
+SigLIP 2 matches images to words and example images. CLAP matches sound to words. Whisper or Parakeet transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.
+
+In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Hosted spaces remain optional.
