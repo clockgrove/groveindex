@@ -417,6 +417,38 @@ suite("LanceDB store, declared fields", async () => {
 });
 
 describe("LanceDB store tables", () => {
+  it("publishes the first format table only after creation completes", async (t) => {
+    const dir = await tempDir("lance");
+    const options = { embedders: [emb], fields: FIELDS };
+    const reader = await LanceStore.open(dir, options);
+    const writer = await LanceStore.open(dir, options);
+    const db = await (await import("@lancedb/lancedb")).connect(dir);
+    const create = db.createTable;
+    let observed = false;
+    t.mock.method(
+      Object.getPrototypeOf(db),
+      "createTable",
+      async function (this: typeof db, ...args: Parameters<typeof create>) {
+        const table = await create.call(this, ...args);
+        if (args[0] === "index_format") {
+          assert.equal(await reader.format(), undefined);
+          observed = true;
+        }
+        return table;
+      },
+    );
+    try {
+      await writer.upsert(await rowsFor());
+      assert.ok(observed);
+      assert.equal((await reader.format())?.formatVersion, 1);
+    } finally {
+      db.close();
+      reader.close();
+      writer.close();
+      await cleanup(dir);
+    }
+  });
+
   it("records the first writer and refreshes the root record on a later delete", async () => {
     const dir = await tempDir("lance");
     const store = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });

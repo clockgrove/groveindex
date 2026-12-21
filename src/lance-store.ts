@@ -8,7 +8,7 @@
  * The store takes no lock itself: a writer holds the package's write lock (`lock.ts`) around
  * every write and `optimize()`. Reads never create, repair or write anything.
  */
-import { readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
@@ -256,8 +256,27 @@ export class LanceStore implements Store {
     if (names.includes(FORMAT_TABLE)) return checkFormat(await this.connection(), mode !== "read");
     if (names.length) throw unsupportedFormat();
     if (mode !== "write") return undefined;
-    if (!this.remote) this.db = undefined;
-    return initializeFormat(await this.connection());
+    if (this.remote) return initializeFormat(await this.connection());
+
+    // Lance creates a visible directory before committing its first manifest. Publish both
+    // together so concurrent readers see either a new root or a complete format record.
+    this.db = undefined;
+    await mkdir(this.dir, { recursive: true });
+    const staging = await mkdtemp(join(this.dir, ".format-"));
+    try {
+      const db = await this.m.lancedb.connect(staging);
+      let record: IndexFormat;
+      try {
+        record = await initializeFormat(db);
+      } finally {
+        db.close();
+      }
+      const folder = `${FORMAT_TABLE}.lance`;
+      await rename(join(staging, folder), join(this.dir, folder));
+      return record;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
   }
 
   /**
