@@ -7,7 +7,6 @@
  * media type, converter id and revision, warnings, error). Without a state directory both are in
  * memory. A converter that leaves the machine runs only when named.
  */
-import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import {
@@ -132,16 +131,12 @@ const sortedJson = (v: unknown): string =>
       : x,
   );
 
-const optionsHashOf = (c: Converter | undefined): string =>
-  createHash("sha256")
-    .update(sortedJson(c?.options ?? {}))
-    .digest("hex");
+const optionsHashOf = (c: Converter | undefined): string => sha256Hex(sortedJson(c?.options ?? {}));
 
 export function folderConversions(root: string, options: ConversionOptions = {}) {
   const absRoot = resolve(root);
   const { stateDir } = options;
   const extra = options.converters ?? [];
-  const isolated = (id: string) => inServer() && !extra.some((c) => c.id === id);
   const registry: Registry = defaultRegistry();
   for (const c of extra) registry.register(c);
   for (const id of options.convertWith ?? []) {
@@ -352,8 +347,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
             ? await readTextInSandbox(relPath, bytes, mediaType)
             : readText(relPath, bytes, mediaType);
         } else {
-          const done = isolated(converter.id)
-            ? await convertInSandbox(bytes, relPath, converter.id)
+          const done = inServer()
+            ? await convertInSandbox(bytes, relPath, await choose(mediaType))
             : await groveConvert(bytes, {
                 name: relPath,
                 assets: true,
@@ -410,11 +405,11 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       if (entries[item.relPath]?.key === p.key && (await cache.get(p.key))) continue;
       let pages = 1;
       let price: Price | undefined;
-      if (p.converter !== TEXT_READER) {
+      if (p.converter !== TEXT_READER && p.mediaType) {
         const bytes = new Uint8Array(await readFile(item.abs));
         try {
-          const est = isolated(p.converter.id)
-            ? await estimateInSandbox(bytes, item.relPath, p.converter.id)
+          const est = inServer()
+            ? await estimateInSandbox(bytes, item.relPath, await choose(p.mediaType))
             : await estimate(bytes, {
                 name: item.relPath,
                 converter: p.converter.id,
@@ -423,7 +418,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
           pages = est.pages;
           price =
             est.price === undefined || est.price === "unknown" ? "unknown" : { usd: est.price.usd };
-        } catch {
+        } catch (error) {
+          if (error instanceof GroveIndexError && error.code === "decode_failed") throw error;
           pages = 1;
           price = "unknown";
         }
