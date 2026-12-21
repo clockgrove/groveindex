@@ -153,6 +153,8 @@ The `-protocol_whitelist file,pipe` option still permits local file references i
 
 HTTP and MCP (including stdio) require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for each media type check, conversion estimate, GroveConvert conversion or built-in text conversion. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
+Each job has a ten-minute deadline. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
+
 The parent reads the source, manages cached results and records conversion errors. If the sandbox cannot start, the job fails with `decode_failed`. The server never retries the parse outside the sandbox. Only install custom converters you trust. Application-supplied converters and calls to hosted services run in the parent.
 
 ## Read media by hash
