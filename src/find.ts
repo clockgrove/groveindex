@@ -278,7 +278,7 @@ export function rankingsFor(
 /**
  * Two-level fusion: each input's own rankings fuse into one list (the words' rankings; each
  * example's), then those lists fuse with equal weight, so an input counts the same however many
- * signals it brings. A single input is fused as `rrf` alone does.
+ * signals it brings. A lone ranking keeps its raw scores.
  */
 export function fuseInputs(lists: Hit[][], rankings: Ranking[], k = RRF_K): Hit[] {
   const groups = new Map<string, number[]>();
@@ -340,8 +340,8 @@ export async function rankedLists(
 }
 
 /**
- * The shipped ranking: each ranking asked of every store, merged across stores by its own score,
- * then fused once. With no ranking, every store's filtered rows, local first.
+ * Merge each ranking across stores by score, fuse rankings within each input, then fuse the
+ * input lists with equal weight. With no ranking, every store's filtered rows, local first.
  */
 export async function rankAcross(
   asked: Searched[],
@@ -749,9 +749,9 @@ export class SearchIndex {
   }
 
   /**
-   * Ranks across this index and `also`, each rankings merged by score across the stores and fused
-   * once. Writable indexes refresh first unless the embedder is paid, which embeds nothing: a paid
-   * query answers from text and stored vectors and reports not fresh.
+   * Merges each ranking by score across this index and `also`, then fuses rankings within each
+   * input and weighs the input lists equally. Writable indexes refresh first unless the embedder
+   * is paid. A paid query embeds nothing, answers from text and stored vectors and reports not fresh.
    */
   async find(q: FindOptions, o: { also?: SearchIndex[] } = {}): Promise<FindResult> {
     const indexes = [this, ...(o.also ?? [])];

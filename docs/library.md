@@ -108,7 +108,7 @@ Each hit (`IndexHit`) has:
 | Key                       | What it is                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------------ |
 | `collection`, `id`, `uri` | Which document                                                                             |
-| `rank`, `score`           | Its place and fused score                                                                  |
+| `rank`, `score`           | Its place and score (the raw score for a single ranking in a local search)                 |
 | `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
 | `anchor`                  | Where that view lies, when anchored                                                        |
 | `fields`                  | The document's field values                                                                |
@@ -247,11 +247,13 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Search across indexes
 
-| Export                       | What it does                                                                                                                                                                                                                                                                                                                                                      |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `findAcross(indexes, query)` | One query over several indexes, local or remote, merged per signal by score, then fused per input and across inputs like a single `find`. Ties break by the order the indexes are given, then each index's own order. When only one index has hits, the result is that index's own list. They must describe the same spaces, or it fails with `embedder_changed`. |
-| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                                                                                   |
-| `RRF_K`                      | The fusion constant, 60                                                                                                                                                                                                                                                                                                                                           |
+| Export                       | What it does                                                                                                                                                                                                                                                                                   |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findAcross(indexes, query)` | One query over several indexes, local or remote, merged per signal by score, then fused per input and across inputs like a single `find`. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
+| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                |
+| `RRF_K`                      | The fusion constant, 60                                                                                                                                                                                                                                                                        |
+
+When only one index has hits, `findAcross` uses its list directly unless an example resolved to vectors in several spaces. In that case it groups the vectors by the example's original position in `like` before fusion, so the example still counts as one input.
 
 ## Embedders and transcribers
 

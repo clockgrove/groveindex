@@ -61,7 +61,7 @@ describe("the search index", () => {
     });
     // Each input counts the same: the words' best and the example's best both reach the top three.
     const top3 = both.hits.slice(0, 3).map((h) => h.id);
-    assert.ok(top3.includes("pick/lantern") && top3.includes("pick/bridge"), top3.join());
+    assert.deepEqual(top3, ["candidate/lamp", "pick/bridge", "pick/lantern"]);
     assert.ok(rankOf(both) < rankOf(wordsOnly), "the image list lifts the bridge");
     await assert.rejects(index.find({ like: { id: "none" }, limit: 3 }), invalid);
   });

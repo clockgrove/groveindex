@@ -102,7 +102,7 @@ Words bring the four `words-*` signals, per space where a space applies. An exam
 
 Each input's own signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, those lists fuse again by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. With one input, its fused list is the result.
 
-A hit's `score` is its fused score. With one input it is Σ 1/(60 + rank) over that input's signals. With several it is Σ over inputs of 1/(60 + the hit's rank in that input's list). A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
+When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With one input and several rankings, the score is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
 Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits.
 
