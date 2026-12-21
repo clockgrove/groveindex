@@ -16,6 +16,7 @@ import {
   sha256Hex,
 } from "../source.ts";
 import type { Fields } from "../store.ts";
+import type { PassageModel } from "../passages.ts";
 import { viewsOf } from "../views.ts";
 import { type Capture, DEFAULT_VIEWPORT, MAX_TILES, pageTiles, type Viewport } from "./capture.ts";
 import { extractMarkdown } from "./extract.ts";
@@ -96,6 +97,7 @@ function documentOf(meta: PageMeta, markdown: string): SourceDocument {
     path: meta.url,
     version: meta.version,
     text: markdown,
+    textInViews: true,
     fields: {
       title: meta.title,
       host: new URL(meta.url).host,
@@ -293,7 +295,7 @@ export function webSource(o: WebSourceOptions): Source {
       return docs;
     },
 
-    async load(doc: SourceDocument): Promise<LoadedDocument> {
+    async load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument> {
       const dir = webPageDir(o.stateDir, doc.id);
       const prev = await readPrev(dir);
       if (prev === undefined) {
@@ -303,7 +305,12 @@ export function webSource(o: WebSourceOptions): Source {
         });
       }
       const bytes = new Uint8Array(Buffer.from(prev.markdown, "utf8"));
-      const views: LoadedView[] = viewsOf(convert(doc.id, bytes, "text/markdown"), {}, doc.id);
+      const views: LoadedView[] = viewsOf(
+        convert(doc.id, bytes, "text/markdown"),
+        {},
+        prev.meta.title || doc.id,
+        model,
+      );
       const image = async (name: string) => new Uint8Array(await readFile(join(dir, name)));
       try {
         views.push({ view: "viewport", kind: "image", image: await image("viewport.png") });

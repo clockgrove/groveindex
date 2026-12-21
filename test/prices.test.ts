@@ -8,6 +8,7 @@ const HOSTS: Record<RouteName, string[]> = {
   openai: ["openai.com"],
   google: ["ai.google.dev"],
   mistral: ["mistral.ai"],
+  cloudflare: ["developers.cloudflare.com"],
   cohere: ["cohere.com"],
   voyage: ["voyageai.com"],
   jina: ["jina.ai"],
@@ -19,6 +20,37 @@ const HOSTS: Record<RouteName, string[]> = {
 const none = { texts: 0, images: 0, audio: 0, video: 0 };
 
 describe("the price table", () => {
+  it("matches Workers AI contexts, vector sizes and prices per million input tokens", () => {
+    const models = CATALOG.filter((c) => c.route === "cloudflare");
+    const cases = [
+      ["baai", "bge-small-en-v1.5", 384, 512, 0.0202],
+      ["baai", "bge-base-en-v1.5", 768, 512, 0.0666],
+      ["baai", "bge-large-en-v1.5", 1024, 512, 0.204],
+      ["baai", "bge-m3", 1024, 60000, 0.0118],
+      ["pfnet", "plamo-embedding-1b", 2048, 4096, 0.0186],
+      ["qwen", "qwen3-embedding-0.6b", 1024, 8192, 0.0118],
+      ["google", "embeddinggemma-2", 768, 8192, 0.0017],
+    ] as const;
+    assert.equal(models.length, cases.length);
+    for (const [vendor, model, dims, context, usd] of cases) {
+      const row = models.find((c) => c.vendor === vendor && c.model === model);
+      assert.ok(row, model);
+      const gemma = model === "embeddinggemma-2";
+      const inputs = gemma ? ["text", "image", "audio", "video"] : ["text"];
+      assert.equal(row.contextTokens, context);
+      assert.equal(row.dims, dims);
+      assert.deepEqual(row.allowedDims, gemma ? [dims, 128, 256, 512] : [dims]);
+      assert.deepEqual(row.inputs, inputs);
+      const prices = pricesFor("cloudflare", vendor, model);
+      assert.equal(prices.length, inputs.length);
+      for (const input of inputs) {
+        const price = prices.find((p) => p.input === input);
+        assert.equal(price?.unit, "1M tokens");
+        assert.equal(price?.usd, usd);
+      }
+    }
+  });
+
   it("has a row for every catalog model and every input it takes", () => {
     for (const c of CATALOG) {
       const rows = pricesFor(c.route, c.vendor, c.model);
@@ -36,6 +68,8 @@ describe("the price table", () => {
 
   it("prices the multimodal and newer models it names", () => {
     for (const [route, vendor, model, inputs] of [
+      ["cloudflare", "qwen", "qwen3-embedding-0.6b", ["text"]],
+      ["cloudflare", "google", "embeddinggemma-2", ["text", "image", "audio", "video"]],
       ["google", "google", "gemini-embedding-2", ["text", "image", "audio", "video"]],
       ["cohere", "cohere", "embed-v5.0-pro", ["text", "image"]],
       ["cohere", "cohere", "embed-v5.0-fast", ["text", "image"]],
@@ -79,6 +113,9 @@ describe("the price table", () => {
   });
 
   it("prices a request from the table", () => {
+    const qwen = pricesFor("cloudflare", "qwen", "qwen3-embedding-0.6b");
+    assert.deepEqual(priceOf({ ...none, texts: 1, tokens: 1000 }, qwen), { usd: 0.0000118 });
+    assert.equal(priceOf({ ...none, texts: 1 }, qwen), "unknown");
     const rows = pricesFor("openai", "openai", "text-embedding-3-large");
     const p = priceOf({ ...none, texts: 10, tokens: 500_000 }, rows);
     assert.ok(p !== "unknown" && Math.abs(p.usd - 0.065) < 1e-12);

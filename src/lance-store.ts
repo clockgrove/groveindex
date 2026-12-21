@@ -15,9 +15,10 @@ import type * as Lance from "@lancedb/lancedb";
 import type { Retention } from "./hosted/route.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { sha256Hex } from "./source.ts";
-import { checkFields, FIXED_COLUMNS, VECTOR_COLUMN_PREFIX } from "./store.ts";
+import { checkFields, FIXED_COLUMNS, resetOriginPaths, VECTOR_COLUMN_PREFIX } from "./store.ts";
 import { compileFilter } from "./where.ts";
 import type {
+  SidecarFields,
   BuiltFrom,
   CachedVector,
   CollectionRecord,
@@ -55,9 +56,6 @@ const importLanceDefault = async (): Promise<LanceModules> => ({
   lancedb: await import("@lancedb/lancedb"),
   arrow: await import("apache-arrow"),
 });
-
-/** Scalar indexes: `tree` has many values; the rest is full-text searched. */
-const SCALAR_INDEXES = [["tree", "btree"]] as const;
 
 const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
 const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
@@ -268,6 +266,13 @@ export class LanceStore implements Store {
     return t;
   }
 
+  private scalarColumns(name: string): string[] {
+    if (name === this.rowsName) return ["tree", "key", "id", "uri", "path", "sha256"];
+    if (name === this.sourcesName) return ["tree", "path", "origin"];
+    if (name === "vectors" || name === "jobs") return ["embedder", "sha256"];
+    return [];
+  }
+
   private async mergeInto(
     name: string,
     on: string | string[],
@@ -277,6 +282,14 @@ export class LanceStore implements Store {
     const t = (await this.table(name, "write")) as Lance.Table;
     const data = this.m.lancedb.makeArrowTable(records, { schema: this.schemas(name) });
     await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
+    // Train on the first write. A cache write can outlive an interrupted indexing batch.
+    const columns = this.scalarColumns(name);
+    if (columns.length === 0) return;
+    const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
+    for (const column of columns) {
+      if (!have.has(column)) await t.createIndex(column, { config: this.m.lancedb.Index.btree() });
+    }
+    if (have.size > 0 && (name === "jobs" || name === "vectors")) await t.optimize();
   }
 
   private async deleteFrom(name: string, where: string): Promise<void> {
@@ -305,7 +318,12 @@ export class LanceStore implements Store {
         text: r.text ?? null,
         _searchText: r.searchText ?? r.text ?? null,
         provenance: r.provenance ? JSON.stringify(r.provenance) : null,
-        metadata: r.metadata ? JSON.stringify(r.metadata) : null,
+        // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
+        metadata: r.sidecar
+          ? JSON.stringify([r.metadata ?? null, r.sidecar])
+          : r.metadata
+            ? JSON.stringify(r.metadata)
+            : null,
       };
       for (const n of Object.keys(this.fields)) o[n] = r.fields[n] ?? null;
       for (const s of this.spaces) {
@@ -355,13 +373,56 @@ export class LanceStore implements Store {
     if (present(o.viewKind)) r.viewKind = o.viewKind;
     if (present(o.viewAnchor)) r.anchor = JSON.parse(o.viewAnchor as string);
     if (present(o.provenance)) r.provenance = JSON.parse(o.provenance as string);
-    if (present(o.metadata)) r.metadata = JSON.parse(o.metadata as string);
+    if (present(o.metadata)) {
+      const stored = JSON.parse(o.metadata as string);
+      if (Array.isArray(stored)) {
+        if (stored[0] !== null) r.metadata = stored[0];
+        r.sidecar = stored[1];
+      } else r.metadata = stored;
+    }
     const vectors: Record<string, Float32Array> = {};
     for (const s of this.spaces) {
       if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
     }
     r.vectors = vectors;
     return r as unknown as Row;
+  }
+
+  async sidecars(tree: string): Promise<Map<string, SidecarFields>> {
+    const byId = new Map<string, SidecarFields>();
+    const table = await this.table(this.rowsName, "read");
+    if (!table) return byId;
+    const rows = await table
+      .query()
+      .select(["id", "metadata"])
+      .where(`tree = ${sqlString(tree)} AND metadata IS NOT NULL`)
+      .toArray();
+    for (const row of rows) {
+      if (byId.has(row.id)) continue;
+      const stored = JSON.parse(row.metadata);
+      if (Array.isArray(stored)) byId.set(row.id, stored[1]);
+    }
+    return byId;
+  }
+
+  async *scan(filter: NonNullable<StoreQuery["filter"]>): AsyncIterable<Hit[]> {
+    const t = await this.table(this.rowsName, "read");
+    if (t) yield* this.scanRows(t, compileFilter(filter, this.fields));
+  }
+
+  private async *scanRows(t: Lance.Table, where?: string): AsyncIterable<Hit[]> {
+    const query = where ? t.query().where(where) : t.query();
+    let page: Hit[] = [];
+    for await (const batch of query) {
+      for (const row of batch) {
+        page.push({ row: this.toRow(row), score: 0 });
+        if (page.length === 256) {
+          yield page;
+          page = [];
+        }
+      }
+    }
+    if (page.length) yield page;
   }
 
   async query(q: StoreQuery): Promise<Hit[]> {
@@ -397,12 +458,13 @@ export class LanceStore implements Store {
       const found = (await fq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: o._score as number }));
     } else {
-      const query = where ? t.query().where(where) : t.query();
-      const found = (await query.toArray()) as Record<string, unknown>[];
-      return found
-        .map((o) => ({ row: this.toRow(o), score: 0 }))
-        .sort((a, b) => byKey(a.row, b.row))
-        .slice(0, q.limit);
+      hits = [];
+      for await (const page of this.scanRows(t, where)) {
+        hits.push(...page);
+        hits.sort((a, b) => byKey(a.row, b.row));
+        if (hits.length > q.limit) hits.length = q.limit;
+      }
+      return hits;
     }
     // Ties break by key, so equal stores answer in equal order.
     return hits.sort((a, b) => b.score - a.score || byKey(a.row, b.row));
@@ -509,9 +571,39 @@ export class LanceStore implements Store {
   }
 
   async sources(tree: string): Promise<SourceRow[]> {
+    return this.readSources(`tree = ${sqlString(tree)}`);
+  }
+
+  async sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]> {
+    if (!paths.length) return [];
+    return this.readSources(`tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`);
+  }
+
+  async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
+    if (!(await this.table(this.rowsName, "read"))) return;
+    yield* this.paths(
+      this.sourcesName,
+      `tree = ${sqlString(tree)} AND origin = ${sqlString(origin)}`,
+    );
+  }
+
+  private async *paths(name: string, where: string): AsyncIterable<string[]> {
+    const t = await this.table(name, "read");
+    if (!t) return;
+    const query = t.query().select(["path"]).where(where);
+    for await (const batch of query) {
+      const paths = batch.getChild("path");
+      if (!paths) continue;
+      for (let i = 0; i < paths.length; i += 256) {
+        yield Array.from(paths.slice(i, i + 256)) as string[];
+      }
+    }
+  }
+
+  private async readSources(where: string): Promise<SourceRow[]> {
     // Without a rows table its sources describe nothing that exists.
     if (!(await this.table(this.rowsName, "read"))) return [];
-    return (await this.select(this.sourcesName, `tree = ${sqlString(tree)}`)).map((o) => ({
+    return (await this.select(this.sourcesName, where)).map((o) => ({
       tree: o.tree as string,
       path: o.path as string,
       origin: o.origin as string,
@@ -610,7 +702,7 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Builds the missing scalar and full-text indexes, then compacts every table and brings its
+   * Builds the missing full-text index, then compacts every table and brings its
    * indexes up to date. Run by a writer under the write lock after a batch, never per upsert.
    */
   async optimize(): Promise<void> {
@@ -618,9 +710,6 @@ export class LanceStore implements Store {
     if (rows && (await rows.countRows()) > 0) {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
       const { Index } = this.m.lancedb;
-      for (const [column] of SCALAR_INDEXES) {
-        if (!have.has(column)) await rows.createIndex(column, { config: Index.btree() });
-      }
       if (!have.has("_searchText")) await rows.createIndex("_searchText", { config: Index.fts() });
     }
     for (const name of [this.rowsName, this.sourcesName, "vectors", "jobs", this.builtName]) {
@@ -656,11 +745,35 @@ export class LanceStore implements Store {
     }
   }
 
+  async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
+    const scope = `tree = ${sqlString(tree)}`;
+    return resetOriginPaths(
+      this,
+      tree,
+      origin,
+      this.paths(this.rowsName, scope),
+      async (paths) => {
+        const keep = new Set<string>();
+        const where = `${scope} AND origin != ${sqlString(origin)} AND path IN (${sqlList(paths)})`;
+        for await (const page of this.paths(this.sourcesName, where)) {
+          for (const path of page) keep.add(path);
+        }
+        return keep;
+      },
+      () => this.clearBuild(tree, o),
+    );
+  }
+
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
     const where = `tree = ${sqlString(tree)}`;
-    for (const name of [this.rowsName, this.sourcesName, this.builtName]) {
+    for (const name of [this.rowsName, this.sourcesName]) {
       await this.deleteFrom(name, where);
     }
+    await this.clearBuild(tree, o);
+  }
+
+  private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
+    await this.deleteFrom(this.builtName, `tree = ${sqlString(tree)}`);
     if (!o.keepVectors) {
       await this.deleteFrom("vectors", "sha256 IS NOT NULL");
       await this.deleteFrom("jobs", "sha256 IS NOT NULL");

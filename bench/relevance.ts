@@ -28,6 +28,7 @@ export interface PoolOptions {
   source: ImageSource;
   embedder: Embedder;
   depth?: number;
+  extraRanking?: { name: string; results: Map<string, string[]> };
   /** Pool again a query that has candidates already (judgements of images still pooled are kept). */
   force?: boolean;
 }
@@ -37,7 +38,7 @@ export interface PoolOptions {
  * scores (image vector, card-text vector, full text, fused), in ranking order. The labelled
  * library is indexed as the bench indexes it, synced into a `LanceStore` in a
  * temporary folder through the index contract, and ranked by the index's own find. Returns how many queries it pooled.
- * Makes no model call: the embedder is the bench's own.
+ * An optional precomputed ranking contributes its top results to the same pool.
  */
 export async function poolCandidates(o: PoolOptions): Promise<number> {
   const depth = o.depth ?? POOL_DEPTH;
@@ -53,15 +54,23 @@ export async function poolCandidates(o: PoolOptions): Promise<number> {
     });
     await syncSource(tree.index, tree.source);
     for (const q of o.manifest.writtenQueries) {
-      if (q.candidates !== undefined && !o.force) continue;
+      if (q.candidates !== undefined && !o.force && !o.extraRanking) continue;
       const ranked = await rankingsFor(tree, q.text, depth);
-      const pool = [...new Set(RANKINGS.flatMap((r) => ranked[r]))];
+      const candidates = RANKINGS.flatMap((r) => ranked[r]);
+      const rankings: string[] = [...RANKINGS];
+      if (o.extraRanking) {
+        const extra = o.extraRanking.results.get(q.id);
+        if (!extra) throw new Error(`missing ${o.extraRanking.name} ranking for ${q.id}`);
+        candidates.push(...extra.slice(0, depth));
+        rankings.push(o.extraRanking.name);
+      }
+      const pool = [...new Set(candidates)];
       q.candidates = pool;
       q.pooledBy = {
         embedder: o.embedder.id,
         revision: o.embedder.revision,
         depth,
-        rankings: [...RANKINGS],
+        rankings,
       };
       if (q.judgements) {
         const kept = q.judgements.filter((j) => pool.includes(j.image));

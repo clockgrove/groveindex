@@ -76,6 +76,7 @@ const syncDocument = z.object({
   version: z.string(),
   text: z.string().optional(),
   fields: z.record(z.string(), fieldValue).optional(),
+  sidecar: z.record(z.string(), fieldValue.or(z.boolean())).optional(),
   provenance: z
     .object({
       sourcePath: z.string().optional(),
@@ -139,13 +140,21 @@ export const filterTerm = z.union([
 
 const findQuery = z.object({
   merge: z
-    .object({ limit: z.number(), examples: z.array(z.number().int().nonnegative()) })
+    .object({
+      limit: z.number().int().positive().optional(),
+      examples: z.array(z.number().int().nonnegative()),
+    })
     .optional(),
   words: z.string().optional(),
   like: z.union([example, z.array(example)]).optional(),
   where: z.union([z.string(), z.array(z.string())]).optional(),
   filter: z.array(filterTerm).optional(),
-  limit: z.number().optional(),
+  limit: z.number().int().positive().optional(),
+  collections: z.array(z.string().min(1)).min(1).optional(),
+  mode: z.enum(["hybrid", "keyword", "vector"]).optional(),
+  minScore: z.number().optional(),
+  include: z.array(z.literal("documentText")).optional(),
+  cursor: z.string().min(1).optional(),
   embedQuery: z.boolean().optional(),
 });
 
@@ -265,6 +274,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   credential_missing: 500,
   dependency_missing: 500,
   rate_limited: 429,
+  quota_exceeded: 429,
   unsupported_media: 415,
 };
 

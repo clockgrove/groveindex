@@ -4,7 +4,9 @@
  */
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { CollectionInfo } from "./collections.ts";
+import { searchPage } from "./search-page.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { PassageModel } from "./passages.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
@@ -17,14 +19,21 @@ import {
   type MediaKind,
   type Source,
   type SourceDocument,
-  type SourceOmission,
+  type ListingOmission,
   SourceOmitted,
   sha256Hex,
   type ViewKind,
   viewKind,
   viewSha256,
 } from "./source.ts";
-import type { BuiltFrom, FieldValue, Fields, FilterTerm, Provenance } from "./store.ts";
+import type {
+  BuiltFrom,
+  FieldValue,
+  Fields,
+  FilterTerm,
+  Provenance,
+  SidecarFields,
+} from "./store.ts";
 
 export type { Provenance } from "./store.ts";
 import { transcriberNotNamed } from "./transcriber.ts";
@@ -84,6 +93,7 @@ export type Example =
  * may be sent as its `sha256` and `mediaType` alone, for a server with a blob source to read.
  */
 export interface SyncView {
+  context?: string;
   view: string;
   kind?: ViewKind;
   anchor?: Anchor;
@@ -116,7 +126,10 @@ export interface SyncDocument {
   uri: string;
   version: string;
   text?: string;
+  textInViews?: boolean;
+  passageTitle?: string;
   fields?: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
   content?: SyncContent;
@@ -148,8 +161,8 @@ export interface HeldViewsResult {
 
 /** `needed` lists the ids whose content the backend still wants. */
 export interface SyncResult {
-  /** Files omitted from this listing by syncSource, when any. */
-  leftOut?: SourceOmission[];
+  /** Files, sidecars and individual fields omitted during sync. */
+  leftOut?: ListingOmission[];
   needed: string[];
   written: number;
   removed: number;
@@ -241,8 +254,14 @@ export interface PendingResult {
 }
 
 export interface FindQuery {
+  mode?: "hybrid" | "keyword" | "vector";
+  minScore?: number;
+  cursor?: string;
+  include?: "documentText"[];
+  /** On a server, search these collections in place of the route collection. */
+  collections?: string[];
   /** findAcross requests extra results while retaining the caller's limit and example grouping. */
-  merge?: { limit: number; examples: number[] };
+  merge?: { limit?: number; examples: number[] };
   words?: string;
   like?: Example | Example[];
   where?: string | string[];
@@ -319,8 +338,10 @@ export interface IndexHit {
   media: ViewKind;
   /** Where in the document that view lies. */
   anchor?: Anchor;
-  fields: Record<string, FieldValue>;
+  fields: Record<string, FieldValue | boolean>;
+  /** The matched passage. */
   text?: string;
+  documentText?: string;
   provenance: Provenance;
   metadata?: Record<string, unknown>;
   signals: Signal[];
@@ -334,6 +355,9 @@ export interface IndexFreshness {
 }
 
 export interface FindResult {
+  /** Internal paging information for findAcross. Only unranked results have a total. */
+  merge?: { limit: number; total?: number };
+  nextCursor?: string;
   hits: IndexHit[];
   fresh: boolean;
   indexes: IndexFreshness[];
@@ -390,7 +414,14 @@ export interface StatusOptions {
   checkDrift?: boolean;
 }
 
-export type BaselinePieceName = "siglip2" | "clap" | "speech" | "ffmpeg" | "browser";
+export type BaselinePieceName =
+  | "siglip2"
+  | "text"
+  | "reranker"
+  | "clap"
+  | "speech"
+  | "ffmpeg"
+  | "browser";
 
 export interface BaselinePiece {
   /** Present with its pinned size; not hashed. */
@@ -432,6 +463,8 @@ export interface IndexStatus {
 }
 
 export interface Index {
+  /** Local source preparation only. Never sent to a remote index. */
+  readonly passageModel?: PassageModel | undefined;
   describe(): Promise<IndexDescription>;
   /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
   collections(): Promise<CollectionInfo[]>;
@@ -519,14 +552,24 @@ const SIGNAL_ORDER: Record<SignalName, number> = {
 const spaceLabels = (d: IndexDescription): string[] =>
   d.spaces.map((x) => `${x.id}@${x.revision}`).sort();
 
+// A tenant read slot covers the entire fan-out, including siblings of a failed request.
+async function settleReads<T>(reads: Promise<T>[]): Promise<T[]> {
+  const results = await Promise.allSettled(reads);
+  return results.map((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
+
 /** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
+  let page = searchPage(query);
   const [first] = indexes;
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
   if (indexes.length === 1) return first.find(query);
 
   // A filtered credential can search but cannot read collection descriptions or vectors.
-  const described = await Promise.all(indexes.map((i) => i.describe())).catch((error) => {
+  const described = await settleReads(indexes.map(async (i) => i.describe())).catch((error) => {
     if (error instanceof GroveIndexError && error.code === "forbidden") return [];
     throw error;
   });
@@ -545,7 +588,11 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
   const resolved: Example[] = [];
   const callerOf: number[] = [];
   for (const [position, example] of examples.entries()) {
-    if (described.length === 0 || "vector" in example) {
+    if (
+      described.length === 0 ||
+      query.filter?.some((term) => term.access) ||
+      "vector" in example
+    ) {
       resolved.push(example);
       callerOf.push(position);
       continue;
@@ -574,36 +621,98 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     }
   }
 
-  const limit = query.limit ?? 20;
-  const results = await Promise.all(
-    indexes.map((i) =>
-      i.find({
+  const { limit } = page;
+  const pool = poolFor(limit);
+  // Each remote request respects the page limit. Apply the score floor only after fusion.
+  const unranked = !query.words?.trim() && !resolved.length;
+  const results = await settleReads(
+    indexes.map(async (index, at) => {
+      const local = described[at]?.backend === "local";
+      const request = {
         ...query,
+        minScore: unranked ? query.minScore : undefined,
+        cursor: undefined,
         like: resolved.length === 0 ? undefined : resolved,
-        limit: poolFor(limit),
-        merge: { limit, examples: callerOf },
-      }),
-    ),
+        limit: local && !unranked ? pool : query.limit,
+        merge: { limit: local ? limit : query.limit, examples: callerOf },
+      };
+      const result = await index.find(request);
+      if (unranked) return { ...result, index, request };
+      const hits = [...result.hits];
+      let cursor = result.nextCursor;
+      while (cursor !== undefined && hits.length < pool) {
+        const next = await index.find({ ...request, cursor });
+        if (!next.hits.length) break;
+        hits.push(...next.hits);
+        cursor = next.nextCursor;
+      }
+      return { ...result, index, request, hits: hits.slice(0, pool) };
+    }),
   );
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
+
+  if (query.limit === undefined) {
+    const effective = Math.min(limit, ...results.map((r) => r.merge?.limit ?? limit));
+    page = searchPage({ ...query, limit: effective });
+  }
+
+  if (unranked) {
+    const hits: IndexHit[] = [];
+    let skip = page.offset;
+    for (const [at, result] of results.entries()) {
+      const total = result.merge?.total;
+      if (total !== undefined && skip >= total) {
+        skip -= total;
+        continue;
+      }
+      let chunk: FindResult = result;
+      // Built-in indexes report the count, so a deep page never replays earlier pages.
+      if (total !== undefined && skip > 0) {
+        chunk = await result.index.find({ ...result.request, cursor: String(skip) });
+        skip = 0;
+      }
+      for (;;) {
+        const start = Math.min(skip, chunk.hits.length);
+        skip -= start;
+        const end = start + page.limit - hits.length;
+        for (const hit of chunk.hits.slice(start, end))
+          hits.push({ ...hit, rank: page.offset + hits.length + 1 });
+        if (hits.length === page.limit) {
+          const more =
+            chunk.nextCursor !== undefined ||
+            end < chunk.hits.length ||
+            results.slice(at + 1).some((r) => r.hits.length);
+          return {
+            hits,
+            fresh,
+            indexes: freshness,
+            ...(more && { nextCursor: String(page.offset + hits.length) }),
+          };
+        }
+        if (!chunk.nextCursor || !chunk.hits.length) break;
+        chunk = await result.index.find({ ...result.request, cursor: chunk.nextCursor });
+      }
+    }
+    return { hits, fresh, indexes: freshness };
+  }
 
   const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
   const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
 
   if (!all.some((a) => a.hit.signals.length > 0)) {
-    const hits = all.slice(0, limit).map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
-    return { hits, fresh, indexes: freshness };
+    const hits = all.map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
+    return { ...page.slice(hits), fresh, indexes: freshness };
   }
 
   const keys = new Map<string, Signal>();
   for (const { hit } of all) for (const s of hit.signals) keys.set(signalKey(s), s);
   if (results.filter((r) => r.hits.length > 0).length === 1) {
     // A lone ranking is raw locally, but merged scores have always been reciprocal ranks.
-    const hits = all
-      .slice(0, limit)
-      .map(({ hit }, i) => (keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit));
-    return { hits, fresh, indexes: freshness };
+    const hits = all.map(({ hit }, i) =>
+      keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit,
+    );
+    return { ...page.slice(hits), fresh, indexes: freshness };
   }
 
   const docKey = (h: IndexHit): string => `${h.collection}\0${h.id}`;
@@ -653,7 +762,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     fuse,
     requested,
   );
-  return { hits: ranked(fused.slice(0, limit)), fresh, indexes: freshness };
+  return { ...page.slice(ranked(fused)), fresh, indexes: freshness };
 }
 
 /** The source document a sync entry describes: what both the server and a caller compose its text from. */
@@ -664,7 +773,10 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     path: d.id,
     version: d.version,
     ...(d.text !== undefined && { text: d.text }),
+    ...(d.textInViews !== undefined && { textInViews: d.textInViews }),
+    ...(d.passageTitle !== undefined && { passageTitle: d.passageTitle }),
     ...(d.fields !== undefined && { fields: d.fields }),
+    ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
     ...(d.provenance !== undefined && { provenance: d.provenance }),
   };
 }
@@ -673,7 +785,10 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
   return docs.map((d) => {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
     if (d.text !== undefined) entry.text = d.text;
+    if (d.textInViews !== undefined) entry.textInViews = d.textInViews;
+    if (d.passageTitle !== undefined) entry.passageTitle = d.passageTitle;
     if (d.fields !== undefined) entry.fields = d.fields;
+    if (d.sidecar !== undefined) entry.sidecar = d.sidecar;
     if (d.provenance !== undefined) entry.provenance = d.provenance;
     return entry;
   });
@@ -696,6 +811,7 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
+  if (v.context !== undefined) out.context = v.context;
   return out;
 }
 
@@ -717,13 +833,14 @@ function assertKeepsLocal(d: IndexDescription): void {
 }
 
 async function loadContent(
+  index: Index,
   source: Source,
   doc: SourceDocument,
   includeBytes: boolean,
-  leftOut?: SourceOmission[],
+  leftOut?: ListingOmission[],
 ): Promise<SyncContent | undefined> {
   try {
-    const loaded = await source.load(doc);
+    const loaded = await source.load(doc, index.passageModel);
     return {
       sha256: loaded.sha256 ?? sha256Hex(loaded.bytes),
       views: loaded.views.map((v) => syncView(v, includeBytes)),
@@ -750,19 +867,16 @@ export async function syncSource(
   }
   const described = await index.describe();
   if (source.staysLocal === true) assertKeepsLocal(described);
+  const leftOut: ListingOmission[] = [];
+  const collect = (item: ListingOmission) => leftOut.push(item);
+  const docs = await source.list(collect, collect);
   // The first request carries no content, so a gated transcriber's refusal could come only after
   // a rebuild had emptied the collection: ask pending() first whether the sync would run it.
   const t = described.transcriber;
   if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
-    const work = await pendingSource(
-      index,
-      source,
-      o.rebuild === undefined ? {} : { rebuild: o.rebuild },
-    );
+    const work = await pendingListing(index, source, docs, o);
     if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
   }
-  const leftOut: SourceOmission[] = [];
-  const docs = await source.list((item) => leftOut.push(item));
   const head = await source.head?.();
   let documents = listing(docs);
   const byId = new Map(docs.map((d) => [d.id, d]));
@@ -790,7 +904,7 @@ export async function syncSource(
           },
         );
       }
-      const loaded = await loadContent(source, doc, true, leftOut);
+      const loaded = await loadContent(index, source, doc, true, leftOut);
       if (loaded === undefined) byId.delete(id);
       else content.set(id, loaded);
     }
@@ -832,7 +946,15 @@ export async function pendingSource(
   source: Source,
   o: { rebuild?: boolean } = {},
 ): Promise<PendingResult> {
-  const docs = await source.list();
+  return pendingListing(index, source, await source.list(), o);
+}
+
+async function pendingListing(
+  index: Index,
+  source: Source,
+  docs: SourceDocument[],
+  o: { rebuild?: boolean },
+): Promise<PendingResult> {
   const documents = listing(docs);
   const request: SyncRequest = { documents };
   if (o.rebuild !== undefined) request.rebuild = o.rebuild;
@@ -854,7 +976,7 @@ export async function pendingSource(
       withContent.push(entry);
       continue;
     }
-    const content = await loadContent(source, doc, false);
+    const content = await loadContent(index, source, doc, false);
     if (content !== undefined) withContent.push({ ...entry, content });
   }
   const second: SyncRequest = { documents: withContent };

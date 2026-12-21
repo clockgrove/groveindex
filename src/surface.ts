@@ -18,7 +18,7 @@ import {
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { VIDEO_EXTENSIONS } from "./video.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { Embedder } from "./embedder.ts";
+import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
 import type { StoreSpec } from "./open-store.ts";
@@ -36,6 +36,7 @@ import { chooseSpeech, chosenSpeech, loadSpeech, speechManifests } from "./speec
 import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
+import { loadReranker, loadTextModel } from "./text-model.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
@@ -95,17 +96,20 @@ type FolderOptions = Pick<
   retention?: Retention;
 };
 
-const folderSourceFor = (folder: string, o: FolderOptions) =>
-  folderSource(folder, {
+const folderSourceFor = async (index: Index, folder: string, o: FolderOptions) => {
+  const { fields, convertWith } = await index.describe();
+  return folderSource(folder, {
+    sidecarFields: fields,
     stateDir: o.state ?? defaultStateDir(),
     ...(o.converters !== undefined && { converters: o.converters }),
-    ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
+    convertWith: [...new Set([...(o.convertWith ?? []), ...(convertWith ?? [])])],
     ...(o.retention !== undefined && { retention: o.retention }),
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     modelsDir: o.models ?? defaultModelsDir(),
     ...(o.sceneThreshold !== undefined && { sceneThreshold: o.sceneThreshold }),
     ...(o.frameEveryS !== undefined && { frameEveryS: o.frameEveryS }),
   });
+};
 
 /** The fields the surface's index declares: those of a folder's documents, a feed's episodes and a web page's. */
 export const SURFACE_FIELDS = { ...FOLDER_FIELDS, ...FEED_FIELDS, ...WEB_FIELDS };
@@ -185,7 +189,11 @@ export function publicSurface(
 
 export async function openSurfaceIndex(
   o: SurfaceOptions,
-  { readOnly, store }: { readOnly?: boolean; store?: StoreSpec } = {},
+  {
+    readOnly,
+    store,
+    load = loadEmbedder,
+  }: { readOnly?: boolean; store?: StoreSpec; load?: typeof loadEmbedder } = {},
 ): Promise<Index> {
   const collection = o.collection ?? "default";
   if (o.remote !== undefined) {
@@ -196,12 +204,18 @@ export async function openSurfaceIndex(
       collection,
     });
   }
-  const embedder = await loadEmbedder(o);
+  const embedder = await load(o);
   const audio =
     o.embedder === "scripted"
       ? {}
       : await installedAudioModels(o.models ?? defaultModelsDir(), {}, o.speech);
+  // Pending and sync share the source views across spaces. Hosted text must
+  // keep its character-sized inputs and cache keys.
+  const defaults =
+    (o.embedder === undefined || o.embedder === "siglip2") &&
+    !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
   const spaces = [
+    ...(defaults ? [await loadTextModel(o.models ?? defaultModelsDir())] : []),
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
     ...(o.spaces ?? []),
   ];
@@ -215,6 +229,8 @@ export async function openSurfaceIndex(
     ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
     ...audioRest,
     ...(spaces.length > 0 && { spaces }),
+    ...(defaults &&
+      !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields: SURFACE_FIELDS,
@@ -252,7 +268,7 @@ export async function installedAudioModels(
 
 /** Records the browser pages are captured with when one is chosen (no choice keeps the recorded one), then installs and verifies the whole local baseline; returns each piece's readiness. */
 export async function setup(
-  o: Pick<SurfaceOptions, "models" | "state" | "speech">,
+  o: Pick<SurfaceOptions, "models" | "state" | "speech" | "ffmpeg">,
   onProgress?: (message: string) => void,
   browser: BrowserChoice = {},
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
@@ -264,6 +280,7 @@ export async function setup(
   if (o.speech !== undefined) await chooseSpeech(modelsDir, o.speech);
   return setupBaseline({
     modelsDir,
+    ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
     ...(onProgress !== undefined && { onProgress }),
     ...seams,
   });
@@ -271,25 +288,21 @@ export async function setup(
 
 /** The MCP `setup` tool's install: `setup` itself, the baseline `gidx setup` installs, with no browser or speech choice, so the recorded ones are kept and installed. */
 export function mcpSetup(
-  o: Pick<SurfaceOptions, "models" | "state">,
+  o: Pick<SurfaceOptions, "models" | "state" | "ffmpeg">,
   seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
 ): () => Promise<BaselineReadiness> {
-  const { models, state } = o;
+  const { models, state, ffmpeg } = o;
   return () =>
     setup(
-      { ...(models !== undefined && { models }), ...(state !== undefined && { state }) },
+      {
+        ...(models !== undefined && { models }),
+        ...(state !== undefined && { state }),
+        ...(ffmpeg !== undefined && { ffmpeg }),
+      },
       undefined,
       {},
       seams,
     );
-}
-
-/** The converters a call names and those the collection's settings name, each once. */
-async function namedConverters(index: Index, o: FolderOptions): Promise<FolderOptions> {
-  const convertWith = [
-    ...new Set([...(o.convertWith ?? []), ...((await index.describe()).convertWith ?? [])]),
-  ];
-  return { ...o, convertWith };
 }
 
 /** Indexes the folder; documents convert with the converters the call and the collection's settings name. */
@@ -298,7 +311,7 @@ export async function indexFolder(
   folder: string,
   { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
 ): Promise<SyncResult> {
-  const source = folderSourceFor(folder, await namedConverters(index, o));
+  const source = await folderSourceFor(index, folder, o);
   return syncSource(index, source, rebuild === undefined ? {} : { rebuild });
 }
 
@@ -311,7 +324,7 @@ export async function pendingFolder(
   folder: string,
   { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
 ): Promise<PendingResult> {
-  const source = folderSourceFor(folder, await namedConverters(index, o));
+  const source = await folderSourceFor(index, folder, o);
   return pendingSource(index, source, rebuild === undefined ? {} : { rebuild });
 }
 
@@ -421,7 +434,7 @@ export async function folderStatus(
     retention: theirRetention,
     ...status
   } = await index.status(checkDrift === true ? { checkDrift } : {});
-  const source = folderSourceFor(folder, await namedConverters(index, o));
+  const source = await folderSourceFor(index, folder, o);
   const decoders = source.decoders?.();
   const conversion = await source.conversionStatus?.();
   const retention = [
@@ -438,6 +451,7 @@ export async function folderStatus(
     ...(conversion !== undefined && { conversion }),
     ...(retention.length > 0 && { retention }),
     baseline: await baselineReadiness(o.models ?? defaultModelsDir(), {
+      ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
       ...(o.speech !== undefined && { speech: o.speech }),
     }),
   };

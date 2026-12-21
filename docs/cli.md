@@ -36,7 +36,11 @@ Every command takes these. Put them before or after the command name.
 
 The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
-With the default `siglip2`, every command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
+With the default `siglip2`, the local index uses SigLIP 2 for images and [MiniLM](models.md) for document and transcript passages. A MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten fused hits before applying the limit on local words searches. Run `gidx setup` and rebuild indexes created without the text space.
+
+Adding a hosted `--space` that accepts text keeps character-sized passages for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out MiniLM. Any hosted space disables reranking.
+
+Each command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 
 ## Commands
 
@@ -71,13 +75,15 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 
 `gidx setup` takes no target. It installs and verifies every piece of the local baseline in the models folder, and a second run downloads nothing when every piece is present and verified. Each piece is pinned by version and sha256, and checked on install.
 
-| Piece     | What                                                                                                         | Version                                                            | Size                                                                                                                                       | Downloads from                                                                                                                                                                      |
-| --------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `siglip2` | SigLIP 2 image and text model                                                                                | `onnx-community/siglip2-base-patch16-224-ONNX`, at a pinned commit | 689,657,771 bytes                                                                                                                          | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
-| `clap`    | CLAP audio and text model                                                                                    | pinned commit                                                      | 246,243,365 bytes                                                                                                                          | the same hosts                                                                                                                                                                      |
-| `speech`  | the speech model `--speech` names: Whisper large-v3-turbo (default), or Parakeet TDT 0.6B v2 with Silero VAD | pinned commits                                                     | Whisper 2,991,020,839 bytes; Parakeet 661,288,526 plus Silero VAD 1,807,522 = 663,096,048 bytes                                            | the same hosts                                                                                                                                                                      |
-| `ffmpeg`  | the static FFmpeg build for this platform, unpacked                                                          | ffmpeg-static release b6.1.1                                       | linux-x64 79,826,272; linux-arm64 51,134,160; macOS arm64 45,568,216; Windows x64 82,797,568 bytes                                         | `github.com` (eugeneware/ffmpeg-static releases), served by `release-assets.githubusercontent.com`                                                                                  |
-| `browser` | the Chromium headless shell, into `<models>/browsers`                                                        | Chrome for Testing 161.0.8219.4 (Playwright revision 1260)         | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com`                                                                       |
+| Piece      | What                                                                                                         | Version                                                            | Size                                                                                                                                       | Downloads from                                                                                                                                                                      |
+| ---------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `siglip2`  | SigLIP 2 image and text model                                                                                | `onnx-community/siglip2-base-patch16-224-ONNX`, at a pinned commit | 689,657,771 bytes                                                                                                                          | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
+| `text`     | MiniLM text model                                                                                            | `Xenova/all-MiniLM-L6-v2`, at a pinned commit                      | 23,685,047 bytes                                                                                                                           | `huggingface.co` and its CDN (such as `us.aws.cdn.hf.co`, `cas-bridge.xethub.hf.co`); else this repository's GitHub releases (`github.com`, `release-assets.githubusercontent.com`) |
+| `reranker` | MiniLM cross-encoder                                                                                         | `Xenova/ms-marco-MiniLM-L-6-v2`, at a pinned commit                | 23,856,961 bytes                                                                                                                           | the same hosts                                                                                                                                                                      |
+| `clap`     | CLAP audio and text model                                                                                    | pinned commit                                                      | 246,243,365 bytes                                                                                                                          | the same hosts                                                                                                                                                                      |
+| `speech`   | the speech model `--speech` names: Whisper large-v3-turbo (default), or Parakeet TDT 0.6B v2 with Silero VAD | pinned commits                                                     | Whisper 2,991,020,839 bytes; Parakeet 661,288,526 plus Silero VAD 1,807,522 = 663,096,048 bytes                                            | the same hosts                                                                                                                                                                      |
+| `ffmpeg`   | the static FFmpeg build for this platform, unpacked                                                          | ffmpeg-static release b6.1.1                                       | linux-x64 79,826,272; linux-arm64 51,134,160; macOS arm64 45,568,216; Windows x64 82,797,568 bytes                                         | `github.com` (eugeneware/ffmpeg-static releases), served by `release-assets.githubusercontent.com`                                                                                  |
+| `browser`  | the Chromium headless shell, into `<models>/browsers`                                                        | Chrome for Testing 161.0.8219.4 (Playwright revision 1260)         | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com`                                                                       |
 
 Everything comes to about 4.3 GB on disk with Whisper. The `speech` piece reports the chosen model's title, revision, bytes and path in `gidx status --json` and in the MCP `setup` and `status` output as `pieces.speech`. The browser's executable is pinned by sha256 per platform and checked after install. Windows x64 FFmpeg is also used on Windows on Arm. The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). A model file is downloaded from Hugging Face, and when that host fails, from the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. On an Intel Mac, setup is refused with `platform_unsupported`.
 
@@ -94,7 +100,23 @@ The models folder is `$GIDX_MODELS`, else `models` in the state directory (`$GID
       "version": "...",
       "bytes": 689657771,
       "title": "SigLIP 2 image and text model",
-      "hosts": ["huggingface.co"],
+      "hosts": ["huggingface.co", "github.com"],
+      "path": "..."
+    },
+    "text": {
+      "installed": true,
+      "version": "751bff37182d3f1213fa05d7196b954e230abad9",
+      "bytes": 23685047,
+      "title": "MiniLM text model",
+      "hosts": ["huggingface.co", "github.com"],
+      "path": "..."
+    },
+    "reranker": {
+      "installed": true,
+      "version": "a09144355adeed5f58c8ed011d209bf8ee5a1fec",
+      "bytes": 23856961,
+      "title": "MiniLM cross-encoder",
+      "hosts": ["huggingface.co", "github.com"],
       "path": "..."
     }
   }
@@ -124,7 +146,19 @@ Each remaining non-hidden file in the folder and its subfolders is a document:
 - Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image`, `audio` or `video`). There is nothing to configure.
 - A file [`gidx save`](#gidx-save) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
 - Its text is its string fields, so words in a path match.
-- Its version is its size and modification time, and its sidecar's when it has one.
+- Its version is its size and modification time, plus a hash of the sidecar contents when present.
+
+To add fields to any file, put a JSON object beside it in `.<file>.public.json`, including the full filename and extension after the leading dot. This is the same rule [`gidx save`](#gidx-save) uses. For example, beside `desk.png` put `.desk.png.public.json` containing:
+
+```json
+{ "tempo": 120, "tag": ["desk", "lamp"], "available": false, "colour": "red" }
+```
+
+Run `gidx index` in that folder, then `gidx find desk --where 'tempo>=100' --where tag=lamp`. A string array matches any of its members. Strings, finite numbers and booleans also work, for example `--where available=false`. Run `gidx index` again after editing or deleting the sidecar to refresh or remove its fields.
+
+Field names start with an ASCII letter and continue with letters, digits or underscores. Fixed columns and the `vec_` prefix are reserved. Sidecars cannot replace `folder`, `name`, `ext`, `size` or `media`. The file and its valid fields are still indexed. In `gidx index --json`, `leftOut` lists each omission by file `id`, `field` when applicable and `reason` (`invalid_json`, `invalid_value`, `invalid_field` or `reserved_field`).
+
+A saved poster keeps `media` set to `video` while it stays under `public/<provider>/` and its sidecar matches the exact JSON format written by `gidx save`. For every provider, `gidxPoster` must match the poster filename, including its extension. If the marker is missing or mismatched, or you reformat the JSON or add fields, the next index run reports `reserved_field` for `media` and uses the poster file’s own media type. Save an older hit without the marker again to restore video classification.
 
 A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window and the speech model turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. WAV decodes in GroveIndex's own code. Every other format decodes through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
 
@@ -218,7 +252,7 @@ gidx find lamp --where folder=lamps --where 'size<16000'
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
 
-A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`.
+A `--where` expression is `<field><op><value>`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`. Quote it in the shell when it holds `<` or `>`. The field is a [sidecar field](#gidx-index), a declared field or `id`, `uri`, `path` or `view`. On a `strings` field only `=` works, and means the list holds the value. `<=` and `>=` work only on number fields. On a folder index the built-in fields are `folder`, `name`, `ext`, `size` and `media`, plus the public-hit fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`.
 
 Output, one line per hit: rank, id and fused score.
 
@@ -255,7 +289,10 @@ documents: 3
 fresh: true
 builtFrom: {"head":"","at":"<time of the last index>"}
 baseline siglip2: installed
+baseline text: installed
+baseline reranker: installed
 baseline browser: missing (run gidx setup)
+local text: MiniLM text model 751bff37182d3f1213fa05d7196b954e230abad9
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
@@ -389,7 +426,7 @@ jq '.hits[0]' hits.json > hit.json
 gidx save hit.json --folder ~/photos
 ```
 
-Takes one hit as `gidx public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the hit to `<folder>/public/<provider>/<id>.<ext>` (an image hit's image, an audio hit's clip, a video hit's poster image, which the folder indexes as a still), writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, plus `mediaUrl` (the image, clip or video's own URL) and, for a video, `media: video`, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
+Takes one hit as `gidx public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the hit to `<folder>/public/<provider>/<id>.<ext>` (an image hit's image, an audio hit's clip, a video hit's poster image), writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, plus `mediaUrl` (the image, clip or video's own URL) and, for a video, `media: video` and the poster filename in `gidxPoster`, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
 
 ```text
 saved public/unsplash/<id>.jpg

@@ -7,6 +7,7 @@ export { openIndex } from "./open-index.ts";
 export type { OpenIndexOptions } from "./open-index.ts";
 export { RemoteIndex } from "./remote-index.ts";
 export type { RemoteIndexOptions } from "./remote-index.ts";
+export type { QueryCaps } from "./query-caps.ts";
 export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
@@ -49,6 +50,7 @@ export {
 } from "./audio.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
+export { loadTextModel, loadReranker } from "./text-model.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
 export { loadParakeet, sentenceSegments } from "./sherpa.ts";
@@ -109,6 +111,8 @@ export type { Download, PinnedDownload } from "./download.ts";
 export {
   CLAP_MANIFEST,
   MODEL_MANIFEST,
+  TEXT_MANIFEST,
+  RERANKER_MANIFEST,
   PARAKEET_MANIFEST,
   SILERO_VAD_MANIFEST,
   WHISPER_MANIFEST,

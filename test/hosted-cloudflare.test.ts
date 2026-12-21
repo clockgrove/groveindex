@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, it } from "node:test";
+import { normalize } from "../src/embedder.ts";
+import { hostedEmbedder, type HostedOptions } from "../src/hosted/embedder.ts";
+import recording from "./fixtures/hosted/cloudflare-recorded.json" with { type: "json" };
+
+const env = {
+  TOKEN: "fixture-token",
+  CLOUDFLARE_ACCOUNT_ID: "acct",
+  CLOUDFLARE_GATEWAY_ID: "test-gw",
+};
+const options = {
+  route: "cloudflare",
+  vendor: "qwen",
+  model: "qwen3-embedding-0.6b",
+  key: { keyEnv: "TOKEN" },
+  env,
+} satisfies HostedOptions;
+const gemma = { ...options, vendor: "google", model: "embeddinggemma-2", dimension: 128 };
+
+const { replies } = recording;
+function media(path: string) {
+  return readFileSync(new URL(`./fixtures/hosted/${path}`, import.meta.url));
+}
+
+function replay(...responses: { body: unknown; status: number }[]) {
+  const calls: Request[] = [];
+  const fetch: typeof globalThis.fetch = async (url, init) => {
+    calls.push(new Request(url, init));
+    const response = responses.shift();
+    assert.ok(response);
+    return Response.json(response.body, {
+      status: response.status,
+      headers: { "retry-after": "2" },
+    });
+  };
+  return { calls, fetch };
+}
+
+describe("Cloudflare Workers AI", () => {
+  it("routes each text through the named gateway with logging and cache disabled", async () => {
+    const reply = replies["qwen-ok"];
+    const { calls, fetch } = replay(reply, reply);
+    const client = hostedEmbedder({ ...options, fetch });
+    const vectors = await client.embedTexts(["first", "second"]);
+    assert.equal(calls.length, 2);
+    assert.equal(vectors.length, 2);
+    assert.equal(vectors[0]!.length, 1024);
+    const expected = normalize(Float32Array.from(reply.body.result.data[0]!));
+    assert.deepEqual(vectors, [expected, expected]);
+    assert.deepEqual(
+      client.usage.map((x) => x.promptTokens),
+      [2, 2],
+    );
+    for (const call of calls) {
+      assert.equal(call.method, "POST");
+      assert.equal(call.redirect, "error");
+      assert.equal(
+        call.url,
+        "https://api.cloudflare.com/client/v4/accounts/acct/ai/run/@cf/qwen/qwen3-embedding-0.6b",
+      );
+      assert.equal(call.headers.get("authorization"), "Bearer fixture-token");
+      assert.equal(call.headers.get("cf-aig-gateway-id"), "test-gw");
+      assert.equal(call.headers.get("cf-aig-collect-log"), "false");
+      assert.equal(call.headers.get("cf-aig-skip-cache"), "true");
+    }
+    assert.deepEqual(await Promise.all(calls.map((c) => c.json())), [
+      reply.request.body,
+      { text: ["second"] },
+    ]);
+    assert.equal(client.hosted.retention, "zero");
+    assert.equal(client.embedImages, undefined);
+  });
+
+  it("sends Gemma text and inline media in one space under explicit provider terms", async () => {
+    const text = replies["gemma-text"];
+    const image = media(replies["gemma-image"].request.media);
+    const audio = media(replies["gemma-audio"].request.media);
+    const video = media(replies["gemma-video"].request.media);
+    const captures = [text, replies["gemma-image"], replies["gemma-audio"], replies["gemma-video"]];
+    const { calls, fetch } = replay(...captures);
+    const client = hostedEmbedder({
+      ...gemma,
+      fetch,
+      retention: "provider-terms",
+      accountIdEnv: "ACCOUNT",
+      gatewayIdEnv: "GATEWAY",
+      env: { ...env, ACCOUNT: "other", GATEWAY: "media" },
+    });
+    const vectors = [
+      ...(await client.embedTexts(["example"])),
+      ...(await client.embedImages!([image])),
+      ...(await client.embedAudio!([audio])),
+      ...(await client.embedVideo!([video])),
+    ];
+    assert.equal(vectors.length, 4);
+    for (const vector of vectors) {
+      assert.equal(vector.length, 128);
+    }
+    assert.deepEqual(
+      vectors,
+      captures.map(({ body }) => normalize(Float32Array.from(body.result.data[0]!.embedding))),
+    );
+    assert.equal(client.hosted.retention, "provider-terms");
+    assert.deepEqual(
+      client.usage.map((x) => x.promptTokens),
+      [3, 258, 27, 123],
+    );
+    for (const call of calls) {
+      assert.equal(
+        call.url,
+        "https://api.cloudflare.com/client/v4/accounts/other/ai/run/@cf/google/embeddinggemma-2",
+      );
+      assert.equal(call.headers.get("cf-aig-gateway-id"), "media");
+      assert.equal(call.headers.has("cf-aig-collect-log"), false);
+      assert.equal(call.headers.has("cf-aig-skip-cache"), false);
+    }
+    const message = (part: unknown) => ({
+      dimensions: 128,
+      messages: [{ role: "user", content: [part] }],
+    });
+    assert.deepEqual(await Promise.all(calls.map((c) => c.json())), [
+      text.request.body,
+      message({
+        type: "image_url",
+        image_url: { url: `data:image/png;base64,${image.toString("base64")}` },
+      }),
+      message({
+        type: "input_audio",
+        input_audio: { format: "wav", data: audio.toString("base64") },
+      }),
+      message({
+        type: "video_url",
+        video_url: { url: `data:video/mp4;base64,${video.toString("base64")}` },
+      }),
+    ]);
+  });
+
+  it("rejects missing credentials, endpoint overrides and unsupported inputs before sending", () => {
+    const { calls, fetch } = replay();
+    for (const name of Object.keys(env)) {
+      assert.throws(() => hostedEmbedder({ ...options, fetch, env: { ...env, [name]: "" } }), {
+        code: "credential_missing",
+      });
+    }
+    for (const change of [
+      { baseURL: "https://example.invalid" },
+      { model: "unknown", dimension: 1024 },
+      { inputs: ["image"] },
+      { env: { ...env, CLOUDFLARE_ACCOUNT_ID: "../other" } },
+      { env: { ...env, CLOUDFLARE_GATEWAY_ID: "a\nb" } },
+    ] satisfies Partial<HostedOptions>[]) {
+      assert.throws(() => hostedEmbedder({ ...options, fetch, ...change }), {
+        code: "invalid_input",
+      });
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("refuses the silently truncated Qwen input before sending any text", async () => {
+    const reply = replies["too-long-qwen"];
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.result.data.length, 1);
+    const { calls, fetch } = replay(reply);
+    const client = hostedEmbedder({ ...options, fetch });
+    const long = "lorem ipsum dolor sit amet ".repeat(20000);
+    await assert.rejects(client.embedTexts(["short", long]), {
+      code: "invalid_input",
+      message: "Cloudflare input too long",
+      details: { contextTokens: 8192, count: 100003, unit: "tokens" },
+    });
+    assert.equal(calls.length, 0);
+  });
+
+  it("counts BGE tokens including CLS and SEP before dispatch, even above 512 bytes", async () => {
+    const { calls, fetch } = replay(replies.unauthorized, replies.unauthorized);
+    const client = hostedEmbedder({ ...options, vendor: "baai", model: "bge-base-en-v1.5", fetch });
+    const words = (n: number) => Array(n).fill("hello").join(" ");
+    for (const text of [words(100), words(510)]) {
+      await assert.rejects(client.embedTexts([text]), { code: "credential_missing" });
+      assert.deepEqual(await calls.at(-1)!.json(), { text: [text] });
+    }
+    await assert.rejects(client.embedTexts([words(511)]), {
+      code: "invalid_input",
+      details: { contextTokens: 512, count: 513, unit: "tokens" },
+    });
+    assert.equal(calls.length, 2);
+  });
+
+  it("counts supplementary Chinese characters separately before BGE Base dispatch", async () => {
+    const { calls, fetch } = replay(replies.unauthorized);
+    const client = hostedEmbedder({ ...options, vendor: "baai", model: "bge-base-en-v1.5", fetch });
+    await assert.rejects(client.embedTexts(["𠮷a ".repeat(256)]), {
+      code: "invalid_input",
+      message: "Cloudflare input too long",
+      details: { contextTokens: 512, count: 514, unit: "tokens" },
+    });
+    assert.equal(calls.length, 0);
+  });
+
+  it("rejects oversized BGE-M3 input with a typed error before dispatch", async () => {
+    const { calls, fetch } = replay(replies.unauthorized);
+    const client = hostedEmbedder({ ...options, vendor: "baai", model: "bge-m3", fetch });
+    await assert.rejects(client.embedTexts(["é".repeat(150000)]), {
+      code: "invalid_input",
+      message: "Cloudflare input too long",
+    });
+    assert.equal(calls.length, 0);
+  });
+
+  it("preflights the other BGE and PLaMo models offline", async () => {
+    for (const [vendor, model] of [
+      ["baai", "bge-small-en-v1.5"],
+      ["baai", "bge-large-en-v1.5"],
+      ["baai", "bge-m3"],
+      ["pfnet", "plamo-embedding-1b"],
+    ] as const) {
+      const { calls, fetch } = replay(replies.unauthorized);
+      const client = hostedEmbedder({ ...options, vendor, model, fetch });
+      await assert.rejects(client.embedTexts(["example"]), { code: "credential_missing" });
+      assert.equal(calls.length, 1);
+    }
+  });
+
+  it("checks Qwen tokens or an explicit counter against the catalog limit", async () => {
+    const { calls, fetch } = replay(replies["qwen-ok"], replies["qwen-ok"]);
+    const client = hostedEmbedder({ ...options, fetch });
+    const boundary = "é".repeat(8191);
+    await client.embedTexts([boundary]);
+    await assert.rejects(client.embedTexts([boundary + "x"]), {
+      code: "invalid_input",
+      details: { contextTokens: 8192, count: 8193, unit: "tokens" },
+    });
+    const counted = hostedEmbedder({ ...options, fetch, countTokens: (text) => text.length });
+    await counted.embedTexts([boundary + "x"]);
+    await assert.rejects(counted.embedTexts([boundary + "xx"]), {
+      code: "invalid_input",
+      details: { contextTokens: 8192, count: 8193, unit: "tokens" },
+    });
+    const invalid = hostedEmbedder({ ...options, fetch, countTokens: () => Number.NaN });
+    await assert.rejects(invalid.embedTexts(["x"]), { code: "invalid_input" });
+    assert.equal(calls.length, 2);
+  });
+
+  it("maps recorded Gemma context overflow (HTTP 400, code 8007)", async () => {
+    const { fetch } = replay(replies["too-long-gemma"]);
+    await assert.rejects(hostedEmbedder({ ...gemma, fetch }).embedTexts(["x"]), {
+      code: "invalid_input",
+      message: "Cloudflare input too long",
+      details: { status: 400, code: 8007 },
+    });
+  });
+
+  for (const [fixture, code] of [
+    ["qwen-badinput", 3030],
+    ["unknown-model", 7000],
+  ] as const) {
+    it(`maps recorded ${fixture} errors (HTTP 400)`, async () => {
+      const { fetch } = replay(replies[fixture]);
+      await assert.rejects(hostedEmbedder({ ...options, fetch }).embedTexts(["x"]), {
+        code: "invalid_input",
+        details: { status: 400, code },
+      });
+    });
+  }
+
+  for (const [fixture, response, code] of [
+    ["gateway", replies.unauthorized, "credential_missing"],
+    // Supplemental HTTP cases absent from the recording.
+    ["bare 401", { status: 401, body: null }, "credential_missing"],
+    ["token", { status: 403, body: replies.unauthorized.body }, "credential_missing"],
+    // Constructed from the recorded Cloudflare v4 error envelope, with Retry-After from replay.
+    [
+      "limit",
+      {
+        status: 429,
+        body: { success: false, errors: [{ code: 1015, message: "Rate limited" }], result: null },
+      },
+      "rate_limited",
+    ],
+  ] as const) {
+    const { status } = response;
+    it(`maps ${fixture} errors (HTTP ${status})`, async () => {
+      const { fetch } = replay(response);
+      await assert.rejects(hostedEmbedder({ ...options, fetch }).embedTexts(["x"]), {
+        code,
+        ...(code === "credential_missing" && {
+          hint:
+            status === 401
+              ? "set TOKEN to a valid Cloudflare API token with the AI Gateway Run permission"
+              : "set TOKEN to a valid cloudflare API key",
+          details: {
+            route: options.route,
+            vendor: options.vendor,
+            model: options.model,
+            keyEnv: "TOKEN",
+            status,
+          },
+        }),
+        ...(status === 429 && { details: { retryAfterMs: 2000 } }),
+      });
+    });
+  }
+});
