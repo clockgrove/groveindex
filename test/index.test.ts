@@ -34,7 +34,7 @@ describe("the search index", () => {
     assert.equal(r.hits[0]?.rank, 1);
     assert.equal(r.hits[0]?.text, "A red lantern by the door.");
     assert.equal(r.hits[0]?.fields.title, "Porch lantern");
-    assert.equal(r.hits[0]?.fields.kind, "sprite");
+    assert.equal(r.hits[0]?.fields.kind, "photo");
     assert.equal("subject" in (r.hits[0]?.fields ?? {}), false);
     assert.equal(r.fresh, true);
     assert.equal(r.builtFrom?.head, "head-1");

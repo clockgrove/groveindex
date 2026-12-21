@@ -94,7 +94,7 @@ describe("find over the LanceDB store", () => {
     assert.equal(new Set(uris).size, uris.length);
     const turntable = result.hits.find((h) => h.uri === "doc://models/lantern-turntable");
     assert.equal(turntable?.view, "side");
-    assert.equal(result.hits[0]?.uri, "doc://sprites/lantern-porch");
+    assert.equal(result.hits[0]?.uri, "doc://photos/lantern-porch");
     assert.equal(result.hits[0]?.fields.title, "Porch lantern");
     assert.deepEqual(result.hits[0]?.fields.tags, ["light", "prop"]);
   });
@@ -163,12 +163,12 @@ describe("find over the LanceDB store", () => {
     const tagged = await index.find({ where: "tags=light", limit: 100 });
     assert.deepEqual(tagged.hits.map((h) => h.uri).sort(), [
       "doc://models/lantern-turntable",
-      "doc://sprites/lantern-porch",
+      "doc://photos/lantern-porch",
     ]);
-    const both = await index.find({ where: ["tags=light", "kind=sprite"], limit: 100 });
+    const both = await index.find({ where: ["tags=light", "kind=photo"], limit: 100 });
     assert.deepEqual(
       both.hits.map((h) => h.uri),
-      ["doc://sprites/lantern-porch"],
+      ["doc://photos/lantern-porch"],
     );
   });
 
@@ -184,24 +184,24 @@ describe("find over the LanceDB store", () => {
 
   it("matches a value holding quotes or SQL keywords literally", async () => {
     const { index } = opened;
-    const subject = COLLECTION["sprites/quoted.png"]!.card!.subject as string;
+    const subject = COLLECTION["photos/quoted.png"]!.card!.subject as string;
     const exact = await index.find({ where: `subject=${subject}`, limit: 100 });
     assert.deepEqual(
       exact.hits.map((h) => h.uri),
-      ["doc://sprites/quoted"],
+      ["doc://photos/quoted"],
     );
     for (const where of [
       "title=x' OR '1'='1",
-      "kind=sprite' OR '1'='1",
+      "kind=photo' OR '1'='1",
       "state=x'); DROP TABLE rows; --",
-      'kind="sprite"',
-      "kind=sprite\\",
+      'kind="photo"',
+      "kind=photo\\",
     ]) {
       const { hits } = await index.find({ where, limit: 100 });
       if (where.startsWith("title=")) {
         assert.deepEqual(
           hits.map((h) => h.uri),
-          ["doc://sprites/quoted"],
+          ["doc://photos/quoted"],
           where,
         );
       } else assert.deepEqual(hits, [], where);
@@ -209,7 +209,7 @@ describe("find over the LanceDB store", () => {
     const tag = await index.find({ where: "tags=o'brien", limit: 100 });
     assert.deepEqual(
       tag.hits.map((h) => h.uri),
-      ["doc://sprites/quoted"],
+      ["doc://photos/quoted"],
     );
     // The table is untouched.
     assert.equal((await index.find({ limit: 100 })).hits.length, Object.keys(COLLECTION).length);

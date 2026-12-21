@@ -24,7 +24,7 @@ const doc = (view: Record<string, unknown>, withContent: boolean) => ({
   id: "porch",
   uri: "doc://porch",
   version: "1:1",
-  fields: { kind: "sprite" },
+  fields: { kind: "photo" },
   ...(withContent && { content: { sha256: "porch-content", views: [view] } }),
 });
 

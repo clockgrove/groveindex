@@ -17,8 +17,8 @@ const FIELDS = {
   widthPx: "number",
 } as const satisfies Fields;
 const captions: Record<string, Record<string, string | string[]>> = {
-  "red lantern on a porch": { kind: "sprite", state: "approved", tags: ["light"] },
-  "blue crystal in a cave": { kind: "sprite", state: "pending", tags: ["gem"] },
+  "red lantern on a porch": { kind: "photo", state: "approved", tags: ["light"] },
+  "blue crystal in a cave": { kind: "photo", state: "pending", tags: ["gem"] },
   "stone bridge at dawn": { kind: "tile", state: "approved", tags: [] },
 };
 
@@ -93,7 +93,7 @@ describe("memory store", () => {
     assert.equal(a.length, 2);
     const b = await store.query({
       filter: [
-        { field: "kind", op: "=", value: "sprite" },
+        { field: "kind", op: "=", value: "photo" },
         { field: "tags", op: "has", value: "gem" },
       ],
       limit: 10,
@@ -147,7 +147,7 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
           "stone bridge at dawn",
         ]);
         assert.deepEqual(await ids([{ field: "kind", op: "in", value: [] }]), []);
-        assert.deepEqual(await ids([{ field: "kind", op: "!=", value: "sprite" }]), [
+        assert.deepEqual(await ids([{ field: "kind", op: "!=", value: "photo" }]), [
           "stone bridge at dawn",
         ]);
         const [hit] = await store.query({
@@ -155,7 +155,7 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
           limit: 1,
         });
         assert.deepEqual(hit?.row.fields, {
-          kind: "sprite",
+          kind: "photo",
           state: "pending",
           tags: ["gem"],
           widthPx: 128,

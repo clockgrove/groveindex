@@ -101,7 +101,7 @@ describe("find over a shared store", () => {
     for (let i = 0; i < 10; i++) {
       files[`candidate/door${i}.png`] = {
         caption: `wooden door number ${i}`,
-        card: { kind: "sprite", title: `Door ${i}`, text: "A wooden door." },
+        card: { kind: "photo", title: `Door ${i}`, text: "A wooden door." },
       };
     }
     for (let i = 0; i < 30; i++) {
