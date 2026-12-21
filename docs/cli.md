@@ -63,7 +63,8 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx status`            | Show the index's state                                              |
 | `gidx collections`       | List the collections in a store                                     |
 | `gidx put [file]`        | Index documents you hand over, by id                                |
-| `gidx remove <ids...>`   | Remove documents you put                                            |
+| `gidx patch [ids...]`    | Set declared fields on documents you put                            |
+| `gidx remove [ids...]`   | Remove documents you put                                            |
 | `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
 | `gidx keys new`          | Create a bearer key and server entry                                |
@@ -368,10 +369,20 @@ put: 2 written, 0 unchanged
 
 Putting an unchanged document again writes nothing. A changed one is replaced.
 
+### gidx patch
+
+```sh
+gidx patch notes/1 --fields '{"state":"private"}'
+gidx patch --where state=draft --fields '{"state":"published"}'
+```
+
+Sets the declared fields in the JSON object without converting or embedding. For both `patch` and `remove`, give ids or one or more `--where` terms. Use only declared fields. All terms must match. Filters select only documents you put.
+
 ### gidx remove
 
 ```sh
 gidx remove notes/1 notes/2
+gidx remove --where state=expired
 ```
 
 Removes documents you put. An unknown id is skipped. A document indexed from the folder or another source is refused with `invalid_input`. Prints `removed: <n>`.

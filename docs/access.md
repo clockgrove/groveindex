@@ -93,10 +93,16 @@ Write includes read. Collection restrictions apply to either scope. A base filte
 | ----------------------------------------------------------------------------- | ---------------------- |
 | `find`, `rank`, `get`, `list`, `media` by hash                                | Read within the filter |
 | `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read        |
-| `put`, `remove`, `sync`, `pending`, `held-views`, all jobs routes             | Unfiltered write       |
+| `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, all jobs routes    | Unfiltered write       |
 | `/mcp`                                                                        | Unrestricted write     |
 
 The table covers authorization. The [HTTP server](server.md) lists the operations implemented today.
+
+## Changing access
+
+Access fields are ordinary declared fields. An unfiltered write key can set them with `put` or change them with [`patch`](server.md#patch-and-remove) without sending media again. The same key can use `remove` to delete pushed documents. Select documents by id or by a nonempty filter, within the key's allowed collections. A filter naming an undeclared field fails with `invalid_input`.
+
+Both operations commit before they return. For example, if a token only sees `state=published` and `patch` sets `state` to `private`, the document disappears from that token's results immediately on the lease holder and on the next read from another server sharing the store.
 
 ## Base filters
 

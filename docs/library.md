@@ -71,7 +71,8 @@ Every backend implements these methods. Everything they take and return survives
 | ------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `find(query)`                                     | `FindResult`       | Ranks documents by words, examples or both, narrowed by filters                                                                                                                              |
 | `put(documents, options?)`                        | `PutResult`        | Indexes documents you hand over, by id                                                                                                                                                       |
-| `remove(ids)`                                     | `{ removed }`      | Removes pushed documents. Unknown ids are skipped; another origin's documents are refused.                                                                                                   |
+| `patch(selector, fields)`                         | `{ patched }`      | Sets declared fields on pushed documents without converting or embedding.                                                                                                                    |
+| `remove(selector)`                                | `{ removed }`      | Removes pushed documents by id or filter.                                                                                                                                                    |
 | `rank({ ids })`                                   | `RankResult`       | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty.                           |
 | `status({ checkDrift? })`                         | `IndexStatus`      | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift`                                                                  |
 | `collections()`                                   | `CollectionInfo[]` | The collections in the store this index lives in, as `listCollections` lists them; a remote index asks the server's `GET /v1/collections`                                                    |
@@ -160,6 +161,21 @@ await index.put({
 await index.put([{ id: "img/1", bytes: toBase64(png), mediaType: "image/png" }]);
 await index.remove(["notes/1"]);
 ```
+
+Both `patch` and `remove` accept a single id, an array of ids or a nonempty filter. Only declared fields can appear in mutation filters. All terms must match. Filters select only documents added by `put`. An explicit id from another origin is refused with `invalid_input`. Unknown ids are skipped. The count is in documents, even when a document has several views.
+
+For a collection with a declared string field `state`:
+
+```ts
+await index.patch("notes/2", { state: "private" });
+await index.patch(
+  { filter: [{ field: "state", op: "=", value: "draft" }] },
+  { state: "published" },
+);
+await index.remove({ filter: [{ field: "state", op: "=", value: "expired" }] });
+```
+
+Pass a nonempty set of declared fields to `patch`. It preserves other fields, media and vectors. An undeclared field in the update or filter fails with `invalid_input`. Both writes commit before returning and never enter a job. A remote index requires [unfiltered write access](access.md).
 
 A `PutDocument` has an `id` and exactly one body:
 

@@ -92,21 +92,22 @@ A query over any size or count cap returns HTTP 400 (`invalid_input`). A read ar
 
 Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
 
-| Operation        | Body                                   | Answer                         |
-| ---------------- | -------------------------------------- | ------------------------------ |
-| `find`           | a `FindQuery`                          | `FindResult`                   |
-| `put`            | `{ documents, client?, transcriber? }` | `PutResult`                    |
-| `remove`         | `{ ids }`                              | `{ removed }`                  |
-| `get`            | `{ id, where?, filter? }`              | Stored document or `null`      |
-| `list`           | `{ limit?, offset?, where?, filter? }` | `{ documents, nextOffset? }`   |
-| `media`          | `{ sha256, filter? }`                  | Raw bytes from the blob source |
-| `rank`           | `{ ids, filter? }`                     | `RankResult`                   |
-| `status`         | `{ checkDrift? }`                      | `IndexStatus`                  |
-| `describe`       | `{}`                                   | `IndexDescription`             |
-| `sync`           | a `SyncRequest`                        | `SyncResult`                   |
-| `pending`        | a `SyncRequest`                        | `PendingResult`                |
-| `held-views`     | `{ views, kind? }`                     | `{ views }`                    |
-| `example-vector` | `{ example, space?, embedQuery? }`     | `{ vector }`                   |
+| Operation        | Body                                      | Answer                         |
+| ---------------- | ----------------------------------------- | ------------------------------ |
+| `find`           | a `FindQuery`                             | `FindResult`                   |
+| `put`            | `{ documents, client?, transcriber? }`    | `PutResult`                    |
+| `patch`          | `{ ids, fields }` or `{ filter, fields }` | `{ patched }`                  |
+| `remove`         | `{ ids }` or `{ filter }`                 | `{ removed }`                  |
+| `get`            | `{ id, where?, filter? }`                 | Stored document or `null`      |
+| `list`           | `{ limit?, offset?, where?, filter? }`    | `{ documents, nextOffset? }`   |
+| `media`          | `{ sha256, filter? }`                     | Raw bytes from the blob source |
+| `rank`           | `{ ids, filter? }`                        | `RankResult`                   |
+| `status`         | `{ checkDrift? }`                         | `IndexStatus`                  |
+| `describe`       | `{}`                                      | `IndexDescription`             |
+| `sync`           | a `SyncRequest`                           | `SyncResult`                   |
+| `pending`        | a `SyncRequest`                           | `PendingResult`                |
+| `held-views`     | `{ views, kind? }`                        | `{ views }`                    |
+| `example-vector` | `{ example, space?, embedQuery? }`        | `{ vector }`                   |
 
 `GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, limited to the permitted collection names. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
 
@@ -114,7 +115,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 
-Writes (`sync`, `put`, `remove`) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
+Writes (`sync`, `put`, `patch`, `remove`) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
 
 Servers sharing an S3 root coordinate through a [lease](recipes.md#one-writer-per-tenant) that expires 60 seconds after acquisition or renewal. A competing write returns HTTP 409 with the retryable code `store_locked`. Wait `error.details.retryAfterMs` milliseconds before trying again. A renewal can extend the wait.
 
@@ -141,9 +142,24 @@ A client syncs its documents in one of two ways.
 
 In both modes, an unchanged document sends no content.
 
+## Patch and remove
+
+Use an unfiltered write key for the collection. Supply exactly one of `ids` (a string or array of strings) and `filter` (a nonempty array of terms, all of which must match). Only declared fields can appear in these filters. Both operations act on [pushed documents](library.md#put-and-remove) and return the number of documents affected. Both commit before the response and never stage work for a job.
+
+For example, to make all drafts private, send this body to `patch`:
+
+```json
+{
+  "filter": [{ "field": "state", "op": "=", "value": "draft" }],
+  "fields": { "state": "private" }
+}
+```
+
+`patch` sets only the declared fields supplied in `fields`, without receiving media, converting or embedding. Send just the selector to `remove`. An undeclared field in a filter or update fails with `invalid_input`.
+
 ## Put and files
 
-The server serves `put` and `remove` too. It never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --config server.json --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
+The server never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --config server.json --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
 
 ## FFmpeg sandbox
 
