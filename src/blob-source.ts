@@ -35,7 +35,71 @@ export interface BlobSource {
   /** The source's URI, without credentials. */
   readonly uri: string;
   /** Reads `<root>/sha256/<hex>`, verified against its hash by the store. */
-  read(sha256: string): Promise<BlobRead>;
+  read(sha256: string, limits?: BlobLimits): Promise<BlobRead>;
+}
+
+interface BlobLimits {
+  maxBytes: number;
+  signal: AbortSignal;
+}
+
+export async function readBlob(
+  source: BlobSource,
+  p: { id?: string; view?: string; sha256: string },
+  limits?: BlobLimits,
+): Promise<Uint8Array> {
+  const read = await source.read(p.sha256, limits);
+  if (!read.found && read.reason === "mismatch") {
+    throw new GroveIndexError("hash_mismatch", `The blob source's bytes for ${p.sha256} differ.`, {
+      details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view },
+    });
+  }
+  if (!read.found) {
+    throw new GroveIndexError(
+      "hash_unresolvable",
+      `The blob source ${read.reason === "missing" ? "lacks" : "refuses"} ${p.sha256}.`,
+      {
+        hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
+        details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
+      },
+    );
+  }
+  return read.bytes;
+}
+
+export function checkSize(size: number, limit: number) {
+  if (size > limit)
+    throw new GroveIndexError("payload_too_large", "Ingest source exceeds the byte limit.", {
+      details: { maxBytes: limit },
+    });
+}
+
+function limitedStream(stream: ReadableStream<Uint8Array>, { maxBytes, signal }: BlobLimits) {
+  let size = 0;
+  return stream.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        checkSize(size, maxBytes);
+        controller.enqueue(chunk);
+      },
+    }),
+    { signal },
+  );
+}
+
+// GroveStore's HTTPS adapter collects the body before verifying it, so bound its fetch.
+function limitedFetch(request: typeof fetch, limits: BlobLimits): typeof fetch {
+  return async (input, init) => {
+    const response = await request(input, { ...init, signal: limits.signal });
+    if (response.status !== 200 || !response.body) return response;
+    const length = Number(response.headers.get("content-length"));
+    if (length > limits.maxBytes) {
+      await response.body.cancel();
+      checkSize(length, limits.maxBytes);
+    }
+    return new Response(limitedStream(response.body, limits));
+  };
 }
 
 export const blobKey = (sha256: string): string => `sha256/${sha256}`;
@@ -146,12 +210,23 @@ export async function openBlobSource(settings: BlobSourceSettings): Promise<Blob
 
   return {
     uri: settings.uri,
-    async read(hex) {
+    async read(hex, limits) {
       checkHash(hex);
       try {
-        return { found: true, bytes: await store.get(hex) };
+        if (!limits) return { found: true, bytes: await store.get(hex) };
+        if (scheme === "https") {
+          const bounded = await openBlobStore(target, {
+            adapters: settings.adapters,
+            fetch: limitedFetch(settings.fetch ?? fetch, limits),
+          });
+          return { found: true, bytes: await bounded.get(hex) };
+        }
+        const stream = limitedStream(await store.getStream(hex), limits);
+        return { found: true, bytes: await new Response(stream).bytes() };
       } catch (cause) {
+        if (cause instanceof GroveIndexError) throw cause;
         if (isStoreError(cause)) {
+          if (cause.cause instanceof GroveIndexError) throw cause.cause;
           if (cause.kind === "not_found") return { found: false, reason: "missing" };
           if (["unauthenticated", "forbidden", "expired"].includes(cause.kind)) {
             return { found: false, reason: "refused" };

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import dns from "node:dns";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import https from "node:https";
 import type { AddressInfo, LookupFunction } from "node:net";
 import { tmpdir } from "node:os";
@@ -27,6 +28,37 @@ test("ingest reads verified bytes from the selected tenant blob source", async (
   assert.deepEqual(Buffer.from(result.bytes), body);
   await writeFile(path, "different");
   await assert.rejects(resolveIngestSource({ sha256 }, source), { code: "hash_mismatch" });
+});
+
+test("tenant HTTPS blob reads abort stalled and oversized transfers before completion", async (t) => {
+  const cancelled = Promise.withResolvers<boolean>();
+  const server = createServer((req, res) => {
+    if (req.url === "/large") res.on("close", () => cancelled.resolve(!res.writableEnded));
+    if (req.url === "/large") res.write(body);
+    else if (req.url === "/good") return res.end(body);
+    else if (req.url === "/wrong") return res.end("wrong");
+    // An unbounded reader would wait for this final chunk and succeed on /slow.
+    const finish = setTimeout(() => res.end(req.url === "/slow" ? body : "more"), 1000);
+    res.on("close", () => clearTimeout(finish));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const read = async (path: string, limits = {}) => {
+    const source = await openBlobSource({
+      uri: "https://blobs.example",
+      fetch: (_url, init) => fetch(origin + path, init),
+    });
+    return resolveIngestSource({ sha256 }, source, limits);
+  };
+  assert.deepEqual(Buffer.from((await read("/good", { maxBytes: body.length })).bytes), body);
+  await assert.rejects(read("/wrong"), { code: "hash_mismatch" });
+  await assert.rejects(read("/slow", { timeoutMs: 100 }), { code: "download_failed" });
+  await assert.rejects(read("/large", { maxBytes: 2 }), { code: "payload_too_large" });
+  assert.equal(await cancelled.promise, true);
 });
 
 test("HTTPS ingest pins each hop and bounds the download", async (t) => {

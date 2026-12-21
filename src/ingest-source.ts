@@ -2,7 +2,7 @@ import dns from "node:dns";
 import type { IncomingMessage } from "node:http";
 import https from "node:https";
 import { isIP, type LookupFunction } from "node:net";
-import type { BlobSource } from "./blob-source.ts";
+import { type BlobSource, checkSize, readBlob } from "./blob-source.ts";
 import { GroveIndexError } from "./errors.ts";
 import { isPublicAddress } from "./formats.ts";
 import { sha256Hex } from "./source.ts";
@@ -47,13 +47,6 @@ function request(url: URL, signal: AbortSignal): Promise<IncomingMessage> {
   return new Promise((resolve, reject) => {
     https.get(url, { agent: false, lookup: pinnedLookup, signal }, resolve).on("error", reject);
   });
-}
-
-function checkSize(size: number, limit: number) {
-  if (size > limit)
-    throw new GroveIndexError("payload_too_large", "Ingest source exceeds the byte limit.", {
-      details: { maxBytes: limit },
-    });
 }
 
 async function download(input: string, maxBytes: number, signal: AbortSignal) {
@@ -105,24 +98,26 @@ export async function resolveIngestSource(
   ) {
     throw new GroveIndexError("invalid_input", "Invalid ingest download limits.");
   }
+  const signal = AbortSignal.timeout(timeoutMs);
   if ("sha256" in source) {
     if (!blobs)
       throw new GroveIndexError("invalid_input", "Ingest by hash requires a blob source.");
     const { sha256 } = source;
-    const read = await blobs.read(sha256);
-    if (!read.found) {
-      if (read.reason === "mismatch")
-        throw new GroveIndexError("hash_mismatch", "Ingest blob hash differs.", {
-          details: { sha256, actual: read.actual },
-        });
-      throw new GroveIndexError("hash_unresolvable", "Ingest blob unavailable.", {
-        details: { sha256, reason: read.reason },
-      });
+    const timeout = Promise.withResolvers<never>();
+    const abort = () =>
+      timeout.reject(new GroveIndexError("download_failed", "Ingest download timed out."));
+    signal.addEventListener("abort", abort);
+    try {
+      const bytes = await Promise.race([
+        readBlob(blobs, source, { maxBytes, signal }),
+        timeout.promise,
+      ]);
+      checkSize(bytes.length, maxBytes);
+      return { sha256, bytes };
+    } finally {
+      signal.removeEventListener("abort", abort);
     }
-    checkSize(read.bytes.length, maxBytes);
-    return { sha256, bytes: read.bytes };
   }
-  const signal = AbortSignal.timeout(timeoutMs);
   try {
     const bytes = await download(source.url, maxBytes, signal);
     return { sha256: sha256Hex(bytes), bytes };
