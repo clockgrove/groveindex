@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
@@ -256,4 +258,79 @@ it("batches S3 writes under one lease and passes it between supplied collection 
   }
   assert.deepEqual(leases(), [200, 200, 200, 200]);
   assert.equal((await first.status()).documents, 0);
+});
+
+it("recovers an interrupted reset through a supplied collection with different fields", async (t) => {
+  const { bucket, endpoint, region, credentials, collide, puts } = await startConditionalS3(t);
+  const dir = await tempDir("tenant-replay");
+  const store = withServerHttp({
+    uri: `s3://${bucket}/index`,
+    options: { endpoint, region },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+  });
+  const open = (collection: string, fields: Record<string, "string">) =>
+    LocalIndex.open({
+      collection,
+      dir,
+      store,
+      fields,
+      embedder: new ScriptedEmbedder(8),
+      source: { list: async () => [], load: async () => assert.fail("empty source") },
+    });
+  const first = await open("first", { label: "string" });
+  const second = await open("second", {});
+  const tenant = await Tenant.open({ indexes: [first, second] });
+  const client = new S3Client({
+    endpoint,
+    region,
+    credentials,
+    forcePathStyle: true,
+    maxAttempts: 1,
+  });
+  t.after(async () => {
+    client.destroy();
+    await tenant.close();
+    first.close();
+    second.close();
+    await cleanup(dir);
+  });
+  const writer = first.leasedStore!;
+  const saved = { head: "saved", at: "then" };
+  await tenant.queued(
+    () =>
+      writer.batch(async () => {
+        await writer.putSources([
+          { tree: "first", path: "a", origin: "push", version: "1", sha256: "a", meta: "m" },
+        ]);
+        await writer.recordBuiltFrom("first", saved);
+      }),
+    first,
+  );
+
+  // Replace the lease just as the holder renews between the sources and built deletes.
+  let committed = false;
+  let replacement: Promise<unknown> | undefined;
+  collide((key) => {
+    if (key.includes("/commits/sources_")) committed = true;
+    if (!committed || !key.endsWith("/lease.json")) return false;
+    replacement ??= client.send(
+      new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        Body: JSON.stringify({ holder: randomUUID(), epoch: 2, expiresAt: 0 }),
+      }),
+      { abortSignal: AbortSignal.timeout(5000) },
+    );
+    return true;
+  });
+  await assert.rejects(
+    tenant.queued(() => writer.reset({ keepVectors: true }), first),
+    { code: "store_locked" },
+  );
+  await replacement;
+  assert.equal(puts.filter((p) => p.key.includes("/commits/built_")).length, 2);
+  assert.deepEqual(await writer.builtFrom("first"), saved);
+  assert.deepEqual(await tenant.served(second).remove("absent"), { removed: 0 });
+  assert.equal(await writer.builtFrom("first"), undefined);
 });

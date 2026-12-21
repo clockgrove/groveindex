@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
-import type { CommitStep } from "./commit-intent.ts";
+import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { LanceCommit } from "./lance-commit.ts";
 import type { Retention } from "./hosted/route.ts";
 import {
@@ -117,42 +117,49 @@ const EMBEDDER_TABLE = "embedders";
 
 type Mode = "read" | "modify" | "write";
 
+function tableLayout({ embedders, fields }: CommitLayout) {
+  return {
+    rowsName: rowsTableName(embedders, fields),
+    sourcesName: sourcesTableName(embedders, fields),
+    builtName: builtTableName(embedders, fields),
+    fields: checkFields(fields),
+    spaces: embedders.map(({ id, dimension }) => ({ id, dimension, column: vectorColumn(id) })),
+  };
+}
+
 export class LanceStore implements Store {
   readonly pendingHashes: NonNullable<Store["pendingHashes"]> = new WeakMap();
   readonly dir: string;
   private readonly m: LanceModules;
-  private readonly spaces: { id: string; dimension: number; column: string }[];
-  private readonly fields: Fields;
+  private readonly layout: ReturnType<typeof tableLayout>;
   private readonly storageOptions: Record<string, string> | undefined;
   private readonly remote?: LanceCommit;
-  private readonly rowsName: string;
-  private readonly sourcesName: string;
-  private readonly builtName: string;
   private db: Lance.Connection | undefined;
   private readonly tables = new Map<string, Lance.Table>();
 
   private constructor(dir: string, m: LanceModules, options: LanceStoreOptions) {
     this.dir = dir;
     this.m = m;
-    this.spaces = options.embedders.map((e) => ({
-      id: e.id,
-      dimension: e.dimension,
-      column: vectorColumn(e.id),
-    }));
-    this.fields = options.fields;
+    const origin = {
+      embedders: options.embedders.map(({ id, revision, dimension }) => ({
+        id,
+        revision,
+        dimension,
+      })),
+      fields: options.fields,
+    };
+    this.layout = tableLayout(origin);
     this.storageOptions = options.storageOptions;
     if (options.remote) {
       this.remote = new LanceCommit(
         dir,
         options.storageOptions ?? {},
         () => this.connection(),
-        (step, guard) => this.apply(step, guard),
+        (step, guard, layout) => this.apply(step, guard, layout),
         () => this.format(),
+        origin,
       );
     }
-    this.rowsName = rowsTableName(options.embedders, options.fields);
-    this.sourcesName = sourcesTableName(options.embedders, options.fields);
-    this.builtName = builtTableName(options.embedders, options.fields);
   }
 
   /**
@@ -166,13 +173,13 @@ export class LanceStore implements Store {
     return new LanceStore(dir, m, options);
   }
 
-  private schemas(name: string): Arrow.Schema {
+  private schemas(name: string, layout = this.layout): Arrow.Schema {
     const { Schema, Field, Utf8, Float32, Float64, FixedSizeList, List } = this.m.arrow;
     const str = (n: string, nullable = true) => new Field(n, new Utf8(), nullable);
     const num = (n: string) => new Field(n, new Float64(), false);
     const vec = (n: string, dimension: number) =>
       new Field(n, new FixedSizeList(dimension, new Field("item", new Float32(), true)), true);
-    if (name === this.rowsName) {
+    if (name === layout.rowsName) {
       return new Schema([
         str("key", false),
         str("tree", false),
@@ -187,17 +194,17 @@ export class LanceStore implements Store {
         str("_searchText"),
         str("provenance"),
         str("metadata"),
-        ...Object.entries(this.fields).map(([n, type]) =>
+        ...Object.entries(layout.fields).map(([n, type]) =>
           type === "number"
             ? new Field(n, new Float64(), true)
             : type === "strings"
               ? new Field(n, new List(new Field("item", new Utf8(), true)), true)
               : str(n),
         ),
-        ...this.spaces.map((s) => vec(s.column, s.dimension)),
+        ...layout.spaces.map((s) => vec(s.column, s.dimension)),
       ]);
     }
-    if (name === this.sourcesName) {
+    if (name === layout.sourcesName) {
       return new Schema([
         str("tree", false),
         str("path", false),
@@ -234,7 +241,7 @@ export class LanceStore implements Store {
         str("localEndpoint"),
       ]);
     }
-    if (name !== this.builtName) throw new Error("Unknown Lance table layout");
+    if (name !== layout.builtName) throw new Error("Unknown Lance table layout");
     return new Schema([str("tree", false), str("head", false), str("at", false)]);
   }
 
@@ -315,9 +322,12 @@ export class LanceStore implements Store {
     if (mode !== "write") return undefined;
     if (this.remote) throw new Error("Remote creation requires a commit intent");
     await rm(folder, { recursive: true, force: true });
-    if (name === this.rowsName) {
-      this.tables.delete(this.sourcesName);
-      await rm(join(this.dir, `${this.sourcesName}.lance`), { recursive: true, force: true });
+    if (name === this.layout.rowsName) {
+      this.tables.delete(this.layout.sourcesName);
+      await rm(join(this.dir, `${this.layout.sourcesName}.lance`), {
+        recursive: true,
+        force: true,
+      });
     }
     // A deleted store folder leaves the connection pointing at nothing; connect afresh.
     this.db = undefined;
@@ -328,9 +338,9 @@ export class LanceStore implements Store {
     return t;
   }
 
-  private scalarColumns(name: string): string[] {
-    if (name === this.rowsName) return ["tree", "key", "id", "uri", "path", "sha256"];
-    if (name === this.sourcesName) return ["tree", "path", "origin"];
+  private scalarColumns(name: string, layout = this.layout): string[] {
+    if (name === layout.rowsName) return ["tree", "key", "id", "uri", "path", "sha256"];
+    if (name === layout.sourcesName) return ["tree", "path", "origin"];
     if (name === "vectors" || name === "jobs") return ["embedder", "sha256"];
     return [];
   }
@@ -369,11 +379,17 @@ export class LanceStore implements Store {
     await this.remote?.release();
   }
 
-  private async apply(step: CommitStep, guard: () => number): Promise<boolean> {
+  private async apply(
+    step: CommitStep,
+    guard: () => number,
+    origin?: CommitLayout,
+  ): Promise<boolean> {
     const { table: name, kind, payload } = step;
     const db = await this.connection();
     if (name === FORMAT_TABLE) return applyFormat(db, step, guard);
-    const schema = this.schemas(name);
+    // Another collection can take over this tenant while the original batch is pending.
+    const layout = origin ? tableLayout(origin) : this.layout;
+    const schema = this.schemas(name, layout);
     if (kind === "create" && payload === null) {
       guard();
       (await db.createEmptyTable(name, schema)).close();
@@ -392,7 +408,7 @@ export class LanceStore implements Store {
         const data = this.m.lancedb.makeArrowTable(payload as Record<string, unknown>[], {
           schema: persisted,
         });
-        const on = this.mergeColumns(name);
+        const on = this.mergeColumns(name, layout);
         await t
           .mergeInsert(on)
           .whenMatchedUpdateAll()
@@ -403,8 +419,8 @@ export class LanceStore implements Store {
         // Lance commits a version even when no rows match.
         await t.delete(payload);
       } else if (kind === "index" && typeof payload === "string") {
-        const fts = name === this.rowsName && payload === "_searchText";
-        if (!fts && !this.scalarColumns(name).includes(payload))
+        const fts = name === layout.rowsName && payload === "_searchText";
+        if (!fts && !this.scalarColumns(name, layout).includes(payload))
           throw new Error("Unknown Lance index");
         if (!(await t.countRows())) return false;
         const { Index } = this.m.lancedb;
@@ -418,10 +434,10 @@ export class LanceStore implements Store {
     }
   }
 
-  private mergeColumns(name: string): string | string[] {
-    if (name === this.rowsName) return "key";
-    if (name === this.sourcesName) return ["tree", "path"];
-    if (name === this.builtName) return "tree";
+  private mergeColumns(name: string, layout = this.layout): string | string[] {
+    if (name === layout.rowsName) return "key";
+    if (name === layout.sourcesName) return ["tree", "path"];
+    if (name === layout.builtName) return "tree";
     if (name === EMBEDDER_TABLE) return "position";
     return ["sha256", "view", "embedder"];
   }
@@ -500,24 +516,24 @@ export class LanceStore implements Store {
             ? JSON.stringify(r.metadata)
             : null,
       };
-      for (const n of Object.keys(this.fields)) o[n] = r.fields[n] ?? null;
-      for (const s of this.spaces) {
+      for (const n of Object.keys(this.layout.fields)) o[n] = r.fields[n] ?? null;
+      for (const s of this.layout.spaces) {
         const v = r.vectors[s.id];
         o[s.column] = v ? Array.from(v) : null;
       }
       return o;
     });
-    await this.mergeInto(this.rowsName, records);
+    await this.mergeInto(this.layout.rowsName, records);
   }
 
   async remove(keys: string[]): Promise<void> {
-    if (keys.length > 0) await this.deleteFrom(this.rowsName, `key IN (${sqlList(keys)})`);
+    if (keys.length > 0) await this.deleteFrom(this.layout.rowsName, `key IN (${sqlList(keys)})`);
   }
 
   async removePaths(tree: string, paths: string[]): Promise<void> {
     if (paths.length === 0) return;
     await this.deleteFrom(
-      this.rowsName,
+      this.layout.rowsName,
       `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`,
     );
   }
@@ -539,7 +555,7 @@ export class LanceStore implements Store {
       r[n] = o[n];
     }
     const fields: Record<string, unknown> = {};
-    for (const [n, type] of Object.entries(this.fields)) {
+    for (const [n, type] of Object.entries(this.layout.fields)) {
       if (!present(o[n])) continue;
       fields[n] = type === "strings" ? Array.from(list(o[n])) : o[n];
     }
@@ -556,7 +572,7 @@ export class LanceStore implements Store {
       } else r.metadata = stored;
     }
     const vectors: Record<string, Float32Array> = {};
-    for (const s of this.spaces) {
+    for (const s of this.layout.spaces) {
       if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
     }
     r.vectors = vectors;
@@ -565,7 +581,7 @@ export class LanceStore implements Store {
 
   async sidecars(tree: string): Promise<Map<string, SidecarFields>> {
     const byId = new Map<string, SidecarFields>();
-    const table = await this.table(this.rowsName, "read");
+    const table = await this.table(this.layout.rowsName, "read");
     if (!table) return byId;
     const rows = await table
       .query()
@@ -581,8 +597,8 @@ export class LanceStore implements Store {
   }
 
   async *scan(filter: NonNullable<StoreQuery["filter"]>): AsyncIterable<Hit[]> {
-    const t = await this.table(this.rowsName, "read");
-    if (t) yield* this.scanRows(t, compileFilter(filter, this.fields));
+    const t = await this.table(this.layout.rowsName, "read");
+    if (t) yield* this.scanRows(t, compileFilter(filter, this.layout.fields));
   }
 
   private async *scanRows(t: Lance.Table, where?: string): AsyncIterable<Hit[]> {
@@ -601,18 +617,18 @@ export class LanceStore implements Store {
   }
 
   async query(q: StoreQuery): Promise<Hit[]> {
-    const t = await this.table(this.rowsName, "read");
+    const t = await this.table(this.layout.rowsName, "read");
     if (!t) return [];
     const where = [
       q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
-      compileFilter(q.filter ?? [], this.fields),
+      compileFilter(q.filter ?? [], this.layout.fields),
     ]
       .filter((w) => w !== undefined)
       .join(" AND ");
     let hits: Hit[];
     if (q.vector) {
       // Exact, flat search: no vector index is ever built .
-      const space = this.spaces.find((s) => s.id === q.vector?.space);
+      const space = this.layout.spaces.find((s) => s.id === q.vector?.space);
       if (!space) return [];
       let vq = t
         .vectorSearch(Array.from(q.vector.value))
@@ -706,9 +722,9 @@ export class LanceStore implements Store {
     // A store keeps one sources/built pair per table layout (embedders and fields). A store
     // opened with a layout (an index's) counts only its own; one opened without (a listing
     // from a store spec) takes, per collection, the layout whose ledgers were written last.
-    const own = this.rowsName.slice("rows_".length);
+    const own = this.layout.rowsName.slice("rows_".length);
     const layouts =
-      this.spaces.length > 0
+      this.layout.spaces.length > 0
         ? [own]
         : [...names].flatMap((n) => {
             const m = /^rows_(.+)$/.exec(n);
@@ -751,11 +767,11 @@ export class LanceStore implements Store {
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
-    await this.mergeInto(this.builtName, [{ tree, head: built.head, at: built.at }]);
+    await this.mergeInto(this.layout.builtName, [{ tree, head: built.head, at: built.at }]);
   }
 
   async builtFrom(tree: string): Promise<BuiltFrom | undefined> {
-    const [o] = await this.select(this.builtName, `tree = ${sqlString(tree)}`);
+    const [o] = await this.select(this.layout.builtName, `tree = ${sqlString(tree)}`);
     return o ? { head: o.head as string, at: o.at as string } : undefined;
   }
 
@@ -769,9 +785,9 @@ export class LanceStore implements Store {
   }
 
   async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
-    if (!(await this.stagingRead(() => this.table(this.rowsName, "read")))) return;
+    if (!(await this.stagingRead(() => this.table(this.layout.rowsName, "read")))) return;
     yield* this.paths(
-      this.sourcesName,
+      this.layout.sourcesName,
       `tree = ${sqlString(tree)} AND origin = ${sqlString(origin)}`,
     );
   }
@@ -808,8 +824,8 @@ export class LanceStore implements Store {
 
   private async readSources(where: string): Promise<SourceRow[]> {
     // Without a rows table its sources describe nothing that exists.
-    if (!(await this.table(this.rowsName, "read"))) return [];
-    return (await this.select(this.sourcesName, where)).map((o) => ({
+    if (!(await this.table(this.layout.rowsName, "read"))) return [];
+    return (await this.select(this.layout.sourcesName, where)).map((o) => ({
       tree: o.tree as string,
       path: o.path as string,
       origin: o.origin as string,
@@ -820,13 +836,13 @@ export class LanceStore implements Store {
   }
 
   async putSources(rows: SourceRow[]): Promise<void> {
-    await this.mergeInto(this.sourcesName, rows as unknown as Record<string, unknown>[]);
+    await this.mergeInto(this.layout.sourcesName, rows as unknown as Record<string, unknown>[]);
   }
 
   async removeSources(tree: string, paths: string[]): Promise<void> {
     if (paths.length === 0) return;
     await this.deleteFrom(
-      this.sourcesName,
+      this.layout.sourcesName,
       `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`,
     );
   }
@@ -908,13 +924,13 @@ export class LanceStore implements Store {
     // Native optimize can publish multiple versions in a single call.
     if (this.remote)
       return this.remote.batch(async (steps) => {
-        for (const name of [this.rowsName, this.sourcesName, "vectors", "jobs"]) {
+        for (const name of [this.layout.rowsName, this.layout.sourcesName, "vectors", "jobs"]) {
           const table = await this.table(name, "read");
           const merging = steps.some((s) => s.table === name && s.kind === "merge");
           if (!merging && !(await table?.countRows())) continue;
           const indices = (await table?.listIndices()) ?? [];
           const columns = this.scalarColumns(name);
-          if (name === this.rowsName) columns.push("_searchText");
+          if (name === this.layout.rowsName) columns.push("_searchText");
           for (const column of columns) {
             if (steps.some((s) => s.table === name && s.kind === "index" && s.payload === column))
               continue;
@@ -926,13 +942,19 @@ export class LanceStore implements Store {
         }
       });
     await this.guard("modify");
-    const rows = await this.table(this.rowsName, "read");
+    const rows = await this.table(this.layout.rowsName, "read");
     if (rows && (await rows.countRows()) > 0) {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
       const { Index } = this.m.lancedb;
       if (!have.has("_searchText")) await rows.createIndex("_searchText", { config: Index.fts() });
     }
-    for (const name of [this.rowsName, this.sourcesName, "vectors", "jobs", this.builtName]) {
+    for (const name of [
+      this.layout.rowsName,
+      this.layout.sourcesName,
+      "vectors",
+      "jobs",
+      this.layout.builtName,
+    ]) {
       const t = await this.table(name, "read");
       if (t) await t.optimize();
     }
@@ -941,9 +963,9 @@ export class LanceStore implements Store {
   async reset(o: { keepVectors: boolean }): Promise<void> {
     if (!this.remote) await this.guard("modify");
     const names = [
-      this.rowsName,
-      this.sourcesName,
-      this.builtName,
+      this.layout.rowsName,
+      this.layout.sourcesName,
+      this.layout.builtName,
       EMBEDDER_TABLE,
       ...(o.keepVectors ? [] : ["vectors", "jobs"]),
     ];
@@ -974,11 +996,11 @@ export class LanceStore implements Store {
         this,
         tree,
         origin,
-        this.paths(this.rowsName, scope),
+        this.paths(this.layout.rowsName, scope),
         async (paths) => {
           const keep = new Set<string>();
           const where = `${scope} AND origin != ${sqlString(origin)} AND path IN (${sqlList(paths)})`;
-          for await (const page of this.paths(this.sourcesName, where)) {
+          for await (const page of this.paths(this.layout.sourcesName, where)) {
             for (const path of page) keep.add(path);
           }
           return keep;
@@ -991,7 +1013,7 @@ export class LanceStore implements Store {
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
     return this.batch(async () => {
       const where = `tree = ${sqlString(tree)}`;
-      for (const name of [this.rowsName, this.sourcesName]) {
+      for (const name of [this.layout.rowsName, this.layout.sourcesName]) {
         await this.deleteFrom(name, where);
       }
       await this.clearBuild(tree, o);
@@ -999,7 +1021,7 @@ export class LanceStore implements Store {
   }
 
   private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
-    await this.deleteFrom(this.builtName, `tree = ${sqlString(tree)}`);
+    await this.deleteFrom(this.layout.builtName, `tree = ${sqlString(tree)}`);
     if (!o.keepVectors) {
       await this.deleteFrom("vectors", "sha256 IS NOT NULL");
       await this.deleteFrom("jobs", "sha256 IS NOT NULL");
