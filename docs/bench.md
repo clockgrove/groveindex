@@ -96,7 +96,7 @@ node src/cli.ts setup
 node bench/documents/run.ts
 ```
 
-The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading SigLIP2 and CLAP from the models folder (overridable with `GIDX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
+The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading the MiniLM text encoder and cross-encoder, SigLIP2 and CLAP from the models folder (overridable with `GIDX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
 
 ### Documents and labels
 
@@ -112,24 +112,36 @@ Each matching `*-queries.json` pairs written questions with the file and locatio
 
 Every question searches the entire index. Recall@10 averages the fraction of relevant documents in the first ten distinct documents. MRR averages the reciprocal rank of the first relevant document across the full ranking, with zero for a miss. Anchor accuracy counts questions whose first hit has both the right document and the answering page, section path or slide, or an overlapping cell range on the right sheet. A missing anchor misses. Format groups use the answer's format and keep the global ranking.
 
-The baseline below used the default local setup with SigLIP2 and CLAP on Linux with Node 26.15.0 at `22c6181`. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
+The baseline below used the default local setup on Linux with Node 26.15.0 at `8152824`. MiniLM embeds each passage with its title and heading path. The cross-encoder reranks the first ten fused results when they include a text or transcript hit. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
 
 | Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
 | ---------- | --------: | --------: | -----: | --------------: |
-| Overall    |       200 |    0.8350 | 0.3908 |          0.1800 |
-| literal    |       101 |    0.9109 | 0.4567 |          0.2475 |
-| paraphrase |        99 |    0.7576 | 0.3236 |          0.1111 |
-| docx       |        24 |    0.8333 | 0.3551 |          0.1250 |
-| pptx       |        15 |    1.0000 | 0.4352 |          0.2000 |
-| xlsx       |        31 |    0.5484 | 0.0968 |          0.0000 |
-| scan       |        14 |    1.0000 | 0.9167 |          0.8571 |
-| pdf        |        36 |    1.0000 | 0.8171 |          0.5000 |
-| md         |        60 |    0.7500 | 0.2036 |          0.0000 |
-| html       |        20 |    1.0000 | 0.2821 |          0.0000 |
+| Overall    |       200 |    0.9750 | 0.8001 |          0.6350 |
+| literal    |       101 |    1.0000 | 0.9615 |          0.8713 |
+| paraphrase |        99 |    0.9495 | 0.6354 |          0.3939 |
+| docx       |        24 |    1.0000 | 0.6345 |          0.4583 |
+| pptx       |        15 |    0.9333 | 0.5961 |          0.3333 |
+| xlsx       |        31 |    0.8710 | 0.7956 |          0.6774 |
+| scan       |        14 |    1.0000 | 0.9643 |          0.9286 |
+| pdf        |        36 |    1.0000 | 0.9014 |          0.6667 |
+| md         |        60 |    1.0000 | 0.8034 |          0.6333 |
+| html       |        20 |    1.0000 | 0.8517 |          0.7500 |
 
-No Markdown, HTML or XLSX question landed on the answering section or cell range at rank one. Those zero floors leave room for improvement. The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
+The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
 
-The same run measured 47,896 ms per MB of input during sync, including conversion and indexing, and 27,154 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
+The same run measured 6,837 ms per MB of input during sync, including conversion and indexing, and 3,405 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
+
+### Compare text models
+
+After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP2 and CLAP models and downloads any missing [pinned candidates and cross-encoder](../bench/documents/candidates.json). Each candidate gets a fresh index of the same files. The comparison reports the quality of the fused results and the same results after reranking with `ms-marco-MiniLM-L-6-v2`.
+
+| Text encoder            |       Bytes | Sync ms/MB | Recall@10 |    MRR | Anchor accuracy | Reranked MRR | Reranked anchor accuracy | Mean added ms/query |
+| ----------------------- | ----------: | ---------: | --------: | -----: | --------------: | -----------: | -----------------------: | ------------------: |
+| `bge-small-en-v1.5`     |  34,726,871 |     13,025 |    0.9550 | 0.6949 |          0.4350 |       0.7735 |                   0.6200 |                 526 |
+| `multilingual-e5-small` | 135,392,016 |     25,385 |    0.9550 | 0.6912 |          0.4250 |       0.7414 |                   0.5800 |                 480 |
+| `all-MiniLM-L6-v2`      |  23,685,047 |      7,682 |    0.9750 | 0.7343 |          0.4700 |       0.8001 |                   0.6350 |                 137 |
+
+Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9495) and MRR (0.6281 before reranking, 0.6354 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and anchor accuracy.
 
 ## Media bench
 
