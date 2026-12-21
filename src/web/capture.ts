@@ -31,9 +31,21 @@ export const serverCapture = Symbol("serverCapture");
 
 export interface FetchedPage {
   url: string;
-  body: string;
+  body: Uint8Array;
   status: number;
   headers: Record<string, string>;
+}
+
+export async function fetchedPage(url: string, response: Response): Promise<FetchedPage> {
+  // Fetch omits fragments, but the page may route on location.hash.
+  const finalUrl = new URL(response.url || url);
+  if (!finalUrl.hash) finalUrl.hash = new URL(url).hash;
+  return {
+    url: finalUrl.href,
+    status: response.status,
+    headers: Object.fromEntries(response.headers),
+    body: new Uint8Array(await response.arrayBuffer()),
+  };
 }
 
 export interface ProcessedPage {

@@ -87,7 +87,7 @@ describe("a web source", () => {
       async [serverCapture](document, size, maxTiles) {
         renders++;
         assert.equal(document.url, url);
-        assert.equal(document.body, html);
+        assert.deepEqual(document.body, new TextEncoder().encode(html));
         assert.equal(document.headers.etag, '"v1"');
         assert.equal(document.status, 200);
         assert.deepEqual(size, viewport);

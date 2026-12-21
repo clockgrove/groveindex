@@ -3,9 +3,10 @@ import { chromium } from "playwright-core";
 import { pageTiles } from "./capture.ts";
 import { extractMarkdown } from "./extract.ts";
 
-const { url, body, viewport, timeout, maxTiles } = (await json(process.stdin)) as {
+const { url, body, contentType, viewport, timeout, maxTiles } = (await json(process.stdin)) as {
   url: string;
   body: string;
+  contentType: string;
   viewport: { width: number; height: number };
   timeout: number;
   maxTiles: number;
@@ -23,7 +24,7 @@ try {
     const request = route.request();
     if (initial && request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       initial = false;
-      await route.fulfill({ body, contentType: "text/html; charset=utf-8" });
+      await route.fulfill({ body: Buffer.from(body, "base64"), contentType });
     } else await route.abort();
   });
   await page.goto(url, { waitUntil: "load", timeout });

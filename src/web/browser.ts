@@ -1,8 +1,31 @@
+import { access } from "node:fs/promises";
+import { missingPiece } from "../pieces.ts";
 import { dirname, extname, join } from "node:path";
 import { GroveIndexError } from "../errors.ts";
 import { nodeRuntime, runSandbox } from "../sandbox.ts";
-import type { FetchedPage, ProcessedPage, Viewport } from "./capture.ts";
+import { fetchedPage, type FetchedPage, type ProcessedPage, type Viewport } from "./capture.ts";
 import type { PlaywrightCaptureOptions } from "./playwright.ts";
+
+export function missingShell(detail: string, cause?: unknown): GroveIndexError {
+  const piece = missingPiece("browser");
+  return new GroveIndexError(
+    "browser_missing",
+    `The browser (headless Chromium shell) is not available: ${detail} ${piece.fix}`,
+    {
+      hint: "Run `gidx setup`, or choose an installed Chrome with `gidx setup --channel chrome`.",
+      details: piece.details,
+      ...(cause !== undefined && { cause }),
+    },
+  );
+}
+
+export async function checkShell(path: string) {
+  try {
+    await access(path);
+  } catch (cause) {
+    throw missingShell(`${path} does not exist.`, cause);
+  }
+}
 
 async function installedShell() {
   const { chromium } = await import("playwright-core");
@@ -32,18 +55,14 @@ export async function renderInSandbox(
     const url = typeof input === "string" ? input : input.url;
     if (!/^https?:$/.test(new URL(url).protocol)) throw new Error("Expected an HTTP page");
     const timeout = options.timeoutMs ?? 30_000;
+    const shell = options.executablePath ?? (await installedShell());
+    if (!shell) throw missingShell("Unsupported platform.");
+    await checkShell(shell);
     let document: FetchedPage;
     if (typeof input === "string") {
       const response = await fetch(url, { signal: AbortSignal.timeout(timeout || 30_000) });
-      document = {
-        url: response.url,
-        body: await response.text(),
-        headers: Object.fromEntries(response.headers),
-        status: response.status,
-      };
+      document = await fetchedPage(url, response);
     } else document = input;
-    const shell = options.executablePath ?? (await installedShell());
-    if (!shell) throw new Error("Unsupported platform");
     const runtime = nodeRuntime(
       ["web/browser-worker", "web/capture", "web/extract", "errors"],
       ["playwright-core", "pngjs", "linkedom", "defuddle"],
@@ -72,7 +91,14 @@ export async function renderInSandbox(
         runtime,
         timeoutMs: timeout + 30_000,
         stdin: Buffer.from(
-          JSON.stringify({ url: document.url, body: document.body, viewport, timeout, maxTiles }),
+          JSON.stringify({
+            url: document.url,
+            body: Buffer.from(document.body).toString("base64"),
+            contentType: document.headers["content-type"] ?? "text/html",
+            viewport,
+            timeout,
+            maxTiles,
+          }),
         ),
       },
     );
