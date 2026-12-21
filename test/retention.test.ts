@@ -176,14 +176,14 @@ describe("embedder retention in the record", () => {
 });
 
 describe("converter retention", () => {
-  const hosted = (id: string, options?: Record<string, unknown>): Converter => ({
+  const hosted = (id: string, retention?: Retention): Converter => ({
     id,
     revision: "1",
     accepts: ["text/html"],
     leavesMachine: true,
     paid: true,
     deterministic: false,
-    ...(options && { options }),
+    retention,
     available: async () => true,
     estimate: async () => ({ mediaType: "text/html", bytes: 1, pages: 1, pagesExact: true }),
     convert: async () => ({
@@ -243,7 +243,7 @@ describe("converter retention", () => {
     }
   });
 
-  it("runs a gateway-routed converter by default and records zero; folderStatus lists it", async () => {
+  it("runs a converter declaring zero retention by default and records zero; folderStatus lists it", async () => {
     const folder = await folderWith();
     const state = await scratch("state");
     const index = await openSurfaceIndex({
@@ -256,7 +256,7 @@ describe("converter retention", () => {
       const named = {
         state,
         convertWith: ["routed-ocr"],
-        converters: [hosted("routed-ocr", { route: "openrouter" })],
+        converters: [hosted("routed-ocr", "zero")],
       };
       await indexFolder(index, folder, named);
       const status = await folderStatus(index, folder, named);

@@ -697,7 +697,9 @@ function build(io: Io): Command {
                 ...(o.rebuild && { rebuild: true }),
                 ...folderOptions(g),
                 ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
-                converters: [mistralOcrConverter({ keyEnv: "MISTRAL_API_KEY" })],
+                converters: [
+                  mistralOcrConverter({ retention: "provider-terms", keyEnv: "MISTRAL_API_KEY" }),
+                ],
               }).catch((e: unknown) => {
                 if (e instanceof GroveIndexError && e.details.option === "retention") {
                   throw invalid(

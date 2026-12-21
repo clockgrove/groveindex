@@ -179,7 +179,7 @@ A file with a video extension (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`,
 
 Every other file is a document. PDF, Word, PowerPoint, Excel, email, HTML, subtitles, CSV and Markdown are converted through GroveConvert, and plain text and JSON are read directly; its words are searched, and a hit names the page, section, slide, sheet range or moment. [Documents](documents.md#documents-in-a-folder) says how the converter is chosen and what is kept. A file no converter accepts is indexed by its text and fields, and `gidx status` lists it as a warning.
 
-`--convert-with <id>` names a converter to convert with, ahead of GroveConvert's own choice. It is repeatable. `mistral-ocr` is available: it reads its key from `MISTRAL_API_KEY` and sends the document to Mistral's service, and it runs only when named. `--convert-with` applies to a folder only. Conversions are kept in the state directory (`--state`, `GIDX_STATE`).
+`--convert-with <id>` names a converter to convert with, ahead of GroveConvert's own choice. It is repeatable. `mistral-ocr` is available: it reads its key from `MISTRAL_API_KEY` and sends the document to Mistral's service, and it runs only when named with `--allow-retention` to accept Mistral's retention terms. `--convert-with` applies to a folder only. Conversions are kept in the state directory (`--state`, `GIDX_STATE`).
 
 Output:
 

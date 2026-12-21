@@ -143,7 +143,7 @@ OpenAI, Google, Cohere, Voyage, Jina, Mistral, Twelve Labs and Bedrock document 
 
 ## Hosted converters
 
-Conversions (`indexFolder`, `pendingFolder` and `folderStatus` options, and `folderSource` options) take `retention: "zero" | "provider-terms"`, default `"zero"`, the name and values a hosted embedder takes. GroveConvert's `vision` converter asks for zero data retention on every request (terms `"zero"`). `mistral-ocr` sends to Mistral under the caller's account (terms `"provider-terms"`), so it runs only with `retention: "provider-terms"`; without it, indexing fails as `invalid_input` naming `retention` before any document is sent. A converter that declares `options.retention` is taken at its word. The index records the terms for each hosted converter it used, as for embedders.
+Conversions (`indexFolder`, `pendingFolder` and `folderStatus` options, and `folderSource` options) take `retention: "zero" | "provider-terms"`, default `"zero"`, the name and values a hosted embedder takes. GroveConvert's `vision` converter asks for zero data retention by default (terms `"zero"`). `mistral-ocr` sends to Mistral under the caller's account (terms `"provider-terms"`), so it runs only with `retention: "provider-terms"`; without it, indexing fails as `invalid_input` naming `retention` before any document is sent. GroveConvert 1.x declares these terms on `converter.retention`. A hosted converter that omits it runs under provider terms. The index records the terms for each hosted converter it used, as for embedders.
 
 ## Packages and models
 
