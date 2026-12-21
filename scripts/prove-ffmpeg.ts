@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { decodeWithFfmpeg, encodeWav, resolveFfmpeg, runFfmpeg } from "../src/audio.ts";
+import {
+  audioDecoders,
+  decodeWithFfmpeg,
+  encodeWav,
+  resolveFfmpeg,
+  runFfmpeg,
+} from "../src/audio.ts";
 import { GroveIndexError } from "../src/errors.ts";
+import { ffmpegPathFor } from "../src/pieces.ts";
 import { serverScope } from "../src/sandbox.ts";
 import { decodeVideo } from "../src/video.ts";
 
@@ -22,6 +30,26 @@ ${url}
 file '${url}'
 `,
 };
+
+test("server discovery rejects a static installation and finds dynamic FFmpeg", async (t) => {
+  const modelsDir = await mkdtemp(join(tmpdir(), "gi-discovery-"));
+  t.after(() => rm(modelsDir, { recursive: true, force: true }));
+  const installed = ffmpegPathFor(modelsDir);
+  await mkdir(dirname(installed), { recursive: true });
+  execFileSync("/usr/bin/cc", ["-static", "-x", "c", "-", "-o", installed], {
+    input: "int main(void) { return 0; }",
+    env: { PATH: "/usr/bin", TMPDIR: modelsDir },
+    timeout: 15_000,
+  });
+  const options = { modelsDir, env: { PATH: "" } };
+  assert.equal(resolveFfmpeg(options), installed);
+  serverScope(() => {
+    assert.equal(resolveFfmpeg(options), null);
+    assert.equal(audioDecoders(options)[1]?.found, false);
+    assert.equal(resolveFfmpeg({ modelsDir }), ffmpeg);
+    assert.equal(audioDecoders({ modelsDir })[1]?.path, ffmpeg);
+  });
+});
 
 test("file,pipe permits nested local reads in HLS and concat, but the server hides host files", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "gi-playlist-"));
