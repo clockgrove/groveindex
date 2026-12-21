@@ -166,3 +166,18 @@ jobs:
           (cd "$(dirname "$TARBALL")" && sha256sum -c "$(basename "$TARBALL").sha256")
           node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) { console.error(`npm ${process.argv[1]} is older than 11.5.1, which trusted publishing needs`); process.exit(1); }' "$(npm --version)"
           npm publish "$TARBALL" --provenance --access public --tag latest
+
+  # A GitHub release for each version npm publishes, so the repository's Releases list matches npm.
+  github-release:
+    name: GitHub release
+    needs: publish
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # creates the release and, for a release run by hand, its tag
+    steps:
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "${TAG#v}" --generate-notes --latest
