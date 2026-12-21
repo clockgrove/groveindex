@@ -338,16 +338,30 @@ An index's rows can live in an S3-compatible bucket, such as Cloudflare R2 or Am
 
 ## Hosted models, only when you name them
 
-Local models handle everything by default. A hosted embedder is a paid service you add by name, for example to search long text by meaning with a larger model. It runs through the Vercel AI Gateway, OpenRouter, or a vendor's own API: OpenAI, Google, Mistral, Amazon Bedrock, Cohere, Voyage, Jina or Twelve Labs.
+Local models handle everything by default. A hosted embedder is a paid service you add by name, for example to search long text by meaning with a larger model. It runs through Cloudflare AI Gateway, the Vercel AI Gateway, OpenRouter, or a vendor's own API: OpenAI, Google, Mistral, Amazon Bedrock, Cohere, Voyage, Jina or Twelve Labs.
 
 - **Priced first.** `pending()` counts what a sync would send and prices it in US dollars from the vendor's published rates, or reports `"unknown"`; it never estimates. A query is sent only with `--embed-query`.
-- **Zero data retention by default.** Through the AI Gateway and OpenRouter, every request asks for zero data retention, and a model with no such host fails. A vendor's own API runs under your account's terms, so it needs the named opt-out: `--allow-retention` on the CLI, `retention: "provider-terms"` in code. `gidx status` shows the terms each index used.
+- **Zero data retention by default.** Through the Vercel AI Gateway and OpenRouter, every request asks for zero data retention, and a model with no such host fails. Cloudflare Workers AI offers zero retention for standard inference, and GroveIndex asks Cloudflare AI Gateway to skip logging and caching. A vendor's own API runs under your account's terms, so it needs the named opt-out: `--allow-retention` on the CLI, `retention: "provider-terms"` in code. `gidx status` shows the terms each index used.
 
 This adds OpenAI's `text-embedding-3-large`, through the Gateway, as a space for text and transcripts beside the local models:
 
 ```sh
 export AI_GATEWAY_API_KEY=...
 gidx index ~/documents --space gateway/openai/text-embedding-3-large --space-key-env AI_GATEWAY_API_KEY
+```
+
+For [Workers AI through Cloudflare AI Gateway](docs/hosted.md#cloudflare-workers-ai), set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_API_TOKEN` in your environment. The token needs the AI Gateway Run permission to run Workers AI through the authenticated gateway.
+
+Use `--space` to add Qwen3 for text and transcripts. This flag restricts even a multimodal model to text.
+
+```sh
+gidx index ~/documents --space cloudflare/qwen/qwen3-embedding-0.6b --space-key-env CLOUDFLARE_API_TOKEN
+```
+
+For text, images, audio and video, select EmbeddingGemma 2 as the main embedder.
+
+```sh
+gidx index ~/media --embedder cloudflare/google/embeddinggemma-2 --embedder-key-env CLOUDFLARE_API_TOKEN
 ```
 
 In code, a vendor's own API with the opt-out:
@@ -370,17 +384,17 @@ const embedder = hostedEmbedder({
 
 With the local models installed, GroveIndex sends nothing. Each row below sends data only when you use it.
 
-| Source or media                         | What is sent, and where                                                                                                                                                                                                |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Folder images, audio and video          | Nothing. Local models rank them.                                                                                                                                                                                       |
-| Folder documents                        | Nothing, unless you name a hosted converter with `--convert-with`; then the document goes to that service, under zero data retention unless you pass `--allow-retention`.                                              |
-| `gidx setup`                            | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails, and to `github.com` and `cdn.playwright.dev`. Indexing afterwards sends nothing.                                            |
-| Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                             |
-| Web pages                               | The local browser loads each page, from the page's own hosts.                                                                                                                                                          |
-| Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. The example image never leaves.      |
-| Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--remote`.                                                                                                                                           |
-| A paid transcriber or a hosted embedder | The media it embeds, only when you name it. `gateway` and `openrouter` ask for zero data retention; a vendor's own route, or a retaining host, runs only with `--allow-retention`. `gidx status` shows the terms used. |
-| A remote server or an object store      | The index's content, to the server or store you name.                                                                                                                                                                  |
+| Source or media                         | What is sent, and where                                                                                                                                                                                                                                                               |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Folder images, audio and video          | Nothing by default. A hosted `--embedder` receives the views it supports. A hosted `--space` receives only text, including transcripts.                                                                                                                                               |
+| Folder documents                        | Nothing by default. A hosted converter receives the document. A hosted embedder receives the extracted views it supports.                                                                                                                                                             |
+| `gidx setup`                            | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails, and to `github.com` and `cdn.playwright.dev`. Indexing afterwards sends nothing.                                                                                                           |
+| Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                                                                                            |
+| Web pages                               | The local browser loads each page, from the page's own hosts.                                                                                                                                                                                                                         |
+| Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. With a hosted embedder and `--embed-query`, the embedder also receives query inputs and thumbnails. |
+| Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--remote`.                                                                                                                                                                                                          |
+| A paid transcriber or a hosted embedder | Only the inputs it processes when you name it. `cloudflare`, `gateway` and `openrouter` request zero retention by default. Direct vendor routes require `--allow-retention`. `gidx status` shows the terms used.                                                                      |
+| A remote server or an object store      | The index's content, to the server or store you name.                                                                                                                                                                                                                                 |
 
 [What leaves the machine](docs/privacy.md) lists every call.
 

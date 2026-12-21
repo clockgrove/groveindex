@@ -1,5 +1,8 @@
 import { GroveIndexError } from "../errors.ts";
 
+export const base64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+export const dataUri = (mime: string, b: Uint8Array) => `data:${mime};base64,${base64(b)}`;
+
 /** The MIME type of PNG, JPEG, GIF or WebP bytes, read from their signature; anything else is `invalid_input`. */
 export function imageMime(bytes: Uint8Array): string {
   const at = (i: number) => bytes[i];

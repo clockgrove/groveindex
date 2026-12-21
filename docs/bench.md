@@ -66,7 +66,7 @@ By-words relevance is a model's judgement of each image against each written que
 - `judge-relevance.ts --judge decision` asks one of the gateway's decision models instead (`DECISION_JUDGE_MODEL`, `bench/model-client.ts`), as one boolean question with the image. The judgements come from the structured judge, the default.
 - A judged image is relevant at a probability of at least `RELEVANT_AT = 0.5`.
 - A query with fewer than `MIN_RELEVANT = 3` relevant images is reported as dropped and left out.
-- An image in a top 5 that was never judged counts as not relevant.
+- An unjudged image in a local top 5 counts as not relevant. The Cloudflare comparison refuses to score an unjudged Qwen top-five result.
 - The bench refuses to score by words while a query is unpooled, pooled by another embedder, or has an unjudged candidate.
 - A query with fewer than five relevant images divides P@5 by its relevant count.
 
@@ -216,6 +216,36 @@ All nine media bars are set from one run of the hand-run workflow `.github/workf
 Where every query or clip succeeded, the standard error is zero, so the bar is instead the score with one miss (7 of 8, 8 of 9, 10 of 11), rounded down to 0.05. With 8 to 11 queries, a bar of 1.00 would fail on one miss, and the same configuration has measured one miss on a different runner.
 
 The workflow's matrix runs CLAP htsat-unfused at fp32 and q8 and scene thresholds 0.3, 0.4 and 0.5, each held to these bars.
+
+## Workers AI through Cloudflare AI Gateway
+
+Both benches keep their local run and add a hosted comparison only with `--cloudflare`. Search combines Qwen3 Embedding 0.6B card-text vectors with full text for `words-shipped-p5`. The media run uses EmbeddingGemma 2 in place of both SigLIP2 and CLAP, keeping the local transcriber. The video scores cover retrieval using extracted views, including frames. The bench sends no whole video to Workers AI.
+
+Run the checks offline without credentials:
+
+```sh
+node bench/run.ts --fixture --pad 100 --cloudflare replay
+node bench/media/run.ts --fixture --cloudflare replay
+```
+
+**Synthetic fixture results.** Replay without a recording returns the same vector for every Cloudflare request. Local models are scripted. The media fixture uses six solid-colour PNGs in place of video frames. These scores check indexing, ranking and bar comparisons. Live model quality is unmeasured. Search scored 0.958 over six queries against a minimum P@5 of 0.65. Media exits 1 because both sound and speech miss the moment bar and video misses the MRR and moment bars.
+
+| EmbeddingGemma 2 fixture | Recall@10 / minimum | MRR / minimum | Moment / minimum |
+| ------------------------ | ------------------- | ------------- | ---------------- |
+| Sound                    | 1.000 / 0.85        | 1.000 / 0.55  | 0.667 / 0.90     |
+| Speech                   | 1.000 / 0.85        | 0.833 / 0.50  | 0.667 / 0.85     |
+| Video                    | 1.000 / 0.85        | 0.792 / 0.80  | 0.250 / 0.65     |
+
+For a paid run on the labelled sets, set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_API_TOKEN` as in [Hosted embedders](hosted.md#cloudflare-workers-ai). These commands send benchmark inputs and queries to Workers AI and save hashes and vectors locally. Use new paths and protect the recordings as index data. Omit `--cloudflare-recording` and its path to run without saving. To repeat the comparisons from saved vectors, change `live` to `replay` with the same inputs and recording paths. A missing request fails replay.
+
+```sh
+node bench/judge-relevance.ts --pool --embedder siglip2 --models <dir> --cloudflare live --cloudflare-recording search-vectors.json
+node bench/judge-relevance.ts --provider gateway --max-calls 2000
+node bench/run.ts --embedder siglip2 --models <dir> --cloudflare replay --cloudflare-recording search-vectors.json
+node bench/media/run.ts --embedder siglip2 --models <dir> --cloudflare live --cloudflare-recording media-vectors.json
+```
+
+Pool after writing the card texts. The first command unions the top ten Qwen results for each written query with the local rankings and records the Qwen embedder and revision alongside them. It keeps existing judgements for candidates still in the pool. The second command uses the separate judge credentials described above. Repeat it until all candidates have judgements. The search run reuses the recording so it does not pay twice. To measure fresh live responses, use `--cloudflare live` with a new recording path on the search run. If a top-five result lacks a judgement, pool again using that recording in replay mode and judge the new candidates. Both rows use the same retained queries. `queryRequests` counts requests for those queries alone.
 
 ## Store
 

@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { PNG } from "pngjs";
 import { type StandInFrame, videoStandIn } from "../../test/helpers/video.ts";
 import { spokenWav } from "../../test/helpers/wav.ts";
 import { MEDIA_FORMAT, type MediaClip, type MediaManifest, type MediaQuery } from "./manifest.ts";
@@ -164,3 +165,14 @@ const QUERIES: MediaQuery[] = [
   // No clip says the word: the clip comes up last of the eight.
   { id: "video-kayak", kind: "video", words: "kayak", matches: [at("rowing-lake", 0, 8)] },
 ];
+
+// The stand-in ffmpeg writes caption bytes for the scripted embedder. Hosted
+// image inputs need a real image, so give each caption a distinct solid colour.
+export function fixtureFrame(caption: Uint8Array): Uint8Array {
+  const image = new PNG({ width: 32, height: 32 });
+  image.data.fill(
+    createHash("sha256").update(caption).digest().subarray(0, 3).toString("hex") + "ff",
+    "hex",
+  );
+  return PNG.sync.write(image);
+}

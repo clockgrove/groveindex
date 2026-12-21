@@ -2,7 +2,7 @@ import type * as Ai from "ai";
 import type { EmbedderInput } from "../../embedder.ts";
 import { GroveIndexError } from "../../errors.ts";
 import { catalogModel } from "../catalog.ts";
-import { audioMime, imageMime, videoMime } from "../media.ts";
+import { audioMime, base64, dataUri, imageMime, videoMime } from "../media.ts";
 import { loadPeer } from "../peer.ts";
 import {
   HttpStatusError,
@@ -86,8 +86,6 @@ function textModel(provider: unknown, id: string): EmbeddingModel {
   return make.call(provider, id);
 }
 
-const base64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
-const dataUri = (mime: string, b: Uint8Array) => `data:${mime};base64,${base64(b)}`;
 const resizable = (route: RouteName, ctx: RouteContext) =>
   (catalogModel(route, ctx.vendor, ctx.model)?.allowedDims.length ?? 0) > 1;
 

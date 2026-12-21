@@ -103,6 +103,26 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
       }
     });
 
+    it("removes orphan rows after an interrupted sync when rebuilding an empty listing", async () => {
+      const { store, close } = await open();
+      try {
+        await sync(store, source("a", ["x"]));
+        const before = await rowsOf(store);
+        const write = store.putSources.bind(store);
+        store.putSources = async () => {
+          throw new Error("interrupted");
+        };
+        await assert.rejects(sync(store, source("b", ["z"])), /interrupted/);
+        store.putSources = write;
+        assert.ok((await rowsOf(store)).some((r) => r.id === "z"));
+        await startOver(store, [emb], "t", "b");
+        await sync(store, source("b", []));
+        assert.deepEqual(await rowsOf(store), before);
+      } finally {
+        await close();
+      }
+    });
+
     it("round-trips provenance and metadata", async () => {
       const { store, close } = await open();
       try {

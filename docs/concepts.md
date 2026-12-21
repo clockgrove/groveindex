@@ -145,3 +145,15 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 - **`remote`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
 
 One writer writes at a time. A writer waits for the lock up to `lockTimeoutMs` (60 seconds by default), then fails with `store_locked`. A server runs one write at a time across all its collections.
+
+### LanceDB indexes
+
+The first write to each table builds a B-tree on each of these columns.
+
+| Table                          | Columns                                      |
+| ------------------------------ | -------------------------------------------- |
+| Document views                 | `tree`, `key`, `id`, `uri`, `path`, `sha256` |
+| Sources                        | `tree`, `path`, `origin`                     |
+| Cached vectors and vendor jobs | `embedder`, `sha256`                         |
+
+A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. LanceDB updates the cache indexes as entries are written. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.
