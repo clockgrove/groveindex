@@ -188,13 +188,25 @@ export interface CollectionRecord {
 
 export type LoadHashes = { sha256: string; suffix: string };
 
-export function writeBatch(store: Store, work: () => Promise<void>): Promise<void> {
+export function writeBatch(
+  store: Store,
+  work: (recovered?: boolean) => Promise<void>,
+): Promise<void> {
   return store.batch ? store.batch(work) : work();
 }
 
+/** Run write preflight after recovering any interrupted batch. Read-only operations bypass it. */
+export async function readForWrite<T>(store: Store, read: () => Promise<T>): Promise<T> {
+  let result!: T;
+  await writeBatch(store, async () => {
+    result = await read();
+  });
+  return result;
+}
+
 export interface Store {
-  /** Group related mutations on this store. Staged writes may be invisible until the batch resolves. */
-  batch?(work: () => Promise<void>): Promise<void>;
+  /** Group related mutations on this store. Pass true after recovery if staged decisions must be rechecked. Staged writes may be invisible until the batch resolves. */
+  batch?(work: (recovered?: boolean) => Promise<void>): Promise<void>;
   /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
   readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */

@@ -28,7 +28,7 @@ import {
 } from "./source.ts";
 import { gated, type Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
-import { writeBatch } from "./store.ts";
+import { readForWrite, writeBatch } from "./store.ts";
 import type {
   BuiltFrom,
   EmbedderRecord,
@@ -449,9 +449,9 @@ export async function startOver(
   origin: string = DEFAULT_ORIGIN,
 ): Promise<void> {
   const keepVectors = embedders.some((e) => e.paid === true);
-  const built = await store.embedders();
   const current = embedders.map(embedderRecord);
   await writeBatch(store, async () => {
+    const built = await store.embedders();
     if (built.length > 0 && !sameEmbedders(built, current)) {
       await store.reset({ keepVectors });
     } else if (store.resetOrigin) {
@@ -701,7 +701,7 @@ export class SearchIndex {
         { hint: "Commit or stash the changes, then index again." },
       );
     }
-    if (!options.rebuild) await this.assertSameEmbedder();
+    if (!options.rebuild) await readForWrite(this.store, () => this.assertSameEmbedder());
     const lock = await acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs });
     const { rebuild, before } = options;
     return this.refreshUnder(
