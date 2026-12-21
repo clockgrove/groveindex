@@ -812,10 +812,12 @@ export class LocalIndex implements Index {
       }
     }
     if (examples.length > 0) {
+      // Result filters may exclude the example itself. Only access terms restrict its lookup.
+      const access = await this.terms({ filter: q.filter?.filter((term) => term.access) });
       vectors.examples = (
         await Promise.all(
           examples.map((ex, i) =>
-            this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true, terms),
+            this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true, access),
           ),
         )
       ).flat();
