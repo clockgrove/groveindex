@@ -11,7 +11,7 @@ GroveIndex searches a media library (images, audio, video, podcasts, web pages a
 
 Any app can use GroveIndex: from the command line, from TypeScript through one `Index` contract, over HTTP, or as an MCP server.
 
-**Status:** version 0.1.0, pre-1.0. GroveIndex ships to npm as `@clockgrove/groveindex`, at 0.x versions, through its release workflow ([CONTRIBUTING.md](CONTRIBUTING.md#releases)). Commands, the library API, the HTTP API and the index format can change before 1.0.
+**Status:** version 0.1.1, pre-1.0. GroveIndex ships to npm as `@clockgrove/groveindex`, at 0.x versions, through its release workflow ([CONTRIBUTING.md](CONTRIBUTING.md#releases)). Commands, the library API, the HTTP API and the index format can change before 1.0.
 
 ## Quick start
 
