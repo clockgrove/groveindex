@@ -2,6 +2,8 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { syncSource } from "../src/contract.ts";
+import type { RouteFactory } from "../src/hosted/route.ts";
+import { cloudflare } from "../src/hosted/routes/cloudflare.ts";
 import { hostedEmbedder } from "../src/index.ts";
 import { type Bar, passes } from "./bars.ts";
 import { benchTree, find, openBench, precisionScores } from "./bench.ts";
@@ -14,6 +16,30 @@ export const cloudflareOptions = {
   cloudflare: { type: "string" },
   "cloudflare-recording": { type: "string" },
 } as const;
+
+function recordingKey(model: string, body: RequestInit["body"]) {
+  return createHash("sha256").update(model).update(String(body)).digest("hex");
+}
+
+function recordingRoute(vectors: Record<string, number[]>): RouteFactory {
+  return (ctx) => ({
+    async embed(kind, items) {
+      // Scope the request hash to this call even when multiple inputs are in flight.
+      let key: string | undefined;
+      const client = cloudflare({
+        ...ctx,
+        fetch(url, init) {
+          key = recordingKey(ctx.model, init?.body);
+          return ctx.fetch(url, init);
+        },
+      });
+      const result = await client.embed(kind, items);
+      const [vector] = Array.isArray(result) ? result : result.vectors;
+      if (key && vector?.length === ctx.dimension) vectors[key] = vector;
+      return result;
+    },
+  });
+}
 
 export async function cloudflareRow(
   family: "search" | "media",
@@ -33,42 +59,35 @@ export async function cloudflareRow(
     mode === "replay" && path ? JSON.parse(await readFile(path, "utf8")) : {};
   const synthetic = mode === "replay" && !path;
   let requests = 0;
-  const embedder = hostedEmbedder({
-    onUsage: () => {
-      requests++;
+  const embedder = hostedEmbedder(
+    {
+      onUsage: () => {
+        requests++;
+      },
+      route: "cloudflare",
+      vendor: media ? "google" : "qwen",
+      model,
+      key: { keyEnv: "CLOUDFLARE_API_TOKEN" },
+      env:
+        mode === "live"
+          ? process.env
+          : {
+              CLOUDFLARE_API_TOKEN: "fixture",
+              CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+              CLOUDFLARE_GATEWAY_ID: "fixture",
+            },
+      async fetch(url, init) {
+        if (mode === "live") return fetch(url, init);
+        const key = recordingKey(model, init?.body);
+        // A constant response exercises indexing and scoring without simulating relevance.
+        const vector = synthetic ? [1, ...Array(media ? 767 : 1023).fill(0)] : vectors[key];
+        if (!vector) throw new Error(`Missing Cloudflare recording for ${model} request ${key}`);
+        const data = media ? [{ index: 0, embedding: vector }] : [vector];
+        return Response.json({ success: true, result: { data } });
+      },
     },
-    route: "cloudflare",
-    vendor: media ? "google" : "qwen",
-    model,
-    key: { keyEnv: "CLOUDFLARE_API_TOKEN" },
-    env:
-      mode === "live"
-        ? process.env
-        : {
-            CLOUDFLARE_API_TOKEN: "fixture",
-            CLOUDFLARE_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
-            CLOUDFLARE_GATEWAY_ID: "fixture",
-          },
-    async fetch(url, init) {
-      const key = createHash("sha256").update(model).update(String(init?.body)).digest("hex");
-      if (mode === "live") {
-        const response = await fetch(url, init);
-        if (path && response.ok) {
-          const { result } = (await response.clone().json()) as {
-            result: { data: number[][] | { embedding: number[] }[] };
-          };
-          const row = result.data[0];
-          if (row) vectors[key] = Array.isArray(row) ? row : row.embedding;
-        }
-        return response;
-      }
-      // A constant response exercises indexing and scoring without simulating relevance.
-      const vector = synthetic ? [1, ...Array(media ? 767 : 1023).fill(0)] : vectors[key];
-      if (!vector) throw new Error(`Missing Cloudflare recording for ${model} request ${key}`);
-      const data = media ? [{ index: 0, embedding: vector }] : [vector];
-      return Response.json({ success: true, result: { data } });
-    },
-  });
+    mode === "live" && path ? { factory: recordingRoute(vectors) } : {},
+  );
   return {
     embedder,
     get requests() {
