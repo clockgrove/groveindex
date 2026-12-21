@@ -121,7 +121,9 @@ test("CLI indexes passages and transcripts, embeds words, and reports the record
   );
   try {
     const result = await client.callTool({ name: "status", arguments: {} });
-    assert.deepEqual(result.structuredContent?.localEndpoint, expected);
+    assert.ok(result.structuredContent && typeof result.structuredContent === "object");
+    assert.ok("localEndpoint" in result.structuredContent);
+    assert.deepEqual(result.structuredContent.localEndpoint, expected);
   } finally {
     await client.close();
   }
