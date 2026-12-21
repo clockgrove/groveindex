@@ -70,7 +70,7 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
     const read = await runFfmpeg(ffmpeg, args(path));
     assert.equal(read.code, 0, name + read.stderr);
     assert.ok(read.stdout.length > 0);
-    const bytesRead = async (input: Buffer) => {
+    const bytesRead = async (input: Buffer): Promise<number[]> => {
       let stderr: string;
       try {
         const result = await serverScope(() =>
