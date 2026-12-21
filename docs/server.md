@@ -161,6 +161,14 @@ The parent reads the source, manages cached results and records conversion error
 
 Only install custom converters you trust. The sandbox handles GroveConvert's media detection and ZIP checks before a custom callback runs. It also counts PDF pages for built-in hosted OCR estimates. The parent passes the bytes and prepared input details to custom estimate and conversion callbacks. These callbacks run with the parent's privileges. The parent makes the calls to hosted services. GroveConvert Vision cannot convert PDFs in server mode because its vendor callback renders PDF pages in the parent process.
 
+## Web capture
+
+For HTTP and MCP requests, built-in web capture uses the [Linux sandbox prerequisites](#ffmpeg-sandbox) and the Chromium headless shell installed by `gidx setup`. The server rejects browser channels and remote browser connections. Standalone local capture still supports those choices.
+
+The parent fetches the main document, follows redirects and keeps the cache. For each changed page it passes the response to a separate non-root process with an empty environment, private temporary storage, read-only runtime files and no network access. The sandbox renders the page at its final URL, extracts Markdown and cuts the screenshot into tiles. External scripts, stylesheets, fonts and images cannot load, so the result can differ from a live page.
+
+If the sandbox cannot start or the job exceeds its deadline, capture fails with `decode_failed`. The server never retries in an unrestricted browser. Only use capture implementations you trust. An application-supplied capture runs with the parent's privileges and can make its own network requests.
+
 ## Read media by hash
 
 With a blob source, a client can send a view as its hash and media type alone, `{ view, sha256, mediaType }`, and the server reads the bytes itself. The source is read-only and content-addressed: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash. That layout is the only contract between the source and the server. The server opens the source through [GroveStore](https://github.com/clockgrove/grovestore) (`@clockgrove/grovestore`, a dependency of GroveIndex).
