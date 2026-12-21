@@ -17,8 +17,11 @@ import { buildFixtureManifest, fixtureSource } from "./fixture.ts";
 import { checkManifest, readManifest, wordsLabelProblems } from "./manifest.ts";
 import { judgeRelevance, poolCandidates, ScriptedJudge } from "./relevance.ts";
 
+import { cloudflareOptions, cloudflareRow, cloudflareSearch } from "./cloudflare.ts";
+
 const { values } = parseArgs({
   options: {
+    ...cloudflareOptions,
     fixture: { type: "boolean", default: false },
     manifest: { type: "string", default: join(import.meta.dirname, "manifest.json") },
     images: { type: "string", default: join(import.meta.dirname, ".cache") },
@@ -29,6 +32,7 @@ const { values } = parseArgs({
   },
 });
 
+const cloudflare = await cloudflareRow("search", values);
 const bars = await readBars();
 const padTo = Number(values.pad);
 let embedder: Embedder;
@@ -70,6 +74,11 @@ const report = await runBench({
 });
 for (const line of formatReport(report)) console.log(line);
 const missed = missedBars(report);
+if (cloudflare) {
+  const row = await cloudflareSearch(cloudflare, manifest, source, bars);
+  console.log(JSON.stringify(row));
+  if (!row.pass && values["fail-on-miss"]) process.exitCode = 1;
+}
 if (values["fail-on-miss"] && missed.length > 0) {
   console.error(
     `missed ${missed.length} bar(s): ${missed.map((e) => `${e.bar} ${e.measured} (${e.target})`).join(", ")}`,
