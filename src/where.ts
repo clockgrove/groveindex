@@ -86,9 +86,9 @@ function matchesSidecar(
     case ">":
       return actual > expected;
     case "<=":
-      return typeof actual === "number" && actual <= expected;
+      return typeof actual === "number" && actual <= Number(value);
     case ">=":
-      return typeof actual === "number" && actual >= expected;
+      return typeof actual === "number" && actual >= Number(value);
   }
 }
 
