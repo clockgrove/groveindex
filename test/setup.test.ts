@@ -360,7 +360,7 @@ describe("audio setup", () => {
 describe("setup", () => {
   const baselineFiles: Record<string, Buffer> = {};
   const sha256 = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-  const ffmpegBinary = Buffer.from("fake-ffmpeg-binary");
+  const ffmpegBinary = Buffer.from("\x7fELFfake-ffmpeg-binary");
   const browserBinary = Buffer.from("fake-browser");
 
   async function loopback(): Promise<string> {

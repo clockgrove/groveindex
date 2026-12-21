@@ -59,10 +59,14 @@ int main(int argc, char **argv, char **envp) {
     env: { PATH: "/usr/bin", TMPDIR: modelsDir },
     timeout: 15_000,
   });
+  const bin = join(modelsDir, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "ffmpeg"), "#!/bin/sh\nexit 127\n", { mode: 0o755 });
   const options = { modelsDir, env: { PATH: "" } };
   assert.equal(resolveFfmpeg(options), installed);
   await serverScope(async () => {
     assert.equal(resolveFfmpeg(options), installed);
+    assert.equal(resolveFfmpeg({ modelsDir, env: { PATH: bin } }), installed);
     assert.equal(audioDecoders(options)[1]?.path, installed);
     const result = await runFfmpeg(installed, []);
     assert.equal(result.code, 0);
@@ -78,6 +82,31 @@ int main(int argc, char **argv, char **envp) {
     assert.equal(resolveFfmpeg({ modelsDir }), ffmpeg);
     assert.equal(audioDecoders({ modelsDir })[1]?.path, ffmpeg);
   });
+});
+
+test("an MP4 titled Out of Memory decodes in server scope", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "gi-title-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "titled.mp4");
+  const made = await runFfmpeg(ffmpeg, [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "color=size=64x64:duration=1",
+    "-c:v",
+    "mpeg2video",
+    "-threads",
+    "1",
+    "-metadata",
+    "title=Out of Memory",
+    path,
+  ]);
+  assert.equal(made.code, 0, made.stderr);
+  const video = await serverScope(() => decodeVideo(ffmpeg, path));
+  assert.equal(video.frames.length, 1);
+  assert.deepEqual([...video.frames[0]!.image.slice(0, 4)], [137, 80, 78, 71]);
 });
 
 test("file,pipe permits nested local reads in HLS and concat, but the server hides host files", async (t) => {

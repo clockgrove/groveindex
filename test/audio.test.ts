@@ -153,7 +153,7 @@ test("server discovery finds the installed executable and reports its removal", 
   t.after(() => rmSync(modelsDir, { recursive: true, force: true }));
   const installed = ffmpegPathFor(modelsDir);
   mkdirSync(dirname(installed), { recursive: true });
-  writeFileSync(installed, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  writeFileSync(installed, "\x7fELFfake-ffmpeg", { mode: 0o755 });
   const options = { modelsDir, env: { PATH: "" } };
   assert.equal(resolveFfmpeg(options), installed);
   serverScope(() => {
@@ -166,6 +166,24 @@ test("server discovery finds the installed executable and reports its removal", 
       found: false,
       formats: "video and every audio format but WAV",
     });
+  });
+});
+
+test("server discovery skips PATH wrappers and rejects named scripts", (t) => {
+  const modelsDir = mkdtempSync(join(tmpdir(), "gi-wrapper-"));
+  t.after(() => rmSync(modelsDir, { recursive: true, force: true }));
+  const installed = ffmpegPathFor(modelsDir);
+  mkdirSync(dirname(installed), { recursive: true });
+  writeFileSync(installed, "\x7fELFfake-ffmpeg", { mode: 0o755 });
+  const bin = join(modelsDir, "bin");
+  mkdirSync(bin);
+  const wrapper = script(bin, FFMPEG_NAME, "exit 0");
+  const options = { modelsDir, env: { PATH: bin } };
+  assert.equal(resolveFfmpeg(options), wrapper);
+  serverScope(() => {
+    assert.equal(resolveFfmpeg(options), installed);
+    assert.equal(resolveFfmpeg({ ...options, ffmpeg: wrapper }), null);
+    assert.equal(resolveFfmpeg({ modelsDir, env: { GROVEINDEX_FFMPEG: wrapper } }), null);
   });
 });
 

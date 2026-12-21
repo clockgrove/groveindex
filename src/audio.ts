@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, closeSync, constants, openSync, readSync, statSync } from "node:fs";
 import { delimiter, extname, join } from "node:path";
 import type { DecoderStatus } from "./contract.ts";
 import { ffmpegPathFor, missingPiece } from "./pieces.ts";
@@ -202,7 +202,16 @@ export function ffmpegCommand(ffmpeg: string): { command: string; args: string[]
 const isExecutable = (path: string): boolean => {
   try {
     if (inServer() || !isScript(path)) accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
+    if (!statSync(path).isFile()) return false;
+    if (!inServer()) return true;
+    // The Linux sandbox mounts the binary and libraries, but no script interpreter.
+    const fd = openSync(path, "r");
+    try {
+      const magic = Buffer.alloc(4);
+      return readSync(fd, magic) === magic.length && magic.toString("latin1") === "\x7fELF";
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return false;
   }
