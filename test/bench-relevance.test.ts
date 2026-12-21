@@ -117,7 +117,8 @@ describe("relevance judgements", () => {
         assert.ok(j.probability >= 0 && j.probability <= 1);
       }
     assert.match(judgePromptRecord(), /\{query\}/);
-    assert.match(judgePromptRecord(), /Would a game developer searching for this query want/);
+    assert.match(judgePromptRecord(), /A person searched their own media library for/);
+    assert.match(judgePromptRecord(), /Would the person searching for this query want/);
     // Relevance is the judged probability at RELEVANT_AT or more; under three relevant is dropped.
     const ground = manifest.writtenQueries.find((q) => q.id === "wq-1")!;
     assert.deepEqual(
@@ -129,7 +130,7 @@ describe("relevance judgements", () => {
     );
     assert.deepEqual(
       droppedQueries(manifest).map((q) => q.id),
-      ["wq-4"],
+      ["wq-7"],
     );
     // A second run finds everything judged and makes no call.
     let calls = 0;
@@ -174,7 +175,7 @@ describe("relevance judgements", () => {
     assert.equal(next.left, (await judgeRelevance({ manifest, source, judge, maxCalls: 0 })).left);
   });
 
-  it("show the model the query, the question and a small sprite scaled up as forVision does", async () => {
+  it("show the model the query, the question and a small image scaled up as forVision does", async () => {
     const { manifest } = await pooledFixture();
     const tiny = new Uint8Array(PNG.sync.write(new PNG({ width: 16, height: 16 })));
     const source: ImageSource = { bytes: async () => tiny };
@@ -191,7 +192,7 @@ describe("relevance judgements", () => {
     };
     await judgeRelevance({ manifest, source, judge, maxCalls: 1 });
     assert.equal(seen[0]!.width, MIN_VISION_SIDE);
-    assert.match(seen[0]!.prompt, /"ground tile"/);
+    assert.match(seen[0]!.prompt, /"photo of a bird"/);
     assert.equal(seen[0]!.type, JUDGE_QUESTION.type);
   });
 
@@ -283,7 +284,7 @@ describe("the judge command", () => {
         (await run(process.execPath, [script, "--manifest", path, ...args])).stdout;
 
       assert.match(await cli(), /not pooled yet/);
-      assert.match(await cli("--pool"), /pooled 4 queries with scripted/);
+      assert.match(await cli("--pool"), /pooled 7 queries with scripted/);
       const before = await readFile(path, "utf8");
       assert.match(
         await cli("--max-calls", "5"),
@@ -340,7 +341,7 @@ describe("the paid steps", () => {
         const ok =
           spec.startsWith("node:") ||
           allowed.has(spec) ||
-          /^\.\/[^/]+\.ts$/.test(spec) ||
+          /^\.\/(media\/)?[^/]+\.ts$/.test(spec) ||
           /^\.\.\/src\/[^/]+\.ts$/.test(spec);
         assert.ok(ok, `bench/${file} imports ${spec}`);
       }

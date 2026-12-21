@@ -1,6 +1,7 @@
 /**
- * The labelled search library's manifest: format, reading and checking. How each label is made:
- * - by-look labels (`labels`: pack, category, 16-px) come from the pack's own folders and sizes;
+ * The labelled image library's manifest: format, reading and checking. How each label is made:
+ * - by-look labels (`labels`: kind and group) come from the source list a person wrote
+ *   (`sources.json`), one kind and one group per image;
  * - card texts are written from the images by a vision model (`write-card-texts.ts`);
  * - by-words relevance is a decision model's judgement of each pooled candidate image against the
  *   query (`judge-relevance.ts`), never a match on file names.
@@ -8,12 +9,25 @@
  */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import type { MediaClip } from "./media/manifest.ts";
 
 export const MANIFEST_FORMAT = "groveindex-bench/1";
 
+/** What kind of picture an image is: the strata the report scores separately. */
+export const KINDS = [
+  "photo",
+  "screenshot",
+  "diagram",
+  "illustration",
+  "icon",
+  "pixel-art",
+] as const;
+export type Kind = (typeof KINDS)[number];
+
 export const CARD_PROMPT =
-  "Describe this game asset image in one or two plain sentences for a searchable card: what it " +
-  "shows, its subject, materials, colours and style. Do not mention a file name or an asset id.";
+  "Describe this image from a personal media library in one or two plain sentences for a " +
+  "searchable card: what it shows, its subject, setting, colours and style, and any text it " +
+  "shows. Do not mention a file name or an id.";
 
 export interface CardText {
   text: string;
@@ -32,27 +46,33 @@ export interface CardText {
 
 export interface ManifestImage {
   id: string;
-  /** The image's file name in its source pack; it never reaches the vision model. */
+  /** The image's file name on its source page; it never reaches the vision model. */
   file: string;
   /** Pinned download address. */
   url: string;
   sha256: string;
   width: number;
   height: number;
+  license: MediaClip["license"];
+  licenseVersion: string;
+  licenseUrl: string;
+  creator: string;
+  title: string;
+  /** The image's own page, where its licence and credit are stated. */
+  landingUrl: string;
   card?: CardText;
 }
 
 export interface Label {
   image: string;
-  category: string;
-  pack: string;
-  /** 16 for 16-px pixel art. */
-  pixel?: number;
+  kind: Kind;
+  /** What the image shows: images of one kind and group look alike to a person. */
+  group: string;
 }
 
 /**
- * One decision model's answer to "would a game developer searching for this query want this
- * image?", given the query and the image (scaled up as `forVision` does). Written by
+ * One decision model's answer to "would the person searching their own media library for this
+ * query want this image?", given the query and the image (scaled up as `forVision` does). Written by
  * `judge-relevance.ts`; never derived from a file name.
  */
 export interface Judgement {
@@ -83,7 +103,8 @@ export interface PoolRecord {
 
 export interface WrittenQuery {
   id: string;
-  /** A game developer's search, written by a person, never taken from a file name. */
+  /** A person's search of their own media library, written by a person, never taken from a file name. */
+  kind: Kind;
   text: string;
   /**
    * The images judged for this query: the union of the top `POOL_DEPTH` results of every ranking
@@ -131,7 +152,7 @@ export interface WordsLabelOptions {
   embedder?: { id: string; revision: string };
   /**
    * Accept judgements by the offline scripted judge. Only the offline fixture run and tests set it:
-   * on the real manifest its "image" is words about the pack and category, a name match.
+   * on the real manifest its "image" is words about the kind and group, a name match.
    */
   scriptedJudgements?: boolean;
 }
@@ -180,8 +201,8 @@ export function droppedQueries(m: Manifest): WrittenQuery[] {
 export interface Manifest {
   format: typeof MANIFEST_FORMAT;
   description: string;
-  /** Every category and pack of the spike library; the sample must cover each. */
-  strata: { categories: string[]; packs: string[]; minPixel16: number };
+  /** Every kind and group of the library; each must have an image. */
+  strata: { kinds: Kind[]; groups: string[] };
   prompts: Record<string, string>;
   images: ManifestImage[];
   labels: Label[];
@@ -206,6 +227,10 @@ export function checkManifest(m: Manifest, o: { cardsPending?: boolean } = {}): 
     ids.add(i.id);
     if (!/^[0-9a-f]{64}$/.test(i.sha256)) problems.push(`${i.id}: sha256 is not 64 hex digits`);
     if (!/^https:\/\//.test(i.url)) problems.push(`${i.id}: url must be https`);
+    if (i.license !== "CC0" && i.license !== "CC BY")
+      problems.push(`${i.id}: licence ${String(i.license)} is neither CC0 nor CC BY`);
+    if (!/^https:\/\//.test(i.licenseUrl)) problems.push(`${i.id}: licenseUrl must be https`);
+    if (!/^https:\/\//.test(i.landingUrl)) problems.push(`${i.id}: landingUrl must be https`);
     if (!i.card) {
       if (!cardsPending) problems.push(`${i.id}: no card text`);
     } else {
@@ -220,24 +245,23 @@ export function checkManifest(m: Manifest, o: { cardsPending?: boolean } = {}): 
   for (const l of m.labels) {
     known(l.image, "label");
     labelled.set(l.image, l);
-    if (!m.strata.categories.includes(l.category))
-      problems.push(`label ${l.image}: category ${l.category} is not a stratum`);
-    if (!m.strata.packs.includes(l.pack))
-      problems.push(`label ${l.image}: pack ${l.pack} is not a stratum`);
+    if (!m.strata.kinds.includes(l.kind))
+      problems.push(`label ${l.image}: kind ${l.kind} is not a stratum`);
+    if (!m.strata.groups.includes(l.group))
+      problems.push(`label ${l.image}: group ${l.group} is not a stratum`);
   }
   for (const i of m.images) if (!labelled.has(i.id)) problems.push(`${i.id} has no label`);
-  for (const c of m.strata.categories)
-    if (!m.labels.some((l) => l.category === c)) problems.push(`category ${c} has no image`);
-  for (const p of m.strata.packs)
-    if (!m.labels.some((l) => l.pack === p)) problems.push(`pack ${p} has no image`);
-  const pixel16 = m.labels.filter((l) => l.pixel === 16).length;
-  if (pixel16 < m.strata.minPixel16)
-    problems.push(`only ${pixel16} 16-px pixel-art images, need ${m.strata.minPixel16}`);
+  for (const k of m.strata.kinds)
+    if (!m.labels.some((l) => l.kind === k)) problems.push(`kind ${k} has no image`);
+  for (const g of m.strata.groups)
+    if (!m.labels.some((l) => l.group === g)) problems.push(`group ${g} has no image`);
   for (const q of m.lookQueries) known(q, "look query");
   const queryIds = new Set<string>();
   for (const q of m.writtenQueries) {
     if (queryIds.has(q.id)) problems.push(`duplicate written query ${q.id}`);
     queryIds.add(q.id);
+    if (!(KINDS as readonly string[]).includes(q.kind))
+      problems.push(`written query ${q.id}: kind ${String(q.kind)} is not a known kind`);
     for (const r of q.relevant ?? []) known(r, `written query ${q.id}`);
     for (const c of q.candidates ?? []) known(c, `written query ${q.id}`);
     const candidates = new Set(q.candidates ?? []);
@@ -257,6 +281,53 @@ export function checkManifest(m: Manifest, o: { cardsPending?: boolean } = {}): 
     }
   }
   return problems;
+}
+
+/** The smallest library: images, and per group. */
+export const MIN_IMAGES = 300;
+export const MIN_GROUP_IMAGES = 3;
+
+/**
+ * Why the library is not the one the bench is set on: fewer than `MIN_IMAGES` images, a kind
+ * missing, a kind holding more than a quarter of the images (pixel art more than a sixth), or a
+ * group of fewer than `MIN_GROUP_IMAGES`. Empty means it is.
+ */
+export function libraryProblems(m: Manifest): string[] {
+  const problems: string[] = [];
+  const total = m.images.length;
+  if (total < MIN_IMAGES) problems.push(`only ${total} images, need ${MIN_IMAGES}`);
+  const byKind = new Map<string, number>(KINDS.map((k) => [k, 0]));
+  const byGroup = new Map<string, number>();
+  for (const l of m.labels) {
+    byKind.set(l.kind, (byKind.get(l.kind) ?? 0) + 1);
+    byGroup.set(l.group, (byGroup.get(l.group) ?? 0) + 1);
+  }
+  for (const [kind, n] of byKind) {
+    if (n === 0) problems.push(`kind ${kind} has no image`);
+    const share = kind === "pixel-art" ? 6 : 4;
+    if (n * share > total)
+      problems.push(`kind ${kind} holds ${n} of ${total} images, more than 1/${share}`);
+  }
+  for (const [group, n] of byGroup)
+    if (n < MIN_GROUP_IMAGES)
+      problems.push(`group ${group} has ${n} images, need ${MIN_GROUP_IMAGES}`);
+  return problems;
+}
+
+/** The attribution file's text: every image, its title, creator, licence, page and kind. */
+export function attribution(m: Manifest): string {
+  const kind = new Map(m.labels.map((l) => [l.image, l.kind]));
+  const lines = [
+    "# Attribution",
+    "",
+    "Images of the bench library and their licences. They are fetched by URL, checked by sha256 and never committed.",
+    "",
+  ];
+  for (const i of m.images)
+    lines.push(
+      `- "${i.title}" by ${i.creator}, [${i.license} ${i.licenseVersion}](${i.licenseUrl}), ${i.landingUrl} (${kind.get(i.id)}, ${i.file})`,
+    );
+  return `${lines.join("\n")}\n`;
 }
 
 /** A seeded sample of image ids for a person to spot-check. */

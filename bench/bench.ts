@@ -19,16 +19,17 @@ import type { Source, SourceDocument } from "../src/source.ts";
 import type { Fields, FieldValue, Row, Store } from "../src/store.ts";
 import { type Bar, passes } from "./bars.ts";
 import type { ImageSource } from "./fetch.ts";
-import type { LookLibrary } from "./library.ts";
 import {
   droppedQueries,
+  KINDS,
+  type Kind,
   type Label,
   type Manifest,
   type ManifestImage,
   relevantOf,
   wordsLabelProblems,
 } from "./manifest.ts";
-import { mean, percentile, precisionAt5 } from "./metrics.ts";
+import { mean, percentile, precisionAt5, recallAt10, reciprocalRank } from "./metrics.ts";
 
 export interface BenchEntry {
   bar: string;
@@ -81,6 +82,18 @@ export interface BenchReport {
   /** Written queries left out of the by-words score: fewer than `MIN_RELEVANT` judged relevant. */
   dropped: { id: string; text: string; relevant: number }[];
   indexing: IndexingSplit;
+  /**
+   * Recall at 10 and mean reciprocal rank by kind, in `KINDS` order: by look over the kind's look
+   * queries, by words over its written queries not dropped, on the shipped find. A kind with no
+   * queries reports n 0 and 0.
+   */
+  perKind: { kind: Kind; look: KindScore; words: KindScore }[];
+}
+
+export interface KindScore {
+  n: number;
+  recall10: number;
+  mrr: number;
 }
 
 export interface BenchOptions {
@@ -88,11 +101,6 @@ export interface BenchOptions {
   source: ImageSource;
   embedder: Embedder;
   bars: Map<string, Bar>;
-  /**
-   * The library the by-look measures search: the full library their bars were set on. The
-   * manifest's look queries must be in it. Defaults to the manifest's own images and labels.
-   */
-  lookLibrary?: LookLibrary;
   padTo?: number;
   /** Count of timed queries per speed measure. */
   timedQueries?: number;
@@ -199,8 +207,8 @@ function timedStore(store: Store, t: Timings): Store {
 
 /** The fields of every bench collection. */
 export const BENCH_FIELDS = {
-  category: "string",
-  pack: "string",
+  kind: "string",
+  group: "string",
   tags: "strings",
 } as const satisfies Fields;
 
@@ -309,7 +317,7 @@ function folderSource(
 
 /**
  * Writes `images` into a new work tree `<root>/<name>` and opens an index of it, collection
- * `name`, in the bench's store. Each image carries its label's category and pack as fields and
+ * `name`, in the bench's store. Each image carries its label's kind and group as fields and
  * tags; with `cardText` its written card text is its text.
  */
 export async function benchTree(
@@ -342,7 +350,7 @@ export async function benchTree(
       path,
       id: image.id,
       uri: `bench://${collection}/${image.id}`,
-      fields: { category: l.category, pack: l.pack, tags: [l.category, l.pack] },
+      fields: { kind: l.kind, group: l.group, tags: [l.kind, l.group] },
       ...(o.cardText && { text: image.card?.text ?? "" }),
     });
   }
@@ -421,7 +429,18 @@ function prng(seed: number): () => number {
   };
 }
 
-const VOCAB = ["stone", "wood", "gold", "red", "blue", "sprite", "tile", "icon", "forest", "ruin"];
+const VOCAB = [
+  "stone",
+  "wood",
+  "gold",
+  "red",
+  "blue",
+  "river",
+  "bridge",
+  "chart",
+  "forest",
+  "ruin",
+];
 
 const paddingKey = (collection: string, i: number): string => `${collection}:pad-${i}#`;
 
@@ -447,7 +466,7 @@ function paddingRows(
       view: "",
       viewKind: "image",
       text: `${VOCAB[i % 10]} ${VOCAB[(i * 7) % 10]} padding ${i}`,
-      fields: { category: "pad", pack: "pad", tags: [] },
+      fields: { kind: "pad", group: "pad", tags: [] },
       vectors: { [embedderId]: unit() },
     });
   }
@@ -470,10 +489,9 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
     throw new Error(
       `the written queries cannot be scored by words:\n${labelProblems.slice(0, 10).join("\n")}`,
     );
-  const look = o.lookLibrary ?? { images: manifest.images, labels: manifest.labels };
-  const lookLabel = new Map<string, Label>(look.labels.map((l) => [l.image, l]));
+  const labelOf = new Map<string, Label>(manifest.labels.map((l) => [l.image, l]));
   for (const id of manifest.lookQueries) {
-    if (!lookLabel.has(id)) throw new Error(`look query ${id} is not in the look library`);
+    if (!labelOf.has(id)) throw new Error(`look query ${id} has no label`);
   }
   const dropped = droppedQueries(manifest);
   const droppedIds = new Set(dropped.map((q) => q.id));
@@ -529,42 +547,40 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
       embeddedTexts: t.embeddedTexts - before.embeddedTexts,
     };
 
-    // By look, in the look library: the full library the by-look bars were set on
-    // (docs/bench.md), synced in a store of its own so that the speed bars below time a store of
-    // exactly padTo rows. Each query is a find like the image's id; the query image is left out
-    // of its own results.
+    // By look: the labelled library again, in a store of its own so that the speed bars below time
+    // a store of exactly padTo rows. Each query is a find like the image's id; the query image is
+    // left out of its own results.
     lookBench = await openBench(embedder);
     const lookTree = await benchTree(lookBench, {
       name: "bench-look",
-      images: look.images,
-      labels: look.labels,
+      images: manifest.images,
+      labels: manifest.labels,
       source: o.source,
       cardText: false,
     });
     await syncSource(lookTree.index, lookTree.source);
-    const shareCategory: number[] = [];
-    const pixelRecall: number[] = [];
-    const recall: number[] = [];
+    const shareKind: number[] = [];
+    const looks = new Map<Kind, { recall: number[]; mrr: number[] }>(
+      KINDS.map((k) => [k, { recall: [], mrr: [] }]),
+    );
     for (const id of manifest.lookQueries) {
-      const l = lookLabel.get(id) as Label;
+      const l = labelOf.get(id) as Label;
       const ranked = (await find(lookTree, { like: { id }, limit: 11 })).filter((n) => n !== id);
       const top5 = ranked.slice(0, 5);
-      const ok = top5.filter((n) => lookLabel.get(n)?.category === l.category).length >= 3 ? 1 : 0;
-      shareCategory.push(ok);
-      // Relevant: the other images of the same pack and category, as the spike measured it.
-      const relevant = look.labels.filter(
-        (x) => x.image !== id && x.category === l.category && x.pack === l.pack,
-      );
+      shareKind.push(top5.filter((n) => labelOf.get(n)?.kind === l.kind).length >= 3 ? 1 : 0);
+      // Relevant: the other images of the same kind and group.
+      const relevant = manifest.labels
+        .filter((x) => x.image !== id && x.kind === l.kind && x.group === l.group)
+        .map((x) => x.image);
       if (relevant.length > 0) {
-        const top10 = new Set(ranked.slice(0, 10));
-        const found = relevant.filter((r) => top10.has(r.image)).length;
-        const r = found / Math.min(10, relevant.length);
-        recall.push(r);
-        if (l.pixel === 16) pixelRecall.push(r);
+        looks.get(l.kind)?.recall.push(recallAt10(ranked, relevant));
+        looks.get(l.kind)?.mrr.push(reciprocalRank(ranked, relevant));
       }
     }
-    entry("look-category", mean(shareCategory), shareCategory.length);
-    entry("look-recall10", mean(recall), recall.length);
+    const allRecall = KINDS.flatMap((k) => looks.get(k)?.recall ?? []);
+    const pixelRecall = looks.get("pixel-art")?.recall ?? [];
+    entry("look-category", mean(shareKind), shareKind.length);
+    entry("look-recall10", mean(allRecall), allRecall.length);
     entry("look-pixel16", mean(pixelRecall), pixelRecall.length);
     await lookBench.close();
     lookBench = undefined;
@@ -585,6 +601,28 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
     const shipP = await p5((text) => find(words, { words: text, limit: 5 }));
     entry("words-image-p5", mean(imgP), imgP.length);
     entry("words-shipped-p5", mean(shipP), shipP.length);
+    const wordScores = new Map<Kind, { recall: number[]; mrr: number[] }>(
+      KINDS.map((k) => [k, { recall: [], mrr: [] }]),
+    );
+    for (const q of manifest.writtenQueries) {
+      if (droppedIds.has(q.id)) continue;
+      const top = await find(words, { words: q.text, limit: 10 });
+      wordScores.get(q.kind)?.recall.push(recallAt10(top, relevantOf(q)));
+      wordScores.get(q.kind)?.mrr.push(reciprocalRank(top, relevantOf(q)));
+    }
+    const perKind = KINDS.map((kind) => {
+      const look = looks.get(kind) as { recall: number[]; mrr: number[] };
+      const w = wordScores.get(kind) as { recall: number[]; mrr: number[] };
+      return {
+        kind,
+        look: {
+          n: look.recall.length,
+          recall10: round(mean(look.recall)),
+          mrr: round(mean(look.mrr)),
+        },
+        words: { n: w.recall.length, recall10: round(mean(w.recall)), mrr: round(mean(w.mrr)) },
+      };
+    });
 
     // Filters return only matching documents; an index rebuilt from the same source answers
     // identically. Both ranked by the first image's look.
@@ -602,23 +640,23 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
       },
     );
     await syncSource(again.index, again.source);
-    const categories = [...new Set(manifest.labels.map((l) => l.category))];
-    const categoryOf = new Map(manifest.labels.map((l) => [l.image, l.category]));
+    const kinds = [...new Set(manifest.labels.map((l) => l.kind))];
+    const kindOf = new Map(manifest.labels.map((l) => [l.image, l.kind]));
     const first = manifest.images[0];
     let checks = 0;
     let good = 0;
-    for (const category of first ? categories : []) {
+    for (const kind of first ? kinds : []) {
       for (const op of ["=", "!="] as const) {
         checks++;
         const q: FindQuery = {
           like: { id: (first as ManifestImage).id },
-          where: [`category${op}${category}`],
+          where: [`kind${op}${kind}`],
           limit: 1000,
         };
         const hits = await find(words, q);
         const same = await find(again, q);
         const matches = (id: string) =>
-          op === "=" ? categoryOf.get(id) === category : categoryOf.get(id) !== category;
+          op === "=" ? kindOf.get(id) === kind : kindOf.get(id) !== kind;
         const expected = manifest.images.filter((i) => matches(i.id)).length;
         if (
           hits.every(matches) &&
@@ -651,7 +689,7 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
     const textMs: number[] = [];
     for (let i = 0; i < timed; i++) {
       const t1 = performance.now();
-      await find(words, { words: queries[i % queries.length] ?? "tile", limit: 10 });
+      await find(words, { words: queries[i % queries.length] ?? "image", limit: 10 });
       textMs.push(performance.now() - t1);
     }
     const imageMs: number[] = [];
@@ -690,7 +728,7 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
     const freshMs: number[] = [];
     for (let i = 0; i < timed; i++) {
       const t1 = performance.now();
-      await find(words, { words: queries[i % queries.length] ?? "tile", limit: 10 });
+      await find(words, { words: queries[i % queries.length] ?? "image", limit: 10 });
       freshMs.push(performance.now() - t1);
     }
     entry("text-query-p95", percentile(textMs, 0.95), textMs.length, true);
@@ -746,6 +784,7 @@ export async function runBench(o: BenchOptions): Promise<BenchReport> {
       paddedTo: padTo,
       dropped: dropped.map((q) => ({ id: q.id, text: q.text, relevant: relevantOf(q).length })),
       indexing,
+      perKind,
     };
   } finally {
     if (freshBench) await freshBench.close();
@@ -763,10 +802,11 @@ export function missedBars(r: BenchReport): BenchEntry[] {
   return r.entries.filter((e) => !e.pass && e.reference !== false);
 }
 
-/** One JSON line per bar, then the dropped written queries, the indexing split and the machine. */
+/** One JSON line per bar, the per-kind scores, then the dropped written queries, the indexing split and the machine. */
 export function formatReport(r: BenchReport): string[] {
   return [
     ...r.entries.map((e) => JSON.stringify(e)),
+    JSON.stringify({ perKind: r.perKind }),
     JSON.stringify({ dropped: r.dropped }),
     JSON.stringify({ indexing: r.indexing }),
     JSON.stringify({
