@@ -14,7 +14,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { Tenant, type TenantOptions } from "./tenant.ts";
-import type { BlobSource } from "./blob-source.ts";
+import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import {
   type Index,
@@ -95,36 +95,14 @@ const byteless = (v: SyncView): boolean =>
 const blobKindOf = (kind: ViewKind | undefined): "image" | "audio" =>
   modalityOf(kind) === "audio" ? "audio" : "image";
 
-async function readBlob(
-  source: BlobSource,
-  p: { id?: string; view?: string; sha256: string },
-): Promise<Uint8Array> {
-  checkDeadline();
-  const read = await source.read(p.sha256);
-  checkDeadline();
-  if (!read.found && read.reason === "mismatch") {
-    throw new GroveIndexError("hash_mismatch", `The blob source's bytes for ${p.sha256} differ.`, {
-      details: { sha256: p.sha256, actual: read.actual, id: p.id, view: p.view },
-    });
-  }
-  if (!read.found) {
-    throw new GroveIndexError(
-      "hash_unresolvable",
-      `The blob source ${read.reason === "missing" ? "lacks" : "refuses"} ${p.sha256}.`,
-      {
-        hint: "Put the bytes at sha256/<hash> in the blob source, or send the view's bytes.",
-        details: { sha256: p.sha256, reason: read.reason, id: p.id, view: p.view },
-      },
-    );
-  }
-  return read.bytes;
-}
-
 async function readView(
   source: BlobSource,
   p: { id: string; view: string; sha256: string },
 ): Promise<string> {
-  return toBase64(await readBlob(source, p));
+  checkDeadline();
+  const bytes = await readBlob(source, p);
+  checkDeadline();
+  return toBase64(bytes);
 }
 
 async function resolvePut(
@@ -461,7 +439,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           if (!tenant.blobs || !(await index.hasMedia?.(media))) {
             return fail("hash_unresolvable", "No such media.", 404);
           }
+          checkDeadline();
           const bytes = await readBlob(tenant.blobs, { sha256: media.sha256 });
+          checkDeadline();
           return new Response(new Uint8Array(bytes), {
             headers: { "Content-Type": "application/octet-stream" },
           });

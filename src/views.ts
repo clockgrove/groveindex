@@ -228,8 +228,12 @@ export function viewsOf(
         },
       );
     }
-    const at = markdown.indexOf(asset.name);
-    const anchor = at < 0 ? undefined : anchorAt(at, everySegment);
+    const explicit = asset.anchor === undefined ? undefined : anchorById.get(asset.anchor);
+    let anchor = explicit && viewAnchor(explicit);
+    if (!anchor) {
+      const at = markdown.indexOf(asset.name);
+      if (at >= 0) anchor = anchorAt(at, everySegment);
+    }
     images.push({
       view: `i${m++}`,
       kind: "image",
