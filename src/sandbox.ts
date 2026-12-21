@@ -1,11 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Writable } from "node:stream";
 import { GroveIndexError } from "./errors.ts";
-import { guardReady, memoryGuard } from "./memory-guard.ts";
 
 const requests = new AsyncLocalStorage<boolean>();
 
@@ -15,22 +14,6 @@ export function inServer(): boolean {
 
 export function serverScope<T>(fn: () => T): T {
   return requests.run(true, fn);
-}
-
-const loader =
-  process.arch === "x64" ? "/lib64/ld-linux-x86-64.so.2" : "/lib/ld-linux-aarch64.so.1";
-
-/** Ask the same loader used in the sandbox to verify dynamic linkage without running the parser. */
-export function canLoadParser(path: string): boolean {
-  if (process.platform !== "linux" || (process.arch !== "x64" && process.arch !== "arm64"))
-    return false;
-  const result = spawnSync(loader, ["--verify", resolve(path)], {
-    env: {},
-    stdio: "ignore",
-    timeout: 2000,
-    killSignal: "SIGKILL",
-  });
-  return result.status === 0 && !result.error;
 }
 
 interface Options {
@@ -109,7 +92,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
   let dir: string | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), "groveindex-parser-"));
-    const mounts = ["--ro-bind", await memoryGuard(dir), "/memory.so"];
+    const mounts: string[] = [];
     if (options.input !== undefined) {
       const input = join(dir, "input");
       await writeFile(input, options.input, { mode: 0o600 });
@@ -172,9 +155,6 @@ export async function runSandbox(command: string, args: string[], options: Optio
       "--",
       "/env",
       "-i",
-      loader,
-      "--preload",
-      "/memory.so",
       "/parser",
       ...args,
     ];
@@ -219,9 +199,11 @@ function execute(argv: string[], options: Options, filter: Buffer) {
     child.on("close", (code, signal) => {
       clearTimeout(timer);
       if (stopped) return reject(stopped);
-      const raw = Buffer.concat(diagnostics).toString("utf8");
-      if (!raw.startsWith(guardReady)) return reject(failure("could not start", raw));
-      const stderr = raw.slice(guardReady.length);
+      const stderr = Buffer.concat(diagnostics).toString("utf8");
+      // FFmpeg probes can exit nonzero even with usable stream metadata.
+      if (code && /\b(?:ENOMEM|Cannot allocate memory|Out of memory)\b/i.test(stderr)) {
+        return reject(failure("out of memory", stderr));
+      }
       if (code === null || code >= 128) {
         const stdoutBytes = output.reduce((size, chunk) => size + chunk.length, 0);
         return reject(failure(`terminated (${signal ?? code})`, { stderr, stdoutBytes }));

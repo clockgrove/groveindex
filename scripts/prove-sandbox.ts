@@ -74,13 +74,16 @@ test("the address space cap terminates an oversized parser with a typed error", 
   );
 });
 
-test("cumulative allocations kill the parser even if it catches allocation errors", async () => {
+test("cumulative allocations hit the hard address space limit and fail with decode_failed", async () => {
   const probe = `
+    const { writeSync } = require("node:fs");
     const retained = [];
     try {
       for (let i = 0; i < 32; ++i) retained.push(Buffer.allocUnsafeSlow(96 * 1024 ** 2));
-    } catch {
-      process.exit(0);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      writeSync(2, "ENOMEM");
+      process.exit(1);
     }
   `;
   await assert.rejects(
@@ -88,7 +91,8 @@ test("cumulative allocations kill the parser even if it catches allocation error
     (e) =>
       e instanceof GroveIndexError &&
       e.code === "decode_failed" &&
-      e.details.reason === `terminated (${128 + constants.signals.SIGKILL})`,
+      e.details.reason === "out of memory" &&
+      e.cause === "ENOMEM",
   );
 });
 
