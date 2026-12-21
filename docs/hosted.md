@@ -4,7 +4,7 @@ GroveIndex can send what it indexes to a hosted embedding service, and reads the
 
 ```sh
 export OPENAI_API_KEY=...   # your key, read only from this variable
-gidx index ~/photos --embedder openai/openai/text-embedding-3-large --embedder-key-env OPENAI_API_KEY
+gidx index ~/documents --embedder openai/openai/text-embedding-3-large --embedder-key-env OPENAI_API_KEY --allow-retention
 ```
 
 ## Choose one
@@ -19,11 +19,53 @@ const embedder = hostedEmbedder({
   vendor: "voyage",
   model: "voyage-4",
   key: { keyEnv: "VOYAGE_API_KEY" }, // the variable's name, never the key
+  retention: "provider-terms", // required for the direct Voyage route
   dimension: 512, // optional, from the model's allowed dimensions
   region: "us-east-1", // bedrock only, required there
 });
 await index.find({ words: "red lantern", embedQuery: true });
 ```
+
+## Cloudflare Workers AI
+
+Set the account id, gateway id and API token in your environment. Give the token [AI Gateway Run access](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) to the named gateway. The CLI reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` and takes the token variable's name from `--embedder-key-env`.
+
+```sh
+gidx index ~/documents --embedder cloudflare/qwen/qwen3-embedding-0.6b --embedder-key-env CLOUDFLARE_API_TOKEN
+```
+
+Use `--embedder cloudflare/google/embeddinggemma-2 --embedder-key-env CLOUDFLARE_API_TOKEN` to include media. The CLI’s `--space` option sends only text and transcripts, even for EmbeddingGemma 2.
+
+In TypeScript you can name other variables. Omit `accountIdEnv` and `gatewayIdEnv` to use the CLI defaults.
+
+```ts
+import { hostedEmbedder } from "@clockgrove/groveindex";
+
+const embedder = hostedEmbedder({
+  route: "cloudflare",
+  vendor: "google",
+  model: "embeddinggemma-2",
+  key: { keyEnv: "CLOUDFLARE_API_TOKEN" },
+  accountIdEnv: "MY_ACCOUNT_ID",
+  gatewayIdEnv: "MY_GATEWAY_ID",
+});
+```
+
+The route uses built-in fetch to send one input per request to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run/@cf/<vendor>/<model>` with a bearer token and the `cf-aig-gateway-id` header. Prefix a model below with `cloudflare/` for its GroveIndex id. Each link gives Cloudflare's model details and US dollar rate per million input tokens.
+
+| Vendor/model                                                                                           | Inputs                    | Dimensions                 | Tokens         | USD per million |
+| ------------------------------------------------------------------------------------------------------ | ------------------------- | -------------------------- | -------------- | --------------- |
+| [baai/bge-small-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-small-en-v1.5/)       | text                      | 384                        | 512 maximum    | 0.0202          |
+| [baai/bge-base-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-base-en-v1.5/)         | text                      | 768                        | 512 maximum    | 0.0666          |
+| [baai/bge-large-en-v1.5](https://developers.cloudflare.com/workers-ai/models/bge-large-en-v1.5/)       | text                      | 1024                       | 512 maximum    | 0.204           |
+| [baai/bge-m3](https://developers.cloudflare.com/workers-ai/models/bge-m3/)                             | text                      | 1024                       | 60,000 context | 0.0118          |
+| [pfnet/plamo-embedding-1b](https://developers.cloudflare.com/workers-ai/models/plamo-embedding-1b/)    | text                      | 2048                       | 4,096 context  | 0.0186          |
+| [qwen/qwen3-embedding-0.6b](https://developers.cloudflare.com/workers-ai/models/qwen3-embedding-0.6b/) | text                      | 1024                       | 8,192 context  | 0.0118          |
+| [google/embeddinggemma-2](https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/)       | text, image, audio, video | 768 default, 128, 256, 512 | 8,192 context  | 0.0017          |
+
+Use the per-input maximum where Cloudflare gives one. For example, BGE Base accepts 512 tokens per input even though its context window is 153,600. Cloudflare lists only a context window for BGE-M3. The [BGE-M3 model card](https://huggingface.co/BAAI/bge-m3) gives an 8,192-token sequence length and the vector size. The [Qwen model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) supplies the vector size and [PLaMo's](https://huggingface.co/pfnet/plamo-embedding-1b) supplies both size and context.
+
+EmbeddingGemma 2 counts media against the same token budget as text. Cloudflare gives approximate media token counts. `pending()` reports `"unknown"` when the exact token count is unavailable, including for media. For text, pass the model's tokenizer as `countTokens` to price a sync before sending it.
 
 ## Bedrock
 
@@ -32,6 +74,7 @@ A `bedrock` embedder takes a Bedrock API key from a variable, or on `bedrock` on
 ```ts
 const bedrock = hostedEmbedder({
   route: "bedrock",
+  retention: "provider-terms",
   vendor: "amazon",
   model: "amazon.nova-2-multimodal-embeddings-v1:0",
   key: { profile: "work" }, // or { keyEnv: "BEDROCK_API_KEY" }
@@ -46,7 +89,7 @@ Any other dimension fails as `invalid_input` before any request. The client is g
 
 ## A hosted space beside the local one
 
-To search long text and transcripts by meaning while images stay in the local space, keep the local `embedder` and add the hosted one to `spaces`: `spaces: [hostedEmbedder({ route: "openai", vendor: "openai", model: "text-embedding-3-large", key: { keyEnv: "OPENAI_KEY" } })]`, or `--space openai/openai/text-embedding-3-large --space-key-env OPENAI_KEY`. It gets `text` and `transcript` views and each document's text; a find by words (with `embedQuery: true` or `--embed-query`) ranks them beside full text and images. `status({ checkDrift: true })` or `gidx status --check-drift` embeds a stored canary text again and reports each hosted space's cosine to the first, `null` when none is stored yet.
+To search long text and transcripts by meaning while images stay in the local space, keep the local `embedder` and add the hosted one to `spaces`: `spaces: [hostedEmbedder({ route: "cloudflare", vendor: "qwen", model: "qwen3-embedding-0.6b", key: { keyEnv: "CLOUDFLARE_API_TOKEN" } })]`, or `--space cloudflare/qwen/qwen3-embedding-0.6b --space-key-env CLOUDFLARE_API_TOKEN`. It gets `text` and `transcript` views and each document's text; a find by words (with `embedQuery: true` or `--embed-query`) ranks them beside full text and images. `status({ checkDrift: true })` or `gidx status --check-drift` embeds a stored canary text again and reports each hosted space's cosine to the first, `null` when none is stored yet.
 
 ## Ids, errors and prices
 
@@ -60,6 +103,7 @@ The `twelvelabs` route needs `twelvelabs-js@1.3.8` installed beside GroveIndex, 
 
 A hosted embedder sends its route the key from the variable named and the inputs it embeds. Indexing sends each changed view of a kind the space takes (a document's views are of five kinds: `image`, `audio`, `video`, `transcript` and `text`). A query is sent only with `embedQuery`, `--embed-query` or the MCP `find` flag `embedQuery`; otherwise words rank by full text and examples by content hash. Public search (`gidx public`, `find_public`, `searchPublic`) refuses a hosted embedder unless asked the same way, since it would send the words, every thumbnail and the example image. `pending()` sends nothing. Per route:
 
+- `cloudflare`: text, and for EmbeddingGemma 2 also image, audio and video bytes, to Workers AI through the named Cloudflare AI Gateway. The default `"zero"` asks the gateway to skip content logging and bypass caching. With `"provider-terms"`, the gateway’s settings apply. See [Cloudflare retention and exceptions](privacy.md#cloudflare-workers-ai).
 - `gateway`: texts only, to the Vercel AI Gateway (`ai-gateway.vercel.sh`). Under `retention: "zero"` (the default), every request sets the Gateway's `zeroDataRetention` and `disallowPromptTraining` options and pins no host, so the Gateway sends it to a host that serves the model with zero data retention, which may be another than the model's maker (such as Azure for OpenAI's models and Vertex for Google's). A model that no Gateway host serves with zero data retention fails as it does without the option. Under `retention: "provider-terms"`, `zeroDataRetention` is omitted and `disallowPromptTraining` is still sent.
 - `openrouter`: texts, and image, audio and video bytes for the kinds the model takes, to `openrouter.ai`, with `dimensions` unless the catalog lists one fixed size. The one provider [OpenRouter embedding models](openrouter.md) lists as pinned is sent with fallbacks off and, under `retention: "zero"`, `zdr: true`; for open-weight models it is a host other than the model's maker.
 - `openai`: texts to `api.openai.com`; `google`: texts, image bytes, and audio and video clips as inline bytes, to `generativelanguage.googleapis.com`; `mistral`: texts, and image bytes (data URIs) for `mistral-multimodal-embed`, to `api.mistral.ai`.

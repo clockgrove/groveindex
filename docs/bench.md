@@ -217,6 +217,32 @@ Where every query or clip succeeded, the standard error is zero, so the bar is i
 
 The workflow's matrix runs CLAP htsat-unfused at fp32 and q8 and scene thresholds 0.3, 0.4 and 0.5, each held to these bars.
 
+## Workers AI through Cloudflare AI Gateway
+
+Both benches keep their local run and add a hosted comparison only with `--cloudflare`. Search combines Qwen3 Embedding 0.6B card-text vectors with full text for `words-shipped-p5`. The media run uses EmbeddingGemma 2 in place of both SigLIP2 and CLAP, keeping the local transcriber. The video scores cover retrieval using extracted views, including frames. The bench sends no whole video to Workers AI.
+
+Run the checks offline without credentials:
+
+```sh
+node bench/run.ts --fixture --pad 100 --cloudflare replay
+node bench/media/run.ts --fixture --cloudflare replay
+```
+
+**Synthetic fixture results.** Replay without a recording returns the same vector for every Cloudflare request. Local models are scripted. The media fixture uses six solid-colour PNGs in place of video frames. These scores check indexing, ranking and bar comparisons. Live model quality is unmeasured. Search scored 0.958 over six queries against a minimum P@5 of 0.65. Media exits 1 because both sound and speech miss the moment bar and video misses the MRR and moment bars.
+
+| EmbeddingGemma 2 fixture | Recall@10 / minimum | MRR / minimum | Moment / minimum |
+| ------------------------ | ------------------- | ------------- | ---------------- |
+| Sound                    | 1.000 / 0.85        | 1.000 / 0.55  | 0.667 / 0.90     |
+| Speech                   | 1.000 / 0.85        | 0.833 / 0.50  | 0.667 / 0.85     |
+| Video                    | 1.000 / 0.85        | 0.792 / 0.80  | 0.250 / 0.65     |
+
+For a paid run on the labelled sets, set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_API_TOKEN` as in [Hosted embedders](hosted.md#cloudflare-workers-ai). These commands send benchmark inputs and queries to Workers AI and save hashes and vectors locally. Use new paths and protect the recordings as index data. Omit `--cloudflare-recording` and its path to run without saving. To repeat the comparisons from saved vectors, change `live` to `replay` with the same inputs and recording paths. A missing request fails replay.
+
+```sh
+node bench/run.ts --embedder siglip2 --models <dir> --cloudflare live --cloudflare-recording search-vectors.json
+node bench/media/run.ts --embedder siglip2 --models <dir> --cloudflare live --cloudflare-recording media-vectors.json
+```
+
 ## Store
 
 The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 0.42.1 with its `apache-arrow` peer pinned exactly (see `package.json`). It is the store callers get from `openIndex` by default. Nothing in the bench uses another store.
