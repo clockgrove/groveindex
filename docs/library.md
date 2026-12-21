@@ -253,7 +253,9 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 | `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                |
 | `RRF_K`                      | The fusion constant, 60                                                                                                                                                                                                                                                                        |
 
-When only one index has hits, `findAcross` uses its list directly unless an example resolved to vectors in several spaces. In that case it groups the vectors by the example's original position in `like` before fusion, so the example still counts as one input.
+Each example counts as one input across all its spaces. When only one index has hits, `findAcross` preserves the order of a direct `find` with the same inputs and limit.
+
+With multiple indexes, `findAcross` uses Reciprocal Rank Fusion even when only one index has hits. For a single ranking, the first hit scores 1/61 and the second scores 1/62. With just one index supplied, `findAcross` returns its `find` result directly.
 
 ## Embedders and transcribers
 
