@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { PNG } from "pngjs";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -17,11 +18,16 @@ it("pages stored documents and resolves examples and rank only among matching ro
     index.close();
     await cleanup(dir);
   });
+  function image(id: string) {
+    const png = new PNG({ width: 1, height: 1 });
+    png.data.set([id.charCodeAt(0), 0, 0, 255]);
+    return PNG.sync.write(png);
+  }
   await index.put(
     ["c", "a", "b", "d"].map((id) => ({
       id,
       uri: "urn:" + id,
-      bytes: Buffer.from(id).toString("base64"),
+      bytes: image(id).toString("base64"),
       mediaType: "image/png",
       fields: id === "d" ? {} : { groupName: id === "b" ? "hidden" : "shown" },
     })),
@@ -39,7 +45,7 @@ it("pages stored documents and resolves examples and rank only among matching ro
   assert.equal(await index.get({ filter, id: "b" }), null);
   assert.equal(await index.get({ filter, id: "d" }), null);
   assert.deepEqual(await index.rank({ ids: ["a", "b", "d"], filter }), { members: 1, ranking: [] });
-  const hash = (id: string) => sha256Hex(Buffer.from(id));
+  const hash = (id: string) => sha256Hex(image(id));
   assert.equal(await index.hasMedia({ sha256: hash("b"), filter }), false);
   assert.equal(await index.hasMedia({ sha256: hash("a"), filter }), true);
   for (const like of [{ id: "b" }, { uri: "urn:b" }, { sha256: hash("b") }]) {
