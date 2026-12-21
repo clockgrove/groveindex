@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { webPageDir, webSource } from "../src/web/source.ts";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { serverScope } from "../src/sandbox.ts";
 import { playwrightCapture } from "../src/web/playwright.ts";
 import { DEFAULT_VIEWPORT } from "../src/web/capture.ts";
@@ -66,4 +66,70 @@ test("server capture refuses remote browsers and channels with a typed error", a
       },
     );
   }
+});
+
+async function serveDocument(t: TestContext, body: Buffer, contentType: string) {
+  const server = createServer((_, res) => {
+    res.setHeader("Content-Type", contentType);
+    res.end(body);
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    server.close();
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const url = "http://127.0.0.1:" + addr.port + "/";
+  const stateDir = await mkdtemp(join(tmpdir(), "web-proof-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  return { url, stateDir };
+}
+
+test("server capture preserves hash routes in navigation and provenance", async (t) => {
+  const { url, stateDir } = await serveDocument(
+    t,
+    Buffer.from(
+      "<script>document.title=location.hash</script><article><p>Content on this route.</p></article>",
+    ),
+    "text/html",
+  );
+  const routes = ["#/books", "#/music"];
+  const source = webSource({
+    stateDir,
+    urls: routes.map((route) => url + route),
+    robots: false,
+    capture: () => playwrightCapture(),
+  });
+  const docs = await serverScope(() => source.list());
+  assert.deepEqual(
+    docs.map((d) => [d.fields?.title, d.fields?.finalUrl, d.provenance?.sourceUri]),
+    routes.map((route) => [route, url + route, url + route]),
+  );
+  const page = await serverScope(() =>
+    playwrightCapture().capture(url + "#/books", { viewport: DEFAULT_VIEWPORT }),
+  );
+  assert.equal(page.title, "#/books");
+  assert.equal(page.finalUrl, url + "#/books");
+});
+
+test("server capture decodes Windows-1252 response bytes in Chromium", async (t) => {
+  const text = "Café serves fresh pastries every morning.";
+  const { url, stateDir } = await serveDocument(
+    t,
+    Buffer.from(`<title>Café</title><article><p>${text}</p></article>`, "latin1"),
+    "text/html; charset=windows-1252",
+  );
+  const source = webSource({
+    stateDir,
+    urls: [url],
+    robots: false,
+    capture: () => playwrightCapture(),
+  });
+  const docs = await serverScope(() => source.list());
+  assert.equal(docs[0]?.fields?.title, "Café");
+  assert.equal(docs[0]?.text, text);
+  const page = await serverScope(() =>
+    playwrightCapture().capture(url, { viewport: DEFAULT_VIEWPORT }),
+  );
+  assert.equal(page.title, "Café");
 });
