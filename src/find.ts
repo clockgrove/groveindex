@@ -647,17 +647,15 @@ export class SearchIndex {
         { hint: "Commit or stash the changes, then index again." },
       );
     }
-    if (!options.rebuild) await this.assertSameEmbedder();
     const lock = await acquireWriteLock(this.dir, { timeoutMs: this.o.lockTimeoutMs });
     const { rebuild, before } = options;
     return this.refreshUnder(
       lock,
-      rebuild || before
-        ? async (store) => {
-            if (rebuild) await startOver(store, this.embedders, this.tree, originOf(this.o.source));
-            await before?.(store);
-          }
-        : undefined,
+      async (store) => {
+        if (rebuild) await startOver(store, this.embedders, this.tree, originOf(this.o.source));
+        else await this.assertSameEmbedder();
+        await before?.(store);
+      },
       true,
     );
   }

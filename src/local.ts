@@ -346,9 +346,9 @@ export class LocalIndex implements Index {
     const docs = this.documents(req);
     const origin = this.originOf(req);
     this.checkVectors(req);
-    if (!req.rebuild) await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
+      if (!req.rebuild) await this.engine.assertSameEmbedder();
       await this.heldElsewhere(docs, origin);
       await this.checkTranscriberNamed(req, docs);
       if (req.rebuild) await startOver(this.store, this.spaces, this.collection, origin);
@@ -865,9 +865,9 @@ export class LocalIndex implements Index {
       docs.push(source);
       canonical.set(source.id, loaded);
     }
-    await this.engine.assertSameEmbedder();
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
+      await this.engine.assertSameEmbedder();
       await this.heldElsewhere(docs, PUSH_ORIGIN);
       const all = await this.store.sources(this.collection);
       const stale = new Set(
