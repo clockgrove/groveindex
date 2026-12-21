@@ -22,7 +22,14 @@ import {
   viewKind,
   viewSha256,
 } from "./source.ts";
-import type { BuiltFrom, FieldValue, Fields, FilterTerm, Provenance } from "./store.ts";
+import type {
+  BuiltFrom,
+  FieldValue,
+  Fields,
+  FilterTerm,
+  Provenance,
+  SidecarFields,
+} from "./store.ts";
 
 export type { Provenance } from "./store.ts";
 import { transcriberNotNamed } from "./transcriber.ts";
@@ -114,6 +121,7 @@ export interface SyncDocument {
   version: string;
   text?: string;
   fields?: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
   content?: SyncContent;
@@ -145,6 +153,11 @@ export interface HeldViewsResult {
 
 /** `needed` lists the ids whose content the backend still wants. */
 export interface SyncResult {
+  leftOut?: {
+    id: string;
+    field?: string;
+    reason: "invalid_json" | "invalid_value" | "invalid_field" | "reserved_field";
+  }[];
   needed: string[];
   written: number;
   removed: number;
@@ -314,7 +327,7 @@ export interface IndexHit {
   media: ViewKind;
   /** Where in the document that view lies. */
   anchor?: Anchor;
-  fields: Record<string, FieldValue>;
+  fields: Record<string, FieldValue | boolean>;
   text?: string;
   provenance: Provenance;
   metadata?: Record<string, unknown>;
@@ -631,6 +644,7 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     version: d.version,
     ...(d.text !== undefined && { text: d.text }),
     ...(d.fields !== undefined && { fields: d.fields }),
+    ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
     ...(d.provenance !== undefined && { provenance: d.provenance }),
   };
 }
@@ -640,6 +654,7 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
     if (d.text !== undefined) entry.text = d.text;
     if (d.fields !== undefined) entry.fields = d.fields;
+    if (d.sidecar !== undefined) entry.sidecar = d.sidecar;
     if (d.provenance !== undefined) entry.provenance = d.provenance;
     return entry;
   });

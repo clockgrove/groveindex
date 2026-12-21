@@ -18,6 +18,7 @@ import { sha256Hex } from "./source.ts";
 import { checkFields, FIXED_COLUMNS, VECTOR_COLUMN_PREFIX } from "./store.ts";
 import { compileFilter } from "./where.ts";
 import type {
+  SidecarFields,
   BuiltFrom,
   CachedVector,
   CollectionRecord,
@@ -302,7 +303,12 @@ export class LanceStore implements Store {
         viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
         text: r.text ?? null,
         provenance: r.provenance ? JSON.stringify(r.provenance) : null,
-        metadata: r.metadata ? JSON.stringify(r.metadata) : null,
+        // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
+        metadata: r.sidecar
+          ? JSON.stringify([r.metadata ?? null, r.sidecar])
+          : r.metadata
+            ? JSON.stringify(r.metadata)
+            : null,
       };
       for (const n of Object.keys(this.fields)) o[n] = r.fields[n] ?? null;
       for (const s of this.spaces) {
@@ -351,13 +357,36 @@ export class LanceStore implements Store {
     if (present(o.viewKind)) r.viewKind = o.viewKind;
     if (present(o.viewAnchor)) r.anchor = JSON.parse(o.viewAnchor as string);
     if (present(o.provenance)) r.provenance = JSON.parse(o.provenance as string);
-    if (present(o.metadata)) r.metadata = JSON.parse(o.metadata as string);
+    if (present(o.metadata)) {
+      const stored = JSON.parse(o.metadata as string);
+      if (Array.isArray(stored)) {
+        if (stored[0] !== null) r.metadata = stored[0];
+        r.sidecar = stored[1];
+      } else r.metadata = stored;
+    }
     const vectors: Record<string, Float32Array> = {};
     for (const s of this.spaces) {
       if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
     }
     r.vectors = vectors;
     return r as unknown as Row;
+  }
+
+  async sidecars(tree: string): Promise<Map<string, SidecarFields>> {
+    const byId = new Map<string, SidecarFields>();
+    const table = await this.table(this.rowsName, "read");
+    if (!table) return byId;
+    const rows = await table
+      .query()
+      .select(["id", "metadata"])
+      .where(`tree = ${sqlString(tree)} AND metadata IS NOT NULL`)
+      .toArray();
+    for (const row of rows) {
+      if (byId.has(row.id)) continue;
+      const stored = JSON.parse(row.metadata);
+      if (Array.isArray(stored)) byId.set(row.id, stored[1]);
+    }
+    return byId;
   }
 
   async query(q: StoreQuery): Promise<Hit[]> {

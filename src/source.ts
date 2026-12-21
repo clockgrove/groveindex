@@ -5,7 +5,13 @@
 import { createHash } from "node:crypto";
 import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
-import type { FieldValue, Fields, Provenance } from "./store.ts";
+import {
+  checkFields,
+  type FieldValue,
+  type Fields,
+  type Provenance,
+  type SidecarFields,
+} from "./store.ts";
 
 /** The kind of one view of a document. */
 export type ViewKind = "image" | "audio" | "video" | "transcript" | "text";
@@ -33,6 +39,7 @@ export interface SourceDocument {
   /** Full-text indexed and embedded as the text vector; derived from the fields when absent. */
   text?: string;
   fields?: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   provenance?: Omit<Provenance, "origin">;
   metadata?: Record<string, unknown>;
 }
@@ -110,6 +117,11 @@ export function documentText(doc: SourceDocument, fields: Fields): string {
       const v = doc.fields?.[name];
       return type === "number" || v === undefined ? [] : [v].flat();
     })
+    .concat(
+      Object.values(doc.sidecar ?? {})
+        .flat()
+        .filter((v): v is string => typeof v === "string"),
+    )
     .filter((s): s is string => typeof s === "string" && s !== "")
     .join("\n");
 }
@@ -120,12 +132,36 @@ export function documentMeta(doc: SourceDocument, fields: Fields): string {
     .sort()
     .map((name) => [name, doc.fields?.[name] ?? null]);
   return sha256Hex(
-    JSON.stringify({ id: doc.id, uri: doc.uri, text: documentText(doc, fields), fields: values }),
+    JSON.stringify({
+      id: doc.id,
+      uri: doc.uri,
+      text: documentText(doc, fields),
+      fields: values,
+      sidecar: doc.sidecar,
+    }),
   );
 }
 
 /** Throws `invalid_input` for a field the collection did not declare or a value of the wrong type. */
 export function checkDocument(doc: SourceDocument, fields: Fields): void {
+  for (const [name, value] of Object.entries(doc.sidecar ?? {})) {
+    checkFields({ [name]: "string" });
+    if (
+      Object.hasOwn(fields, name) ||
+      !(
+        typeof value === "string" ||
+        typeof value === "boolean" ||
+        Number.isFinite(value) ||
+        (Array.isArray(value) && value.every((v) => typeof v === "string"))
+      )
+    ) {
+      throw new GroveIndexError(
+        "invalid_input",
+        `Document "${doc.id}" has invalid sidecar field "${name}".`,
+        { details: { id: doc.id, field: name } },
+      );
+    }
+  }
   for (const [name, value] of Object.entries(doc.fields ?? {})) {
     const type = fields[name];
     const ok =

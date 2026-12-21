@@ -795,6 +795,7 @@ async function refreshBatch(
         ) as Row["fields"],
         provenance: { ...item.provenance, origin },
         ...(item.metadata && { metadata: item.metadata }),
+        ...(item.sidecar && { sidecar: item.sidecar }),
       };
       const timed: Row[] = [];
       const base = startOf(p.anchor);

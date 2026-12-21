@@ -1,5 +1,5 @@
 import { GroveIndexError } from "./errors.ts";
-import type { FieldType, Fields, FilterTerm, Scalar } from "./store.ts";
+import type { FieldType, Fields, FilterTerm, Scalar, SidecarFields, Store } from "./store.ts";
 
 /** Fixed columns a filter may name besides the declared fields. */
 const FIXED_FILTER_FIELDS = ["id", "uri", "path", "view"] as const;
@@ -26,7 +26,7 @@ function bad(filter: unknown, why: string, fields: Fields): GroveIndexError {
   );
 }
 
-function parseOne(raw: string, fields: Fields): FilterTerm {
+function parts(raw: string, fields: Fields) {
   const m = /[=<>!]/.exec(raw);
   if (!m) throw bad(raw, `Filter "${raw}" has no operator (=, !=, <, >)`, fields);
   const rest = raw.slice(m.index);
@@ -35,6 +35,11 @@ function parseOne(raw: string, fields: Fields): FilterTerm {
   const field = raw.slice(0, m.index).trim();
   const value = rest.slice(op.length).trim();
   if (field === "") throw bad(raw, `Filter "${raw}" has an empty field`, fields);
+  return { field, op, value };
+}
+
+function parseOne(raw: string, fields: Fields): FilterTerm {
+  const { field, op, value } = parts(raw, fields);
   const type = typeOf(field, fields);
   if (type === undefined) throw bad(raw, `Unknown filter field "${field}"`, fields);
   if (type === "strings") {
@@ -55,6 +60,79 @@ function parseOne(raw: string, fields: Fields): FilterTerm {
 
 export function parseWhere(filters: string | string[], fields: Fields): FilterTerm[] {
   return (Array.isArray(filters) ? filters : [filters]).map((f) => parseOne(f, fields));
+}
+
+function matchesSidecar(
+  actual: SidecarFields[string],
+  { op, value }: ReturnType<typeof parts>,
+): boolean {
+  if (Array.isArray(actual)) return op === "=" && actual.includes(value);
+  if (typeof actual === "boolean")
+    return (
+      (value === "true" || value === "false") &&
+      ((op === "=" && actual === (value === "true")) ||
+        (op === "!=" && actual !== (value === "true")))
+    );
+  if (typeof actual === "number" && (!NUMBER.test(value) || !Number.isFinite(Number(value))))
+    return false;
+  const expected = typeof actual === "number" ? Number(value) : value;
+  switch (op) {
+    case "=":
+      return actual === expected;
+    case "!=":
+      return actual !== expected;
+    case "<":
+      return actual < expected;
+    case ">":
+      return actual > expected;
+    case "<=":
+      return typeof actual === "number" && actual <= expected;
+    case ">=":
+      return typeof actual === "number" && actual >= expected;
+  }
+}
+
+/** Resolve per-document field types before taking any ranking's candidate pool. */
+export async function resolveWhere(
+  filters: string | string[],
+  fields: Fields,
+  store: Store,
+  tree: string,
+): Promise<FilterTerm[]> {
+  const terms: FilterTerm[] = [];
+  const dynamic = [];
+  for (const raw of [filters].flat()) {
+    const part = parts(raw, fields);
+    if (typeOf(part.field, fields)) terms.push(parseOne(raw, fields));
+    else dynamic.push({ ...part, raw });
+  }
+  if (dynamic.length === 0) return terms;
+  const sidecars = store.sidecars ? await store.sidecars(tree) : new Map<string, SidecarFields>();
+  if (!store.sidecars) {
+    const all = await store.query({
+      filter: [{ field: "tree", op: "=", value: tree }],
+      limit: Number.MAX_SAFE_INTEGER,
+    });
+    for (const { row } of all) if (row.sidecar) sidecars.set(row.id, row.sidecar);
+  }
+  const known = new Set<string>();
+  const ids: string[] = [];
+  for (const [id, values] of sidecars) {
+    let match = true;
+    for (const part of dynamic) {
+      if (Object.hasOwn(values, part.field)) known.add(part.field);
+      else {
+        match = false;
+        continue;
+      }
+      if (!matchesSidecar(values[part.field]!, part)) match = false;
+    }
+    if (match) ids.push(id);
+  }
+  for (const { raw, field } of dynamic) {
+    if (!known.has(field)) throw bad(raw, `Unknown filter field "${field}"`, fields);
+  }
+  return [...terms, { field: "id", op: "in", value: ids }];
 }
 
 /** Validates structured terms against the declaration; returns them unchanged. */

@@ -12,6 +12,7 @@ export type FieldType = "string" | "number" | "strings" | "version";
 export type Fields = Readonly<Record<string, FieldType>>;
 
 export type FieldValue = string | number | string[];
+export type SidecarFields = Record<string, FieldValue | boolean>;
 
 /** The columns every row has; a declared field never takes one of these names. */
 export const FIXED_COLUMNS = [
@@ -91,6 +92,7 @@ export interface Row {
   text?: string;
   /** The values of the collection's declared fields. */
   fields: Record<string, FieldValue>;
+  sidecar?: SidecarFields;
   provenance?: Provenance;
   metadata?: Record<string, unknown>;
   /** The row's vectors by space; a row has none in a space that does not embed its view. */
@@ -193,6 +195,8 @@ export interface Store {
   removePaths(tree: string, paths: string[]): Promise<void>;
   /** With neither vector nor text, returns filtered rows in key order. */
   query(q: StoreQuery): Promise<Hit[]>;
+  /** When supported, look up sidecars without reading vectors or text. */
+  sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
   builtFrom(tree: string): Promise<BuiltFrom | undefined>;
   sources(tree: string): Promise<SourceRow[]>;
