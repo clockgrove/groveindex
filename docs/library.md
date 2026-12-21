@@ -22,7 +22,7 @@ const index = await openIndex({
 
 | Option          | Required | What it is                                                                                                                                        |
 | --------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dir`           | yes      | The backend's folder. It holds the write lock, and the LanceDB store unless `store` says otherwise.                                               |
+| `dir`           | yes      | The backend's folder. It holds the filesystem write lock and, by default, the LanceDB store.                                                      |
 | `embedder`      | yes      | The first space. It takes images and text.                                                                                                        |
 | `fields`        | yes      | The collection's declared fields, `{ name: type }`.                                                                                               |
 | `collection`    |          | The collection's name. Default `"default"`.                                                                                                       |
@@ -35,10 +35,12 @@ const index = await openIndex({
 | `source`        |          | When given, `find` refreshes from it first and never waits for another writer.                                                                    |
 | `readOnly`      |          | Never write. `find` reports whether the store is fresh for the source.                                                                            |
 | `bodyLimit`     |          | The most bytes a pushed document's body may have. Default 256 MiB (`DEFAULT_BODY_LIMIT`).                                                         |
-| `lockTimeoutMs` |          | How long a writer waits for the lock before `store_locked`. Default 60,000.                                                                       |
+| `lockTimeoutMs` |          | How long a writer waits for a filesystem lock before `store_locked`. Default 60,000. S3 uses a lease instead.                                     |
 | `onProgress`    |          | `(done, total) => void`, called as a refresh from `source` embeds documents.                                                                      |
 
 `LocalIndex.open(options)` does the same without `backend`. A `LocalIndex` also has `localPaths(ids)`, which maps ids to the source's paths, and `close()`.
+
+An S3 write that cannot acquire or renew the [tenant lease](recipes.md#one-writer-per-tenant) throws a retryable `store_locked`. Wait `error.details.retryAfterMs` milliseconds before retrying. A lease lasts 60 seconds from acquisition or renewal. Allow for expiry when reopening a directly closed index.
 
 #### Writing a store adapter
 

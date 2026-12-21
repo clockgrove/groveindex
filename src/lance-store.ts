@@ -340,7 +340,32 @@ export class LanceStore implements Store {
     await work();
   }
 
+  get usesLease(): boolean {
+    return this.remote !== undefined;
+  }
+
+  // The S3 lease excludes other holders, not overlapping operations on this same handle.
+  private writer?: Promise<void>;
+
+  get writing(): boolean {
+    return this.writer !== undefined;
+  }
+
+  async writerSlot() {
+    const previous = this.writer;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.writer = promise;
+    await previous;
+    return {
+      release: async () => {
+        if (this.writer === promise) this.writer = undefined;
+        resolve();
+      },
+    };
+  }
+
   async releaseLease(): Promise<void> {
+    await this.writer;
     await this.remote?.release();
   }
 
