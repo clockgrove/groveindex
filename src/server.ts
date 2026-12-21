@@ -1,5 +1,11 @@
 /** A GroveIndex server: indexes of the contract behind HTTP, every request holding the API key. */
-import { credentials, checkAccessFields, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
+import {
+  credentials,
+  checkAccessFields,
+  type Access,
+  type KeyEntry,
+  type SigningKeyEntry,
+} from "./keys.ts";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
@@ -37,6 +43,8 @@ import {
 export interface ServerOptions extends TenantOptions {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
+  tokenLifetimeCeilingSeconds?: number;
+  clockSkewSeconds?: number;
   host?: string;
   /** 0 picks any free port. */
   port?: number;
@@ -65,10 +73,13 @@ const rules = {
   remove: "write",
 } satisfies Record<Operation, "row" | "metadata" | "write">;
 
-function permits(key: KeyEntry, op: string, collection: string) {
+function permits(key: Access, op: string, collection: string) {
   if (key.collections && !key.collections.includes(collection)) return false;
   const rule = isOperation(op) ? rules[op] : op === "warm" ? "metadata" : "write";
-  return rule === "row" || (!key.baseFilter && (rule === "metadata" || key.scope === "write"));
+  return (
+    rule === "row" ||
+    (!key.token && !key.baseFilter && (rule === "metadata" || key.scope === "write"))
+  );
 }
 
 /** Whether a view is sent as its hash and media type alone, for the blob source to fill in. */
@@ -190,7 +201,12 @@ const bodyOf = (e: GroveIndexError): ErrorBody => ({
 });
 
 export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
-  const authenticate = credentials(o.keys, o.signingKeys);
+  const authenticate = credentials(
+    o.keys,
+    o.signingKeys,
+    o.tokenLifetimeCeilingSeconds,
+    o.clockSkewSeconds,
+  );
   const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {
     throw new GroveIndexError(
@@ -203,10 +219,11 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
     Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
 
-  const app = new Hono<{ Variables: { tenant: Tenant; key: KeyEntry } }>();
+  const app = new Hono<{ Variables: { tenant: Tenant; key: Access } }>();
   app.use("*", async (c, next) => {
     const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
-    const key = authenticate(given);
+    const key = await authenticate(given);
+    if (key === "token_expired") return fail(key, "The token has expired.", 401);
     if (!key) {
       return c.json(
         bodyOf(
@@ -217,6 +234,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         401,
       );
     }
+    if (key.sub !== undefined) console.error(JSON.stringify({ sub: key.sub }));
     c.set("key", key);
     c.set("tenant", tenant);
     await serverScope(next);
@@ -241,7 +259,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   });
   for (const path of [CAPABILITIES_PATH, COLLECTIONS_PATH]) {
     app.use(path, async (c, next) => {
-      if (c.var.key.baseFilter) return forbidden();
+      if (c.var.key.token || c.var.key.baseFilter) return forbidden();
       await next();
     });
   }
@@ -332,7 +350,15 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         const target = tenant.indexes.get(name);
         if (!target) continue;
         const { fields } = await tenant.served(target).describe();
-        if (access) checkAccessFields(key, fields);
+        if (access) {
+          try {
+            checkAccessFields(key, fields);
+          } catch (e) {
+            if (key.token && e instanceof GroveIndexError)
+              return fail("unauthorized", "Invalid token.", 401);
+            throw e;
+          }
+        }
         // Local where resolution also discovers sidecars, including those on hidden rows.
         if (where !== undefined) parseWhere(where, fields);
         if (filter) checkTerms(filter, fields);
