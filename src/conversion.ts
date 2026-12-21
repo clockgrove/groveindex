@@ -23,6 +23,7 @@ import {
   memoryCache,
   type Registry,
 } from "@clockgrove/groveconvert";
+import groveConvertPackage from "@clockgrove/groveconvert/package.json" with { type: "json" };
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { convert as readText } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -48,17 +49,6 @@ export interface ConversionOptions {
   onConvert?: (path: string, converter: string) => void;
   /** "zero" (the default) refuses a hosted converter that sends documents under its service's own retention terms; "provider-terms" accepts them. */
   retention?: Retention;
-}
-
-/**
- * The retention terms a converter that leaves the machine works under: its `retention` option when
- * set, "zero" through a gateway or OpenRouter route (which ask for zero data retention), else the
- * service's own terms.
- */
-export function converterRetention(c: Converter): Retention {
-  const o = c.options;
-  if (o?.retention === "zero" || o?.retention === "provider-terms") return o.retention;
-  return o?.route === "vercel-ai-gateway" || o?.route === "openrouter" ? "zero" : "provider-terms";
 }
 
 interface Problem {
@@ -97,6 +87,7 @@ export interface FilePlan {
   sha256: string;
   size: number;
   converter?: ChosenConverter;
+  producerVersion?: string;
   key?: string;
   /** True when the converter OCRs this file: `liteparse`, which reads English on this machine. */
   ocr?: boolean;
@@ -131,7 +122,10 @@ export const sortedJson = (v: unknown): string =>
       : x,
   );
 
-const optionsHashOf = (c: Converter | undefined): string => sha256Hex(sortedJson(c?.options ?? {}));
+const optionsHashOf = (c: Converter | undefined): string =>
+  sha256Hex(
+    sortedJson(c ? { version: groveConvertPackage.version, options: c.options ?? {} } : {}),
+  );
 
 export function folderConversions(root: string, options: ConversionOptions = {}) {
   const absRoot = resolve(root);
@@ -201,7 +195,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     id: c.id,
     revision: c.revision,
     leavesMachine: c.leavesMachine,
-    ...(c.leavesMachine && { retention: converterRetention(c) }),
+    ...(c.leavesMachine && { retention: c.retention ?? "provider-terms" }),
   });
 
   async function plan(
@@ -252,6 +246,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       converter = describeChoice(impl);
     }
     result.converter = converter;
+    if (impl) result.producerVersion = groveConvertPackage.version;
     result.key = cacheKey({
       source: sha,
       converter: converter.id,
@@ -293,6 +288,13 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     }
   }
 
+  async function currentConversion(plan: FilePlan) {
+    if (!plan.key) return;
+    const hit = await cache.get(plan.key);
+    if (!plan.producerVersion || hit?.document.producer.version === plan.producerVersion)
+      return hit;
+  }
+
   async function load(
     relPath: string,
     abs: string,
@@ -327,7 +329,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     let document: CanonicalDocument;
     let assetBytes = new Map<string, Uint8Array>();
     try {
-      const hit = await cache.get(key);
+      const hit = await currentConversion(p);
       if (hit) {
         document = hit.document;
         assetBytes = hit.assets ?? assetBytes;
@@ -402,7 +404,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       const p = await plan(item.relPath, item.abs, item.stat);
       // A file whose conversion failed is converted again by the next index, so it is counted.
       if (!p.converter || !p.key) continue;
-      if (entries[item.relPath]?.key === p.key && (await cache.get(p.key))) continue;
+      if (entries[item.relPath]?.key === p.key && (await currentConversion(p))) continue;
       let pages = 1;
       let price: Price | undefined;
       if (p.converter !== TEXT_READER && p.mediaType) {

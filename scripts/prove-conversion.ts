@@ -135,7 +135,11 @@ test("server hosted OCR forecasts count PDF pages outside the parent", async (t)
   const abs = join(root, name);
   await writeFile(abs, pdf(["First", "Second", "Third"]));
   const items = [{ id: name, relPath: name, abs, stat: await stat(abs) }];
-  const hosted = mistralOcrConverter({ id: "custom-ocr", keyEnv: "UNSET_FORECAST_KEY" });
+  const hosted = mistralOcrConverter({
+    retention: "provider-terms",
+    id: "custom-ocr",
+    keyEnv: "UNSET_FORECAST_KEY",
+  });
   const conversions = folderConversions(root, { converters: [hosted], convertWith: [hosted.id] });
   const parentCounter = t.mock.method(pdfConverter, "estimate");
   await serverScope(async () => {

@@ -26,7 +26,7 @@ let modules: ReturnType<typeof nodeRuntime> | undefined;
 type Assets = [string, string][];
 type Prepared = { mediaType: string; forecast?: Estimate };
 type Hosted = { model: string; route?: VisionRoute };
-type Extension = Pick<Converter, "id" | "revision" | "leavesMachine" | "accepts">;
+type Extension = Pick<Converter, "id" | "revision" | "leavesMachine" | "retention" | "accepts">;
 export type Request = { name: string } & (
   | { op: "detect" }
   | { op: "text"; mediaType: string }
@@ -85,8 +85,8 @@ export function readTextInSandbox(name: string, bytes: Uint8Array, mediaType: st
   return parse<CanonicalDocument>(bytes, { op: "text", name, mediaType });
 }
 const builtins = defaultRegistry().list();
-// GroveConvert 0.3 shares one accepts array per hosted factory, even for custom IDs.
-const mistral = mistralOcrConverter({ keyEnv: "UNUSED" });
+// GroveConvert shares one accepts array per hosted factory, even for custom IDs.
+const mistral = mistralOcrConverter({ retention: "provider-terms", keyEnv: "UNUSED" });
 const vision = visionConverter({ keyEnv: "UNUSED", route: "openrouter", model: "unused" });
 
 function hostedEstimator(c: Converter): Hosted | undefined {
@@ -105,8 +105,8 @@ async function injected<T>(
   finish: (input: ConverterInput, forecast: Estimate, extension: Extension) => Promise<T>,
   keepAssets = false,
 ) {
-  const { id, revision, leavesMachine, accepts } = c;
-  const extension = { id, revision, leavesMachine, accepts };
+  const { id, revision, leavesMachine, retention, accepts } = c;
+  const extension = { id, revision, leavesMachine, retention, accepts };
   const prepared = await parse<Prepared>(bytes, {
     op: "prepare",
     name,

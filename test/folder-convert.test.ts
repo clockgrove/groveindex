@@ -4,6 +4,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { Converter } from "@clockgrove/groveconvert";
+import groveConvertPackage from "@clockgrove/groveconvert/package.json" with { type: "json" };
 import { main } from "../src/cli.ts";
 import { pendingSource, syncSource } from "../src/contract.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
@@ -196,6 +197,55 @@ describe("conversions are cached by file and converter revision", () => {
     } finally {
       await index.close();
     }
+  });
+
+  it("gidx index converts an unchanged document recorded with pre-1.0 GroveConvert again", async () => {
+    const folder = await writeFolder({ "page.html": "<html><body>moonlit lake</body></html>" });
+    const state = await scratch("state");
+    const indexDir = await scratch("index");
+    const index = await openSurfaceIndex({ folder, index: indexDir, state, embedder: "scripted" });
+    const source = folderSource(folder, { stateDir: state });
+    const previous = "0.3.0";
+    const current = groveConvertPackage.version;
+    try {
+      const [doc] = await source.list();
+      assert.ok(doc);
+      assert.ok(doc.version.endsWith(`:groveconvert@${current}`));
+      await syncSource(index, {
+        ...source,
+        list: async () => [{ ...doc, version: doc.version.slice(0, -current.length) + previous }],
+      });
+    } finally {
+      await closeIndex(index);
+    }
+    const files = await walkFiles(join(state, "conversions", "documents"));
+    assert.equal(files.length, 1);
+    const cached = files[0] as string;
+    const read = async () => JSON.parse(await readFile(cached, "utf8")).document;
+    const old = JSON.parse(await readFile(cached, "utf8"));
+    old.document.producer.version = previous;
+    old.document.markdown = "outdated conversion";
+    await writeFile(cached, JSON.stringify(old));
+
+    let stderr = "";
+    const code = await main(
+      [
+        "--folder",
+        folder,
+        "--index",
+        indexDir,
+        "--state",
+        state,
+        "--embedder",
+        "scripted",
+        "index",
+      ],
+      { stdout: () => {}, stderr: (t) => (stderr += t) },
+    );
+    assert.equal(code, 0, stderr);
+    const fresh = await read();
+    assert.equal(fresh.producer.version, current);
+    assert.match(fresh.markdown, /moonlit lake/);
   });
 
   const pageHtml = (revision: string, text: string): Converter => ({

@@ -43,7 +43,7 @@ async function run(request: Request) {
           const { model, route } = hosted;
           const estimator = route
             ? visionConverter({ route, model, keyEnv: "UNUSED" })
-            : mistralOcrConverter({ model, keyEnv: "UNUSED" });
+            : mistralOcrConverter({ retention: "provider-terms", model, keyEnv: "UNUSED" });
           return estimator.estimate(input);
         }
         return {

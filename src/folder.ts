@@ -288,9 +288,11 @@ export function folderSource(
         present.add(relPath);
         const native = isNative(ext);
         const plan = native ? undefined : await conversions.plan(relPath, abs, s);
-        const ocrImage = NATIVE_IMAGES.has(ext)
-          ? (await conversions.plan(relPath, abs, s)).ocr === true
-          : false;
+        const imagePlan = NATIVE_IMAGES.has(ext)
+          ? await conversions.plan(relPath, abs, s)
+          : undefined;
+        const conversion = imagePlan?.ocr ? imagePlan : plan;
+        const producer = conversion?.producerVersion;
         checkDeadline();
         const undecoded =
           (isVideo || (AUDIO_EXTENSIONS.has(ext) && ext !== "wav")) && ffmpeg() === null;
@@ -298,7 +300,7 @@ export function folderSource(
           id: relPath,
           path: relPath,
           uri: pathToFileURL(abs).href,
-          version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${plan?.ocr || ocrImage ? ":ocr" : ""}${isVideo ? `:${videoStamp}` : ""}${undecoded ? ":no-ffmpeg" : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
+          version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${producer ? `:groveconvert@${producer}` : ""}${conversion?.ocr ? ":ocr" : ""}${isVideo ? `:${videoStamp}` : ""}${undecoded ? ":no-ffmpeg" : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
           fields: {
             ...sidecar?.fields,
             folder: rel,

@@ -172,11 +172,11 @@ importers:
         specifier: 3.1194.0
         version: 3.1194.0
       '@clockgrove/groveconvert':
-        specifier: 0.3.0
-        version: 0.3.0(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(supports-color@7.2.0)
+        specifier: ^1.0.0
+        version: 1.0.0(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(supports-color@7.2.0)
       '@clockgrove/grovestore':
-        specifier: ~0.1.0
-        version: 0.1.0(@aws-sdk/client-s3@3.1194.0)(@aws-sdk/lib-storage@3.1194.0)
+        specifier: ^1.0.1
+        version: 1.0.1(@aws-sdk/client-s3@3.1194.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1194.0)(@aws-sdk/s3-request-presigner@3.1194.0)
       '@hono/node-server':
         specifier: 2.1.13
         version: 2.1.13(hono@5.0.3)
@@ -269,6 +269,9 @@ importers:
         specifier: 3.974.2
         version: 3.974.2
       '@aws-sdk/lib-storage':
+        specifier: 3.1194.0
+        version: 3.1194.0
+      '@aws-sdk/s3-request-presigner':
         specifier: 3.1194.0
         version: 3.1194.0
       '@biomejs/biome':
@@ -425,6 +428,10 @@ packages:
     resolution: {integrity: sha512-WMKqcts+bR+F6tWUuQD7k/B1W5swrHzB2sB0zrq+CqweUd6yLYsAPVHXXAeDZ43/yir0pJiWmmSZAb384JZ55g==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/s3-request-presigner@3.1194.0':
+    resolution: {integrity: sha512-HdGZ8zAS3UJDEgaUCIArNvoBVk8CrOtqTTjQveApz3XPY0mX0ay36u5ZUm8RViMbhF9OBbj2oYiAT67shOuxhA==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/signature-v4-multi-region@3.996.53':
     resolution: {integrity: sha512-Qsy2NibCVCoacZk3thQzWJ9OIsec64cCRhH+6vO/ugqty71Km/w+vnqX4dcJzj6ExaTmE4C1t6qei8Xg6I0W7w==}
     engines: {node: '>=20.0.0'}
@@ -517,31 +524,67 @@ packages:
   '@borewit/text-codec@0.2.3':
     resolution: {integrity: sha512-49CycTz1aAZmvFcwkeFyhud1HUmRIB5Tabf7ALV+VA4Iu85MTfz2cUwzPagMFAdVBvrWdkCxG67I30tUwwpKsw==}
 
-  '@clockgrove/groveconvert@0.3.0':
-    resolution: {integrity: sha512-AJwmMamsTTAId8CC4awgwEqyeFbRUYXtkLJAiuRp3oEd9hdxnx2ztsS4euULrcsn5skBZD0v0nrukuTn4s71IA==}
+  '@clockgrove/groveconvert@1.0.0':
+    resolution: {integrity: sha512-DNgBRs4nuRPrJqm5K9hQoDAa4VNVIK5SJBHZtiagmG1lXuTKY4cBxu0ARt30NQyNMrQNIThMjNhZr3t3YG8vpA==}
     engines: {node: '>=26'}
     peerDependencies:
-      '@ai-sdk/openai-compatible': 3.0.109
-      '@mistralai/mistralai': 4.2.0
-      ai: 7.1.15
+      '@ai-sdk/openai-compatible': ^3.0.109
+      '@aws-sdk/client-textract': ^3.1194.0
+      '@azure-rest/ai-document-intelligence': ^1.1.0
+      '@google-cloud/documentai': ^10.4.1
+      '@mistralai/mistralai': ^4.2.0
+      ai: ^7.1.15
+      context.dev: ^3.44.1
+      reductoai: ^0.22.0
     peerDependenciesMeta:
       '@ai-sdk/openai-compatible':
+        optional: true
+      '@aws-sdk/client-textract':
+        optional: true
+      '@azure-rest/ai-document-intelligence':
+        optional: true
+      '@google-cloud/documentai':
         optional: true
       '@mistralai/mistralai':
         optional: true
       ai:
         optional: true
+      context.dev:
+        optional: true
+      reductoai:
+        optional: true
 
-  '@clockgrove/grovestore@0.1.0':
-    resolution: {integrity: sha512-n4oe8sw5hNNcgA7+UyqKqBnPo1q7Ziu7wImRX6Ixx43Im3pFFCgJEbGMJnZRsvT10diKWVyN0Tkw3HS71UpWJg==}
-    engines: {node: '>=24'}
+  '@clockgrove/grovestore@1.0.1':
+    resolution: {integrity: sha512-bTIEPQs57fhNOw1TdXAFCDTPqYHF5SFIuWdky/czGz1iFBb7piy08HpGXobbYFzC2tLO04zqljW1xAhwcFDjYA==}
+    engines: {node: '>=26'}
     peerDependencies:
-      '@aws-sdk/client-s3': 3.1194.0
-      '@aws-sdk/lib-storage': 3.1194.0
+      '@aws-sdk/client-s3': ^3.1194.0
+      '@aws-sdk/credential-provider-ini': ^3.974.2
+      '@aws-sdk/credential-provider-node': ^3.973.2
+      '@aws-sdk/lib-storage': ^3.1194.0
+      '@aws-sdk/s3-request-presigner': ^3.1194.0
+      '@azure/identity': ^4.14.1
+      '@azure/storage-blob': ^12.34.0
+      '@google-cloud/storage': ^9.1.0
+      google-auth-library: ^11.4.1
     peerDependenciesMeta:
       '@aws-sdk/client-s3':
         optional: true
+      '@aws-sdk/credential-provider-ini':
+        optional: true
+      '@aws-sdk/credential-provider-node':
+        optional: true
       '@aws-sdk/lib-storage':
+        optional: true
+      '@aws-sdk/s3-request-presigner':
+        optional: true
+      '@azure/identity':
+        optional: true
+      '@azure/storage-blob':
+        optional: true
+      '@google-cloud/storage':
+        optional: true
+      google-auth-library:
         optional: true
 
   '@colors/colors@1.6.0':
@@ -2762,6 +2805,15 @@ snapshots:
       '@smithy/types': 4.21.0
       tslib: 2.9.1
 
+  '@aws-sdk/s3-request-presigner@3.1194.0':
+    dependencies:
+      '@aws-sdk/core': 3.982.2
+      '@aws-sdk/signature-v4-multi-region': 3.996.53
+      '@aws-sdk/types': 3.975.2
+      '@smithy/core': 3.43.3
+      '@smithy/types': 4.21.0
+      tslib: 2.9.1
+
   '@aws-sdk/signature-v4-multi-region@3.996.53':
     dependencies:
       '@aws-sdk/types': 3.975.2
@@ -2835,7 +2887,7 @@ snapshots:
 
   '@borewit/text-codec@0.2.3': {}
 
-  '@clockgrove/groveconvert@0.3.0(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(supports-color@7.2.0)':
+  '@clockgrove/groveconvert@1.0.0(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(supports-color@7.2.0)':
     dependencies:
       '@firecrawl/anydoc-wasm': 0.2.5
       '@firecrawl/pdf-inspector-wasm': 1.27.2
@@ -2860,6 +2912,7 @@ snapshots:
       postal-mime: 4.2.1
       read-excel-file: 9.3.29
       rtf-stream-parser: 4.0.0
+      semver: 7.8.6
       yaml: 2.9.1
     optionalDependencies:
       '@mistralai/mistralai': 4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0)
@@ -2867,10 +2920,13 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@clockgrove/grovestore@0.1.0(@aws-sdk/client-s3@3.1194.0)(@aws-sdk/lib-storage@3.1194.0)':
+  '@clockgrove/grovestore@1.0.1(@aws-sdk/client-s3@3.1194.0)(@aws-sdk/credential-provider-ini@3.974.2)(@aws-sdk/credential-provider-node@3.973.2)(@aws-sdk/lib-storage@3.1194.0)(@aws-sdk/s3-request-presigner@3.1194.0)':
     optionalDependencies:
       '@aws-sdk/client-s3': 3.1194.0
+      '@aws-sdk/credential-provider-ini': 3.974.2
+      '@aws-sdk/credential-provider-node': 3.973.2
       '@aws-sdk/lib-storage': 3.1194.0
+      '@aws-sdk/s3-request-presigner': 3.1194.0
 
   '@colors/colors@1.6.0': {}
 

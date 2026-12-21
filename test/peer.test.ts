@@ -9,9 +9,10 @@ import { PEERS, loadPeer } from "../src/hosted/peer.ts";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
-test("the peers are the package's optional peers, pinned exactly and installed for development", () => {
-  assert.deepEqual({ ...PEERS }, pkg.peerDependencies);
+test("the peers are the package's optional peers, with caret ranges starting at the tested versions", () => {
+  assert.deepEqual(Object.keys(PEERS).sort(), Object.keys(pkg.peerDependencies).sort());
   for (const [name, version] of Object.entries(PEERS)) {
+    assert.equal(pkg.peerDependencies[name], `^${version}`);
     assert.deepEqual(pkg.peerDependenciesMeta[name], { optional: true });
     assert.equal(pkg.devDependencies[name], version);
     assert.equal(pkg.dependencies[name], undefined);
