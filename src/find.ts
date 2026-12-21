@@ -28,6 +28,7 @@ import {
 } from "./source.ts";
 import { gated, type Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
+import { readForWrite, writeBatch } from "./store.ts";
 import type {
   BuiltFrom,
   EmbedderRecord,
@@ -448,33 +449,35 @@ export async function startOver(
   origin: string = DEFAULT_ORIGIN,
 ): Promise<void> {
   const keepVectors = embedders.some((e) => e.paid === true);
-  const built = await store.embedders();
   const current = embedders.map(embedderRecord);
-  if (built.length > 0 && !sameEmbedders(built, current)) {
-    await store.reset({ keepVectors });
-  } else if (store.resetOrigin) {
-    await store.resetOrigin(tree, origin, { keepVectors });
-  } else {
-    const others = (await store.sources(tree)).filter((s) => s.origin !== origin);
-    const kept =
-      others.length === 0
-        ? []
-        : (
-            await store.query({
-              filter: [
-                { field: "tree", op: "=", value: tree },
-                { field: "path", op: "in", value: others.map((s) => s.path) },
-              ],
-              limit: Number.MAX_SAFE_INTEGER,
-            })
-          ).map((h) => h.row);
-    await store.resetTree(tree, { keepVectors });
-    if (others.length > 0) {
-      await store.upsert(kept);
-      await store.putSources(others);
+  await writeBatch(store, async () => {
+    const built = await store.embedders();
+    if (built.length > 0 && !sameEmbedders(built, current)) {
+      await store.reset({ keepVectors });
+    } else if (store.resetOrigin) {
+      await store.resetOrigin(tree, origin, { keepVectors });
+    } else {
+      const others = (await store.sources(tree)).filter((s) => s.origin !== origin);
+      const kept =
+        others.length === 0
+          ? []
+          : (
+              await store.query({
+                filter: [
+                  { field: "tree", op: "=", value: tree },
+                  { field: "path", op: "in", value: others.map((s) => s.path) },
+                ],
+                limit: Number.MAX_SAFE_INTEGER,
+              })
+            ).map((h) => h.row);
+      await store.resetTree(tree, { keepVectors });
+      if (others.length > 0) {
+        await store.upsert(kept);
+        await store.putSources(others);
+      }
     }
-  }
-  await store.recordEmbedders(widenedRecords(built, current) ?? current);
+    await store.recordEmbedders(widenedRecords(built, current) ?? current);
+  });
 }
 
 export interface SearchIndexOptions {
@@ -706,7 +709,7 @@ export class SearchIndex {
       lock,
       async (store) => {
         if (rebuild) await startOver(store, this.embedders, this.tree, originOf(this.o.source));
-        else await this.assertSameEmbedder();
+        else await readForWrite(store, () => this.assertSameEmbedder());
         await before?.(store);
       },
       true,

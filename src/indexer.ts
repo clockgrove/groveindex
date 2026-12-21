@@ -31,6 +31,7 @@ import {
   viewKind,
   viewSha256,
 } from "./source.ts";
+import { readForWrite, writeBatch } from "./store.ts";
 import type {
   CachedVector,
   EmbedderRecord,
@@ -406,6 +407,28 @@ async function missingBy(
 
 const SOURCE_BATCH = 256;
 
+export async function removeDocuments(
+  store: Store,
+  tree: string,
+  paths: string[],
+  origin: string,
+): Promise<void> {
+  for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
+    const page = paths.slice(i, i + SOURCE_BATCH);
+    await writeBatch(store, async (recovered) => {
+      if (recovered)
+        await checkOwners(
+          store,
+          tree,
+          page.map((path) => ({ path, id: path })),
+          origin,
+        );
+      await store.removePaths(tree, page);
+      await store.removeSources(tree, page);
+    });
+  }
+}
+
 export async function* sourceBatches<T>(
   store: Store,
   tree: string,
@@ -449,6 +472,27 @@ interface Changes {
   previous: Map<string, Pick<SourceRow, "sha256" | "meta">>;
 }
 
+function checkOwner(id: string, row: SourceRow | undefined, origin: string) {
+  if (row && row.origin !== origin) {
+    throw new GroveIndexError(
+      "invalid_input",
+      `Document "${id}" is held by origin "${row.origin}".`,
+      { details: { id, origin: row.origin, by: origin } },
+    );
+  }
+}
+
+async function checkOwners(
+  store: Store,
+  tree: string,
+  items: Pick<SourceDocument, "path" | "id">[],
+  origin: string,
+) {
+  for await (const { batch, held } of sourceBatches(store, tree, items, (item) => item.path)) {
+    for (const item of batch) checkOwner(item.id, held.get(item.path), origin);
+  }
+}
+
 /** Check the whole listing before mutation. Only stale content needs the old digests. */
 export async function sourceChanges(
   store: Store,
@@ -464,13 +508,7 @@ export async function sourceChanges(
   for await (const { batch, held } of sourceBatches(store, tree, items, (item) => item.path)) {
     for (const item of batch) {
       const row = held.get(item.path);
-      if (row && row.origin !== origin) {
-        throw new GroveIndexError(
-          "invalid_input",
-          `Document "${item.id}" is held by origin "${row.origin}".`,
-          { details: { id: item.id, origin: row.origin, by: origin } },
-        );
-      }
+      checkOwner(item.id, row, origin);
       if (!rebuild && row) {
         if (
           row.version === item.version &&
@@ -499,17 +537,15 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   };
   const skip = o.skip ?? new Set<string>();
   const items = (await source.list()).filter((i) => !skip.has(i.path));
-  const changes = o.changes ?? (await sourceChanges(store, tree, items, originOf(source), fields));
+  const changes =
+    o.changes ??
+    (await readForWrite(store, () => sourceChanges(store, tree, items, originOf(source), fields)));
   if (!o.partial) {
     const listed = new Set(items.map((i) => i.path));
     for (const path of skip) listed.add(path);
     const gone = await missingPaths(store, tree, originOf(source), listed);
-    for (let i = 0; i < gone.length; i += SOURCE_BATCH) {
-      const paths = gone.slice(i, i + SOURCE_BATCH);
-      await store.removePaths(tree, paths);
-      await store.removeSources(tree, paths);
-      stats.removed += paths.length;
-    }
+    await removeDocuments(store, tree, gone, originOf(source));
+    stats.removed += gone.length;
   }
 
   const stale = changes.stale.filter((item) => !skip.has(item.path));
@@ -901,7 +937,6 @@ async function refreshBatch(
     else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
     else stats.embeddedTexts += c.todo.length;
   });
-  for (const [ek, vectors] of fresh) await store.cacheVectors(ek, vectors);
 
   const rows: Row[] = toWrite.flatMap(({ item, sha256, pieces }) =>
     pieces.flatMap((p) => {
@@ -960,13 +995,47 @@ async function refreshBatch(
       ];
     }),
   );
-  // Views can change with the content, so a rewritten file's old rows go first.
-  await store.removePaths(
-    tree,
-    toWrite.map((w) => w.item.path),
-  );
-  await store.upsert(rows);
-  await store.putSources(sources);
+  async function publish(from: number, end: number): Promise<void> {
+    const documents = batch.slice(from, end);
+    const paths = new Set(documents.map((item) => item.path));
+    const writes = toWrite.filter((w) => paths.has(w.item.path));
+    try {
+      await writeBatch(store, async (recovered) => {
+        // Loading content and embedding may have outlived the preflight lease.
+        if (recovered) await checkOwners(store, tree, documents, origin);
+        for (const space of embedders) {
+          const ek = embedderKey(space);
+          const vectors = fresh.get(ek);
+          if (!vectors?.length) continue;
+          const wanted = wantedBy(
+            space,
+            embedders,
+            writes.flatMap((w) => w.pieces),
+          );
+          const mine = vectors.filter((v) => wanted.has(vecKey(v.sha256, v.view)));
+          if (mine.length) await store.cacheVectors(ek, mine);
+        }
+        // Views can change with the content, so a rewritten file's old rows go first.
+        await store.removePaths(
+          tree,
+          writes.map((w) => w.item.path),
+        );
+        await store.upsert(rows.filter((row) => paths.has(row.path)));
+        await store.putSources(sources.slice(from, end));
+      });
+    } catch (error) {
+      // Only capacity rejection before intent publication is safe to subdivide.
+      if (
+        end - from < 2 ||
+        !(error instanceof (await import("./commit-intent.ts")).CheckpointTooLarge)
+      )
+        throw error;
+      const middle = Math.floor((from + end) / 2);
+      await publish(from, middle);
+      await publish(middle, end);
+    }
+  }
+  await publish(0, batch.length);
   stats.written += toWrite.length;
 }
 
@@ -1025,17 +1094,15 @@ async function runJobs(
       if (segs.length === 0) return failed("the job returned no embeddings");
       const only = segs[0] as (typeof segs)[number];
       if (segs.length === 1 && only.startS === undefined && only.endS === undefined) {
-        await serial(() => store.cacheVectors(ek, [{ ...key, vec: only.vector }]));
-        await serial(() => store.removeJobs(ek, [key]));
+        await serial(() =>
+          writeBatch(store, async () => {
+            await store.cacheVectors(ek, [{ ...key, vec: only.vector }]);
+            await store.removeJobs(ek, [key]);
+          }),
+        );
         out.set(vecKey(w.sha256, w.view), only.vector);
         continue;
       }
-      await serial(() =>
-        store.cacheVectors(
-          ek,
-          segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
-        ),
-      );
       const record: JobRecord = {
         ...key,
         job,
@@ -1044,7 +1111,15 @@ async function runJobs(
           ...(s.endS !== undefined && { endS: s.endS }),
         })),
       };
-      await serial(() => store.recordJobs(ek, [record]));
+      await serial(() =>
+        writeBatch(store, async () => {
+          await store.cacheVectors(
+            ek,
+            segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
+          );
+          await store.recordJobs(ek, [record]);
+        }),
+      );
       out.set(
         vecKey(w.sha256, w.view),
         segs.map((s) => ({

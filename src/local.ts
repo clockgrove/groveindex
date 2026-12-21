@@ -83,6 +83,7 @@ import {
   modalityOf,
   pendingWork,
   refreshTree,
+  removeDocuments,
   recordQueryTerms,
   TEXT_VIEW,
   VECTOR_TAG,
@@ -102,7 +103,7 @@ import {
   type ViewKind,
   viewKind,
 } from "./source.ts";
-import type { Fields, FilterTerm, Hit, Store } from "./store.ts";
+import { readForWrite, type Fields, type FilterTerm, type Hit, type Store } from "./store.ts";
 import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 import { checkTerms, resolveWhere, versionOrder } from "./where.ts";
 
@@ -382,8 +383,10 @@ export class LocalIndex implements Index {
     this.checkVectors(req);
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
-      if (!req.rebuild) await this.engine.assertSameEmbedder();
-      const { contents, changes, needed } = await this.checkListing(req, docs, origin);
+      const { contents, changes, needed } = await readForWrite(this.store, async () => {
+        if (!req.rebuild) await this.engine.assertSameEmbedder();
+        return this.checkListing(req, docs, origin);
+      });
       this.checkTranscriberNamed(req, changes.stale);
       if (req.rebuild) await startOver(this.store, this.spaces, this.collection, origin);
       await this.cacheSent(req, docs);
@@ -1002,14 +1005,10 @@ export class LocalIndex implements Index {
     }
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
-      await this.engine.assertSameEmbedder();
-      const changes = await sourceChanges(
-        this.store,
-        this.collection,
-        docs,
-        PUSH_ORIGIN,
-        this.o.fields,
-      );
+      const changes = await readForWrite(this.store, async () => {
+        await this.engine.assertSameEmbedder();
+        return sourceChanges(this.store, this.collection, docs, PUSH_ORIGIN, this.o.fields);
+      });
       const stale = new Set(changes.stale.map((d) => d.id));
       const t = this.o.transcriber;
       const named = t !== undefined && options.transcriber === t.id;
@@ -1062,28 +1061,30 @@ export class LocalIndex implements Index {
     const wanted = [...new Set([ids].flat())];
     const lock = await acquireWriteLock(this.o.dir, { timeoutMs: this.o.lockTimeoutMs });
     try {
-      const doomed: string[] = [];
-      for await (const { batch, held } of sourceBatches(
-        this.store,
-        this.collection,
-        wanted,
-        (id) => id,
-      )) {
-        for (const id of batch) {
-          const row = held.get(id);
-          if (row === undefined) continue;
-          if (row.origin !== PUSH_ORIGIN) {
-            throw invalid(`Document "${id}" is held by origin "${row.origin}".`, {
-              id,
-              origin: row.origin,
-            });
+      const doomed = await readForWrite(this.store, async () => {
+        const doomed: string[] = [];
+        for await (const { batch, held } of sourceBatches(
+          this.store,
+          this.collection,
+          wanted,
+          (id) => id,
+        )) {
+          for (const id of batch) {
+            const row = held.get(id);
+            if (row === undefined) continue;
+            if (row.origin !== PUSH_ORIGIN) {
+              throw invalid(`Document "${id}" is held by origin "${row.origin}".`, {
+                id,
+                origin: row.origin,
+              });
+            }
+            doomed.push(id);
           }
-          doomed.push(id);
         }
-      }
+        return doomed;
+      });
       if (doomed.length > 0) {
-        await this.store.removePaths(this.collection, doomed);
-        await this.store.removeSources(this.collection, doomed);
+        await removeDocuments(this.store, this.collection, doomed, PUSH_ORIGIN);
         await this.store.optimize();
       }
       return { removed: doomed.length };

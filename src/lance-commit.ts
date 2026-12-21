@@ -1,0 +1,95 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { Connection } from "@lancedb/lancedb";
+import { CheckpointTooLarge, CommitJournal, type CommitStep } from "./commit-intent.ts";
+import type { IndexFormat } from "./index-format.ts";
+import { S3Lease } from "./lease.ts";
+
+type Owner = { lease: S3Lease; journal: CommitJournal };
+type Batch = { steps: CommitStep[]; open: boolean };
+
+/** Only calls descended from work can append to its intent. Other callers queue. */
+export class LanceCommit {
+  private readonly context = new AsyncLocalStorage<Batch>();
+  private tail = Promise.resolve();
+  private owner?: Owner;
+  private closed = false;
+  private readonly create: () => Promise<Owner>;
+
+  constructor(
+    uri: string,
+    options: Record<string, string>,
+    connection: () => Promise<Connection>,
+    apply: ConstructorParameters<typeof CommitJournal>[4],
+    readFormat: () => Promise<IndexFormat | undefined>,
+  ) {
+    this.create = async () => {
+      if (this.closed) throw new Error("Closed Lance store");
+      const db = await connection();
+      if (this.closed) throw new Error("Closed Lance store");
+      const lease = new S3Lease(uri, options);
+      return { lease, journal: new CommitJournal(uri, options, lease, db, apply, readFormat) };
+    };
+  }
+
+  private enqueue(work: () => Promise<void>) {
+    const done = this.tail.then(work);
+    this.tail = done.catch(() => {});
+    return done;
+  }
+
+  batch(work: (steps: CommitStep[]) => Promise<void>): Promise<void> {
+    const current = this.context.getStore();
+    if (current?.open) return work(current.steps);
+    return this.enqueue(async () => {
+      this.owner ??= await this.create();
+      const { journal } = this.owner;
+      const batch: Batch = { steps: [], open: true };
+      const commit = async (steps: CommitStep[]) => {
+        try {
+          if (steps.length) await journal.commit(steps, "held");
+          else await journal.recover();
+        } catch (error) {
+          if (!(error instanceof CheckpointTooLarge)) this.owner = undefined;
+          throw error;
+        }
+      };
+      // Repair interrupted work before staging decisions based on table presence or indexes.
+      await commit([]);
+      try {
+        await this.context.run(batch, () => work(batch.steps));
+      } finally {
+        batch.open = false;
+      }
+      if (batch.steps.length) await commit(batch.steps);
+    });
+  }
+
+  async stagingRead<T>(read: () => Promise<T>) {
+    if (!this.context.getStore()?.open) return read();
+    const owner = this.owner!;
+    try {
+      return await owner.journal.stagingRead(read);
+    } catch (error) {
+      owner.journal.destroy();
+      this.owner = undefined;
+      throw error;
+    }
+  }
+
+  release() {
+    return this.enqueue(async () => {
+      try {
+        await this.owner?.lease.release();
+      } finally {
+        this.owner?.journal.destroy();
+        this.owner = undefined;
+      }
+    });
+  }
+
+  close() {
+    this.closed = true;
+    this.owner?.journal.destroy();
+    this.owner = undefined;
+  }
+}
