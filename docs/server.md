@@ -1,6 +1,6 @@
 # HTTP server
 
-The API key selects the server's single tenant, `default`, before any request is processed. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The remote backend (`openIndex({ backend: "remote" })`) and `gidx --remote` talk to it, and any HTTP client can.
+The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The remote backend (`openIndex({ backend: "remote" })`) and `gidx --remote` talk to it, and any HTTP client can.
 
 ## Start it
 
@@ -60,18 +60,35 @@ Hosted embedders run only when named. A words or example query reaches a hosted 
 
 ## Call it
 
-Every request needs `Authorization: Bearer <credential>` with an API key or [signed token](access.md#signed-tokens). A missing or invalid credential gets 401 `unauthorized`. An expired token gets 401 `token_expired`.
+Except for the two health probes, every request needs `Authorization: Bearer <credential>` with an API key or [signed token](access.md#signed-tokens). A missing or invalid credential gets 401 `unauthorized`. An expired token gets 401 `token_expired`.
 
 ```sh
 curl -s http://127.0.0.1:7700/v1/indexes/default/find \
   -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"words": "red lantern", "limit": 5}'
+  -d '{"words": "red lantern", "limit": 5, "deadlineMs": 500}'
 ```
 
 The [library and remote client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`.
 
 The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller. To search several served collections in one request, set `collections` to a list of names in place of the URL's collection.
+
+## Read deadlines
+
+For `find`, `rank`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
+
+The budget is a nonnegative integer in milliseconds. Zero expires immediately. If time runs out, the server returns HTTP 504 with code `deadline_exceeded` and no partial result.
+
+## Warm-up and health
+
+Before sending traffic, call `POST /v1/indexes/{collection}/warm` with the API key and a body such as `{"deadlineMs":30000}` for each served collection. It opens existing tables and loads the query models its spaces use, then returns `{}`. It sends no paid query to a hosted embedder.
+
+Both probes return an empty body and require no API key.
+
+- `GET /healthz` returns 200 while the process is up.
+- `GET /readyz` returns 200 when the store root is reachable and all served collections' query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
+
+After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.
 
 ## Query caps
 
@@ -102,6 +119,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `media`          | `{ sha256, filter? }`                  | Raw bytes from the blob source |
 | `rank`           | `{ ids, filter? }`                     | `RankResult`                   |
 | `status`         | `{ checkDrift? }`                      | `IndexStatus`                  |
+| `warm`           | `{ deadlineMs? }`                      | `{}`                           |
 | `describe`       | `{}`                                   | `IndexDescription`             |
 | `sync`           | a `SyncRequest`                        | `SyncResult`                   |
 | `pending`        | a `SyncRequest`                        | `PendingResult`                |

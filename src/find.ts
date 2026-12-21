@@ -3,6 +3,7 @@
  * unless another process holds the write lock, in which case the query answers at once from the
  * current table with `fresh: false` and writes nothing.
  */
+import { checkDeadline } from "./deadline.ts";
 import { type Embedder, indexedInputs } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -98,6 +99,7 @@ export const documentOf = (h: Hit): string => `${h.row.tree}\0${h.row.id}`;
 export async function hitRow(stores: Store[], row: Row): Promise<Row> {
   if (!isDocumentTextRow(row)) return row;
   for (const store of stores) {
+    checkDeadline();
     const found = await store.query({
       filter: [
         { field: "tree", op: "=", value: row.tree },
@@ -328,9 +330,11 @@ export function mergeByScore(lists: Hit[][]): Hit[] {
 const PAGE_SIZE = 256;
 
 async function* scan(store: Store, filter: FilterTerm[]): AsyncIterable<Hit[]> {
+  checkDeadline();
   if (store.scan) return yield* store.scan(filter);
   let after: FilterTerm | undefined;
   for (;;) {
+    checkDeadline();
     const page = await store.query({
       filter: after ? [...filter, after] : filter,
       limit: PAGE_SIZE,
@@ -345,6 +349,7 @@ export async function* pages({ store, filter }: Searched, fields: Fields): Async
   const ordered = filter.filter((t) => versionOrder(t, fields));
   const plain = filter.filter((t) => !versionOrder(t, fields));
   for await (const page of scan(store, plain)) {
+    checkDeadline();
     yield page.filter(({ row }) =>
       ordered.every((t) => {
         const v = row.fields[t.field];
@@ -395,6 +400,7 @@ export async function rankedLists(
   fields: Fields,
   observePool?: (size: number) => void,
 ): Promise<Hit[][]> {
+  checkDeadline();
   const lists = await Promise.all(asked.map((s) => rankStore(s, rankings, fields, observePool)));
   return rankings.map((_, i) => mergeByScore(lists.map((store) => store[i] as Hit[])));
 }
@@ -433,6 +439,7 @@ export async function rankAcross(
   spaces: Embedder[],
 ): Promise<Hit[]> {
   const rankings = rankingsFor(spaces, q.words?.trim() ?? "", vectors, poolFor(q.limit));
+  checkDeadline();
   if (rankings.length === 0) return filtered(asked, fields, q.limit, q.documentIds);
   const merged = await rankedLists(asked, rankings, fields);
   return fuseInputs(merged, rankings);
@@ -558,6 +565,7 @@ export async function storedImageVector(
     if (cached) return cached.vec;
   }
   for (const ix of indexes) {
+    checkDeadline();
     const found = await ix.store.query({
       filter: [
         ...(o.allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
@@ -584,6 +592,7 @@ export async function outliers(
   const members: Member[] = [];
   for (const id of new Set(ids)) {
     for (const ix of indexes) {
+      checkDeadline();
       const found = await ix.store.query({
         filter: [
           { field: "tree", op: "=", value: ix.tree },
@@ -642,6 +651,7 @@ export class SearchIndex {
   ): Promise<RefreshStats> {
     try {
       if (before) await before(this.store);
+      checkDeadline();
       const stats = await refreshTree({
         store: this.store,
         embedders: this.embedders,
@@ -657,6 +667,7 @@ export class SearchIndex {
         await this.store.recordBuiltFrom(this.tree, { head, at: new Date().toISOString() });
       }
       // One optimize per batch, under the lock.
+      checkDeadline();
       if (stats.written + stats.removed > 0) await this.store.optimize();
       return stats;
     } finally {
@@ -775,7 +786,9 @@ export class SearchIndex {
   }> {
     const { id, revision } = this.embedder;
     const builtFrom = await this.store.builtFrom(this.tree);
+    checkDeadline();
     const recordedEmbedders = await this.store.embedders();
+    checkDeadline();
     const files = (await this.store.sources(this.tree)).length;
     // Empty, unbuilt layouts can still discover the recorded endpoint for a rebuild.
     if ((builtFrom !== undefined || files > 0) && this.hasEndpoint(recordedEmbedders)) {
@@ -844,6 +857,7 @@ export class SearchIndex {
     const field = "id" in like ? "id" : "uri";
     const value = "id" in like ? like.id : like.uri;
     for (const ix of indexes) {
+      checkDeadline();
       const found = await ix.store.query({
         filter: [
           ...(allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),

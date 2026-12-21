@@ -8,7 +8,8 @@
  * Filesystem writers hold the package write lock. Remote writers acquire a fenced lease.
  * Reads never create, repair or write anything.
  */
-import { mkdir, mkdtemp, readdir, rename, rm, stat } from "node:fs/promises";
+import { checkDeadline } from "./deadline.ts";
+import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
@@ -262,12 +263,39 @@ export class LanceStore implements Store {
     return new Schema([str("tree", false), str("head", false), str("at", false)]);
   }
 
+  async ready(): Promise<boolean> {
+    try {
+      if (this.remote) await (await this.connection()).tableNames();
+      else await (await opendir(this.dir)).close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async warm(signal?: AbortSignal): Promise<void> {
+    for (const name of [
+      this.layout.rowsName,
+      this.layout.sourcesName,
+      this.layout.builtName,
+      EMBEDDER_TABLE,
+      "vectors",
+      "jobs",
+    ]) {
+      checkDeadline();
+      signal?.throwIfAborted();
+      await this.table(name, "read");
+    }
+  }
+
   private async connection(): Promise<Lance.Connection> {
+    checkDeadline();
     // Strong consistency: every read sees what another process committed.
     this.db ??= await this.m.lancedb.connect(this.dir, {
       readConsistencyInterval: 0,
       ...(this.storageOptions && { storageOptions: this.storageOptions }),
     });
+    checkDeadline();
     return this.db;
   }
 
@@ -288,7 +316,9 @@ export class LanceStore implements Store {
           .filter((entry) => entry.isDirectory() && entry.name.endsWith(".lance"))
           .map((entry) => entry.name.slice(0, -6));
     if (names.includes(FORMAT_TABLE))
-      return checkFormat(await this.connection(), !this.remote && mode !== "read");
+      return checkFormat(await this.connection(), !this.remote && mode !== "read", this.tables);
+    this.tables.get(FORMAT_TABLE)?.close();
+    this.tables.delete(FORMAT_TABLE);
     if (names.length) throw unsupportedFormat();
     if (this.remote || mode !== "write") return undefined;
 
@@ -320,6 +350,7 @@ export class LanceStore implements Store {
    * next freshness pass re-adds every file.
    */
   private async table(name: string, mode: Mode): Promise<Lance.Table | undefined> {
+    checkDeadline();
     await this.guard(mode);
     const folder = join(this.dir, `${name}.lance`);
     const present = this.remote
@@ -328,6 +359,7 @@ export class LanceStore implements Store {
           () => true,
           () => false,
         );
+    checkDeadline();
     if (present) {
       const open = this.tables.get(name);
       if (open) return open;
@@ -509,6 +541,7 @@ export class LanceStore implements Store {
   private async select(name: string, where: string): Promise<Record<string, unknown>[]> {
     const t = await this.table(name, "read");
     if (!t) return [];
+    checkDeadline();
     return (await t.query().where(where).toArray()) as Record<string, unknown>[];
   }
 
@@ -557,6 +590,7 @@ export class LanceStore implements Store {
   }
 
   private toRow(o: Record<string, unknown>): Row {
+    checkDeadline();
     const list = (v: unknown) => (v as { toArray(): ArrayLike<unknown> }).toArray();
     const present = (v: unknown) => v !== null && v !== undefined;
     const r: Record<string, unknown> = {};
@@ -636,6 +670,7 @@ export class LanceStore implements Store {
 
   async query(q: StoreQuery): Promise<Hit[]> {
     const t = await this.table(this.layout.rowsName, "read");
+    checkDeadline();
     if (!t) return [];
     const where = [
       q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
@@ -659,6 +694,7 @@ export class LanceStore implements Store {
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
       if (q.text.trim() === "" || !(await this.hasIndex(t, "_searchText"))) return [];
+      checkDeadline();
       let fq = t
         .query()
         .fullTextSearch(q.text, { columns: ["_searchText"] })
@@ -736,7 +772,9 @@ export class LanceStore implements Store {
       ))
     )
       return [];
+    checkDeadline();
     const names = new Set(await (await this.connection()).tableNames());
+    checkDeadline();
     // A store keeps one sources/built pair per table layout (embedders and fields). A store
     // opened with a layout (an index's) counts only its own; one opened without (a listing
     // from a store spec) takes, per collection, the layout whose ledgers were written last.
@@ -750,6 +788,7 @@ export class LanceStore implements Store {
           });
     const chosen = new Map<string, { at: number; record: CollectionRecord }>();
     for (const layout of layouts.sort()) {
+      checkDeadline();
       if (!names.has(`rows_${layout}`)) continue;
       const found = new Map<string, CollectionRecord>();
       const entry = (name: string): CollectionRecord => {
@@ -759,22 +798,30 @@ export class LanceStore implements Store {
       };
       let at = 0;
       for (const kind of ["sources", "built"] as const) {
+        checkDeadline();
         const t = names.has(`${kind}_${layout}`)
           ? await this.table(`${kind}_${layout}`, "read")
           : undefined;
         if (!t) continue;
-        for (const v of await t.listVersions()) at = Math.max(at, new Date(v.timestamp).getTime());
+        checkDeadline();
+        for (const v of await t.listVersions()) {
+          checkDeadline();
+          at = Math.max(at, new Date(v.timestamp).getTime());
+        }
+        checkDeadline();
         const rows = (await t
           .query()
           .select(kind === "built" ? ["tree", "head", "at"] : ["tree"])
           .toArray()) as Record<string, unknown>[];
         for (const o of rows) {
+          checkDeadline();
           const e = entry(o.tree as string);
           if (kind === "built") e.builtFrom = { head: o.head as string, at: o.at as string };
           else e.documents += 1;
         }
       }
       for (const record of found.values()) {
+        checkDeadline();
         const prior = chosen.get(record.name);
         if (!prior || at >= prior.at) chosen.set(record.name, { at, record });
       }
@@ -782,6 +829,10 @@ export class LanceStore implements Store {
     return [...chosen.values()]
       .map((c) => c.record)
       .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  }
+
+  async clearBuiltFrom(tree: string): Promise<void> {
+    await this.deleteFrom(this.layout.builtName, `tree = ${sqlString(tree)}`);
   }
 
   async recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void> {
@@ -1099,7 +1150,7 @@ export class LanceStore implements Store {
   }
 
   private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
-    await this.deleteFrom(this.layout.builtName, `tree = ${sqlString(tree)}`);
+    await this.clearBuiltFrom(tree);
     if (!o.keepVectors) {
       await this.deleteFrom("vectors", "sha256 IS NOT NULL");
       await this.deleteFrom("jobs", "sha256 IS NOT NULL");

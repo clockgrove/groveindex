@@ -41,6 +41,10 @@ export interface LocalEndpoint {
 
 /** An embedder turns images, text, audio and video into vectors of one space. */
 export interface Embedder {
+  /** Load a deferred model without embedding a query. */
+  warm?(): Promise<void>;
+  /** Whether the model has loaded. Supplied instances default to ready. */
+  ready?(): boolean;
   /** Stable name, e.g. `siglip2-base`. */
   readonly id: string;
   /** The pinned revision of the weights (a commit), or a version for scripted embedders. */
