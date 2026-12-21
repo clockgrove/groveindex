@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { PassageModel } from "./passages.ts";
 import type { FieldValue, Fields, Provenance } from "./store.ts";
 
 /** The kind of one view of a document. */
@@ -73,7 +74,7 @@ export interface Source {
   /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
   origin?: string;
   list(): Promise<SourceDocument[]>;
-  load(doc: SourceDocument): Promise<LoadedDocument>;
+  load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
   head?(): Promise<string>;
   /** Whether the source changed since `commit`. */

@@ -32,6 +32,7 @@ import {
 import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
+import type { PassageModel } from "./passages.ts";
 import { viewsOf } from "./views.ts";
 import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
 import type { Fields } from "./store.ts";
@@ -273,7 +274,7 @@ export function folderSource(
       await conversions.prune(present);
       return out;
     },
-    async load(doc: SourceDocument): Promise<LoadedDocument> {
+    async load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument> {
       const ext = extname(doc.path).slice(1).toLowerCase();
       if (!isNative(ext)) {
         const abs = resolveInside(root, doc.path);
@@ -289,7 +290,7 @@ export function folderSource(
           ),
           // LiteParse's page screenshots come without bytes, so they cannot be embedded.
           views: loaded.document
-            ? viewsOf(loaded.document, loaded.assets, doc.id).filter(
+            ? viewsOf(loaded.document, loaded.assets, doc.id, model).filter(
                 (v) => v.kind !== "image" || v.image !== undefined,
               )
             : [],
@@ -315,7 +316,7 @@ export function folderSource(
         const loaded = await conversions.load(doc.path, abs, s);
         await conversions.persist();
         if (loaded.plan.error || !loaded.document || !loaded.key || !loaded.plan.ocr) return only;
-        const text = viewsOf(loaded.document, loaded.assets, doc.id).filter(
+        const text = viewsOf(loaded.document, loaded.assets, doc.id, model).filter(
           (v) => v.kind !== "image",
         );
         return {

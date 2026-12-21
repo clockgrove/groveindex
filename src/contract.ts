@@ -5,6 +5,7 @@
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { CollectionInfo } from "./collections.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { PassageModel } from "./passages.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
@@ -81,6 +82,7 @@ export type Example =
  * may be sent as its `sha256` and `mediaType` alone, for a server with a blob source to read.
  */
 export interface SyncView {
+  context?: string;
   view: string;
   kind?: ViewKind;
   anchor?: Anchor;
@@ -405,6 +407,8 @@ export interface IndexStatus {
 }
 
 export interface Index {
+  /** Local source preparation only. Never sent to a remote index. */
+  readonly passageModel?: PassageModel | undefined;
   describe(): Promise<IndexDescription>;
   /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
   collections(): Promise<CollectionInfo[]>;
@@ -662,6 +666,7 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
+  if (v.context !== undefined) out.context = v.context;
   return out;
 }
 
@@ -736,7 +741,7 @@ export async function syncSource(
           },
         );
       }
-      const loaded = await source.load(doc);
+      const loaded = await source.load(doc, index.passageModel);
       content.set(id, {
         sha256: (loaded as { sha256?: string }).sha256 ?? sha256Hex(loaded.bytes),
         views: loaded.views.map((v) => syncView(v, true)),
@@ -800,7 +805,7 @@ export async function pendingSource(
       withContent.push(entry);
       continue;
     }
-    const loaded = await source.load(doc);
+    const loaded = await source.load(doc, index.passageModel);
     withContent.push({
       ...entry,
       content: {

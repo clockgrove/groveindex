@@ -36,7 +36,14 @@ import type {
 import { checkDrift } from "./canary.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import { fromBase64, sourceDocument } from "./contract.ts";
-import { type Embedder, type EmbedderInput, hostedOf, inputsOf } from "./embedder.ts";
+import {
+  type Embedder,
+  type EmbedderInput,
+  hostedOf,
+  indexedInputs,
+  inputsOf,
+  passageModelOf,
+} from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
@@ -128,6 +135,9 @@ export class LocalIndex implements Index {
   private readonly o: LocalIndexOptions;
   private readonly store: Store;
   private readonly spaces: Embedder[];
+  get passageModel() {
+    return passageModelOf(this.spaces);
+  }
   private engine!: SearchIndex;
   private listed = new Map<string, SourceDocument>();
 
@@ -150,7 +160,7 @@ export class LocalIndex implements Index {
         if (source === undefined || original === undefined) {
           throw invalid(`The source did not list "${doc.id}".`, { id: doc.id });
         }
-        return source.load(original);
+        return source.load(original, this.passageModel);
       },
       ...(source?.head && { head: () => source.head!() }),
       ...(source?.changedSince && { changedSince: (c: string) => source.changedSince!(c) }),
@@ -219,7 +229,7 @@ export class LocalIndex implements Index {
       const hosted = hostedOf(e);
       return {
         ...this.identity(e),
-        inputs: inputsOf(e),
+        inputs: [...indexedInputs(e, this.spaces)],
         ...(hosted && {
           hosted: {
             ...hosted,
@@ -302,6 +312,7 @@ export class LocalIndex implements Index {
             const view: LoadedView = { view: v.view, sha256: v.sha256 };
             if (v.kind !== undefined) view.kind = v.kind;
             if (v.anchor !== undefined) view.anchor = v.anchor;
+            if (v.context !== undefined) view.context = v.context;
             if (v.pixels !== undefined) view.pixels = v.pixels;
             if (v.seconds !== undefined) view.seconds = v.seconds;
             else if ((kind === "audio" || kind === "video") && v[kind] !== undefined) {
@@ -742,7 +753,9 @@ export class LocalIndex implements Index {
     if (words !== "") {
       const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
-      const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
+      const embedded = await Promise.all(
+        free.map((e) => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+      );
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
           string,
@@ -841,6 +854,7 @@ export class LocalIndex implements Index {
         options,
         limit,
         read.sourcePath,
+        this.passageModel,
       );
       docs.push(source);
       canonical.set(source.id, loaded);

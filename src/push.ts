@@ -16,6 +16,7 @@ import {
   sha256Hex,
   type SourceDocument,
 } from "./source.ts";
+import type { PassageModel } from "./passages.ts";
 import { viewsOf } from "./views.ts";
 import type { Fields, Provenance } from "./store.ts";
 
@@ -189,6 +190,7 @@ export function canonicalize(
   options: PutOptions = {},
   limit: number = DEFAULT_BODY_LIMIT,
   sourcePath?: string,
+  model?: PassageModel,
 ): { source: SourceDocument; loaded: LoadedDocument } {
   checkShape(doc);
   if (doc.file !== undefined) throw invalid(`Document "${doc.id}" still names a file.`);
@@ -233,7 +235,7 @@ export function canonicalize(
   const views: LoadedView[] = [];
   if (kind === "image") views.push({ view: "", kind: "image", image: body });
   if (kind === "audio") views.push({ view: "", kind: "audio", audio: body });
-  if (canonical !== undefined) views.push(...viewsOf(canonical, assets, doc.id));
+  if (canonical !== undefined) views.push(...viewsOf(canonical, assets, doc.id, model));
   if (screenshot !== undefined)
     views.push({ view: "screenshot", kind: "image", image: screenshot });
 
