@@ -268,7 +268,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       });
     }
     // Even config-only operations must refuse an unreadable index before serving it.
-    if (index instanceof LocalIndex) await index.format();
+    if (index instanceof LocalIndex) {
+      // A second writer must wait for the first to commit the format table's initial manifest.
+      if (op === "sync" || op === "put" || op === "remove")
+        await tenant.queued(() => index.format());
+      else await index.format();
+    }
     // Validated above; the schemas mirror the contract's request types.
     const body = parsed.data as never;
     switch (op) {
