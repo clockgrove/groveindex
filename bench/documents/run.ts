@@ -120,15 +120,16 @@ export async function run(
   root: string,
   folder: string,
   prepared: Awaited<ReturnType<typeof prepare>>,
-  options: { embedder?: Embedder | "scripted"; reranker?: Reranker } = {},
+  options: { embedder?: Embedder | "scripted"; spaces?: Embedder[]; reranker?: Reranker } = {},
 ) {
   const { documents, queries, bytes } = prepared;
   const index = await openSurfaceIndex({
     folder,
     index: join(root, "index"),
     embedder: options.embedder,
-    // Exclude any audio spaces already installed in the user's model cache.
-    ...(options.reranker && { models: join(root, "isolated-models") }),
+    spaces: options.spaces,
+    // The comparison shares one CLAP instance across candidates. Avoid loading it twice.
+    ...(options.spaces && { models: join(root, "isolated-models") }),
   });
   try {
     const converted = new Set<string>();
