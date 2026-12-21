@@ -5,7 +5,7 @@ import {
   type JobStatus,
   normalize,
 } from "../embedder.ts";
-import { checkDeadline, readOptions } from "../deadline.ts";
+import { checkDeadline, readFetch } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
   catalogModel,
@@ -555,16 +555,7 @@ class Hosted implements HostedEmbedder {
       dimension: this.dimension,
       retention: this.hosted.retention,
       baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
-      fetch: (input, init) => {
-        const fetch = o.fetch ?? globalThis.fetch;
-        const { signal } = readOptions();
-        if (!signal) return fetch(input, init);
-        const existing = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-        return fetch(input, {
-          ...init,
-          signal: existing ? AbortSignal.any([signal, existing]) : signal,
-        });
-      },
+      fetch: readFetch(o.fetch),
       record: this.#record,
       ...(this.#seam.recordCloudflare && { recordCloudflare: this.#seam.recordCloudflare }),
       inputs: this.inputs,

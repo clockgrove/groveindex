@@ -31,6 +31,19 @@ export function readOptions(): ReadOptions {
     : { signal };
 }
 
+export function readFetch(adapter?: typeof fetch): typeof fetch {
+  return (input, init) => {
+    const request = adapter ?? globalThis.fetch;
+    const { signal } = readOptions();
+    if (!signal) return request(input, init);
+    const existing = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    return request(input, {
+      ...init,
+      signal: existing ? AbortSignal.any([existing, signal]) : signal,
+    });
+  };
+}
+
 export async function withDeadline<T>(
   options: ReadOptions | undefined,
   work: (signal?: AbortSignal) => Promise<T>,

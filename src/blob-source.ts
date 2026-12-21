@@ -1,14 +1,17 @@
 /** A read-only, content-addressed blob source: `<root>/sha256/<64 hex>` holds the raw bytes, read through GroveStore. */
+import { addAbortSignal } from "node:stream";
+import type { S3Client } from "@aws-sdk/client-s3";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   type CredentialSource,
+  createS3Adapter,
   isStoreError,
   openBlobStore,
   type StoreAdapter,
   type StoreError,
 } from "@clockgrove/grovestore";
-import { readOptions } from "./deadline.ts";
+import { readFetch, readOptions } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type CredentialsEnv, credentialValues, settingsInvalid } from "./open-store.ts";
 
@@ -114,6 +117,28 @@ function openFailure(settings: BlobSourceSettings, e: StoreError): GroveIndexErr
   });
 }
 
+function cancellableS3(): StoreAdapter {
+  // GroveStore exposes the SDK transport, but not GetObject's send options.
+  type Transport = S3Client["config"]["requestHandler"];
+  let transport: Transport | undefined;
+  return createS3Adapter({
+    requestHandler: {
+      async handle(...[request, options]: Parameters<Transport["handle"]>) {
+        if (!transport) {
+          const { S3Client } = await import("@aws-sdk/client-s3");
+          transport ??= new S3Client({}).config.requestHandler;
+        }
+        const { signal } = readOptions();
+        if (!signal) return transport.handle(request, options);
+        const result = await transport.handle(request, { ...options, abortSignal: signal });
+        // The SDK transport resolves at headers, before GroveStore collects the body.
+        addAbortSignal(signal, result.response.body);
+        return result;
+      },
+    },
+  });
+}
+
 export async function openBlobSource(settings: BlobSourceSettings): Promise<BlobSource> {
   const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(settings.uri)?.[1]?.toLowerCase();
   let target: string;
@@ -136,18 +161,10 @@ export async function openBlobSource(settings: BlobSourceSettings): Promise<Blob
   let store: Awaited<ReturnType<typeof openBlobStore>>;
   try {
     store = await openBlobStore(target, {
-      ...(settings.adapters !== undefined && { adapters: settings.adapters }),
+      adapters:
+        scheme === "s3" ? [cancellableS3(), ...(settings.adapters ?? [])] : settings.adapters,
       credentialSources,
-      fetch(input, init) {
-        const request = settings.fetch ?? fetch;
-        const { signal } = readOptions();
-        if (!signal) return request(input, init);
-        const existing = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-        return request(input, {
-          ...init,
-          signal: existing ? AbortSignal.any([existing, signal]) : signal,
-        });
-      },
+      fetch: readFetch(settings.fetch),
     });
   } catch (cause) {
     if (isStoreError(cause)) throw openFailure(settings, cause);
