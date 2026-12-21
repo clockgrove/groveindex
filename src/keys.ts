@@ -60,6 +60,8 @@ const invalid = () => new GroveIndexError("invalid_input", "Invalid server key c
 function pinned<T extends Access>(entry: T): T {
   if (!entry.baseFilter) return entry;
   const types: Record<string, FieldType> = Object.create(null);
+  // Signing keys can also declare fields referenced only by future tokens.
+  if ("publicKey" in entry) Object.assign(types, entry.fieldTypes);
   for (const t of entry.baseFilter) {
     const value = t.op === "in" ? t.value[0] : t.value;
     types[t.field] =
@@ -76,11 +78,7 @@ function pinned<T extends Access>(entry: T): T {
 }
 
 export function checkAccessFields(entry: Access, fields: Fields) {
-  if (entry.token) checkTerms(entry.baseFilter ?? [], fields);
   for (const term of entry.baseFilter ?? []) {
-    // Token-only fields bind to the first collection in this request.
-    if (entry.token && entry.fieldTypes && !Object.hasOwn(entry.fieldTypes, term.field))
-      entry.fieldTypes[term.field] = fields[term.field]!;
     if (!Object.hasOwn(fields, term.field) || fields[term.field] !== entry.fieldTypes?.[term.field])
       throw new GroveIndexError(
         "invalid_input",
@@ -153,13 +151,12 @@ async function verifyToken(
     if (!signer || signer.entry.revoked) return;
     const { entry, key } = signer;
     const { payload } = await compactVerify(given, key, { algorithms: ["EdDSA"] });
-    const { tid, col, flt, exp, iat, sub } = claims.parse(
+    const { col, flt, exp, iat, sub } = claims.parse(
       JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)),
     );
     const now = Math.floor(Date.now() / 1000);
     // Startup bounds every signer's lifetime by the operator ceiling.
     if (
-      tid !== entry.tenantId ||
       iat > now + skew ||
       exp - iat > entry.maxTokenLifetimeSeconds ||
       (entry.expiresAt !== undefined && (now >= entry.expiresAt || exp > entry.expiresAt)) ||
@@ -168,14 +165,14 @@ async function verifyToken(
       return;
     if (exp <= now) return "token_expired";
     const terms = [...(entry.baseFilter ?? []), ...(flt ?? [])];
-    return {
+    return pinned<Access>({
       scope: "read",
       token: true,
       sub,
       collections: col ?? entry.collections,
       baseFilter: terms.length ? terms : undefined,
-      fieldTypes: Object.assign(Object.create(null), entry.fieldTypes),
-    };
+      fieldTypes: entry.fieldTypes,
+    });
   } catch {
     return;
   }

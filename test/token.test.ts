@@ -4,11 +4,12 @@ import { compactVerify } from "jose";
 import { createPublicKey } from "node:crypto";
 import { checkAccessFields, createSigningKeyPair, credentials, signToken } from "../src/keys.ts";
 
-test("offline JWS carries structured claims and binds access fields per request", async () => {
+test("offline JWS carries structured claims and binds access fields across requests", async () => {
   const { secret, entry } = createSigningKeyPair({
     maxTokenLifetimeSeconds: 120,
     baseFilter: [{ field: "kind", op: "=", value: "image" }],
     collections: ["one", "two"],
+    fieldTypes: { revision: "version" },
   });
   const iat = Math.floor(Date.now() / 1000);
   const claims = {
@@ -35,10 +36,19 @@ test("offline JWS carries structured claims and binds access fields per request"
   });
   const next = await authenticate(token);
   assert.ok(next && next !== "token_expired");
-  checkAccessFields(next, { kind: "string", revision: "string" });
-  assert.throws(() => checkAccessFields(next, { kind: "version", revision: "string" }), {
+  assert.throws(() => checkAccessFields(next, { kind: "string", revision: "string" }), {
     code: "invalid_input",
   });
+  assert.throws(() => checkAccessFields(next, { kind: "version", revision: "version" }), {
+    code: "invalid_input",
+  });
+  const infer = credentials([], [{ ...entry, fieldTypes: undefined }], 120);
+  const inferred = await infer(token);
+  assert.ok(inferred && inferred !== "token_expired");
+  assert.throws(() => checkAccessFields(inferred, { kind: "string", revision: "version" }), {
+    code: "invalid_input",
+  });
+  checkAccessFields(inferred, { kind: "string", revision: "string" });
   await assert.rejects(signToken(secret, entry.keyId, { ...claims, flt: "revision > 2" }), {
     code: "invalid_input",
   });
