@@ -271,6 +271,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   hash_unresolvable: 422,
   platform_unsupported: 500,
   remote_failed: 500,
+  unavailable: 503,
   credential_missing: 500,
   dependency_missing: 500,
   rate_limited: 429,

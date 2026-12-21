@@ -1,4 +1,5 @@
 /** The store interface: one place for the vector database vendor. */
+import type { LocalEndpoint } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { Anchor, Source, ViewKind } from "./source.ts";
@@ -172,6 +173,7 @@ export interface EmbedderRecord {
   dimension: number;
   /** The retention terms a hosted space's vectors were made under; absent for a local space. */
   retention?: Retention;
+  localEndpoint?: LocalEndpoint;
 }
 
 /** One collection (tree) a store holds, as its own ledgers record it. */

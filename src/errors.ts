@@ -15,6 +15,7 @@ export type GroveIndexErrorCode =
   | "unauthorized"
   | "forbidden"
   | "remote_failed"
+  | "unavailable"
   | "credential_missing"
   | "dependency_missing"
   | "rate_limited"

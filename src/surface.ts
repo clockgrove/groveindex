@@ -21,6 +21,7 @@ import { GroveIndexError } from "./errors.ts";
 import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
+import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { openIndex } from "./open-index.ts";
 import { defaultModelsDir, defaultStateDir } from "./paths.ts";
@@ -66,7 +67,9 @@ export interface SurfaceOptions {
   state?: string;
   /** A named local embedder, or a ready one such as a hosted embedder. */
   embedder?: "siglip2" | "scripted" | Embedder;
-  /** Further hosted spaces, after the audio ones. */
+  /** Use this embedding server in place of the bundled text encoder. */
+  textEndpoint?: LocalTextOptions;
+  /** Further spaces, after the audio ones. */
   spaces?: Embedder[];
   /** The FFmpeg binary for audio other than WAV. */
   ffmpeg?: string;
@@ -204,6 +207,7 @@ export async function openSurfaceIndex(
       collection,
     });
   }
+  const endpoint = o.textEndpoint && (await localTextEmbedder(o.textEndpoint));
   const embedder = await load(o);
   const audio =
     o.embedder === "scripted"
@@ -215,8 +219,11 @@ export async function openSurfaceIndex(
     (o.embedder === undefined || o.embedder === "siglip2") &&
     !o.spaces?.some((space) => hostedOf(space) && inputsOf(space).includes("text"));
   const spaces = [
-    ...(defaults ? [await loadTextModel(o.models ?? defaultModelsDir())] : []),
+    ...(defaults && !endpoint && !o.spaces?.some((space) => space.passageModel)
+      ? [await loadTextModel(o.models ?? defaultModelsDir())]
+      : []),
     ...(o.embedder === "scripted" ? [new ScriptedAudioEmbedder()] : (audio.spaces ?? [])),
+    ...(endpoint ? [endpoint] : []),
     ...(o.spaces ?? []),
   ];
   const { spaces: _audioSpaces, ...audioRest } = audio;

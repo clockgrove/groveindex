@@ -351,6 +351,10 @@ An agent reaches the server through `gidx mcp --remote <url>`, or with an unrest
 
 An index's rows can live in an S3-compatible bucket, such as Cloudflare R2 or Amazon S3, while its lock stays in a local folder. Credentials come only from the environment variables you name. A server can also read media from a bucket by content hash, through [GroveStore](https://github.com/clockgrove/grovestore) (`gidx serve --blob-source`): a client sends a view as its sha256 and media type, and the server fetches the bytes itself. See [Keep the index in object storage](docs/recipes.md#keep-the-index-in-object-storage) and [HTTP server](docs/server.md).
 
+## Use a local model server
+
+Already running Ollama, LM Studio, vLLM or llama.cpp? Use a larger embedding model such as Qwen3-Embedding for documents, transcripts and word queries while keeping image and sound search. Point `--text-url` at the server's OpenAI-compatible base URL and set `--text-model` to the model it serves. See [setup and examples](docs/hosted.md#local-model-servers). Use loopback to keep text on this machine.
+
 ## Hosted models, only when you name them
 
 Local models handle everything by default. A hosted embedder is a paid service you add by name, for example to search long text by meaning with a larger model. It runs through Cloudflare AI Gateway, the Vercel AI Gateway, OpenRouter, or a vendor's own API: OpenAI, Google, Mistral, Amazon Bedrock, Cohere, Voyage, Jina or Twelve Labs.

@@ -51,6 +51,7 @@ export {
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 export { loadTextModel, loadReranker } from "./text-model.ts";
+export { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
 export { loadParakeet, sentenceSegments } from "./sherpa.ts";
