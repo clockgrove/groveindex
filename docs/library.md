@@ -381,6 +381,27 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 | `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
 | `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
 
+Give `startServer` either open `indexes` or a `store` to open. The server closes the index it opens. You close any indexes you supplied. The API key selects the only tenant, `default`. The collection name defaults independently to `default`.
+
+```ts
+const server = await startServer({
+  store: {
+    uri: "s3://bucket/indexes/photos",
+    options: { endpoint: "https://s3.example.com", region: "auto" },
+  },
+  collection: "photos",
+  host: "0.0.0.0",
+  bodyLimit: 8388608,
+  blobSource: { uri: "/data/media" },
+});
+```
+
+`store` corresponds to `gidx serve --store`. Use `{ dir: "/data/index" }` for a folder. For S3 or R2, `options.endpoint` and `options.region` match `--store-endpoint` and `--store-region`. For this server, omitting `credentialsEnv` on an S3 store selects `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and, when set, `AWS_SESSION_TOKEN`. Supply `credentialsEnv` to name different variables as with `--store-credential`. The [blob source](server.md#read-media-by-hash) has its own credential mapping.
+
+`host: "0.0.0.0"` matches bare `--host`. The default is loopback. Server `bodyLimit` (`--body-limit`) applies to the entire HTTP request body. It accepts 1 to 268435456 bytes, default 256 MiB. Larger requests fail with [`payload_too_large`](errors.md) (413).
+
+With a `blobSource`, HTTP `put` accepts `{ id, view: "", sha256, mediaType }` in place of a document with inline media. The server reads and verifies the primary view. Only `sync` can skip this read for a hash the index already holds.
+
 ## Public image, audio and video search
 
 | Export                                                                           | What it does                                                                                                                                                                                                                                                                    |
