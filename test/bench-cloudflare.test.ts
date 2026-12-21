@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { promisify } from "node:util";
-import { cloudflareRow } from "../bench/cloudflare.ts";
+import { readBars } from "../bench/bars.ts";
+import { ScriptedVision, writeCardTexts } from "../bench/card-text.ts";
+import { cloudflareRanking, cloudflareRow, cloudflareSearch } from "../bench/cloudflare.ts";
+import { buildFixtureManifest, fixtureSource } from "../bench/fixture.ts";
+import { judgeRelevance, poolCandidates, ScriptedJudge } from "../bench/relevance.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 
 const run = promisify(execFile);
 const replay = ["--fixture", "--cloudflare", "replay"];
@@ -23,6 +28,34 @@ it("adds the Cloudflare card-text row and embeds every retained query", async ()
   assert.equal(row.queryRequests, 6);
   assert.equal(row.n, 6);
   assert.equal(row.pass, row.measured >= 0.65);
+});
+
+it("requires Qwen pool provenance and judgements for its actual top five", async () => {
+  const manifest = buildFixtureManifest();
+  const source = fixtureSource();
+  const embedder = new ScriptedEmbedder();
+  const bars = await readBars();
+  const row = await cloudflareRow("search", { fixture: true, cloudflare: "replay" });
+  assert.ok(row);
+  await writeCardTexts({ manifest, source, provider: new ScriptedVision() });
+  await poolCandidates({ manifest, source, embedder });
+  await judgeRelevance({ manifest, source, judge: new ScriptedJudge() });
+  await assert.rejects(cloudflareSearch(row, manifest, source, bars), /was not pooled with/);
+  assert.equal(row.requests, 0);
+  const extraRanking = await cloudflareRanking(row, manifest, source);
+  const q = manifest.writtenQueries[0]!;
+  const unique = manifest.images.find((i) => !q.candidates!.includes(i.id))!.id;
+  extraRanking.results.get(q.id)!.unshift(unique);
+  await poolCandidates({ manifest, source, embedder, extraRanking });
+  assert.ok(q.candidates!.includes(unique));
+  await assert.rejects(
+    cloudflareSearch(row, manifest, source, bars, extraRanking),
+    /unjudged Cloudflare result/,
+  );
+  await judgeRelevance({ manifest, source, judge: new ScriptedJudge() });
+  const requests = row.requests;
+  assert.equal((await cloudflareSearch(row, manifest, source, bars, extraRanking)).n, 6);
+  assert.equal(row.requests, requests);
 });
 
 it("adds a single Gemma space for media inputs and all ten queries", async () => {

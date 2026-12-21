@@ -4,10 +4,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { syncSource } from "../src/contract.ts";
 import { hostedEmbedder } from "../src/index.ts";
 import { type Bar, passes } from "./bars.ts";
-import { benchTree, find, openBench } from "./bench.ts";
+import { benchTree, find, openBench, precisionScores } from "./bench.ts";
 import type { ImageSource } from "./fetch.ts";
-import { droppedQueries, type Manifest, relevantOf } from "./manifest.ts";
-import { mean, precisionAt5 } from "./metrics.ts";
+import type { Manifest } from "./manifest.ts";
+import { POOL_DEPTH } from "./relevance.ts";
+import { mean } from "./metrics.ts";
 
 export const cloudflareOptions = {
   cloudflare: { type: "string" },
@@ -81,14 +82,17 @@ export async function cloudflareRow(
   };
 }
 
-export async function cloudflareSearch(
-  row: NonNullable<Awaited<ReturnType<typeof cloudflareRow>>>,
+type CloudflareRow = NonNullable<Awaited<ReturnType<typeof cloudflareRow>>>;
+
+function rankingName(row: CloudflareRow) {
+  return `fused:${row.embedder.id}@${row.embedder.revision}`;
+}
+
+export async function cloudflareRanking(
+  row: CloudflareRow,
   manifest: Manifest,
   source: ImageSource,
-  bars: Map<string, Bar>,
 ) {
-  const bar = bars.get("words-shipped-p5");
-  if (!bar) throw new Error("Missing words-shipped-p5 bar");
   const bench = await openBench(row.embedder);
   try {
     const tree = await benchTree(bench, {
@@ -99,30 +103,58 @@ export async function cloudflareSearch(
       cardText: true,
     });
     await syncSource(tree.index, tree.source);
-    const indexed = row.requests;
-    const dropped = new Set(droppedQueries(manifest).map((q) => q.id));
-    const scores = [];
+    const results = new Map<string, string[]>();
+    const requests = new Map<string, number>();
     for (const q of manifest.writtenQueries) {
-      if (dropped.has(q.id)) continue;
-      scores.push(
-        precisionAt5(
-          await find(tree, { words: q.text, limit: 5, embedQuery: true }),
-          relevantOf(q),
-        ),
-      );
+      const before = row.requests;
+      results.set(q.id, await find(tree, { words: q.text, limit: POOL_DEPTH, embedQuery: true }));
+      requests.set(q.id, row.requests - before);
     }
-    const measured = mean(scores);
     await row.save();
-    return {
-      embedder: row.label,
-      bar: bar.id,
-      measured,
-      queryRequests: row.requests - indexed,
-      n: scores.length,
-      target: `${bar.op} ${bar.value}`,
-      pass: passes(bar, measured),
-    };
+    return { name: rankingName(row), results, requests };
   } finally {
     await bench.close();
   }
+}
+
+export async function cloudflareSearch(
+  row: CloudflareRow,
+  manifest: Manifest,
+  source: ImageSource,
+  bars: Map<string, Bar>,
+  pooled?: Awaited<ReturnType<typeof cloudflareRanking>>,
+) {
+  const bar = bars.get("words-shipped-p5");
+  if (!bar) throw new Error("Missing words-shipped-p5 bar");
+  const name = rankingName(row);
+  for (const q of manifest.writtenQueries) {
+    if (!q.pooledBy?.rankings.includes(name)) {
+      throw new Error(
+        `written query ${q.id} was not pooled with ${name}; run judge-relevance.ts --pool with --cloudflare`,
+      );
+    }
+  }
+  const ranking = pooled ?? (await cloudflareRanking(row, manifest, source));
+  let queryRequests = 0;
+  const scores = await precisionScores(manifest, async (q) => {
+    const top = ranking.results.get(q.id)!.slice(0, 5);
+    for (const image of top) {
+      if (!q.candidates?.includes(image) || !q.judgements?.some((j) => j.image === image))
+        throw new Error(
+          `written query ${q.id} has unjudged Cloudflare result ${image}; pool and judge again`,
+        );
+    }
+    queryRequests += ranking.requests.get(q.id)!;
+    return top;
+  });
+  const measured = mean(scores);
+  return {
+    embedder: row.label,
+    bar: bar.id,
+    measured,
+    queryRequests,
+    n: scores.length,
+    target: `${bar.op} ${bar.value}`,
+    pass: passes(bar, measured),
+  };
 }

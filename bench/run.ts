@@ -17,7 +17,12 @@ import { buildFixtureManifest, fixtureSource } from "./fixture.ts";
 import { checkManifest, readManifest, wordsLabelProblems } from "./manifest.ts";
 import { judgeRelevance, poolCandidates, ScriptedJudge } from "./relevance.ts";
 
-import { cloudflareOptions, cloudflareRow, cloudflareSearch } from "./cloudflare.ts";
+import {
+  cloudflareOptions,
+  cloudflareRanking,
+  cloudflareRow,
+  cloudflareSearch,
+} from "./cloudflare.ts";
 
 const { values } = parseArgs({
   options: {
@@ -43,12 +48,14 @@ if (values.embedder === "siglip2") {
 
 let manifest;
 let source;
+let pooled;
 if (values.fixture) {
   manifest = buildFixtureManifest();
   source = fixtureSource();
   await writeCardTexts({ manifest, source, provider: new ScriptedVision() });
   // Relevance offline: pooled with the scripted embedder, judged by the scripted judge.
-  await poolCandidates({ manifest, source, embedder });
+  if (cloudflare) pooled = await cloudflareRanking(cloudflare, manifest, source);
+  await poolCandidates({ manifest, source, embedder, extraRanking: pooled });
   await judgeRelevance({ manifest, source, judge: new ScriptedJudge() });
 } else {
   manifest = await readManifest(values.manifest as string);
@@ -75,7 +82,7 @@ const report = await runBench({
 for (const line of formatReport(report)) console.log(line);
 const missed = missedBars(report);
 if (cloudflare) {
-  const row = await cloudflareSearch(cloudflare, manifest, source, bars);
+  const row = await cloudflareSearch(cloudflare, manifest, source, bars, pooled);
   console.log(JSON.stringify(row));
   if (!row.pass && values["fail-on-miss"]) process.exitCode = 1;
 }
