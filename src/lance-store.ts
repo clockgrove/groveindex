@@ -8,7 +8,7 @@
  * The store takes no lock itself: a writer holds the package's write lock (`lock.ts`) around
  * every write and `optimize()`. Reads never create, repair or write anything.
  */
-import { rm, stat } from "node:fs/promises";
+import { opendir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
@@ -218,6 +218,30 @@ export class LanceStore implements Store {
       ]);
     }
     return new Schema([str("tree", false), str("head", false), str("at", false)]);
+  }
+
+  async ready(): Promise<boolean> {
+    try {
+      if (this.remote) await (await this.connection()).tableNames();
+      else await (await opendir(this.dir)).close();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async warm(signal?: AbortSignal): Promise<void> {
+    for (const name of [
+      this.rowsName,
+      this.sourcesName,
+      this.builtName,
+      EMBEDDER_TABLE,
+      "vectors",
+      "jobs",
+    ]) {
+      signal?.throwIfAborted();
+      await this.table(name, "read");
+    }
   }
 
   private async connection(): Promise<Lance.Connection> {

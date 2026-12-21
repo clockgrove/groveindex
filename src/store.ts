@@ -185,6 +185,10 @@ export interface CollectionRecord {
 export type LoadHashes = { sha256: string; suffix: string };
 
 export interface Store {
+  /** Open existing tables without creating any. */
+  warm?(signal?: AbortSignal): Promise<void>;
+  /** Probe the store root on each call. */
+  ready?(): Promise<boolean>;
   /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
   readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */

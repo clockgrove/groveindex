@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import * as lancedb from "@lancedb/lancedb";
+import * as arrow from "apache-arrow";
+import { LanceStore } from "../src/lance-store.ts";
+import { lazyEmbedder, lazySpeech } from "../src/lazy-model.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
+import { modelFolder } from "../src/setup.ts";
+import { installedAudioModels, loadEmbedder } from "../src/surface.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+test("warm opens existing Lance tables once and readiness follows the live root", async (t) => {
+  const dir = await tempDir("warm");
+  t.after(() => cleanup(dir));
+  const root = join(dir, "store");
+  const embedder = new ScriptedEmbedder();
+  const options = { embedders: [embedder], fields: {} };
+  const writer = await LanceStore.open(root, options);
+  await writer.warm();
+  assert.equal(await writer.ready(), false);
+  await writer.recordEmbedders([
+    { id: embedder.id, revision: embedder.revision, dimension: embedder.dimension },
+  ]);
+  await writer.recordBuiltFrom("tree", { head: "v1", at: "today" });
+  writer.close();
+  const db = await lancedb.connect(root);
+  const opened = t.mock.method(db, "openTable");
+  const reader = await LanceStore.open(root, {
+    ...options,
+    importLance: async () => ({ arrow, lancedb: { ...lancedb, connect: async () => db } }),
+  });
+  t.after(() => reader.close());
+  assert.equal(await reader.ready(), true);
+  assert.equal(opened.mock.callCount(), 0);
+  await reader.warm();
+  assert.equal(opened.mock.callCount(), 2);
+  assert.equal((await reader.embedders())[0]?.id, embedder.id);
+  assert.equal((await reader.builtFrom("tree"))?.head, "v1");
+  assert.equal(opened.mock.callCount(), 2);
+  await rename(root, join(dir, "moved"));
+  assert.equal(await reader.ready(), false);
+  await mkdir(root);
+  assert.equal(await reader.ready(), true);
+});
+
+test("warm shares one model load with queries and leaves speech cold", async (t) => {
+  const load = t.mock.fn(async () => new ScriptedEmbedder());
+  const speechLoad = t.mock.fn(async () => new ScriptedTranscriber());
+  const model = lazyEmbedder(MODEL_MANIFEST, "image", load);
+  const speech = lazySpeech(WHISPER_MANIFEST, speechLoad);
+  assert.equal(model.ready?.(), false);
+  assert.equal(load.mock.callCount(), 0);
+  await Promise.all([model.warm?.(), model.warm?.()]);
+  assert.equal(model.ready?.(), true);
+  assert.equal(load.mock.callCount(), 1);
+  await model.embedTexts(["query"]);
+  await model.embedImages?.([Buffer.from("image")]);
+  assert.equal(load.mock.callCount(), 1);
+  assert.equal(speechLoad.mock.callCount(), 0);
+  await speech.detectLanguage?.(Buffer.from("speech"));
+  await speech.transcribe(Buffer.from("speech"));
+  assert.equal(speechLoad.mock.callCount(), 1);
+});
+
+test("a failed load stays cold and a later query can retry", async () => {
+  let calls = 0;
+  const model = lazyEmbedder(MODEL_MANIFEST, "image", async () => {
+    if (++calls === 1) throw new Error("load failed");
+    return new ScriptedEmbedder();
+  });
+  await assert.rejects(model.embedTexts(["query"]), /load failed/);
+  assert.equal(model.ready?.(), false);
+  await model.embedTexts(["query"]);
+  assert.equal(model.ready?.(), true);
+});
+
+test("the surface selects installed audio and speech without loading weights", async (t) => {
+  const models = await tempDir("cold");
+  t.after(() => cleanup(models));
+  for (const manifest of [CLAP_MANIFEST, WHISPER_MANIFEST]) {
+    for (const file of manifest.files) {
+      const path = join(modelFolder(models, manifest), file.path);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, "");
+    }
+  }
+  const image = await loadEmbedder({ models });
+  const { spaces, transcriber } = await installedAudioModels(models, {}, WHISPER_MANIFEST.id);
+  assert.equal(image.ready?.(), false);
+  assert.equal(spaces?.[0]?.ready?.(), false);
+  assert.equal(transcriber?.id, WHISPER_MANIFEST.id);
+});

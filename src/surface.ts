@@ -30,12 +30,19 @@ import type { PublicHit } from "./public/provider.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
-import { CLAP_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { loadClap } from "./clap.ts";
-import { chooseSpeech, chosenSpeech, loadSpeech, speechManifests } from "./speech.ts";
+import {
+  chooseSpeech,
+  chosenSpeech,
+  loadSpeech,
+  speechManifest,
+  speechManifests,
+} from "./speech.ts";
 import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
+import { lazyEmbedder, lazySpeech } from "./lazy-model.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
@@ -116,7 +123,7 @@ export async function loadEmbedder(
   if (typeof o.embedder === "object") return o.embedder;
   return o.embedder === "scripted"
     ? new ScriptedEmbedder()
-    : await loadSiglip2(o.models ?? defaultModelsDir());
+    : lazyEmbedder(MODEL_MANIFEST, "image", () => loadSiglip2(o.models ?? defaultModelsDir()));
 }
 
 /** The audio–text space public audio is ranked in; without it an audio search cannot run. */
@@ -238,12 +245,16 @@ export async function installedAudioModels(
     return true;
   };
   const clap = (await present(CLAP_MANIFEST))
-    ? await (loaders.clap ?? loadClap)(modelsDir)
+    ? ((await loaders.clap?.(modelsDir)) ??
+      lazyEmbedder(CLAP_MANIFEST, "audio", () => loadClap(modelsDir)))
     : undefined;
   const chosen = speechId ?? (await chosenSpeech(modelsDir));
   let speechReady = true;
   for (const m of speechManifests(chosen)) if (!(await present(m))) speechReady = false;
-  const speech = speechReady ? await (loaders.speech ?? loadSpeech)(chosen, modelsDir) : undefined;
+  const speech = speechReady
+    ? ((await loaders.speech?.(chosen, modelsDir)) ??
+      lazySpeech(speechManifest(chosen), () => loadSpeech(chosen, modelsDir)))
+    : undefined;
   return {
     ...(clap !== undefined && { spaces: [clap] }),
     ...(speech !== undefined && { transcriber: speech }),
