@@ -3,11 +3,12 @@ import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { connect } from "@lancedb/lancedb";
-import { builtTableName, LanceStore } from "../src/lance-store.ts";
+import { builtTableName, LanceStore, rowsTableName } from "../src/lance-store.ts";
 import { s3Root } from "../src/lease.ts";
+import type { Fields, Row } from "../src/store.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, initial: Fields = {}) {
   const { bucket, endpoint, region, credentials, puts } = await startConditionalS3(t);
   const storageOptions = {
     endpoint,
@@ -20,13 +21,13 @@ async function setup(t: TestContext) {
   const { client, target } = s3Root(uri, storageOptions);
   t.after(() => client.destroy());
   const embedders = [{ id: "local", revision: "1", dimension: 3 }];
-  const name = builtTableName(embedders, {});
-  async function open() {
+  const name = builtTableName(embedders, initial);
+  async function open(fields = initial) {
     const store = await LanceStore.open(uri, {
       remote: true,
       storageOptions,
       embedders,
-      fields: {},
+      fields,
     });
     t.after(() => store.close());
     return store;
@@ -46,6 +47,7 @@ async function setup(t: TestContext) {
   });
   return {
     open,
+    db,
     writer,
     name,
     embedders,
@@ -138,4 +140,75 @@ test("a remote batch cannot reacquire an expired lease to publish staged work", 
   t.mock.timers.reset();
   assert.deepEqual(await f.checkpoint(), before);
   assert.deepEqual(await f.versions(), versions);
+});
+
+function row(path: string): Row {
+  return {
+    tree: "tree",
+    path,
+    id: path,
+    key: path,
+    uri: path,
+    sha256: path,
+    view: "",
+    viewKind: "text",
+    text: "content",
+    fields: {},
+    vectors: {},
+  };
+}
+
+test("remote writes and deletes accept reordered field declarations", {
+  timeout: 60_000,
+}, async (t) => {
+  const f = await setup(t, { label: "string", rank: "number" });
+  await f.writer.upsert([{ ...row("old"), fields: { label: "before", rank: 1 } }]);
+  await f.writer.releaseLease();
+  const next = await f.open({ rank: "number", label: "string" });
+  const fields = { rank: 2, label: "after" };
+  await next.batch(async () => {
+    await next.removePaths("tree", ["old"]);
+    await next.upsert([{ ...row("new"), fields }]);
+  });
+  assert.deepEqual(
+    (await next.query({ limit: 2 })).map(({ row }) => [row.path, row.fields]),
+    [["new", fields]],
+  );
+});
+
+test("remote optimize covers later rows in full-text and scalar indexes", {
+  timeout: 60_000,
+}, async (t) => {
+  const f = await setup(t);
+  for (const path of ["first", "second"]) {
+    await f.writer.upsert([row(path)]);
+    await f.writer.optimize();
+  }
+  const table = await f.db.openTable(rowsTableName(f.embedders, {}));
+  t.after(() => table.close());
+  const indexes = await table.listIndices();
+  for (const column of ["_searchText", "tree", "key", "id", "uri", "path", "sha256"]) {
+    const index = indexes.find((i) => i.columns.includes(column));
+    assert.ok(index, column);
+    const stats = await table.indexStats(index.name);
+    assert.equal(stats?.numIndexedRows, 2, column);
+    assert.equal(stats?.numUnindexedRows, 0, column);
+  }
+});
+
+test("a remote reset renews while staging pages across a lease duration", {
+  timeout: 60_000,
+}, async (t) => {
+  const f = await setup(t);
+  await f.writer.upsert(Array.from({ length: 1024 }, (_, i) => row(String(i))));
+  const remove = f.writer.removePaths.bind(f.writer);
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.method(f.writer, "removePaths", async (tree: string, paths: string[]) => {
+    t.mock.timers.tick(17_000);
+    await remove(tree, paths);
+  });
+  await f.writer.resetOrigin("tree", "owner", { keepVectors: true });
+  assert.deepEqual(await f.writer.query({ limit: 1 }), []);
+  assert.equal(await f.writer.builtFrom("tree"), undefined);
+  assert.equal((await f.checkpoint()).epoch, 1);
 });

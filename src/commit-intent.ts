@@ -65,6 +65,9 @@ function metadataPath(name: string, version: number, id: string) {
   return `_groveindex/commits/${name}/${version}/${id}.json`;
 }
 
+/** No intent was published. The holder can stage smaller groups safely. */
+export class CheckpointTooLarge extends Error {}
+
 // A valid intent must fit even after every tracked table has been restored
 // and the pending step counter and lease epoch have grown.
 function checkCapacity(versions: Checkpoint["versions"], pending: z.infer<typeof batch>) {
@@ -85,7 +88,7 @@ function checkCapacity(versions: Checkpoint["versions"], pending: z.infer<typeof
     ),
   };
   if (Buffer.byteLength(JSON.stringify(largest)) > maxBytes)
-    throw new Error("S3 checkpoint exceeds 64 MiB");
+    throw new CheckpointTooLarge("S3 checkpoint exceeds 64 MiB");
 }
 
 async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
@@ -98,7 +101,7 @@ async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
   }
 }
 
-type Apply = (step: CommitStep, guard: () => void) => Promise<boolean>;
+type Apply = (step: CommitStep, guard: () => number) => Promise<boolean>;
 
 /**
  * One instance per serialized writer. The adopter validates payloads against its
@@ -215,7 +218,7 @@ export class CommitJournal {
     return this.inspect(name, (t) => capped(this.lease.stepMs, () => t.version()));
   }
 
-  private async mutate<T>(run: (guard: () => void) => Promise<T>, arm?: () => Promise<void>) {
+  private async mutate<T>(run: (guard: () => number) => Promise<T>, arm?: () => Promise<void>) {
     if (this.mutated) await this.lease.renew(this.epoch);
     await this.lease.beforeStep(this.epoch);
     await arm?.();
@@ -223,8 +226,10 @@ export class CommitJournal {
     const deadline = Date.now() + this.lease.stepMs;
     let active = true;
     const guard = () => {
-      if (!active || Date.now() >= deadline || !this.lease.remainingMs(epoch))
+      const remaining = deadline - Date.now();
+      if (!active || remaining <= 0 || !this.lease.remainingMs(epoch))
         throw new Error("Lance commit deadline exceeded");
+      return remaining;
     };
     if (this.lease.remainingMs(epoch) <= this.lease.stepMs)
       throw new Error("Insufficient lease time for Lance commit");
@@ -321,6 +326,11 @@ export class CommitJournal {
     }
   }
 
+  async stagingRead<T>(read: () => Promise<T>) {
+    await this.lease.beforeStep(this.epoch);
+    return capped(this.lease.stepMs, read);
+  }
+
   recover() {
     return this.commit([]);
   }
@@ -354,7 +364,7 @@ export class CommitJournal {
       await this.save(state);
       await this.replay(state);
     } catch (error) {
-      this.destroy();
+      if (!(error instanceof CheckpointTooLarge)) this.destroy();
       throw error;
     } finally {
       this.active = false;

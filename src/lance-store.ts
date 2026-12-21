@@ -283,8 +283,8 @@ export class LanceStore implements Store {
     return [];
   }
 
-  async batch(work: () => Promise<void>): Promise<void> {
-    if (this.remote) return this.remote.batch(() => work());
+  async batch(work: (recovered?: boolean) => Promise<void>): Promise<void> {
+    if (this.remote) return this.remote.batch(() => work(true));
     await work();
   }
 
@@ -294,7 +294,7 @@ export class LanceStore implements Store {
 
   private async apply(
     { table: name, kind, payload }: CommitStep,
-    guard: () => void,
+    guard: () => number,
   ): Promise<boolean> {
     const schema = this.schemas(name);
     const db = await this.connection();
@@ -305,21 +305,23 @@ export class LanceStore implements Store {
     }
     const t = await db.openTable(name);
     try {
-      const actual = (await t.schema()).fields;
+      const persisted = await t.schema();
+      const actual = new Map(persisted.fields.map((field) => [field.name, String(field.type)]));
       if (
-        actual.length !== schema.fields.length ||
-        schema.fields.some(
-          (f, i) => f.name !== actual[i]?.name || String(f.type) !== String(actual[i]?.type),
-        )
+        persisted.fields.length !== schema.fields.length ||
+        schema.fields.some((f) => actual.get(f.name) !== String(f.type))
       )
         throw new Error("Incompatible Lance table layout");
       if (kind === "merge" && Array.isArray(payload) && payload.length) {
         const data = this.m.lancedb.makeArrowTable(payload as Record<string, unknown>[], {
-          schema,
+          schema: persisted,
         });
         const on = this.mergeColumns(name);
-        guard();
-        await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
+        await t
+          .mergeInsert(on)
+          .whenMatchedUpdateAll()
+          .whenNotMatchedInsertAll()
+          .execute(data, { timeoutMs: guard() });
       } else if (kind === "delete" && typeof payload === "string") {
         guard();
         // Lance commits a version even when no rows match.
@@ -328,11 +330,11 @@ export class LanceStore implements Store {
         const fts = name === this.rowsName && payload === "_searchText";
         if (!fts && !this.scalarColumns(name).includes(payload))
           throw new Error("Unknown Lance index");
-        if ((await this.hasIndex(t, payload)) || !(await t.countRows())) return false;
+        if (!(await t.countRows())) return false;
         const { Index } = this.m.lancedb;
         const config = fts ? Index.fts() : Index.btree();
         guard();
-        await t.createIndex(payload, { config });
+        await t.createIndex(payload, { config, replace: true });
       } else throw new Error("Invalid Lance commit operation");
       return true;
     } finally {
@@ -361,7 +363,7 @@ export class LanceStore implements Store {
         const have = new Set((await t?.listIndices())?.flatMap((i) => i.columns));
         for (const column of columns) {
           if (
-            !have.has(column) &&
+            (!have.has(column) || name === "vectors" || name === "jobs") &&
             !steps.some((s) => s.table === name && s.kind === "index" && s.payload === column)
           )
             steps.push({ table: name, kind: "index", payload: column });
@@ -386,7 +388,7 @@ export class LanceStore implements Store {
       return this.remote.batch(async (steps) => {
         if (
           steps.some((s) => s.table === name && s.kind === "create") ||
-          (await this.table(name, "read"))
+          (await this.stagingRead(() => this.table(name, "read")))
         )
           steps.push({ table: name, kind: "delete", payload: where });
       });
@@ -690,14 +692,31 @@ export class LanceStore implements Store {
   }
 
   async *sourcePaths(tree: string, origin: string): AsyncIterable<string[]> {
-    if (!(await this.table(this.rowsName, "read"))) return;
+    if (!(await this.stagingRead(() => this.table(this.rowsName, "read")))) return;
     yield* this.paths(
       this.sourcesName,
       `tree = ${sqlString(tree)} AND origin = ${sqlString(origin)}`,
     );
   }
 
+  private stagingRead<T>(read: () => Promise<T>) {
+    return this.remote ? this.remote.stagingRead(read) : read();
+  }
+
   private async *paths(name: string, where: string): AsyncIterable<string[]> {
+    const pages = this.pathPages(name, where);
+    try {
+      while (true) {
+        const page = await this.stagingRead(() => pages.next());
+        if (page.done) return;
+        yield page.value;
+      }
+    } finally {
+      void pages.return().catch(() => {});
+    }
+  }
+
+  private async *pathPages(name: string, where: string) {
     const t = await this.table(name, "read");
     if (!t) return;
     const query = t.query().select(["path"]).where(where);
@@ -806,19 +825,28 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Builds the missing full-text index after a batch. Filesystem writers also
-   * compact each table and bring its indexes up to date under the write lock.
+   * Refresh indexes after a batch. Filesystem writers also compact each table.
    */
   async optimize(): Promise<void> {
     // Native optimize can publish multiple versions in a single call.
     if (this.remote)
       return this.remote.batch(async (steps) => {
-        const rows = await this.table(this.rowsName, "read");
-        if (
-          steps.some((s) => s.table === this.rowsName && s.kind === "merge") ||
-          (rows && (await rows.countRows()) && !(await this.hasIndex(rows, "_searchText")))
-        )
-          steps.push({ table: this.rowsName, kind: "index", payload: "_searchText" });
+        for (const name of [this.rowsName, this.sourcesName, "vectors", "jobs"]) {
+          const table = await this.table(name, "read");
+          const merging = steps.some((s) => s.table === name && s.kind === "merge");
+          if (!merging && !(await table?.countRows())) continue;
+          const indices = (await table?.listIndices()) ?? [];
+          const columns = this.scalarColumns(name);
+          if (name === this.rowsName) columns.push("_searchText");
+          for (const column of columns) {
+            if (steps.some((s) => s.table === name && s.kind === "index" && s.payload === column))
+              continue;
+            const index = indices.find((i) => i.columns.includes(column));
+            if (!merging && index && (await table?.indexStats(index.name))?.numUnindexedRows === 0)
+              continue;
+            steps.push({ table: name, kind: "index", payload: column });
+          }
+        }
       });
     const rows = await this.table(this.rowsName, "read");
     if (rows && (await rows.countRows()) > 0) {

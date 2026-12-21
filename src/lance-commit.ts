@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Connection } from "@lancedb/lancedb";
-import { CommitJournal, type CommitStep } from "./commit-intent.ts";
+import { CheckpointTooLarge, CommitJournal, type CommitStep } from "./commit-intent.ts";
 import { S3Lease } from "./lease.ts";
 
 type Owner = { lease: S3Lease; journal: CommitJournal };
@@ -47,7 +47,7 @@ export class LanceCommit {
           if (steps.length) await journal.commit(steps, "held");
           else await journal.recover();
         } catch (error) {
-          this.owner = undefined;
+          if (!(error instanceof CheckpointTooLarge)) this.owner = undefined;
           throw error;
         }
       };
@@ -60,6 +60,18 @@ export class LanceCommit {
       }
       if (batch.steps.length) await commit(batch.steps);
     });
+  }
+
+  async stagingRead<T>(read: () => Promise<T>) {
+    if (!this.context.getStore()?.open) return read();
+    const owner = this.owner!;
+    try {
+      return await owner.journal.stagingRead(read);
+    } catch (error) {
+      owner.journal.destroy();
+      this.owner = undefined;
+      throw error;
+    }
   }
 
   release() {
