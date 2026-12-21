@@ -2,12 +2,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { extname, join } from "node:path";
 import { createHash } from "node:crypto";
-import {
-  ConvertError,
-  type CanonicalDocument,
-  type DocumentWithAssets,
-  type Estimate,
-} from "@clockgrove/groveconvert";
+import { ConvertError } from "@clockgrove/groveconvert";
+import type { CanonicalDocument, DocumentWithAssets, Estimate } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import { runSandbox } from "./sandbox.ts";
 
