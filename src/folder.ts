@@ -33,7 +33,14 @@ import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
 import { viewsOf } from "./views.ts";
-import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
+import {
+  type LoadedDocument,
+  type Source,
+  type SourceDocument,
+  type SourceOmission,
+  SourceOmitted,
+  sha256Hex,
+} from "./source.ts";
 import type { Fields } from "./store.ts";
 import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
 
@@ -166,6 +173,18 @@ export async function videoDocument(
   };
 }
 
+// The shortest v1 pointer has size 0 and no final newline. Git LFS probes at most 1 KiB.
+function pointerSize(size: number): boolean {
+  return size >= 125 && size <= 1024;
+}
+
+function isLfsPointer(bytes: Uint8Array): boolean {
+  if (!pointerSize(bytes.length)) return false;
+  return /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n(?:ext-\d+-[\w.-]+ sha256:[0-9a-f]{64}\r?\n)*oid sha256:[0-9a-f]{64}\r?\nsize \d+(?:\r?\n)*$/.test(
+    Buffer.from(bytes).toString("utf8"),
+  );
+}
+
 export function folderSource(
   dir: string,
   options: {
@@ -190,17 +209,22 @@ export function folderSource(
     out: SourceDocument[],
     present: Set<string>,
     ffmpeg: () => string | null,
+    onOmit?: (item: SourceOmission) => void,
   ): Promise<void> {
     const entries = await readdir(join(root, rel), { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
       if (e.name.startsWith(".")) continue;
       const relPath = rel === "" ? e.name : `${rel}/${e.name}`;
-      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg);
+      if (e.isDirectory()) await walk(relPath, out, present, ffmpeg, onOmit);
       else if (e.isFile()) {
         const abs = join(root, relPath);
         const ext = extname(e.name).slice(1).toLowerCase();
         const s = await stat(abs);
+        if (pointerSize(s.size) && isLfsPointer(await readFile(abs))) {
+          onOmit?.({ path: relPath, reason: "lfs_pointer" });
+          continue;
+        }
         const sidecar = await readSidecar(abs);
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
@@ -252,7 +276,7 @@ export function folderSource(
 
   return {
     origin: "folder",
-    async list() {
+    async list(onOmit) {
       const ok = await stat(root).then(
         (s) => s.isDirectory(),
         () => false,
@@ -266,19 +290,28 @@ export function folderSource(
       const out: SourceDocument[] = [];
       let found: string | null | undefined;
       const present = new Set<string>();
-      await walk("", out, present, () => {
-        if (found === undefined) found = resolveFfmpeg(options);
-        return found;
-      });
+      await walk(
+        "",
+        out,
+        present,
+        () => {
+          if (found === undefined) found = resolveFfmpeg(options);
+          return found;
+        },
+        onOmit,
+      );
       await conversions.prune(present);
       return out;
     },
     async load(doc: SourceDocument): Promise<LoadedDocument> {
       const ext = extname(doc.path).slice(1).toLowerCase();
+      const abs = resolveInside(root, doc.path);
+      const bytes = new Uint8Array(await readFile(abs));
+      if (isLfsPointer(bytes)) {
+        throw new SourceOmitted({ path: doc.path, reason: "lfs_pointer" });
+      }
       if (!isNative(ext)) {
-        const abs = resolveInside(root, doc.path);
-        const bytes = new Uint8Array(await readFile(abs));
-        const loaded = await conversions.load(doc.path, abs, await stat(abs));
+        const loaded = await conversions.load(doc.path, abs, await stat(abs), bytes);
         await conversions.persist();
         return {
           bytes,
@@ -295,24 +328,22 @@ export function folderSource(
             : [],
         };
       }
-      const bytes = new Uint8Array(await readFile(resolveInside(root, doc.path)));
       if (VIDEO_EXTENSIONS.has(ext)) {
         const ffmpeg = resolveFfmpeg(options);
         if (ffmpeg === null) {
           return { bytes, sha256: sha256Hex(`no-ffmpeg:${sha256Hex(bytes)}`), views: [] };
         }
-        return videoDocument(ffmpeg, resolveInside(root, doc.path), bytes, {
+        return videoDocument(ffmpeg, abs, bytes, {
           sceneThreshold,
           frameEveryS,
         });
       }
       if (!AUDIO_EXTENSIONS.has(ext)) {
         const only = { bytes, views: [{ view: "", image: bytes }] };
-        const abs = resolveInside(root, doc.path);
         const s = await stat(abs);
         // Only the local OCR converter reads a native image: a hosted one is never called for it.
-        if ((await conversions.plan(doc.path, abs, s)).ocr !== true) return only;
-        const loaded = await conversions.load(doc.path, abs, s);
+        if ((await conversions.plan(doc.path, abs, s, bytes)).ocr !== true) return only;
+        const loaded = await conversions.load(doc.path, abs, s, bytes);
         await conversions.persist();
         if (loaded.plan.error || !loaded.document || !loaded.key || !loaded.plan.ocr) return only;
         const text = viewsOf(loaded.document, loaded.assets, doc.id).filter(

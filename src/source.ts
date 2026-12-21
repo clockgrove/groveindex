@@ -69,10 +69,25 @@ export interface LoadedDocument {
 export const DEFAULT_ORIGIN = "source";
 export const PUSH_ORIGIN = "push";
 
+export interface SourceOmission {
+  path: string;
+  reason: "lfs_pointer";
+}
+
+/** A listed file became ineligible before its content was requested. */
+export class SourceOmitted extends Error {
+  readonly omission: SourceOmission;
+
+  constructor(omission: SourceOmission) {
+    super(`${omission.path}: ${omission.reason}`);
+    this.omission = omission;
+  }
+}
+
 export interface Source {
   /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
   origin?: string;
-  list(): Promise<SourceDocument[]>;
+  list(onOmit?: (item: SourceOmission) => void): Promise<SourceDocument[]>;
   load(doc: SourceDocument): Promise<LoadedDocument>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
   head?(): Promise<string>;
