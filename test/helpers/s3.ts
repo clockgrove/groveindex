@@ -9,9 +9,16 @@ const S3rver: new (options: {
   directory: string;
   silent: boolean;
   configureBuckets: { name: string }[];
-}) => { run(): Promise<{ port: number }>; close(): Promise<void> } = createRequire(import.meta.url)(
-  "@20minutes/s3rver",
-);
+}) => {
+  run(): Promise<{ port: number }>;
+  close(): Promise<void>;
+  store: {
+    listObjects(
+      bucket: string,
+      options: { delimiter?: string; prefix?: string },
+    ): Promise<{ objects: { key: string }[]; commonPrefixes: string[] }>;
+  };
+} = createRequire(import.meta.url)("@20minutes/s3rver");
 
 export async function startS3(t: TestContext) {
   const directory = await tempDir("s3");
@@ -23,6 +30,23 @@ export async function startS3(t: TestContext) {
     silent: true,
     configureBuckets: [{ name: bucket }],
   });
+  // S3rver 5.0.4 prunes nested keys before discovering their common prefixes.
+  // Lance tables contain only nested objects. Group the emulator's actual keys instead.
+  const list = server.store.listObjects.bind(server.store);
+  server.store.listObjects = async (bucket, options) => {
+    const { delimiter, prefix = "" } = options;
+    if (delimiter !== "/") return list(bucket, options);
+    const result = await list(bucket, { ...options, delimiter: "" });
+    const prefixes = new Set<string>();
+    result.objects = result.objects.filter(({ key }) => {
+      const slash = key.indexOf("/", prefix.length);
+      if (slash < 0) return true;
+      prefixes.add(key.slice(0, slash + 1));
+      return false;
+    });
+    result.commonPrefixes = [...prefixes].sort();
+    return result;
+  };
   const { port } = await server.run();
   const endpoint = `http://127.0.0.1:${port}`;
   const region = "us-east-1";
