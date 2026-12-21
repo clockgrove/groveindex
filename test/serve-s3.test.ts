@@ -2,9 +2,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type CollectionInfo, listCollections } from "../src/collections.ts";
 import type { FindResult, PutResult } from "../src/contract.ts";
+import { storeLocation, withServerHttp } from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
 import { startS3 } from "./helpers/s3.ts";
 import { serveCli } from "./helpers/serve.ts";
+
+test("direct store settings do not enable HTTP for an S3 endpoint", () => {
+  const spec = {
+    uri: "s3://bucket/index",
+    options: { endpoint: "http://127.0.0.1:9000" },
+    env: { KEY: "test", SECRET: "test" },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+  };
+  assert.equal(storeLocation(spec).storageOptions?.allow_http, undefined);
+});
 
 test("serve stores collections in S3, reads a put by hash from a bucket prefix and finds it", async (t) => {
   const { endpoint, region, bucket, credentials, put } = await startS3(t);
@@ -55,6 +66,10 @@ test("serve stores collections in S3, reads a put by hash from a bucket prefix a
   const documents = { id: "lantern", view: "", sha256, mediaType: "image/png" };
   const written: PutResult = await request("/v1/indexes/photos/put", { documents });
   assert.deepEqual(written.written, ["lantern"]);
+  const repeated: PutResult = await request("/v1/indexes/photos/put", {
+    documents: { id: "lantern", mediaType: "image/png", bytes: bytes.toString("base64") },
+  });
+  assert.deepEqual(repeated.unchanged, ["lantern"]);
   const found: FindResult = await request("/v1/indexes/photos/find", { words });
   assert.deepEqual(
     found.hits.map((h) => h.id),
@@ -65,11 +80,16 @@ test("serve stores collections in S3, reads a put by hash from a bucket prefix a
     collections.map(({ name, documents }) => [name, documents]),
     [["photos", 1]],
   );
-  const fresh = await listCollections({
-    uri,
-    options: { endpoint, region },
-    env,
-    credentialsEnv: { accessKeyId: "AWS_ACCESS_KEY_ID", secretAccessKey: "AWS_SECRET_ACCESS_KEY" },
-  });
+  const fresh = await listCollections(
+    withServerHttp({
+      uri,
+      options: { endpoint, region },
+      env,
+      credentialsEnv: {
+        accessKeyId: "AWS_ACCESS_KEY_ID",
+        secretAccessKey: "AWS_SECRET_ACCESS_KEY",
+      },
+    }),
+  );
   assert.deepEqual(fresh, collections);
 });
