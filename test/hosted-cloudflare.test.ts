@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { normalize } from "../src/embedder.ts";
 import { hostedEmbedder, type HostedOptions } from "../src/hosted/embedder.ts";
-import replies from "./fixtures/hosted/cloudflare.json" with { type: "json" };
+import recording from "./fixtures/hosted/cloudflare-recorded.json" with { type: "json" };
 
 const env = {
   TOKEN: "fixture-token",
@@ -17,27 +19,40 @@ const options = {
 } satisfies HostedOptions;
 const gemma = { ...options, vendor: "google", model: "embeddinggemma-2", dimension: 128 };
 
-// The synthetic fixtures store only the nonzero prefix of each vector.
-function replay(reply: unknown, status = 200) {
+const { replies } = recording;
+function media(path: string) {
+  return readFileSync(new URL(`./fixtures/hosted/${path}`, import.meta.url));
+}
+
+function replay(...responses: { body: unknown; status: number }[]) {
   const calls: Request[] = [];
   const fetch: typeof globalThis.fetch = async (url, init) => {
     calls.push(new Request(url, init));
-    return Response.json(reply, { status, headers: { "retry-after": "2" } });
+    const response = responses.shift();
+    assert.ok(response);
+    return Response.json(response.body, {
+      status: response.status,
+      headers: { "retry-after": "2" },
+    });
   };
   return { calls, fetch };
 }
 
 describe("Cloudflare Workers AI", () => {
   it("routes each text through the named gateway with logging and cache disabled", async () => {
-    const reply = structuredClone(replies.qwen);
-    reply.result.data[0]!.push(...Array(1022).fill(0));
-    const { calls, fetch } = replay(reply);
+    const reply = replies["qwen-ok"];
+    const { calls, fetch } = replay(reply, reply);
     const client = hostedEmbedder({ ...options, fetch });
     const vectors = await client.embedTexts(["first", "second"]);
     assert.equal(calls.length, 2);
     assert.equal(vectors.length, 2);
     assert.equal(vectors[0]!.length, 1024);
-    assert.equal(vectors[0]![0], Math.fround(0.6));
+    const expected = normalize(Float32Array.from(reply.body.result.data[0]!));
+    assert.deepEqual(vectors, [expected, expected]);
+    assert.deepEqual(
+      client.usage.map((x) => x.promptTokens),
+      [2, 2],
+    );
     for (const call of calls) {
       assert.equal(call.method, "POST");
       assert.equal(call.redirect, "error");
@@ -51,7 +66,7 @@ describe("Cloudflare Workers AI", () => {
       assert.equal(call.headers.get("cf-aig-skip-cache"), "true");
     }
     assert.deepEqual(await Promise.all(calls.map((c) => c.json())), [
-      { text: ["first"] },
+      reply.request.body,
       { text: ["second"] },
     ]);
     assert.equal(client.hosted.retention, "zero");
@@ -59,9 +74,12 @@ describe("Cloudflare Workers AI", () => {
   });
 
   it("sends Gemma text and inline media in one space under explicit provider terms", async () => {
-    const reply = structuredClone(replies.gemma);
-    reply.result.data[0]!.embedding.push(...Array(126).fill(0));
-    const { calls, fetch } = replay(reply);
+    const text = replies["gemma-text"];
+    const image = media(replies["gemma-image"].request.media);
+    const audio = media(replies["gemma-audio"].request.media);
+    const video = media(replies["gemma-video"].request.media);
+    const captures = [text, replies["gemma-image"], replies["gemma-audio"], replies["gemma-video"]];
+    const { calls, fetch } = replay(...captures);
     const client = hostedEmbedder({
       ...gemma,
       fetch,
@@ -72,19 +90,22 @@ describe("Cloudflare Workers AI", () => {
     });
     const vectors = [
       ...(await client.embedTexts(["example"])),
-      ...(await client.embedImages!([Buffer.from([137, 80, 78, 71])])),
-      ...(await client.embedAudio!([Buffer.from("RIFF0000WAVE")])),
-      ...(await client.embedVideo!([Buffer.from("0000ftypmp42")])),
+      ...(await client.embedImages!([image])),
+      ...(await client.embedAudio!([audio])),
+      ...(await client.embedVideo!([video])),
     ];
     assert.equal(vectors.length, 4);
     for (const vector of vectors) {
       assert.equal(vector.length, 128);
-      assert.equal(vector[0], Math.fround(0.8));
     }
+    assert.deepEqual(
+      vectors,
+      captures.map(({ body }) => normalize(Float32Array.from(body.result.data[0]!.embedding))),
+    );
     assert.equal(client.hosted.retention, "provider-terms");
     assert.deepEqual(
       client.usage.map((x) => x.promptTokens),
-      [17, 17, 17, 17],
+      [3, 258, 27, 123],
     );
     for (const call of calls) {
       assert.equal(
@@ -100,15 +121,24 @@ describe("Cloudflare Workers AI", () => {
       messages: [{ role: "user", content: [part] }],
     });
     assert.deepEqual(await Promise.all(calls.map((c) => c.json())), [
-      { dimensions: 128, input: ["example"] },
-      message({ type: "image_url", image_url: { url: "data:image/png;base64,iVBORw==" } }),
-      message({ type: "input_audio", input_audio: { format: "wav", data: "UklGRjAwMDBXQVZF" } }),
-      message({ type: "video_url", video_url: { url: "data:video/mp4;base64,MDAwMGZ0eXBtcDQy" } }),
+      text.request.body,
+      message({
+        type: "image_url",
+        image_url: { url: `data:image/png;base64,${image.toString("base64")}` },
+      }),
+      message({
+        type: "input_audio",
+        input_audio: { format: "wav", data: audio.toString("base64") },
+      }),
+      message({
+        type: "video_url",
+        video_url: { url: `data:video/mp4;base64,${video.toString("base64")}` },
+      }),
     ]);
   });
 
   it("rejects missing credentials, endpoint overrides and unsupported inputs before sending", () => {
-    const { calls, fetch } = replay(null);
+    const { calls, fetch } = replay();
     for (const name of Object.keys(env)) {
       assert.throws(() => hostedEmbedder({ ...options, fetch, env: { ...env, [name]: "" } }), {
         code: "credential_missing",
@@ -128,17 +158,31 @@ describe("Cloudflare Workers AI", () => {
     assert.equal(calls.length, 0);
   });
 
-  for (const [fixture, status, code] of [
-    ["gateway", 401, "credential_missing"],
-    ["token", 401, "credential_missing"],
-    ["token", 403, "credential_missing"],
-    ["model", 400, "invalid_input"],
-    ["limit", 429, "rate_limited"],
-    ["length", 413, "invalid_input"],
+  for (const [fixture, code] of [
+    ["qwen-badinput", 3030],
+    ["unknown-model", 7000],
   ] as const) {
+    it(`maps recorded ${fixture} errors (HTTP 400)`, async () => {
+      const { fetch } = replay(replies[fixture]);
+      await assert.rejects(hostedEmbedder({ ...options, fetch }).embedTexts(["x"]), {
+        code: "invalid_input",
+        details: { status: 400, code },
+      });
+    });
+  }
+
+  for (const [fixture, response, code] of [
+    ["gateway", replies.unauthorized, "credential_missing"],
+    // Supplemental HTTP cases absent from the recording.
+    ["bare 401", { status: 401, body: null }, "credential_missing"],
+    ["token", { status: 403, body: replies.unauthorized.body }, "credential_missing"],
+    ["limit", { status: 429, body: null }, "rate_limited"],
+    ["length", { status: 413, body: null }, "invalid_input"],
+  ] as const) {
+    const { status } = response;
     it(`maps ${fixture} errors (HTTP ${status})`, async () => {
-      const { fetch } = replay(replies[fixture], status);
-      await assert.rejects(hostedEmbedder({ ...options, fetch }).embedTexts(["input"]), {
+      const { fetch } = replay(response);
+      await assert.rejects(hostedEmbedder({ ...options, fetch }).embedTexts(["x"]), {
         code,
         ...(code === "credential_missing" && {
           hint:

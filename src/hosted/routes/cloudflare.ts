@@ -66,6 +66,8 @@ export const cloudflare: RouteFactory = (ctx) => {
           throw new RejectedKeyError(res.status, res.headers);
         }
         if (
+          code === 3030 ||
+          code === 7000 ||
           code === 5007 ||
           code === 3042 ||
           res.status === 413 ||
@@ -73,11 +75,9 @@ export const cloudflare: RouteFactory = (ctx) => {
             typeof error.message === "string" ? error.message : "",
           )
         ) {
-          throw new GroveIndexError(
-            "invalid_input",
-            "Cloudflare rejected the model or input length",
-            { details: { status: res.status, code } },
-          );
+          throw new GroveIndexError("invalid_input", "Cloudflare rejected the model or input", {
+            details: { status: res.status, code },
+          });
         }
         throw new HttpStatusError(res.status, res.headers);
       }
