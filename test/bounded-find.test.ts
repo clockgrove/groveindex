@@ -46,6 +46,7 @@ for (const name of ["LanceDB", "memory"]) {
       readOnly: true,
     });
     const collect = Query.prototype.toArray;
+    const iterate = Query.prototype[Symbol.asyncIterator];
     try {
       for (let start = 4096; start > 0; start -= 512) {
         await store.upsert(Array.from({ length: 512 }, (_, i) => row(start - i)));
@@ -56,11 +57,24 @@ for (const name of ["LanceDB", "memory"]) {
       ]);
       await store.optimize();
 
-      let fullPages = 0;
+      const plans: Promise<string>[] = [];
+      Query.prototype[Symbol.asyncIterator] = function () {
+        plans.push(this.analyzePlan());
+        return iterate.call(this);
+      };
+      const scan = store.scan?.bind(store);
+      let visited = 0;
+      if (scan)
+        store.scan = async function* (filter) {
+          for await (const page of scan(filter)) {
+            assert.ok(page.length <= 256);
+            visited += page.length;
+            yield page;
+          }
+        };
       Query.prototype.toArray = async function (options) {
         const rows = await collect.call(this, options);
         assert.ok(rows.length <= 256);
-        if (rows.length === 256) fullPages++;
         return rows;
       };
       let candidates = 0;
@@ -81,7 +95,14 @@ for (const name of ["LanceDB", "memory"]) {
       assert.equal(first.hits.at(-1)?.id, "00256");
       assert.equal(first.hits.at(-1)?.media, "image");
       assert.equal(first.hits.at(-1)?.text, "stone");
-      if (name === "LanceDB") assert.equal(fullPages, 2);
+      assert.equal(visited, 4097);
+      if (name === "LanceDB") {
+        assert.equal(plans.length, 1);
+        const plan = (await plans[0]) as string;
+        assert.doesNotMatch(plan, /SortExec|TopK/);
+        assert.match(plan, /rows_scanned=4,?097/);
+        Query.prototype[Symbol.asyncIterator] = iterate;
+      }
 
       const where = ["release>v4092", "release<v10000"];
       for (const words of [undefined, "stone"]) {
@@ -91,15 +112,20 @@ for (const name of ["LanceDB", "memory"]) {
           ["04093", "04094", "04095"],
         );
       }
-      if (name === "LanceDB") assert.equal(fullPages, 34);
+      assert.equal(visited, 3 * 4097);
 
       candidates = 0;
       largest = 0;
+      let peak = 0;
       const [pool] = await rankedLists(
         [{ store, filter: [{ field: "release", op: ">", value: "v0" }] }],
         [{ signal: "words-fulltext", query: { text: "stone", limit: 3 } }],
         fields,
+        (size) => {
+          peak = Math.max(peak, size);
+        },
       );
+      assert.equal(peak, 256 + 3);
       assert.equal(largest, 256);
       assert.equal(candidates, 4097);
       assert.deepEqual(
@@ -107,9 +133,35 @@ for (const name of ["LanceDB", "memory"]) {
         ["00001", "00002", "00003"],
       );
     } finally {
+      Query.prototype[Symbol.asyncIterator] = iterate;
       Query.prototype.toArray = collect;
       index.close();
       await cleanup(dir);
     }
   });
 }
+
+test("limited LanceDB find preserves JavaScript key order for supplementary characters", async () => {
+  const dir = await tempDir("store");
+  const store = await LanceStore.open(dir, { embedders: [embedder], fields });
+  const index = await SearchIndex.open({
+    dir,
+    store,
+    fields,
+    embedder,
+    source: folderSource(dir),
+    tree: "t",
+    readOnly: true,
+  });
+  try {
+    const first = "\u{10000}";
+    await store.upsert(
+      ["\ue000", first].map((id) => ({ ...row(1), id, path: id, key: `t:${id}#main` })),
+    );
+    assert.equal((await index.find({ limit: 1 })).hits[0]?.id, first);
+    assert.equal((await store.query({ limit: 1 }))[0]?.row.id, first);
+  } finally {
+    index.close();
+    await cleanup(dir);
+  }
+});

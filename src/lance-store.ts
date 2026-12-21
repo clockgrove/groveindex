@@ -405,6 +405,26 @@ export class LanceStore implements Store {
     return byId;
   }
 
+  async *scan(filter: NonNullable<StoreQuery["filter"]>): AsyncIterable<Hit[]> {
+    const t = await this.table(this.rowsName, "read");
+    if (t) yield* this.scanRows(t, compileFilter(filter, this.fields));
+  }
+
+  private async *scanRows(t: Lance.Table, where?: string): AsyncIterable<Hit[]> {
+    const query = where ? t.query().where(where) : t.query();
+    let page: Hit[] = [];
+    for await (const batch of query) {
+      for (const row of batch) {
+        page.push({ row: this.toRow(row), score: 0 });
+        if (page.length === 256) {
+          yield page;
+          page = [];
+        }
+      }
+    }
+    if (page.length) yield page;
+  }
+
   async query(q: StoreQuery): Promise<Hit[]> {
     const t = await this.table(this.rowsName, "read");
     if (!t) return [];
@@ -438,12 +458,13 @@ export class LanceStore implements Store {
       const found = (await fq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: o._score as number }));
     } else {
-      const query = where ? t.query().where(where) : t.query();
-      const found = await query
-        .orderBy({ columnName: "key", ascending: true, nullsFirst: false })
-        .limit(q.limit)
-        .toArray();
-      return found.map((o) => ({ row: this.toRow(o), score: 0 }));
+      hits = [];
+      for await (const page of this.scanRows(t, where)) {
+        hits.push(...page);
+        hits.sort((a, b) => byKey(a.row, b.row));
+        if (hits.length > q.limit) hits.length = q.limit;
+      }
+      return hits;
     }
     // Ties break by key, so equal stores answer in equal order.
     return hits.sort((a, b) => b.score - a.score || byKey(a.row, b.row));

@@ -199,8 +199,10 @@ export interface Store {
   remove(keys: string[]): Promise<void>;
   /** Removes every row of these paths in one tree. */
   removePaths(tree: string, paths: string[]): Promise<void>;
-  /** With neither vector nor text, returns filtered rows in UTF-8 key order. Internal filters include key > and key in. */
+  /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
+  /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
+  scan?(filter: FilterTerm[]): AsyncIterable<Hit[]>;
   /** When supported, look up sidecars without reading vectors or text. */
   sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;

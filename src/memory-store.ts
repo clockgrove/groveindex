@@ -31,11 +31,8 @@ function valueOf(row: Row, field: string): unknown {
     : row.fields[field];
 }
 
-const keyOrder = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
-
 function matches(row: Row, t: FilterTerm, fields: Fields): boolean {
   const v = valueOf(row, t.field);
-  if (t.field === "key" && t.op === ">") return keyOrder(row.key, String(t.value)) > 0;
   if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
   if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
   if (fields[t.field] === "number" && v === undefined) return false;
@@ -93,12 +90,24 @@ export class MemoryStore implements Store {
     for (const [k, r] of this.rows) if (r.tree === tree && gone.has(r.path)) this.rows.delete(k);
   }
 
+  async *scan(filter: FilterTerm[]): AsyncIterable<Hit[]> {
+    let page: Hit[] = [];
+    for (const row of this.rows.values()) {
+      if (!filter.every((t) => matches(row, t, this.fields))) continue;
+      page.push({ row, score: 0 });
+      if (page.length === 256) {
+        yield page;
+        page = [];
+      }
+    }
+    if (page.length) yield page;
+  }
+
   async query(q: StoreQuery): Promise<Hit[]> {
     const terms = q.text === undefined ? undefined : words(q.text);
     const hits: Hit[] = [];
     const trim = () => {
       hits.sort((a, b) => {
-        if (!q.vector && !terms) return keyOrder(a.row.key, b.row.key);
         return b.score - a.score || (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0);
       });
       if (hits.length > q.limit) hits.length = q.limit;

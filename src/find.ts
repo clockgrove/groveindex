@@ -325,12 +325,24 @@ export function mergeByScore(lists: Hit[][]): Hit[] {
 
 const PAGE_SIZE = 256;
 
+async function* scan(store: Store, filter: FilterTerm[]): AsyncIterable<Hit[]> {
+  if (store.scan) return yield* store.scan(filter);
+  let after: FilterTerm | undefined;
+  for (;;) {
+    const page = await store.query({
+      filter: after ? [...filter, after] : filter,
+      limit: PAGE_SIZE,
+    });
+    yield page;
+    if (page.length < PAGE_SIZE) return;
+    after = { field: "key", op: ">", value: (page[PAGE_SIZE - 1] as Hit).row.key };
+  }
+}
+
 async function* pages({ store, filter }: Searched, fields: Fields): AsyncIterable<Hit[]> {
   const ordered = filter.filter((t) => versionOrder(t, fields));
   const plain = filter.filter((t) => !versionOrder(t, fields));
-  let after: FilterTerm | undefined;
-  for (;;) {
-    const page = await store.query({ filter: after ? [...plain, after] : plain, limit: PAGE_SIZE });
+  for await (const page of scan(store, plain)) {
     yield page.filter(({ row }) =>
       ordered.every((t) => {
         const v = row.fields[t.field];
@@ -340,12 +352,15 @@ async function* pages({ store, filter }: Searched, fields: Fields): AsyncIterabl
         );
       }),
     );
-    if (page.length < PAGE_SIZE) return;
-    after = { field: "key", op: ">", value: (page[PAGE_SIZE - 1] as Hit).row.key };
   }
 }
 
-async function rankStore(s: Searched, rankings: Ranking[], fields: Fields): Promise<Hit[][]> {
+async function rankStore(
+  s: Searched,
+  rankings: Ranking[],
+  fields: Fields,
+  observePool?: (size: number) => void,
+): Promise<Hit[][]> {
   if (!s.filter.some((t) => versionOrder(t, fields))) {
     return Promise.all(rankings.map(({ query }) => s.store.query({ ...query, filter: s.filter })));
   }
@@ -359,6 +374,7 @@ async function rankStore(s: Searched, rankings: Ranking[], fields: Fields): Prom
         const hits = await s.store.query({ ...query, filter, limit: page.length });
         const list = lists[i] as Hit[];
         list.push(...hits);
+        observePool?.(list.length);
         list.sort(
           (a, b) =>
             b.score - a.score || (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0),
@@ -375,31 +391,26 @@ export async function rankedLists(
   asked: Searched[],
   rankings: Ranking[],
   fields: Fields,
+  observePool?: (size: number) => void,
 ): Promise<Hit[][]> {
-  const lists = await Promise.all(asked.map((s) => rankStore(s, rankings, fields)));
+  const lists = await Promise.all(asked.map((s) => rankStore(s, rankings, fields, observePool)));
   return rankings.map((_, i) => mergeByScore(lists.map((store) => store[i] as Hit[])));
 }
 
 async function filtered(asked: Searched[], fields: Fields, limit: number): Promise<Hit[]> {
-  const kept = new Map<string, Hit>();
-  let textRows = 0;
+  let kept: Hit[] = [];
   for (const s of asked) {
+    const prior = new Set(kept);
     for await (const page of pages(s, fields)) {
-      for (const hit of page) {
-        const doc = documentOf(hit);
-        const had = kept.get(doc);
-        if (!had && kept.size < limit) {
-          kept.set(doc, hit);
-          if (isDocumentTextRow(hit.row)) textRows++;
-        } else if (had && isDocumentTextRow(had.row) && !isDocumentTextRow(hit.row)) {
-          kept.set(doc, hit);
-          textRows--;
-        }
-        if (kept.size >= limit && !textRows) return [...kept.values()];
-      }
+      // All views share the escaped tree:path# prefix, so choosing a different
+      // view cannot change a document's position among the other documents.
+      const current = kept.filter((h) => !prior.has(h)).concat(page);
+      current.sort((a, b) => (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0));
+      kept = bestViewPerDocument([...prior, ...current]).slice(0, limit);
     }
+    if (kept.length === limit && !kept.some((h) => isDocumentTextRow(h.row))) break;
   }
-  return [...kept.values()];
+  return kept;
 }
 
 /**
