@@ -30,19 +30,21 @@ console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option        | Default             | What it is                                                                                               |
-| ------------- | ------------------- | -------------------------------------------------------------------------------------------------------- |
-| `store`       | unless `indexes`    | The store to open. The server closes its index on shutdown.                                              |
-| `collection`  | `default`           | The collection to serve from `store`.                                                                    |
-| `indexes`     | unless `store`      | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
-| `keys`        | required            | Configured API key entries.                                                                              |
-| `signingKeys` | none                | Public signing-key entries.                                                                              |
-| `host`        | `127.0.0.1`         | The address to listen on.                                                                                |
-| `port`        | `0` (any free port) | The port.                                                                                                |
-| `bodyLimit`   | 256 MiB             | The largest request body, in bytes (1 to 268435456).                                                     |
-| `blobSource`  | none                | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
-| `mcp`         | none                | A web-standard request handler served at `/mcp` behind the same key.                                     |
-| `mcpForIndex` | none                | Builds a handler from one queued index and its private state directory.                                  |
+| Option                        | Default                    | What it is                                                                                               |
+| ----------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `store`                       | unless `indexes`           | The store to open. The server closes its index on shutdown.                                              |
+| `collection`                  | `default`                  | The collection to serve from `store`.                                                                    |
+| `indexes`                     | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
+| `keys`                        | required                   | API key entries. May be empty with signing keys.                                                         |
+| `signingKeys`                 | none                       | Public [signing-key entries](access.md#signed-tokens).                                                   |
+| `tokenLifetimeCeilingSeconds` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                  |
+| `clockSkewSeconds`            | 0                          | Tolerance for a token issued in the future, in seconds.                                                  |
+| `host`                        | `127.0.0.1`                | The address to listen on.                                                                                |
+| `port`                        | `0` (any free port)        | The port.                                                                                                |
+| `bodyLimit`                   | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                     |
+| `blobSource`                  | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
+| `mcp`                         | none                       | A web-standard request handler served at `/mcp` behind the same key.                                     |
+| `mcpForIndex`                 | none                       | Builds a handler from one queued index and its private state directory.                                  |
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
@@ -58,7 +60,7 @@ Hosted embedders run only when named. A words or example query reaches a hosted 
 
 ## Call it
 
-Every request needs `Authorization: Bearer <key>`. A missing or wrong key gets 401 with code `unauthorized` before any work.
+Every request needs `Authorization: Bearer <credential>` with an API key or [signed token](access.md#signed-tokens). A missing or invalid credential gets 401 `unauthorized`. An expired token gets 401 `token_expired`.
 
 ```sh
 curl -s http://127.0.0.1:7700/v1/indexes/default/find \
