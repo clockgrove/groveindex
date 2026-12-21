@@ -17,7 +17,8 @@
  * The scene threshold and the floor are options and are part of the version and the loaded hash.
  * Without FFmpeg a video yields no views and is indexed by its text and fields alone.
  */
-import { readdir, readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -34,7 +35,8 @@ import { GroveIndexError } from "./errors.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
 import { viewsOf } from "./views.ts";
 import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
-import type { Fields } from "./store.ts";
+import { checkFields, type Fields, type FieldValue } from "./store.ts";
+import type { SyncResult } from "./contract.ts";
 import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
 
 export const FOLDER_FIELDS: Fields = {
@@ -54,52 +56,87 @@ export const FOLDER_FIELDS: Fields = {
   mediaUrl: "string",
 };
 
-const SIDECAR_KEYS = [
-  "provider",
-  "licence",
-  "licenceVersion",
-  "licenceUrl",
-  "attribution",
-  "landing",
-  "creator",
-  "media",
-  "mediaUrl",
-] as const;
+type Omission = NonNullable<SyncResult["leftOut"]>[number];
 
-/** The provenance a saved public hit (an image, an audio clip, a video's poster with `media: video`) keeps in its hidden sidecar `.<name>.public.json`; nothing when absent. A sidecar that cannot be read or parsed throws. */
+function isFieldValue(value: unknown): value is FieldValue | boolean {
+  return (
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    (Array.isArray(value) && value.every((v) => typeof v === "string"))
+  );
+}
+
 async function readSidecar(
   abs: string,
-): Promise<{ fields: Record<string, string>; stamp: string } | undefined> {
+  id: string,
+  declared: Fields,
+  onLeftOut?: (entry: Omission) => void,
+) {
   const path = join(dirname(abs), `.${basename(abs)}.public.json`);
   let text: string;
-  let s: Awaited<ReturnType<typeof stat>>;
   try {
-    [text, s] = await Promise.all([readFile(path, "utf8"), stat(path)]);
+    if (!(await lstat(path)).isFile()) return undefined;
+    text = await readFile(path, {
+      encoding: "utf8",
+      flag: constants.O_RDONLY | constants.O_NOFOLLOW,
+    });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw e;
   }
+  const fields: Record<string, FieldValue> = {};
+  const extra: Record<string, FieldValue | boolean> = {};
+  const result = { fields, extra, stamp: sha256Hex(text) };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (e) {
+    if (onLeftOut) {
+      onLeftOut({ id, reason: "invalid_json" });
+      return result;
+    }
     throw new GroveIndexError("invalid_input", `The public sidecar "${path}" is not JSON.`, {
-      hint: "Save the hit again, or delete the sidecar and its image.",
       details: { path, error: e instanceof Error ? e.message : String(e) },
     });
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    if (onLeftOut) {
+      onLeftOut({ id, reason: "invalid_value" });
+      return result;
+    }
     throw new GroveIndexError("invalid_input", `The public sidecar "${path}" is not an object.`, {
-      hint: "Save the hit again, or delete the sidecar and its image.",
       details: { path },
     });
   }
-  const fields: Record<string, string> = {};
-  for (const key of SIDECAR_KEYS) {
-    const v = (parsed as Record<string, unknown>)[key];
-    if (typeof v === "string") fields[key] = v;
+  const values = parsed as Record<string, unknown>;
+  // save stores a video's poster as an image and records the original media in its provenance.
+  const poster =
+    values.media === "video" &&
+    typeof values.provider === "string" &&
+    id === `public/${values.provider}/${basename(abs)}` &&
+    /\.(png|jpe?g|gif|webp)$/i.test(abs) &&
+    ["licence", "attribution", "landing"].every((key) => typeof values[key] === "string");
+  for (const [field, value] of Object.entries(values)) {
+    if (field === "media" && poster) {
+      fields.media = "video";
+    } else if (["folder", "name", "ext", "size", "media"].includes(field)) {
+      onLeftOut?.({ id, field, reason: "reserved_field" });
+    } else if (!isFieldValue(value)) {
+      onLeftOut?.({ id, field, reason: "invalid_value" });
+    } else if (Object.hasOwn(declared, field)) {
+      if (typeof value !== "boolean" && typeof value === declared[field]) fields[field] = value;
+      else onLeftOut?.({ id, field, reason: "invalid_value" });
+    } else {
+      try {
+        checkFields({ [field]: "string" });
+        extra[field] = value;
+      } catch {
+        onLeftOut?.({ id, field, reason: "invalid_field" });
+      }
+    }
   }
-  return { fields, stamp: `${s.size}:${s.mtimeMs}` };
+  return result;
 }
 
 /** `file` resolved against `dir`; throws `invalid_input` when the result is outside `dir`. */
@@ -169,6 +206,10 @@ export async function videoDocument(
 export function folderSource(
   dir: string,
   options: {
+    /** Continue on malformed JSON and report omitted fields and sidecars. */
+    onLeftOut?: (entry: Omission) => void;
+    /** Additional declared columns when the index also serves other sources. */
+    sidecarFields?: Fields;
     ffmpeg?: string;
     env?: NodeJS.ProcessEnv;
     sceneThreshold?: number;
@@ -201,7 +242,12 @@ export function folderSource(
         const abs = join(root, relPath);
         const ext = extname(e.name).slice(1).toLowerCase();
         const s = await stat(abs);
-        const sidecar = await readSidecar(abs);
+        const sidecar = await readSidecar(
+          abs,
+          relPath,
+          options.sidecarFields ?? FOLDER_FIELDS,
+          options.onLeftOut,
+        );
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
         const isVideo = VIDEO_EXTENSIONS.has(ext);
@@ -232,6 +278,7 @@ export function folderSource(
                   : "image",
             ...sidecar?.fields,
           },
+          ...(sidecar && Object.keys(sidecar.extra).length > 0 && { sidecar: sidecar.extra }),
           ...(plan
             ? {
                 provenance: {

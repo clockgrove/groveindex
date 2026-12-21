@@ -540,7 +540,13 @@ function build(io: Io): Command {
           print(
             g,
             r,
-            `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
+            [
+              `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
+              ...(r.leftOut ?? []).map(
+                ({ id, field, reason }) =>
+                  `left out: ${id}${field === undefined ? "" : " (" + field + ")"}: ${reason}`,
+              ),
+            ].join("\n"),
           );
         } finally {
           await closeIndex(index);
