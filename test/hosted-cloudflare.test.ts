@@ -129,6 +129,7 @@ describe("Cloudflare Workers AI", () => {
   });
 
   for (const [fixture, status, code] of [
+    ["gateway", 401, "credential_missing"],
     ["token", 401, "credential_missing"],
     ["token", 403, "credential_missing"],
     ["model", 400, "invalid_input"],
@@ -139,8 +140,11 @@ describe("Cloudflare Workers AI", () => {
       const { fetch } = replay(replies[fixture], status);
       await assert.rejects(hostedEmbedder({ ...options, fetch }).embedTexts(["input"]), {
         code,
-        ...(fixture === "token" && {
-          hint: "set TOKEN to a valid cloudflare API key",
+        ...(code === "credential_missing" && {
+          hint:
+            status === 401
+              ? "set TOKEN to a valid Cloudflare API token with the AI Gateway Run permission"
+              : "set TOKEN to a valid cloudflare API key",
           details: {
             route: options.route,
             vendor: options.vendor,

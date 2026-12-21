@@ -8,6 +8,7 @@
       "usage": { "prompt_tokens": 17, "total_tokens": 17 }
     }
   },
+  "gateway": { "success": false, "errors": [{ "message": "Unauthorized" }] },
   "token": { "success": false, "errors": [{ "code": 10000, "message": "Authentication error" }] },
   "model": {
     "success": false,

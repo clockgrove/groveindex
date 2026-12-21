@@ -401,7 +401,9 @@ class Hosted implements HostedEmbedder {
       return new GroveIndexError("credential_missing", `the ${o.route} route rejected ${named}`, {
         hint:
           "keyEnv" in o.key
-            ? `set ${o.key.keyEnv} to a valid ${o.route} API key`
+            ? o.route === "cloudflare" && status === 401
+              ? `set ${o.key.keyEnv} to a valid Cloudflare API token with the AI Gateway Run permission`
+              : `set ${o.key.keyEnv} to a valid ${o.route} API key`
             : `refresh the credentials of the AWS profile ${o.key.profile}`,
         details: { ...where, ...o.key, ...(status === undefined ? {} : { status }) },
       });
