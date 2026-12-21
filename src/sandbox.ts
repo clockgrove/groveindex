@@ -1,9 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { Writable } from "node:stream";
 import { GroveIndexError } from "./errors.ts";
 
 const requests = new AsyncLocalStorage<boolean>();
@@ -174,7 +173,16 @@ export async function runSandbox(command: string, args: string[], options: Optio
       "/parser",
       ...args,
     ];
-    return await execute(argv, options, filter);
+    // Supply the complete filter before launch so an early exit cannot mask
+    // the launcher's diagnostic with a broken pipe.
+    const path = join(dir, "seccomp");
+    await writeFile(path, filter, { mode: 0o600 });
+    const rules = await open(path, "r");
+    try {
+      return await execute(argv, options, rules.fd);
+    } finally {
+      await rules.close();
+    }
   } catch (cause) {
     if (cause instanceof GroveIndexError) throw cause;
     throw failure("could not start", cause);
@@ -183,11 +191,11 @@ export async function runSandbox(command: string, args: string[], options: Optio
   }
 }
 
-function execute(argv: string[], options: Options, filter: Buffer) {
+function execute(argv: string[], options: Options, filterFd: number) {
   return new Promise<{ code: number; stdout: Uint8Array; stderr: string }>((accept, reject) => {
     const child = spawn("/usr/bin/prlimit", argv, {
       env: {},
-      stdio: ["pipe", "pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe", filterFd],
     });
     let stopped: GroveIndexError | undefined;
     const stop = (reason: string) => {
@@ -230,11 +238,6 @@ function execute(argv: string[], options: Options, filter: Buffer) {
       }
       accept({ code, stdout: Buffer.concat(output), stderr });
     });
-    const rules = child.stdio[3];
-    if (rules instanceof Writable) {
-      rules.on("error", () => stop("filter pipe failed"));
-      rules.end(filter);
-    } else stop("missing filter pipe");
     child.stdin.on("error", () => {});
     child.stdin.end(options.stdin);
   });
