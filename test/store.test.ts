@@ -417,6 +417,44 @@ suite("LanceDB store, declared fields", async () => {
 });
 
 describe("LanceDB store tables", () => {
+  it("records the first writer and refreshes the root record on a later delete", async () => {
+    const dir = await tempDir("lance");
+    const store = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    const db = await (await import("@lancedb/lancedb")).connect(dir, {
+      readConsistencyInterval: 0,
+    });
+    try {
+      assert.equal(await store.format(), undefined);
+      assert.deepEqual(await db.tableNames(), []);
+      await store.upsert(await rowsFor());
+      const { default: pkg } = await import("../package.json", { with: { type: "json" } });
+      const expected = {
+        formatVersion: 1,
+        groveIndexVersion: pkg.version,
+        lanceVersion: pkg.dependencies["@lancedb/lancedb"],
+      };
+      assert.deepEqual(await store.format(), expected);
+      const table = await db.openTable("index_format");
+      const old = { groveIndexVersion: "0.0.1", lanceVersion: "0.0.2" };
+      await table.update({ values: old });
+      assert.deepEqual(await store.format(), { ...expected, ...old });
+      await store.remove(["obsolete"]);
+      assert.deepEqual(await store.format(), expected);
+      await table.update({ values: { formatVersion: 2 } });
+      await assert.rejects(store.reset({ keepVectors: false }), {
+        code: "index_format_unsupported",
+      });
+      table.close();
+      await db.dropTable("index_format");
+      await assert.rejects(store.collections(), { code: "index_format_unsupported" });
+      await assert.rejects(store.upsert(await rowsFor()), { code: "index_format_unsupported" });
+    } finally {
+      store.close();
+      db.close();
+      await cleanup(dir);
+    }
+  });
+
   it("keeps recorded jobs when the store is reopened", async () => {
     const dir = await tempDir("lance");
     const job = { sha256: "a", view: "#video", job: "j", segments: [{ startS: 1 }] };

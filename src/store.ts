@@ -1,5 +1,6 @@
 /** The store interface: one place for the vector database vendor. */
 import { GroveIndexError } from "./errors.ts";
+import type { IndexFormat } from "./index-format.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { Anchor, Source, ViewKind } from "./source.ts";
 
@@ -187,6 +188,8 @@ export interface CollectionRecord {
 export type LoadHashes = { sha256: string; suffix: string };
 
 export interface Store {
+  /** A persistent root's format and last writer, absent until the first write. */
+  format?(): Promise<IndexFormat | undefined>;
   /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
   readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */

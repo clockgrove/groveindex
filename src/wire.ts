@@ -234,6 +234,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   payload_too_large: 413,
   store_settings_invalid: 400,
   source_unclean: 400,
+  index_format_unsupported: 409,
   store_locked: 409,
   embedder_changed: 409,
   model_missing: 500,
