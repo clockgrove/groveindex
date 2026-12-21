@@ -5,9 +5,10 @@
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { Providers } from "./device.ts";
 import type { CollectionInfo } from "./collections.ts";
+import { searchPage } from "./search-page.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { PassageModel } from "./passages.ts";
-import type { EmbedderInput } from "./embedder.ts";
+import type { EmbedderInput, LocalEndpoint } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
@@ -253,8 +254,14 @@ export interface PendingResult {
 }
 
 export interface FindQuery {
+  mode?: "hybrid" | "keyword" | "vector";
+  minScore?: number;
+  cursor?: string;
+  include?: "documentText"[];
+  /** On a server, search these collections in place of the route collection. */
+  collections?: string[];
   /** findAcross requests extra results while retaining the caller's limit and example grouping. */
-  merge?: { limit: number; examples: number[] };
+  merge?: { limit?: number; examples: number[] };
   words?: string;
   like?: Example | Example[];
   where?: string | string[];
@@ -332,7 +339,9 @@ export interface IndexHit {
   /** Where in the document that view lies. */
   anchor?: Anchor;
   fields: Record<string, FieldValue | boolean>;
+  /** The matched passage. */
   text?: string;
+  documentText?: string;
   provenance: Provenance;
   metadata?: Record<string, unknown>;
   signals: Signal[];
@@ -346,6 +355,9 @@ export interface IndexFreshness {
 }
 
 export interface FindResult {
+  /** Internal paging information for findAcross. Only unranked results have a total. */
+  merge?: { limit: number; total?: number };
+  nextCursor?: string;
   hits: IndexHit[];
   fresh: boolean;
   indexes: IndexFreshness[];
@@ -412,6 +424,8 @@ export interface IndexStatus {
   collection: string;
   backend: string;
   embedder: EmbedderIdentity;
+  /** The endpoint that made the stored text vectors. */
+  localEndpoint?: LocalEndpoint & { dimension: number };
   recordedEmbedder: { id: string; revision: string; dimension: number } | null;
   documents: number;
   builtFrom: BuiltFrom | null;
@@ -517,13 +531,23 @@ const SIGNAL_ORDER: Record<SignalName, number> = {
 const spaceLabels = (d: IndexDescription): string[] =>
   d.spaces.map((x) => `${x.id}@${x.revision}`).sort();
 
+// A tenant read slot covers the entire fan-out, including siblings of a failed request.
+async function settleReads<T>(reads: Promise<T>[]): Promise<T[]> {
+  const results = await Promise.allSettled(reads);
+  return results.map((result) => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
+
 /** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
 export async function findAcross(indexes: Index[], query: FindQuery): Promise<FindResult> {
+  let page = searchPage(query);
   const [first] = indexes;
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
   if (indexes.length === 1) return first.find(query);
 
-  const described = await Promise.all(indexes.map((i) => i.describe()));
+  const described = await settleReads(indexes.map(async (i) => i.describe()));
   const base = described[0] as IndexDescription;
   for (const d of described) {
     if (JSON.stringify(spaceLabels(d)) !== JSON.stringify(spaceLabels(base))) {
@@ -568,36 +592,98 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     }
   }
 
-  const limit = query.limit ?? 20;
-  const results = await Promise.all(
-    indexes.map((i) =>
-      i.find({
+  const { limit } = page;
+  const pool = poolFor(limit);
+  // Each remote request respects the page limit. Apply the score floor only after fusion.
+  const unranked = !query.words?.trim() && !resolved.length;
+  const results = await settleReads(
+    indexes.map(async (index, at) => {
+      const local = described[at]?.backend === "local";
+      const request = {
         ...query,
+        minScore: unranked ? query.minScore : undefined,
+        cursor: undefined,
         like: resolved.length === 0 ? undefined : resolved,
-        limit: poolFor(limit),
-        merge: { limit, examples: callerOf },
-      }),
-    ),
+        limit: local && !unranked ? pool : query.limit,
+        merge: { limit: local ? limit : query.limit, examples: callerOf },
+      };
+      const result = await index.find(request);
+      if (unranked) return { ...result, index, request };
+      const hits = [...result.hits];
+      let cursor = result.nextCursor;
+      while (cursor !== undefined && hits.length < pool) {
+        const next = await index.find({ ...request, cursor });
+        if (!next.hits.length) break;
+        hits.push(...next.hits);
+        cursor = next.nextCursor;
+      }
+      return { ...result, index, request, hits: hits.slice(0, pool) };
+    }),
   );
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
+
+  if (query.limit === undefined) {
+    const effective = Math.min(limit, ...results.map((r) => r.merge?.limit ?? limit));
+    page = searchPage({ ...query, limit: effective });
+  }
+
+  if (unranked) {
+    const hits: IndexHit[] = [];
+    let skip = page.offset;
+    for (const [at, result] of results.entries()) {
+      const total = result.merge?.total;
+      if (total !== undefined && skip >= total) {
+        skip -= total;
+        continue;
+      }
+      let chunk: FindResult = result;
+      // Built-in indexes report the count, so a deep page never replays earlier pages.
+      if (total !== undefined && skip > 0) {
+        chunk = await result.index.find({ ...result.request, cursor: String(skip) });
+        skip = 0;
+      }
+      for (;;) {
+        const start = Math.min(skip, chunk.hits.length);
+        skip -= start;
+        const end = start + page.limit - hits.length;
+        for (const hit of chunk.hits.slice(start, end))
+          hits.push({ ...hit, rank: page.offset + hits.length + 1 });
+        if (hits.length === page.limit) {
+          const more =
+            chunk.nextCursor !== undefined ||
+            end < chunk.hits.length ||
+            results.slice(at + 1).some((r) => r.hits.length);
+          return {
+            hits,
+            fresh,
+            indexes: freshness,
+            ...(more && { nextCursor: String(page.offset + hits.length) }),
+          };
+        }
+        if (!chunk.nextCursor || !chunk.hits.length) break;
+        chunk = await result.index.find({ ...result.request, cursor: chunk.nextCursor });
+      }
+    }
+    return { hits, fresh, indexes: freshness };
+  }
 
   const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
   const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
 
   if (!all.some((a) => a.hit.signals.length > 0)) {
-    const hits = all.slice(0, limit).map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
-    return { hits, fresh, indexes: freshness };
+    const hits = all.map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
+    return { ...page.slice(hits), fresh, indexes: freshness };
   }
 
   const keys = new Map<string, Signal>();
   for (const { hit } of all) for (const s of hit.signals) keys.set(signalKey(s), s);
   if (results.filter((r) => r.hits.length > 0).length === 1) {
     // A lone ranking is raw locally, but merged scores have always been reciprocal ranks.
-    const hits = all
-      .slice(0, limit)
-      .map(({ hit }, i) => (keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit));
-    return { hits, fresh, indexes: freshness };
+    const hits = all.map(({ hit }, i) =>
+      keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit,
+    );
+    return { ...page.slice(hits), fresh, indexes: freshness };
   }
 
   const docKey = (h: IndexHit): string => `${h.collection}\0${h.id}`;
@@ -647,7 +733,7 @@ export async function findAcross(indexes: Index[], query: FindQuery): Promise<Fi
     fuse,
     requested,
   );
-  return { hits: ranked(fused.slice(0, limit)), fresh, indexes: freshness };
+  return { ...page.slice(ranked(fused)), fresh, indexes: freshness };
 }
 
 /** The source document a sync entry describes: what both the server and a caller compose its text from. */

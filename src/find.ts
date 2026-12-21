@@ -397,18 +397,24 @@ export async function rankedLists(
   return rankings.map((_, i) => mergeByScore(lists.map((store) => store[i] as Hit[])));
 }
 
-async function filtered(asked: Searched[], fields: Fields, limit: number): Promise<Hit[]> {
+async function filtered(
+  asked: Searched[],
+  fields: Fields,
+  limit: number,
+  documentIds?: Set<string>,
+): Promise<Hit[]> {
   let kept: Hit[] = [];
   for (const s of asked) {
     const prior = new Set(kept);
     for await (const page of pages(s, fields)) {
+      if (documentIds) for (const hit of page) documentIds.add(documentOf(hit));
       // All views share the escaped tree:path# prefix, so choosing a different
       // view cannot change a document's position among the other documents.
       const current = kept.filter((h) => !prior.has(h)).concat(page);
       current.sort((a, b) => (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0));
       kept = bestViewPerDocument([...prior, ...current]).slice(0, limit);
     }
-    if (kept.length === limit && !kept.some((h) => isDocumentTextRow(h.row))) break;
+    if (!documentIds && kept.length === limit && !kept.some((h) => isDocumentTextRow(h.row))) break;
   }
   return kept;
 }
@@ -419,13 +425,13 @@ async function filtered(asked: Searched[], fields: Fields, limit: number): Promi
  */
 export async function rankAcross(
   asked: Searched[],
-  q: { words?: string; limit: number },
+  q: { words?: string; limit: number; documentIds?: Set<string> },
   vectors: QueryVectors,
   fields: Fields,
   spaces: Embedder[],
 ): Promise<Hit[]> {
   const rankings = rankingsFor(spaces, q.words?.trim() ?? "", vectors, poolFor(q.limit));
-  if (rankings.length === 0) return filtered(asked, fields, q.limit);
+  if (rankings.length === 0) return filtered(asked, fields, q.limit, q.documentIds);
   const merged = await rankedLists(asked, rankings, fields);
   return fuseInputs(merged, rankings);
 }
@@ -709,14 +715,22 @@ export class SearchIndex {
 
   /**
    * One set of spaces per index: a store built by other embedders is rebuilt, never mixed. With
-   * `sameTablesOnly`, a LanceDB store whose recorded set differs passes, as each set of spaces
-   * ranks in tables of its own; any change on a store without such tables still refuses.
+   * `sameTablesOnly`, LanceDB layouts may rank separately unless a local endpoint is involved.
+   * Its store-wide ledger can point to a newer rebuild while old tables still hold deleted rows.
    */
   async assertSameEmbedder(o: { sameTablesOnly?: boolean } = {}): Promise<void> {
     const built = await this.store.embedders();
+    if (o.sameTablesOnly && this.store instanceof LanceStore && !this.hasEndpoint(built)) return;
+    this.checkEmbedders(built);
+  }
+
+  private hasEndpoint(built: EmbedderRecord[]): boolean {
+    return built.some((e) => e.localEndpoint) || this.embedders.some((e) => e.localEndpoint);
+  }
+
+  private checkEmbedders(built: EmbedderRecord[]): void {
     const current = this.embedders.map(embedderRecord);
     if (built.length === 0 || sameEmbedders(built, current)) return;
-    if (o.sameTablesOnly && this.store instanceof LanceStore) return;
     throw new GroveIndexError(
       "embedder_changed",
       `The index at ${this.dir} was built by ${labels(built).join(", ")} and this request uses ${labels(current).join(", ")}.`,
@@ -738,11 +752,16 @@ export class SearchIndex {
     const { id, revision } = this.embedder;
     const builtFrom = await this.store.builtFrom(this.tree);
     const recordedEmbedders = await this.store.embedders();
+    const files = (await this.store.sources(this.tree)).length;
+    // Empty, unbuilt layouts can still discover the recorded endpoint for a rebuild.
+    if ((builtFrom !== undefined || files > 0) && this.hasEndpoint(recordedEmbedders)) {
+      this.checkEmbedders(recordedEmbedders);
+    }
     return {
       embedder: { id, revision },
       recordedEmbedder: recordedEmbedders[0] ?? null,
       recordedEmbedders,
-      files: (await this.store.sources(this.tree)).length,
+      files,
       builtFrom: builtFrom ?? null,
       fresh: this.o.readOnly ? await this.sharedFreshness() : builtFrom !== undefined,
     };
@@ -828,8 +847,7 @@ export class SearchIndex {
       ...checkTerms(q.filter ?? [], this.o.fields),
     ];
     const limit = q.limit ?? 20;
-    // A lone LanceDB index keeps tables per embedder revision, so it refuses only a mismatch that
-    // would rank in the same tables; indexes ranked together must all match.
+    // Indexes ranked together must all match.
     if (o.also?.length) for (const ix of indexes) await ix.assertSameEmbedder();
     else await this.assertSameEmbedder({ sameTablesOnly: true });
     const paid = this.embedders.some((e) => e.paid === true);

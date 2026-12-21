@@ -10,6 +10,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
 import { GroveIndexError } from "./errors.ts";
+import { serverScope } from "./sandbox.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { resolveInside } from "./folder.ts";
@@ -24,6 +25,7 @@ import {
   momentOf,
 } from "./surface.ts";
 import type { Capture } from "./web/capture.ts";
+import type { ExampleSearch } from "./query-caps.ts";
 import { packageVersion } from "./version.ts";
 import { putDocument as wirePutDocument } from "./wire.ts";
 
@@ -201,7 +203,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   const device = currentDevice();
   const run = async (f: () => Promise<Record<string, unknown>>) => {
     try {
-      return ok(await withDevice(device, f));
+      return ok(await serverScope(() => withDevice(device, f)));
     } catch (e) {
       return failure(e);
     }
@@ -339,15 +341,21 @@ export function createMcpServer(ctx: McpContext): McpServer {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
         }
-        const like = await Promise.all((examples ?? []).map((e) => toExample(ctx, e)));
+        const target: Index & Partial<ExampleSearch> = await index();
         const query: FindQuery = {
           ...(words !== undefined && { words }),
-          ...(like.length > 0 && { like }),
           ...(where !== undefined && { where }),
           ...(limit !== undefined && { limit }),
           ...(embedQuery === true && { embedQuery }),
         };
-        const r = await (await index()).find(query);
+        const r = !examples?.length
+          ? await target.find(query)
+          : target.findWithExamples
+            ? await target.findWithExamples(query, examples, (e) => toExample(ctx, e))
+            : await target.find({
+                ...query,
+                like: await Promise.all(examples.map((e) => toExample(ctx, e))),
+              });
         return {
           notice: SHARED_NOTICE,
           fresh: r.fresh,

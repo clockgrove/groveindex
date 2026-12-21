@@ -133,13 +133,21 @@ const filterTerm = z.union([
 
 const findQuery = z.object({
   merge: z
-    .object({ limit: z.number(), examples: z.array(z.number().int().nonnegative()) })
+    .object({
+      limit: z.number().int().positive().optional(),
+      examples: z.array(z.number().int().nonnegative()),
+    })
     .optional(),
   words: z.string().optional(),
   like: z.union([example, z.array(example)]).optional(),
   where: z.union([z.string(), z.array(z.string())]).optional(),
   filter: z.array(filterTerm).optional(),
-  limit: z.number().optional(),
+  limit: z.number().int().positive().optional(),
+  collections: z.array(z.string().min(1)).min(1).optional(),
+  mode: z.enum(["hybrid", "keyword", "vector"]).optional(),
+  minScore: z.number().optional(),
+  include: z.array(z.literal("documentText")).optional(),
+  cursor: z.string().min(1).optional(),
   embedQuery: z.boolean().optional(),
 });
 
@@ -245,9 +253,11 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   hash_unresolvable: 422,
   platform_unsupported: 500,
   remote_failed: 500,
+  unavailable: 503,
   credential_missing: 500,
   dependency_missing: 500,
   rate_limited: 429,
+  quota_exceeded: 429,
   unsupported_media: 415,
 };
 

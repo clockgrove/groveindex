@@ -7,6 +7,7 @@ export { openIndex } from "./open-index.ts";
 export type { OpenIndexOptions } from "./open-index.ts";
 export { RemoteIndex } from "./remote-index.ts";
 export type { RemoteIndexOptions } from "./remote-index.ts";
+export type { QueryCaps } from "./query-caps.ts";
 export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
@@ -50,6 +51,7 @@ export {
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
 export { loadTextModel, loadReranker } from "./text-model.ts";
+export { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
 export { loadParakeet, sentenceSegments } from "./sherpa.ts";

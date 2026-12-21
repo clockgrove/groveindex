@@ -32,6 +32,13 @@ export interface JobEmbedding {
   poll(job: string): Promise<JobStatus>;
 }
 
+/** Public identity of an OpenAI-compatible text endpoint, without its URL path or key. */
+export interface LocalEndpoint {
+  host: string;
+  model: string;
+  local: boolean;
+}
+
 /** An embedder turns images, text, audio and video into vectors of one space. */
 export interface Embedder {
   /** Stable name, e.g. `siglip2-base`. */
@@ -41,6 +48,7 @@ export interface Embedder {
   readonly dimension: number;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
+  readonly localEndpoint?: LocalEndpoint;
   /** What the embedder takes; when absent, the inputs whose methods it has. */
   readonly inputs?: readonly EmbedderInput[];
   /** Each image is encoded file bytes (any format the decoder reads). Returns unit vectors. */

@@ -122,6 +122,8 @@ Over HTTP there is no `setup`, no `find_public` or `save_public`, and `index` ta
 
 ## Tools
 
+For `setup` and `status`, `ready` requires a complete local installation and a discoverable FFmpeg executable. The static Linux build from setup qualifies. The server checks the [sandbox requirements](server.md#ffmpeg-sandbox) when it starts the decoder.
+
 | Tool               | Input                                                                                        | What it does                                                                                                                                                   |
 | ------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `setup`            | none                                                                                         | Installs and verifies the whole local baseline, as `gidx setup` does, and returns its `{ ready, pieces }` object. Absent with `--remote` and over HTTP.        |

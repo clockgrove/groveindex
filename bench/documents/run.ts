@@ -132,26 +132,39 @@ export async function run(
     const indexMsPerMB = ((performance.now() - start) * 1_000_000) / bytes;
     for (const { id } of documents)
       if (!converted.has(id)) throw new Error(`${id} was not converted`);
-    const rankings: Hit[][] = [];
     const reordered: Hit[][] = [];
     let queryMs = 0;
     let rerankMs = 0;
-    for (const { query } of queries) {
-      const before = performance.now();
-      const { hits } = await index.find({ words: query, limit: documents.length });
-      queryMs += performance.now() - before;
-      options.onRanking?.(hits);
-      if (options.reranker) {
-        const start = performance.now();
-        const ranked = await rerank(query, hits, options.reranker);
-        reordered.push(ranked);
-        options.onRanking?.(ranked);
-        rerankMs += performance.now() - start;
+    async function measure(mode: "hybrid" | "keyword" | "vector") {
+      const rankings: Hit[][] = [];
+      const signals = new Set<string>();
+      for (const { query } of queries) {
+        const before = performance.now();
+        const { hits } = await index.find({ words: query, limit: documents.length, mode });
+        if (mode === "hybrid") {
+          if (options.reranker) queryMs += performance.now() - before;
+          options.onRanking?.(hits);
+          if (options.reranker) {
+            const start = performance.now();
+            const ranked = await rerank(query, hits, options.reranker);
+            reordered.push(ranked);
+            options.onRanking?.(ranked);
+            rerankMs += performance.now() - start;
+          }
+        }
+        for (const hit of hits) for (const { signal } of hit.signals) signals.add(signal);
+        rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
       }
-      rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
+      return { quality: score(queries, rankings, documents), signals: [...signals].sort() };
     }
+    const byMode = {
+      hybrid: await measure("hybrid"),
+      keyword: await measure("keyword"),
+      vector: await measure("vector"),
+    };
     return {
-      quality: score(queries, rankings, documents),
+      quality: byMode.hybrid.quality,
+      byMode,
       ...(options.reranker && {
         meanQueryMs: queryMs / queries.length,
         rerankedQuality: score(queries, reordered, documents),

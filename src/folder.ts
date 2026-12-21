@@ -189,7 +189,7 @@ export async function videoDocument(
   bytes: Uint8Array,
   { sceneThreshold, frameEveryS }: { sceneThreshold: number; frameEveryS: number },
 ): Promise<LoadedDocument> {
-  const video = await decodeVideo(ffmpeg, path, { sceneThreshold, frameEveryS });
+  const video = await decodeVideo(ffmpeg, path, { sceneThreshold, frameEveryS, bytes });
   return {
     bytes,
     sha256: sha256Hex(`video:${sceneThreshold}:${frameEveryS}:${sha256Hex(bytes)}`),

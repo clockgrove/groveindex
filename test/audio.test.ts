@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
   audioWindows,
@@ -12,7 +12,9 @@ import {
   isWav,
   resolveFfmpeg,
 } from "../src/index.ts";
-import { decodeWithFfmpeg, toMono48k } from "../src/audio.ts";
+import { ffmpegPathFor } from "../src/pieces.ts";
+import { serverScope } from "../src/sandbox.ts";
+import { audioDecoders, decodeWithFfmpeg, runFfmpeg, toMono48k } from "../src/audio.ts";
 import { heardText, ScriptedAudioEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { FFMPEG_NAME, fakeFfmpeg } from "./helpers/ffmpeg.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -146,6 +148,45 @@ function script(dir: string, name: string, body: string): string {
   return path;
 }
 
+test("server discovery finds the installed executable and reports its removal", (t) => {
+  const modelsDir = mkdtempSync(join(tmpdir(), "gi-decoder-"));
+  t.after(() => rmSync(modelsDir, { recursive: true, force: true }));
+  const installed = ffmpegPathFor(modelsDir);
+  mkdirSync(dirname(installed), { recursive: true });
+  writeFileSync(installed, "\x7fELFfake-ffmpeg", { mode: 0o755 });
+  const options = { modelsDir, env: { PATH: "" } };
+  assert.equal(resolveFfmpeg(options), installed);
+  serverScope(() => {
+    assert.equal(resolveFfmpeg(options), installed);
+    assert.equal(audioDecoders(options)[1]?.path, installed);
+    rmSync(installed);
+    assert.equal(resolveFfmpeg(options), null);
+    assert.deepEqual(audioDecoders(options)[1], {
+      name: "ffmpeg",
+      found: false,
+      formats: "video and every audio format but WAV",
+    });
+  });
+});
+
+test("server discovery skips PATH wrappers and rejects named scripts", (t) => {
+  const modelsDir = mkdtempSync(join(tmpdir(), "gi-wrapper-"));
+  t.after(() => rmSync(modelsDir, { recursive: true, force: true }));
+  const installed = ffmpegPathFor(modelsDir);
+  mkdirSync(dirname(installed), { recursive: true });
+  writeFileSync(installed, "\x7fELFfake-ffmpeg", { mode: 0o755 });
+  const bin = join(modelsDir, "bin");
+  mkdirSync(bin);
+  const wrapper = script(bin, FFMPEG_NAME, "exit 0");
+  const options = { modelsDir, env: { PATH: bin } };
+  assert.equal(resolveFfmpeg(options), wrapper);
+  serverScope(() => {
+    assert.equal(resolveFfmpeg(options), installed);
+    assert.equal(resolveFfmpeg({ ...options, ffmpeg: wrapper }), null);
+    assert.equal(resolveFfmpeg({ modelsDir, env: { GROVEINDEX_FFMPEG: wrapper } }), null);
+  });
+});
+
 test("resolveFfmpeg prefers the option, then the variable, then PATH", () => {
   const dir = mkdtempSync(join(tmpdir(), "gi-ffmpeg-"));
   const a = script(dir, "a", "exit 0");
@@ -178,6 +219,7 @@ test("decodeWithFfmpeg runs the exact arguments and returns the decoded samples"
   const fake = await fakeFfmpeg(dir, { log: argsPath, out: wavPath });
   const decoded = await decodeAudio(new TextEncoder().encode("not a wav"), { ffmpeg: fake });
   assert.deepEqual([...decoded], [0.5, -0.5]);
+  assert.deepEqual(FFMPEG_ARGS.slice(0, 2), ["-protocol_whitelist", "file,pipe"]);
   assert.deepEqual(readFileSync(argsPath, "utf8").trimEnd().split("\n"), FFMPEG_ARGS);
 });
 
@@ -214,4 +256,17 @@ test("the scripted classes hear a spoken WAV as its text", async () => {
     segments.map((s) => s.text),
     ["hello grove"],
   );
+});
+
+test("local FFmpeg receives an explicit empty environment and the input protocol policy", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gi-ffmpeg-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = join(dir, "environment.mjs");
+  writeFileSync(script, "console.log(JSON.stringify([process.env, process.argv.slice(2)]))");
+  const result = await runFfmpeg(script, ["-i", "pipe:0"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(Buffer.from(result.stdout).toString()), [
+    {},
+    ["-protocol_whitelist", "file,pipe", "-i", "pipe:0"],
+  ]);
 });
