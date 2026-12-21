@@ -5,10 +5,12 @@ import { promisify } from "node:util";
 import { connect } from "@lancedb/lancedb";
 import pkg from "../package.json" with { type: "json" };
 import type { IndexStatus } from "../src/contract.ts";
+import { GroveIndexError } from "../src/errors.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
+import type { Store } from "../src/store.ts";
 import { cleanup, snapshot, tempDir } from "./helpers/fixture.ts";
 
 async function fixture(t: TestContext, adapt?: (store: LanceStore) => LanceStore) {
@@ -76,7 +78,9 @@ test("status includes the first writer when a put commits during engine status",
   });
 });
 
-test("HTTP refuses describe when a store adapter cannot verify the format", async (t) => {
+test("Store requires format for local status and served reads and writes", async (t) => {
+  const required: Omit<Store, "format"> extends Store ? false : true = true;
+  assert.equal(required, true);
   const { dir, index, post } = await fixture(
     t,
     (store) =>
@@ -87,6 +91,25 @@ test("HTTP refuses describe when a store adapter cannot verify the format", asyn
       }),
   );
   await index.put({ id: "note", markdown: "green lantern" });
+  const before = await snapshot(dir);
+  await assert.rejects(
+    index.status(),
+    (error) => error instanceof GroveIndexError && error.code === "index_format_unsupported",
+  );
+  for (const [op, body] of [
+    ["describe", {}],
+    ["put", { documents: { id: "new", markdown: "red lamp" } }],
+  ] as const) {
+    const response = await post(op, body);
+    assert.equal(response.status, 409, op);
+    assert.equal(
+      ((await response.json()) as { error: { code: string } }).error.code,
+      "index_format_unsupported",
+      op,
+    );
+  }
+  assert.deepEqual(await snapshot(dir), before);
+
   const db = await connect(dir);
   try {
     await db.dropTable("index_format");

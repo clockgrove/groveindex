@@ -191,8 +191,8 @@ export type LoadHashes = { sha256: string; suffix: string };
 
 export interface Store {
   /** A persistent root's format and last writer. Return undefined only before the first
-   * write or for nonpersistent stores. Without this method the server refuses the index. */
-  format?(): Promise<IndexFormat | undefined>;
+   * write or for nonpersistent stores. Local status and served operations reject adapters without this method. */
+  format(): Promise<IndexFormat | undefined>;
   /** Optional per-store reuse of hashes between pendingWork and refreshTree. */
   readonly pendingHashes?: WeakMap<Source, Map<string, LoadHashes>>;
   /** Every collection (tree) the store holds, sorted by name; never writes. */
