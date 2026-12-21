@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -12,7 +12,7 @@ import {
   isWav,
   resolveFfmpeg,
 } from "../src/index.ts";
-import { decodeWithFfmpeg, toMono48k } from "../src/audio.ts";
+import { decodeWithFfmpeg, runFfmpeg, toMono48k } from "../src/audio.ts";
 import { heardText, ScriptedAudioEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { FFMPEG_NAME, fakeFfmpeg } from "./helpers/ffmpeg.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -178,6 +178,7 @@ test("decodeWithFfmpeg runs the exact arguments and returns the decoded samples"
   const fake = await fakeFfmpeg(dir, { log: argsPath, out: wavPath });
   const decoded = await decodeAudio(new TextEncoder().encode("not a wav"), { ffmpeg: fake });
   assert.deepEqual([...decoded], [0.5, -0.5]);
+  assert.deepEqual(FFMPEG_ARGS.slice(0, 2), ["-protocol_whitelist", "file,pipe"]);
   assert.deepEqual(readFileSync(argsPath, "utf8").trimEnd().split("\n"), FFMPEG_ARGS);
 });
 
@@ -214,4 +215,17 @@ test("the scripted classes hear a spoken WAV as its text", async () => {
     segments.map((s) => s.text),
     ["hello grove"],
   );
+});
+
+test("local FFmpeg receives an explicit empty environment and the input protocol policy", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gi-ffmpeg-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = join(dir, "environment.mjs");
+  writeFileSync(script, "console.log(JSON.stringify([process.env, process.argv.slice(2)]))");
+  const result = await runFfmpeg(script, ["-i", "pipe:0"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(Buffer.from(result.stdout).toString()), [
+    {},
+    ["-protocol_whitelist", "file,pipe", "-i", "pipe:0"],
+  ]);
 });

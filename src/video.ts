@@ -3,11 +3,13 @@
  * (scene changes, with a fixed-rate floor so a still shot still yields frames) and to its first
  * audio stream as mono 48 kHz samples. Each frame runs from its own time to the next kept frame's.
  */
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decodeWav, runFfmpeg, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
+
+import { inServer } from "./sandbox.ts";
 
 export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
   "mp4",
@@ -104,13 +106,15 @@ const tail = (s: string) => s.slice(-STDERR_KEEP);
 export async function decodeVideo(
   ffmpeg: string,
   path: string,
-  o: VideoOptions & { timeoutMs?: number } = {},
+  o: VideoOptions & { timeoutMs?: number; bytes?: Uint8Array } = {},
 ): Promise<DecodedVideo> {
   const { sceneThreshold, frameEveryS } = checkVideoOptions(o);
-  const run = (args: string[]) =>
-    runFfmpeg(ffmpeg, args, o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs });
+  const input = inServer() ? (o.bytes ?? (await readFile(path))) : undefined;
+  const source = input ? "/input.mp4" : path;
+  const run = (args: string[], outputDir?: string) =>
+    runFfmpeg(ffmpeg, args, { timeoutMs: o.timeoutMs, input, outputDir });
 
-  const probe = await run(["-nostdin", "-hide_banner", "-i", path]);
+  const probe = await run(["-nostdin", "-hide_banner", "-i", source]);
   if (!/Input #0/.test(probe.stderr)) {
     throw fail(`FFmpeg could not read the video: ${tail(probe.stderr).trim()}`, {
       ffmpeg,
@@ -127,23 +131,26 @@ export async function decodeVideo(
   if (info.video) {
     const tmp = await mkdtemp(join(tmpdir(), "groveindex-frames-"));
     try {
-      const frames = await run([
-        "-nostdin",
-        "-hide_banner",
-        "-loglevel",
-        "info",
-        "-i",
-        path,
-        "-map",
-        "0:v:0",
-        "-vf",
-        selectFilter(sceneThreshold, frameEveryS),
-        "-fps_mode",
-        "vfr",
-        "-f",
-        "image2",
-        join(tmp, "frame-%06d.png"),
-      ]);
+      const frames = await run(
+        [
+          "-nostdin",
+          "-hide_banner",
+          "-loglevel",
+          "info",
+          "-i",
+          source,
+          "-map",
+          "0:v:0",
+          "-vf",
+          selectFilter(sceneThreshold, frameEveryS),
+          "-fps_mode",
+          "vfr",
+          "-f",
+          "image2",
+          join(input ? "/frames" : tmp, "frame-%06d.png"),
+        ],
+        tmp,
+      );
       if (frames.code !== 0) {
         throw fail(`FFmpeg exited with code ${frames.code}: ${tail(frames.stderr).trim()}`, {
           ffmpeg,
@@ -159,14 +166,24 @@ export async function decodeVideo(
           { ffmpeg, stderr: tail(frames.stderr) },
         );
       }
+      let remaining = 512 * 1024 * 1024;
       for (let i = 0; i < names.length; i++) {
+        const frame = join(tmp, names[i] as string);
+        if (input) {
+          // The namespace is gone. Never follow a link left by a parser into the host.
+          const stat = await lstat(frame);
+          if (!stat.isFile() || stat.size > remaining) {
+            throw fail("Invalid or oversized FFmpeg frame output.", { ffmpeg });
+          }
+          remaining -= stat.size;
+        }
         const startS = times[i] as number;
         const next = times[i + 1];
         const endS = next ?? Math.max(startS, info.durationS ?? startS);
         result.frames.push({
           startS,
           endS,
-          image: new Uint8Array(await readFile(join(tmp, names[i] as string))),
+          image: new Uint8Array(await readFile(frame)),
         });
       }
     } finally {
@@ -181,7 +198,7 @@ export async function decodeVideo(
       "-loglevel",
       "error",
       "-i",
-      path,
+      source,
       "-map",
       "0:a:0",
       "-af",
