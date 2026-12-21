@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
 import { IngestLedger, type IngestInput } from "../src/ingest-ledger.ts";
 import { IngestObjects } from "../src/ingest-objects.ts";
@@ -126,9 +126,7 @@ it("repairs interrupted multi-batch submission without overtaking later updates"
   assert.deepEqual(await queue.recover(), [later]);
 });
 
-it("takes over an expired S3 shard and fences late results before publishing once", {
-  timeout: 90000,
-}, async (t) => {
+async function remoteStore(t: TestContext) {
   const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
   const storageOptions = {
     endpoint,
@@ -140,6 +138,13 @@ it("takes over an expired S3 shard and fences late results before publishing onc
   const uri = `s3://${bucket}/queue`;
   const store = await LanceStore.open(uri, { ...options, remote: true, storageOptions });
   t.after(() => store.close());
+  return { store, uri, storageOptions };
+}
+
+it("takes over an expired S3 shard and fences late results before publishing once", {
+  timeout: 90000,
+}, async (t) => {
+  const { store, uri, storageOptions } = await remoteStore(t);
   let now = 1000;
   function open() {
     const objects = new IngestObjects(uri, storageOptions, () => now);
@@ -285,4 +290,143 @@ it("isolates repeated expiry from healthy neighbours and discards folded output"
   );
   assert.equal(rows[0]!.error?.code, "deadline_exceeded");
   for (const row of rows) assert.ok(!Object.hasOwn(row.details as object, "output"));
+});
+
+async function localStore(t: TestContext) {
+  const dir = await tempDir("queue");
+  const store = await LanceStore.open(dir, options);
+  t.after(async () => {
+    await store.close();
+    await cleanup(dir);
+  });
+  return store;
+}
+
+it("preserves a third-attempt success when the next item expires", async (t) => {
+  const store = await localStore(t);
+  let now = 1000;
+  const queue = new IngestQueue(store, { now: () => now, ttlMs: 100 });
+  const job = await queue.submit([input("good"), input("stalled")]);
+  const calls: string[] = [];
+  const published: string[] = [];
+  const processor: IngestProcessor = {
+    async price() {
+      return "unknown";
+    },
+    async process(item) {
+      calls.push(item.id);
+      if (item.attempts < 3) throw new Error("temporary");
+      if (item.id === "stalled") now += 101;
+      return Buffer.from(item.id);
+    },
+    async publish(results) {
+      published.push(...results.map(({ bytes }) => bytes.toString()));
+    },
+  };
+  for (let i = 0; i < 6; i++) {
+    await queue.step(job, processor);
+    now += 2000;
+  }
+  assert.deepEqual(calls, ["good", "stalled", "good", "stalled", "good", "stalled"]);
+  assert.deepEqual(published, ["good"]);
+  assert.deepEqual(
+    (await new IngestLedger(store).read(job)).map((row) => [
+      row.state,
+      row.attempts,
+      row.error?.code,
+    ]),
+    [
+      ["committed", 3, undefined],
+      ["failed", 3, "deadline_exceeded"],
+    ],
+  );
+});
+
+it("limits local conversion to four maximum-size result slots", async (t) => {
+  const store = await localStore(t);
+  const queue = new IngestQueue(store);
+  const job = await queue.submit(Array.from({ length: 5 }, (_, i) => input(String(i))));
+  const processor: IngestProcessor = {
+    async price() {
+      return "unknown";
+    },
+    async process(item) {
+      return Buffer.from(item.id);
+    },
+    async publish() {},
+  };
+  assert.equal((await queue.step(job, processor)).embedded, 4);
+  assert.equal((await queue.step(job, processor)).committed, 4);
+  assert.equal((await queue.step(job, processor)).embedded, 1);
+  assert.equal((await queue.step(job, processor)).committed, 5);
+});
+
+async function remoteQueues(t: TestContext) {
+  const { store, uri, storageOptions } = await remoteStore(t);
+  const clock = { now: 1000 };
+  const now = () => clock.now;
+  function open() {
+    const objects = new IngestObjects(uri, storageOptions, now);
+    t.after(() => objects.destroy());
+    return { objects, queue: new IngestQueue(store, { objects, now, ttlMs: 1000 }) };
+  }
+  return { store, clock, first: open().queue, next: open() };
+}
+
+it("skips a renewed S3 shard to process the next due item", { timeout: 90000 }, async (t) => {
+  const { clock, first, next } = await remoteQueues(t);
+  const job = await first.submit(Array.from({ length: 65 }, (_, i) => input(String(i))));
+  const calls: string[] = [];
+  const processor: IngestProcessor = {
+    async price() {
+      return "unknown";
+    },
+    async process(item, renew) {
+      calls.push(item.id);
+      if (item.id === "0") {
+        clock.now = 1800;
+        await renew();
+        clock.now = 2000;
+        await next.queue.step(job, processor);
+        clock.now = 2801;
+      }
+      return Buffer.from(item.id);
+    },
+    async publish() {},
+  };
+  await first.step(job, processor);
+  assert.deepEqual(calls, ["0", "64"]);
+  assert.equal((await first.status(job)).embedded, 1);
+});
+
+it("fences staged S3 output when the claim expires waiting for the writer", {
+  timeout: 90000,
+}, async (t) => {
+  const { store, clock, first, next } = await remoteQueues(t);
+  const job = await first.submit([input("doc")]);
+  const slot = store.writerSlot.bind(store);
+  let acquired = false;
+  const processor: IngestProcessor = {
+    async price() {
+      return "unknown";
+    },
+    async process() {
+      const [item] = await new IngestLedger(store).read(job);
+      const { shard } = item!.details as { shard: string };
+      store.writerSlot = async () => {
+        store.writerSlot = slot;
+        clock.now = 3000;
+        acquired = !!(await next.objects.acquire(shard, 1000));
+        return slot();
+      };
+      return Buffer.from("stale");
+    },
+    async publish() {
+      assert.fail("published stale output");
+    },
+  };
+  await first.step(job, processor);
+  assert.equal(acquired, true);
+  assert.equal((await first.status(job)).embedded, 0);
+  await next.queue.step(job, processor);
 });

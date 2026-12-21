@@ -1,4 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { sortedJson } from "./conversion.ts";
+import { sha256Hex } from "./source.ts";
 import type { Price } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -7,7 +9,7 @@ import {
   type IngestItem,
   IngestLedger,
 } from "./ingest-ledger.ts";
-import type { IngestObjects } from "./ingest-objects.ts";
+import type { IngestClaim, IngestObjects } from "./ingest-objects.ts";
 import type { LanceStore } from "./lance-store.ts";
 
 type Input = Omit<IngestInput, "job">;
@@ -46,7 +48,6 @@ function clearOutput(row: IngestItem) {
 function release(row: IngestItem) {
   row.state = "queued";
   row.retryAt = 0;
-  row.attempts--;
 }
 
 function header(items: IngestItem[]) {
@@ -82,9 +83,27 @@ function failure(item: IngestItem, error: unknown, now: number) {
   item.retryAt = item.state === "failed" ? 0 : now + 1000 * 2 ** (item.attempts - 1);
 }
 
-function canonical(_key: string, value: unknown) {
-  if (typeof value !== "object" || !value || Array.isArray(value)) return value;
-  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+// Four maximum-size local results occupy at most 342 MiB of base64 in Arrow Utf8.
+const localBatchSize = 4;
+
+function shards(job: string, due: IngestItem[], limit: number) {
+  const groups = new Map<string, IngestItem[]>();
+  let queued: IngestItem[] = [];
+  for (const row of due) {
+    if (row.state === "queued") {
+      if (!queued.length || queued.length === limit) {
+        queued = [];
+        groups.set(`${job}/${row.sequence}/${row.attempts}`, queued);
+      }
+      queued.push(row);
+    } else {
+      const shard = details(row).shard!;
+      const group = groups.get(shard);
+      if (group) group.push(row);
+      else groups.set(shard, [row]);
+    }
+  }
+  return groups;
 }
 
 /** One finite step at a time. The tenant owns wakeups and the lifetime of the object client. */
@@ -109,8 +128,8 @@ export class IngestQueue {
   }
 
   async submit(inputs: Input[], requestId?: string) {
-    const json = JSON.stringify([requestId, inputs], canonical);
-    const job = createHash("sha256").update(json).digest("hex");
+    const json = sortedJson([requestId, inputs]);
+    const job = sha256Hex(json);
     const batch: Input[] = JSON.parse(json)[1];
     if (
       !batch.length ||
@@ -264,21 +283,28 @@ export class IngestQueue {
   private async convert(job: string, rows: IngestItem[], processor: IngestProcessor) {
     const now = this.now();
     const due = rows.filter((row) => pending(row) && row.retryAt <= now);
-    const first = due[0];
-    if (!first) return;
+    if (!due.length) return;
+    const limit = this.objects ? INGEST_BATCH_SIZE : localBatchSize;
+    for (const [shard, selected] of shards(job, due, limit)) {
+      const claim = await this.objects?.acquire(shard, this.ttl);
+      if (this.objects && !claim) continue;
+      await this.processShard(job, processor, shard, selected, claim);
+      return;
+    }
+    return this.now() + Math.min(1000, this.ttl);
+  }
+
+  private async processShard(
+    job: string,
+    processor: IngestProcessor,
+    shard: string,
+    selected: IngestItem[],
+    claim?: IngestClaim,
+  ) {
+    const first = selected[0]!;
     const recovering = first.state === "converting";
-    const shard = recovering ? details(first).shard! : `${job}/${first.sequence}/${first.attempts}`;
-    const selected = due
-      .filter((row) =>
-        recovering
-          ? row.state === "converting" && details(row).shard === shard
-          : row.state === "queued",
-      )
-      .slice(0, INGEST_BATCH_SIZE);
-    let claim = await this.objects?.acquire(shard, this.ttl);
-    if (this.objects && !claim) return this.now() + Math.min(1000, this.ttl);
     const token = claim?.token ?? randomUUID();
-    let expiresAt = claim?.expiresAt ?? now + this.ttl;
+    let expiresAt = claim?.expiresAt ?? this.now() + this.ttl;
     const batch = await this.ledger.coordinate(job, (current) => {
       if (!runnable(current) || header(current).price === undefined || this.now() >= expiresAt)
         return [];
@@ -289,11 +315,14 @@ export class IngestQueue {
           !before ||
           before.state !== row.state ||
           before.attempts !== row.attempts ||
+          details(before).token !== details(row).token ||
           row.retryAt > this.now()
-        )
+        ) {
+          if (row.sequence === first.sequence) return [];
           continue;
-        // Only the first item was certain to start before a shard expired. Isolate
-        // it on takeover so a stalled processor cannot exhaust its neighbours.
+        }
+        // The first converting row is active. Its successors are uncharged
+        // reservations until the writer checkpoints their predecessor.
         if (recovering && row.sequence !== first.sequence) release(row);
         else if (row.attempts >= attempts) {
           failure(
@@ -302,7 +331,7 @@ export class IngestQueue {
             this.now(),
           );
         } else {
-          row.attempts++;
+          if (row.sequence === first.sequence) row.attempts++;
           row.state = "converting";
           row.retryAt = expiresAt;
           row.error = undefined;
@@ -333,45 +362,44 @@ export class IngestQueue {
         if (!extended.length) throw expired;
       }
     };
-    const completed = new Map<number, { output?: string } | { error: unknown }>();
-    for (const row of batch) {
-      if (row.state !== "converting") continue;
-      if (completed.size) {
-        if (header(await this.ledger.read([rows[0]!.sequence])).control) break;
-        // Fold a slow shard early. Do not charge attempts for untouched rows.
-        if (this.now() + this.ttl / 2 >= expiresAt) break;
-      }
-      if (this.now() >= expiresAt) break;
+    let active = batch.find(owns);
+    while (active && this.now() < expiresAt) {
+      const sequence = active.sequence;
+      let result: { output?: string } | { error: unknown };
       try {
-        const bytes = await processor.process(original(row), renew);
+        const bytes = await processor.process(original(active), renew);
         if (bytes.byteLength > 64 * 1024 * 1024)
           throw new GroveIndexError("payload_too_large", "Ingest result too large.");
         if (this.objects) {
-          if (!(await this.objects.stage(String(row.sequence), token, bytes)))
+          if (!(await this.objects.stage(String(sequence), token, bytes)))
             throw new GroveIndexError("unavailable", "Ingest result already exists.");
-          completed.set(row.sequence, {});
-        } else completed.set(row.sequence, { output: Buffer.from(bytes).toString("base64") });
+          result = {};
+        } else result = { output: Buffer.from(bytes).toString("base64") };
       } catch (error) {
-        completed.set(row.sequence, { error });
+        result = { error };
       }
-    }
-    if (this.now() >= expiresAt || !completed.size) return;
-    if (claim) await renew();
-    await this.ledger.coordinate(job, (current) => {
-      const changed: IngestItem[] = [];
-      for (const row of current) {
-        const result = completed.get(row.sequence);
-        if (!owns(row)) continue;
-        if (!result) release(row);
-        else if ("error" in result) failure(row, result.error, this.now());
+      if (this.now() >= expiresAt) return;
+      if (claim) await renew();
+      const changed = await this.ledger.coordinate(job, (current) => {
+        const held = current.filter(owns);
+        const row = held.shift();
+        const now = this.now();
+        if (!row || row.sequence !== sequence || now >= expiresAt) return [];
+        if ("error" in result) failure(row, result.error, now);
         else {
           row.state = "embedded";
           row.retryAt = 0;
           details(row).output = result.output;
         }
-        changed.push(row);
-      }
-      return changed;
-    });
+        const next = held[0];
+        if (next && !header(current).control && now + this.ttl / 2 < expiresAt) {
+          next.attempts++;
+          return [row, next];
+        }
+        for (const reserved of held) release(reserved);
+        return [row, ...held];
+      });
+      active = changed.find(owns);
+    }
   }
 }
