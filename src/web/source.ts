@@ -4,6 +4,7 @@
  * markdown. Its views are the text views of that markdown, one viewport screenshot and full-page
  * tiles of viewport height. Captures are kept under `<stateDir>/web/pages/<sha256 of the URL>`.
  */
+import { checkDeadline, readFetch } from "../deadline.ts";
 import { isUtf8 } from "node:buffer";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -137,14 +138,16 @@ async function readPrev(dir: string): Promise<{ meta: PageMeta; markdown: string
 
 export function webSource(o: WebSourceOptions): Source {
   const viewport = o.viewport ?? DEFAULT_VIEWPORT;
-  const doFetch = o.fetch ?? fetch;
+  const doFetch = readFetch(o.fetch);
 
   const get = async (url: string, headers: Record<string, string>): Promise<FetchedPage> => {
     const response = await doFetch(url, {
       headers: { "User-Agent": WEB_USER_AGENT, ...headers },
       redirect: "follow",
     });
-    return fetchedPage(url, response);
+    const page = await fetchedPage(url, response);
+    checkDeadline();
+    return page;
   };
 
   return {
@@ -155,22 +158,24 @@ export function webSource(o: WebSourceOptions): Source {
         ...(o.urls !== undefined && { urls: o.urls }),
         ...(o.urlFile !== undefined && { urlFile: o.urlFile }),
         ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
-        ...(o.fetch !== undefined && { fetch: o.fetch }),
+        fetch: doFetch,
       });
-      const allowed =
-        o.robots === false ? undefined : robotsGate(o.fetch ? { fetch: o.fetch } : {});
+      const allowed = o.robots === false ? undefined : robotsGate({ fetch: doFetch });
       const docs: SourceDocument[] = [];
       let capture: Capture | Promise<Capture> | undefined;
       let started: Capture | undefined;
       try {
         for (const { url, lastmod } of listed) {
+          checkDeadline();
           const verdict = allowed === undefined ? "allowed" : await allowed(url);
+          checkDeadline();
           if (verdict === "disallowed") {
             o.onSkip?.(url, "robots.txt");
             continue;
           }
           const dir = webPageDir(o.stateDir, url);
           const prev = await readPrev(dir);
+          checkDeadline();
           // A host that fails (robots.txt unreachable or 5xx, the page 5xx) leaves an earlier
           // capture listed, so one server error never removes the page from the index.
           const hostFailed = (reason: string) => {
@@ -248,8 +253,10 @@ export function webSource(o: WebSourceOptions): Source {
             continue;
           }
 
+          checkDeadline();
           capture ??= o.capture();
           started ??= await capture;
+          checkDeadline();
           let processed: ProcessedPage | undefined;
           let page: CapturedPage;
           const maxTiles = o.maxTiles ?? MAX_TILES;
@@ -264,6 +271,7 @@ export function webSource(o: WebSourceOptions): Source {
           } else {
             page = await started.capture(url, { viewport });
           }
+          checkDeadline();
           if (page.status >= 400) {
             refused(page.status);
             continue;
@@ -271,6 +279,7 @@ export function webSource(o: WebSourceOptions): Source {
           const extracted = processed
             ? processed.extracted
             : await extractMarkdown(page.html, page.finalUrl);
+          checkDeadline();
           const title = page.title || extracted.title || url;
           const tiles = processed
             ? processed.tiles
@@ -284,13 +293,16 @@ export function webSource(o: WebSourceOptions): Source {
               tiles: tiles.map((t) => sha256Hex(t)),
             }),
           );
+          checkDeadline();
           await mkdir(dir, { recursive: true });
           await writeFile(join(dir, "page.md"), extracted.markdown);
           await writeFile(join(dir, "viewport.png"), page.viewport);
           for (const [i, tile] of tiles.entries()) {
+            checkDeadline();
             await writeFile(join(dir, `tile${i + 1}.png`), tile);
           }
           for (const name of await readdir(dir)) {
+            checkDeadline();
             const n = /^tile(\d+)\.png$/.exec(name)?.[1];
             if (n !== undefined && Number(n) > tiles.length) await rm(join(dir, name));
           }
