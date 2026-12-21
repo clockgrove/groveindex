@@ -15,6 +15,12 @@ export function checkDeadline(): void {
   if (read && (read.signal.aborted || performance.now() >= read.end)) throw expired();
 }
 
+// A local write batch cannot roll back once it starts replacing searchable rows.
+export function publishChanges(write: () => Promise<void>): Promise<void> {
+  checkDeadline();
+  return reads.exit(write);
+}
+
 export function readOptions(): ReadOptions {
   checkDeadline();
   const read = reads.getStore();

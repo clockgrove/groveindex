@@ -3,7 +3,7 @@
  * changed media, take vectors from the cache, embed only unseen content, and drop rows for
  * documents that are gone. The caller holds the write lock.
  */
-import { checkDeadline } from "./deadline.ts";
+import { checkDeadline, publishChanges } from "./deadline.ts";
 import { AUDIO_RATE, decodeWav, encodeWav, isWav, toMono48k } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
@@ -425,6 +425,7 @@ export async function removeDocuments(
 ): Promise<void> {
   for (let i = 0; i < paths.length; i += SOURCE_BATCH) {
     const page = paths.slice(i, i + SOURCE_BATCH);
+    checkDeadline();
     await writeBatch(store, async (recovered) => {
       if (recovered)
         await checkOwners(
@@ -433,9 +434,12 @@ export async function removeDocuments(
           page.map((path) => ({ path, id: path })),
           origin,
         );
-      await store.removePaths(tree, page);
-      await store.removeSources(tree, page);
+      await publishChanges(async () => {
+        await store.removePaths(tree, page);
+        await store.removeSources(tree, page);
+      });
     });
+    checkDeadline();
   }
 }
 
@@ -839,6 +843,7 @@ async function refreshBatch(
   const hashed = memoFor(store, source);
   const gate = o.transcriber;
   for (const item of batch) {
+    checkDeadline();
     checkDocument(item, fields);
     const key = hashKey(tree, item);
     const memo = hashed.get(key);
@@ -861,6 +866,7 @@ async function refreshBatch(
     }
     const model = passageModelOf(o.embedders);
     const loaded = await source.load(item, model);
+    checkDeadline();
     const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
     const meta = listedMeta + contextSuffix(loaded.views);
     sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
@@ -878,6 +884,7 @@ async function refreshBatch(
           detected = true;
           language = await o.transcriber.detectLanguage?.(leadAudio(loaded.views));
         }
+        checkDeadline();
         const segments = await o.transcriber.transcribe(
           v.audio,
           language === undefined ? {} : { language },
@@ -908,6 +915,7 @@ async function refreshBatch(
     embedders,
     toWrite.flatMap((w) => w.pieces),
   );
+  checkDeadline();
   const segmentedBy = asked.map((a) => a.segmented);
   // Job runs of one batch poll side by side, but the store takes no lock of its own (a Lance
   // store creating its `jobs` table twice at once fails), so their reads and writes go one at a time.
@@ -935,6 +943,7 @@ async function refreshBatch(
     });
   });
   const settled = await Promise.allSettled(calls.map((c) => c.result));
+  checkDeadline();
   for (const s of settled) if (s.status === "rejected") throw s.reason;
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
@@ -1022,6 +1031,7 @@ async function refreshBatch(
     const paths = new Set(documents.map((item) => item.path));
     const writes = toWrite.filter((w) => paths.has(w.item.path));
     try {
+      checkDeadline();
       await writeBatch(store, async (recovered) => {
         // Loading content and embedding may have outlived the preflight lease.
         if (recovered) await checkOwners(store, tree, documents, origin);
@@ -1037,13 +1047,15 @@ async function refreshBatch(
           const mine = vectors.filter((v) => wanted.has(vecKey(v.sha256, v.view)));
           if (mine.length) await store.cacheVectors(ek, mine);
         }
-        // Views can change with the content, so a rewritten file's old rows go first.
-        await store.removePaths(
-          tree,
-          writes.map((w) => w.item.path),
-        );
-        await store.upsert(rows.filter((row) => paths.has(row.path)));
-        await store.putSources(sources.slice(from, end));
+        await publishChanges(async () => {
+          // Views can change with the content, so a rewritten file's old rows go first.
+          await store.removePaths(
+            tree,
+            writes.map((w) => w.item.path),
+          );
+          await store.upsert(rows.filter((row) => paths.has(row.path)));
+          await store.putSources(sources.slice(from, end));
+        });
       });
     } catch (error) {
       // Only capacity rejection before intent publication is safe to subdivide.
@@ -1056,6 +1068,7 @@ async function refreshBatch(
       await publish(from, middle);
       await publish(middle, end);
     }
+    checkDeadline();
   }
   await publish(0, batch.length);
   stats.written += toWrite.length;
@@ -1082,6 +1095,7 @@ async function runJobs(
   );
   const ids = new Map<string, string>();
   for (const w of todo) {
+    checkDeadline();
     const key = vecKey(w.sha256, w.view);
     let id = recorded.get(key);
     if (id === undefined) {
@@ -1097,9 +1111,11 @@ async function runJobs(
   for (;;) {
     const still: Wanted[] = [];
     for (const w of waiting) {
+      checkDeadline();
       const job = ids.get(vecKey(w.sha256, w.view)) as string;
       const key = { sha256: w.sha256, view: w.view };
       const state = await jobs.poll(job);
+      checkDeadline();
       if (state.status === "processing") {
         still.push(w);
         continue;
@@ -1117,10 +1133,12 @@ async function runJobs(
       const only = segs[0] as (typeof segs)[number];
       if (segs.length === 1 && only.startS === undefined && only.endS === undefined) {
         await serial(() =>
-          writeBatch(store, async () => {
-            await store.cacheVectors(ek, [{ ...key, vec: only.vector }]);
-            await store.removeJobs(ek, [key]);
-          }),
+          writeBatch(store, () =>
+            publishChanges(async () => {
+              await store.cacheVectors(ek, [{ ...key, vec: only.vector }]);
+              await store.removeJobs(ek, [key]);
+            }),
+          ),
         );
         out.set(vecKey(w.sha256, w.view), only.vector);
         continue;
@@ -1134,13 +1152,15 @@ async function runJobs(
         })),
       };
       await serial(() =>
-        writeBatch(store, async () => {
-          await store.cacheVectors(
-            ek,
-            segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
-          );
-          await store.recordJobs(ek, [record]);
-        }),
+        writeBatch(store, () =>
+          publishChanges(async () => {
+            await store.cacheVectors(
+              ek,
+              segs.map((s, i) => ({ ...key, view: `${w.view}#s${i}`, vec: s.vector })),
+            );
+            await store.recordJobs(ek, [record]);
+          }),
+        ),
       );
       out.set(
         vecKey(w.sha256, w.view),
