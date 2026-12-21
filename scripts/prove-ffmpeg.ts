@@ -31,21 +31,50 @@ file '${url}'
 `,
 };
 
-test("server discovery rejects a static installation and finds dynamic FFmpeg", async (t) => {
+test("server discovery runs a static installation in the sandbox and prefers FFmpeg on PATH", async (t) => {
   const modelsDir = await mkdtemp(join(tmpdir(), "gi-discovery-"));
   t.after(() => rm(modelsDir, { recursive: true, force: true }));
   const installed = ffmpegPathFor(modelsDir);
   await mkdir(dirname(installed), { recursive: true });
   execFileSync("/usr/bin/cc", ["-static", "-x", "c", "-", "-o", installed], {
-    input: "int main(void) { return 0; }",
+    input: `#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mman.h>
+int main(int argc, char **argv, char **envp) {
+  if (*envp || argc < 3 || strcmp(argv[1], "-protocol_whitelist") || strcmp(argv[2], "file,pipe")) return 1;
+  if (argc == 4 && !strcmp(argv[3], "exhaust")) {
+    for (int i = 0; i < 32; ++i) {
+      if (mmap(NULL, 96 * 1024 * 1024, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == MAP_FAILED) {
+        if (i == 0 || errno != ENOMEM) return 2;
+        perror("mmap");
+        return 1;
+      }
+    }
+    return 0;
+  }
+  puts("static");
+  return 0;
+}`,
     env: { PATH: "/usr/bin", TMPDIR: modelsDir },
     timeout: 15_000,
   });
   const options = { modelsDir, env: { PATH: "" } };
   assert.equal(resolveFfmpeg(options), installed);
-  serverScope(() => {
-    assert.equal(resolveFfmpeg(options), null);
-    assert.equal(audioDecoders(options)[1]?.found, false);
+  await serverScope(async () => {
+    assert.equal(resolveFfmpeg(options), installed);
+    assert.equal(audioDecoders(options)[1]?.path, installed);
+    const result = await runFfmpeg(installed, []);
+    assert.equal(result.code, 0);
+    assert.equal(Buffer.from(result.stdout).toString(), "static\n");
+    await assert.rejects(
+      runFfmpeg(installed, ["exhaust"], { timeoutMs: 5000 }),
+      (e) =>
+        e instanceof GroveIndexError &&
+        e.code === "decode_failed" &&
+        e.details.reason === "out of memory" &&
+        e.cause === "mmap: Cannot allocate memory\n",
+    );
     assert.equal(resolveFfmpeg({ modelsDir }), ffmpeg);
     assert.equal(audioDecoders({ modelsDir })[1]?.path, ffmpeg);
   });

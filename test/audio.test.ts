@@ -148,7 +148,7 @@ function script(dir: string, name: string, body: string): string {
   return path;
 }
 
-test("server discovery rejects an installed executable the sandbox loader cannot use", (t) => {
+test("server discovery finds the installed executable and reports its removal", (t) => {
   const modelsDir = mkdtempSync(join(tmpdir(), "gi-decoder-"));
   t.after(() => rmSync(modelsDir, { recursive: true, force: true }));
   const installed = ffmpegPathFor(modelsDir);
@@ -157,6 +157,9 @@ test("server discovery rejects an installed executable the sandbox loader cannot
   const options = { modelsDir, env: { PATH: "" } };
   assert.equal(resolveFfmpeg(options), installed);
   serverScope(() => {
+    assert.equal(resolveFfmpeg(options), installed);
+    assert.equal(audioDecoders(options)[1]?.path, installed);
+    rmSync(installed);
     assert.equal(resolveFfmpeg(options), null);
     assert.deepEqual(audioDecoders(options)[1], {
       name: "ffmpeg",
