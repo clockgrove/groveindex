@@ -166,6 +166,9 @@ importers:
 
   .:
     dependencies:
+      '@aws-sdk/client-s3':
+        specifier: 3.1194.0
+        version: 3.1194.0
       '@clockgrove/groveconvert':
         specifier: 0.3.0
         version: 0.3.0(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(supports-color@7.2.0)
@@ -252,9 +255,6 @@ importers:
         specifier: 4.0.141
         version: 4.0.141(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime':
-        specifier: 3.1194.0
-        version: 3.1194.0
-      '@aws-sdk/client-s3':
         specifier: 3.1194.0
         version: 3.1194.0
       '@aws-sdk/credential-provider-ini':

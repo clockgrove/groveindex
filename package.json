@@ -46,6 +46,7 @@
     "pin-model": "node scripts/pin-model.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "3.1194.0",
     "@clockgrove/groveconvert": "0.3.0",
     "@clockgrove/grovestore": "~0.1.0",
     "@hono/node-server": "2.1.13",
@@ -77,7 +78,6 @@
     "@ai-sdk/google": "4.0.146",
     "@ai-sdk/openai": "4.0.141",
     "@aws-sdk/client-bedrock-runtime": "3.1194.0",
-    "@aws-sdk/client-s3": "3.1194.0",
     "@aws-sdk/credential-provider-ini": "3.974.2",
     "@aws-sdk/lib-storage": "3.1194.0",
     "@biomejs/biome": "2.6.10",
