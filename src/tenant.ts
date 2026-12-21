@@ -4,10 +4,14 @@ import { join } from "node:path";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
 import type { Index } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
-import { type StoreSpec, storeLocation } from "./open-store.ts";
+import { LocalIndex } from "./local.ts";
+import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
-type Mcp = (request: Request) => Promise<Response>;
+type Mcp = {
+  (request: Request): Promise<Response>;
+  forTenant?: (index: Index, state: string) => Mcp;
+};
 
 export interface TenantOptions
   extends Pick<
@@ -23,7 +27,7 @@ export interface TenantOptions
   /** Serves /mcp behind the same authentication and body limit. */
   mcp?: Mcp;
   /** Build an MCP handler over the server's collection, sharing its write queue. */
-  mcpForIndex?: (index: Index) => Mcp;
+  mcpForIndex?: (index: Index, state: string) => Mcp;
 }
 
 function serverStore(store: StoreSpec): StoreSpec {
@@ -59,7 +63,7 @@ export class Tenant {
     const tenant = new Tenant(o.blobSource && (await openBlobSource(o.blobSource)));
     try {
       if (o.store !== undefined) {
-        const store = serverStore(o.store);
+        const store = withServerHttp(serverStore(o.store));
         const place = "memory" in store ? undefined : storeLocation(store);
         // The local backend needs a filesystem lock directory even when its tables live in S3.
         if (!place || place.remote) tenant.scratch = await mkdtemp(join(tmpdir(), "gidx-serve-"));
@@ -90,18 +94,29 @@ export class Tenant {
             },
           );
         }
+        const first = tenant.indexes.values().next().value;
+        if (first && (!(first instanceof LocalIndex) || !first.sharesStore(index))) {
+          throw new GroveIndexError("invalid_input", "All collections must share one store root.");
+        }
         tenant.indexes.set(collection, index);
       }
-      tenant.mcp = o.mcp;
-      if (o.mcpForIndex) {
+      const factory = o.mcpForIndex ?? o.mcp?.forTenant;
+      if (factory) {
         const index = tenant.indexes.values().next().value;
-        if (!index || tenant.indexes.size !== 1 || o.mcp) {
+        if (!index || tenant.indexes.size !== 1 || (o.mcp && o.mcpForIndex)) {
           throw new GroveIndexError(
             "invalid_input",
-            "mcpForIndex needs one index and no mcp handler.",
+            "Index-backed MCP needs one index and one handler.",
           );
         }
-        tenant.mcp = o.mcpForIndex(tenant.forMcp(index));
+        tenant.scratch ??= await mkdtemp(join(tmpdir(), "gidx-serve-"));
+        const queued = tenant.forMcp(index);
+        const handler = factory(queued, tenant.scratch);
+        tenant.mcp = handler.forTenant?.(queued, tenant.scratch) ?? handler;
+      } else if (o.mcp) {
+        // Opaque handlers may write through an index captured by the caller.
+        const handler = o.mcp;
+        tenant.mcp = (request) => tenant.queued(() => handler(request));
       }
       return tenant;
     } catch (error) {

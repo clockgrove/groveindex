@@ -219,12 +219,13 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     port: o.port === undefined ? 7700 : parseCount("--port", o.port),
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
     blobSource,
-    mcpForIndex: (index) =>
+    mcpForIndex: (index, state) =>
       mcpHttpHandler(() => ({
         folder: o.folder,
         index: async () => index,
         ...(allowedRoots.length > 0 && { allowedRoots }),
         ...folderOptions(o),
+        state,
       })),
   });
   io.stdout(

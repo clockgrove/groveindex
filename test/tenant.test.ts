@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { it } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { mcpHttpHandler } from "../src/mcp.ts";
 import { DEFAULT_BODY_LIMIT } from "../src/push.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -96,4 +99,89 @@ it("rejects invalid body limits and accepts exactly 256 MiB", async () => {
   }
   const server = await startServer({ ...options, bodyLimit: 256 * 1024 * 1024 });
   await server.close();
+});
+
+async function tool(tenant: Tenant, name: string, args: object) {
+  const response = await tenant.mcp!(
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    }),
+  );
+  const body = (await response.json()) as { result?: { isError?: boolean } };
+  assert.ok(body.result && !body.result.isError, JSON.stringify(body));
+}
+
+it("isolates MCP conversion ledgers for the same folder across two store roots", async (t) => {
+  const folder = await tempDir("tenant-folder");
+  const dirs = await Promise.all([tempDir("tenant-one"), tempDir("tenant-two")]);
+  t.after(() => cleanup(folder, ...dirs));
+  await writeFile(join(folder, "page.html"), "<html><body>Green lantern</body></html>");
+  const states: string[] = [];
+  for (const dir of dirs) {
+    const tenant = await Tenant.open({
+      store: { dir },
+      embedder: "scripted",
+      mcpForIndex: (index, state) => {
+        states.push(state);
+        return mcpHttpHandler(() => ({ folder, index: async () => index }));
+      },
+    });
+    t.after(() => tenant.close());
+    await tool(tenant, "index", {});
+    assert.deepEqual(await readdir(join(states.at(-1)!, "conversions", "folders")), [
+      sha256Hex(folder) + ".json",
+    ]);
+  }
+  assert.notEqual(states[0], states[1]);
+});
+
+it("routes a direct library MCP put through the tenant write queue", async (t) => {
+  const dir = await tempDir("tenant-mcp");
+  const owner = await Tenant.open({ store: { dir }, embedder: "scripted" });
+  const index = owner.indexes.get("default")!;
+  const tenant = await Tenant.open({
+    indexes: [index],
+    mcp: mcpHttpHandler(() => ({ folder: dir, index: async () => index })),
+  });
+  t.after(async () => {
+    await tenant.close();
+    await owner.close();
+    await cleanup(dir);
+  });
+  const queued = t.mock.method(tenant, "queued");
+  await tool(tenant, "put", { document: { id: "note", markdown: "green lantern" } });
+  assert.equal(queued.mock.callCount(), 1);
+  assert.equal((await index.status()).documents, 1);
+});
+
+it("rejects distinct supplied store roots even with unique collections", async (t) => {
+  const dirs = await Promise.all([tempDir("tenant-red"), tempDir("tenant-blue")]);
+  const tenants = await Promise.all(
+    dirs.map((dir, i) =>
+      Tenant.open({
+        store: { dir },
+        collection: ["red", "blue"][i]!,
+        embedder: "scripted",
+      }),
+    ),
+  );
+  t.after(async () => {
+    await Promise.all(tenants.map((tenant) => tenant.close()));
+    await cleanup(...dirs);
+  });
+  const indexes = tenants.flatMap((tenant) => [...tenant.indexes.values()]);
+  await assert.rejects(
+    startServer({ indexes, key: "test" }).then((server) => server.close()),
+    { code: "invalid_input" },
+  );
 });

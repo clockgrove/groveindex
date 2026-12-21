@@ -31,19 +31,21 @@ console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option        | Default              | What it is                                                                                           |
-| ------------- | -------------------- | ---------------------------------------------------------------------------------------------------- |
-| `store`       | unless `indexes`     | The store to open. The server closes its index on shutdown.                                          |
-| `collection`  | `default`            | The collection to serve from `store`.                                                                |
-| `indexes`     | unless `store`       | Already open indexes that you close. Each is served under its collection name, which must be unique. |
-| `key`         | none                 | The API key. When absent, read from the variable `keyVariable` names.                                |
-| `keyVariable` | `GROVEINDEX_API_KEY` | The environment variable holding the key.                                                            |
-| `host`        | `127.0.0.1`          | The address to listen on.                                                                            |
-| `port`        | `0` (any free port)  | The port.                                                                                            |
-| `bodyLimit`   | 256 MiB              | The largest request body, in bytes (1 to 268435456).                                                 |
-| `blobSource`  | none                 | A content-addressed source of media bytes ([below](#read-media-by-hash)).                            |
-| `mcp`         | none                 | A web-standard request handler served at `/mcp` behind the same key.                                 |
-| `mcpForIndex` | none                 | Builds the MCP handler from the index opened for `store`.                                            |
+| Option        | Default              | What it is                                                                                               |
+| ------------- | -------------------- | -------------------------------------------------------------------------------------------------------- |
+| `store`       | unless `indexes`     | The store to open. The server closes its index on shutdown.                                              |
+| `collection`  | `default`            | The collection to serve from `store`.                                                                    |
+| `indexes`     | unless `store`       | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
+| `key`         | none                 | The API key. When absent, read from the variable `keyVariable` names.                                    |
+| `keyVariable` | `GROVEINDEX_API_KEY` | The environment variable holding the key.                                                                |
+| `host`        | `127.0.0.1`          | The address to listen on.                                                                                |
+| `port`        | `0` (any free port)  | The port.                                                                                                |
+| `bodyLimit`   | 256 MiB              | The largest request body, in bytes (1 to 268435456).                                                     |
+| `blobSource`  | none                 | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
+| `mcp`         | none                 | A web-standard request handler served at `/mcp` behind the same key.                                     |
+| `mcpForIndex` | none                 | Builds a handler from one queued index and its private state directory.                                  |
+
+The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
 A server without a key fails to start with `invalid_input`. There are no accounts, quotas or TLS. Put the server behind your own TLS terminator before it leaves the machine.
 

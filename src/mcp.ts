@@ -621,11 +621,9 @@ export async function serveMcpStdio(ctx: McpContext): Promise<void> {
 }
 
 /** A stateless Streamable HTTP handler: each request gets its own server and transport. */
-export function mcpHttpHandler(
-  ctxFactory: () => McpContext,
-): (request: Request) => Promise<Response> {
-  return async (request) => {
-    const server = createMcpServer({ ...ctxFactory(), publicFetchOnly: true });
+export function mcpHttpHandler(ctxFactory: () => McpContext) {
+  const handle = async (request: Request, ctx: McpContext) => {
+    const server = createMcpServer({ ...ctx, publicFetchOnly: true });
     const transport = new WebStandardStreamableHTTPServerTransport({
       enableJsonResponse: true,
     });
@@ -637,4 +635,15 @@ export function mcpHttpHandler(
       await server.close();
     }
   };
+  return Object.assign((request: Request) => handle(request, ctxFactory()), {
+    forTenant: (index: Index, state: string) => (request: Request) => {
+      const ctx = ctxFactory();
+      return handle(request, {
+        ...ctx,
+        index: async () => index,
+        state,
+        ...(ctx.web && { web: { ...ctx.web, state } }),
+      });
+    },
+  });
 }

@@ -381,7 +381,7 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 | `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
 | `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
 
-Give `startServer` either open `indexes` or a `store` to open. The server closes the index it opens. You close any indexes you supplied. The API key selects the only tenant, `default`. The collection name defaults independently to `default`.
+Give `startServer` either open `indexes` or a `store` to open. The server closes the index it opens. You close any indexes you supplied. Multiple indexes must be local collections opened on the same store root. The API key selects the only tenant, `default`. The collection name defaults independently to `default`.
 
 ```ts
 const server = await startServer({
