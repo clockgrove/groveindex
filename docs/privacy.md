@@ -53,4 +53,6 @@ When an HTTP request or an MCP tool needs FFmpeg, the server reads the media and
 
 Every FFmpeg invocation allows only the `file` and `pipe` protocols. A playlist can still refer to local files. The server sandbox limits which files FFmpeg can see. Standalone local commands run FFmpeg with an empty environment and the same protocol list, but can read files accessible to the local user.
 
-This sandbox covers FFmpeg only. GroveConvert, OCR and browser capture run outside it. In particular, a web page can load additional resources during capture.
+For HTTP and MCP requests, the server also isolates built-in media type detection, conversion estimates, GroveConvert, local OCR and text conversion. A separate non-root process receives the input bytes and returns results. It has an empty environment, private temporary storage, read-only runtime dependencies and no network access. The parent keeps storage credentials and signing keys, reads and writes the cache and contacts vendors. [Application-supplied converters](server.md#document-conversion-and-ocr) run with the parent's access.
+
+Standalone local conversion and browser capture run outside this sandbox. A web page can load additional resources during capture.

@@ -149,6 +149,12 @@ The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. 
 
 The `-protocol_whitelist file,pipe` option still permits local file references in nested inputs. The isolated filesystem keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
 
+## Document conversion and OCR
+
+HTTP and MCP (including stdio) require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for each media type check, conversion estimate, GroveConvert conversion or built-in text conversion. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
+
+The parent reads the source, manages cached results and records conversion errors. If the sandbox cannot start, the job fails with `decode_failed`. The server never retries the parse outside the sandbox. Only install custom converters you trust. Application-supplied converters and calls to hosted services run in the parent.
+
 ## Read media by hash
 
 With a blob source, a client can send a view as its hash and media type alone, `{ view, sha256, mediaType }`, and the server reads the bytes itself. The source is read-only and content-addressed: `<root>/sha256/<64 hex>` holds the raw bytes of the media with that hash. That layout is the only contract between the source and the server. The server opens the source through [GroveStore](https://github.com/clockgrove/grovestore) (`@clockgrove/grovestore`, a dependency of GroveIndex).
