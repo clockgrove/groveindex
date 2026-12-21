@@ -29,7 +29,7 @@ it("pages stored documents and resolves examples and rank only among matching ro
       uri: "urn:" + id,
       bytes: image(id).toString("base64"),
       mediaType: "image/png",
-      fields: id === "d" ? {} : { groupName: id === "b" ? "hidden" : "shown" },
+      fields: { ...(id !== "d" && { groupName: id === "b" ? "hidden" : "shown" }) },
     })),
   );
   const filter: FilterTerm[] = [{ field: "groupName", op: "!=", value: "hidden", access: true }];

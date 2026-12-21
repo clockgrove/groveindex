@@ -186,7 +186,7 @@ test("ANDed filters hide ids, URIs and hashes exactly as before insertion", asyn
       id,
       uri: "doc://" + id,
       version: "1",
-      fields: kind ? { kind } : {},
+      fields: { ...(kind && { kind }) },
       content: {
         sha256,
         views: [{ view: "v", sha256, image: Buffer.from(id).toString("base64") }],

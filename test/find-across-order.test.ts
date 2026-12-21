@@ -1,4 +1,4 @@
-import { bearer, keys } from "./helpers/access.ts";
+import { bearer, keys as serverKeys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { findAcross, type FindQuery, type Index, syncSource } from "../src/contract.ts";
@@ -53,7 +53,7 @@ describe("findAcross over a local and a shared index", () => {
   async function pair(files: Record<string, FixtureFile>, sharedFiles = files) {
     const mine = await open("project", files);
     const theirs = await open("library", sharedFiles);
-    const server = await startServer({ indexes: [theirs], keys, host: "127.0.0.1" });
+    const server = await startServer({ indexes: [theirs], keys: serverKeys, host: "127.0.0.1" });
     servers.push(server);
     const shared = await RemoteIndex.open({
       url: server.url,
