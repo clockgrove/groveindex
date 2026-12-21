@@ -137,16 +137,23 @@ test("S3 servers fence a wiped writer, pace renewals and transfer ownership afte
         TMP: dir,
       },
     );
-  const put = async (url: string, id: string) => {
-    const response = await fetch(url + "/v1/indexes/photos/put", {
+  const write = async (url: string, op: "put" | "remove", payload: unknown) => {
+    const response = await fetch(url + "/v1/indexes/photos/" + op, {
       method: "POST",
       headers: { authorization: `Bearer ${bearer}` },
-      body: JSON.stringify({
-        documents: { id, mediaType: "image/png", bytes: Buffer.from(id).toString("base64") },
-      }),
+      body: JSON.stringify(payload),
     });
     return { status: response.status, body: JSON.parse(await response.text()) };
   };
+  const put = (url: string, ...ids: string[]) =>
+    write(url, "put", {
+      documents: ids.map((id) => ({
+        id,
+        mediaType: "image/png",
+        bytes: Buffer.from(id).toString("base64"),
+      })),
+    });
+  const remove = (url: string, id: string) => write(url, "remove", { ids: [id] });
   const refused = async (url: string, expiresAt: number) => {
     const before = Date.now();
     const { status, body } = await put(url, "refused");
@@ -169,11 +176,11 @@ test("S3 servers fence a wiped writer, pace renewals and transfer ownership afte
     if (path === key) writes.push(Date.now());
     return false;
   });
-  const ids = ["lantern", "bridge"];
-  const results = await Promise.all(ids.map((id) => put(first.url, id)));
+  const ids = [["lantern", "cave"], ["bridge"]];
+  const results = await Promise.all(ids.map((batch) => put(first.url, ...batch)));
   for (const [i, result] of results.entries()) {
     assert.equal(result.status, 200, JSON.stringify(result.body));
-    assert.deepEqual(result.body.written, [ids[i]]);
+    assert.deepEqual(result.body.written, ids[i]);
   }
   const updates = puts.filter((p) => p.key === key);
   assert.equal(updates.length, writes.length);
@@ -196,9 +203,9 @@ test("S3 servers fence a wiped writer, pace renewals and transfer ownership afte
   await rm(disk, { recursive: true, force: true });
   await mkdir(disk);
   await sleep(held.expiresAt - Date.now() + 1);
-  const taken = await put(second.url, "second");
+  const taken = await remove(second.url, "lantern");
   assert.equal(taken.status, 200, JSON.stringify(taken.body));
-  assert.deepEqual(taken.body.written, ["second"]);
+  assert.equal(taken.body.removed, 1);
   const active = await lease();
   assert.equal(active.epoch, 2);
   assert.notEqual(active.holder, held.holder);
@@ -213,7 +220,7 @@ test("S3 servers fence a wiped writer, pace renewals and transfer ownership afte
     return false;
   });
   // Shutdown can close the HTTP connection before the final response.
-  await put(second.url, "mid-write").catch((error) => assert.ok(error instanceof TypeError));
+  await remove(second.url, "cave").catch((error) => assert.ok(error instanceof TypeError));
   assert.ok(signalled);
   const [code] = await second.closed;
   const stopped = await lease();
@@ -226,9 +233,9 @@ test("S3 servers fence a wiped writer, pace renewals and transfer ownership afte
     assert.ok(stopped.expiresAt <= Date.now());
     assert.ok(Date.now() < active.expiresAt);
   }
-  const next = await put(fresh.url, "third");
+  const next = await remove(fresh.url, "bridge");
   assert.equal(next.status, 200, JSON.stringify(next.body));
-  assert.deepEqual(next.body.written, ["third"]);
+  assert.equal(next.body.removed, 1);
   const last = await lease();
   assert.equal(last.epoch, 3);
   assert.notEqual(last.holder, active.holder);
