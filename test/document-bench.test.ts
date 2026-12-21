@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { corpus } from "../bench/documents/run.ts";
+
+test("offline document CLI converts Markdown, indexes and finds answering sections", () => {
+  const script = fileURLToPath(new URL("../bench/documents/run.ts", import.meta.url));
+  const result = JSON.parse(
+    execFileSync(process.execPath, [script, "--fixture"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  );
+  const perfect = { count: 2, recallAt10: 1, mrr: 1, anchorAccuracy: 1 };
+  assert.deepEqual(result.quality, {
+    overall: perfect,
+    byKind: { literal: perfect },
+    byFormat: { md: perfect },
+  });
+  for (const measurement of [result.indexMsPerMB, result.peakRssMB])
+    assert.ok(Number.isFinite(measurement) && measurement > 0);
+});
+
+test("credited corpus covers seven formats with distinct questions and typed answer locations", async () => {
+  const { documents, queries } = await corpus();
+  const formats = new Map(documents.map((d) => [d.id, d.format]));
+  assert.equal(formats.size, documents.length);
+  assert.ok(formats.size > 10);
+  assert.deepEqual(
+    new Set(formats.values()),
+    new Set(["pdf", "scan", "docx", "pptx", "xlsx", "html", "md"]),
+  );
+  for (const doc of documents) {
+    assert.ok(doc.title && doc.author && doc.license && doc.licenseUrl);
+    assert.match(doc.url, /^https:\/\/raw\.githubusercontent\.com\//);
+    assert.match(doc.sha256, /^[a-f0-9]{64}$/);
+    assert.ok(doc.id.endsWith(`.${doc.format === "scan" ? "pdf" : doc.format}`));
+  }
+  assert.ok(queries.length >= 200);
+  assert.equal(new Set(queries.map((q) => q.query.trim().toLowerCase())).size, queries.length);
+  assert.deepEqual(new Set(queries.map((q) => q.kind)), new Set(["literal", "paraphrase"]));
+  const labelled = new Set<string>();
+  for (const { query, answers } of queries) {
+    assert.ok(query.trim() && answers.length);
+    for (const { id, anchor } of answers) {
+      labelled.add(id);
+      switch (formats.get(id)) {
+        case "pdf":
+        case "scan":
+          assert.ok("page" in anchor && Number.isInteger(anchor.page) && anchor.page > 0);
+          break;
+        case "pptx":
+          assert.ok("slide" in anchor && Number.isInteger(anchor.slide) && anchor.slide > 0);
+          break;
+        case "xlsx":
+          assert.ok("sheet" in anchor && anchor.sheet);
+          assert.match(anchor.range, /^[A-Z]+[1-9]\d*(?::[A-Z]+[1-9]\d*)?$/);
+          break;
+        default:
+          assert.ok(
+            "section" in anchor && anchor.section.length && anchor.section.every((s) => s.trim()),
+          );
+      }
+    }
+  }
+  assert.deepEqual(labelled, new Set(formats.keys()));
+});
