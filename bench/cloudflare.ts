@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { syncSource } from "../src/contract.ts";
-import { hostedEmbedder } from "../src/hosted/embedder.ts";
+import { hostedEmbedder } from "../src/index.ts";
 import { type Bar, passes } from "./bars.ts";
 import { benchTree, find, openBench } from "./bench.ts";
 import type { ImageSource } from "./fetch.ts";
