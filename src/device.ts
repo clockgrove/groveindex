@@ -7,7 +7,8 @@ export type Device = "auto" | "cpu";
 export type Provider = "cuda" | "coreml" | "dml" | "cpu";
 const models = ["siglip2", "clap", "text", "reranker", "whisper", "parakeet", "silero"] as const;
 type ModelKey = (typeof models)[number];
-export type Providers = Record<ModelKey, Provider | null>;
+type Requested = `${Exclude<Provider, "cpu">} (requested, unverified)`;
+export type Providers = Record<ModelKey, Provider | Requested | null>;
 
 const scope = new AsyncLocalStorage<Device>();
 
@@ -33,15 +34,21 @@ function recordPath(dir: string, key: ModelKey) {
   return join(dir, `.provider-${key}`);
 }
 
-async function record(dir: string, key: ModelKey, value: Provider) {
+async function record(dir: string, key: ModelKey, value: Provider, eager: boolean) {
   const file = recordPath(dir, key);
   const temp = `${file}.${randomUUID()}`;
   try {
+    // Opening an index for status can eagerly load models. Never replace an observation then.
+    if (eager) {
+      await writeFile(file, value, { flag: "wx" });
+      return;
+    }
     await writeFile(temp, value, { flag: "wx" });
     await rename(temp, file);
-  } catch {
-    // Installed weights can be read-only. Reporting must never interrupt inference.
-    await rm(temp, { force: true }).catch(() => {});
+  } catch (error) {
+    if (eager && (error as NodeJS.ErrnoException).code === "EEXIST") return;
+    console.warn(`${key}: could not record provider ${value}, status may be stale`);
+    if (!eager) await rm(temp, { force: true }).catch(() => {});
   }
 }
 
@@ -50,8 +57,11 @@ export async function readProviders(modelsDir: string): Promise<Providers> {
   await Promise.all(
     models.map(async (key) => {
       const value = await readFile(recordPath(modelsDir, key), "utf8").catch(() => null);
-      result[key] =
-        value === "cpu" || value === "cuda" || value === "dml" || value === "coreml" ? value : null;
+      if (value === "cpu") result[key] = value;
+      else if (value === "cuda" || value === "dml" || value === "coreml") {
+        result[key] =
+          key === "parakeet" || key === "silero" ? `${value} (requested, unverified)` : value;
+      }
     }),
   );
   return result;
@@ -67,33 +77,41 @@ export function modelSession<T>(
   let selected = provider(currentDevice(), host.platform, host.arch);
   let pending: Promise<T> | undefined;
 
-  async function open(device: Provider) {
+  let recorded: Promise<void> | undefined;
+
+  async function open(device: Provider, eager: boolean) {
     const model = await Promise.resolve()
       .then(() => load(device))
       .catch((error) => {
         if (device === "cpu") pending = undefined;
         throw error;
       });
-    await record(modelsDir, key, device);
+    if (eager) await record(modelsDir, key, device, true);
     return model;
   }
 
-  async function run<R>(use: (model: T) => R | Promise<R>): Promise<R> {
+  async function execute<R>(use: (model: T) => R | Promise<R>, eager: boolean): Promise<R> {
     const attempted = selected;
-    const session = (pending ??= open(attempted));
+    const session = (pending ??= open(attempted, eager));
     try {
-      return await use(await session);
+      const model = await session;
+      if (!eager) await (recorded ??= record(modelsDir, key, attempted, false));
+      return await use(model);
     } catch (error) {
       if (attempted === "cpu") throw error;
       // Concurrent failures of the same session share one CPU replacement.
       if (pending === session) {
         selected = "cpu";
+        recorded = undefined;
         pending = undefined;
         console.warn(`${key}: ${attempted} failed, falling back to CPU`);
       }
-      return run(use);
+      return execute(use, eager);
     }
   }
 
-  return { ready: () => run(() => {}), run };
+  return {
+    ready: () => execute(() => {}, true),
+    run: <R>(use: (model: T) => R | Promise<R>) => execute(use, false),
+  };
 }

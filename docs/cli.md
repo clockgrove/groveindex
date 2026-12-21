@@ -295,7 +295,7 @@ local text: MiniLM text model 751bff37182d3f1213fa05d7196b954e230abad9
 retention embedder openrouter/google/gemini-embedding-2: zero
 ```
 
-`gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider.
+`gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
 
 There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). `--json` carries the same object that `gidx setup --json` prints, as `baseline`.
 

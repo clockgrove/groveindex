@@ -8,7 +8,7 @@ With the default `auto` setting, local models try the ONNX Runtime provider for 
 
 If the accelerated provider fails to load or run, GroveIndex warns, retries on CPU and keeps that model on CPU for the rest of its session. Set `GIDX_DEVICE=cpu` to force CPU or pass `--device cpu` for one command. Use `--device auto` to override the environment setting.
 
-`gidx status --json` and MCP `status` report the last recorded session provider for each model in the models folder under `providers`. A missing observation is `null`. A read-only folder can leave the record out of date. Individual operations can still run on CPU. For Parakeet and Silero the record reflects the provider requested from Sherpa, which can also fall back internally.
+`gidx status --json` and MCP `status` report the last recorded session provider for each model in the models folder under `providers`. Loading a model can fill a missing record but only inference replaces it. A missing observation is `null`. If writing fails, GroveIndex warns that status may be stale and continues inference. Individual operations can still run on CPU. For Parakeet and Silero, an accelerator value such as `coreml (requested, unverified)` means Sherpa accepted the request but may have switched to CPU internally.
 
 ## Documents and transcripts
 

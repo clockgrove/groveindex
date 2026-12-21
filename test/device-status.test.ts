@@ -49,14 +49,20 @@ test("CLI and MCP status show recorded providers and honor scoped device choices
   assert.equal(await invoke("status", "--device", "invalid"), 1);
   assert.match(output, /--device/);
   await withDevice("cpu", () => modelSession(models, "text", async (provider) => provider).ready());
+  for (const key of ["parakeet", "silero"] as const) {
+    await modelSession(models, key, async (provider) => provider, {
+      platform: "darwin",
+      arch: "arm64",
+    }).run((provider) => assert.equal(provider, "coreml"));
+  }
   const providers = {
     siglip2: null,
     clap: null,
     text: "cpu",
     reranker: null,
     whisper: null,
-    parakeet: null,
-    silero: null,
+    parakeet: "coreml (requested, unverified)",
+    silero: "coreml (requested, unverified)",
   };
   process.env.GIDX_DEVICE = "cpu";
   assert.equal(await invoke("status", "--device", "auto", "--json"), 0, output);
@@ -66,6 +72,8 @@ test("CLI and MCP status show recorded providers and honor scoped device choices
   assert.equal(device, "cpu");
   assert.match(output, /provider text: cpu/);
   assert.match(output, /provider clap: unknown/);
+  assert.match(output, /provider parakeet: coreml \(requested, unverified\)/);
+  assert.match(output, /provider silero: coreml \(requested, unverified\)/);
 
   const index = await openSurfaceIndex({ folder, models, embedder: "scripted" });
   t.after(() => closeIndex(index));

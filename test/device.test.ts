@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -131,5 +131,48 @@ it("a failed CPU load is retried only on a later call, without logging model inp
   assert.deepEqual(
     warn.mock.calls.map((call) => call.arguments),
     [["whisper: cuda failed, falling back to CPU"]],
+  );
+});
+
+it("eager reload preserves inference fallback until the new session runs", async (t) => {
+  const dir = await folder(t);
+  t.mock.method(console, "warn", () => {});
+  const load = () =>
+    withDevice("auto", () =>
+      modelSession(dir, "text", async (device) => device, { platform: "linux", arch: "x64" }),
+    );
+  const first = load();
+  await first.ready();
+  assert.equal((await readProviders(dir)).text, "cuda");
+  await first.run((device) => {
+    if (device === "cuda") throw Error("inference");
+  });
+  const reopened = load();
+  await reopened.ready();
+  assert.equal((await readProviders(dir)).text, "cpu");
+  await reopened.run((device) => assert.equal(device, "cuda"));
+  assert.equal((await readProviders(dir)).text, "cuda");
+});
+
+it("failed fallback recording warns about stale status and preserves inference", async (t) => {
+  const dir = await folder(t);
+  const warn = t.mock.method(console, "warn", () => {});
+  const session = withDevice("auto", () =>
+    modelSession(dir, "text", async (device) => device, { platform: "linux", arch: "x64" }),
+  );
+  const value = await session.run(async (device) => {
+    if (device === "cpu") return 42;
+    const path = join(dir, ".provider-text");
+    await rm(path);
+    await mkdir(path);
+    throw Error("inference");
+  });
+  assert.equal(value, 42);
+  assert.deepEqual(
+    warn.mock.calls.map((call) => call.arguments),
+    [
+      ["text: cuda failed, falling back to CPU"],
+      ["text: could not record provider cpu, status may be stale"],
+    ],
   );
 });
