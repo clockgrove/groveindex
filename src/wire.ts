@@ -14,6 +14,7 @@ import type {
   SyncRequest,
 } from "./contract.ts";
 import type { GroveIndexErrorCode } from "./errors.ts";
+import type { FilterTerm } from "./store.ts";
 
 export const OPERATIONS = [
   "describe",
@@ -129,13 +130,13 @@ const example = z.union([
   z.object({ vector, space: z.string().optional() }),
 ]);
 
+const filterField = z.object({ field: z.string(), access: z.boolean().optional() });
 export const filterTerm = z.union([
-  z.object({
-    field: z.string(),
+  filterField.extend({
     op: z.enum(["=", "!=", "<", ">", "<=", ">=", "has"]),
     value: scalar,
   }),
-  z.object({ field: z.string(), op: z.literal("in"), value: z.array(scalar) }),
+  filterField.extend({ op: z.literal("in"), value: z.array(scalar) }),
 ]);
 
 const findQuery = z.object({
@@ -166,6 +167,7 @@ const heldViews = z.object({
 });
 const exampleVector = z.object({
   example,
+  filter: z.array(filterTerm).optional(),
   space: z.string().optional(),
   embedQuery: z.boolean().optional(),
 });
@@ -216,11 +218,16 @@ export interface RequestBodies {
   pending: SyncRequest;
   "held-views": HeldViewsRequest;
   find: FindQuery;
-  "example-vector": { example: Example; space?: string; embedQuery?: boolean };
+  "example-vector": {
+    example: Example;
+    space?: string;
+    embedQuery?: boolean;
+    filter?: FilterTerm[];
+  };
   rank: RankRequest;
   get: GetRequest;
   list: ListRequest;
-  media: { sha256: string };
+  media: { sha256: string; filter?: FilterTerm[] };
   put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
   remove: { ids: string | string[] };
 }
@@ -239,7 +246,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
     limit: z.number().int().positive().optional(),
     offset: z.number().int().nonnegative().optional(),
   }),
-  media: z.object({ sha256: hash }),
+  media: z.object({ sha256: hash, filter: z.array(filterTerm).optional() }),
   put,
   remove,
 };
