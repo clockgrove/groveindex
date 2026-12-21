@@ -803,11 +803,21 @@ export class LocalIndex implements Index {
     );
     const asked = [{ store: this.store, filter: terms }];
     let ranked: Hit[];
+    let total: number | undefined;
     const signals = new Map<string, Signal[]>();
     if (rankings.length === 0 && mode === "vector") {
       ranked = [];
     } else if (rankings.length === 0) {
-      const rows = await rankAcross(asked, { limit }, {}, fields, this.spaces);
+      // Keep one extra document for nextCursor. Merges also need the full distinct count.
+      const documentIds = q.merge ? new Set<string>() : undefined;
+      const rows = await rankAcross(
+        asked,
+        { limit: page.offset + limit + 1, documentIds },
+        {},
+        fields,
+        this.spaces,
+      );
+      if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
       const lists = await rankedLists(asked, rankings, fields);
@@ -877,7 +887,7 @@ export class LocalIndex implements Index {
       ...(q.merge && {
         merge: {
           limit: candidateLimit,
-          ...(rankings.length === 0 && { total: (q.minScore ?? 0) > 0 ? 0 : documents.length }),
+          ...(total !== undefined && { total }),
         },
       }),
       hits,

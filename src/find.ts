@@ -397,18 +397,24 @@ export async function rankedLists(
   return rankings.map((_, i) => mergeByScore(lists.map((store) => store[i] as Hit[])));
 }
 
-async function filtered(asked: Searched[], fields: Fields, limit: number): Promise<Hit[]> {
+async function filtered(
+  asked: Searched[],
+  fields: Fields,
+  limit: number,
+  documentIds?: Set<string>,
+): Promise<Hit[]> {
   let kept: Hit[] = [];
   for (const s of asked) {
     const prior = new Set(kept);
     for await (const page of pages(s, fields)) {
+      if (documentIds) for (const hit of page) documentIds.add(documentOf(hit));
       // All views share the escaped tree:path# prefix, so choosing a different
       // view cannot change a document's position among the other documents.
       const current = kept.filter((h) => !prior.has(h)).concat(page);
       current.sort((a, b) => (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0));
       kept = bestViewPerDocument([...prior, ...current]).slice(0, limit);
     }
-    if (kept.length === limit && !kept.some((h) => isDocumentTextRow(h.row))) break;
+    if (!documentIds && kept.length === limit && !kept.some((h) => isDocumentTextRow(h.row))) break;
   }
   return kept;
 }
@@ -419,13 +425,13 @@ async function filtered(asked: Searched[], fields: Fields, limit: number): Promi
  */
 export async function rankAcross(
   asked: Searched[],
-  q: { words?: string; limit: number },
+  q: { words?: string; limit: number; documentIds?: Set<string> },
   vectors: QueryVectors,
   fields: Fields,
   spaces: Embedder[],
 ): Promise<Hit[]> {
   const rankings = rankingsFor(spaces, q.words?.trim() ?? "", vectors, poolFor(q.limit));
-  if (rankings.length === 0) return filtered(asked, fields, q.limit);
+  if (rankings.length === 0) return filtered(asked, fields, q.limit, q.documentIds);
   const merged = await rankedLists(asked, rankings, fields);
   return fuseInputs(merged, rankings);
 }
