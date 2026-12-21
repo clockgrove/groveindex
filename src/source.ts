@@ -48,6 +48,8 @@ export interface LoadedView {
   audio?: Uint8Array;
   video?: Uint8Array;
   text?: string;
+  /** Title and headings that fit alongside this passage. Empty suppresses inferred context. */
+  context?: string;
   /** An image's width times height when the caller already read it; otherwise read from `image`'s header. */
   pixels?: number;
   /** An audio or video view's length in seconds, as measured where its bytes are (its time anchor wins). */

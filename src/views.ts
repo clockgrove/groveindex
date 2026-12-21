@@ -3,6 +3,7 @@ import type {
   CanonicalDocument,
   Segment,
 } from "@clockgrove/groveconvert";
+import { passages, type PassageModel } from "./passages.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type Anchor, type LoadedView, sha256Hex } from "./source.ts";
 
@@ -111,6 +112,7 @@ export function viewsOf(
   doc: CanonicalDocument,
   assetBytes: Record<string, Uint8Array> = {},
   id = "",
+  model?: PassageModel,
 ): LoadedView[] {
   const { markdown } = doc;
   const anchorById = new Map(doc.anchors.map((a) => [a.id, a]));
@@ -120,6 +122,14 @@ export function viewsOf(
       return found ? [found] : [];
     });
 
+  const headings = headingsOf(markdown);
+  const title = doc.metadata.title?.trim() || id;
+  const split = (from: number, to: number, anchor?: Anchor) => {
+    const path = pathAt(headings, from);
+    if (!path.length && anchor && "section" in anchor) path.push(...anchor.section);
+    const text = markdown.slice(from, to).trim();
+    return model ? passages(model, title, path, text) : text ? [{ text }] : [];
+  };
   const records: LoadedView[] = [];
   const covered: Segment[] = [];
   const others: { segment: Segment; anchor: CanonicalAnchor }[] = [];
@@ -132,19 +142,26 @@ export function viewsOf(
     const record = time ?? sheet;
     if (record) {
       covered.push(segment);
-      const text = markdown.slice(segment.start, segment.end).trim();
-      if (text === "") continue;
-      records.push(
-        time
-          ? { view: `t${times++}`, kind: "transcript", text, anchor: viewAnchor(record) }
-          : { view: `r${cells++}`, kind: "text", text, anchor: viewAnchor(record) },
-      );
+      const anchor = viewAnchor(record);
+      const cuts = model
+        ? headings.map((h) => h.start).filter((n) => n > segment.start && n < segment.end)
+        : [];
+      let from = segment.start;
+      for (const to of [...cuts, segment.end]) {
+        for (const part of split(from, to, anchor)) {
+          records.push(
+            time
+              ? { view: `t${times++}`, kind: "transcript", ...part, anchor }
+              : { view: `r${cells++}`, kind: "text", ...part, anchor },
+          );
+        }
+        from = to;
+      }
     } else if (anchors[0]) {
       others.push({ segment, anchor: anchors[0] });
     }
   }
 
-  const headings = headingsOf(markdown);
   const anchorAt = (offset: number, among: { segment: Segment; anchor: CanonicalAnchor }[]) => {
     let best: { segment: Segment; anchor: CanonicalAnchor } | undefined;
     for (const c of among) {
@@ -173,6 +190,13 @@ export function viewsOf(
     const from = points[i] as number;
     const to = points[i + 1] as number;
     if (covered.some((s) => s.start <= from && from < s.end)) continue;
+    if (model) {
+      const anchor = anchorAt(from, others);
+      for (const part of split(from, to, anchor)) {
+        chunks.push({ view: `m${n++}`, kind: "text", ...part, ...(anchor && { anchor }) });
+      }
+      continue;
+    }
     for (const [s, e] of splitLong(markdown, from, to)) {
       const text = markdown.slice(s, e).trim();
       if (text === "") continue;

@@ -87,8 +87,10 @@ export interface Row {
   viewKind: ViewKind;
   /** Where in the document the view lies. */
   anchor?: Anchor;
-  /** Full-text searched. */
+  /** Original text returned with a hit. */
   text?: string;
+  /** Contextual passage for full-text search, falling back to text. */
+  searchText?: string;
   /** The values of the collection's declared fields. */
   fields: Record<string, FieldValue>;
   provenance?: Provenance;

@@ -236,7 +236,8 @@ interface Piece {
   sha256: string;
   /** What is embedded: bytes for an image or audio, a string for text; none when the view carries none. */
   content?: Uint8Array | string;
-  /** The row's full-text column. */
+  context?: string;
+  /** Original passage text. */
   text: string;
   /** An image's width times height, as the view says. */
   pixels?: number;
@@ -252,6 +253,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
     return {
       view: v.view,
       keyView: keyPart(v.view),
+      context: v.context,
       kind,
       ...(v.anchor && { anchor: v.anchor }),
       modality,
@@ -270,6 +272,7 @@ function piecesOf(views: LoadedView[], text: string, counting = false): Piece[] 
     view: views[0]?.view ?? "",
     // A document without views has only this row, keyed by the empty view.
     keyView: views.length > 0 ? TEXT_VIEW : "",
+    context: "",
     kind: "text",
     modality: "text",
     sha256: sha256Hex(text),
@@ -648,6 +651,16 @@ function leadAudio(views: LoadedView[]): Uint8Array {
   return encodeWav(lead.subarray(0, at), AUDIO_RATE);
 }
 
+function passageContext(item: SourceDocument, piece: Piece): string {
+  if (piece.context !== undefined) return piece.context;
+  const title =
+    [item.fields?.title, item.fields?.name, item.path.split("/").at(-1)].find(
+      (value): value is string => typeof value === "string" && value.trim() !== "",
+    ) ?? item.id;
+  const path = piece.anchor && "section" in piece.anchor ? piece.anchor.section : [];
+  return [title, ...path].join(" › ");
+}
+
 async function refreshBatch(
   o: RefreshOptions,
   batch: SourceDocument[],
@@ -782,6 +795,7 @@ async function refreshBatch(
         const vec = bySpace.get(space.id)?.get(vecKey(p.sha256, VECTOR_TAG[p.modality]));
         if (vec) vectors[space.id] = vec;
       }
+      const context = p.modality === "text" ? passageContext(item, p) : "";
       const own = {
         tree,
         id: item.id,
@@ -790,6 +804,7 @@ async function refreshBatch(
         sha256,
         viewKind: p.kind,
         text: p.text,
+        ...(context && { searchText: `${context}\n${p.text}` }),
         fields: Object.fromEntries(
           Object.entries(item.fields ?? {}).filter(([, value]) => value !== undefined),
         ) as Row["fields"],
