@@ -106,6 +106,62 @@ describe("a plain folder as a source", () => {
     }
   });
 
+  it("omits Git LFS pointers with trailing blank lines but keeps trailing prose", async () => {
+    const root = await folder({
+      "a.txt": `${pointer}\n`,
+      "b.txt": `${pointer}\n\n`.replaceAll("\n", "\r\n"),
+      "example.txt": `${pointer}\nThis is an example.`,
+    });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      const result = await syncSource(index, folderSource(root));
+      assert.deepEqual(result.leftOut, [
+        { path: "a.txt", reason: "lfs_pointer" },
+        { path: "b.txt", reason: "lfs_pointer" },
+      ]);
+      assert.equal(result.written, 1);
+      const { hits } = await index.find({ words: "example", limit: 1 });
+      assert.equal(hits[0]?.id, "example.txt");
+    } finally {
+      index.close();
+    }
+  });
+
+  it("omits Git LFS pointers that replace files between listing and loading", async () => {
+    const root = await folder({ "notes.txt": "notes" });
+    await writeFile(join(root, "photo.png"), PNG);
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      const sync = index.sync.bind(index);
+      index.sync = async (request) => {
+        const result = await sync(request);
+        index.sync = sync;
+        await writeFile(join(root, "notes.txt"), pointer);
+        await writeFile(join(root, "photo.png"), pointer);
+        return result;
+      };
+      const result = await syncSource(index, folderSource(root), { batch: 1 });
+      assert.deepEqual(result.leftOut, [
+        { path: "notes.txt", reason: "lfs_pointer" },
+        { path: "photo.png", reason: "lfs_pointer" },
+      ]);
+      assert.equal(result.written, 0);
+      assert.equal(result.embeddedTexts, 0);
+      assert.equal(result.embeddedImages, 0);
+      assert.equal((await index.status()).documents, 0);
+    } finally {
+      index.close();
+    }
+  });
+
   it("indexes an image on the next sync after its Git LFS pointer is replaced", async () => {
     const path = "a.png";
     const root = await folder({

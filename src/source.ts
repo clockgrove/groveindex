@@ -72,6 +72,16 @@ export interface SourceOmission {
   reason: "lfs_pointer";
 }
 
+/** A listed file became ineligible before its content was requested. */
+export class SourceOmitted extends Error {
+  readonly omission: SourceOmission;
+
+  constructor(omission: SourceOmission) {
+    super(`${omission.path}: ${omission.reason}`);
+    this.omission = omission;
+  }
+}
+
 export interface Source {
   /** The origin its documents carry; `"source"` when absent. `"push"` is reserved. */
   origin?: string;
