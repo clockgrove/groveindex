@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { syncSource } from "../../src/contract.ts";
+import type { Embedder } from "../../src/embedder.ts";
 import { folderSource } from "../../src/folder.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
 import { type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
@@ -75,7 +76,8 @@ const examples = [
   },
 ];
 
-async function prepare(folder: string, fixture: boolean) {
+export async function prepare(folder: string, fixture: boolean) {
+  await mkdir(folder);
   let bytes = 0;
   if (fixture) {
     const queries: Query[] = [];
@@ -96,14 +98,37 @@ async function prepare(folder: string, fixture: boolean) {
   return { documents, queries, bytes };
 }
 
-async function run(root: string, fixture: boolean) {
-  const folder = join(root, "documents");
-  await mkdir(folder);
-  const { documents, queries, bytes } = await prepare(folder, fixture);
+type Reranker = (query: string, texts: string[]) => Promise<number[]>;
+
+export async function rerank(query: string, hits: (Hit & { text?: string })[], classify: Reranker) {
+  const top = hits.slice(0, 10);
+  if (!top.length) return [];
+  const scores = await classify(
+    query,
+    top.map((hit) => hit.text ?? ""),
+  );
+  if (scores.length !== top.length || !scores.every(Number.isFinite))
+    throw new Error("Invalid reranker scores");
+  return top
+    .map((hit, i) => ({ hit, score: scores[i] as number }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ hit }) => hit)
+    .concat(hits.slice(top.length));
+}
+
+export async function run(
+  root: string,
+  folder: string,
+  prepared: Awaited<ReturnType<typeof prepare>>,
+  options: { embedder?: Embedder | "scripted"; reranker?: Reranker } = {},
+) {
+  const { documents, queries, bytes } = prepared;
   const index = await openSurfaceIndex({
     folder,
     index: join(root, "index"),
-    ...(fixture && { embedder: "scripted" }),
+    embedder: options.embedder,
+    // Exclude any audio spaces already installed in the user's model cache.
+    ...(options.reranker && { models: join(root, "isolated-models") }),
   });
   try {
     const converted = new Set<string>();
@@ -117,12 +142,27 @@ async function run(root: string, fixture: boolean) {
     for (const { id } of documents)
       if (!converted.has(id)) throw new Error(`${id} was not converted`);
     const rankings: Hit[][] = [];
+    const reordered: Hit[][] = [];
+    let queryMs = 0;
+    let rerankMs = 0;
     for (const { query } of queries) {
+      const before = performance.now();
       const { hits } = await index.find({ words: query, limit: documents.length });
+      queryMs += performance.now() - before;
+      if (options.reranker) {
+        const start = performance.now();
+        reordered.push(await rerank(query, hits, options.reranker));
+        rerankMs += performance.now() - start;
+      }
       rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
     }
     return {
       quality: score(queries, rankings, documents),
+      ...(options.reranker && {
+        meanQueryMs: queryMs / queries.length,
+        rerankedQuality: score(queries, reordered, documents),
+        meanAddedMs: rerankMs / queries.length,
+      }),
       indexMsPerMB,
       peakRssMB: (process.resourceUsage().maxRSS * 1024) / 1_000_000,
     };
@@ -140,7 +180,13 @@ if (import.meta.main) {
   });
   const root = await mkdtemp(join(tmpdir(), "groveindex-documents-"));
   try {
-    const report = await run(root, values.fixture);
+    const folder = join(root, "documents");
+    const report = await run(
+      root,
+      folder,
+      await prepare(folder, values.fixture),
+      values.fixture ? { embedder: "scripted" } : {},
+    );
     console.log(JSON.stringify(report, null, 2));
     if (!values.fixture && !values.measure) {
       const failures = regressions(report.quality, await json<Report>("bars.json"));
