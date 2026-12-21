@@ -28,7 +28,7 @@ await index.find({ words: "red lantern", embedQuery: true });
 
 ## Cloudflare Workers AI
 
-Set the account id, gateway id and API token in your environment. Give the token [AI Gateway Run access](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) to the named gateway. The CLI reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` and takes the token variable's name from `--embedder-key-env`.
+Set the account id, gateway id and API token in your environment. The token needs the [AI Gateway Run permission](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) to run Workers AI through the authenticated gateway. The CLI reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` and takes the token variable's name from `--embedder-key-env`.
 
 ```sh
 gidx index ~/documents --embedder cloudflare/qwen/qwen3-embedding-0.6b --embedder-key-env CLOUDFLARE_API_TOKEN
@@ -51,7 +51,9 @@ const embedder = hostedEmbedder({
 });
 ```
 
-The route uses built-in fetch to send one input per request to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run/@cf/<vendor>/<model>` with a bearer token and the `cf-aig-gateway-id` header. Prefix a model below with `cloudflare/` for its GroveIndex id. Each link gives Cloudflare's model details and US dollar rate per million input tokens.
+GroveIndex sends one input per POST to `https://api.cloudflare.com/client/v4/accounts/<account>/ai/run/@cf/<vendor>/<model>` with `Authorization: Bearer <token>` and `cf-aig-gateway-id: <gateway>`. If the gateway returns HTTP 401, check the token and its AI Gateway Run permission.
+
+Prefix a model below with `cloudflare/` for its GroveIndex id. Each link gives Cloudflare's model details and US dollar rate per million input tokens.
 
 | Vendor/model                                                                                           | Inputs                    | Dimensions                 | Tokens         | USD per million |
 | ------------------------------------------------------------------------------------------------------ | ------------------------- | -------------------------- | -------------- | --------------- |

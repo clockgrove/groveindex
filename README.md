@@ -350,7 +350,9 @@ export AI_GATEWAY_API_KEY=...
 gidx index ~/documents --space gateway/openai/text-embedding-3-large --space-key-env AI_GATEWAY_API_KEY
 ```
 
-For [Workers AI through Cloudflare AI Gateway](docs/hosted.md#cloudflare-workers-ai), set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_API_TOKEN` in your environment. Use `--space` to add Qwen3 for text and transcripts. This flag restricts even a multimodal model to text.
+For [Workers AI through Cloudflare AI Gateway](docs/hosted.md#cloudflare-workers-ai), set `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_GATEWAY_ID` and `CLOUDFLARE_API_TOKEN` in your environment. The token needs the AI Gateway Run permission to run Workers AI through the authenticated gateway.
+
+Use `--space` to add Qwen3 for text and transcripts. This flag restricts even a multimodal model to text.
 
 ```sh
 gidx index ~/documents --space cloudflare/qwen/qwen3-embedding-0.6b --space-key-env CLOUDFLARE_API_TOKEN
