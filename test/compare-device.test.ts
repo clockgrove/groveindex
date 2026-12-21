@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { compare } from "../scripts/compare-device.ts";
 
 test("device comparison runs the media and document fixtures on CPU twice", async () => {
-  const { stdout } = await promisify(execFile)(process.execPath, [
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [
     "scripts/compare-device.ts",
     "--scripted",
   ]);
@@ -13,12 +13,24 @@ test("device comparison runs the media and document fixtures on CPU twice", asyn
     .trim()
     .split("\n")
     .map((line) => JSON.parse(line));
-  assert.deepEqual(cpu, { device: "cpu", providers: "scripted" });
+  assert.doesNotMatch(stderr, /falling back to CPU/);
+  assert.deepEqual(cpu, {
+    device: "cpu",
+    providers: {
+      siglip2: "cpu",
+      clap: "cpu",
+      text: "cpu",
+      reranker: "cpu",
+      whisper: "cpu",
+      parakeet: null,
+      silero: null,
+    },
+  });
   assert.deepEqual(candidate, cpu);
   assert.equal(result.maxDelta, 0);
   assert.equal(result.tolerance, 1e-4);
   assert(result.vectors > 0);
-  assert.equal(result.rankings, 12);
+  assert.equal(result.rankings, 14);
 });
 
 test("device comparison rejects reordered hits, drift and non-finite values", () => {

@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { loadClap } from "../src/clap.ts";
+import { modelSession, readProviders } from "../src/device.ts";
+import { sha256Hex } from "../src/source.ts";
+import type { Reranker } from "../src/rerank.ts";
 import type { Embedder } from "../src/embedder.ts";
 import { defaultModelsDir } from "../src/paths.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
@@ -59,7 +62,7 @@ function recording(model: Embedder, vectors: Snapshot["vectors"]): Embedder {
       const output = await embed.call(model, inputs);
       assert.equal(output.length, inputs.length);
       for (const [i, input] of inputs.entries()) {
-        const key = `${model.id}/${operation}/${createHash("sha256").update(input).digest("hex")}`;
+        const key = `${model.id}/${operation}/${sha256Hex(input)}`;
         const rows = vectors.get(key) ?? [];
         rows.push(output[i]!.slice());
         vectors.set(key, rows);
@@ -76,6 +79,69 @@ function recording(model: Embedder, vectors: Snapshot["vectors"]): Embedder {
   };
 }
 
+// ONNX IR 8, opset 13, Identity(x: float[?]) -> y: float[?]. Fixture features
+// pass through native sessions without downloading any model weights.
+function offlineModels(dir: string) {
+  const ort = createRequire(import.meta.resolve("@huggingface/transformers"))("onnxruntime-node");
+  const identity = Buffer.from(
+    "08083a330a100a017812017922084964656e746974791201675a0d0a017812080a06080112020a00620d0a017912080a06080112020a004202100d",
+    "hex",
+  );
+  const releases: (() => Promise<void>)[] = [];
+  function graph(key: "siglip2" | "clap" | "text" | "whisper" | "reranker") {
+    const session = modelSession(dir, key, async (provider) => {
+      const model = await ort.InferenceSession.create(identity, {
+        executionProviders: [provider],
+        intraOpNumThreads: 1,
+      });
+      releases.push(() => model.release());
+      return model;
+    });
+    return (input: Float32Array) =>
+      session.run(async (model): Promise<Float32Array> => {
+        const { y } = await model.run({ x: new ort.Tensor("float32", input, [input.length]) });
+        return y.data;
+      });
+  }
+  function encoder(key: "siglip2" | "clap" | "text", features: Embedder): Embedder {
+    const infer = graph(key);
+    const encode = async (rows: Promise<Float32Array[]>) => Promise.all((await rows).map(infer));
+    return {
+      ...features,
+      id: `offline-${key}`,
+      embedTexts: (texts) => encode(features.embedTexts(texts)),
+      ...(features.embedImages && {
+        embedImages: (images) => encode(features.embedImages!(images)),
+      }),
+      ...(features.embedAudio && { embedAudio: (clips) => encode(features.embedAudio!(clips)) }),
+    };
+  }
+  const speech = graph("whisper");
+  const transcriber = new ScriptedTranscriber({ segmentS: 2 });
+  const scores = graph("reranker");
+  const reranker: Reranker = async (query, texts) =>
+    Array.from(
+      await scores(
+        Float32Array.from(
+          texts,
+          (text) => query.split(/\s+/).filter((word) => text.includes(word)).length,
+        ),
+      ),
+    );
+  return {
+    image: encoder("siglip2", new ScriptedEmbedder()),
+    audio: encoder("clap", new ScriptedAudioEmbedder()),
+    text: encoder("text", new ScriptedEmbedder(384, { inputs: ["text"] })),
+    transcriber: {
+      ...transcriber,
+      transcribe: async (audio: Uint8Array) =>
+        transcriber.transcribe(Uint8Array.from(await speech(Float32Array.from(audio)))),
+    },
+    reranker,
+    release: () => Promise.all(releases.map((release) => release())),
+  };
+}
+
 async function snapshot(device: "auto" | "cpu", models: string, scripted: boolean) {
   process.env.GIDX_DEVICE = device;
   const root = await mkdtemp(join(tmpdir(), "groveindex-device-"));
@@ -83,19 +149,13 @@ async function snapshot(device: "auto" | "cpu", models: string, scripted: boolea
   const rankings: Hit[][] = [];
   const vectors: Snapshot["vectors"] = new Map();
   const onRanking = (hits: Hit[]) => rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
+  const offline = scripted ? offlineModels(root) : undefined;
   let standIn: string | undefined;
   try {
-    const embedder = recording(
-      scripted ? new ScriptedEmbedder() : await loadSiglip2(models),
-      vectors,
-    );
-    const audio = recording(
-      scripted ? new ScriptedAudioEmbedder() : await loadClap(models),
-      vectors,
-    );
-    const transcriber = scripted
-      ? new ScriptedTranscriber({ segmentS: 2 })
-      : await loadSpeech(await chosenSpeech(models), models);
+    const embedder = recording(offline?.image ?? (await loadSiglip2(models)), vectors);
+    const audio = recording(offline?.audio ?? (await loadClap(models)), vectors);
+    const transcriber =
+      offline?.transcriber ?? (await loadSpeech(await chosenSpeech(models), models));
     const built = await buildMediaFixture(dir);
     standIn = built.standInDir;
     const { sync } = await runMediaBench({
@@ -117,21 +177,20 @@ async function snapshot(device: "auto" | "cpu", models: string, scripted: boolea
     const prepared = await prepare(folder, true);
     await run(root, folder, prepared, {
       embedder,
-      spaces: scripted ? [audio] : [audio, recording(await loadTextModel(models), vectors)],
-      reranker: scripted ? undefined : await loadReranker(models),
+      spaces: [audio, recording(offline?.text ?? (await loadTextModel(models)), vectors)],
+      reranker: offline?.reranker ?? (await loadReranker(models)),
       onRanking,
     });
     assert(vectors.size > mediaVectors, "missing document embeddings");
     console.log(
       JSON.stringify({
         device,
-        providers: scripted
-          ? "scripted"
-          : await (await import("../src/device.ts")).readProviders(models),
+        providers: await readProviders(scripted ? root : models),
       }),
     );
     return { rankings, vectors };
   } finally {
+    await offline?.release();
     await rm(root, { force: true, recursive: true });
     if (standIn) await rm(standIn, { force: true, recursive: true });
   }

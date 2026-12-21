@@ -97,7 +97,7 @@ node scripts/compare-device.ts --models <dir>
 
 Check the reported providers to see whether the automatic run used [acceleration](models.md#hardware-acceleration). A machine without a usable accelerator compares CPU against CPU. The command fails if the ordered hits or their anchors differ, vector lengths differ, any coordinate is non-finite or the absolute difference in any coordinate exceeds `0.0001`.
 
-`node scripts/compare-device.ts --scripted` runs the offline self-test with scripted fixture models on CPU for both passes. It needs no downloaded weights.
+`node scripts/compare-device.ts --scripted` runs the offline self-test with small ONNX Identity graphs on CPU for both passes. Each pass uses a temporary models directory and runs fixture image, audio and text features, speech bytes and reranker scores through native sessions. This checks the comparison path, not model quality or GPU parity. It needs no downloaded weights.
 
 ## Document bench
 
