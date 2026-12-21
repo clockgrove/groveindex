@@ -85,7 +85,8 @@ import {
   modalityOf,
   pendingWork,
   refreshTree,
-  removeDocuments,
+  publishCheckpoint,
+  SOURCE_BATCH,
   recordQueryTerms,
   TEXT_VIEW,
   VECTOR_TAG,
@@ -1072,11 +1073,15 @@ export class LocalIndex implements Index {
     }
   }
 
-  private async pushedDocuments(selector: DocumentSelector): Promise<SourceRow[]> {
+  private async selectDocuments(
+    selector: DocumentSelector,
+    remove: boolean,
+    candidates?: string[],
+  ): Promise<SourceRow[]> {
     const byId = typeof selector === "string" || Array.isArray(selector);
     const wanted = new Set<string>();
     if (byId) {
-      for (const id of [selector].flat()) {
+      for (const id of candidates ?? [selector].flat()) {
         if (typeof id !== "string") throw invalid("Expected a document id.");
         wanted.add(id);
       }
@@ -1091,6 +1096,7 @@ export class LocalIndex implements Index {
       const filter = await this.terms({
         filter: parsed.data.map((term) => ({ ...term, access: true })),
       });
+      if (candidates) filter.push({ field: "id", op: "in", value: candidates });
       for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
         for (const { row } of page) wanted.add(row.id);
       }
@@ -1105,7 +1111,7 @@ export class LocalIndex implements Index {
       for (const id of batch) {
         const row = held.get(id);
         if (!row) continue;
-        if (row.origin !== PUSH_ORIGIN) {
+        if (remove && row.origin !== PUSH_ORIGIN) {
           if (!byId) continue;
           throw invalid(`Document "${id}" is held by origin "${row.origin}".`, {
             id,
@@ -1135,48 +1141,64 @@ export class LocalIndex implements Index {
       if (!matchesFieldType(value, this.o.fields[field]))
         throw invalid(`Invalid or undeclared field "${field}".`, { field });
     }
-    const lock = await this.engine.acquireWriter();
-    try {
-      const selected = await readForWrite(this.store, () => this.pushedDocuments(selector));
-      // Keep each commit to the same number of documents as removeDocuments.
-      for (let i = 0; i < selected.length; i += 256) {
-        const batch = selected.slice(i, i + 256);
-        await writeBatch(this.store, async () => {
-          const filter: FilterTerm[] = [
-            { field: "tree", op: "=", value: this.collection },
-            { field: "id", op: "in", value: batch.map((source) => source.path) },
-          ];
-          // The old put digest includes the original fields. A subsequent put must recheck them.
-          await this.store.putSources(batch.map((source) => ({ ...source, meta: "" })));
-          for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
-            await this.store.upsert(
-              page.map(({ row }) => ({ ...row, fields: { ...row.fields, ...fields } })),
-            );
-          }
-        });
-      }
-      if (selected.length) await this.store.optimize();
-      return { patched: selected.length };
-    } finally {
-      await lock.release();
-    }
+    return { patched: await this.mutateDocuments(selector, fields) };
   }
 
   async remove(selector: DocumentSelector): Promise<RemoveResult> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
+    return { removed: await this.mutateDocuments(selector) };
+  }
+
+  private async mutateDocuments(
+    selector: DocumentSelector,
+    fields?: Record<string, FieldValue>,
+  ): Promise<number> {
     const lock = await this.engine.acquireWriter();
     try {
-      const selected = await readForWrite(this.store, () => this.pushedDocuments(selector));
-      if (selected.length) {
-        await removeDocuments(
-          this.store,
-          this.collection,
-          selected.map((row) => row.path),
-          PUSH_ORIGIN,
+      const selected = await readForWrite(this.store, () =>
+        this.selectDocuments(selector, !fields),
+      );
+      let changed = 0;
+      for (let i = 0; i < selected.length; i += SOURCE_BATCH) {
+        await publishCheckpoint(
+          i,
+          Math.min(i + SOURCE_BATCH, selected.length),
+          async (from, end) => {
+            let batch = selected.slice(from, end);
+            await writeBatch(this.store, async (recovered) => {
+              // Another writer may have changed both the match and its source since preflight.
+              if (recovered) {
+                batch = await this.selectDocuments(
+                  selector,
+                  !fields,
+                  batch.map((row) => row.path),
+                );
+              }
+              if (!batch.length) return;
+              const paths = batch.map((row) => row.path);
+              if (!fields) {
+                await this.store.removePaths(this.collection, paths);
+                await this.store.removeSources(this.collection, paths);
+                return;
+              }
+              const filter: FilterTerm[] = [
+                { field: "tree", op: "=", value: this.collection },
+                { field: "id", op: "in", value: paths },
+              ];
+              // The old digest includes the original fields. A subsequent put or sync must recheck them.
+              await this.store.putSources(batch.map((source) => ({ ...source, meta: "" })));
+              for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
+                await this.store.upsert(
+                  page.map(({ row }) => ({ ...row, fields: { ...row.fields, ...fields } })),
+                );
+              }
+            });
+            changed += batch.length;
+          },
         );
-        await this.store.optimize();
       }
-      return { removed: selected.length };
+      if (changed) await this.store.optimize();
+      return changed;
     } finally {
       await lock.release();
     }
