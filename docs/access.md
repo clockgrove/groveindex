@@ -74,8 +74,10 @@ The compact JWS has three base64url segments separated by dots. The protected he
 - `tid` must match the signer's tenant, `default`.
 - `iat` and `exp` are required integer Unix seconds. The CLI sets `iat` at mint time. The operator's `clockSkewSeconds` (default zero) allows a future `iat` only within that tolerance. The lifetime `exp - iat` must be positive and within both limits. The token cannot expire after its signing key.
 - Optional `col` (`--collections`, comma-separated) is an array naming a subset of the signer's collections. Omit it to inherit the signer's collection access.
-- Optional `flt` (`--filter`) is an array of structured `find` filter terms. A `where` string or an undeclared field fails verification.
+- Optional `flt` (`--filter`) is an array of structured `find` filter terms. A `where` string fails verification.
 - Optional `sub` (`--sub`) is an opaque user id logged by the server. It has no effect on access. Optional `jti` (`--jti`) identifies the token.
+
+As with [base filters](#base-filters), the server infers each field's type from the filter terms unless the signer's `fieldTypes` specifies it. For example, set `--field-types '{"revision":"version"}'` when generating the signing key to compare revisions as versions even if only the token filters on `revision`. Every collection queried with the token must declare each access field with the same type across requests. A missing or mismatched declaration returns 401 `unauthorized`.
 
 An expired token returns 401 `token_expired`. Other token verification failures return 401 `unauthorized`. A valid token used outside its permissions gets 403 `forbidden`.
 
