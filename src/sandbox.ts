@@ -21,6 +21,7 @@ interface Options {
   timeoutMs?: number;
   input?: Uint8Array;
   outputDir?: string;
+  runtime?: { files: [string, string][]; links: [string, string][] };
 }
 
 const MiB = 1024 * 1024;
@@ -93,6 +94,18 @@ export async function runSandbox(command: string, args: string[], options: Optio
   try {
     dir = await mkdtemp(join(tmpdir(), "groveindex-parser-"));
     const mounts: string[] = [];
+    if (options.runtime) {
+      // Node's os.homedir() needs a passwd entry when HOME is absent. GroveConvert
+      // puts its bundled OCR data in this job's private cache.
+      const passwd = join(dir, "passwd");
+      await writeFile(
+        passwd,
+        `parser:x:${process.getuid()}:${process.getgid?.()}::/tmp:/bin/false\n`,
+      );
+      mounts.push("--ro-bind", passwd, "/etc/passwd");
+      for (const [file, dest] of options.runtime.files) mounts.push("--ro-bind", file, dest);
+      for (const [target, dest] of options.runtime.links) mounts.push("--symlink", target, dest);
+    }
     if (options.input !== undefined) {
       const input = join(dir, "input");
       await writeFile(input, options.input, { mode: 0o600 });
@@ -101,8 +114,11 @@ export async function runSandbox(command: string, args: string[], options: Optio
     if (options.outputDir) mounts.push("--bind", options.outputDir, "/frames");
     // unshare leaves even loopback down. The nested user namespace prevents
     // the parser from acquiring capabilities in the network namespace.
+    // GroveConvert starts a second V8 isolate with its own reserved code range.
+    // Keep the 2 GiB single-mapping filter for both runtimes.
+    const addressSpace = options.runtime ? 4096 * MiB : memory;
     const argv = [
-      `--as=${memory}:${memory}`,
+      `--as=${addressSpace}:${addressSpace}`,
       "--core=0:0",
       "--",
       "/usr/bin/unshare",
