@@ -273,6 +273,28 @@ function suite(
   });
 }
 
+test("gidx patch and remove select by ids or declared fields", async (t) => {
+  const dir = await tempDir("patch-cli");
+  t.after(() => cleanup(dir));
+  const run = (args: string[], input?: string) => gidx([...args, "--folder", dir, "--json"], input);
+  const put = await run(["put", "--id", "note"], "A kestrel");
+  assert.equal(put.code, 0, put.stderr);
+  const patch = await run(["patch", "note", "--fields", '{"folder":"birds"}']);
+  assert.deepEqual(JSON.parse(patch.stdout), { patched: 1 });
+  const mixed = await run(["remove", "note", "--where", "folder=birds"]);
+  assert.equal(JSON.parse(mixed.stderr).error.code, "invalid_input");
+  const update = await run([
+    "patch",
+    "--where",
+    "folder=birds",
+    "--fields",
+    '{"folder":"private"}',
+  ]);
+  assert.deepEqual(JSON.parse(update.stdout), { patched: 1 });
+  const removed = await run(["remove", "--where", "folder=private"]);
+  assert.deepEqual(JSON.parse(removed.stdout), { removed: 1 });
+});
+
 suite("gidx put and remove on a local index", async (dir) => ({
   args: ["--folder", dir],
   stop: async () => {},

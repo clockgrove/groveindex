@@ -27,7 +27,7 @@ import {
 import type { Capture } from "./web/capture.ts";
 import type { ExampleSearch } from "./query-caps.ts";
 import { packageVersion } from "./version.ts";
-import { putDocument as wirePutDocument } from "./wire.ts";
+import { filterTerm, putDocument as wirePutDocument } from "./wire.ts";
 
 /** How many savable find_public hits the server remembers for save_public; the oldest go first. */
 const FOUND_MAX = 1000;
@@ -567,14 +567,35 @@ export function createMcpServer(ctx: McpContext): McpServer {
       }),
   );
 
+  const selection = z.object({
+    ids: z.union([z.string(), z.array(z.string())]).optional(),
+    filter: z.array(filterTerm).optional(),
+  });
+  function selector({ ids, filter }: z.infer<typeof selection>) {
+    if (ids !== undefined && filter === undefined) return ids;
+    if (ids === undefined && filter?.length) return { filter };
+    throw new GroveIndexError("invalid_input", "Give either ids or a nonempty filter.");
+  }
+
+  server.registerTool(
+    "patch",
+    {
+      description:
+        "Set declared fields on documents of any origin, by ids or a filter on declared fields.",
+      inputSchema: { ...selection.shape, fields: wire.fields.unwrap() },
+      outputSchema: loose,
+    },
+    (args) => run(async () => ({ ...(await (await index()).patch(selector(args), args.fields)) })),
+  );
+
   server.registerTool(
     "remove",
     {
-      description: "Remove documents you put, by id.",
-      inputSchema: { ids: z.array(z.string()) },
+      description: "Remove documents you put, by ids or a filter on declared fields.",
+      inputSchema: selection.shape,
       outputSchema: loose,
     },
-    ({ ids }) => run(async () => ({ ...(await (await index()).remove(ids)) })),
+    (args) => run(async () => ({ ...(await (await index()).remove(selector(args))) })),
   );
 
   server.registerTool(

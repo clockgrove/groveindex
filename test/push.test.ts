@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { type PutDocument, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
+import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
@@ -146,6 +147,138 @@ describe("put and remove", () => {
       !(await index.find({ words: "lantern" })).hits.some((h) => h.text?.includes("lantern")),
     );
     assert.equal((await index.status()).documents, 1);
+  });
+
+  it("patches declared fields by id and filter without the original media or embedding", async (t) => {
+    const embedder = new ScriptedEmbedder();
+    const { index, dir } = await open({
+      store: undefined,
+      embedder,
+      fields: { access: "string", rating: "number" },
+    });
+    const file = join(dir, "original.md");
+    await writeFile(file, "a lighthouse at dawn");
+    const fields = { access: "public", rating: 2 };
+    const original = { id: "a", file, fields };
+    await index.put([original, { id: "b", markdown: "a hillside at dusk", fields }]);
+    await unlink(file);
+    const text = t.mock.method(embedder, "embedTexts");
+    const image = t.mock.method(embedder, "embedImages");
+    assert.deepEqual(await index.patch(["a", "missing", "a"], { access: "private" }), {
+      patched: 1,
+    });
+    const selector = { filter: [{ field: "access", op: "=" as const, value: "private" }] };
+    assert.deepEqual(await index.patch(selector, { rating: 4 }), { patched: 1 });
+    assert.equal(text.mock.callCount(), 0);
+    assert.equal(image.mock.callCount(), 0);
+    assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "private", rating: 4 });
+    assert.deepEqual((await index.get({ id: "b" }))?.fields, fields);
+    assert.equal((await index.find({ words: "lighthouse", ...selector })).hits[0]?.id, "a");
+    await assert.rejects(index.patch("a", { rating: "four" }), code("invalid_input"));
+    await assert.rejects(index.patch("a", { unknown: "x" }), code("invalid_input"));
+    await assert.rejects(index.patch({ filter: [] }, { rating: 1 }), code("invalid_input"));
+    await writeFile(file, "a lighthouse at dawn");
+    assert.deepEqual((await index.put(original)).written, ["a"]);
+    assert.deepEqual((await index.get({ id: "a" }))?.fields, fields);
+  });
+
+  it("patches synced documents by id and filter while remove respects ownership", async () => {
+    const { index } = await open({ store: undefined, fields: { access: "string" } });
+    await index.sync({
+      origin: "archive",
+      documents: [
+        {
+          id: "a",
+          uri: "doc:a",
+          version: "1",
+          content: {
+            sha256: "a",
+            views: [{ kind: "text", view: "main", sha256: "a", text: "lantern" }],
+          },
+        },
+      ],
+    });
+    const selector = { filter: [{ field: "access", op: "=" as const, value: "private" }] };
+    assert.deepEqual(await index.patch("a", { access: "private" }), { patched: 1 });
+    assert.deepEqual(await index.remove(selector), { removed: 0 });
+    await assert.rejects(index.remove("a"), code("invalid_input", "archive"));
+    assert.deepEqual(await index.patch(selector, { access: "public" }), { patched: 1 });
+    assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "public" });
+    assert.equal((await index.find({ words: "lantern" })).hits[0]?.provenance.origin, "archive");
+  });
+
+  async function mutationBatch() {
+    const dir = await tempDir("mutation");
+    dirs.push(dir);
+    const embedder = new ScriptedEmbedder();
+    const fields = { access: "string" } as const;
+    const store = await LanceStore.open(dir, { embedders: [embedder], fields });
+    const index = await LocalIndex.open({ store, embedder, fields, dir });
+    locals.push(index);
+    await index.put(["a", "b"].map((id) => ({ id, markdown: id, fields: { access: "public" } })));
+    return { index, store };
+  }
+
+  for (const operation of ["patch", "remove"] as const) {
+    it(`${operation} rechecks matching rows and sources on lease recovery`, async () => {
+      const { index, store } = await mutationBatch();
+      const selector = { filter: [{ field: "access", op: "=" as const, value: "public" }] };
+      let batch = 0;
+      store.batch = async (work) => {
+        // Another holder changes a's fields and b's source version after selection.
+        if (++batch === 2) {
+          const hits = await store.query({
+            limit: 10,
+            filter: [{ field: "id", op: "=", value: "a" }],
+          });
+          await store.upsert(hits.map(({ row }) => ({ ...row, fields: { access: "private" } })));
+          const [source] = await store.sourcesByPaths("default", ["b"]);
+          assert.ok(source);
+          await store.putSources([{ ...source, version: "newer" }]);
+        }
+        await work(true);
+      };
+      if (operation === "patch") {
+        assert.deepEqual(await index.patch(selector, { access: "hidden" }), { patched: 1 });
+        assert.deepEqual((await index.get({ id: "b" }))?.fields, { access: "hidden" });
+        assert.equal((await store.sourcesByPaths("default", ["b"]))[0]?.version, "newer");
+      } else {
+        assert.deepEqual(await index.remove(selector), { removed: 1 });
+        assert.equal(await index.get({ id: "b" }), null);
+      }
+      assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "private" });
+    });
+  }
+
+  it("removes exactly matching pushed documents and rejects undeclared filters", async () => {
+    const { index } = await open({
+      store: undefined,
+      fields: { access: "string", rating: "number" },
+    });
+    await index.put([
+      { id: "a", markdown: "one", fields: { access: "private", rating: 1 } },
+      { id: "b", markdown: "two", fields: { access: "public", rating: 1 } },
+      { id: "c", markdown: "three", fields: { access: "private", rating: 3 } },
+      { id: "d", markdown: "four", fields: { rating: 1 } },
+      { id: "e", markdown: "five", fields: { access: "private", rating: 1 } },
+    ]);
+    const unknown = { filter: [{ field: "missing", op: "=" as const, value: "x" }] };
+    await assert.rejects(index.remove(unknown), code("invalid_input"));
+    await assert.rejects(index.patch(unknown, { rating: 2 }), code("invalid_input"));
+    await assert.rejects(index.remove({ filter: [] }), code("invalid_input"));
+    assert.deepEqual(
+      await index.remove({
+        filter: [
+          { field: "access", op: "!=", value: "public" },
+          { field: "rating", op: "<", value: 2 },
+        ],
+      }),
+      { removed: 2 },
+    );
+    assert.deepEqual(
+      (await index.list()).documents.map((d) => d.id),
+      ["b", "c", "d"],
+    );
   });
 
   it("removes a document and skips an unknown id", async () => {

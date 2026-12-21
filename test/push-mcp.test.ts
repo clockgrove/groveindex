@@ -293,6 +293,17 @@ describe("the HTTP MCP endpoint", () => {
       const found = await call(client, "find", { words: "hello kestrel" });
       assert.equal(found.data.hits[0].shared.provenance.origin, "push");
       assert.equal(found.data.hits[0].shared.provenance.client, undefined);
+      const filter = [{ field: "folder", op: "=", value: "birds" }];
+      const patch = await call(client, "patch", { ids: ["m"], fields: { folder: "birds" } });
+      assert.deepEqual(patch.data, { patched: 1 });
+      const mixed = await call(client, "remove", { ids: ["m"], filter });
+      assert.equal(mixed.data.error.code, "invalid_input");
+      const update = await call(client, "patch", { filter, fields: { folder: "private" } });
+      assert.deepEqual(update.data, { patched: 1 });
+      const removed = await call(client, "remove", {
+        filter: [{ field: "folder", op: "=", value: "private" }],
+      });
+      assert.deepEqual(removed.data, { removed: 1 });
     } finally {
       await client.close();
     }

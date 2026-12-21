@@ -30,6 +30,7 @@ import {
 import { startServer } from "./server.ts";
 import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
 import { packageVersion } from "./version.ts";
+import { parseWhere } from "./where.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import {
   closeIndex,
@@ -506,7 +507,7 @@ function build(io: Io): Command {
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
   const sub = (name: string): Command => program.command(name).exitOverride();
 
-  const parseKeyJson = (flag: string, json?: string) => {
+  const parseJsonOption = (flag: string, json?: string) => {
     if (json === undefined) return;
     try {
       return JSON.parse(json);
@@ -517,8 +518,8 @@ function build(io: Io): Command {
   type Restrictions = { collections?: string; baseFilter?: string; fieldTypes?: string };
   const restrictions = (o: Restrictions) => ({
     collections: o.collections?.split(","),
-    baseFilter: parseKeyJson("--base-filter", o.baseFilter),
-    fieldTypes: parseKeyJson("--field-types", o.fieldTypes),
+    baseFilter: parseJsonOption("--base-filter", o.baseFilter),
+    fieldTypes: parseJsonOption("--field-types", o.fieldTypes),
   });
   const newKey = (name: string, description: string) =>
     sub(name)
@@ -581,7 +582,7 @@ function build(io: Io): Command {
           iat: Math.floor(Date.now() / 1000),
           exp: parseCount("--exp", o.exp),
           col: o.collections?.split(","),
-          flt: parseKeyJson("--filter", o.filter),
+          flt: parseJsonOption("--filter", o.filter),
           sub: o.sub,
           jti: o.jti,
         });
@@ -781,19 +782,39 @@ function build(io: Io): Command {
       },
     );
 
-  sub("remove")
-    .description("remove documents you put, by id")
-    .argument("<ids...>", "document ids")
-    .action(async (ids: string[], _o, cmd: Command) => {
-      const g = globals(cmd);
-      const index = await openSurfaceIndex(g);
-      try {
-        const r = await index.remove(ids);
-        print(g, r, `removed: ${r.removed}`);
-      } finally {
-        await closeIndex(index);
-      }
-    });
+  for (const operation of ["patch", "remove"]) {
+    const command = sub(operation)
+      .description(
+        operation === "patch"
+          ? "set declared fields on documents of any origin"
+          : "remove documents you put",
+      )
+      .argument("[ids...]", "document ids")
+      .option("--where <expr>", "a declared field filter instead of ids (repeatable)", collect);
+    if (operation === "patch") command.requiredOption("--fields <json>", "declared fields to set");
+    command.action(
+      async (ids: string[], o: { where?: string[]; fields?: string }, cmd: Command) => {
+        if (ids.length > 0 === (o.where !== undefined))
+          throw invalid("Give either document ids or --where.");
+        const g = globals(cmd);
+        const index = await openSurfaceIndex(g);
+        try {
+          const selector = o.where
+            ? { filter: parseWhere(o.where, (await index.describe()).fields) }
+            : ids;
+          if (operation === "patch") {
+            const r = await index.patch(selector, parseJsonOption("--fields", o.fields));
+            print(g, r, `patched: ${r.patched}`);
+          } else {
+            const r = await index.remove(selector);
+            print(g, r, `removed: ${r.removed}`);
+          }
+        } finally {
+          await closeIndex(index);
+        }
+      },
+    );
+  }
 
   sub("get")
     .description("read a stored document by id")

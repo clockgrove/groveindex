@@ -30,6 +30,7 @@ export const OPERATIONS = [
   "list",
   "media",
   "put",
+  "patch",
   "remove",
 ] as const;
 export type Operation = (typeof OPERATIONS)[number];
@@ -211,7 +212,13 @@ const put = z.object({
   client: z.object({ name: z.string(), version: z.string() }).optional(),
   transcriber: z.string().optional(),
 });
-const remove = z.object({ ids: z.union([z.string(), z.array(z.string())]) });
+const byIds = z.strictObject({ ids: z.union([z.string(), z.array(z.string())]) });
+const byFilter = z.strictObject({ filter: z.array(filterTerm).min(1) });
+const update = {
+  fields: z.record(z.string(), fieldValue).refine((fields) => Object.keys(fields).length > 0),
+};
+const patch = z.union([byIds.extend(update), byFilter.extend(update)]);
+const remove = z.union([byIds, byFilter]);
 
 export interface RequestBodies {
   warm: Budget;
@@ -232,7 +239,8 @@ export interface RequestBodies {
   list: ListRequest;
   media: Budget & { sha256: string; filter?: FilterTerm[] };
   put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
-  remove: { ids: string | string[] };
+  patch: z.infer<typeof patch>;
+  remove: z.infer<typeof remove>;
 }
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
@@ -252,6 +260,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   }),
   media: z.object({ ...budget, sha256: hash, filter: z.array(filterTerm).optional() }),
   put,
+  patch,
   remove,
 };
 

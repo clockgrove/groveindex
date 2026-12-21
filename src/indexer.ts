@@ -417,7 +417,27 @@ async function missingBy(
   );
 }
 
-const SOURCE_BATCH = 256;
+export const SOURCE_BATCH = 256;
+
+export async function publishCheckpoint(
+  from: number,
+  end: number,
+  publish: (from: number, end: number) => Promise<void>,
+): Promise<void> {
+  try {
+    await publish(from, end);
+  } catch (error) {
+    // Only capacity rejection before intent publication is safe to subdivide.
+    if (
+      end - from < 2 ||
+      !(error instanceof (await import("./commit-intent.ts")).CheckpointTooLarge)
+    )
+      throw error;
+    const middle = Math.floor((from + end) / 2);
+    await publishCheckpoint(from, middle, publish);
+    await publishCheckpoint(middle, end, publish);
+  }
+}
 
 async function publishBatch(
   store: Store,
@@ -1052,54 +1072,41 @@ async function refreshBatch(
       ];
     }),
   );
-  async function publish(from: number, end: number): Promise<void> {
+  await publishCheckpoint(0, batch.length, async (from, end) => {
     const documents = batch.slice(from, end);
     const paths = new Set(documents.map((item) => item.path));
     const writes = toWrite.filter((w) => paths.has(w.item.path));
-    try {
-      checkDeadline();
-      await writeBatch(store, async (recovered) => {
-        // Loading content and embedding may have outlived the preflight lease.
-        if (recovered) await checkOwners(store, tree, documents, origin);
-        for (const space of embedders) {
-          const ek = embedderKey(space);
-          const vectors = fresh.get(ek);
-          if (!vectors?.length) continue;
-          const wanted = wantedBy(
-            space,
-            embedders,
-            writes.flatMap((w) => w.pieces),
-          );
-          const mine = vectors.filter((v) => wanted.has(vecKey(v.sha256, v.view)));
-          if (mine.length) await store.cacheVectors(ek, mine);
-        }
-        // An interrupted refresh may have no stale paths left to rewrite on retry.
-        const invalidate =
-          o.recordBuiltFrom !== false && stats.written + stats.removed === 0 && from === 0;
-        await publishBatch(store, tree, invalidate, async () => {
-          // Views can change with the content, so a rewritten file's old rows go first.
-          await store.removePaths(
-            tree,
-            writes.map((w) => w.item.path),
-          );
-          await store.upsert(rows.filter((row) => paths.has(row.path)));
-          await store.putSources(sources.slice(from, end));
-        });
-      });
-    } catch (error) {
-      // Only capacity rejection before intent publication is safe to subdivide.
-      if (
-        end - from < 2 ||
-        !(error instanceof (await import("./commit-intent.ts")).CheckpointTooLarge)
-      )
-        throw error;
-      const middle = Math.floor((from + end) / 2);
-      await publish(from, middle);
-      await publish(middle, end);
-    }
     checkDeadline();
-  }
-  await publish(0, batch.length);
+    await writeBatch(store, async (recovered) => {
+      // Loading content and embedding may have outlived the preflight lease.
+      if (recovered) await checkOwners(store, tree, documents, origin);
+      for (const space of embedders) {
+        const ek = embedderKey(space);
+        const vectors = fresh.get(ek);
+        if (!vectors?.length) continue;
+        const wanted = wantedBy(
+          space,
+          embedders,
+          writes.flatMap((w) => w.pieces),
+        );
+        const mine = vectors.filter((v) => wanted.has(vecKey(v.sha256, v.view)));
+        if (mine.length) await store.cacheVectors(ek, mine);
+      }
+      // An interrupted refresh may have no stale paths left to rewrite on retry.
+      const invalidate =
+        o.recordBuiltFrom !== false && stats.written + stats.removed === 0 && from === 0;
+      await publishBatch(store, tree, invalidate, async () => {
+        // Views can change with the content, so a rewritten file's old rows go first.
+        await store.removePaths(
+          tree,
+          writes.map((w) => w.item.path),
+        );
+        await store.upsert(rows.filter((row) => paths.has(row.path)));
+        await store.putSources(sources.slice(from, end));
+      });
+    });
+    checkDeadline();
+  });
   stats.written += toWrite.length;
 }
 

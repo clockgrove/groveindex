@@ -96,6 +96,37 @@ describe("put and remove over loopback HTTP", () => {
     assert.ok(!(await remote.find({ words: "lantern", limit: 5 })).hits.some((h) => h.id === "a"));
   });
 
+  it("patches and removes over HTTP and refuses ambiguous selectors", async () => {
+    const { remote, server } = await open();
+    await remote.put([
+      { id: "a", markdown: "one" },
+      { id: "b", markdown: "two" },
+    ]);
+    assert.deepEqual(await remote.patch("a", { folder: "draft" }), { patched: 1 });
+    const filter = [{ field: "folder", op: "=" as const, value: "draft" }];
+    assert.deepEqual(await remote.patch({ filter }, { name: "changed" }), { patched: 1 });
+    assert.equal((await remote.get({ id: "a" }))?.fields.name, "changed");
+    for (const op of ["patch", "remove"]) {
+      const response = await fetch(server.url + "/v1/indexes/default/" + op, {
+        method: "POST",
+        headers: { authorization: "Bearer " + KEY },
+        body: JSON.stringify({
+          ids: ["b"],
+          filter,
+          ...(op === "patch" && { fields: { folder: "draft" } }),
+        }),
+      });
+      assert.equal(response.status, 400);
+      const body = (await response.json()) as { error: { code: string } };
+      assert.equal(body.error.code, "invalid_input");
+    }
+    assert.deepEqual(await remote.remove({ filter }), { removed: 1 });
+    assert.deepEqual(
+      (await remote.list()).documents.map((doc) => doc.id),
+      ["b"],
+    );
+  });
+
   it("carries unsupported_media across the wire", async () => {
     const { remote } = await open();
     await assert.rejects(

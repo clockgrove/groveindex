@@ -64,7 +64,8 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx status`            | Show the index's state                                              |
 | `gidx collections`       | List the collections in a store                                     |
 | `gidx put [file]`        | Index documents you hand over, by id                                |
-| `gidx remove <ids...>`   | Remove documents you put                                            |
+| `gidx patch [ids...]`    | Set declared fields on documents of any origin                      |
+| `gidx remove [ids...]`   | Remove documents you put                                            |
 | `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
 | `gidx keys new`          | Create a bearer key and server entry                                |
@@ -378,13 +379,23 @@ put: 2 written, 0 unchanged
 
 Putting an unchanged document again writes nothing. A changed one is replaced.
 
+### gidx patch
+
+```sh
+gidx patch notes/1 --fields '{"sensitivityLabel":"private"}'
+gidx patch --where sensitivityLabel=internal --fields '{"sensitivityLabel":"private"}'
+```
+
+Sets the declared fields in the JSON object without converting or embedding. For both `patch` and `remove`, give ids or one or more `--where` terms. Use only declared fields. All terms must match. `patch` applies to documents of any origin, including synced documents.
+
 ### gidx remove
 
 ```sh
 gidx remove notes/1 notes/2
+gidx remove --where sensitivityLabel=expired
 ```
 
-Removes documents you put. An unknown id is skipped. A document indexed from the folder or another source is refused with `invalid_input`. Prints `removed: <n>`.
+Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `invalid_input`. Prints `removed: <n>`.
 
 ### gidx public
 
@@ -469,7 +480,7 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --remote http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `warm`, `status`, `put`, `remove` and `mcp` work against it with `--remote`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `warm`, `status`, `put`, `patch`, `remove` and `mcp` work against it with `--remote`. The server embeds.
 
 | Option                                | Default     | What it does                                                                                                                                                           |
 | ------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

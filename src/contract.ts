@@ -325,6 +325,13 @@ export interface PutResult {
   transcribedSeconds: number;
 }
 
+/** Document ids, or a nonempty conjunction of declared field filters. */
+export type DocumentSelector = string | string[] | { filter: FilterTerm[] };
+
+export interface PatchResult {
+  patched: number;
+}
+
 export interface RemoveResult {
   removed: number;
 }
@@ -503,8 +510,10 @@ export interface Index {
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
-  /** Removes pushed documents by id; an unknown id is skipped, a document of another origin is refused. */
-  remove(ids: string | string[]): Promise<RemoveResult>;
+  /** Sets declared fields on matching documents of any origin without converting or embedding. */
+  patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
+  /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
+  remove(selector: DocumentSelector): Promise<RemoveResult>;
 }
 
 export const toBase64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
