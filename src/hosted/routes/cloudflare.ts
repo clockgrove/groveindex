@@ -1,5 +1,5 @@
 import { GroveIndexError } from "../../errors.ts";
-import { imageMime, videoMime, audioFormat } from "../media.ts";
+import { audioFormat, base64, dataUri, imageMime, videoMime } from "../media.ts";
 import {
   type HostedInput,
   HttpStatusError,
@@ -12,14 +12,16 @@ function record(value: unknown): value is Record<string, unknown> {
 }
 
 function mediaPart(kind: HostedInput, bytes: Uint8Array) {
-  const data = Buffer.from(bytes).toString("base64");
   if (kind === "audio") {
-    return { type: "input_audio", input_audio: { format: audioFormat(bytes), data } };
+    return {
+      type: "input_audio",
+      input_audio: { format: audioFormat(bytes), data: base64(bytes) },
+    };
   }
   if (kind === "video") {
-    return { type: "video_url", video_url: { url: `data:${videoMime(bytes)};base64,${data}` } };
+    return { type: "video_url", video_url: { url: dataUri(videoMime(bytes), bytes) } };
   }
-  return { type: "image_url", image_url: { url: `data:${imageMime(bytes)};base64,${data}` } };
+  return { type: "image_url", image_url: { url: dataUri(imageMime(bytes), bytes) } };
 }
 
 export const cloudflare: RouteFactory = (ctx) => {
