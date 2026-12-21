@@ -55,7 +55,10 @@ export class IngestLedger {
     this.store = store;
   }
 
-  async read(job?: string | number[]) {
+  async read(filter?: string | number[]) {
+    const job = Array.isArray(filter) ? [...filter] : filter;
+    if (typeof job === "string" && !job.isWellFormed())
+      throw new RangeError("Invalid ingest job identifier");
     if (Array.isArray(job) && job.some((n) => !Number.isSafeInteger(n) || n < 1))
       throw new RangeError("Invalid ingest sequence");
     return (await this.store.ingestRows(job)).map(decode).sort((a, b) => a.sequence - b.sequence);
@@ -79,7 +82,12 @@ export class IngestLedger {
     }
   }
 
-  enqueue(inputs: IngestInput[]) {
+  async enqueue(batch: IngestInput[]) {
+    const inputs = structuredClone(batch);
+    for (const { job, collection, id } of inputs) {
+      if (!job.isWellFormed() || !collection.isWellFormed() || !id.isWellFormed())
+        throw new RangeError("Invalid ingest identifier");
+    }
     return this.write(inputs.length, async () => {
       let sequence = await this.store.lastIngestSequence();
       if (!Number.isSafeInteger(sequence + inputs.length))
@@ -94,7 +102,8 @@ export class IngestLedger {
     });
   }
 
-  transition(sequences: number[], update: (item: IngestItem) => IngestPatch | undefined) {
+  transition(selection: number[], update: (item: IngestItem) => IngestPatch | undefined) {
+    const sequences = [...selection];
     return this.write(sequences.length, async () => {
       const changed: IngestItem[] = [];
       for (const item of await this.read(sequences)) {
@@ -108,7 +117,8 @@ export class IngestLedger {
   }
 
   /** Publish index mutations first so even a local retry can replay an interrupted fold. */
-  fold(sequences: number[], publish: (items: IngestItem[]) => Promise<void>) {
+  fold(selection: number[], publish: (items: IngestItem[]) => Promise<void>) {
+    const sequences = [...selection];
     return this.write(sequences.length, async () => {
       const items = (await this.read(sequences)).filter((item) => item.state === "embedded");
       const stale = await this.store.supersededIngest(items);

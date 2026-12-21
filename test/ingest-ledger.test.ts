@@ -97,3 +97,66 @@ it("serializes sequence allocation across local handles and bounds a write", asy
     await cleanup(dir);
   }
 });
+
+it("rejects ingest identifiers that cannot round-trip through UTF-8", async () => {
+  const dir = await tempDir("ledger");
+  const store = await LanceStore.open(dir, options);
+  try {
+    const ledger = new IngestLedger(store);
+    const valid = { ...input, id: "\uFFFD", job: "\uFFFD" };
+    for (const key of ["id", "collection", "job"]) {
+      await assert.rejects(ledger.enqueue([valid, { ...input, [key]: "\uD800" }]), RangeError);
+    }
+    await ledger.enqueue([valid, { ...input, id: "📄" }]);
+    await assert.rejects(ledger.read("\uD800"), RangeError);
+    assert.deepEqual(
+      (await ledger.read()).map((item) => item.id),
+      ["\uFFFD", "📄"],
+    );
+  } finally {
+    store.close();
+    await cleanup(dir);
+  }
+});
+
+it("snapshots ingest batches before waiting for the writer", async () => {
+  const dir = await tempDir("ledger");
+  const store = await LanceStore.open(dir, options);
+  try {
+    const ledger = new IngestLedger(store);
+    const doc = { ...input, details: { span: [0, 10] } };
+    const batch = [doc];
+    const enqueue = ledger.enqueue(batch);
+    batch.push(...Array(INGEST_BATCH_SIZE).fill(input));
+    doc.id = "changed";
+    doc.details.span[1] = 20;
+    await enqueue;
+    assert.deepEqual(
+      (await ledger.read()).map(({ id, details }) => ({ id, details })),
+      [{ id: input.id, details: input.details }],
+    );
+    await ledger.enqueue([{ ...input, id: "second" }]);
+    const selection = [1];
+    const transition = ledger.transition(selection, () => ({ state: "embedded" }));
+    selection.push(2);
+    assert.deepEqual(
+      (await transition).map((item) => item.sequence),
+      [1],
+    );
+    await ledger.transition([2], () => ({ state: "embedded" }));
+    const fold = ledger.fold(selection, async (items) => {
+      assert.deepEqual(
+        items.map((item) => item.sequence),
+        [1, 2],
+      );
+    });
+    selection.pop();
+    assert.deepEqual(
+      (await fold).map((item) => item.sequence),
+      [1, 2],
+    );
+  } finally {
+    store.close();
+    await cleanup(dir);
+  }
+});
