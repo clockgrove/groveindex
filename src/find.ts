@@ -3,7 +3,7 @@
  * unless another process holds the write lock, in which case the query answers at once from the
  * current table with `fresh: false` and writes nothing.
  */
-import { type Embedder, inputsOf } from "./embedder.ts";
+import { type Embedder, indexedInputs } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   embedderKey,
@@ -38,7 +38,7 @@ import type {
   Store,
   StoreQuery,
 } from "./store.ts";
-import { checkTerms, parseWhere, resolveOrdered } from "./where.ts";
+import { checkTerms, compareVersions, parseWhere, versionOrder } from "./where.ts";
 
 /** Reciprocal Rank Fusion's constant. */
 export const RRF_K = 60;
@@ -124,13 +124,7 @@ export function bestViewPerDocument(hits: Hit[]): Hit[] {
     else if (isDocumentTextRow(had.row) && !isDocumentTextRow(h.row) && h.score === had.score)
       kept.set(doc, h);
   }
-  const seen = new Set<string>();
-  return hits.flatMap((h) => {
-    const doc = documentOf(h);
-    if (seen.has(doc)) return [];
-    seen.add(doc);
-    return [kept.get(doc) as Hit];
-  });
+  return [...kept.values()];
 }
 
 /** The index of the `words-fulltext` ranking, -1 when there is none. */
@@ -248,7 +242,7 @@ export function rankingsFor(
   for (const space of spaces) {
     const value = vectors.words?.[space.id];
     if (!value) continue;
-    const takes = inputsOf(space);
+    const takes = indexedInputs(space, spaces);
     const vector = { space: space.id, value };
     if (takes.includes("image")) {
       rankings.push({
@@ -329,42 +323,99 @@ export function mergeByScore(lists: Hit[][]): Hit[] {
   return lists.flat().sort((a, b) => b.score - a.score);
 }
 
-/**
- * A store's filter with each `<` and `>` term on a version field resolved to the values its rows
- * (under the other terms) hold on the asked side, in version order ("2" before "10").
- */
-async function ordered(s: Searched, fields: Fields): Promise<FilterTerm[]> {
-  return resolveOrdered(s.filter, fields, async (field, others) => {
-    const rows = await s.store.query({ filter: others, limit: Number.MAX_SAFE_INTEGER });
-    const values = rows.map(({ row }) => row.fields[field]);
-    return values.filter((v): v is string => typeof v === "string");
-  });
+const PAGE_SIZE = 256;
+
+async function* scan(store: Store, filter: FilterTerm[]): AsyncIterable<Hit[]> {
+  if (store.scan) return yield* store.scan(filter);
+  let after: FilterTerm | undefined;
+  for (;;) {
+    const page = await store.query({
+      filter: after ? [...filter, after] : filter,
+      limit: PAGE_SIZE,
+    });
+    yield page;
+    if (page.length < PAGE_SIZE) return;
+    after = { field: "key", op: ">", value: (page[PAGE_SIZE - 1] as Hit).row.key };
+  }
 }
 
-/**
- * Each ranking asked of every store with that store's filter (version-ordered terms resolved), the
- * answers merged by the ranking's own score: one list per ranking, in order.
- */
+async function* pages({ store, filter }: Searched, fields: Fields): AsyncIterable<Hit[]> {
+  const ordered = filter.filter((t) => versionOrder(t, fields));
+  const plain = filter.filter((t) => !versionOrder(t, fields));
+  for await (const page of scan(store, plain)) {
+    yield page.filter(({ row }) =>
+      ordered.every((t) => {
+        const v = row.fields[t.field];
+        return (
+          typeof v === "string" &&
+          Math.sign(compareVersions(v, String(t.value))) === (t.op === "<" ? -1 : 1)
+        );
+      }),
+    );
+  }
+}
+
+async function rankStore(
+  s: Searched,
+  rankings: Ranking[],
+  fields: Fields,
+  observePool?: (size: number) => void,
+): Promise<Hit[][]> {
+  if (!s.filter.some((t) => versionOrder(t, fields))) {
+    return Promise.all(rankings.map(({ query }) => s.store.query({ ...query, filter: s.filter })));
+  }
+  // Rank only matching keys so rejected versions never consume the ranking's pool.
+  const lists = rankings.map((): Hit[] => []);
+  for await (const page of pages(s, fields)) {
+    if (!page.length) continue;
+    const filter: FilterTerm[] = [{ field: "key", op: "in", value: page.map((h) => h.row.key) }];
+    await Promise.all(
+      rankings.map(async ({ query }, i) => {
+        const hits = await s.store.query({ ...query, filter, limit: page.length });
+        const list = lists[i] as Hit[];
+        list.push(...hits);
+        observePool?.(list.length);
+        list.sort(
+          (a, b) =>
+            b.score - a.score || (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0),
+        );
+        if (list.length > query.limit) list.length = query.limit;
+      }),
+    );
+  }
+  return lists;
+}
+
+/** Each ranking merged by score across stores, in ranking order. */
 export async function rankedLists(
   asked: Searched[],
   rankings: Ranking[],
   fields: Fields,
+  observePool?: (size: number) => void,
 ): Promise<Hit[][]> {
-  const searched = await Promise.all(
-    asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
-  );
-  return Promise.all(
-    rankings.map(async (r) =>
-      mergeByScore(
-        await Promise.all(searched.map((s) => s.store.query({ ...r.query, filter: s.filter }))),
-      ),
-    ),
-  );
+  const lists = await Promise.all(asked.map((s) => rankStore(s, rankings, fields, observePool)));
+  return rankings.map((_, i) => mergeByScore(lists.map((store) => store[i] as Hit[])));
+}
+
+async function filtered(asked: Searched[], fields: Fields, limit: number): Promise<Hit[]> {
+  let kept: Hit[] = [];
+  for (const s of asked) {
+    const prior = new Set(kept);
+    for await (const page of pages(s, fields)) {
+      // All views share the escaped tree:path# prefix, so choosing a different
+      // view cannot change a document's position among the other documents.
+      const current = kept.filter((h) => !prior.has(h)).concat(page);
+      current.sort((a, b) => (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0));
+      kept = bestViewPerDocument([...prior, ...current]).slice(0, limit);
+    }
+    if (kept.length === limit && !kept.some((h) => isDocumentTextRow(h.row))) break;
+  }
+  return kept;
 }
 
 /**
  * Merge each ranking across stores by score, fuse rankings within each input, then fuse the
- * input lists with equal weight. With no ranking, every store's filtered rows, local first.
+ * input lists with equal weight. With no ranking, the first matching documents, local first.
  */
 export async function rankAcross(
   asked: Searched[],
@@ -374,15 +425,7 @@ export async function rankAcross(
   spaces: Embedder[],
 ): Promise<Hit[]> {
   const rankings = rankingsFor(spaces, q.words?.trim() ?? "", vectors, poolFor(q.limit));
-  if (rankings.length === 0) {
-    const searched = await Promise.all(
-      asked.map(async (s) => ({ ...s, filter: await ordered(s, fields) })),
-    );
-    const rows = await Promise.all(
-      searched.map((s) => s.store.query({ filter: s.filter, limit: Number.MAX_SAFE_INTEGER })),
-    );
-    return rows.flat();
-  }
+  if (rankings.length === 0) return filtered(asked, fields, q.limit);
   const merged = await rankedLists(asked, rankings, fields);
   return fuseInputs(merged, rankings);
 }
@@ -403,6 +446,8 @@ export async function startOver(
   const current = embedders.map(embedderRecord);
   if (built.length > 0 && !sameEmbedders(built, current)) {
     await store.reset({ keepVectors });
+  } else if (store.resetOrigin) {
+    await store.resetOrigin(tree, origin, { keepVectors });
   } else {
     const others = (await store.sources(tree)).filter((s) => s.origin !== origin);
     const kept =
@@ -800,7 +845,9 @@ export class SearchIndex {
     if (words !== "") {
       const free = this.embedders.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
-      const embedded = await Promise.all(free.map((e) => e.embedTexts([words])));
+      const embedded = await Promise.all(
+        free.map((e) => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+      );
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<
           string,

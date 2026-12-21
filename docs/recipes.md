@@ -152,6 +152,12 @@ const index = await openIndex({
 
 A credential variable that is not set fails with `store_settings_invalid` before anything is opened.
 
+### S3 write lease timing
+
+The internal S3 lease defaults to **60 seconds** with a **30-second budget per write step**. These values are provisional pending measurements on Dedicated R2 in #174. Neither `openIndex` nor the server currently acquires this lease. Keep writers on the same machine using the same `dir`.
+
+The longest single-table Lance commit in one run against a local S3 emulator was **111 ms**. Creating a table of 100,000 synthetic text documents took 111 ms, merging updates to all documents took 108 ms, and deleting them took 16 ms. The budget leaves room for slower writes, but this loopback sample cannot predict remote latency. Run `node scripts/measure-commit.ts` from the repository root to repeat the measurement.
+
 ## See the work before a paid transcriber runs
 
 A transcriber marked `paid` or `leavesMachine` never runs by surprise. `pendingSource` reports its seconds without sending any audio; the sync then names it to allow it.

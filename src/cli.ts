@@ -834,6 +834,9 @@ function build(io: Io): Command {
                 ? `baseline ${name}: installed`
                 : `baseline ${name}: missing (run gidx setup)`,
             ),
+            ...(s.baseline
+              ? [`local text: ${s.baseline.pieces.text.title} ${s.baseline.pieces.text.version}`]
+              : []),
             ...(s.decoders ?? []).map((d) =>
               d.found
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`

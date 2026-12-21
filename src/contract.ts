@@ -6,6 +6,7 @@ import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import type { CollectionInfo } from "./collections.ts";
 import { searchPage } from "./search-page.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { PassageModel } from "./passages.ts";
 import type { EmbedderInput } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
@@ -91,6 +92,7 @@ export type Example =
  * may be sent as its `sha256` and `mediaType` alone, for a server with a blob source to read.
  */
 export interface SyncView {
+  context?: string;
   view: string;
   kind?: ViewKind;
   anchor?: Anchor;
@@ -123,6 +125,8 @@ export interface SyncDocument {
   uri: string;
   version: string;
   text?: string;
+  textInViews?: boolean;
+  passageTitle?: string;
   fields?: Record<string, FieldValue>;
   sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
@@ -387,7 +391,14 @@ export interface StatusOptions {
   checkDrift?: boolean;
 }
 
-export type BaselinePieceName = "siglip2" | "clap" | "speech" | "ffmpeg" | "browser";
+export type BaselinePieceName =
+  | "siglip2"
+  | "text"
+  | "reranker"
+  | "clap"
+  | "speech"
+  | "ffmpeg"
+  | "browser";
 
 export interface BaselinePiece {
   /** Present with its pinned size; not hashed. */
@@ -429,6 +440,8 @@ export interface IndexStatus {
 }
 
 export interface Index {
+  /** Local source preparation only. Never sent to a remote index. */
+  readonly passageModel?: PassageModel | undefined;
   describe(): Promise<IndexDescription>;
   /** The collections of the store this index lives in, sorted by name: each with the store's spaces, its document count and built-from. */
   collections(): Promise<CollectionInfo[]>;
@@ -726,6 +739,8 @@ export function sourceDocument(d: SyncDocument): SourceDocument {
     path: d.id,
     version: d.version,
     ...(d.text !== undefined && { text: d.text }),
+    ...(d.textInViews !== undefined && { textInViews: d.textInViews }),
+    ...(d.passageTitle !== undefined && { passageTitle: d.passageTitle }),
     ...(d.fields !== undefined && { fields: d.fields }),
     ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
     ...(d.provenance !== undefined && { provenance: d.provenance }),
@@ -736,6 +751,8 @@ function listing(docs: SourceDocument[]): SyncDocument[] {
   return docs.map((d) => {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
     if (d.text !== undefined) entry.text = d.text;
+    if (d.textInViews !== undefined) entry.textInViews = d.textInViews;
+    if (d.passageTitle !== undefined) entry.passageTitle = d.passageTitle;
     if (d.fields !== undefined) entry.fields = d.fields;
     if (d.sidecar !== undefined) entry.sidecar = d.sidecar;
     if (d.provenance !== undefined) entry.provenance = d.provenance;
@@ -760,6 +777,7 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
+  if (v.context !== undefined) out.context = v.context;
   return out;
 }
 
@@ -781,13 +799,14 @@ function assertKeepsLocal(d: IndexDescription): void {
 }
 
 async function loadContent(
+  index: Index,
   source: Source,
   doc: SourceDocument,
   includeBytes: boolean,
   leftOut?: ListingOmission[],
 ): Promise<SyncContent | undefined> {
   try {
-    const loaded = await source.load(doc);
+    const loaded = await source.load(doc, index.passageModel);
     return {
       sha256: loaded.sha256 ?? sha256Hex(loaded.bytes),
       views: loaded.views.map((v) => syncView(v, includeBytes)),
@@ -851,7 +870,7 @@ export async function syncSource(
           },
         );
       }
-      const loaded = await loadContent(source, doc, true, leftOut);
+      const loaded = await loadContent(index, source, doc, true, leftOut);
       if (loaded === undefined) byId.delete(id);
       else content.set(id, loaded);
     }
@@ -923,7 +942,7 @@ async function pendingListing(
       withContent.push(entry);
       continue;
     }
-    const content = await loadContent(source, doc, false);
+    const content = await loadContent(index, source, doc, false);
     if (content !== undefined) withContent.push({ ...entry, content });
   }
   const second: SyncRequest = { documents: withContent };

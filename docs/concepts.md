@@ -69,16 +69,20 @@ An embedder turns images, text or audio into vectors. Each embedder defines one 
 - Each embedder declares its `inputs` (`image`, `text`, `audio`, `video`). A space only gets views of those kinds.
 - A `transcriber` turns each audio view of a changed document into `transcript` views, anchored in time, which are then searchable as text.
 
-GroveIndex pins three local models, each downloaded once and checked by hash:
+The default local index uses [MiniLM](models.md) for text and transcripts. It embeds each passage with the document title and heading path within a 256-token window. Full-text search indexes that same context. SigLIP2 embeds images and the words used to find them. CLAP does the same for sound.
 
-| Model                                                       | Loader         | Role                                                          | Installed by                               |
-| ----------------------------------------------------------- | -------------- | ------------------------------------------------------------- | ------------------------------------------ |
-| SigLIP2 base (`siglip2-base`, 768 dimensions)               | `loadSiglip2`  | `embedder`: images and text                                   | `gidx setup`                               |
-| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)   | `loadClap`     | an entry in `spaces`: audio and text, so words find a sound   | `gidx setup`                               |
-| Whisper large-v3-turbo (`whisper-large-v3-turbo`)           | `loadWhisper`  | `transcriber`: speech to `transcript` views                   | `gidx setup`                               |
-| Parakeet TDT 0.6B v2 (`parakeet-tdt-0.6b-v2`, English only) | `loadParakeet` | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup --speech parakeet-tdt-0.6b-v2` |
+GroveIndex pins these local models and checks each download by hash.
 
-`gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. Speech is transcribed in the collection's `language` when the index names one; otherwise Whisper detects each document's language. Parakeet is English only: it ignores `language`. It cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
+| Model                                                       | Loader          | Role                                                          | Installed by                               |
+| ----------------------------------------------------------- | --------------- | ------------------------------------------------------------- | ------------------------------------------ |
+| SigLIP2 base (`siglip2-base`, 768 dimensions)               | `loadSiglip2`   | `embedder`: images and word queries for images                | `gidx setup`                               |
+| MiniLM (`all-MiniLM-L6-v2`, 384 dimensions)                 | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries   | `gidx setup`                               |
+| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)             | `loadReranker`  | `reranker` for the first ten fused hits                       | `gidx setup`                               |
+| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)   | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound   | `gidx setup`                               |
+| Whisper large-v3-turbo (`whisper-large-v3-turbo`)           | `loadWhisper`   | `transcriber`: speech to `transcript` views                   | `gidx setup`                               |
+| Parakeet TDT 0.6B v2 (`parakeet-tdt-0.6b-v2`, English only) | `loadParakeet`  | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup --speech parakeet-tdt-0.6b-v2` |
+
+The default `gidx` index requires MiniLM. Rebuild indexes created without it. `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. Speech is transcribed in the collection's `language` when the index names one; otherwise Whisper detects each document's language. Parakeet is English only: it ignores `language`. It cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 
 Two flags guard cost and privacy:
 
@@ -90,17 +94,19 @@ Two flags guard cost and privacy:
 
 A query's inputs are its words and each example in `like`. Each input produces one or more rankings, called signals:
 
-| Signal           | Ranks by                                                                                                              |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `words-image`    | The words' vector against image views                                                                                 |
-| `words-audio`    | The words' vector against audio views                                                                                 |
-| `words-text`     | The words' vector against text and transcript views, including the document's own text, in each space that takes text |
-| `words-fulltext` | Full-text match on each document's text                                                                               |
-| `example`        | An example's vector against image and audio views                                                                     |
+| Signal           | Ranks by                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `words-image`    | The words' vector against image views                                                                                         |
+| `words-audio`    | The words' vector against audio views                                                                                         |
+| `words-text`     | The words' vector against text and transcript views, including the document's own text, in each space that indexes text views |
+| `words-fulltext` | Full-text match on each document's text                                                                                       |
+| `example`        | An example's vector against image and audio views                                                                             |
 
 Words bring the four `words-*` signals, per space where a space applies. An example brings an `example` signal in each space it has a vector in. Vector signals also name their `space`, and an example signal names the example's position in `like`.
 
-Each input's own signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, those lists fuse again by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. An input with no matches still has an empty list and contributes nothing to any score. With one input, its fused list is the result.
+Each input's own signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, those lists fuse again by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. An input with no matches still has an empty list and contributes nothing to any score. With one input, fusion ends there.
+
+For a words-only search on a single default local index, the MiniLM cross-encoder reads the query alongside the original text of each of the first ten distinct hits. It reorders those hits before applying the requested limit. Ties keep their fused order. Queries with examples, hosted spaces, merged searches across indexes and searches with no text or transcript in the first ten hits bypass reranking. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
 
 When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With one input and several rankings, the score is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
@@ -145,3 +151,15 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 - **`remote`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
 
 One writer writes at a time. A writer waits for the lock up to `lockTimeoutMs` (60 seconds by default), then fails with `store_locked`. A server runs one write at a time across all its collections.
+
+### LanceDB indexes
+
+The first write to each table builds a B-tree on each of these columns.
+
+| Table                          | Columns                                      |
+| ------------------------------ | -------------------------------------------- |
+| Document views                 | `tree`, `key`, `id`, `uri`, `path`, `sha256` |
+| Sources                        | `tree`, `path`, `origin`                     |
+| Cached vectors and vendor jobs | `embedder`, `sha256`                         |
+
+A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. LanceDB updates the cache indexes as entries are written. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { corpus } from "../bench/documents/run.ts";
+import { corpus, rerank } from "../bench/documents/run.ts";
 
 test("offline document CLI converts Markdown, indexes and finds answering sections", () => {
   const script = fileURLToPath(new URL("../bench/documents/run.ts", import.meta.url));
@@ -70,4 +70,21 @@ test("credited corpus covers seven formats with distinct questions and typed ans
     }
   }
   assert.deepEqual(labelled, new Set(formats.keys()));
+});
+
+test("the document comparison reranks only the ten leading passages, preserving ties and anchors", async () => {
+  const hits = Array.from({ length: 12 }, (_, i) => ({
+    id: String(i),
+    text: "answer " + i,
+    anchor: { page: i + 1 },
+  }));
+  const result = await rerank("question", hits, async (query, texts) => {
+    assert.equal(query, "question");
+    assert.deepEqual(
+      texts,
+      hits.slice(0, 10).map((h) => h.text),
+    );
+    return [0, 1, 1, 1, 1, 1, 1, 1, 1, 2];
+  });
+  assert.deepEqual(result, [hits[9], ...hits.slice(1, 9), hits[0], ...hits.slice(10)]);
 });

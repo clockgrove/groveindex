@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import type { PassageModel } from "./passages.ts";
 import {
   checkFields,
   type FieldValue,
@@ -39,6 +40,10 @@ export interface SourceDocument {
   version: string;
   /** Full-text indexed and embedded as the text vector; derived from the fields when absent. */
   text?: string;
+  /** The canonical text is already represented by anchored views. */
+  textInViews?: boolean;
+  /** Title for passages when the source has no title field. */
+  passageTitle?: string;
   fields?: Record<string, FieldValue>;
   sidecar?: SidecarFields;
   provenance?: Omit<Provenance, "origin">;
@@ -107,7 +112,7 @@ export interface Source {
     onOmit?: (item: SourceOmission) => void,
     onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<SourceDocument[]>;
-  load(doc: SourceDocument): Promise<LoadedDocument>;
+  load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
   head?(): Promise<string>;
   /** Whether the source changed since `commit`. */
@@ -165,6 +170,8 @@ export function documentMeta(doc: SourceDocument, fields: Fields): string {
       id: doc.id,
       uri: doc.uri,
       text: documentText(doc, fields),
+      passageTitle: doc.passageTitle,
+      textInViews: doc.textInViews,
       fields: values,
       sidecar: doc.sidecar,
     }),
