@@ -104,7 +104,8 @@ test("keeps fitting context and preserves the heading when shortening the title"
     { context: title + " › Linux", text },
   ]);
   const [chunk] = passages(model, title.repeat(10), ["Linux"], text);
-  assert.ok(chunk?.context.endsWith(" › Linux"));
+  assert.ok(chunk);
+  assert.ok(chunk.context.endsWith(" › Linux"));
   assert.ok(model.count(passageInput(model, chunk.context, text)) <= model.window);
 });
 
