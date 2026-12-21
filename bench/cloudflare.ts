@@ -2,8 +2,6 @@ import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { syncSource } from "../src/contract.ts";
-import type { RouteFactory } from "../src/hosted/route.ts";
-import { cloudflare } from "../src/hosted/routes/cloudflare.ts";
 import { hostedEmbedder } from "../src/index.ts";
 import { type Bar, passes } from "./bars.ts";
 import { benchTree, find, openBench, precisionScores } from "./bench.ts";
@@ -19,26 +17,6 @@ export const cloudflareOptions = {
 
 function recordingKey(model: string, body: RequestInit["body"]) {
   return createHash("sha256").update(model).update(String(body)).digest("hex");
-}
-
-function recordingRoute(vectors: Record<string, number[]>): RouteFactory {
-  return (ctx) => ({
-    async embed(kind, items) {
-      // Scope the request hash to this call even when multiple inputs are in flight.
-      let key: string | undefined;
-      const client = cloudflare({
-        ...ctx,
-        fetch(url, init) {
-          key = recordingKey(ctx.model, init?.body);
-          return ctx.fetch(url, init);
-        },
-      });
-      const result = await client.embed(kind, items);
-      const [vector] = Array.isArray(result) ? result : result.vectors;
-      if (key && vector?.length === ctx.dimension) vectors[key] = vector;
-      return result;
-    },
-  });
 }
 
 export async function cloudflareRow(
@@ -86,7 +64,13 @@ export async function cloudflareRow(
         return Response.json({ success: true, result: { data } });
       },
     },
-    mode === "live" && path ? { factory: recordingRoute(vectors) } : {},
+    mode === "live" && path
+      ? {
+          recordCloudflare(body, vector) {
+            vectors[recordingKey(model, body)] = vector;
+          },
+        }
+      : {},
   );
   return {
     embedder,

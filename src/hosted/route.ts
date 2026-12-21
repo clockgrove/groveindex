@@ -63,6 +63,8 @@ export interface RouteContext {
   inputs?: readonly EmbedderInput[];
   /** A route calls it once per successful response that reports a cost. */
   record?: (cost: RouteCost) => void;
+  /** Benchmark recording of one validated Workers AI result and its request body. */
+  recordCloudflare?: (body: string, vector: number[]) => void;
 }
 
 /** One route's client: raw (not yet normalised) vectors, one per item, for at most the route's batch limit. */

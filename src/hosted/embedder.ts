@@ -124,9 +124,10 @@ export interface HostedSpend {
   billedUnits: Record<string, number>;
 }
 
-/** Test seam: replaces the route registry. */
+/** Test and benchmark hooks for the hosted transport. */
 export interface HostedSeam {
   factory?: RouteFactory;
+  recordCloudflare?: (body: string, vector: number[]) => void;
   /** The route SDK's HTTP handler, where its SDK takes one. */
   requestHandler?: unknown;
 }
@@ -528,6 +529,7 @@ class Hosted implements HostedEmbedder {
       baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
       fetch: o.fetch ?? globalThis.fetch,
       record: this.#record,
+      ...(this.#seam.recordCloudflare && { recordCloudflare: this.#seam.recordCloudflare }),
       inputs: this.inputs,
       ...(o.region === undefined ? {} : { region: o.region }),
       ...("profile" in o.key ? { profile: o.key.profile } : {}),

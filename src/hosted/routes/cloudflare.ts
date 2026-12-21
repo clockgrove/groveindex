@@ -50,11 +50,12 @@ export const cloudflare: RouteFactory = (ctx) => {
               messages: [{ role: "user", content: [mediaPart(kind, item)] }],
               dimensions: ctx.dimension,
             };
+      const serialized = JSON.stringify(body);
       const res = await ctx.fetch(url, {
         method: "POST",
         headers,
         redirect: "error",
-        body: JSON.stringify(body),
+        body: serialized,
       });
       const bodyJson: unknown = await res.json().catch(() => null);
       const reply = record(bodyJson) ? bodyJson : {};
@@ -92,6 +93,7 @@ export const cloudflare: RouteFactory = (ctx) => {
       ) {
         throw new GroveIndexError("remote_failed", "invalid Workers AI embedding response");
       }
+      if (vector.length === ctx.dimension) ctx.recordCloudflare?.(serialized, vector);
       const promptTokens = record(result.usage) ? result.usage.prompt_tokens : undefined;
       return {
         vectors: [vector],
