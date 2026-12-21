@@ -9,6 +9,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
 import { GroveIndexError } from "./errors.ts";
+import { serverScope } from "./sandbox.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { resolveInside } from "./folder.ts";
@@ -198,7 +199,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
   };
   const run = async (f: () => Promise<Record<string, unknown>>) => {
     try {
-      return ok(await f());
+      return ok(await serverScope(f));
     } catch (e) {
       return failure(e);
     }

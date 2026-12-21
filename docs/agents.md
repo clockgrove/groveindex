@@ -189,7 +189,9 @@ The REST `put` route never reads a file. Use `--remote` from the command line to
 
 ## Before indexing
 
-An agent that indexes a folder runs the MCP `setup` tool first, or reads `baseline.ready` from `status` and runs `setup` when it is false. Setup installs the whole local baseline once, and later runs download nothing. A missing piece is reported by name, with the same advice: run `gidx setup` (or the MCP `setup` tool).
+Before indexing a folder, read `baseline` from MCP `status`. If any piece is missing, run the MCP `setup` tool or `gidx setup`. Setup installs the whole local baseline once, and later runs download nothing.
+
+If every piece is installed but `baseline.ready` is false, check that the server can find and execute FFmpeg. The [sandbox](server.md#ffmpeg-sandbox) supports the static Linux build from setup.
 
 ## From the command line
 

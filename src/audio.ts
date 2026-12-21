@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
-import { accessSync, constants, statSync } from "node:fs";
+import { accessSync, closeSync, constants, openSync, readSync, statSync } from "node:fs";
 import { delimiter, extname, join } from "node:path";
 import type { DecoderStatus } from "./contract.ts";
 import { ffmpegPathFor, missingPiece } from "./pieces.ts";
 import { GroveIndexError } from "./errors.ts";
 import { defaultModelsDir } from "./paths.ts";
+
+import { inServer, runSandbox } from "./sandbox.ts";
 
 export const AUDIO_RATE = 48000;
 export const WINDOW_S = 10;
@@ -25,7 +27,8 @@ export const AUDIO_EXTENSIONS: ReadonlySet<string> = new Set([
   "caf",
 ]);
 
-export const FFMPEG_ARGS = [
+const INPUT_PROTOCOLS = ["-protocol_whitelist", "file,pipe"];
+const AUDIO_ARGS = [
   "-nostdin",
   "-hide_banner",
   "-loglevel",
@@ -44,6 +47,7 @@ export const FFMPEG_ARGS = [
   "wav",
   "pipe:1",
 ];
+export const FFMPEG_ARGS = [...INPUT_PROTOCOLS, ...AUDIO_ARGS];
 
 const fail = (message: string, options: ConstructorParameters<typeof GroveIndexError>[2] = {}) =>
   new GroveIndexError("decode_failed", message, options);
@@ -197,8 +201,17 @@ export function ffmpegCommand(ffmpeg: string): { command: string; args: string[]
 
 const isExecutable = (path: string): boolean => {
   try {
-    if (!isScript(path)) accessSync(path, constants.X_OK);
-    return statSync(path).isFile();
+    if (inServer() || !isScript(path)) accessSync(path, constants.X_OK);
+    if (!statSync(path).isFile()) return false;
+    if (!inServer()) return true;
+    // The Linux sandbox mounts the binary and libraries, but no script interpreter.
+    const fd = openSync(path, "r");
+    try {
+      const magic = Buffer.alloc(4);
+      return readSync(fd, magic) === magic.length && magic.toString("latin1") === "\x7fELF";
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return false;
   }
@@ -250,9 +263,11 @@ export interface FfmpegRun {
 /** Runs FFmpeg with `args` (no shell), feeding `stdin` when given; resolves with its exit code and output, rejects with `decode_failed` when it cannot start or times out. */
 export function runFfmpeg(
   ffmpeg: string,
-  args: string[],
-  o: { stdin?: Uint8Array; timeoutMs?: number } = {},
+  options: string[],
+  o: { stdin?: Uint8Array; timeoutMs?: number; input?: Uint8Array; outputDir?: string } = {},
 ): Promise<FfmpegRun> {
+  const args = [...INPUT_PROTOCOLS, ...options];
+  if (inServer()) return runSandbox(ffmpeg, args, o);
   return new Promise((resolve, reject) => {
     const out: Buffer[] = [];
     let stderr = "";
@@ -269,6 +284,7 @@ export function runFfmpeg(
     const child = spawn(cmd.command, [...cmd.args, ...args], {
       stdio: ["pipe", "pipe", "pipe"],
       shell: false,
+      env: {},
     });
     const timer = setTimeout(
       () => {
@@ -310,7 +326,7 @@ export async function decodeWithFfmpeg(
   bytes: Uint8Array,
   o: { timeoutMs?: number } = {},
 ): Promise<Uint8Array> {
-  const run = await runFfmpeg(ffmpeg, FFMPEG_ARGS, { stdin: bytes, ...o });
+  const run = await runFfmpeg(ffmpeg, AUDIO_ARGS, { stdin: bytes, ...o });
   if (run.code === 0) return run.stdout;
   const tail = run.stderr.slice(-STDERR_KEEP);
   throw fail(`FFmpeg exited with code ${run.code}: ${tail.trim()}`, {

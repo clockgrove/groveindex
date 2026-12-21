@@ -5,6 +5,8 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
+import { resolveFfmpeg } from "./audio.ts";
+import { inServer } from "./sandbox.ts";
 import type { BaselinePiece, BaselinePieceName, BaselineReadiness } from "./contract.ts";
 import { type Download, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -133,6 +135,7 @@ export const BASELINE_PINS: BaselinePins = {
 type Platform = { platform: string; arch: string };
 
 export interface BaselineReadinessOptions {
+  ffmpeg?: string;
   platform?: Platform;
   /** The speech model to report instead of the recorded choice. */
   speech?: string;
@@ -262,7 +265,15 @@ export async function baselineReadiness(
     ],
     path: brPath,
   };
-  return { ready: BASELINE_PIECES.every((n) => pieces[n].installed), pieces };
+  const installed = BASELINE_PIECES.every((n) => pieces[n].installed);
+  const ready =
+    installed &&
+    (!inServer() ||
+      resolveFfmpeg({
+        modelsDir,
+        ...(options.ffmpeg !== undefined && { ffmpeg: options.ffmpeg }),
+      }) !== null);
+  return { ready, pieces };
 }
 
 async function setupFfmpeg(
