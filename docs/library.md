@@ -85,14 +85,19 @@ const result = await index.find({
 });
 ```
 
-| Query key    | What it is                                                                                                                            |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `words`      | Words to search by.                                                                                                                   |
-| `like`       | One example or a list. See the table below.                                                                                           |
-| `where`      | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                        |
-| `filter`     | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list). |
-| `limit`      | The most hits. Default 20.                                                                                                            |
-| `embedQuery` | Embed the query with a paid or hosted embedder. Without it no request is made.                                                        |
+| Query key     | What it is                                                                                                                                                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `words`       | Words to search by.                                                                                                                                                          |
+| `like`        | One example or a list. See the table below.                                                                                                                                  |
+| `where`       | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                                                               |
+| `filter`      | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list).                                        |
+| `mode`        | `"hybrid"` (default) combines BM25 and vector rankings by reciprocal rank fusion. `"keyword"` uses only BM25. `"vector"` uses only vectors. There are no per-signal weights. |
+| `minScore`    | Keep scores at or above this number. Scores depend on which rankings participate.                                                                                            |
+| `include`     | Pass `["documentText"]` to request the whole document text in addition to the passage.                                                                                       |
+| `cursor`      | The previous page's `nextCursor`.                                                                                                                                            |
+| `collections` | On the server, search these collection names in place of the URL's collection.                                                                                               |
+| `limit`       | The most hits per page. Default 20, or the server maximum if smaller.                                                                                                        |
+| `embedQuery`  | Embed the query with a paid or hosted embedder. Without it no request is made.                                                                                               |
 
 | Example              | Means                                             |
 | -------------------- | ------------------------------------------------- |
@@ -102,7 +107,7 @@ const result = await index.find({
 | `{ audio }`          | Encoded audio bytes, base64                       |
 | `{ vector, space? }` | A vector in a space (the first space when absent) |
 
-A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown note, is `invalid_input`. All `where` and `filter` terms must hold. `FindResult` is `{ hits, fresh, indexes }`, where `indexes` gives each index's `collection`, `backend`, `fresh` and `builtFrom`.
+A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown note, is `invalid_input`. All `where` and `filter` terms must hold. `FindResult` is `{ hits, fresh, indexes, nextCursor? }`, where `indexes` gives each index's `collection`, `backend`, `fresh` and `builtFrom`.
 
 Each hit (`IndexHit`) has:
 
@@ -113,10 +118,27 @@ Each hit (`IndexHit`) has:
 | `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
 | `anchor`                  | Where that view lies, when anchored                                                        |
 | `fields`                  | The document's field values                                                                |
-| `text`                    | The document's text, when it has one                                                       |
+| `text`                    | The matched view's passage, when available                                                 |
+| `documentText`            | Whole document text, when requested and available                                          |
 | `provenance`              | `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client` |
 | `metadata`                | What a pushed document or source attached                                                  |
 | `signals`                 | Each ranking that placed it: `{ signal, space?, example?, rank, score }`                   |
+
+Keyword mode requires words and rejects `like`. Vector mode requires words, examples or both.
+
+Each ranking supplies up to `max(100, 4 * limit)` candidate rows. Keep the query, including `limit`, and the data unchanged when paging. Ranks continue across pages of the same candidate set. Stop when `nextCursor` is absent. For example, with a local index or the [remote client](#remote-options):
+
+```ts
+const query = { words: "red lantern", mode: "keyword", limit: 5 } as const;
+let page = await index.find(query);
+for (;;) {
+  for (const hit of page.hits) console.log(hit.rank, hit.id, hit.text);
+  if (!page.nextCursor) break;
+  page = await index.find({ ...query, cursor: page.nextCursor });
+}
+```
+
+The remote client uses the [server's per-tenant caps](server.md#query-caps). By default a request allows 100 hits, 16 examples totalling 8 MiB, 8 collections and 64 filter terms. Reduce a query that exceeds a cap (`invalid_input`). When the tenant already has 16 reads in progress, the client throws `quota_exceeded`. Wait `details.retryAfterMs` milliseconds before trying again.
 
 ### put and remove
 

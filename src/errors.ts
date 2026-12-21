@@ -17,6 +17,7 @@ export type GroveIndexErrorCode =
   | "credential_missing"
   | "dependency_missing"
   | "rate_limited"
+  | "quota_exceeded"
   | "unsupported_media"
   | "decode_failed"
   | "browser_missing";

@@ -4,6 +4,7 @@
  * by document id: the engine's `path` for a document is its id.
  */
 import { resolve } from "node:path";
+import { passage, searchPage, wholeText } from "./search-page.ts";
 import type {
   EmbedderIdentity,
   Example,
@@ -755,7 +756,8 @@ export class LocalIndex implements Index {
   async find(q: FindQuery): Promise<FindResult> {
     const fields = this.o.fields;
     const examples = q.like === undefined ? [] : [q.like].flat();
-    const limit = q.limit ?? 20;
+    const page = searchPage(q);
+    const { limit, mode } = page;
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
     const fresh = await this.fresh();
     const terms = [
@@ -769,7 +771,7 @@ export class LocalIndex implements Index {
 
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
-    if (words !== "") {
+    if (words !== "" && mode !== "keyword") {
       const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
       const embedded = await Promise.all(
@@ -793,12 +795,29 @@ export class LocalIndex implements Index {
     }
 
     const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
-    const rankings = rankingsFor(this.spaces, words, vectors, poolFor(candidateLimit));
+    const rankings = rankingsFor(
+      this.spaces,
+      mode === "vector" ? "" : words,
+      vectors,
+      poolFor(candidateLimit),
+    );
     const asked = [{ store: this.store, filter: terms }];
     let ranked: Hit[];
+    let total: number | undefined;
     const signals = new Map<string, Signal[]>();
-    if (rankings.length === 0) {
-      const rows = await rankAcross(asked, { limit }, {}, fields, this.spaces);
+    if (rankings.length === 0 && mode === "vector") {
+      ranked = [];
+    } else if (rankings.length === 0) {
+      // Keep one extra document for nextCursor. Merges also need the full distinct count.
+      const documentIds = q.merge ? new Set<string>() : undefined;
+      const rows = await rankAcross(
+        asked,
+        { limit: page.offset + limit + 1, documentIds },
+        {},
+        fields,
+        this.spaces,
+      );
+      if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
       const lists = await rankedLists(asked, rankings, fields);
@@ -819,39 +838,58 @@ export class LocalIndex implements Index {
       words && !examples.length && !q.merge && !this.spaces.some(hostedOf)
         ? this.o.reranker
         : undefined;
-    const top = await Promise.all(
-      bestViewPerDocument(ranked)
-        .slice(0, classify ? Math.max(limit, RERANK_LIMIT) : limit)
-        .map(async (h) => ({ row: await hitRow([this.store], h.row), score: h.score })),
+    const documents = bestViewPerDocument(ranked);
+    // Rerank the same leading window before slicing any page.
+    const resolved = new Map<Hit, Hit["row"]>();
+    if (classify) {
+      const candidates = await Promise.all(
+        documents.slice(0, RERANK_LIMIT).map(async (hit) => {
+          const row = await hitRow([this.store], hit.row);
+          resolved.set(hit, row);
+          return { hit, media: row.viewKind, text: row.text };
+        }),
+      );
+      if (candidates.some((h) => h.media === "text" || h.media === "transcript")) {
+        const reordered = await rerank(words, candidates, classify);
+        documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
+      }
+    }
+    const { hits: top, ...continuation } = page.slice(documents);
+    const hits = await Promise.all(
+      top.map(async (candidate, i): Promise<IndexHit> => {
+        const { score } = candidate;
+        const row = resolved.get(candidate) ?? (await hitRow([this.store], candidate.row));
+        const hit: IndexHit = {
+          collection: this.collection,
+          id: row.id,
+          uri: row.uri,
+          rank: page.offset + i + 1,
+          score,
+          view: row.view,
+          media: row.viewKind,
+          fields: { ...row.fields, ...row.sidecar },
+          provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
+          signals: signals.get(documentOf({ row, score })) ?? [],
+        };
+        if (row.anchor !== undefined) hit.anchor = row.anchor;
+        const text = passage(row, words);
+        if (text !== undefined) hit.text = text;
+        if (q.include?.includes("documentText")) {
+          const documentText = await wholeText(this.store, row);
+          if (documentText !== undefined) hit.documentText = documentText;
+        }
+        if (row.metadata !== undefined) hit.metadata = row.metadata;
+        return hit;
+      }),
     );
-    const fused = top.map(({ row, score }, i): IndexHit => {
-      const hit: IndexHit = {
-        collection: this.collection,
-        id: row.id,
-        uri: row.uri,
-        rank: i + 1,
-        score,
-        view: row.view,
-        media: row.viewKind,
-        fields: { ...row.fields, ...row.sidecar },
-        provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
-        signals: signals.get(documentOf({ row, score })) ?? [],
-      };
-      if (row.anchor !== undefined) hit.anchor = row.anchor;
-      if (row.text !== undefined) hit.text = row.text;
-      if (row.metadata !== undefined) hit.metadata = row.metadata;
-      return hit;
-    });
-    const hasPassage = fused
-      .slice(0, RERANK_LIMIT)
-      .some((h) => h.media === "text" || h.media === "transcript");
-    const hits =
-      classify && hasPassage
-        ? (await rerank(words, fused, classify))
-            .slice(0, limit)
-            .map((hit, i) => ({ ...hit, rank: i + 1 }))
-        : fused.slice(0, limit);
     return {
+      ...continuation,
+      ...(q.merge && {
+        merge: {
+          limit: candidateLimit,
+          ...(total !== undefined && { total }),
+        },
+      }),
       hits,
       fresh,
       indexes: [{ collection: this.collection, backend: "local", fresh, builtFrom }],

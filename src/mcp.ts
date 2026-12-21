@@ -24,6 +24,7 @@ import {
   momentOf,
 } from "./surface.ts";
 import type { Capture } from "./web/capture.ts";
+import type { ExampleSearch } from "./query-caps.ts";
 import { packageVersion } from "./version.ts";
 import { putDocument as wirePutDocument } from "./wire.ts";
 
@@ -337,15 +338,21 @@ export function createMcpServer(ctx: McpContext): McpServer {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
         }
-        const like = await Promise.all((examples ?? []).map((e) => toExample(ctx, e)));
+        const target: Index & Partial<ExampleSearch> = await index();
         const query: FindQuery = {
           ...(words !== undefined && { words }),
-          ...(like.length > 0 && { like }),
           ...(where !== undefined && { where }),
           ...(limit !== undefined && { limit }),
           ...(embedQuery === true && { embedQuery }),
         };
-        const r = await (await index()).find(query);
+        const r = !examples?.length
+          ? await target.find(query)
+          : target.findWithExamples
+            ? await target.findWithExamples(query, examples, (e) => toExample(ctx, e))
+            : await target.find({
+                ...query,
+                like: await Promise.all(examples.map((e) => toExample(ctx, e))),
+              });
         return {
           notice: SHARED_NOTICE,
           fresh: r.fresh,

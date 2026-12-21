@@ -98,6 +98,8 @@ node bench/documents/run.ts
 
 The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading the MiniLM text encoder and cross-encoder, SigLIP2 and CLAP from the models folder (overridable with `GIDX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
 
+Each query runs in `hybrid`, `keyword` and `vector` mode. `byMode` reports quality and the observed signals for each. The offline test checks the answering sections and signal families in all three modes. The full run compares hybrid quality (`quality`) with the document bars.
+
 ### Documents and labels
 
 The attribution files under `bench/documents/` double as download manifests. Each gives the title, author, licence, licence link, source URL and digest for each file.

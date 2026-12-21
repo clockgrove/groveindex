@@ -212,26 +212,30 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   app.get(CAPABILITIES_PATH, (c) =>
     c.json({ resolvesHashes: c.var.tenant.blobs !== undefined } satisfies Capabilities),
   );
-  app.get(COLLECTIONS_PATH, async (c) => {
-    // A served collection is counted in its own index's table layout; any other, in the
-    // first served index's that lists it.
-    const byName = new Map<string, CollectionInfo>();
-    for (const [name, index] of c.var.tenant.indexes) {
-      for (const info of await index.collections()) {
-        if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
+  app.get(
+    COLLECTIONS_PATH,
+    (c, next) => c.var.tenant.read(next),
+    async (c) => {
+      // A served collection is counted in its own index's table layout; any other, in the
+      // first served index's that lists it.
+      const byName = new Map<string, CollectionInfo>();
+      for (const [name, index] of c.var.tenant.indexes) {
+        for (const info of await index.collections()) {
+          if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
+        }
       }
-    }
-    const collections = [...byName.values()].sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    );
-    return c.json({ collections });
-  });
+      const collections = [...byName.values()].sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      );
+      return c.json({ collections });
+    },
+  );
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
     const tenant = c.var.tenant;
-    const index = tenant.indexes.get(collection);
-    if (index === undefined) {
+    const raw = tenant.indexes.get(collection);
+    if (raw === undefined) {
       return fail("invalid_input", `No collection "${collection}" is served here.`, 404, {
         collection,
       });
@@ -268,6 +272,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       });
     }
     // Validated above; the schemas mirror the contract's request types.
+    const index = tenant.served(raw);
     const body = parsed.data as never;
     switch (op) {
       case "describe":
@@ -277,7 +282,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "sync": {
         const { blobs } = tenant;
         const request = blobs === undefined ? body : await resolveViews(body, index, blobs);
-        return c.json(await tenant.queued(() => index.sync(request)));
+        return c.json(await index.sync(request));
       }
       case "pending":
         return c.json(await index.pending(body));
@@ -304,12 +309,10 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           ...(transcriber !== undefined && { transcriber }),
         };
         const resolved = await resolvePut(documents, tenant.blobs);
-        return c.json(await tenant.queued(() => index.put(resolved, options)));
+        return c.json(await index.put(resolved, options));
       }
       case "remove":
-        return c.json(
-          await tenant.queued(() => index.remove((body as RequestBodies["remove"]).ids)),
-        );
+        return c.json(await index.remove((body as RequestBodies["remove"]).ids));
     }
   });
   app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());

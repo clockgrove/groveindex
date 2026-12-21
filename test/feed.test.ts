@@ -198,14 +198,19 @@ describe("a podcast feed source", () => {
     });
 
     it("keeps the title, plain show notes, uri and fields", async () => {
-      const { hits } = await local.find({ words: "otters water", limit: 5 });
+      const { hits } = await local.find({
+        words: "otters water",
+        limit: 5,
+        include: ["documentText"],
+      });
       const hit = hits.find((h) => h.id === idOf("g1")) as IndexHit;
       assert.equal(hit.uri, `${base}/ep/1`);
+      assert.equal(hit.text, undefined);
       assert.equal(
-        (hit.text ?? "").startsWith("Otters & rivers\n\nNotes on otters & water."),
+        (hit.documentText ?? "").startsWith("Otters & rivers\n\nNotes on otters & water."),
         true,
       );
-      assert.ok(!(hit.text ?? "").includes("evil"));
+      assert.ok(!(hit.documentText ?? "").includes("evil"));
       assert.deepEqual(hit.fields, {
         feed: "River Notes",
         published: "2024-01-01T10:00:00.000Z",

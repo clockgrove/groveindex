@@ -1,0 +1,95 @@
+import type { Example, FindQuery, FindResult } from "./contract.ts";
+import { GroveIndexError } from "./errors.ts";
+
+export interface QueryCaps {
+  maxLimit: number;
+  maxLike: number;
+  maxLikeBytes: number;
+  maxCollections: number;
+  maxFilterTerms: number;
+  maxConcurrentReads: number;
+}
+
+export function queryCaps(options?: Partial<QueryCaps>): QueryCaps {
+  const caps = {
+    maxLimit: 100,
+    maxLike: 16,
+    maxLikeBytes: 8 * 1024 * 1024,
+    maxCollections: 8,
+    maxFilterTerms: 64,
+    maxConcurrentReads: 16,
+    ...options,
+  };
+  for (const [key, value] of Object.entries(caps)) {
+    if (!Number.isSafeInteger(value) || value < 1)
+      throw new GroveIndexError("invalid_input", `${key} must be a positive integer.`);
+  }
+  return caps;
+}
+
+function bytes(example: Example): number {
+  if ("id" in example) return Buffer.byteLength(example.id);
+  if ("uri" in example) return Buffer.byteLength(example.uri);
+  if ("vector" in example)
+    return (
+      example.vector.length * Float32Array.BYTES_PER_ELEMENT +
+      Buffer.byteLength(example.space ?? "")
+    );
+  return Buffer.from("image" in example ? example.image : example.audio, "base64").length;
+}
+
+function check(caps: QueryCaps, key: keyof QueryCaps, count: number) {
+  if (count > caps[key])
+    throw new GroveIndexError("invalid_input", `Query exceeds ${key}.`, {
+      details: { cap: key, maximum: caps[key] },
+    });
+}
+
+export function checkLike(caps: QueryCaps, like: Example | Example[]) {
+  const examples = Array.isArray(like) ? like : [like];
+  check(caps, "maxLike", examples.length);
+  check(
+    caps,
+    "maxLikeBytes",
+    examples.reduce((sum, ex) => sum + bytes(ex), 0),
+  );
+}
+
+export function checkedQuery(caps: QueryCaps, query: FindQuery): FindQuery {
+  const limit = query.limit ?? Math.min(20, caps.maxLimit);
+  check(caps, "maxLimit", limit);
+  if (query.merge) {
+    check(caps, "maxLimit", query.merge.limit ?? limit);
+    check(caps, "maxLike", query.merge.examples.length);
+  }
+  if (query.like) checkLike(caps, query.like);
+  check(caps, "maxCollections", query.collections?.length ?? 1);
+  const where = typeof query.where === "string" ? 1 : (query.where?.length ?? 0);
+  check(caps, "maxFilterTerms", where + (query.filter?.length ?? 0));
+  return { ...query, limit };
+}
+
+export interface ExampleSearch {
+  findWithExamples<T>(
+    query: Omit<FindQuery, "collections" | "like">,
+    examples: T[],
+    resolve: (input: T) => Promise<Example>,
+  ): Promise<FindResult>;
+}
+
+export async function resolveExamples<T>(
+  caps: QueryCaps,
+  examples: T[],
+  resolve: (input: T) => Promise<Example>,
+) {
+  check(caps, "maxLike", examples.length);
+  const like: Example[] = [];
+  let total = 0;
+  for (const input of examples) {
+    const example = await resolve(input);
+    total += bytes(example);
+    check(caps, "maxLikeBytes", total);
+    like.push(example);
+  }
+  return like;
+}
