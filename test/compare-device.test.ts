@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import { compare } from "../bench/compare-device.ts";
+import { compare } from "../scripts/compare-device.ts";
 
 test("device comparison runs the media and document fixtures on CPU twice", async () => {
   const { stdout } = await promisify(execFile)(process.execPath, [
-    "bench/compare-device.ts",
+    "scripts/compare-device.ts",
     "--scripted",
   ]);
   const [cpu, candidate, result] = stdout

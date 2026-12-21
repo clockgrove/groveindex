@@ -11,11 +11,11 @@ import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "..
 import { loadSiglip2 } from "../src/siglip2.ts";
 import { chosenSpeech, loadSpeech } from "../src/speech.ts";
 import { loadReranker, loadTextModel } from "../src/text-model.ts";
-import { readSlots } from "./bars.ts";
-import type { Hit } from "./documents/metrics.ts";
-import { prepare, run } from "./documents/run.ts";
-import { runMediaBench } from "./media/bench.ts";
-import { buildMediaFixture, fixtureFrame } from "./media/fixture.ts";
+import { readSlots } from "../bench/bars.ts";
+import type { Hit } from "../bench/documents/metrics.ts";
+import { prepare, run } from "../bench/documents/run.ts";
+import { runMediaBench } from "../bench/media/bench.ts";
+import { buildMediaFixture, fixtureFrame } from "../bench/media/fixture.ts";
 
 const tolerance = 1e-4;
 interface Snapshot {
