@@ -15,6 +15,7 @@ const routes = [
   { path: "/photo-eOLpJytrbsQ", contentType: "image/jpeg", body: "unsplash-bytes" },
   { path: "/clip", contentType: "audio/wav", body: encodeWav(new Float32Array(160)) },
   { path: "/poster", contentType: "image/jpeg", body: "poster-bytes" },
+  { path: "/fallback", contentType: "application/octet-stream", body: "poster-bytes" },
   { path: "/movie", contentType: "video/mp4", body: "movie-bytes" },
   { path: "/sound.webm", contentType: "application/octet-stream", body: "webm-bytes" },
   { path: "/plain/pic", contentType: "image/png; charset=binary", body: "png-bytes" },
@@ -251,5 +252,35 @@ test("a video hit without a poster is invalid_input and makes no request", async
       { code: "invalid_input", message: /no poster to save/ },
     );
     assert.equal(server.requests.length, 0);
+  });
+});
+
+test("saved posters retain video provenance for fallback extensions and parent libraries", async () => {
+  await withSetup(async ({ server, folder, providers }) => {
+    for (const [poster, ext] of [
+      ["fallback", "img"],
+      ["poster", "jpg"],
+    ] as const) {
+      const saved = await savePublic(
+        {
+          provider: "openverse",
+          id: poster,
+          title: "video",
+          thumbnail: server.base + "/" + poster,
+          ...licence,
+          media: "video",
+        },
+        { folder: folder + "/library", providers },
+      );
+      assert.equal(saved.id, "public/openverse/" + poster + "." + ext);
+    }
+    const docs = await folderSource(folder).list();
+    assert.deepEqual(
+      docs.map((doc) => [doc.id, doc.fields?.media]),
+      [
+        ["library/public/openverse/fallback.img", "video"],
+        ["library/public/openverse/poster.jpg", "video"],
+      ],
+    );
   });
 });

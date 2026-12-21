@@ -51,7 +51,7 @@ const AUDIO_TYPES: Record<string, string> = {
   "audio/x-flac": "flac",
 };
 
-const safeName = (id: string): string => {
+export const safeName = (id: string): string => {
   const s = id.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100);
   return s === "" || s === "." || s === ".." ? "_" : s;
 };

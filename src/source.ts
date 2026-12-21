@@ -8,6 +8,7 @@ import { GroveIndexError } from "./errors.ts";
 import {
   checkFields,
   type FieldValue,
+  type FieldType,
   type Fields,
   type Provenance,
   type SidecarFields,
@@ -142,19 +143,26 @@ export function documentMeta(doc: SourceDocument, fields: Fields): string {
   );
 }
 
+export function isSidecarValue(value: unknown): value is FieldValue | boolean {
+  return (
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value)) ||
+    (Array.isArray(value) && value.every((v) => typeof v === "string"))
+  );
+}
+
+export function matchesFieldType(value: unknown, type: FieldType | undefined): value is FieldValue {
+  if (type === "number") return typeof value === "number" && Number.isFinite(value);
+  if (type === "strings") return Array.isArray(value) && value.every((v) => typeof v === "string");
+  return (type === "string" || type === "version") && typeof value === "string";
+}
+
 /** Throws `invalid_input` for a field the collection did not declare or a value of the wrong type. */
 export function checkDocument(doc: SourceDocument, fields: Fields): void {
   for (const [name, value] of Object.entries(doc.sidecar ?? {})) {
     checkFields({ [name]: "string" });
-    if (
-      Object.hasOwn(fields, name) ||
-      !(
-        typeof value === "string" ||
-        typeof value === "boolean" ||
-        Number.isFinite(value) ||
-        (Array.isArray(value) && value.every((v) => typeof v === "string"))
-      )
-    ) {
+    if (Object.hasOwn(doc.fields ?? {}, name) || !isSidecarValue(value)) {
       throw new GroveIndexError(
         "invalid_input",
         `Document "${doc.id}" has invalid sidecar field "${name}".`,
@@ -164,13 +172,7 @@ export function checkDocument(doc: SourceDocument, fields: Fields): void {
   }
   for (const [name, value] of Object.entries(doc.fields ?? {})) {
     const type = fields[name];
-    const ok =
-      value === undefined ||
-      (type === "number"
-        ? typeof value === "number" && Number.isFinite(value)
-        : type === "strings"
-          ? Array.isArray(value) && value.every((v) => typeof v === "string")
-          : type !== undefined && typeof value === "string");
+    const ok = value === undefined || matchesFieldType(value, type);
     if (type === undefined || !ok) {
       throw new GroveIndexError(
         "invalid_input",

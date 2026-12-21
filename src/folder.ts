@@ -32,9 +32,18 @@ import {
 } from "./audio.ts";
 import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
+import { isLicence } from "./public/provider.ts";
+import { safeName } from "./public/save.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
 import { viewsOf } from "./views.ts";
-import { type LoadedDocument, type Source, type SourceDocument, sha256Hex } from "./source.ts";
+import {
+  type LoadedDocument,
+  type Source,
+  type SourceDocument,
+  isSidecarValue,
+  matchesFieldType,
+  sha256Hex,
+} from "./source.ts";
 import { checkFields, type Fields, type FieldValue } from "./store.ts";
 import type { SyncResult } from "./contract.ts";
 import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
@@ -58,15 +67,6 @@ export const FOLDER_FIELDS: Fields = {
 
 type Omission = NonNullable<SyncResult["leftOut"]>[number];
 
-function isFieldValue(value: unknown): value is FieldValue | boolean {
-  return (
-    typeof value === "string" ||
-    typeof value === "boolean" ||
-    (typeof value === "number" && Number.isFinite(value)) ||
-    (Array.isArray(value) && value.every((v) => typeof v === "string"))
-  );
-}
-
 async function readSidecar(
   abs: string,
   id: string,
@@ -74,11 +74,10 @@ async function readSidecar(
   onLeftOut?: (entry: Omission) => void,
 ) {
   const path = join(dirname(abs), `.${basename(abs)}.public.json`);
-  let text: string;
+  let bytes: Uint8Array;
   try {
     if (!(await lstat(path)).isFile()) return undefined;
-    text = await readFile(path, {
-      encoding: "utf8",
+    bytes = await readFile(path, {
       flag: constants.O_RDONLY | constants.O_NOFOLLOW,
     });
   } catch (e) {
@@ -87,10 +86,10 @@ async function readSidecar(
   }
   const fields: Record<string, FieldValue> = {};
   const extra: Record<string, FieldValue | boolean> = {};
-  const result = { fields, extra, stamp: sha256Hex(text) };
+  const result = { fields, extra, stamp: sha256Hex(bytes) };
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch (e) {
     if (onLeftOut) {
       onLeftOut({ id, reason: "invalid_json" });
@@ -114,19 +113,23 @@ async function readSidecar(
   const poster =
     values.media === "video" &&
     typeof values.provider === "string" &&
-    id === `public/${values.provider}/${basename(abs)}` &&
-    /\.(png|jpe?g|gif|webp)$/i.test(abs) &&
-    ["licence", "attribution", "landing"].every((key) => typeof values[key] === "string");
+    basename(dirname(dirname(abs))) === "public" &&
+    basename(dirname(abs)) === safeName(values.provider) &&
+    typeof values.licence === "string" &&
+    isLicence(values.licence) &&
+    typeof values.attribution === "string" &&
+    values.attribution.trim() !== "" &&
+    typeof values.landing === "string" &&
+    URL.canParse(values.landing);
   for (const [field, value] of Object.entries(values)) {
     if (field === "media" && poster) {
       fields.media = "video";
     } else if (["folder", "name", "ext", "size", "media"].includes(field)) {
       onLeftOut?.({ id, field, reason: "reserved_field" });
-    } else if (!isFieldValue(value)) {
+    } else if (!isSidecarValue(value)) {
       onLeftOut?.({ id, field, reason: "invalid_value" });
-    } else if (Object.hasOwn(declared, field)) {
-      if (typeof value !== "boolean" && typeof value === declared[field]) fields[field] = value;
-      else onLeftOut?.({ id, field, reason: "invalid_value" });
+    } else if (Object.hasOwn(declared, field) && matchesFieldType(value, declared[field])) {
+      fields[field] = value;
     } else {
       try {
         checkFields({ [field]: "string" });
