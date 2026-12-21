@@ -215,8 +215,15 @@ function execute(argv: string[], options: Options, filterFd: number) {
       stream.on("error", () => stop("pipe failed"));
       return chunks;
     }
-    const output = collect(child.stdout, 512 * MiB);
-    const diagnostics = collect(child.stderr, 16 * MiB);
+    const { stdin, stdout, stderr } = child;
+    if (!stdin || !stdout || !stderr) {
+      stop("missing parser pipe");
+      clearTimeout(timer);
+      child.on("error", reject);
+      return reject(stopped);
+    }
+    const output = collect(stdout, 512 * MiB);
+    const diagnostics = collect(stderr, 16 * MiB);
     child.on("error", (cause) => {
       stopped ??= failure("could not start", cause);
     });
@@ -238,7 +245,7 @@ function execute(argv: string[], options: Options, filterFd: number) {
       }
       accept({ code, stdout: Buffer.concat(output), stderr });
     });
-    child.stdin.on("error", () => {});
-    child.stdin.end(options.stdin);
+    stdin.on("error", () => {});
+    stdin.end(options.stdin);
   });
 }
