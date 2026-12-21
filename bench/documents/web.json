@@ -1,0 +1,82 @@
+[
+  {
+    "id": "best-practices.md",
+    "format": "md",
+    "url": "https://raw.githubusercontent.com/github/opensource.guide/e7ac98e94600c5eea834f9a026c000d26b28df24/_articles/best-practices.md",
+    "sha256": "2b54f9063f13b0616b6451cb31de0cbec6c44c80816fb8f92c7f512f7e8d9670",
+    "title": "Best Practices for Maintainers",
+    "author": "Open Source Guides authors",
+    "license": "CC-BY-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "id": "building-community.md",
+    "format": "md",
+    "url": "https://raw.githubusercontent.com/github/opensource.guide/e7ac98e94600c5eea834f9a026c000d26b28df24/_articles/building-community.md",
+    "sha256": "bb88b12716d60a50f932b9ea7eba07da858859fbb6c76bec74d177a5c2a29ec4",
+    "title": "Building Welcoming Communities",
+    "author": "Open Source Guides authors",
+    "license": "CC-BY-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "id": "finding-users.md",
+    "format": "md",
+    "url": "https://raw.githubusercontent.com/github/opensource.guide/e7ac98e94600c5eea834f9a026c000d26b28df24/_articles/finding-users.md",
+    "sha256": "4d207b0ddfd7c50c5add83610ecc36f673ba18fd957bb4cf2d9f2478734c6e92",
+    "title": "Finding Users for Your Project",
+    "author": "Open Source Guides authors",
+    "license": "CC-BY-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "id": "how-to-contribute.md",
+    "format": "md",
+    "url": "https://raw.githubusercontent.com/github/opensource.guide/e7ac98e94600c5eea834f9a026c000d26b28df24/_articles/how-to-contribute.md",
+    "sha256": "9436dbc27bc66de52e7c2cf28aea8a346364c4eff08923d3a32a215ba0e6dc6f",
+    "title": "How to Contribute to Open Source",
+    "author": "Open Source Guides authors",
+    "license": "CC-BY-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "id": "leadership-and-governance.md",
+    "format": "md",
+    "url": "https://raw.githubusercontent.com/github/opensource.guide/e7ac98e94600c5eea834f9a026c000d26b28df24/_articles/leadership-and-governance.md",
+    "sha256": "56b86d87a2057bfb01e359223d9661909348abb7ee3e44190f8eb63296fefc28",
+    "title": "Leadership and Governance",
+    "author": "Open Source Guides authors",
+    "license": "CC-BY-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "id": "starting-a-project.md",
+    "format": "md",
+    "url": "https://raw.githubusercontent.com/github/opensource.guide/e7ac98e94600c5eea834f9a026c000d26b28df24/_articles/starting-a-project.md",
+    "sha256": "cd790e70862b79269592414ab077bb68c01cd27f3ad75039564faa803e38c32d",
+    "title": "Starting an Open Source Project",
+    "author": "Open Source Guides authors",
+    "license": "CC-BY-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+  },
+  {
+    "id": "by_4.0.html",
+    "format": "html",
+    "url": "https://raw.githubusercontent.com/creativecommons/creativecommons.org/7f5253347532fc0cb6cf51d78a7085d081fb4216/docroot/legalcode/by_4.0.html",
+    "sha256": "75944e5d91cb28d60b326f071069afd19ab50fcdd5e62dd3f024f850b83ee9b6",
+    "title": "Attribution 4.0 International",
+    "author": "Creative Commons",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+  },
+  {
+    "id": "zero_1.0.html",
+    "format": "html",
+    "url": "https://raw.githubusercontent.com/creativecommons/creativecommons.org/7f5253347532fc0cb6cf51d78a7085d081fb4216/docroot/legalcode/zero_1.0.html",
+    "sha256": "2b159013f05f4bf48c1b97c4afc6b6a9f2941d2557b08e0a72ceab49ae059bf5",
+    "title": "CC0 1.0 Universal",
+    "author": "Creative Commons",
+    "license": "CC0-1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+  }
+]

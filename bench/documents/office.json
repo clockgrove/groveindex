@@ -1,0 +1,72 @@
+[
+  {
+    "id": "autogen-paper.docx",
+    "format": "docx",
+    "url": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown/tests/test_files/test.docx",
+    "sha256": "ee1974633f3b1e8bb54201abce779a755cb1cd5259641a08cf7b1b9b36dec42b",
+    "title": "AutoGen paper excerpt with a sample table",
+    "author": "Microsoft Corporation (excerpt by Qingyun Wu et al.)",
+    "license": "MIT",
+    "licenseUrl": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/LICENSE"
+  },
+  {
+    "id": "feature-status.docx",
+    "format": "docx",
+    "url": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown-ocr/tests/ocr_test_data/docx_complex_layout.docx",
+    "sha256": "6eb2b1e9d68dae67d5b5c622efa2ef434d0a2ed1dda9baf0db44e34f55d85d92",
+    "title": "Security feature status and notice",
+    "author": "Microsoft Corporation",
+    "license": "MIT",
+    "licenseUrl": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/LICENSE"
+  },
+  {
+    "id": "autogen-slides.pptx",
+    "format": "pptx",
+    "url": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown/tests/test_files/test.pptx",
+    "sha256": "f0b9e5252aec3730c91f276a7c3b8f4a9893a7b66540f6c6af160a49855ca507",
+    "title": "AutoGen presentation with sample table, chart and shapes",
+    "author": "Microsoft Corporation (excerpt by Qingyun Wu et al.)",
+    "license": "MIT",
+    "licenseUrl": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/LICENSE"
+  },
+  {
+    "id": "annual-report.xlsx",
+    "format": "xlsx",
+    "url": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown-ocr/tests/ocr_test_data/xlsx_complex_layout.xlsx",
+    "sha256": "7f333462745b6aacf6862d8e02c3213cf6de1b41b33facde5674321b5f2554c1",
+    "title": "Annual report 2024, customer metrics and regional breakdown",
+    "author": "Microsoft Corporation",
+    "license": "MIT",
+    "licenseUrl": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/LICENSE"
+  },
+  {
+    "id": "widget-sales.xlsx",
+    "format": "xlsx",
+    "url": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown-ocr/tests/ocr_test_data/xlsx_image_start.xlsx",
+    "sha256": "d74c9d66d52ddaebdb2d3fe0814ac4ddb30770931b3c274c6f503e28f76bcf96",
+    "title": "Widget sales and projections",
+    "author": "Microsoft Corporation",
+    "license": "MIT",
+    "licenseUrl": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/LICENSE"
+  },
+  {
+    "id": "financial-summary.xlsx",
+    "format": "xlsx",
+    "url": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown-ocr/tests/ocr_test_data/xlsx_image_end.xlsx",
+    "sha256": "6cb230cebe663dc240c85ebd6a7c406b5cbb0619754d2aae3a117f29cd7f0d28",
+    "title": "Financial summary and budget allocation",
+    "author": "Microsoft Corporation",
+    "license": "MIT",
+    "licenseUrl": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/LICENSE"
+  },
+  {
+    "id": "first-quarter.xlsx",
+    "format": "xlsx",
+    "url": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/packages/markitdown-ocr/tests/ocr_test_data/xlsx_image_middle.xlsx",
+    "sha256": "e215569cd63046cfbc595c211efb55b300917c516cde2da457a53e70c64630cf",
+    "title": "Q1 report and expense breakdown",
+    "author": "Microsoft Corporation",
+    "license": "MIT",
+    "licenseUrl": "https://raw.githubusercontent.com/microsoft/markitdown/3ad018d01cdd2227f8e0942c18b199df547503b5/LICENSE"
+  }
+]

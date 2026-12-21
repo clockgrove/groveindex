@@ -1,0 +1,873 @@
+[
+  {
+    "kind": "literal",
+    "query": "Who wrote the AutoGen paper with Qingyun Wu?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["AutoGen: Enabling Next-Gen LLM Applications via Multi-Agent Conversation"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can I check the order of the researchers credited on the manuscript?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["AutoGen: Enabling Next-Gen LLM Applications via Multi-Agent Conversation"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How does the paper define AutoGen in its abstract?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Abstract"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which applications beyond coding did the authors study, according to the abstract?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Abstract"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Does the article say I can describe how the bots should talk in plain English?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Abstract"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Where does the paper summarize the roles of LLMs, human inputs and tools?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Abstract"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What evidence of practical use do the authors offer in their opening summary?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Abstract"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What does the paper cite Liang et al. for?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How does the introduction connect multiple agents with divergent thinking?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which earlier work suggests a team can make answers more accurate?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where do the researchers explain why one assistant may no longer be enough?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What examples of LLM abilities do the authors attribute to Yao and colleagues?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What three reasons support the feasibility of multi-agent conversations?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Why do the authors think a language model can learn from criticism during a discussion?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How could two copies of the same model bring different skills to a team?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Why does the article mention GPT-4 when discussing feedback?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where do the authors argue for dividing difficult jobs into manageable steps?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What two design questions does the paper raise about reusable agents and a unified interface?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Does the article consider both fixed and changing discussion patterns?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Where does the paper contrast single-turn with multi-turn dialogs?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which part of the manuscript explains why a programmer might want to choose how much a person participates?",
+    "answers": [
+      {
+        "id": "autogen-paper.docx",
+        "anchor": {
+          "section": ["Introduction > d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What is the status of authentication in the feature table?",
+    "answers": [
+      {
+        "id": "feature-status.docx",
+        "anchor": {
+          "section": ["Complex Document"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Is the protection that scrambles our data switched on?",
+    "answers": [
+      {
+        "id": "feature-status.docx",
+        "anchor": {
+          "section": ["Complex Document"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which features are listed just before the security notice?",
+    "answers": [
+      {
+        "id": "feature-status.docx",
+        "anchor": {
+          "section": ["Complex Document"]
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Who is listed after Doug Burger on the AutoGen title slide?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where in the presentation can I find the full list of contributors?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which slide describes AutoGen as an open-source framework?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Does the deck say the assistants can be tailored to different jobs?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which slide lists mathematics and operations research as application domains?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can you find the slide that explains how people and software can work together?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Where in the presentation is the first page of the arXiv paper pictured?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What are the headings in the table on the parsing slide?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 3
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What is the last value in ColF in the presentation table?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 3
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which slide has a long identifier in place of the number ten?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 3
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What years does the Series 1 chart cover?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 4
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where in the deck can I see how the plotted values change over four years?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 4
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which slide includes a nested shape and two comments?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 5
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where is there a reply beneath the second remark in the presentation?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 5
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which slide labels its image caption as human-written?",
+    "answers": [
+      {
+        "id": "autogen-slides.pptx",
+        "anchor": {
+          "slide": 6
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What were January sales in the annual report?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Complex Report",
+          "range": "A4:B4"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How many did we sell in the second month of 2024?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Complex Report",
+          "range": "A5:B5"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which of the first two months had better results in 2024?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Complex Report",
+          "range": "A4:B5"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What total does the annual sales report show?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Complex Report",
+          "range": "A7:B7"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How many new customers are in the annual report?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Customers",
+          "range": "A3:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What share of our buyers stayed with us?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Customers",
+          "range": "A4:B4"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How much revenue came from the North?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Regions",
+          "range": "A4:B4"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What did the southern territory bring in?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Regions",
+          "range": "A5:B5"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which part of the country earned more in the annual breakdown?",
+    "answers": [
+      {
+        "id": "annual-report.xlsx",
+        "anchor": {
+          "sheet": "Regions",
+          "range": "A4:B5"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How many units of Widget A sold in Q1?",
+    "answers": [
+      {
+        "id": "widget-sales.xlsx",
+        "anchor": {
+          "sheet": "Sales Q1",
+          "range": "A2:B2"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What was the actual first-quarter figure for the B model?",
+    "answers": [
+      {
+        "id": "widget-sales.xlsx",
+        "anchor": {
+          "sheet": "Sales Q1",
+          "range": "A3:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which widget outsold the other at the start of the year?",
+    "answers": [
+      {
+        "id": "widget-sales.xlsx",
+        "anchor": {
+          "sheet": "Sales Q1",
+          "range": "A2:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What are the projected sales of Widget A for Q2?",
+    "answers": [
+      {
+        "id": "widget-sales.xlsx",
+        "anchor": {
+          "sheet": "Forecast Q2",
+          "range": "A2:B2"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How many of the B version do we expect to move next quarter?",
+    "answers": [
+      {
+        "id": "widget-sales.xlsx",
+        "anchor": {
+          "sheet": "Forecast Q2",
+          "range": "A3:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What gap do we predict between the two products in the second quarter?",
+    "answers": [
+      {
+        "id": "widget-sales.xlsx",
+        "anchor": {
+          "sheet": "Forecast Q2",
+          "range": "A2:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What is the total revenue on the financial summary?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Sheet",
+          "range": "A2:B2"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How high are the total expenses in the financial summary?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Sheet",
+          "range": "A3:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Out of half a million in receipts how much did we clear?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Sheet",
+          "range": "A4:B4"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where can I reconcile gross income with costs and net earnings in the budget workbook?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Sheet",
+          "range": "A2:B4"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Where is the signature line on the financial summary?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Sheet",
+          "range": "A10:B10"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How much have we set aside to promote our products?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Budget",
+          "range": "A2:B2"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What is the R&D budget allocation?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Budget",
+          "range": "A3:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How much is budgeted for operations?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Budget",
+          "range": "A4:B4"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which department gets the biggest slice of the spending plan?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Budget",
+          "range": "A2:B4"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Where does the person authorizing the spending plan sign off?",
+    "answers": [
+      {
+        "id": "financial-summary.xlsx",
+        "anchor": {
+          "sheet": "Budget",
+          "range": "A10:B10"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How much revenue does the Q1 report list?",
+    "answers": [
+      {
+        "id": "first-quarter.xlsx",
+        "anchor": {
+          "sheet": "Revenue",
+          "range": "A3:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What fraction of each dollar did we keep in the first quarter?",
+    "answers": [
+      {
+        "id": "first-quarter.xlsx",
+        "anchor": {
+          "sheet": "Revenue",
+          "range": "A8:B8"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Where can I see both Q1 revenue and profit margin?",
+    "answers": [
+      {
+        "id": "first-quarter.xlsx",
+        "anchor": {
+          "sheet": "Revenue",
+          "range": "A3:B8"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What expenses are listed in the Q1 breakdown?",
+    "answers": [
+      {
+        "id": "first-quarter.xlsx",
+        "anchor": {
+          "sheet": "Expenses",
+          "range": "A3:B3"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How much money did we manage to save in the first three months?",
+    "answers": [
+      {
+        "id": "first-quarter.xlsx",
+        "anchor": {
+          "sheet": "Expenses",
+          "range": "A8:B8"
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can I compare the amount spent with the amount saved in the quarterly breakdown?",
+    "answers": [
+      {
+        "id": "first-quarter.xlsx",
+        "anchor": {
+          "sheet": "Expenses",
+          "range": "A3:B8"
+        }
+      }
+    ]
+  }
+]

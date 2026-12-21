@@ -1,0 +1,42 @@
+[
+  {
+    "id": "linn.pdf",
+    "format": "scan",
+    "url": "https://raw.githubusercontent.com/ocrmypdf/OCRmyPDF/2db21097f9155629df261787d98bd7ff578c9340/tests/resources/linn.pdf",
+    "sha256": "e923f6e8e036185f8f2aae5f7fdeefd8ac658d627cebd4ebf630de4cbf0a2d64",
+    "title": "The LinnSequencer — 32 Track MIDI Sequence Recorder",
+    "author": "© 1985 Forat Electronics",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/"
+  },
+  {
+    "id": "data-transformation.pdf",
+    "format": "pdf",
+    "url": "https://raw.githubusercontent.com/rstudio/cheatsheets/1e5e2bd9b63d49237f9191684c4cfabaeb130783/data-transformation.pdf",
+    "sha256": "fa3181097107ad33ef4cd0aec31c936b6264415dd6727b9814f8992a7ecc1a86",
+    "title": "Data transformation with dplyr",
+    "author": "Posit Software, PBC",
+    "license": "CC BY-SA (PDF footer), CC BY 4.0 (repository)",
+    "licenseUrl": "https://raw.githubusercontent.com/rstudio/cheatsheets/1e5e2bd9b63d49237f9191684c4cfabaeb130783/LICENSE"
+  },
+  {
+    "id": "data-visualization.pdf",
+    "format": "pdf",
+    "url": "https://raw.githubusercontent.com/rstudio/cheatsheets/1e5e2bd9b63d49237f9191684c4cfabaeb130783/data-visualization.pdf",
+    "sha256": "df06dd1a3ae99a4332d0e68fd35204b5d14c86add55965d7210d2d56f811c2d7",
+    "title": "Data visualization with ggplot2",
+    "author": "Posit Software, PBC",
+    "license": "CC BY-SA (PDF footer), CC BY 4.0 (repository)",
+    "licenseUrl": "https://raw.githubusercontent.com/rstudio/cheatsheets/1e5e2bd9b63d49237f9191684c4cfabaeb130783/LICENSE"
+  },
+  {
+    "id": "lubridate.pdf",
+    "format": "pdf",
+    "url": "https://raw.githubusercontent.com/rstudio/cheatsheets/1e5e2bd9b63d49237f9191684c4cfabaeb130783/lubridate.pdf",
+    "sha256": "2099cd5a913f9bc23c73a5214e6efbaa9c7795ee16c099f9cb54077b7b3f190d",
+    "title": "Dates and times with lubridate",
+    "author": "Posit Software, PBC",
+    "license": "CC BY-SA (PDF footer), CC BY 4.0 (repository)",
+    "licenseUrl": "https://raw.githubusercontent.com/rstudio/cheatsheets/1e5e2bd9b63d49237f9191684c4cfabaeb130783/LICENSE"
+  }
+]
