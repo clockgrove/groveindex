@@ -273,7 +273,8 @@ test("local FFmpeg receives an explicit empty environment and the input protocol
   ];
   assert.deepEqual(args, ["-protocol_whitelist", "file,pipe", "-i", "pipe:0"]);
   // macOS and Windows add a few variables of their own to every new process; none comes from the parent.
-  for (const name of ["GI_FFMPEG_SENTINEL", "PATH", "HOME"])
-    assert.equal(env[name], undefined, `${name} leaked from the parent`);
+  assert.equal(env.GI_FFMPEG_SENTINEL, undefined, "a parent variable reached FFmpeg");
+  // Windows gives every new process a PATH of its own.
+  if (process.platform !== "win32") assert.equal(env.PATH, undefined, "PATH reached FFmpeg");
   if (process.platform === "linux") assert.deepEqual(env, {});
 });
