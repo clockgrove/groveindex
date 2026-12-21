@@ -1,0 +1,602 @@
+[
+  {
+    "kind": "literal",
+    "query": "How many MIDI channels can I choose from for each LinnSequencer track?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What is the note capacity of a LinnSequencer disk?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What happens when I hold a note with REPEAT on?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Can I turn off timing correction when recording a sequence?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which two buttons do I press to start recording on the LinnSequencer?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I use ERASE to remove one wrong note?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What does CREATE SONG do with the individual sequences?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can I change the key of the entire arrangement in one go on the Linn?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Will another take on the same part wipe out what I played earlier?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can this music recorder follow an external film clock with an add-on?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Does the device capture how hard I hit the keys and when I use the pedal?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I reuse the opening verse later in my arrangement without playing it again?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How long can a single continuous performance be in measures?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Can I make the ending loop forever while I bring the volume down?",
+    "answers": [
+      {
+        "id": "linn.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I sort rows in descending order with arrange?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I pick a random sample using slice_sample?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which dplyr helper selects columns whose names start with a given string?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How do I get a single variable out of a table as a vector?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "What can I use to move a field to the front without listing all the other fields?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I keep just one copy of each repeated record?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How does an anti_join differ from a semi_join?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Which join keeps all rows from both tables?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I convert row names to a column in R?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I look up the previous observation in a series?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which function picks the first available value when several fields have gaps?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I stack two datasets vertically instead of making the result wider?",
+    "answers": [
+      {
+        "id": "data-transformation.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I save the last plot with ggsave?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What aesthetics do I need for a violin plot?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I add a horizontal reference line with geom_hline?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How do I display a cloud of points as counts in six-sided bins?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which layer draws a shaded band between an upper and a lower bound?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I put words in little boxes next to observations on my chart?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I use facet_grid to split the plot into rows by year?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "Where is the example of a Blues palette with scale_fill_brewer?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How can I change the x axis label with labs?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I swap the horizontal and vertical axes without rewriting the data mapping?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I spread out dots that sit exactly on top of each other?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which coordinate system lets me arrange values around a circle?",
+    "answers": [
+      {
+        "id": "data-visualization.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I parse dates in day-month-year order with lubridate?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How can I check whether a date is in a leap year?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What is the difference between with_tz and force_tz?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I tell if the clocks have been put forward for summer at a particular instant?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which R function tells me whether a timestamp falls before noon?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How do I get the number of the ISO week for a given day?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 1
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How can I use add_with_rollback to add a month to January 31?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "What is the difference between a period and a duration in lubridate?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "literal",
+    "query": "How do I turn a period into seconds?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "Which function tells me if two spans of time have an endpoint in common?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I swap the beginning and end of a stretch of time?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  },
+  {
+    "kind": "paraphrase",
+    "query": "How can I move a whole date window back by one day?",
+    "answers": [
+      {
+        "id": "lubridate.pdf",
+        "anchor": {
+          "page": 2
+        }
+      }
+    ]
+  }
+]
