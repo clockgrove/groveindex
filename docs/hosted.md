@@ -67,9 +67,9 @@ Prefix a model below with `cloudflare/` for its GroveIndex id. Each link gives C
 
 Use the per-input maximum where Cloudflare gives one. For example, BGE Base accepts 512 tokens per input even though its context window is 153,600. Cloudflare lists only a context window for BGE-M3. The [BGE-M3 model card](https://huggingface.co/BAAI/bge-m3) gives an 8,192-token sequence length and the vector size. The [Qwen model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) supplies the vector size and [PLaMo's](https://huggingface.co/pfnet/plamo-embedding-1b) supplies both size and context.
 
-Workers AI can silently truncate long Qwen inputs. Before sending any request, `embedTexts()` checks every text against the model's catalog limit (`contextTokens`). It uses your `countTokens` function if supplied. Otherwise it counts UTF-8 bytes, a conservative estimate that can reject text that would fit. If any text exceeds the limit, the whole call fails with `invalid_input`. The same error covers a context limit rejection from EmbeddingGemma 2 (Cloudflare code 8007).
+Workers AI can silently truncate long Qwen inputs. Before sending any request, `embedTexts()` checks every text against the model's catalog limit (`contextTokens`). The CLI and library count tokens locally with the model's bundled tokenizer. No download is needed. In the library, you can override this check's token counter by passing `countTokens`. If any text exceeds the limit, the whole call fails with `invalid_input`. The same error covers a context limit rejection from EmbeddingGemma 2 (Cloudflare code 8007).
 
-EmbeddingGemma 2 counts media against the same token budget as text. Cloudflare gives approximate media token counts. `pending()` reports `"unknown"` when the exact token count is unavailable, including for media. For text, pass the model's tokenizer as `countTokens` to price a sync before sending it.
+EmbeddingGemma 2 counts media against the same token budget as text. Cloudflare gives approximate media token counts. `pending()` reports `"unknown"` when the exact token count is unavailable, including for media. The bundled tokenizers only check input limits. For text, pass the model's tokenizer as `countTokens` to price a sync before sending it.
 
 ## Bedrock
 

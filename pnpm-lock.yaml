@@ -177,6 +177,9 @@ importers:
       '@hono/node-server':
         specifier: 2.1.13
         version: 2.1.13(hono@5.0.3)
+      '@huggingface/tokenizers':
+        specifier: 0.2.0
+        version: 0.2.0
       '@huggingface/transformers':
         specifier: 4.3.2
         version: 4.3.2(@types/node@24.19.5)

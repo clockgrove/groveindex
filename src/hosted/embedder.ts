@@ -359,9 +359,12 @@ class Hosted implements HostedEmbedder {
 
   async embedTexts(texts: string[]): Promise<Float32Array[]> {
     // Workers AI can silently truncate. Check all texts before any concurrent batch spends.
-    if (this.#contextTokens !== undefined) {
+    if (this.#contextTokens !== undefined && texts.length > 0) {
+      const countTokens =
+        this.countTokens ??
+        (await import("./cloudflare-tokens.ts")).cloudflareTokenCounter(this.hosted.model);
       for (const text of texts) {
-        const count = this.countTokens ? this.countTokens(text) : Buffer.byteLength(text);
+        const count = countTokens(text);
         if (!Number.isSafeInteger(count) || count < 0) {
           throw new GroveIndexError(
             "invalid_input",
@@ -373,7 +376,7 @@ class Hosted implements HostedEmbedder {
             details: {
               contextTokens: this.#contextTokens,
               count,
-              unit: this.countTokens ? "tokens" : "bytes",
+              unit: "tokens",
             },
           });
         }

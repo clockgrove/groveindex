@@ -168,23 +168,52 @@ describe("Cloudflare Workers AI", () => {
     await assert.rejects(client.embedTexts(["short", long]), {
       code: "invalid_input",
       message: "Cloudflare input too long",
-      details: { contextTokens: 8192, count: 540000, unit: "bytes" },
+      details: { contextTokens: 8192, count: 100003, unit: "tokens" },
     });
     assert.equal(calls.length, 0);
   });
 
-  it("checks UTF-8 bytes or exact tokens against the catalog limit", async () => {
+  it("counts BGE tokens including CLS and SEP before dispatch, even above 512 bytes", async () => {
+    const { calls, fetch } = replay(replies.unauthorized, replies.unauthorized);
+    const client = hostedEmbedder({ ...options, vendor: "baai", model: "bge-base-en-v1.5", fetch });
+    const words = (n: number) => Array(n).fill("hello").join(" ");
+    for (const text of [words(100), words(510)]) {
+      await assert.rejects(client.embedTexts([text]), { code: "credential_missing" });
+      assert.deepEqual(await calls.at(-1)!.json(), { text: [text] });
+    }
+    await assert.rejects(client.embedTexts([words(511)]), {
+      code: "invalid_input",
+      details: { contextTokens: 512, count: 513, unit: "tokens" },
+    });
+    assert.equal(calls.length, 2);
+  });
+
+  it("preflights the other BGE and PLaMo models offline", async () => {
+    for (const [vendor, model] of [
+      ["baai", "bge-small-en-v1.5"],
+      ["baai", "bge-large-en-v1.5"],
+      ["baai", "bge-m3"],
+      ["pfnet", "plamo-embedding-1b"],
+    ] as const) {
+      const { calls, fetch } = replay(replies.unauthorized);
+      const client = hostedEmbedder({ ...options, vendor, model, fetch });
+      await assert.rejects(client.embedTexts(["example"]), { code: "credential_missing" });
+      assert.equal(calls.length, 1);
+    }
+  });
+
+  it("checks Qwen tokens or an explicit counter against the catalog limit", async () => {
     const { calls, fetch } = replay(replies["qwen-ok"], replies["qwen-ok"]);
     const client = hostedEmbedder({ ...options, fetch });
-    const boundary = "é".repeat(4096);
+    const boundary = "é".repeat(8191);
     await client.embedTexts([boundary]);
     await assert.rejects(client.embedTexts([boundary + "x"]), {
       code: "invalid_input",
-      details: { contextTokens: 8192, count: 8193, unit: "bytes" },
+      details: { contextTokens: 8192, count: 8193, unit: "tokens" },
     });
     const counted = hostedEmbedder({ ...options, fetch, countTokens: (text) => text.length });
-    await counted.embedTexts([boundary + boundary]);
-    await assert.rejects(counted.embedTexts([boundary + boundary + "x"]), {
+    await counted.embedTexts([boundary + "x"]);
+    await assert.rejects(counted.embedTexts([boundary + "xx"]), {
       code: "invalid_input",
       details: { contextTokens: 8192, count: 8193, unit: "tokens" },
     });
