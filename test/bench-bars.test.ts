@@ -38,8 +38,8 @@ describe("bars in docs/bench.md", () => {
       new URL("../docs/bench.md", import.meta.url),
       "utf8",
     );
-    assert.match(text, /\| look-pixel16 +\| By look: recall@10 on 16-px pixel art +\|/);
-    assert.match(text, /inventory-full\.csv/);
+    assert.match(text, /\| look-pixel16 +\| By look: recall@10 on pixel art +\|/);
+    assert.match(text, /sources\.json/);
     assert.match(text, /LanceStore/);
   });
 
