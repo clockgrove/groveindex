@@ -158,6 +158,23 @@ After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP
 
 Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9495) and MRR (0.6281 before reranking, 0.6354 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and anchor accuracy.
 
+### Compare a local text endpoint on the fixture
+
+After setup, start an [OpenAI-compatible local embedding server](hosted.md) and use its base URL and model name. The comparison builds two fresh indexes of the same two Markdown files, first with the installed default MiniLM and then with the endpoint. Both runs use only the selected text encoder and omit reranking. Each prints one JSON report with scores under `byMode`.
+
+```sh
+node bench/documents/compare.ts --fixture --text-url http://127.0.0.1:11434/v1 --text-model multilingual-e5-small
+```
+
+At `1308266` on Linux with Node 26.15.0, both encoders ran on CPU and returned 384-dimensional vectors. A temporary Node HTTP server served the [pinned multilingual E5 model](../bench/documents/candidates.json) on loopback. To match its configuration, load that candidate with [`loadTextModel`](../src/text-model.ts) and pass the input strings from each `POST /v1/embeddings` to `embedTexts` unchanged, without query or passage prefixes.
+
+| Text encoder            | Route    | Quantized ONNX bytes | Vector recall@10 | Vector MRR | Vector anchor accuracy |
+| ----------------------- | -------- | -------------------: | ---------------: | ---------: | ---------------------: |
+| `all-MiniLM-L6-v2`      | Default  |           22,972,370 |             1.00 |       1.00 |                   1.00 |
+| `multilingual-e5-small` | Endpoint |          118,308,185 |             1.00 |       1.00 |                   1.00 |
+
+Hybrid and keyword search also returned the answering section first for both literal queries. With only two documents, both fit inside the top ten. The fixture checks that the endpoint works end to end, but cannot establish a quality advantage for the larger model.
+
 ## Media bench
 
 The media bench measures GroveIndex search on sounds, speech and short videos. Each clip has a kind: `sound`, `speech` or `video`. It lives in `bench/media/`.
