@@ -7,7 +7,7 @@ import type { CollectionInfo } from "./collections.ts";
 import { searchPage } from "./search-page.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { PassageModel } from "./passages.ts";
-import type { EmbedderInput } from "./embedder.ts";
+import type { EmbedderInput, LocalEndpoint } from "./embedder.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
 import { imagePixels, mediaSeconds } from "./hosted/media.ts";
@@ -423,6 +423,8 @@ export interface IndexStatus {
   collection: string;
   backend: string;
   embedder: EmbedderIdentity;
+  /** The endpoint that made the stored text vectors. */
+  localEndpoint?: LocalEndpoint & { dimension: number };
   recordedEmbedder: { id: string; revision: string; dimension: number } | null;
   documents: number;
   builtFrom: BuiltFrom | null;

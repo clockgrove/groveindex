@@ -115,6 +115,7 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   id: e.id,
   revision: e.revision,
   dimension: e.dimension,
+  ...(e.localEndpoint && { localEndpoint: e.localEndpoint }),
   ...(hostedOf(e) ? { retention: hostedOf(e)?.retention } : {}),
 });
 

@@ -13,6 +13,7 @@ import { RemoteIndex } from "./remote-index.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
+import { localTextEmbedder } from "./local-endpoint.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
@@ -55,6 +56,11 @@ interface Globals extends SurfaceOptions {
   embedderProfile?: string;
   dimension?: string;
   region?: string;
+  textUrl?: string;
+  textModel?: string;
+  textKeyEnv?: string;
+  textDimension?: string;
+  allowPublicText?: boolean;
   space?: unknown;
   spaceKeyEnv?: string;
   spaceDimension?: string;
@@ -209,7 +215,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     store: storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") },
     collection: o.collection,
     embedder: o.embedder,
-    spaces: o.spaces,
+    spaces: o.textEndpoint ? [await localTextEmbedder(o.textEndpoint)] : o.spaces,
     models: o.models,
     speech: o.speech,
     language: o.language,
@@ -306,6 +312,11 @@ function build(io: Io): Command {
     .option("--space-key-env <name>", "environment variable holding the hosted space's key")
     .option("--space-dimension <n>", "the hosted space's vector dimension")
     .option("--space-region <region>", "the hosted space's region")
+    .option("--text-url <url>", "OpenAI-compatible local embeddings base URL, including /v1")
+    .option("--text-model <name>", "model served at --text-url instead of MiniLM")
+    .option("--text-key-env <name>", "environment variable holding the text server's key")
+    .option("--text-dimension <n>", "expected text vector length (default: probe the server)")
+    .option("--allow-public-text", "allow sending text to a server outside the local network")
     .option(
       "--ffmpeg <path>",
       "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
@@ -391,6 +402,34 @@ function build(io: Io): Command {
         `Unknown speech model "${g.speech}".`,
         `Choose one of: ${SPEECH_MODELS.join(", ")}.`,
       );
+    }
+    if (
+      g.textUrl !== undefined ||
+      g.textModel !== undefined ||
+      g.textKeyEnv !== undefined ||
+      g.textDimension !== undefined ||
+      g.allowPublicText
+    ) {
+      if (!g.textUrl || !g.textModel) throw invalid("Give both --text-url and --text-model.");
+      if (
+        g.remote !== undefined ||
+        g.space !== undefined ||
+        (g.embedder !== "siglip2" && g.embedder !== "scripted")
+      ) {
+        throw invalid(
+          "--text-url requires a local index and local media embedder without --space.",
+        );
+      }
+      g.textEndpoint = {
+        baseURL: g.textUrl,
+        model: g.textModel,
+        keyEnv: g.textKeyEnv,
+        dimension:
+          g.textDimension === undefined
+            ? undefined
+            : parseCount("--text-dimension", g.textDimension),
+        allowPublic: g.allowPublicText,
+      };
     }
     const name: unknown = g.embedder;
     if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
@@ -834,9 +873,13 @@ function build(io: Io): Command {
                 ? `baseline ${name}: installed`
                 : `baseline ${name}: missing (run gidx setup)`,
             ),
-            ...(s.baseline
-              ? [`local text: ${s.baseline.pieces.text.title} ${s.baseline.pieces.text.version}`]
-              : []),
+            ...(s.localEndpoint
+              ? [
+                  `${s.localEndpoint.local ? "local" : "public"} text: ${s.localEndpoint.host} ${s.localEndpoint.model} (${s.localEndpoint.dimension} dimensions)`,
+                ]
+              : s.baseline
+                ? [`local text: ${s.baseline.pieces.text.title} ${s.baseline.pieces.text.version}`]
+                : []),
             ...(s.decoders ?? []).map((d) =>
               d.found
                 ? `decoder ${d.name}: ${d.path ?? "built in"}`

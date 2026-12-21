@@ -7,6 +7,26 @@ export OPENAI_API_KEY=...   # your key, read only from this variable
 gidx index ~/documents --embedder openai/openai/text-embedding-3-large --embedder-key-env OPENAI_API_KEY --allow-retention
 ```
 
+## Local model servers
+
+For a local index, you can replace the MiniLM passage encoder with a model served by Ollama, LM Studio, vLLM or llama.cpp. The server must accept a batch of strings at `POST /embeddings` relative to its OpenAI-compatible base URL and return one floating-point vector per input. Use the model name shown by the server.
+
+Install the optional OpenAI SDK provider alongside GroveIndex. For example, in a project with GroveIndex installed, start Ollama, then run:
+
+```sh
+npm install @ai-sdk/openai@4.0.141
+ollama pull qwen3-embedding:4b
+npx gidx setup
+npx gidx index ~/documents --text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:4b
+npx gidx find "quarterly budget" --folder ~/documents --text-url http://127.0.0.1:11434/v1 --text-model qwen3-embedding:4b
+```
+
+Use the same options whenever you reopen the index. Add `--text-key-env MODEL_SERVER_KEY` if the server requires a bearer key, with the key in that variable. GroveIndex sends document and transcript passages and embeds word queries automatically. SigLIP 2 and CLAP still handle media search, and the default local cross-encoder still reranks hits.
+
+If the server is down, `unavailable` names the endpoint. After changing the URL, model or vector dimension, run `gidx index --rebuild` with the new options. Rebuild manually if the server replaces weights under the same model name and dimension.
+
+Check [what leaves the machine](privacy.md) before using another host. This route needs neither `--allow-retention` nor `--embed-query`. See the [CLI flags](cli.md#global-options) and [library example](library.md#embedders-and-transcribers).
+
 ## Choose one
 
 GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-large`) with exactly one of `--embedder-key-env <NAME>`, the variable that holds its key, and `--embedder-profile <name>`, the AWS profile for a `bedrock` embedder, and optionally `--dimension <n>` and `--region <region>` (required for `bedrock`); `gidx find --embed-query` also sends the query to it. From TypeScript:
