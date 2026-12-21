@@ -20,6 +20,7 @@ import { GroveIndexError } from "./errors.ts";
 import { serverScope } from "./sandbox.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
+import { checkTerms, parseWhere } from "./where.ts";
 import type { ViewKind } from "./source.ts";
 import {
   CAPABILITIES_PATH,
@@ -81,10 +82,10 @@ const byteless = (v: SyncView): boolean =>
 const blobKindOf = (kind: ViewKind | undefined): "image" | "audio" =>
   modalityOf(kind) === "audio" ? "audio" : "image";
 
-async function readView(
+async function readBlob(
   source: BlobSource,
-  p: { id: string; view: string; sha256: string },
-): Promise<string> {
+  p: { id?: string; view?: string; sha256: string },
+): Promise<Uint8Array> {
   const read = await source.read(p.sha256);
   if (!read.found && read.reason === "mismatch") {
     throw new GroveIndexError("hash_mismatch", `The blob source's bytes for ${p.sha256} differ.`, {
@@ -101,7 +102,14 @@ async function readView(
       },
     );
   }
-  return toBase64(read.bytes);
+  return read.bytes;
+}
+
+async function readView(
+  source: BlobSource,
+  p: { id: string; view: string; sha256: string },
+): Promise<string> {
+  return toBase64(await readBlob(source, p));
 }
 
 async function resolvePut(
@@ -259,7 +267,6 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       const byName = new Map<string, CollectionInfo>();
       const allowed = c.var.key.collections;
       for (const [name, index] of c.var.tenant.indexes) {
-        if (allowed && !allowed.includes(name)) continue;
         for (const info of await index.collections()) {
           if (allowed && !allowed.includes(info.name)) continue;
           if (info.name === name || !byName.has(info.name)) byName.set(info.name, info);
@@ -318,17 +325,24 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     const access = key.baseFilter?.map((term) => ({ ...term, access: true }));
     const selected = "collections" in parsed.data ? parsed.data.collections : undefined;
     if (selected?.some((name) => !permits(key, op, name))) return forbidden();
-    if (access) {
+    const where = "where" in parsed.data ? parsed.data.where : undefined;
+    const filter = "filter" in parsed.data ? parsed.data.filter : undefined;
+    if (access || where !== undefined || filter?.length) {
       for (const name of selected ?? [collection]) {
         const target = tenant.indexes.get(name);
-        if (target) checkAccessFields(key, (await tenant.served(target).describe()).fields);
+        if (!target) continue;
+        const { fields } = await tenant.served(target).describe();
+        if (access) checkAccessFields(key, fields);
+        // Local where resolution also discovers sidecars, including those on hidden rows.
+        if (where !== undefined) parseWhere(where, fields);
+        if (filter) checkTerms(filter, fields);
       }
     }
     const body = (
       access
         ? {
             ...parsed.data,
-            filter: [...access, ...("filter" in parsed.data ? (parsed.data.filter ?? []) : [])],
+            filter: [...access, ...(filter ?? [])],
           }
         : parsed.data
     ) as never;
@@ -371,26 +385,21 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       case "list":
         return c.json(await index.list(body));
       case "media": {
-        const { sha256 } = body as RequestBodies["media"];
-        if (tenant.blobs && (await index.hasMedia?.({ sha256, filter: access }))) {
-          const blob = await tenant.blobs.read(sha256);
-          if (blob.found)
-            return new Response(new Uint8Array(blob.bytes), {
-              headers: { "Content-Type": "application/octet-stream" },
-            });
+        const request = body as RequestBodies["media"];
+        if (!tenant.blobs || !(await index.hasMedia?.(request))) {
+          return fail("hash_unresolvable", "No such media.", 404);
         }
-        return fail("hash_unresolvable", "No such media.", 404);
-      }
-      case "example-vector":
-        return c.json({
-          vector: await index.exampleVector(
-            (body as { example: never }).example,
-            (body as { space?: string }).space,
-            (body as { embedQuery?: boolean }).embedQuery === true
-              ? { embedQuery: true }
-              : undefined,
-          ),
+        const bytes = await readBlob(tenant.blobs, { sha256: request.sha256 });
+        return new Response(new Uint8Array(bytes), {
+          headers: { "Content-Type": "application/octet-stream" },
         });
+      }
+      case "example-vector": {
+        const { example, space, embedQuery, filter } = body as RequestBodies["example-vector"];
+        return c.json({
+          vector: await index.exampleVector(example, space, { embedQuery, filter }),
+        });
+      }
       case "rank":
         return c.json(await index.rank(body));
       case "put": {

@@ -146,7 +146,7 @@ test("10,000 bad credentials give the same refusal without opening or writing an
   assert.deepEqual(await readdir(dir, { recursive: true }), files);
 });
 
-test("ANDed filters hide ids, URIs and hashes exactly as before insertion", async (t) => {
+async function filteredMedia(t: TestContext) {
   const { dir, index } = await fixture(t);
   const key = createKey({
     scope: "read",
@@ -196,6 +196,49 @@ test("ANDed filters hide ids, URIs and hashes exactly as before insertion", asyn
   for (const id of ["visible", "hidden"]) await writeFile(join(root, "sha256", sha256Hex(id)), id);
   const visible = doc("visible", "public");
   await index.sync({ documents: [visible] });
+  return { request, visible, index, root, doc, missing, changed };
+}
+
+test("server rejects where fields found only on hidden sidecars", async (t) => {
+  const { request, index, doc, visible } = await filteredMedia(t);
+  const before = await request("list", { where: "tempo=100" });
+  assert.equal(before.status, 400);
+  assert.equal(JSON.parse(before.text).error.code, "invalid_input");
+  await index.sync({
+    documents: [visible, { ...doc("hidden", "private"), sidecar: { tempo: 100 } }],
+  });
+  assert.deepEqual(await request("list", { where: "tempo=100" }), before);
+});
+
+test("media request filters narrow visibility before reading bytes", async (t) => {
+  const { request } = await filteredMedia(t);
+  const sha256 = sha256Hex("visible");
+  const excluded = await request("media", {
+    sha256,
+    filter: [{ field: "kind", op: "=", value: "private" }],
+  });
+  assert.deepEqual(excluded, await request("media", { sha256: sha256Hex("unknown") }));
+  const invalid = await request("media", {
+    sha256,
+    filter: [{ field: "undeclared", op: "=", value: "public" }],
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(JSON.parse(invalid.text).error.code, "invalid_input");
+});
+
+test("visible media reports blob source hash mismatch", async (t) => {
+  const { request, root } = await filteredMedia(t);
+  const sha256 = sha256Hex("visible");
+  await writeFile(join(root, "sha256", sha256), "wrong");
+  const response = await request("media", { sha256 });
+  assert.equal(response.status, 500);
+  const { error } = JSON.parse(response.text);
+  assert.equal(error.code, "hash_mismatch");
+  assert.equal(error.details.actual, sha256Hex("wrong"));
+});
+
+test("ANDed filters hide ids, URIs and hashes exactly as before insertion", async (t) => {
+  const { request, index, doc, visible, missing, changed } = await filteredMedia(t);
   const sha256 = sha256Hex("hidden");
   async function probes() {
     return Promise.all([

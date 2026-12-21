@@ -67,6 +67,25 @@ describe("listing collections over loopback HTTP", () => {
     );
   });
 
+  it("filters the shared store listing by returned collection name", async () => {
+    const dir = await tempDir("collections-remote-scoped");
+    dirs.push(dir);
+    const notes = await local(dir, "notes");
+    const logs = await local(dir, "logs");
+    await notes.put({ id: "a", markdown: "lantern" });
+    await logs.put({ id: "b", markdown: "harbour" });
+    const server = await startServer({
+      indexes: [notes],
+      keys: keys.map((key) => ({ ...key, collections: ["logs"] })),
+    });
+    servers.push(server);
+    const remote = await RemoteIndex.open({ url: server.url, keyVariable: VARIABLE });
+    assert.deepEqual(
+      await remote.collections(),
+      (await logs.collections()).filter((c) => c.name === "logs"),
+    );
+  });
+
   it("lists nothing for an empty store", async () => {
     const dir = await tempDir("collections-remote-empty");
     dirs.push(dir);

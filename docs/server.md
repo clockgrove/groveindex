@@ -97,7 +97,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `remove`         | `{ ids }`                              | `{ removed }`                  |
 | `get`            | `{ id, where?, filter? }`              | Stored document or `null`      |
 | `list`           | `{ limit?, offset?, where?, filter? }` | `{ documents, nextOffset? }`   |
-| `media`          | `{ sha256 }`                           | Raw bytes from the blob source |
+| `media`          | `{ sha256, filter? }`                  | Raw bytes from the blob source |
 | `rank`           | `{ ids, filter? }`                     | `RankResult`                   |
 | `status`         | `{ checkDrift? }`                      | `IndexStatus`                  |
 | `describe`       | `{}`                                   | `IndexDescription`             |
