@@ -11,7 +11,7 @@ Type "dog barking" and get the moment it barks. Hand it a photo and get the phot
 
 It runs entirely on your machine: use the `gidx` command line, give an agent its MCP tools, or call the TypeScript library. Hosted models come in only when you name them. To share one index between machines, there is also an [HTTP server](docs/server.md), which is a preview.
 
-The library, the commands, the MCP tools and the local index follow semantic versioning: [what 1.x keeps stable](docs/concepts.md#what-1x-keeps-stable). The HTTP server can still change in any minor release.
+GroveIndex is before 1.0, so a minor release can change any part of it. See [versions](docs/concepts.md#versions).
 
 ## Quick start
 

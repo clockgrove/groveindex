@@ -19,4 +19,4 @@ Never post secrets, credentials, tokens or personal data, yours or anyone else's
 
 ## Supported versions
 
-The latest 1.x release is supported: a fix is published as a new 1.x release. Report against that release or a later commit.
+The latest release is supported: a fix is published as a new release. Report against that release or a later commit.

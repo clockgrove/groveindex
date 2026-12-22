@@ -292,7 +292,7 @@ export class GroveIndexClient implements Index {
         "version_unsupported",
         `The server runs GroveIndex ${server}, which this client (${packageVersion}) cannot speak to.`,
         {
-          hint: "Use a client and a server of the same major version, or minor version before 1.0.",
+          hint: "Use a client and a server of the same major and minor version.",
           details: { client: packageVersion, server },
         },
       );
