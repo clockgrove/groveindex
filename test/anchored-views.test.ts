@@ -11,6 +11,8 @@ import { canonicalizePut } from "../src/push.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { viewsOf } from "../src/views.ts";
+import { convertFile } from "../src/parser.ts";
+import { xlsx } from "./helpers/documents.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/documents/", import.meta.url));
@@ -206,6 +208,37 @@ describe("spreadsheet views", () => {
     assert.equal(hit?.id, "inventory");
     assert.equal(hit.media, "text");
     assert.equal(hit.anchor && "range" in hit.anchor && hit.anchor.range, "A1:C7");
+  });
+
+  it("embeds a sheet's title once, and each row with the columns a header names", async () => {
+    const embedded = async (rows: string[][]) => {
+      const { document } = await convertFile(xlsx("Sheet", rows), { name: "a.xlsx" });
+      return viewsOf(document)
+        .map((v) => v.plain ?? v.text ?? "")
+        .join("\n");
+    };
+    const titled = await embedded([
+      ["Budget Allocation", ""],
+      ["Marketing", "$100,000"],
+      ["Research", "$150,000"],
+    ]);
+    assert.equal(titled.split("Budget Allocation").length, 2, titled);
+    assert.ok(!titled.includes("Marketing:"), titled);
+    assert.match(titled, /Research\W+\$150,000/);
+    const report = await embedded([
+      ["Annual Report", ""],
+      ["", ""],
+      ["Month", "Sales"],
+      ["Jan", "1000"],
+      ["Feb", "1200"],
+    ]);
+    assert.equal(report.split("Annual Report").length, 2, report);
+    const plain = await embedded([
+      ["Product", "Sales"],
+      ["Widget A", "100"],
+      ["Widget B", "150"],
+    ]);
+    assert.match(plain, /Product: Widget B; Sales: 150/);
   });
 });
 
