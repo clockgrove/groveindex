@@ -146,6 +146,39 @@ The scan group covers a single document, so its scores give limited evidence abo
 
 The same run measured 12,122 ms per MB of input during sync, including conversion and indexing, and 4,289 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
+### Text returned with a hit
+
+```sh
+node bench/documents/run.ts --context
+```
+
+The bars score which document and place come first. This run scores what a reader gets: whether the returned text holds the answer. Each question in the `*-queries.json` files quotes the words that answer it, and a hit answers when its document is the right one and its text holds every quote, whatever the punctuation and Markdown. The passage is a hit's `text`; the other rows are its [`context`](concepts.md#context) at each limit.
+
+The questions are split in two by the answer's document. The limit was chosen on one half, of 103 questions, and the other 97 check it. Characters are the mean the first hit returned.
+
+| Returned text    | Choosing: first hit | First three | Characters | Checking: first hit | First three | Characters |
+| ---------------- | ------------------: | ----------: | ---------: | ------------------: | ----------: | ---------: |
+| Passage          |               47.6% |       53.4% |        716 |               47.4% |       53.6% |        622 |
+| Context of 2,000 |               56.3% |       68.9% |      1,586 |               58.8% |       70.1% |      1,518 |
+| Context of 4,000 |               68.0% |       81.6% |      3,309 |               64.9% |       78.4% |      3,125 |
+| Context of 8,000 |               68.9% |       84.5% |      5,610 |               66.0% |       81.4% |      5,479 |
+
+An MCP `find` returns up to 8,000 characters, which puts answers first. 4,000 comes close at under 60% of the text.
+
+Context is drawn from five passages because that beats widening one. The best passage alone, widened to its page or section within 8,000 characters, answered 64.1% and 57.7% with the first hit, in about 3,000 characters.
+
+Longer passages did not help. With `nomic-embed-text-v1.5`, whose window is 8,192 tokens, and a context of 8,000 characters:
+
+| Passages embedded                                 | Choosing: first hit | First three | Checking: first hit | First three |
+| ------------------------------------------------- | ------------------: | ----------: | ------------------: | ----------: |
+| Up to 256 tokens, with title and headings         |               70.9% |       81.6% |               70.1% |       84.5% |
+| Up to 400 tokens, with title and headings         |               67.0% |       79.6% |               62.9% |       79.4% |
+| Up to 600 tokens, with title and headings         |               67.0% |       78.6% |               60.8% |       79.4% |
+| Up to 1,000 characters, without title or headings |               65.0% |       76.7% |               64.9% |       75.3% |
+| Up to 2,000 characters, without title or headings |               64.1% |       72.8% |               64.9% |       77.3% |
+
+The last row is how a model without a declared window is served.
+
 ### Compare text models
 
 After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP2 and CLAP models and downloads any missing [pinned candidates and cross-encoder](../bench/documents/candidates.json). Each candidate gets a fresh index of the same files. The comparison reports the quality of a search without reranking and with `ms-marco-MiniLM-L-6-v2`.

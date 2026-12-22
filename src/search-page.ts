@@ -1,11 +1,14 @@
-import type { FindQuery, StoredText, TextRequest } from "./contract.ts";
+import type { ContextPiece, FindQuery, StoredText, TextRequest } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
 import { documentText } from "./portable.ts";
 import type { Fields, FilterTerm, Row, Store } from "./store.ts";
 
+/** The hits on a page that does not say: fewer when each brings its context. */
+export const pageLimit = ({ limit, context }: FindQuery): number => limit ?? (context ? 10 : 20);
+
 export function searchPage(query: FindQuery) {
-  const limit = query.limit ?? 20;
+  const limit = pageLimit(query);
   const mode = query.mode ?? "hybrid";
   if (
     !Number.isSafeInteger(limit) ||
@@ -14,6 +17,8 @@ export function searchPage(query: FindQuery) {
     (query.minScore !== undefined && !Number.isFinite(query.minScore)) ||
     (query.passages !== undefined &&
       (!Number.isSafeInteger(query.passages) || query.passages < 1 || query.passages > 20)) ||
+    (query.context !== undefined &&
+      (!Number.isSafeInteger(query.context) || query.context < 0 || query.context > MAX_TEXT)) ||
     (query.include !== undefined &&
       (!Array.isArray(query.include) || query.include.some((field) => field !== "documentText")))
   )
@@ -55,8 +60,14 @@ export function passage(row: Row, words: string): string | undefined {
     if (row.viewKind !== "text" && row.viewKind !== "transcript") return undefined;
     if (row.view !== "") return text;
   }
-  if (text === undefined || text.length <= 512) return text;
+  if (text === undefined) return text;
+  const [start, end] = excerpt(text, words, 512);
+  return text.slice(start, end);
+}
 
+/** Where to cut `size` characters around the first of the words, on whole characters. */
+function excerpt(text: string, words: string, size: number): [start: number, end: number] {
+  if (text.length <= size) return [0, text.length];
   const lower = text.toLowerCase();
   let match = lower.indexOf(words.toLowerCase());
   if (match < 0) {
@@ -68,11 +79,11 @@ export function passage(row: Row, words: string): string | undefined {
       }
     }
   }
-  let start = Math.max(0, Math.min(text.length - 512, match - 128));
-  let end = start + 512;
+  let start = Math.max(0, Math.min(text.length - size, match - Math.floor(size / 4)));
+  let end = start + size;
   if (text.charCodeAt(start) >= 0xdc00 && text.charCodeAt(start) <= 0xdfff) start++;
   if (text.charCodeAt(end) >= 0xdc00 && text.charCodeAt(end) <= 0xdfff) end--;
-  return text.slice(start, end);
+  return [start, end];
 }
 
 /** The rows of one document that hold its text, in reading order; none when it has only a name and fields. */
@@ -201,4 +212,110 @@ export function textSlice(rows: Row[], request: TextRequest, overlaps: boolean):
     length: text.length,
     ...(end < text.length && { nextOffset: end }),
   };
+}
+
+/** How many of a document's matching passages its context is drawn from. */
+export const CONTEXT_PASSAGES = 5;
+
+/** The page, slide, sheet or section a passage lies in. */
+function placeOf({ anchor }: Row): string | undefined {
+  if (!anchor || "startS" in anchor) return undefined;
+  if ("page" in anchor) return `page ${anchor.page}`;
+  if ("sheet" in anchor) return `sheet ${anchor.sheet}`;
+  return JSON.stringify(anchor);
+}
+
+/**
+ * The text around a document's matching passages, `matched` best first: as many of them as fit in
+ * `limit` characters, then each widened to its page, slide, sheet or section, or to its neighbours
+ * when it has none. The pieces are in reading order and share no text. `rows` is the document's text
+ * in reading order.
+ */
+export function contextOf(
+  rows: Row[],
+  matched: Row[],
+  words: string,
+  limit: number,
+  overlaps: boolean,
+): ContextPiece[] {
+  const { text, starts } = joinText(rows, overlaps);
+  // A document's own text only repeats its passages, unless it has none.
+  const cut = rows.length > 1 && isDocumentTextRow(rows[0]!) ? 1 : 0;
+  const pieces = rows.slice(cut).map((row, i) => {
+    const start = starts[i + cut]!;
+    const next = starts[i + cut + 1] ?? text.length;
+    return { row, place: placeOf(row), start, end: next > start ? next : start + row.text!.length };
+  });
+
+  function indexOf(row: Row): number {
+    const at = pieces.findIndex((piece) => piece.row.key === row.key);
+    if (at >= 0) return at;
+    if (isDocumentTextRow(row) || row.viewKind === "text") {
+      const [start] = excerpt(text, words, 1);
+      return pieces.findIndex((piece) => piece.start <= start && start < piece.end);
+    }
+    // An image or sound: the text of its place, or what is said at its time.
+    const place = placeOf(row);
+    if (place !== undefined) return pieces.findIndex((piece) => piece.place === place);
+    const time = row.anchor && "startS" in row.anchor ? row.anchor : undefined;
+    return pieces.findIndex(({ row: { anchor } }) => {
+      if (!time || !anchor || !("startS" in anchor)) return false;
+      return anchor.startS < time.endS && time.startS < anchor.endS;
+    });
+  }
+
+  const taken = new Set<number>();
+  let length = 0;
+  function take(at: number): boolean {
+    if (taken.has(at)) return true;
+    const size = pieces[at]!.end - pieces[at]!.start;
+    if (length + size > limit) return false;
+    taken.add(at);
+    length += size;
+    return true;
+  }
+
+  const found = [...new Set(matched.map(indexOf))].filter((at) => at >= 0);
+  const best = pieces[found[0] ?? -1];
+  if (!best) return [];
+  if (best.end - best.start > limit) {
+    const own = text.slice(best.start, best.end);
+    const [start, end] = excerpt(own, words, limit);
+    const part = own.slice(start, end);
+    // Whole words, unless it is all one word.
+    const from = start === 0 || !/\s/.test(part) ? 0 : /^\S*\s*/.exec(part)![0].length;
+    const whole = end === own.length ? part : part.replace(/\s+\S*$/, "");
+    return [
+      {
+        text: whole.slice(from) || part,
+        offset: best.start + start + (whole.length > from ? from : 0),
+      },
+    ];
+  }
+  for (const at of found.filter(take)) {
+    const { place } = pieces[at]!;
+    const within = (i: number) =>
+      pieces[i] !== undefined && (place === undefined || pieces[i].place === place) && take(i);
+    let first = at;
+    let last = at;
+    for (let more = true; more; ) {
+      const next = within(last + 1);
+      if (next) last++;
+      const before = within(first - 1);
+      if (before) first--;
+      more = next || before;
+    }
+  }
+
+  const context: { start: number; end: number }[] = [];
+  for (const at of [...taken].sort((a, b) => a - b)) {
+    const { start, end } = pieces[at]!;
+    const before = context.at(-1);
+    if (before?.end === start) before.end = end;
+    else context.push({ start, end });
+  }
+  return context.map(({ start, end }) => ({
+    text: text.slice(start, end).trimEnd(),
+    offset: start,
+  }));
 }

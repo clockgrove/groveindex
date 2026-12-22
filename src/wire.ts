@@ -125,6 +125,7 @@ const findQuery = z.object({
   minScore: z.number().optional(),
   include: z.array(z.literal("documentText")).optional(),
   passages: z.number().int().min(1).max(20).optional(),
+  context: z.number().int().min(0).max(200_000).optional(),
   cursor: z.string().min(1).optional(),
   embedQuery: z.boolean().optional(),
 });

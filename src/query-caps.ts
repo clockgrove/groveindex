@@ -1,5 +1,6 @@
 import type { Example, FindQuery, FindResult } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import { pageLimit } from "./search-page.ts";
 
 export interface QueryCaps {
   maxLimit: number;
@@ -57,7 +58,7 @@ export function checkLike(caps: QueryCaps, like: Example | Example[]) {
 }
 
 export function checkedQuery(caps: QueryCaps, query: FindQuery, collections = 1): FindQuery {
-  const limit = query.limit ?? Math.min(20, caps.maxLimit);
+  const limit = query.limit ?? Math.min(pageLimit(query), caps.maxLimit);
   check(caps, "maxLimit", limit);
   if (query.merge) {
     check(caps, "maxLimit", query.merge.limit ?? limit);

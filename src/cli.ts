@@ -1040,6 +1040,7 @@ export function build(io: Io): Command {
     .option("--where <expr>", "a field filter (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
     .option("--passages <n>", "print up to this many matching passages per hit, 1 to 20")
+    .option("--context <n>", "print up to this many characters of text around each hit's matches")
     .option("--embed-query", "embed the query with a hosted embedder (sends it to that service)")
     .action(
       async (
@@ -1050,6 +1051,7 @@ export function build(io: Io): Command {
           where?: string[];
           limit?: string;
           passages?: string;
+          context?: string;
           embedQuery?: boolean;
         },
         cmd: Command,
@@ -1068,6 +1070,7 @@ export function build(io: Io): Command {
           ...(o.where !== undefined && { where: o.where }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
           ...(o.passages !== undefined && { passages: parseCount("--passages", o.passages) }),
+          ...(o.context !== undefined && { context: parseCount("--context", o.context) }),
           ...(o.embedQuery && { embedQuery: true }),
         };
         // a query sent under "provider-terms" is recorded in the index, so the index opens writable
@@ -1085,7 +1088,12 @@ export function build(io: Io): Command {
               const text = p.text === undefined ? "" : `: ${p.text.replace(/\s+/g, " ")}`;
               return `   ${p.media} ${at}`.trimEnd() + text;
             });
-            return [`${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`, ...passages];
+            const context = (h.context ?? []).flatMap(({ text }) => [
+              "",
+              ...text.split("\n").map((line) => `   ${line}`.trimEnd()),
+            ]);
+            if (context.length > 0) context.push("");
+            return [`${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`, ...passages, ...context];
           });
           if (!r.fresh) lines.push("note: the index is stale; run `gidx index`.");
           print(g, r, lines.join("\n"));

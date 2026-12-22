@@ -169,10 +169,11 @@ const result = await index.find({
 | `mode`        | `"hybrid"` (default) combines BM25 and vector rankings by reciprocal rank fusion. `"keyword"` uses only BM25. `"vector"` uses only vectors. There are no per-signal weights. |
 | `minScore`    | Keep scores at or above this number. Scores depend on which rankings participate.                                                                                            |
 | `passages`    | List up to this many matching passages of each hit, 1 to 20, in its `passages`.                                                                                              |
+| `context`     | The most characters of text around its matches each hit returns, up to 200,000, in its `context`. Absent or 0, none. See [context](concepts.md#context).                     |
 | `include`     | Pass `["documentText"]` to request the whole document text in addition to the passage.                                                                                       |
 | `cursor`      | The previous page's `nextCursor`.                                                                                                                                            |
 | `collections` | On the server, search these collection names in place of the URL's collection.                                                                                               |
-| `limit`       | The most hits per page. Default 20, or the server maximum if smaller.                                                                                                        |
+| `limit`       | The most hits per page. Default 20, or 10 with `context`, or the server maximum if smaller.                                                                                  |
 | `embedQuery`  | Embed the query with a paid or hosted embedder. Without it no request is made.                                                                                               |
 
 | Example              | Means                                             |
@@ -189,19 +190,20 @@ A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown n
 
 Each hit (`IndexHit`) has:
 
-| Key                       | What it is                                                                                 |
-| ------------------------- | ------------------------------------------------------------------------------------------ |
-| `collection`, `id`, `uri` | Which document                                                                             |
-| `rank`, `score`           | Its place and score (the raw score for a single ranking in a local search)                 |
-| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)      |
-| `anchor`                  | Where that view lies, when anchored                                                        |
-| `fields`                  | The document's field values                                                                |
-| `text`                    | The matched view's passage, when available                                                 |
-| `passages`                | When requested, the document's matching passages: `{ view, media, anchor?, text?, score }` |
-| `documentText`            | Whole document text, when requested and available                                          |
-| `provenance`              | `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client` |
-| `metadata`                | What a pushed document or source attached                                                  |
-| `signals`                 | Each ranking that placed it: `{ signal, space?, example?, rank, score }`                   |
+| Key                       | What it is                                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `collection`, `id`, `uri` | Which document                                                                                               |
+| `rank`, `score`           | Its place and score (the raw score for a single ranking in a local search)                                   |
+| `view`, `media`           | The best-matching view and its kind (`image`, `audio`, `video`, `transcript`, `text`)                        |
+| `anchor`                  | Where that view lies, when anchored                                                                          |
+| `fields`                  | The document's field values                                                                                  |
+| `text`                    | The matched view's passage, when available                                                                   |
+| `passages`                | When requested, the document's matching passages: `{ view, media, anchor?, text?, score }`                   |
+| `context`                 | When requested, the text around the document's best passages, in reading order: a list of `{ text, offset }` |
+| `documentText`            | Whole document text, when requested and available                                                            |
+| `provenance`              | `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client`                   |
+| `metadata`                | What a pushed document or source attached                                                                    |
+| `signals`                 | Each ranking that placed it: `{ signal, space?, example?, rank, score }`                                     |
 
 Keyword mode requires words and rejects `like`. Vector mode requires words, examples or both.
 

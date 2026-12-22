@@ -321,6 +321,17 @@ interface BaselineReadiness {
 }
 ```
 
+### ContextPiece
+
+```ts
+/** A run of a document's text. */
+interface ContextPiece {
+  text: string;
+  /** Where it starts in the whole text, which `get` reads on from. */
+  offset: number;
+}
+```
+
 ### ConversionForecast
 
 ```ts
@@ -449,6 +460,11 @@ interface FindQuery extends ReadOptions {
   include?: "documentText"[];
   /** The most passages each hit lists in `passages`, 1 to 20. Absent, a hit has only its `text`. */
   passages?: number;
+  /**
+   * The most characters of `context` each hit carries, up to 200,000: the text around the places
+   * that matched. Absent or 0, a hit has only its `text`.
+   */
+  context?: number;
   /** findAcross requests extra results while retaining the caller's limit and example grouping. */
   merge?: {
     limit?: number;
@@ -665,6 +681,11 @@ interface IndexHit {
   text?: string;
   /** The document's matching passages, when asked for: the hit's own first, then best first. */
   passages?: Passage[];
+  /**
+   * When asked for, the text around the document's best passages: each one's page, slide, sheet or
+   * section, as far as the limit allows, in reading order.
+   */
+  context?: ContextPiece[];
   documentText?: string;
   provenance: Provenance;
   metadata?: Record<string, unknown>;

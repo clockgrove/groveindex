@@ -67,6 +67,10 @@ const hit = z.object({
     )
     .optional()
     .describe("The document's matching passages: the hit's own first, then best first."),
+  context: z
+    .array(z.object({ text: z.string(), offset: count.describe("Where it starts in the text.") }))
+    .optional()
+    .describe("The text around the document's best passages, in reading order."),
   documentText: z.string().optional(),
   provenance: z.object({
     origin: z.string(),
