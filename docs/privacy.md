@@ -65,3 +65,22 @@ The parent decodes UTF-8 and adds metadata to pushed plain text and Markdown and
 For [built-in web capture](server.md#web-capture), the server fetches the main document, following redirects. The browser runs in a separate non-root sandbox with an empty environment, private temporary storage and no network access. A page cannot cause the browser to contact another host or request more resources from the original host. Application-supplied capture implementations run with the parent's access.
 
 Standalone local conversion and browser capture, and MCP over stdio on macOS and Windows, run outside this sandbox. During standalone capture a web page can load additional resources.
+
+## Deleted files
+
+Search stops finding a deleted file at the next `gidx index`. Its text leaves the disk in two steps:
+
+- **The conversion**, in the [state directory](cli.md#global-options), is deleted by that `gidx index`, or by a later one if it is less than 10 minutes old.
+- **The index**, `<folder>/.gidx`, is rewritten without the text by that `gidx index`. The replaced files stay at least 10 minutes, for searches still reading them, and the next `gidx index` after that deletes them.
+
+The old text of an edited file goes the same way, but its index files may be rewritten one `gidx index` later.
+
+To remove both at once, run `gidx index --rebuild`. It embeds every file again, and a search running at that moment can fail.
+
+Some things stay:
+
+- When a folder is found empty, its conversions stay until `--rebuild`, in case its drive is not mounted. Those of a folder that no longer exists stay 30 days, and go at the next `gidx index` of any folder that has files.
+- Cached vectors of deleted files stay in the index. They hold numbers, not text.
+- Captured web pages and the podcast cache stay in the state directory.
+- In [object storage](server.md), replaced files stay.
+- Backups, snapshots and undelete tools are outside GroveIndex's reach.

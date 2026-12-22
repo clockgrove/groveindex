@@ -85,7 +85,7 @@ Under the state directory, `conversions/` keeps:
 - `documents/`: the canonical document and its extracted assets, keyed by the source's sha256, the installed GroveConvert version, the converter's id, its revision and a hash of its options. A file with a kept conversion is not converted again.
 - `folders/`: one ledger per folder, holding provenance only: path, sha256, size, media type, converter id and revision, and warnings.
 
-No source file's bytes are kept. Each canonical document from GroveConvert records its package version in `producer.version` and its converter id and revision in `producer.converter`. When the installed GroveConvert version or converter revision changes, the next `gidx index` converts the file again, even when its bytes are unchanged. When a source is gone, its conversion is kept and reported stale with the reason `source_missing`.
+No source file's bytes are kept. Each canonical document from GroveConvert records its package version in `producer.version` and its converter id and revision in `producer.converter`. When the installed GroveConvert version or converter revision changes, the next `gidx index` converts the file again, even when its bytes are unchanged. When a file is deleted or edited, the next `gidx index` deletes the conversion it no longer uses, unless a file in another folder has the same content. [Deleted files](privacy.md#deleted-files) has the details.
 
 ## What is kept
 

@@ -1031,13 +1031,13 @@ interface SpaceDrift {
 ### StaleConversion
 
 ```ts
-/** A kept conversion made by an older revision of its converter. */
+/** A conversion made by an older revision of its converter. */
 interface StaleConversion {
   id: string;
   converter: string;
   revision: string;
   current: string;
-  reason: "source_missing" | "converter_revised";
+  reason: "converter_revised";
   message: string;
 }
 ```
@@ -1507,6 +1507,8 @@ interface Source {
   forecastConversions?(docs: SourceDocument[]): Promise<ConversionForecast>;
   /** What its conversions report: converters missing here, per-file warnings and stale conversions. */
   conversionStatus?(): Promise<ConversionStatus>;
+  /** Called when a sync has ended, to drop what the source keeps for documents that are gone. */
+  forget?(o: { rebuild: boolean }): Promise<void>;
   /**
    * Its documents' content stays on this machine: `syncSource` refuses an index that would send it
    * elsewhere (a server, or a hosted space). A transcriber the caller names still runs.
@@ -3106,6 +3108,12 @@ interface Store {
   ): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
+  /**
+   * Rewrites the files that still hold deleted text, and deletes the replaced ones once no read can
+   * be using them: after a delay, or at once with `now`. `removed` says the write just made removed
+   * documents, so their files are rewritten without waiting. The caller holds the write lock.
+   */
+  erase?(o: { removed?: boolean; now?: boolean }): Promise<void>;
 }
 ```
 

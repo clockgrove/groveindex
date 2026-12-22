@@ -542,6 +542,7 @@ export class LocalIndex implements Index {
         changes.stale.filter((d) => contents.get(d.id) !== undefined).map((d) => d.id),
       );
       if (stats.written + stats.removed > 0) await this.store.optimize();
+      await this.store.erase?.({ removed: stats.removed > 0, now: req.rebuild === true });
       return {
         needed,
         ...(unread.length > 0 && { unread }),
@@ -1269,6 +1270,7 @@ export class LocalIndex implements Index {
       });
       await this.supersede(docs.map((d) => d.id));
       if (stats.written > 0) await this.store.optimize();
+      await this.store.erase?.({});
       return {
         written: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
         unchanged: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
@@ -1410,6 +1412,7 @@ export class LocalIndex implements Index {
       // A removal also withdraws a document a job has yet to index.
       if (!fields && !isFilter(selector)) await this.supersede([selector].flat());
       if (changed) await this.store.optimize();
+      await this.store.erase?.({ removed: !fields && changed > 0 });
       return changed;
     } finally {
       await lock.release();

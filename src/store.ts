@@ -273,6 +273,12 @@ export interface Store {
   removeJobs(embedder: string, keys: { sha256: string; view: string }[]): Promise<void>;
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
+  /**
+   * Rewrites the files that still hold deleted text, and deletes the replaced ones once no read can
+   * be using them: after a delay, or at once with `now`. `removed` says the write just made removed
+   * documents, so their files are rewritten without waiting. The caller holds the write lock.
+   */
+  erase?(o: { removed?: boolean; now?: boolean }): Promise<void>;
 }
 
 /** A failed write can leave searchable rows without a source. Only another origin's ledger entry protects a path. */

@@ -343,7 +343,7 @@ A folder index's status also lists its conversions, each only when there is one:
 
 - `converter <id>: missing <peer>@<version> (install: <command>)`: a converter that would improve results but cannot run here;
 - `warning <id>: <code>: <message>`: a file's conversion warning or failure;
-- `stale <id>: <reason>: <message>`: a kept conversion whose source is gone (`source_missing`) or whose converter has a newer revision (`converter_revised`).
+- `stale <id>: <reason>: <message>`: a conversion whose converter has a newer revision (`converter_revised`).
 
 ### gidx collections
 
