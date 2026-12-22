@@ -47,13 +47,13 @@ async function open(t: TestContext) {
         fields: { state },
       })),
     );
-  const signer = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
+  const signer = createSigningKeyPair({ maxTokenLifetimeS: 120 });
   const filtered = createKey({ scope: "read", label: "filtered", baseFilter: shown });
   const server = await startServer({
     indexes,
     keys: [...keys, filtered.entry],
     signingKeys: [signer.entry],
-    tokenLifetimeCeilingSeconds: 120,
+    tokenLifetimeCeilingS: 120,
     blobSource: { uri: blobs },
   });
   t.after(async () => {

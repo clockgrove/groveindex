@@ -99,7 +99,7 @@ export const queuedPut = (job: string): PutResult => ({
   embeddedImages: 0,
   embeddedTexts: 0,
   embeddedAudio: 0,
-  transcribedSeconds: 0,
+  transcribedS: 0,
 });
 
 function known(status: IngestJobStatus | undefined): IngestJobStatus {

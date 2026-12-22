@@ -177,10 +177,10 @@ it("reaches a server through a service binding, which needs no address", async (
 });
 
 it("mints a token inside workerd that the server accepts", async (t) => {
-  const signer = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
+  const signer = createSigningKeyPair({ maxTokenLifetimeS: 120 });
   const server = await serve(t, {
     signingKeys: [signer.entry],
-    tokenLifetimeCeilingSeconds: 120,
+    tokenLifetimeCeilingS: 120,
   });
   await new GroveIndexClient({ url: server.url, key: bearer }).put({ id: "a", markdown: NOTE });
   const { outputFiles } = await bundle({

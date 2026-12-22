@@ -380,8 +380,8 @@ describe("twelvelabs embed tasks", () => {
         measure: () => ({}),
       });
       assert.equal(calls.length, 0);
-      assert.equal(work.spaces[0]?.measured?.videoSeconds, 14.5);
-      assert.equal(work.spaces[0]?.measured?.audioSeconds, 7);
+      assert.equal(work.spaces[0]?.measured?.videoS, 14.5);
+      assert.equal(work.spaces[0]?.measured?.audioS, 7);
     });
 
     it("counts an unanchored view's header seconds through pending()", async () => {
@@ -395,8 +395,8 @@ describe("twelvelabs embed tasks", () => {
         }),
       );
       assert.equal(calls.length, 0);
-      assert.equal(r.spaces[0]?.units?.videoSeconds, 14.5);
-      assert.equal(r.spaces[0]?.units?.audioSeconds, 7);
+      assert.equal(r.spaces[0]?.units?.videoS, 14.5);
+      assert.equal(r.spaces[0]?.units?.audioS, 7);
       assert.equal(r.spaces[0]?.price, "unknown");
     });
 
@@ -410,7 +410,7 @@ describe("twelvelabs embed tasks", () => {
         }),
       );
       assert.equal(calls.length, 0);
-      assert.equal(r.spaces[0]?.units?.videoSeconds, 10);
+      assert.equal(r.spaces[0]?.units?.videoS, 10);
       assert.equal(r.spaces[0]?.price, "unknown");
     });
   });

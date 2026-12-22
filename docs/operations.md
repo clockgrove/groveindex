@@ -42,7 +42,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `collections`       | request | The collections a find over several named.                                                                                   |
 | `hits`              | request | Hits returned, for a find.                                                                                                   |
 | `latencyMs`         | both    | Time taken.                                                                                                                  |
-| `computeSeconds`    | step    | Time spent converting, transcribing and embedding.                                                                           |
+| `computeS`          | step    | Time spent converting, transcribing and embedding.                                                                           |
 | `status`            | request | The HTTP status.                                                                                                             |
 | `outcome`           | both    | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                     |
 | `usage`             | both    | The units used, below.                                                                                                       |
@@ -52,15 +52,15 @@ A field with no value is left out. `storeRequestsShared: true` marks a step that
 
 `usage` leaves out units that are zero:
 
-| Unit                           | What it counts                                                                                                                                                |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `queries`                      | Finds and ranks.                                                                                                                                              |
-| `documents`                    | Documents written, patched or removed. A job's documents count in the step that commits them.                                                                 |
-| `texts`, `images`              | Texts and images embedded, counted once in each space. Content already in the vector cache is not embedded again.                                             |
-| `audioSeconds`, `videoSeconds` | Seconds of audio and video embedded, where the length is known.                                                                                               |
-| `transcribedSeconds`           | Seconds of audio transcribed.                                                                                                                                 |
-| `pages`                        | Pages of the paged documents processed.                                                                                                                       |
-| `price`                        | `{ "usd": n }` as the [hosted embedder](hosted.md)'s service reported it, or `"unknown"` when any of its responses reported none. Absent without hosted work. |
+| Unit               | What it counts                                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queries`          | Finds and ranks.                                                                                                                                              |
+| `documents`        | Documents written, patched or removed. A job's documents count in the step that commits them.                                                                 |
+| `texts`, `images`  | Texts and images embedded, counted once in each space. Content already in the vector cache is not embedded again.                                             |
+| `audioS`, `videoS` | Seconds of audio and video embedded, where the length is known.                                                                                               |
+| `transcribedS`     | Seconds of audio transcribed.                                                                                                                                 |
+| `pages`            | Pages of the paged documents processed.                                                                                                                       |
+| `price`            | `{ "usd": n }` as the [hosted embedder](hosted.md)'s service reported it, or `"unknown"` when any of its responses reported none. Absent without hosted work. |
 
 ## Metrics
 

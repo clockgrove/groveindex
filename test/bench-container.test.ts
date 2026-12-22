@@ -84,7 +84,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
   const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
   await build({ store: { uri }, spaces, documents: 50 });
   const api = createKey({ scope: "read", label: "" });
-  const signing = createSigningKeyPair({ maxTokenLifetimeSeconds: 300 });
+  const signing = createSigningKeyPair({ maxTokenLifetimeS: 300 });
   const metrics = createMetricsKey();
   const { url } = await serveEnv(t, {
     GROVEINDEX_EMBEDDER: "scripted",
@@ -93,7 +93,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
     GROVEINDEX_CONFIG_JSON: JSON.stringify({
       keys: [api.entry],
       signingKeys: [signing.entry],
-      tokenLifetimeCeilingSeconds: 300,
+      tokenLifetimeCeilingS: 300,
       metricsKeys: [metrics.entry],
     }),
   });

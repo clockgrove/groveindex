@@ -83,7 +83,7 @@ export interface RefreshStats {
   embeddedAudio: number;
   embeddedVideo: number;
   /** Seconds of audio the transcriber was given. */
-  transcribedSeconds: number;
+  transcribedS: number;
 }
 
 export interface RefreshOptions {
@@ -594,7 +594,7 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
     embeddedTexts: 0,
     embeddedAudio: 0,
     embeddedVideo: 0,
-    transcribedSeconds: 0,
+    transcribedS: 0,
   };
   const skip = o.skip ?? new Set<string>();
   const items = (await source.list()).filter((i) => !skip.has(i.path));
@@ -649,8 +649,8 @@ export interface SpaceWork {
 export interface Measured {
   tokens?: number;
   pixels?: number;
-  audioSeconds?: number;
-  videoSeconds?: number;
+  audioS?: number;
+  videoS?: number;
 }
 
 /** How to measure one space's work: its token counter, when it has one. */
@@ -665,8 +665,8 @@ const secondsFor = (w: Wanted): number | undefined =>
 function measureOf(wanted: Wanted[], m: Measure): Measured {
   let tokens: number | undefined = 0;
   let pixels: number | undefined = 0;
-  let audioSeconds: number | undefined = 0;
-  let videoSeconds: number | undefined = 0;
+  let audioS: number | undefined = 0;
+  let videoS: number | undefined = 0;
   const plus = (sum: number | undefined, n: number | undefined) =>
     sum === undefined || n === undefined ? undefined : sum + n;
   for (const w of wanted) {
@@ -674,14 +674,14 @@ function measureOf(wanted: Wanted[], m: Measure): Measured {
     if (w.modality === "text") tokens = plus(tokens, m.tokens?.(w.content as string));
     else if (w.modality === "image")
       pixels = plus(pixels, w.pixels ?? imagePixels(w.content as Uint8Array));
-    else if (w.modality === "audio") audioSeconds = plus(audioSeconds, secondsFor(w));
-    else videoSeconds = plus(videoSeconds, secondsFor(w));
+    else if (w.modality === "audio") audioS = plus(audioS, secondsFor(w));
+    else videoS = plus(videoS, secondsFor(w));
   }
   return {
     ...(tokens !== undefined && { tokens }),
     ...(pixels !== undefined && { pixels }),
-    ...(audioSeconds !== undefined && { audioSeconds }),
-    ...(videoSeconds !== undefined && { videoSeconds }),
+    ...(audioS !== undefined && { audioS }),
+    ...(videoS !== undefined && { videoS }),
   };
 }
 
@@ -695,7 +695,7 @@ export interface PendingWork {
   /** Distinct audio views still to embed in at least one space. */
   audioWindows: number;
   /** Seconds of time-anchored audio a sync would transcribe; 0 without a transcriber. */
-  transcribeSeconds: number;
+  transcribeS: number;
   /** sha256 hex over the stale documents' versions, the removed paths and every space's key. */
   fingerprint: string;
 }
@@ -733,7 +733,7 @@ export async function pendingWork(o: {
   for (const k of hashed.keys()) if (k.startsWith(`${tree}\0`)) hashed.delete(k);
   const pieces: Piece[] = [];
   const changed: string[][] = [];
-  let transcribeSeconds = 0;
+  let transcribeS = 0;
   for (const item of stale) {
     checkDeadline();
     const model = passageModelOf(o.embedders);
@@ -749,7 +749,7 @@ export async function pendingWork(o: {
     pieces.push(...preparePassages(model, item, piecesOf(loaded.views, item, fields, model, true)));
     if (o.transcriber && !ownsTranscript(loaded.views)) {
       for (const v of loaded.views) {
-        if (viewKind(v) === "audio") transcribeSeconds += secondsOf(v.anchor) ?? 0;
+        if (viewKind(v) === "audio") transcribeS += secondsOf(v.anchor) ?? 0;
       }
     }
   }
@@ -808,7 +808,7 @@ export async function pendingWork(o: {
     video: spaces.reduce((n, s) => n + s.video, 0),
     spaces,
     audioWindows: windows.size,
-    transcribeSeconds,
+    transcribeS,
     fingerprint,
   };
 }
@@ -951,8 +951,8 @@ async function refreshBatch(
           });
         });
         const seconds = secondsOf(v.anchor) ?? segments[segments.length - 1]?.endS ?? 0;
-        stats.transcribedSeconds += seconds;
-        operation()?.add("transcribedSeconds", seconds);
+        stats.transcribedS += seconds;
+        operation()?.add("transcribedS", seconds);
       }
     }
     toWrite.push({ item, sha256, pieces: preparePassages(model, item, pieces) });

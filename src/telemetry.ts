@@ -5,14 +5,7 @@ import { Histogram } from "./metrics.ts";
 
 /** The usage units an operation is measured in. */
 export type Unit =
-  | "queries"
-  | "documents"
-  | "texts"
-  | "images"
-  | "audioSeconds"
-  | "videoSeconds"
-  | "transcribedSeconds"
-  | "pages";
+  "queries" | "documents" | "texts" | "images" | "audioS" | "videoS" | "transcribedS" | "pages";
 export type Usage = Partial<Record<Unit, number>> & { price?: { usd: number } | "unknown" };
 
 const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -99,8 +92,8 @@ export async function operate<T>(op: Operation, work: () => Promise<T>): Promise
 const embedUnit = {
   image: "images",
   text: "texts",
-  audio: "audioSeconds",
-  video: "videoSeconds",
+  audio: "audioS",
+  video: "videoS",
 } as const;
 
 /** Runs an embedder call, recording its time and what it embedded. */

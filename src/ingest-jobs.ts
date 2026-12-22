@@ -59,7 +59,7 @@ const COUNTED = [
   "embeddedTexts",
   "embeddedAudio",
   "embeddedVideo",
-  "transcribedSeconds",
+  "transcribedS",
 ] as const;
 
 /** When a job is next looked at, and how often in a row that has failed. */
@@ -418,7 +418,7 @@ export class IngestJobs {
       embeddedTexts: 0,
       embeddedAudio: 0,
       embeddedVideo: 0,
-      transcribedSeconds: 0,
+      transcribedS: 0,
     };
   }
 

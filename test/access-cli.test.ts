@@ -34,7 +34,7 @@ test("generated CLI entries configure remote get and paged list", async (t) => {
     embedder: "scripted",
     keys: [key.entry],
     signingKeys: [signing.entry],
-    tokenLifetimeCeilingSeconds: 600,
+    tokenLifetimeCeilingS: 600,
   });
   process.env.GIDX_ACCESS_CLI_TEST = key.secret;
   t.after(async () => {
@@ -87,7 +87,7 @@ test("offline CLI signs structured read claims with the generated Ed25519 key", 
     baseFilter,
     fieldTypes: { state: "string" },
     expiresAt: now + 600,
-    maxTokenLifetimeSeconds: 300,
+    maxTokenLifetimeS: 300,
   });
   await writeFile(pem, secret, { mode: 0o600 });
   const flt = [{ field: "groupId", op: "=", value: "g7" }];

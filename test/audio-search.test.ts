@@ -68,7 +68,7 @@ describe("audio search over a folder", () => {
 
     it("embeds windows in the audio space and transcribes them", async () => {
       assert.ok(sync.embeddedAudio > 0);
-      assert.ok(sync.transcribedSeconds > 0);
+      assert.ok(sync.transcribedS > 0);
       const spaces = (await local.describe()).spaces;
       assert.ok(JSON.stringify(spaces).includes("scripted-audio"));
     });

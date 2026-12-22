@@ -204,8 +204,8 @@ const index = await openIndex({
 });
 
 const work = await pendingSource(index, source);
-console.log(`${work.audioWindows} windows, ${work.transcribeSeconds} s to transcribe`);
-if (await approvedByUser(work.transcribeSeconds)) {
+console.log(`${work.audioWindows} windows, ${work.transcribeS} s to transcribe`);
+if (await approvedByUser(work.transcribeS)) {
   await syncSource(index, source, { transcriber: hostedTranscriber.id });
 }
 ```

@@ -183,7 +183,7 @@ export interface SyncResult {
   embeddedTexts: number;
   embeddedAudio: number;
   embeddedVideo: number;
-  transcribedSeconds: number;
+  transcribedS: number;
 }
 
 /** What a hosted space's pending work costs: a figure, or `"unknown"` where the price is unpublished or the work unmeasured; never 0 for lack of knowledge. */
@@ -260,7 +260,7 @@ export interface PendingResult {
   }[];
   price: Price;
   audioWindows: number;
-  transcribeSeconds: number;
+  transcribeS: number;
   fingerprint: string;
   /** Present when the source converts; counted before any conversion runs. */
   conversion?: ConversionForecast;
@@ -335,7 +335,7 @@ export interface PutResult {
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
-  transcribedSeconds: number;
+  transcribedS: number;
 }
 
 /**
@@ -375,7 +375,7 @@ export interface IngestJobStatus {
   embeddedTexts: number;
   embeddedAudio: number;
   embeddedVideo: number;
-  transcribedSeconds: number;
+  transcribedS: number;
   errors: { id: string; error: { code: GroveIndexErrorCode; message: string; hint?: string } }[];
   /** Why no document can be processed right now. The job goes on when this passes. */
   blocked?: { code: GroveIndexErrorCode; message: string; hint?: string };
@@ -1060,7 +1060,7 @@ export async function syncSource(
   const t = described.transcriber;
   if (t !== undefined && (t.paid || t.leavesMachine) && o.transcriber !== t.id) {
     const work = await pendingListing(index, source, docs, o);
-    if (work.transcribeSeconds > 0) throw transcriberNotNamed(t);
+    if (work.transcribeS > 0) throw transcriberNotNamed(t);
   }
   const head = await source.head?.();
   let documents = listing(docs);
@@ -1113,7 +1113,7 @@ export async function syncSource(
     total.embeddedTexts += result.embeddedTexts;
     total.embeddedAudio += result.embeddedAudio;
     total.embeddedVideo += result.embeddedVideo;
-    total.transcribedSeconds += result.transcribedSeconds;
+    total.transcribedS += result.transcribedS;
     if (ids.every((id) => result.needed.includes(id))) {
       throw new GroveIndexError(
         "invalid_input",
@@ -1134,7 +1134,7 @@ export async function syncSource(
       total.embeddedTexts += done.embeddedTexts;
       total.embeddedAudio += done.embeddedAudio;
       total.embeddedVideo += done.embeddedVideo;
-      total.transcribedSeconds += done.transcribedSeconds;
+      total.transcribedS += done.transcribedS;
       if (done.failed) total.failed = [...(total.failed ?? []), ...done.errors];
     }
   }

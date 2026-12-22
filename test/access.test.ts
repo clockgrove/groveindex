@@ -34,12 +34,12 @@ test("generated configuration authorizes by route and collection before parsing"
     label: "filtered",
     baseFilter: [{ field: "kind", op: "=", value: "image" }],
   });
-  const signing = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
+  const signing = createSigningKeyPair({ maxTokenLifetimeS: 120 });
   const config = join(dir, "config.json");
   const json = JSON.stringify({
     keys: [write.entry, read.entry, filtered.entry],
     signingKeys: [signing.entry],
-    tokenLifetimeCeilingSeconds: 120,
+    tokenLifetimeCeilingS: 120,
   });
   assert.ok(!json.includes(signing.secret));
   for (const { secret, entry } of [write, read, filtered]) {

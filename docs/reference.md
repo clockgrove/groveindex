@@ -743,7 +743,7 @@ interface IngestJobStatus {
   embeddedTexts: number;
   embeddedAudio: number;
   embeddedVideo: number;
-  transcribedSeconds: number;
+  transcribedS: number;
   errors: {
     id: string;
     error: {
@@ -848,7 +848,7 @@ interface PendingResult {
   }[];
   price: Price;
   audioWindows: number;
-  transcribeSeconds: number;
+  transcribeS: number;
   fingerprint: string;
   /** Present when the source converts; counted before any conversion runs. */
   conversion?: ConversionForecast;
@@ -920,7 +920,7 @@ interface PutResult {
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
-  transcribedSeconds: number;
+  transcribedS: number;
 }
 ```
 
@@ -1152,7 +1152,7 @@ interface SyncResult {
   embeddedTexts: number;
   embeddedAudio: number;
   embeddedVideo: number;
-  transcribedSeconds: number;
+  transcribedS: number;
 }
 ```
 
@@ -2490,11 +2490,11 @@ interface Units {
   /** Audio clips. */
   audio: number;
   /** Seconds of all the audio clips; absent when not measured. */
-  audioSeconds?: number;
+  audioS?: number;
   /** Video clips. */
   video: number;
   /** Seconds of all the video clips; absent when not measured. */
-  videoSeconds?: number;
+  videoS?: number;
 }
 ```
 
@@ -3968,8 +3968,8 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
   metricsKeys?: MetricsKeyEntry[];
-  tokenLifetimeCeilingSeconds?: number;
-  clockSkewSeconds?: number;
+  tokenLifetimeCeilingS?: number;
+  clockSkewS?: number;
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */
   listen?: boolean;

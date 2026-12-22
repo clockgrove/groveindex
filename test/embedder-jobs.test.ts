@@ -167,7 +167,7 @@ describe("embedder jobs", () => {
     await assert.rejects(run(store, jobEmbedder(0, script), source));
     const left = await pendingWork({ ...o, embedders: [jobEmbedder(0, script)], rebuild: true });
     assert.equal(left.video, 0);
-    assert.equal(left.spaces[0]?.measured?.videoSeconds ?? 0, 0);
+    assert.equal(left.spaces[0]?.measured?.videoS ?? 0, 0);
     await run(store, jobEmbedder(0, script), source);
     assert.equal(script.submitted.length, 1);
   });
@@ -255,8 +255,8 @@ describe("embedder jobs", () => {
     const before = await pendingWork(o);
     assert.equal(before.video, 1);
     assert.equal(before.audio, 1);
-    assert.equal(before.spaces[0]?.measured?.videoSeconds, 4);
-    assert.equal(before.spaces[0]?.measured?.audioSeconds, 7);
+    assert.equal(before.spaces[0]?.measured?.videoS, 4);
+    assert.equal(before.spaces[0]?.measured?.audioS, 7);
     assert.equal(script.submitted.length, 0);
     await refreshTree({ ...o, embedders: [embedder] });
     const after = await pendingWork({ ...o, rebuild: true });

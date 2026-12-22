@@ -38,7 +38,7 @@ export interface QueryRow {
 
 export interface SpeechMeasures {
   /** Wall seconds spent inside the transcriber. */
-  transcribeSeconds: number;
+  transcribeS: number;
   audioMinutes: number;
   secondsPerAudioMinute: number;
   peakRssBytes: number;
@@ -195,12 +195,12 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
         lines.push({ id, kind, measure, value, count, bar, status });
       }
     }
-    const audioMinutes = sync.transcribedSeconds / 60;
-    const transcribeSeconds = transcribeMs / 1000;
+    const audioMinutes = sync.transcribedS / 60;
+    const transcribeS = transcribeMs / 1000;
     const speech: SpeechMeasures = {
-      transcribeSeconds,
+      transcribeS,
       audioMinutes,
-      secondsPerAudioMinute: audioMinutes > 0 ? transcribeSeconds / audioMinutes : 0,
+      secondsPerAudioMinute: audioMinutes > 0 ? transcribeS / audioMinutes : 0,
       peakRssBytes: process.resourceUsage().maxRSS * 1024,
       soundSegments: segmentsByKind.sound,
       segmentsByKind,
@@ -217,14 +217,14 @@ const barText = (b: Bar): string => `${b.op} ${b.unit === "ms" ? b.value : b.val
 export function formatMediaReport(r: MediaReport): string[] {
   const s = r.sync;
   const out = [
-    `synced ${s.written} written, ${s.removed} removed; embedded ${s.embeddedImages} images, ${s.embeddedAudio} audio, ${s.embeddedVideo} video, ${s.embeddedTexts} texts; transcribed ${s.transcribedSeconds} s`,
+    `synced ${s.written} written, ${s.removed} removed; embedded ${s.embeddedImages} images, ${s.embeddedAudio} audio, ${s.embeddedVideo} video, ${s.embeddedTexts} texts; transcribed ${s.transcribedS} s`,
   ];
   const p = r.speech;
   const by = MEDIA_KINDS.filter((k) => k !== "sound")
     .map((k) => `${k} ${p.segmentsByKind[k]}`)
     .join(", ");
   out.push(
-    `transcription ${p.transcribeSeconds.toFixed(1)} s for ${p.audioMinutes.toFixed(1)} audio min: ${p.secondsPerAudioMinute.toFixed(2)} s per audio minute`,
+    `transcription ${p.transcribeS.toFixed(1)} s for ${p.audioMinutes.toFixed(1)} audio min: ${p.secondsPerAudioMinute.toFixed(2)} s per audio minute`,
     `peak resident memory ${Math.round(p.peakRssBytes / 1048576)} MB`,
     `transcript segments on sound clips: ${p.soundSegments} (${by})`,
   );

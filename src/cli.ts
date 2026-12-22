@@ -292,8 +292,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     keys: KeyEntry[];
     signingKeys?: SigningKeyEntry[];
     metricsKeys?: MetricsKeyEntry[];
-    tokenLifetimeCeilingSeconds?: number;
-    clockSkewSeconds?: number;
+    tokenLifetimeCeilingS?: number;
+    clockSkewS?: number;
   };
   if ((o.config === undefined) === (o.configJson === undefined))
     throw invalid(
@@ -322,8 +322,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     keys: config.keys,
     signingKeys: config.signingKeys,
     metricsKeys: config.metricsKeys,
-    tokenLifetimeCeilingSeconds: config.tokenLifetimeCeilingSeconds,
-    clockSkewSeconds: config.clockSkewSeconds,
+    tokenLifetimeCeilingS: config.tokenLifetimeCeilingS,
+    clockSkewS: config.clockSkewS,
     host: o.host === true ? "0.0.0.0" : o.host,
     port: o.port === undefined ? 7700 : parseCount("--port", o.port),
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
@@ -647,10 +647,7 @@ export function build(io: Io): Command {
     .action((o: Restrictions & { maxTokenLifetimeSeconds: string; expiresAt?: string }) => {
       const generated = createSigningKeyPair({
         ...restrictions(o),
-        maxTokenLifetimeSeconds: parseCount(
-          "--max-token-lifetime-seconds",
-          o.maxTokenLifetimeSeconds,
-        ),
+        maxTokenLifetimeS: parseCount("--max-token-lifetime-seconds", o.maxTokenLifetimeSeconds),
         expiresAt: o.expiresAt === undefined ? undefined : parseCount("--expires-at", o.expiresAt),
       });
       io.stdout(`${JSON.stringify(generated)}\n`);
@@ -822,7 +819,7 @@ export function build(io: Io): Command {
             g,
             r,
             [
-              `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedSeconds)} s transcribed`,
+              `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedS)} s transcribed`,
               ...(r.leftOut ?? []).map((item) => {
                 if ("path" in item) return `left out: ${item.path} (${item.reason})`;
                 const { id, field, reason } = item;

@@ -2429,7 +2429,7 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
-          "transcribedSeconds": {
+          "transcribedS": {
             "type": "number",
             "minimum": 0
           }
@@ -2442,7 +2442,7 @@
           "embeddedTexts",
           "embeddedAudio",
           "embeddedVideo",
-          "transcribedSeconds"
+          "transcribedS"
         ]
       },
       "SyncRequest": {
@@ -2849,7 +2849,7 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
-          "transcribeSeconds": {
+          "transcribeS": {
             "type": "number",
             "minimum": 0
           },
@@ -2866,7 +2866,7 @@
           "spaces",
           "price",
           "audioWindows",
-          "transcribeSeconds",
+          "transcribeS",
           "fingerprint"
         ]
       },
@@ -4113,7 +4113,7 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
-          "transcribedSeconds": {
+          "transcribedS": {
             "type": "number",
             "minimum": 0
           }
@@ -4124,7 +4124,7 @@
           "embeddedImages",
           "embeddedTexts",
           "embeddedAudio",
-          "transcribedSeconds"
+          "transcribedS"
         ]
       },
       "PutRequest": {
@@ -4899,7 +4899,7 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
-          "transcribedSeconds": {
+          "transcribedS": {
             "type": "number",
             "minimum": 0
           },
@@ -4964,7 +4964,7 @@
           "embeddedTexts",
           "embeddedAudio",
           "embeddedVideo",
-          "transcribedSeconds",
+          "transcribedS",
           "errors"
         ]
       }
