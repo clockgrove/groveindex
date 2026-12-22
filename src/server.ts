@@ -56,6 +56,33 @@ import {
   statusFor,
 } from "./wire.ts";
 
+interface Issue {
+  code: string;
+  path: PropertyKey[];
+  keys?: string[];
+  errors?: Issue[][];
+}
+
+function unrecognized(issues: Issue[]): { path: PropertyKey[]; key: string } | undefined {
+  for (const issue of issues) {
+    if (issue.code === "unrecognized_keys" && issue.keys?.length)
+      return { path: issue.path, key: issue.keys[0] as string };
+    for (const branch of issue.errors ?? []) {
+      const found = unrecognized(branch);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+/** Names an unknown key when the body has one, so a misspelled option is not silently dropped. */
+function invalidBodyMessage(issues: Issue[]): string {
+  const found = unrecognized(issues);
+  if (!found) return "The request body is not valid.";
+  const where = found.path.length > 0 ? ` at ${found.path.join(".")}` : "";
+  return `Unknown key "${found.key}"${where ? where : " in the request body"}.`;
+}
+
 export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
@@ -568,7 +595,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     if ("refused" in read) return read.refused;
     const { success, data, error } = FIND_SCHEMA.safeParse(read.json);
     if (!success)
-      return fail("invalid_input", "The request body is not valid.", 400, { issues: error.issues });
+      return fail("invalid_input", invalidBodyMessage(error.issues), 400, { issues: error.issues });
     const { collections, ...query } = data;
     if (collections.some((name) => !permits(c.var.key, "find", name))) return forbidden();
     const unknown = collections.find((name) => !c.var.tenant.indexes.has(name));
@@ -608,7 +635,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }
     const checked = REQUEST_SCHEMAS[op].safeParse(json);
     if (!checked.success) {
-      return fail("invalid_input", "The request body is not valid.", 400, {
+      return fail("invalid_input", invalidBodyMessage(checked.error.issues), 400, {
         issues: checked.error.issues,
       });
     }
