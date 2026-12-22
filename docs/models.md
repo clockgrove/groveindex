@@ -35,6 +35,14 @@ gidx find "when does the lease end" --reranker jev
 gidx find "when does the lease end" --reranker voyage --allow-retention
 ```
 
+On the 200 questions of the [document bench](bench.md#document-bars), a library of 19 documents:
+
+| Reranker | MRR    | Right document and place first | First hit's passage answers | Cost of 1,000 searches |
+| -------- | ------ | ------------------------------ | --------------------------- | ---------------------- |
+| None     | 0.7026 | 45.0%                          | 31.0%                       |                        |
+| `jev`    | 0.9561 | 86.0%                          | 75.0%                       | $0.22                  |
+| `voyage` | 0.9607 | 89.0%                          | 77.5%                       | $0.45                  |
+
 Each words search sends the query and up to 80 passages to the gateway and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`; it needs the `ai` and `@ai-sdk/gateway` packages.
 
 A result names the service in `reranked.by`. When it fails or takes more than five seconds, `reranked.error` says so and the hits keep the order they had without it.
