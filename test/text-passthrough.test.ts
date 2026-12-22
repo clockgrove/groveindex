@@ -4,14 +4,17 @@ import { FOLDER_FIELDS } from "../src/folder.ts";
 import { canonicalizePut } from "../src/push.ts";
 import { serverScope } from "../src/sandbox.ts";
 
-test("a server takes Markdown as it is, and reads every file in the sandbox or not at all", async () => {
+test("a server reads Markdown sent as text without a sandbox, and every file in the sandbox or not at all", async () => {
   const previous = process.env.TMPDIR;
   process.env.TMPDIR = import.meta.filename;
   try {
     await serverScope(async () => {
-      const md = await canonicalizePut({ id: "md", markdown: "# Tide" }, FOLDER_FIELDS);
-      assert.equal(md.source.text, "# Tide");
+      const markdown = "# Tide\n\n<details>\n<summary>More</summary>\nhigh water\n\n</details>\n";
+      const md = await canonicalizePut({ id: "md", markdown }, FOLDER_FIELDS);
+      assert.equal(md.source.text, "# Tide\n\nMore\n\nhigh water\n");
       assert.equal(md.source.provenance?.mediaType, "text/markdown");
+      for (const file of ["%PDF-1.4\n1 0 obj", "PK\x03\x04"])
+        await assert.rejects(canonicalizePut({ id: "file", markdown: file }, FOLDER_FIELDS));
       const bytes = Buffer.from("harbour").toString("base64");
       for (const mediaType of ["text/plain", "text/csv", "application/pdf"]) {
         await assert.rejects(canonicalizePut({ id: "file", bytes, mediaType }, FOLDER_FIELDS), {

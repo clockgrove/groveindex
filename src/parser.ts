@@ -1,6 +1,7 @@
 /**
  * Where files reach GroveConvert. It reads them, or refuses them; nothing here or beyond tries another
- * way. A server parses in the sandbox, everything else in this process.
+ * way. A server parses files in the sandbox and Markdown sent as text in a worker thread; everything
+ * else parses in this process.
  */
 import { extname } from "node:path";
 import { sha256Hex } from "./source.ts";
@@ -264,5 +265,17 @@ export function convertFile(
     ...(converter && { converter: converter.id, converters: extra(converter) }),
   });
 }
+
+/**
+ * Markdown a caller sends as text. Only GroveConvert's Markdown converter reads it, in a worker
+ * thread with limits. A server uses no sandbox for it: the server splits the same text in its own
+ * process anyway, and one that cannot start a sandbox could take no notes at all.
+ */
+export const convertMarkdown = (markdown: string): Promise<DocumentWithAssets> =>
+  convert(new Uint8Array(Buffer.from(markdown, "utf8")), {
+    assets: true,
+    converter: "markdown",
+    hints: { mediaType: "text/markdown", encoding: "utf-8" },
+  });
 
 const extra = (c: Converter): Converter[] => (builtins.includes(c) ? [] : [c]);

@@ -477,6 +477,7 @@ export class LanceStore implements Store {
     return {
       release: async () => {
         if (this.writer === promise) this.writer = undefined;
+        this.remote?.end();
         resolve();
       },
     };

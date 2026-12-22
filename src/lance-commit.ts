@@ -21,8 +21,8 @@ export class LanceCommit {
   private tail = Promise.resolve();
   private owner?: Owner;
   private closed = false;
-  /** Whether the writer whose turn it is has saved a batch. */
-  private saved = false;
+  /** The turn of the writer that holds the slot, and whether it has saved a batch. */
+  private turn?: { saved: boolean };
   private readonly create: () => Promise<Owner>;
 
   constructor(
@@ -43,9 +43,12 @@ export class LanceCommit {
     };
   }
 
-  /** A writer's turn begins, with nothing of it saved. */
   begin() {
-    this.saved = false;
+    this.turn = { saved: false };
+  }
+
+  end() {
+    this.turn = undefined;
   }
 
   private enqueue(work: () => Promise<void>) {
@@ -65,11 +68,11 @@ export class LanceCommit {
         try {
           if (steps.length) {
             await journal.commit(steps, "held", this.layout);
-            this.saved = true;
+            if (this.turn) this.turn.saved = true;
           } else await journal.recover();
         } catch (error) {
           if (!(error instanceof CheckpointTooLarge)) this.owner = undefined;
-          if (this.saved && error instanceof GroveIndexError && error.code === "store_locked")
+          if (this.turn?.saved && error instanceof GroveIndexError && error.code === "store_locked")
             throw savedInPart("Send it again to finish it.", error);
           throw error;
         }

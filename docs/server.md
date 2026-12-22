@@ -255,7 +255,7 @@ FFmpeg may open only files, and only as one of a fixed list of media containers,
 
 HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates and built-in GroveConvert conversions, for the files of a folder and for pushed files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
-Text pushed as `markdown`, and Markdown already extracted from a web page, need no parser, so the parent takes them as they are. Every pushed file is converted in the sandbox, even plain text.
+A file sent as bytes is converted in the sandbox, even plain text. Text sent as `markdown` is not: GroveConvert's Markdown converter reads it in a worker thread of the parent, with time and memory limits, and refuses it if it is really a PDF, an archive or another kind of file. The parent splits that same text into passages itself, so a sandbox would add no protection, and a server on macOS or Windows, or one running as root, could then take no notes at all. Markdown already extracted from a web page is not converted again.
 
 Each job has a ten-minute deadline. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
 

@@ -8,9 +8,9 @@ import { basename } from "node:path";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { ConvertError } from "@clockgrove/groveconvert";
 import type { PutDocument, PutOptions } from "./contract.ts";
-import { checkCanonical, wrapMarkdown } from "./canonical.ts";
+import { checkCanonical } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
-import { convertFile, detectFile } from "./parser.ts";
+import { convertFile, convertMarkdown, detectFile } from "./parser.ts";
 import { neverStarted } from "./sandbox.ts";
 import {
   checkDocument,
@@ -219,11 +219,13 @@ export async function canonicalizePut(...args: Parameters<typeof prepare>) {
   if (doc.document !== undefined) return finish(input, checkCanonical(doc.id, doc.document));
   if (kind !== "text") return finish(input);
   const type = bare(input.mediaType);
-  if (doc.markdown !== undefined && type === "text/markdown")
-    return finish(input, wrapMarkdown(doc.markdown));
   // The declared type is the hint. An id is not a file name, so it says nothing about the type.
   const hints = { mediaType: type === "text/srt" ? "application/x-subrip" : type };
-  const { document, assets: found } = await reading(doc.id, () => convertFile(body, { hints }));
+  const { document, assets: found } = await reading(doc.id, () =>
+    doc.markdown !== undefined && type === "text/markdown"
+      ? convertMarkdown(doc.markdown)
+      : convertFile(body, { hints }),
+  );
   for (const { id, sha256 } of document.assets) {
     const bytes = sha256 === undefined ? undefined : found.get(sha256);
     if (bytes) assets[id] = bytes;

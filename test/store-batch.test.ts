@@ -107,7 +107,7 @@ it("put recovers rows and sources before another origin can claim the path", {
     (await store.sources("default")).map((s) => [s.path, s.origin]),
     [["a", PUSH_ORIGIN]],
   );
-  assert.equal((await store.query({ limit: 1 }))[0]?.row.text, "word");
+  assert.equal((await store.query({ limit: 1 }))[0]?.row.text, "word\n");
 
   const successor = await LocalIndex.open({ dir, embedder, store, fields: {} });
   t.after(() => successor.close());
