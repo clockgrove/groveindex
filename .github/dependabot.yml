@@ -11,10 +11,45 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # The hosted SDKs stay at the lowest version the package supports, and users get newer ones through the caret
+    # range. The release suite tests the newest weekly. Only a major or a security update needs a pull request.
+    # The @clockgrove packages work the same way.
     ignore:
+      - dependency-name: "@ai-sdk/cohere"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@ai-sdk/gateway"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@ai-sdk/google"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@ai-sdk/openai"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@aws-sdk/client-bedrock-runtime"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@aws-sdk/credential-provider-ini"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@mistralai/mistralai"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@openrouter/sdk"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: ai
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: twelvelabs-js
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: voyage-ai-provider
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@clockgrove/groveconvert"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      - dependency-name: "@clockgrove/grovestore"
+        update-types: [version-update:semver-minor, version-update:semver-patch]
+      # Types follow a Node major chosen by hand.
       - dependency-name: "@types/node"
-        update-types: ["version-update:semver-major"]
+        update-types: [version-update:semver-major]
     groups:
+      # pnpm-workspace.yaml patches this exact version, so a person finishes the update. Kept out of the group below,
+      # which merges by itself.
+      pinned-elsewhere:
+        applies-to: version-updates
+        patterns: ["@huggingface/transformers"]
       minor-and-patch:
         applies-to: version-updates
         patterns: ["*"]
