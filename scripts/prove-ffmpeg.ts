@@ -124,7 +124,7 @@ test("an MP4 titled Out of Memory decodes in server scope", async (t) => {
   assert.deepEqual([...frames[0]!.image.slice(0, 4)], [137, 80, 78, 71]);
 });
 
-test("file,pipe permits nested local reads in HLS and concat, but the server hides host files", async (t) => {
+test("a transport stream decodes, and file,pipe permits nested local reads in HLS and concat, but the server hides host files", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "gi-playlist-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "input.mp4");
@@ -175,26 +175,11 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
     assert.equal(read.code, 0, name + read.stderr);
     assert.ok((await stat(copy)).size > 0);
     const bytesRead = async (input: Buffer): Promise<number[]> => {
-      let stderr: string;
-      try {
-        const result = await serverScope(() =>
-          runSandbox(ffmpeg, args("/input.mp4"), { input, outputDir }),
-        );
-        assert.notEqual(result.code, 0);
-        assert.equal(result.stdout.length, 0);
-        stderr = result.stderr;
-      } catch (e) {
-        // Some FFmpeg versions return negative error numbers as high exit codes.
-        assert.ok(e instanceof GroveIndexError && e.code === "decode_failed");
-        assert.match(String(e.details.reason), /^terminated \(\d+\)$/);
-        const cause = e.cause;
-        assert.ok(
-          cause && typeof cause === "object" && "stdoutBytes" in cause && "stderr" in cause,
-        );
-        assert.equal(cause.stdoutBytes, 0);
-        assert.ok(typeof cause.stderr === "string");
-        stderr = cause.stderr;
-      }
+      const { code, stdout, stderr } = await serverScope(() =>
+        runSandbox(ffmpeg, args("/input.mp4"), { input, outputDir }),
+      );
+      assert.notEqual(code, 0);
+      assert.equal(stdout.length, 0);
       return Array.from(stderr.matchAll(/Statistics: (\d+) bytes read/g), (m) => Number(m[1]));
     };
     // A successful nested read followed by a decode failure reports two AVIO contexts.
@@ -206,7 +191,7 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
       assert.deepEqual(await bytesRead(input), [input.length], name + " " + reference);
       await assert.rejects(
         serverScope(() => framesOf(path)),
-        { code: "decode_failed" },
+        /^ConvertError: FFmpeg could not decode the video/,
         name + " " + reference,
       );
     }

@@ -365,7 +365,8 @@ function execute(argv: string[], options: Options, filterFd: number) {
       if (/^(?=\S).*\b(?:ENOMEM|Cannot allocate memory|Out of memory)\b/im.test(stderr)) {
         return reject(failure("out of memory", stderr));
       }
-      if (code === null || code >= 128) {
+      // Bubblewrap reports a parser killed by signal n as 128 + n. FFmpeg's own errors reach higher codes.
+      if (code === null || (code > 128 && code < 160)) {
         const stdoutBytes = output.reduce((size, chunk) => size + chunk.length, 0);
         return reject(failure(`terminated (${signal ?? code})`, { stderr, stdoutBytes }));
       }
