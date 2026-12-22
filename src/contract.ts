@@ -383,9 +383,12 @@ export interface IngestJobStatus {
   embeddedAudio: number;
   embeddedVideo: number;
   transcribedS: number;
-  errors: { id: string; error: { code: GroveIndexErrorCode; message: string; hint?: string } }[];
+  errors: {
+    id: string;
+    error: { code: GroveIndexErrorCode | (string & {}); message: string; hint?: string };
+  }[];
   /** Why no document can be processed right now. The job goes on when this passes. */
-  blocked?: { code: GroveIndexErrorCode; message: string; hint?: string };
+  blocked?: { code: GroveIndexErrorCode | (string & {}); message: string; hint?: string };
 }
 
 export type IngestJobAction = "pause" | "resume" | "cancel";
@@ -452,6 +455,8 @@ export interface IndexFreshness {
   backend: string;
   fresh: boolean;
   builtFrom: BuiltFrom | null;
+  /** True when no build finished but the index holds documents a source (a folder, a feed, web pages) wrote. */
+  fromSource?: boolean;
   /** The spaces searched, from a server whose key may not describe the collection. */
   spaces?: { id: string; revision: string }[];
 }

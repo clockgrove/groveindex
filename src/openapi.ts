@@ -140,7 +140,7 @@ export function openApi(): Json {
       title: "GroveIndex",
       version: "v1",
       description:
-        "The HTTP contract of a GroveIndex server. Within v1, requests keep working and answers only gain fields, so ignore a field you do not know.",
+        "The HTTP contract of a GroveIndex server. Within v1, a request that works keeps working. Answers may gain fields, error codes, values in their sets of values (media kinds, signals, field types, retention kinds) and anchor shapes, so accept what you do not know. A job's outcome is the one closed set.",
       license: { name: "MIT", identifier: "MIT" },
     },
     security: [{ bearer: [] }],

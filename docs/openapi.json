@@ -3,7 +3,7 @@
   "info": {
     "title": "GroveIndex",
     "version": "v1",
-    "description": "The HTTP contract of a GroveIndex server. Within v1, requests keep working and answers only gain fields, so ignore a field you do not know.",
+    "description": "The HTTP contract of a GroveIndex server. Within v1, a request that works keeps working. Answers may gain fields, error codes, values in their sets of values (media kinds, signals, field types, retention kinds) and anchor shapes, so accept what you do not know. A job's outcome is the one closed set.",
     "license": {
       "name": "MIT",
       "identifier": "MIT"
@@ -1231,7 +1231,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "Stable. A caller must accept a new one."
+                "description": "Stable. A later server may send a code this version does not define; accept it."
               },
               "message": {
                 "type": "string"
@@ -1365,7 +1365,7 @@
                   "description": "The kind of the view that matched best."
                 },
                 "anchor": {
-                  "description": "Where in the document that view lies.",
+                  "description": "Where in the document that view lies. A later server may send a new shape; accept it.",
                   "anyOf": [
                     {
                       "type": "object",
@@ -1498,9 +1498,11 @@
                       },
                       "media": {
                         "type": "string",
-                        "enum": ["image", "audio", "video", "transcript", "text"]
+                        "enum": ["image", "audio", "video", "transcript", "text"],
+                        "description": "A kind of media. A later server may send a new kind; accept it."
                       },
                       "anchor": {
+                        "description": "Where in the document the passage lies. A later server may send a new shape; accept it.",
                         "anyOf": [
                           {
                             "type": "object",
@@ -1702,7 +1704,8 @@
                           "words-text",
                           "words-fulltext",
                           "example"
-                        ]
+                        ],
+                        "description": "Which signal. A later server may send a new one; accept it."
                       },
                       "space": {
                         "type": "string"
@@ -1789,6 +1792,10 @@
                       "type": "null"
                     }
                   ]
+                },
+                "fromSource": {
+                  "description": "True when no build finished but the index holds documents a source wrote.",
+                  "type": "boolean"
                 },
                 "spaces": {
                   "description": "The spaces searched, for a credential that may not describe the collection.",
@@ -2184,7 +2191,8 @@
                   "items": {
                     "type": "string",
                     "enum": ["image", "text", "audio", "video"]
-                  }
+                  },
+                  "description": "The media the space reads. A later server may add a kind; accept it."
                 },
                 "hosted": {
                   "description": "A hosted space's route, model and prices.",
@@ -2203,7 +2211,8 @@
             "items": {
               "type": "string",
               "enum": ["image", "audio", "video", "text"]
-            }
+            },
+            "description": "The media the collection holds. A later server may add a kind; accept it."
           },
           "transcriber": {
             "type": "object",
@@ -2236,7 +2245,8 @@
             "additionalProperties": {
               "type": "string",
               "enum": ["string", "number", "strings", "version"]
-            }
+            },
+            "description": "Each field's type. A later server may add a type; accept it."
           },
           "convertWith": {
             "type": "array",
@@ -2399,7 +2409,8 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "enum": ["embedder", "converter"]
+                  "enum": ["embedder", "converter"],
+                  "description": "What is retained. A later server may add a kind; accept it."
                 },
                 "id": {
                   "type": "string"
@@ -5010,7 +5021,8 @@
           },
           "outcome": {
             "type": "string",
-            "enum": ["running", "paused", "cancelled", "committed", "failed"]
+            "enum": ["running", "paused", "cancelled", "committed", "failed"],
+            "description": "The one closed set: a later server within v1 sends no other outcome."
           },
           "total": {
             "type": "integer",
@@ -5104,7 +5116,7 @@
                   "properties": {
                     "code": {
                       "type": "string",
-                      "description": "Stable. A caller must accept a new one."
+                      "description": "Stable. A later server may send a code this version does not define; accept it."
                     },
                     "message": {
                       "type": "string"
@@ -5125,7 +5137,7 @@
             "properties": {
               "code": {
                 "type": "string",
-                "description": "Stable. A caller must accept a new one."
+                "description": "Stable. A later server may send a code this version does not define; accept it."
               },
               "message": {
                 "type": "string"

@@ -206,11 +206,12 @@ interface Reranker {
 
 ```ts
 class GroveIndexError extends Error {
-  readonly code: GroveIndexErrorCode;
+  /** A code this version defines, or one a later server defines. */
+  readonly code: GroveIndexErrorCode | (string & {});
   readonly hint: string | undefined;
   readonly details: Record<string, unknown>;
   constructor(
-    code: GroveIndexErrorCode,
+    code: GroveIndexErrorCode | (string & {}),
     message: string,
     options?: {
       hint?: string;
@@ -670,6 +671,8 @@ interface IndexFreshness {
   backend: string;
   fresh: boolean;
   builtFrom: BuiltFrom | null;
+  /** True when no build finished but the index holds documents a source (a folder, a feed, web pages) wrote. */
+  fromSource?: boolean;
   /** The spaces searched, from a server whose key may not describe the collection. */
   spaces?: {
     id: string;
@@ -798,14 +801,14 @@ interface IngestJobStatus {
   errors: {
     id: string;
     error: {
-      code: GroveIndexErrorCode;
+      code: GroveIndexErrorCode | (string & {});
       message: string;
       hint?: string;
     };
   }[];
   /** Why no document can be processed right now. The job goes on when this passes. */
   blocked?: {
-    code: GroveIndexErrorCode;
+    code: GroveIndexErrorCode | (string & {});
     message: string;
     hint?: string;
   };
