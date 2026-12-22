@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { sourceDocument } from "../src/contract.ts";
+import { sourceDocument } from "../src/portable.ts";
 import { documentMeta } from "../src/source.ts";
 import { isDocumentTextRow } from "../src/indexer.ts";
 import { LanceStore } from "../src/lance-store.ts";

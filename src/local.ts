@@ -27,6 +27,7 @@ import type {
   SpaceDescription,
   StatusOptions,
 } from "./contract.ts";
+import { sourceDocument } from "./portable.ts";
 import type {
   IndexHit,
   Passage,
@@ -52,7 +53,6 @@ import {
   type ListResult,
   type StoredDocument,
   fromBase64,
-  sourceDocument,
 } from "./contract.ts";
 import {
   type Embedder,
@@ -165,7 +165,9 @@ export interface LocalIndexOptions {
   bodyLimit?: number;
   lockTimeoutMs?: number;
   onProgress?: (done: number, total: number) => void;
+  /** @internal */
   platform?: SearchIndexOptions["platform"];
+  /** @internal */
   importLance?: SearchIndexOptions["importLance"];
 }
 
@@ -549,7 +551,7 @@ export class LocalIndex implements Index {
         embeddedTexts: stats.embeddedTexts,
         embeddedAudio: stats.embeddedAudio,
         embeddedVideo: stats.embeddedVideo,
-        transcribedSeconds: stats.transcribedSeconds,
+        transcribedS: stats.transcribedS,
       };
     } finally {
       await lock.release();
@@ -744,7 +746,7 @@ export class LocalIndex implements Index {
         })),
         price: { usd: 0 },
         audioWindows: 0,
-        transcribeSeconds: 0,
+        transcribeS: 0,
         fingerprint: "",
       };
     }
@@ -1273,7 +1275,7 @@ export class LocalIndex implements Index {
         embeddedImages: stats.embeddedImages,
         embeddedTexts: stats.embeddedTexts,
         embeddedAudio: stats.embeddedAudio,
-        transcribedSeconds: stats.transcribedSeconds,
+        transcribedS: stats.transcribedS,
       };
     } finally {
       await lock.release();

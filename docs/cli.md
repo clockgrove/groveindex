@@ -64,6 +64,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx status`            | Show the index's state                                              |
 | `gidx collections`       | List the collections in a store                                     |
 | `gidx put [file]`        | Index documents you hand over, by id                                |
+| `gidx job <id>`          | Follow, pause, resume or cancel an ingest job                       |
 | `gidx patch [ids...]`    | Set declared fields on documents of any origin                      |
 | `gidx remove [ids...]`   | Remove documents you put                                            |
 | `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
@@ -503,6 +504,70 @@ indexed: 1 written, 0 removed
 ```
 
 A keyed provider whose key is not set is refused with `credential_missing`. `gidx save` writes into this machine's folder, so `--server` is refused.
+
+### gidx get
+
+```sh
+gidx get <id>                                # one stored document, or null
+gidx get <id> --where kind=photo             # null too when it does not match
+gidx get <id> --text                         # with its text, up to 200,000 characters
+gidx get <id> --offset 200000                # the text from there, as `nextOffset` says
+```
+
+### gidx list
+
+```sh
+gidx list --where kind=photo --limit 50      # the first page
+gidx list --limit 50 --offset 50             # the next
+```
+
+| Option           | Default | What it does                                                 |
+| ---------------- | ------- | ------------------------------------------------------------ |
+| `--where <expr>` | none    | List only documents that match. Repeatable: every one holds. |
+| `--limit <n>`    | `20`    | How many documents to list. At most 1,000.                   |
+| `--offset <n>`   | `0`     | How many to pass over first.                                 |
+
+### gidx keys new
+
+Prints a bearer key, `secret`, and the `entry` for the server's configuration, which holds only its hash. [Access](access.md) explains keys and tokens.
+
+| Option                  | Default   | What it does                                                      |
+| ----------------------- | --------- | ----------------------------------------------------------------- |
+| `--collections <names>` | every one | The collections it opens, separated by commas.                    |
+| `--base-filter <json>`  | none      | An array of filter terms that every document it reads must match. |
+| `--field-types <json>`  | inferred  | The types of the filter's fields, such as `{"team":"string"}`.    |
+| `--scope <scope>`       | `read`    | `read`, or `write` for a key that may also change the index.      |
+| `--label <text>`        | none      | A name for the entry.                                             |
+
+### gidx signing-keys new
+
+Prints an Ed25519 private key, `secret`, and the public `entry` for the server's configuration.
+
+| Option                                   | Default   | What it does                                                 |
+| ---------------------------------------- | --------- | ------------------------------------------------------------ |
+| `--max-token-lifetime-seconds <seconds>` | required  | The longest a token signed with it may last.                 |
+| `--expires-at <seconds>`                 | never     | When the key itself ends, in Unix seconds.                   |
+| `--collections <names>`                  | every one | The collections its tokens may open, separated by commas.    |
+| `--base-filter <json>`                   | none      | Filter terms that every document its tokens read must match. |
+| `--field-types <json>`                   | inferred  | The types of the filter's fields.                            |
+
+### gidx metrics-keys new
+
+Prints a credential for a server's [metrics](operations.md#metrics) and its `entry`. `--label <text>` names the entry.
+
+### gidx token
+
+Mints a [signed read token](access.md#signed-tokens) offline.
+
+| Option                  | Default           | What it does                                   |
+| ----------------------- | ----------------- | ---------------------------------------------- |
+| `--private-key <file>`  | required          | The signing key's `secret`, as a PEM file.     |
+| `--kid <id>`            | required          | The `keyId` of the signing key's entry.        |
+| `--exp <seconds>`       | required          | When the token ends, in Unix seconds.          |
+| `--collections <names>` | the signing key's | The collections it opens, separated by commas. |
+| `--filter <json>`       | none              | Filter terms to add to the signing key's own.  |
+| `--sub <id>`            | none              | An opaque user id, which the server logs.      |
+| `--jti <id>`            | none              | An id for the token, which the server logs.    |
 
 ### gidx serve
 

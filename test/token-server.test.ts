@@ -17,8 +17,8 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS } from "./helpers/source.ts";
 
 test("startup names the signing key with a missing or excessive lifetime", async () => {
-  const { entry } = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
-  for (const [maxTokenLifetimeSeconds, tokenLifetimeCeilingSeconds] of [
+  const { entry } = createSigningKeyPair({ maxTokenLifetimeS: 120 });
+  for (const [maxTokenLifetimeS, tokenLifetimeCeilingS] of [
     [undefined, 120],
     [121, 120],
     [120, undefined],
@@ -26,8 +26,8 @@ test("startup names the signing key with a missing or excessive lifetime", async
     await assert.rejects(
       startServer({
         keys: [],
-        signingKeys: JSON.parse(JSON.stringify([{ ...entry, maxTokenLifetimeSeconds }])),
-        tokenLifetimeCeilingSeconds,
+        signingKeys: JSON.parse(JSON.stringify([{ ...entry, maxTokenLifetimeS }])),
+        tokenLifetimeCeilingS,
       }),
       { code: "invalid_input", message: new RegExp(entry.keyId) },
     );
@@ -57,8 +57,8 @@ async function fixture(t: TestContext, signingKeys: SigningKeyEntry[]) {
     indexes,
     keys: [],
     signingKeys,
-    tokenLifetimeCeilingSeconds: 180,
-    clockSkewSeconds: 10,
+    tokenLifetimeCeilingS: 180,
+    clockSkewS: 10,
     blobSource: { uri: root },
   });
   t.after(() => server.close());
@@ -75,7 +75,7 @@ async function fixture(t: TestContext, signingKeys: SigningKeyEntry[]) {
 
 test("HTTP token verification rejects wrong algorithms, signatures, claims and signing policies", async (t) => {
   const signer = createSigningKeyPair({
-    maxTokenLifetimeSeconds: 120,
+    maxTokenLifetimeS: 120,
     collections: ["one", "two"],
   });
   const kid = signer.entry.keyId;
@@ -111,9 +111,7 @@ test("HTTP token verification rejects wrong algorithms, signatures, claims and s
   }
   for (const keyId of ["unknown", "revoked", "expired", "ending"])
     await refused(await signed({}, keyId));
-  await refused(
-    await signed({}, kid, createSigningKeyPair({ maxTokenLifetimeSeconds: 120 }).secret),
-  );
+  await refused(await signed({}, kid, createSigningKeyPair({ maxTokenLifetimeS: 120 }).secret));
   for (const change of [
     { tid: "other" },
     { iat: undefined },
@@ -139,10 +137,10 @@ test("HTTP token verification rejects wrong algorithms, signatures, claims and s
 
 test("token, signer and request filters intersect on all row routes and tokens cannot write", async (t) => {
   const limited = createSigningKeyPair({
-    maxTokenLifetimeSeconds: 120,
+    maxTokenLifetimeS: 120,
     baseFilter: [{ field: "state", op: "=", value: "published" }],
   });
-  const unrestricted = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
+  const unrestricted = createSigningKeyPair({ maxTokenLifetimeS: 120 });
   const { request, index, root } = await fixture(t, [limited.entry, unrestricted.entry]);
   const iat = Math.floor(Date.now() / 1000);
   const token = await mintToken({
@@ -254,7 +252,7 @@ test("patch hides a document from a filtered token on the lease holder and the n
     credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
     env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
   });
-  const signer = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
+  const signer = createSigningKeyPair({ maxTokenLifetimeS: 120 });
   async function open() {
     const dir = await tempDir("patch-token");
     const index = await LocalIndex.open({
@@ -268,7 +266,7 @@ test("patch hides a document from a filtered token on the lease holder and the n
       indexes: [index],
       keys,
       signingKeys: [signer.entry],
-      tokenLifetimeCeilingSeconds: 120,
+      tokenLifetimeCeilingS: 120,
     });
     close.push(async () => {
       await server.close();

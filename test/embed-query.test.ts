@@ -200,8 +200,8 @@ describe("a hosted space embeds a query only when asked", () => {
       audio: 0,
       video: 0,
       pixels: 0,
-      audioSeconds: 0,
-      videoSeconds: 0,
+      audioS: 0,
+      videoS: 0,
     });
     assert.equal(space?.price, "unknown");
     assert.equal(text.price, "unknown");
@@ -359,9 +359,9 @@ describe("pending() prices hosted work from the price table", () => {
     );
     const units = anchored.spaces[0]?.units;
     assert.equal(units?.video, 1);
-    assert.equal(units?.videoSeconds, 30);
+    assert.equal(units?.videoS, 30);
     assert.equal(units?.audio, 1);
-    assert.equal(units?.audioSeconds, 10);
+    assert.equal(units?.audioS, 10);
     assert.equal(anchored.spaces[0]?.price, "unknown");
 
     const bare = await pendingSource(
@@ -369,7 +369,7 @@ describe("pending() prices hosted work from the price table", () => {
       mediaSource([{ id: "w", view: { view: "w", kind: "video", video: new Uint8Array([3]) } }]),
     );
     assert.equal(bare.spaces[0]?.units?.video, 1);
-    assert.equal(bare.spaces[0]?.units?.videoSeconds, undefined);
+    assert.equal(bare.spaces[0]?.units?.videoS, undefined);
     assert.equal(bare.price, "unknown");
   });
 });

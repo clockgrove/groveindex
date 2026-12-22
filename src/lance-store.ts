@@ -153,6 +153,28 @@ function fullText(text: string, lancedb: typeof Lance): Lance.FullTextQuery | un
   ]);
 }
 
+/** The rows a compacted fragment aims for. A small write rewrites fragments below it, not the table. */
+const FRAGMENT_ROWS = 8192;
+/** How long a replaced version stays on disk, for the reads still using it. */
+const KEEP_VERSIONS_MS = 10 * 60_000;
+
+/**
+ * Compacts a filesystem table, brings its indexes up to date and removes the versions replaced
+ * before `KEEP_VERSIONS_MS`. With `lazily`, only once the rows outside the first index pass a
+ * quarter of those in it, so many small writes rewrite an amount of data proportional to the table.
+ */
+async function compact(t: Lance.Table, lazily = false): Promise<void> {
+  if (lazily) {
+    const [index] = await t.listIndices();
+    const stats = index && (await t.indexStats(index.name));
+    if (stats && stats.numUnindexedRows <= Math.max(1000, stats.numIndexedRows / 4)) return;
+  }
+  await t.optimize({
+    cleanupOlderThan: new Date(Date.now() - KEEP_VERSIONS_MS),
+    compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
+  });
+}
+
 export class LanceStore implements Store {
   readonly pendingHashes: NonNullable<Store["pendingHashes"]> = new WeakMap();
   readonly dir: string;
@@ -554,7 +576,7 @@ export class LanceStore implements Store {
     for (const column of columns) {
       if (!have.has(column)) await t.createIndex(column, { config: this.m.lancedb.Index.btree() });
     }
-    if (have.size > 0 && (name === "jobs" || name === "vectors")) await t.optimize();
+    if (have.size > 0 && (name === "jobs" || name === "vectors")) await compact(t, true);
   }
 
   private async deleteFrom(name: string, where: string): Promise<void> {
@@ -1169,7 +1191,7 @@ export class LanceStore implements Store {
       this.layout.builtName,
     ]) {
       const t = await this.table(name, "read");
-      if (t) await t.optimize();
+      if (t) await compact(t);
     }
   }
 

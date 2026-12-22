@@ -145,7 +145,7 @@ describe("Cloudflare Workers AI", () => {
       });
     }
     for (const change of [
-      { baseURL: "https://example.invalid" },
+      { baseUrl: "https://example.invalid" },
       { model: "unknown", dimension: 1024 },
       { inputs: ["image"] },
       { env: { ...env, CLOUDFLARE_ACCOUNT_ID: "../other" } },

@@ -127,7 +127,7 @@ describe("a hosted embedder", () => {
     await e.embedTexts(["b"]);
     assert.equal(seen.length, 1);
     assert.equal(seen[0]?.key, KEY);
-    assert.equal(seen[0]?.baseURL, "https://api.openai.com/v1");
+    assert.equal(seen[0]?.baseUrl, "https://api.openai.com/v1");
   });
 
   it("splits batches at the route's limit and normalises", async () => {

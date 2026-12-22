@@ -123,7 +123,7 @@ describe("put and remove", () => {
       embeddedImages: 0,
       embeddedTexts: 0,
       embeddedAudio: 0,
-      transcribedSeconds: 0,
+      transcribedS: 0,
     });
     assert.deepEqual(counts, before);
     assert.equal((await index.find({ words: "lantern" })).hits[0]?.provenance.pushedAt, pushedAt);

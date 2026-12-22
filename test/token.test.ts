@@ -7,7 +7,7 @@ import { mintToken } from "../src/token.ts";
 
 test("offline JWS carries structured claims and binds access fields across requests", async () => {
   const { secret, entry } = createSigningKeyPair({
-    maxTokenLifetimeSeconds: 120,
+    maxTokenLifetimeS: 120,
     baseFilter: [{ field: "kind", op: "=", value: "image" }],
     collections: ["one", "two"],
     fieldTypes: { revision: "version" },

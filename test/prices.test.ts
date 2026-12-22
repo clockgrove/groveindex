@@ -143,14 +143,14 @@ describe("the price table", () => {
     const jina = pricesFor("jina", "jina", "jina-embeddings-v4");
     assert.equal(priceOf({ ...none, images: 1 }, jina), "unknown");
     const tl = pricesFor("twelvelabs", "twelvelabs", "marengo3.5");
-    assert.equal(priceOf({ ...none, videoSeconds: 30 }, tl), "unknown");
+    assert.equal(priceOf({ ...none, videoS: 30 }, tl), "unknown");
   });
 
   it("reports unknown for work with no row or no measure", () => {
     const rows = pricesFor("openai", "openai", "text-embedding-3-large");
     assert.equal(priceOf({ ...none, texts: 1 }, rows), "unknown");
     assert.equal(priceOf({ ...none, images: 1 }, rows), "unknown");
-    assert.equal(priceOf({ ...none, audioSeconds: 1 }, rows), "unknown");
+    assert.equal(priceOf({ ...none, audioS: 1 }, rows), "unknown");
     const perMinute = [
       {
         ...pricesFor("twelvelabs", "twelvelabs", "marengo3.5").find((r) => r.input === "video")!,
@@ -158,6 +158,6 @@ describe("the price table", () => {
       },
     ];
     assert.equal(priceOf({ ...none, video: 1 }, perMinute), "unknown");
-    assert.deepEqual(priceOf({ ...none, video: 1, videoSeconds: 120 }, perMinute), { usd: 0.1 });
+    assert.deepEqual(priceOf({ ...none, video: 1, videoS: 120 }, perMinute), { usd: 0.1 });
   });
 });

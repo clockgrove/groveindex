@@ -200,17 +200,17 @@ export function benchOptions() {
   const {
     fixture,
     measure,
-    "text-url": baseURL,
+    "text-url": baseUrl,
     "text-model": model,
     "text-dimension": dimension,
     "text-key-env": keyEnv,
     "allow-public-text": allowPublic,
   } = values;
   let textEndpoint: LocalTextOptions | undefined;
-  if ([baseURL, model, dimension, keyEnv, allowPublic].some((value) => value !== undefined)) {
-    if (!baseURL || !model) throw new Error("Give both --text-url and --text-model.");
+  if ([baseUrl, model, dimension, keyEnv, allowPublic].some((value) => value !== undefined)) {
+    if (!baseUrl || !model) throw new Error("Give both --text-url and --text-model.");
     textEndpoint = {
-      baseURL,
+      baseUrl,
       model,
       keyEnv,
       allowPublic,

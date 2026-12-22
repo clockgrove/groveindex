@@ -110,7 +110,7 @@ const stored = z.object({
   metadata: metadata.optional(),
 });
 const embedded = { embeddedImages: count, embeddedTexts: count, embeddedAudio: count };
-const transcribedSeconds = z.number().nonnegative();
+const transcribedS = z.number().nonnegative();
 const work = { images: count, texts: count, audio: count, video: count };
 
 const job: z.ZodType<IngestJobStatus> = z.object({
@@ -127,7 +127,7 @@ const job: z.ZodType<IngestJobStatus> = z.object({
   price: price.optional(),
   ...embedded,
   embeddedVideo: count,
-  transcribedSeconds,
+  transcribedS,
   errors: itemErrors,
   blocked: problem.optional().describe("Why no document can be processed right now."),
 });
@@ -189,7 +189,7 @@ export const ANSWERS = {
     removed: count,
     ...embedded,
     embeddedVideo: count,
-    transcribedSeconds,
+    transcribedS,
   }) as z.ZodType<SyncResult>,
   pending: z.object({
     needed: z.array(z.string()),
@@ -204,7 +204,7 @@ export const ANSWERS = {
     ),
     price,
     audioWindows: count,
-    transcribeSeconds: z.number().nonnegative(),
+    transcribeS: z.number().nonnegative(),
     fingerprint: z.string(),
   }) as unknown as z.ZodType<PendingResult>,
   "held-views": z.object({ views: z.array(z.string()) }) as z.ZodType<HeldViewsResult>,
@@ -235,7 +235,7 @@ export const ANSWERS = {
     written: z.array(z.string()),
     unchanged: z.array(z.string()),
     ...embedded,
-    transcribedSeconds,
+    transcribedS,
   }) as z.ZodType<PutResult>,
   patch: z.object({ patched: count }) as z.ZodType<PatchResult>,
   remove: z.object({ removed: count }) as z.ZodType<RemoveResult>,

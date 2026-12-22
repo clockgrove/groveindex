@@ -549,13 +549,13 @@ describe("two spaces and a transcriber", () => {
     ]);
     assert.deepEqual([pending.images, pending.texts, pending.audio], [0, 4, 2]);
     assert.equal(pending.audioWindows, 2);
-    assert.equal(pending.transcribeSeconds, 20);
+    assert.equal(pending.transcribeS, 20);
 
     const stats = await refreshTree(o);
     assert.equal(stats.embeddedAudio, 2);
     assert.equal(stats.embeddedImages, 0);
     assert.equal(stats.embeddedTexts, 10, "five texts in each of the two spaces");
-    assert.equal(stats.transcribedSeconds, 20);
+    assert.equal(stats.transcribedS, 20);
     assert.equal(calls.transcribe, 2);
 
     // By the view part of each row's key; the document's own text is keyed "#text".

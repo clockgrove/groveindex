@@ -35,13 +35,13 @@ async function stub() {
   assert.ok(address && typeof address !== "string");
   return {
     calls,
-    baseURL: `http://127.0.0.1:${address.port}/v1`,
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
     close: () => server[Symbol.asyncDispose](),
   };
 }
 
 test("local text probes dimensions and restores vector order across batches without an ambient key", async (t) => {
-  const { baseURL, calls, close } = await stub();
+  const { baseUrl, calls, close } = await stub();
   t.after(close);
   const previous = process.env.OPENAI_API_KEY;
   process.env.OPENAI_API_KEY = "ambient";
@@ -49,9 +49,9 @@ test("local text probes dimensions and restores vector order across batches with
     if (previous === undefined) delete process.env.OPENAI_API_KEY;
     else process.env.OPENAI_API_KEY = previous;
   });
-  const space = await localTextEmbedder({ baseURL: baseURL + "/", model });
+  const space = await localTextEmbedder({ baseUrl: baseUrl + "/", model });
   assert.equal(space.dimension, 2);
-  assert.deepEqual(space.localEndpoint, { host: new URL(baseURL).host, model, local: true });
+  assert.deepEqual(space.localEndpoint, { host: new URL(baseUrl).host, model, local: true });
   const texts = Array.from({ length: 35 }, (_, i) => String(i));
   const vectors = await space.embedTexts(texts);
   assert.deepEqual(
@@ -70,10 +70,10 @@ test("local text probes dimensions and restores vector order across batches with
 });
 
 test("local text uses only the named key, refuses redirects and checks every response", async (t) => {
-  const { baseURL, calls, close } = await stub();
+  const { baseUrl, calls, close } = await stub();
   t.after(close);
   const keyEnv = "GIDX_TEST_TEXT_ENDPOINT_KEY";
-  const options = { baseURL, model, keyEnv, dimension: 2 };
+  const options = { baseUrl, model, keyEnv, dimension: 2 };
   await assert.rejects(localTextEmbedder(options), { code: "credential_missing" });
   process.env[keyEnv] = "example-key";
   t.after(() => {
@@ -94,11 +94,11 @@ test("local text uses only the named key, refuses redirects and checks every res
 });
 
 test("a stopped local text server is unavailable and names the endpoint", async () => {
-  const { baseURL, close } = await stub();
+  const { baseUrl, close } = await stub();
   await close();
-  await assert.rejects(localTextEmbedder({ baseURL, model }), {
+  await assert.rejects(localTextEmbedder({ baseUrl, model }), {
     code: "unavailable",
-    message: `Text endpoint ${new URL(baseURL).host} is unavailable.`,
+    message: `Text endpoint ${new URL(baseUrl).host} is unavailable.`,
   });
   assert.equal(statusFor("unavailable"), 503);
 });
@@ -114,7 +114,7 @@ test("only localhost, loopback and private IP literals are local without explici
     "172.31.0.1",
     "192.168.0.1",
   ]) {
-    const space = await localTextEmbedder({ ...options, baseURL: `http://${host}/v1` });
+    const space = await localTextEmbedder({ ...options, baseUrl: `http://${host}/v1` });
     assert.equal(space.localEndpoint.local, true, host);
   }
   for (const host of [
@@ -124,18 +124,18 @@ test("only localhost, loopback and private IP literals are local without explici
     "[2001:db8::1]",
     "0.0.0.0",
   ]) {
-    const baseURL = `https://${host}/v1`;
-    await assert.rejects(localTextEmbedder({ ...options, baseURL }), { code: "invalid_input" });
-    const space = await localTextEmbedder({ ...options, baseURL, allowPublic: true });
+    const baseUrl = `https://${host}/v1`;
+    await assert.rejects(localTextEmbedder({ ...options, baseUrl }), { code: "invalid_input" });
+    const space = await localTextEmbedder({ ...options, baseUrl, allowPublic: true });
     assert.equal(space.localEndpoint.local, false, host);
   }
-  for (const baseURL of [
+  for (const baseUrl of [
     "file:///v1",
     "http://user@localhost",
     "http://localhost?key=x",
     "http://localhost/#path",
   ]) {
-    await assert.rejects(localTextEmbedder({ ...options, baseURL, allowPublic: true }), {
+    await assert.rejects(localTextEmbedder({ ...options, baseUrl, allowPublic: true }), {
       code: "invalid_input",
     });
   }

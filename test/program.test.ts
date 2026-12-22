@@ -9,7 +9,7 @@ import {
   type FieldValue,
   fuseHits,
   type Index,
-  LocalIndex,
+  type LocalIndex,
   openIndex,
   ScriptedEmbedder,
   type Source,
@@ -50,7 +50,7 @@ const IMAGES: Record<string, { caption: string; fields: Record<string, FieldValu
 
 let folder: string;
 let storeDir: string;
-let index: Index;
+let index: LocalIndex;
 
 function folderSource(root: string): Source {
   return {
@@ -108,7 +108,7 @@ describe("a program that imports only groveindex", () => {
   });
 
   after(async () => {
-    if (index instanceof LocalIndex) index.close();
+    await index.close();
     await rm(join(folder, ".."), { recursive: true, force: true });
   });
 

@@ -186,8 +186,10 @@ export async function loadParakeet(
   modelsDir: string,
   manifest: ModelManifest = PARAKEET_MANIFEST,
   options: {
+    /** @internal */
     platform?: { platform: string; arch: string };
     vad?: ModelManifest;
+    /** @internal */
     engine?: SherpaEngine;
   } = {},
 ): Promise<Transcriber> {

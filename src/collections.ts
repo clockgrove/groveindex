@@ -33,7 +33,9 @@ async function describe(store: Store): Promise<CollectionInfo[]> {
 export async function listCollections(
   store: StoreSpec | Store,
   o: ReadOptions & {
+    /** @internal */
     platform?: LanceStoreOptions["platform"];
+    /** @internal */
     importLance?: LanceStoreOptions["importLance"];
   } = {},
 ): Promise<CollectionInfo[]> {

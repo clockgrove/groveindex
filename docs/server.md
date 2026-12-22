@@ -1,5 +1,7 @@
 # HTTP server
 
+> **Preview.** The server, its HTTP API, tokens and indexes in object storage can change in any minor release. See [what 1.x keeps stable](concepts.md#what-1x-keeps-stable).
+
 The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The [GroveIndex client](library.md#the-groveindex-client) and `gidx --server` talk to it, and any HTTP client can.
 
 ## Start it
@@ -32,23 +34,23 @@ console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option                        | Default                    | What it is                                                                                               |
-| ----------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `store`                       | unless `indexes`           | The store to open. The server closes its index on shutdown.                                              |
-| `collection`                  | `default`                  | The collection to serve from `store`.                                                                    |
-| `indexes`                     | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
-| `keys`                        | required                   | API key entries. May be empty with signing keys.                                                         |
-| `signingKeys`                 | none                       | Public [signing-key entries](access.md#signed-tokens).                                                   |
-| `tokenLifetimeCeilingSeconds` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                  |
-| `metricsKeys`                 | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                      |
-| `log`                         | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                            |
-| `clockSkewSeconds`            | 0                          | Tolerance for a token issued in the future, in seconds.                                                  |
-| `host`                        | `127.0.0.1`                | The address to listen on.                                                                                |
-| `port`                        | `0` (any free port)        | The port.                                                                                                |
-| `bodyLimit`                   | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                     |
-| `blobSource`                  | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
-| `mcp`                         | none                       | A web-standard request handler served at `/mcp` behind the same key.                                     |
-| `mcpForIndex`                 | none                       | Builds a handler from one queued index and its private state directory.                                  |
+| Option                  | Default                    | What it is                                                                                               |
+| ----------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                              |
+| `collection`            | `default`                  | The collection to serve from `store`.                                                                    |
+| `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
+| `keys`                  | required                   | API key entries. May be empty with signing keys.                                                         |
+| `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                   |
+| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                  |
+| `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                      |
+| `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                            |
+| `clockSkewS`            | 0                          | Tolerance for a token issued in the future, in seconds.                                                  |
+| `host`                  | `127.0.0.1`                | The address to listen on.                                                                                |
+| `port`                  | `0` (any free port)        | The port.                                                                                                |
+| `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                     |
+| `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
+| `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                     |
+| `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                  |
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
@@ -102,7 +104,7 @@ The budget is a nonnegative integer in milliseconds. Zero expires immediately. I
 
 Within `/v1`, a request that works keeps working, and answers only gain fields. Ignore a field or an error code you do not know.
 
-Every answer carries the server's GroveIndex version in the `GroveIndex-Version` header. A request may carry the caller's. The server refuses one from an incompatible version with 409 `version_unsupported`: another major version, or another minor version before 1.0. A request without the header is served.
+Every answer carries the server's GroveIndex version in the `GroveIndex-Version` header. A request may carry the caller's. The server refuses one from an incompatible version with 409 `version_unsupported`: another major or minor version. Keep a client and its server on the same minor release. A request without the header is served.
 
 ## Warm-up and health
 

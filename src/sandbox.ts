@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, resolve, sep } from "node:path";
+import { basename, extname, join, posix, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 
 const requests = new AsyncLocalStorage<boolean>();
@@ -35,7 +35,7 @@ export function nodeRuntime(sources: string[], dependencies: string[]) {
   function mount(from: string, parent: string, name: string, top?: string) {
     const paths = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
     const location = paths
-      .filter((p) => p.endsWith("/node_modules"))
+      .filter((p) => basename(p) === "node_modules")
       .map((p) => join(p, name))
       .find((p) => existsSync(join(p, "package.json")));
     if (!location) return;
@@ -50,7 +50,7 @@ export function nodeRuntime(sources: string[], dependencies: string[]) {
       for (const dep of needs) mount(root, parent, dep, top);
       return;
     }
-    const dest = join(parent, "node_modules", name);
+    const dest = posix.join(parent, "node_modules", name);
     const known = packages.get(root);
     const dir = known ?? "/deps/" + packages.size;
     if (!links.some(([, at]) => at === dest)) links.push([dir + "/pkg", dest]);

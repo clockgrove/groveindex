@@ -119,8 +119,8 @@ describe("the media bench on the fixture", () => {
 
   it("measures transcription time, memory and segments per clip kind", () => {
     const sp = report.speech;
-    assert.equal(sp.audioMinutes, report.sync.transcribedSeconds / 60);
-    assert.ok(sp.transcribeSeconds >= 0);
+    assert.equal(sp.audioMinutes, report.sync.transcribedS / 60);
+    assert.ok(sp.transcribeS >= 0);
     assert.ok(sp.peakRssBytes > 0);
     assert.deepEqual(Object.keys(sp.segmentsByKind), [...MEDIA_KINDS]);
     assert.equal(sp.soundSegments, sp.segmentsByKind.sound);

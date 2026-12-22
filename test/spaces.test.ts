@@ -147,7 +147,7 @@ for (const backend of ["local", "json", "server"] as const) {
       assert.ok((image?.texts ?? 0) > 0);
       assert.ok((audio?.texts ?? 0) > 0);
       assert.equal(p.audioWindows, 2);
-      assert.equal(p.transcribeSeconds, 20);
+      assert.equal(p.transcribeS, 20);
       assert.equal(work(), 0);
     });
 
@@ -184,7 +184,7 @@ for (const backend of ["local", "json", "server"] as const) {
       const result = await syncSource(index, mediaSource().source);
       assert.equal(transcriber.calls, 2);
       assert.equal(result.embeddedAudio, 2);
-      assert.equal(result.transcribedSeconds, 20);
+      assert.equal(result.transcribedS, 20);
     });
 
     it("ranks one find by words in both spaces, one hit per document, with media and anchors", async () => {

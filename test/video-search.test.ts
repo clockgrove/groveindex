@@ -147,7 +147,7 @@ describe("video search over a folder", () => {
       const t = new Counting();
       const { local, source } = await open(SPOKEN, { transcriber: t });
       const p = await pendingSource(local, source);
-      assert.ok(Math.abs(p.transcribeSeconds - 12) < 0.1);
+      assert.ok(Math.abs(p.transcribeS - 12) < 0.1);
       assert.equal(t.calls, 0);
       await assert.rejects(
         () => syncSource(local, source),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { PutResult } from "../src/contract.ts";
@@ -60,7 +60,7 @@ function parse(text: string): Samples {
 
 async function served(t: TestContext, store: StoreSpec) {
   const reader = createKey({ scope: "read", label: "reader" });
-  const signer = createSigningKeyPair({ maxTokenLifetimeSeconds: 300 });
+  const signer = createSigningKeyPair({ maxTokenLifetimeS: 300 });
   const metrics = createMetricsKey({ label: "scraper" });
   const now = Math.floor(Date.now() / 1000);
   const token = await mintToken({
@@ -77,7 +77,7 @@ async function served(t: TestContext, store: StoreSpec) {
     embedder: new ScriptedEmbedder(),
     keys: [...keys, reader.entry],
     signingKeys: [signer.entry],
-    tokenLifetimeCeilingSeconds: 300,
+    tokenLifetimeCeilingS: 300,
     metricsKeys: [metrics.entry],
     log: (line) => lines.push(line),
   });
@@ -162,7 +162,7 @@ it("logs one line for each request, naming the caller and its use but none of th
     steps.reduce((sum, line) => sum + (line.usage.texts ?? 0), 0),
     1,
   );
-  assert.ok(steps.some((line) => (line.computeSeconds as number) >= 0));
+  assert.ok(steps.some((line) => (line.computeS as number) >= 0));
 
   const scraped = parse(await (await call("/metrics", undefined, metrics.secret)).text());
   assert.equal(scraped.get('groveindex_ingest_items{state="committed"}'), 1);
@@ -224,7 +224,7 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const file = join(entry.parentPath, entry.name);
-    const Key = `telemetry/${relative(dir, file)}`;
+    const Key = `telemetry/${relative(dir, file).replaceAll(sep, "/")}`;
     await client.send(new PutObjectCommand({ Bucket: s3.bucket, Key, Body: await readFile(file) }));
   }
   client.destroy();

@@ -132,7 +132,7 @@ async function main() {
       GROVEINDEX_CONFIG_JSON: JSON.stringify({
         keys: [api.entry],
         signingKeys: [signing.entry],
-        tokenLifetimeCeilingSeconds: 300,
+        tokenLifetimeCeilingS: 300,
         metricsKeys: [metrics.entry],
       }),
       AWS_ACCESS_KEY_ID: required("AWS_ACCESS_KEY_ID"),

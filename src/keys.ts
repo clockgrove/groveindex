@@ -31,7 +31,7 @@ const metricsKeyEntry = z.strictObject({
   secretHash: keyEntry.shape.secretHash,
 });
 const signingPolicy = policy.omit({ scope: true, label: true }).extend({
-  maxTokenLifetimeSeconds: z.int().positive(),
+  maxTokenLifetimeS: z.int().positive(),
   expiresAt: z.int().optional(),
   revoked: z.boolean().optional(),
 });
@@ -182,7 +182,7 @@ async function verifyToken(
     // Startup bounds every signer's lifetime by the operator ceiling.
     if (
       iat > now + skew ||
-      exp - iat > entry.maxTokenLifetimeSeconds ||
+      exp - iat > entry.maxTokenLifetimeS ||
       (entry.expiresAt !== undefined && (now >= entry.expiresAt || exp > entry.expiresAt)) ||
       (entry.collections && col?.some((name) => !entry.collections!.includes(name)))
     )
@@ -207,14 +207,14 @@ async function verifyToken(
 export function credentials(
   keys: KeyEntry[],
   signingKeys: SigningKeyEntry[] = [],
-  tokenLifetimeCeilingSeconds?: number,
-  clockSkewSeconds = 0,
+  tokenLifetimeCeilingS?: number,
+  clockSkewS = 0,
 ) {
   const entries = z.array(keyEntry).safeParse(keys);
   if (
     !entries.success ||
     !Array.isArray(signingKeys) ||
-    !z.int().nonnegative().safeParse(clockSkewSeconds).success
+    !z.int().nonnegative().safeParse(clockSkewS).success
   )
     throw invalid();
   if (!entries.data.length && !signingKeys.length)
@@ -225,7 +225,7 @@ export function credentials(
       const entry = pinned(signingKeyEntry.parse(raw));
       if (
         signers.has(entry.keyId) ||
-        entry.maxTokenLifetimeSeconds > z.int().positive().parse(tokenLifetimeCeilingSeconds) ||
+        entry.maxTokenLifetimeS > z.int().positive().parse(tokenLifetimeCeilingS) ||
         !entry.publicKey.startsWith("-----BEGIN PUBLIC KEY-----") ||
         !entry.publicKey.trimEnd().endsWith("-----END PUBLIC KEY-----") ||
         entry.publicKey.includes("PRIVATE KEY")
@@ -238,7 +238,7 @@ export function credentials(
       const name = identity.keyId.safeParse(raw?.keyId);
       throw new GroveIndexError(
         "invalid_input",
-        `Invalid signing key ${name.success ? name.data : "(unknown)"}. Check maxTokenLifetimeSeconds and tokenLifetimeCeilingSeconds.`,
+        `Invalid signing key ${name.success ? name.data : "(unknown)"}. Check maxTokenLifetimeS and tokenLifetimeCeilingS.`,
       );
     }
   }
@@ -249,8 +249,7 @@ export function credentials(
   }
   const dummy = Buffer.alloc(32);
   return async (given: string): Promise<Access | "token_expired" | undefined> => {
-    if (signers.size && !given.startsWith("gidx_"))
-      return verifyToken(given, signers, clockSkewSeconds);
+    if (signers.size && !given.startsWith("gidx_")) return verifyToken(given, signers, clockSkewS);
     const [, tenant, keyId, secret] = /^gidx_([^_]+)_([^_]+)_(.+)$/.exec(given) ?? [];
     const entry = keyId ? byId.get(keyId) : undefined;
     const expected = entry ? Buffer.from(entry.secretHash, "hex") : dummy;

@@ -7,8 +7,11 @@ export type Device = "auto" | "cpu";
 export type Provider = "cuda" | "coreml" | "dml" | "cpu";
 const models = ["siglip2", "clap", "text", "reranker", "whisper", "parakeet", "silero"] as const;
 type ModelKey = (typeof models)[number];
-type Requested = `${Exclude<Provider, "cpu">} (requested, unverified)`;
-export type Providers = Record<ModelKey, Provider | Requested | null>;
+/** The provider each model last ran on; null when it has not run. */
+export type Providers = Record<
+  "siglip2" | "clap" | "text" | "reranker" | "whisper" | "parakeet" | "silero",
+  Provider | `${Exclude<Provider, "cpu">} (requested, unverified)` | null
+>;
 
 const scope = new AsyncLocalStorage<Device>();
 

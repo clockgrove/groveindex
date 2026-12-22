@@ -11,7 +11,7 @@ const repo = join(import.meta.dirname, "..");
 
 const shared = {
   "@clockgrove/grovestore": "^1.0.1",
-  "@clockgrove/groveconvert": "^1.0.0",
+  "@clockgrove/groveconvert": "^1.3.0",
 };
 
 function pnpm(args: string[], cwd: string): void {
@@ -173,7 +173,7 @@ describe("published tarball", { timeout: 600_000 }, () => {
     const client = 'import { GroveIndexClient } from "@clockgrove/groveindex/client";';
     const made = `${client} new GroveIndexClient({ url: "http://x", key: "k" });`;
     node(["--input-type=module", "--eval", made], project);
-    for (const name of ["openIndex", "LocalIndex", "startServer"]) {
+    for (const name of ["openIndex", "syncSource", "startServer"]) {
       assert.ok(names.includes(name), `${name} not exported`);
     }
     await writeFile(

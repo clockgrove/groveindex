@@ -61,8 +61,8 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   signingKeys?: SigningKeyEntry[];
   /** Credentials for `/metrics`, which no other credential opens. */
   metricsKeys?: MetricsKeyEntry[];
-  tokenLifetimeCeilingSeconds?: number;
-  clockSkewSeconds?: number;
+  tokenLifetimeCeilingS?: number;
+  clockSkewS?: number;
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */
   listen?: boolean;
@@ -255,12 +255,7 @@ const bodyOf = (e: GroveIndexError): ErrorBody => ({
 const bearer = (header = "") => /^Bearer (.+)$/i.exec(header)?.[1] ?? "";
 
 export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
-  const authenticate = credentials(
-    o.keys,
-    o.signingKeys,
-    o.tokenLifetimeCeilingSeconds,
-    o.clockSkewSeconds,
-  );
+  const authenticate = credentials(o.keys, o.signingKeys, o.tokenLifetimeCeilingS, o.clockSkewS);
   const limit = o.bodyLimit ?? DEFAULT_BODY_LIMIT;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > DEFAULT_BODY_LIMIT) {
     throw new GroveIndexError(
@@ -283,7 +278,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         job,
         collection,
         latencyMs: Math.round(op.ms),
-        computeSeconds: Math.round(op.computeMs) / 1000,
+        computeS: Math.round(op.computeMs) / 1000,
         outcome: op.outcome,
         usage: op.usage,
         storeRequests: op.store,

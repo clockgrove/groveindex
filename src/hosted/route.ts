@@ -46,7 +46,7 @@ export interface RouteContext {
   vendor: string;
   model: string;
   dimension: number;
-  baseURL: string;
+  baseUrl: string;
   retention: Retention;
   fetch: typeof fetch;
   region?: string;

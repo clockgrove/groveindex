@@ -112,6 +112,15 @@ const LITEPARSE = "liteparse";
 const TEXT_READER: ChosenConverter = { id: "text", revision: "1", leavesMachine: false };
 const TEXT_TYPES = new Set(["text/plain", "application/json"]);
 
+/** The bytes as text, or undefined when they are not UTF-8. */
+function utf8(bytes: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
 const problem = (e: unknown): Problem =>
   e instanceof ConvertError || (e instanceof GroveIndexError && e.code === "decode_failed")
     ? { code: e.code, message: e.message }
@@ -276,19 +285,19 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     relPath: string,
     bytes: Uint8Array,
   ): Promise<{ mediaType?: string; error?: Problem; retry?: true }> {
+    const detectType = inServer() ? detectInSandbox : detectMediaType;
     try {
-      const detectType = inServer() ? detectInSandbox : detectMediaType;
       return { mediaType: await detectType(bytes, relPath) };
     } catch (e) {
       if (neverStarted(e)) return { error: problem(e), retry: true };
-      if (e instanceof ConvertError && e.code === "unsupported_media") {
-        if (e.details.mediaType === "text/plain") {
-          return {
-            mediaType:
-              extname(relPath).toLowerCase() === ".json" ? "application/json" : "text/plain",
-          };
+      if (e instanceof ConvertError && e.details.mediaType === "application/octet-stream") {
+        // Detection refuses a blank text and one with a control character. The name alone tells
+        // whether such a file is a text or a damaged document.
+        const text = utf8(bytes);
+        if (text !== undefined && !text.includes("\0")) {
+          const type = await detectType(new TextEncoder().encode("text"), relPath).catch(() => "");
+          if (TEXT_TYPES.has(type)) return { mediaType: type };
         }
-        return { error: problem(e) };
       }
       return { error: problem(e) };
     }

@@ -85,7 +85,7 @@ describe("a gated transcriber", () => {
         const { local, store } = await open(t);
         const media = mediaSource();
         const p = await pendingSource(local, media.source);
-        assert.ok(p.transcribeSeconds > 0);
+        assert.ok(p.transcribeS > 0);
         assert.equal(t.calls, 0);
         await assert.rejects(
           () => syncSource(local, media.source),

@@ -52,7 +52,7 @@ export const openrouter: RouteFactory = (ctx) => {
     // Explicit empty globals and a silent logger keep OPENROUTER_* variables out of the request and the log.
     return new sdk.OpenRouter({
       apiKey: ctx.key,
-      serverURL: ctx.baseURL,
+      serverURL: ctx.baseUrl,
       httpClient: new sdk.HTTPClient({ fetcher: ctx.fetch }),
       httpReferer: "",
       appTitle: "",

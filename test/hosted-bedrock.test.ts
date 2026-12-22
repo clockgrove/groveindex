@@ -170,11 +170,11 @@ describe("bedrock route", () => {
     assert.ok(!wire.includes(SENTINEL), wire);
   };
 
-  it("sends to the caller's baseURL over the region's host", async () => {
+  it("sends to the caller's baseUrl over the region's host", async () => {
     const h = handler(() => ok(NOVA, 256));
     await embedder(NOVA_ID, h, {
       dimension: 256,
-      baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
+      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
     }).embedTexts(["a"]);
     assert.equal(h.seen.length, 1);
     assert.equal(h.seen[0]?.hostname, "bedrock-runtime.us-east-1.amazonaws.com");
