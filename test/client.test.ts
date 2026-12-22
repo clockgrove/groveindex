@@ -249,7 +249,11 @@ it("ends a read at its deadline or signal, here or on the server, with one error
   assert.equal(late.calls.length, 1);
 
   const waiting = stub([refusal(409, "store_locked", { retryAfterMs: 60000 })]);
+  const timers = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
+  const before = timers();
   await assert.rejects(waiting.client.warm({ deadlineMs: 50 }), expired);
+  await new Promise(setImmediate);
+  assert.equal(timers(), before, "the wait to retry ends with the read");
 
   const controller = new AbortController();
   const aborted = stub([never]).client.status({ signal: controller.signal });

@@ -118,7 +118,7 @@ class Unreached extends GroveIndexError {}
 
 function retryable(error: unknown, read: boolean): error is GroveIndexError {
   if (!(error instanceof GroveIndexError)) return false;
-  // The writer refused the request before doing any of it, so a write is safe to send again.
+  // The writer refused before it committed anything, so a write is safe to send again.
   if (error.code === "store_locked") return true;
   return read && (error instanceof Unreached || TRANSIENT.has(error.code));
 }
@@ -127,6 +127,19 @@ function retryDelay(error: GroveIndexError, attempt: number): number {
   const { retryAfterMs } = error.details;
   const backoff = FIRST_RETRY_MS * 2 ** attempt * (0.5 + Math.random() / 2);
   return typeof retryAfterMs === "number" ? Math.max(retryAfterMs, backoff) : backoff;
+}
+
+/** Waits, or stops waiting when the signal aborts, and leaves no timer behind. */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+  });
 }
 
 /** Runs a read that ends, whatever it is doing, at its deadline or when its signal aborts. */
@@ -225,7 +238,7 @@ export class GroveIndexClient implements Index {
       } catch (error) {
         if (signal?.aborted) throw expired();
         if (attempt === this.retries || !retryable(error, read)) throw error;
-        await new Promise((resolve) => setTimeout(resolve, retryDelay(error, attempt)));
+        await pause(retryDelay(error, attempt), signal);
         if (signal?.aborted) throw expired();
       }
     }

@@ -10,6 +10,7 @@ import {
   type IndexFormat,
   verifyFormatCreation,
 } from "./index-format.ts";
+import { GroveIndexError } from "./errors.ts";
 import { type S3Lease, s3Root } from "./lease.ts";
 import { readS3Object } from "./s3-read.ts";
 
@@ -480,6 +481,7 @@ export class CommitJournal {
   async commit(steps: CommitStep[], mode: "acquire" | "held" = "acquire", origin?: CommitLayout) {
     if (this.active) throw new Error("Concurrent journal access");
     this.active = true;
+    let replaying = false;
     try {
       const work = z.array(step).parse(steps);
       if (mode === "held") await this.lease.beforeStep(this.epoch);
@@ -517,9 +519,20 @@ export class CommitJournal {
       };
       await this.prepare(state.versions, state.pending);
       await this.save(state);
+      replaying = true;
       await this.replay(state);
     } catch (error) {
       if (!(error instanceof CheckpointTooLarge)) this.destroy();
+      if (
+        replaying &&
+        this.mutated &&
+        error instanceof GroveIndexError &&
+        error.code === "store_locked"
+      )
+        throw new GroveIndexError("unavailable", "The write lease was lost during a commit.", {
+          hint: "Part of the write may be saved. The next write finishes it.",
+          cause: error,
+        });
       throw error;
     } finally {
       this.active = false;
