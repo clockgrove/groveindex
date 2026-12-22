@@ -2,7 +2,7 @@ name: Release
 
 # Builds @clockgrove/groveindex to JavaScript with type declarations, packs one tarball, attests it, and verifies on
 # Linux, macOS and Windows that it installs and runs (`pnpm check` and `pnpm test`, whose test/package.test.ts installs
-# that very tarball into a fresh project). A pushed `v*` tag matching package.json's version, which must be 0.x, then
+# that very tarball into a fresh project). A pushed `v*` tag matching package.json's version, which must be x.y.z, then
 # publishes it to npm with provenance through npm trusted publishing (OIDC, no npm token), only after the owner approves
 # in the `npm-release` environment. A run by hand packs, attests and verifies, and publishes nothing.
 on:
@@ -43,11 +43,11 @@ jobs:
           node-version: 26.15.0
           package-manager-cache: false
 
-      - name: Refuse a version that is not 0.x
+      - name: Refuse a version that is not x.y.z
         run: |
           version=$(node -p 'require("./package.json").version')
-          if ! [[ "$version" =~ ^0\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::package.json version $version is not 0.x"; exit 1
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::package.json version $version is not x.y.z"; exit 1
           fi
 
       - name: Match the tag to package.json's version

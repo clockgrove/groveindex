@@ -11,7 +11,7 @@ const repo = join(import.meta.dirname, "..");
 
 const shared = {
   "@clockgrove/grovestore": "^1.0.1",
-  "@clockgrove/groveconvert": "^1.3.0",
+  "@clockgrove/groveconvert": "^1.3.1",
 };
 
 function pnpm(args: string[], cwd: string): void {
@@ -109,10 +109,10 @@ describe("published tarball", { timeout: 600_000 }, () => {
     }
   });
 
-  it("has a public 0.x manifest pointing at dist", async () => {
+  it("has a public release manifest pointing at dist", async () => {
     const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
     assert.equal("private" in manifest, false);
-    assert.match(manifest.version, /^0\.\d+\.\d+$/);
+    assert.match(manifest.version, /^\d+\.\d+\.\d+$/);
     assert.deepEqual(manifest.exports["."], {
       types: "./dist/index.d.ts",
       default: "./dist/index.js",
