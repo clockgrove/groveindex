@@ -1,0 +1,103 @@
+# Run your own server
+
+Each release publishes the [GroveIndex server](server.md) as a container image. Run it [on a Docker host](#on-a-docker-host) or [on Cloudflare](#on-cloudflare). Both read the same settings, and neither needs a file edited or an image rebuilt to choose an embedder, a store or a key.
+
+| Image                                          | Local models                                               | Without a configured embedder         |
+| ---------------------------------------------- | ---------------------------------------------------------- | ------------------------------------- |
+| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet | Uses the local models                 |
+| `ghcr.io/clockgrove/groveindex:<version>-slim` | None                                                       | Refuses to start, naming the settings |
+
+Neither image calls a paid provider unless you name one. The slim image refuses a local model with `model_missing`, naming the full image. Images are for x64 Linux.
+
+## Make a key
+
+```sh
+npx @clockgrove/groveindex keys new --scope write
+```
+
+Keep `secret` for the client. Put `entry` in the server's `GROVEINDEX_CONFIG_JSON`, as `{"keys": [<entry>]}`. The server holds only the key's hash. [Access](access.md) covers read keys, filtered keys and signed tokens.
+
+## Settings
+
+Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `GROVEINDEX_` and the flag's name in capitals, so `--store-endpoint` is `GROVEINDEX_STORE_ENDPOINT`. An empty variable counts as unset, and a flag on the command line wins. These are the ones a deploy usually sets:
+
+| Variable                                               | Secret | What it is                                                                         |
+| ------------------------------------------------------ | ------ | ---------------------------------------------------------------------------------- |
+| `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md)                                             |
+| `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`         |
+| `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                            |
+| `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                            |
+| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                           |
+| `GROVEINDEX_RERANKER`                                  | no     | `bundled` or `none`                                                                |
+| `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                    |
+| `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                       |
+| `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket |
+| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region                                                  |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                               |
+
+## On a Docker host
+
+The recipe in [`deploy/docker`](https://github.com/clockgrove/groveindex/tree/main/deploy/docker) runs the image behind Caddy, which obtains and renews the TLS certificate. Point a DNS name at the host, open ports 80 and 443, then:
+
+```sh
+cp .env.example .env   # then set the domain, the keys and any embedder
+docker compose up --detach --wait
+```
+
+The index is kept in the `index` volume. To keep it in object storage instead, set `GROVEINDEX_STORE` to an `s3://` root.
+
+The server runs without root and without capabilities. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
+
+To update, set `GROVEINDEX_IMAGE` to the new version and digest, then run `docker compose up --detach --wait` again. The release's notes say when an index must be rebuilt.
+
+## On Cloudflare
+
+The template in [`deploy/cloudflare`](https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare) is a Worker in front of one Durable Object, which runs one Container. The index lives in R2. It needs a Workers Paid plan, Docker on the machine that deploys, and an R2 API token with read and write access to the bucket.
+
+Every setting above is a variable in `wrangler.jsonc`, and every secret is listed in `.dev.vars.example`. Set `GROVEINDEX_STORE_ENDPOINT` to `https://<account id>.r2.cloudflarestorage.com`, then:
+
+```sh
+npm install
+cp .dev.vars.example secrets.env   # then fill it in
+npx wrangler deploy --secrets-file secrets.env
+```
+
+The deploy creates the bucket, the Durable Object and the Container. It needs no dashboard, and running it again updates them.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
+
+Three settings are about the Container:
+
+- `instance_type`: `standard-2` by default, which holds the full image. The slim image also fits `basic`.
+- `SLEEP_AFTER`: how long the Container stays up after its last request, `10m` by default. The next request starts it again and waits for it. An [ingest job](server.md#ingest-jobs) stops while the Container sleeps and continues when it wakes, so poll a job until it ends.
+- `max_instances`: 1. One server writes one index.
+
+The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise. To update, pull the template's new image digests and deploy again.
+
+### Call it from another Worker
+
+A Worker in the same account reaches the server through a service binding, with no public address:
+
+```jsonc
+"services": [{ "binding": "GROVEINDEX", "service": "groveindex" }]
+```
+
+```ts
+import { GroveIndexClient } from "@clockgrove/groveindex/client";
+
+const client = new GroveIndexClient({
+  url: "https://groveindex.internal", // any name: the binding decides where it goes
+  key: env.GROVEINDEX_API_KEY,
+  fetch: (url, init) => env.GROVEINDEX.fetch(url, init),
+});
+const { hits } = await client.find({ words: "red lantern" });
+```
+
+## Check it
+
+```sh
+curl -s https://index.example.com/healthz -o /dev/null -w '%{http_code}\n'
+npx @clockgrove/groveindex --server https://index.example.com find "red lantern"
+```
+
+The command line reads the key from `GROVEINDEX_API_KEY`.
