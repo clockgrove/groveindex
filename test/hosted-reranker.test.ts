@@ -121,11 +121,13 @@ it("keeps the fused order and says so when the service fails", async (t) => {
 });
 
 it("ranks as without a reranker when the service fails, however deep it reads", async (t) => {
-  const documents = Array.from({ length: 30 }, (_, d) => ({
+  // The long documents fill the usual candidates, so a short one turns up only in a deeper read.
+  const documents = Array.from({ length: 24 }, (_, d) => ({
     id: `d${d}`,
-    markdown: Array.from(
-      { length: 12 },
-      (_, i) => `# Part ${i}\n\n${"garden ".repeat(1 + ((d * 7 + i * 5) % 9))}plant ${d} ${i}`,
+    markdown: Array.from({ length: d < 12 ? 14 : 1 }, (_, i) =>
+      d < 12
+        ? `# Part ${i}\n\ngarden garden ${d} ${i}`
+        : `# Part\n\n${"plant ".repeat(60)}garden ${d}`,
     ).join("\n\n"),
   }));
   const down: Reranker = Object.assign(
