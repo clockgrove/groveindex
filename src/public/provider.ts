@@ -157,11 +157,7 @@ export interface PublicProvider {
 export const mediaOf = (p: PublicProvider): readonly PublicMedia[] => p.media ?? ["image"];
 
 export type PublicSignalName =
-  | "provider"
-  | "words-image"
-  | "words-audio"
-  | "words-text"
-  | "example";
+  "provider" | "words-image" | "words-audio" | "words-text" | "example";
 export interface PublicSignal {
   signal: PublicSignalName;
   rank: number;

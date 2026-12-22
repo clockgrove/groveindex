@@ -479,13 +479,7 @@ export interface StatusOptions extends ReadOptions {
 }
 
 export type BaselinePieceName =
-  | "siglip2"
-  | "text"
-  | "reranker"
-  | "clap"
-  | "speech"
-  | "ffmpeg"
-  | "browser";
+  "siglip2" | "text" | "reranker" | "clap" | "speech" | "ffmpeg" | "browser";
 
 export interface BaselinePiece {
   /** Present with its pinned size; not hashed. */

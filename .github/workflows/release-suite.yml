@@ -3,6 +3,7 @@ name: Release suite
 # What a change's `ci` check leaves out: lint, type check and tests on Linux, macOS and Windows. Runs
 # before each release, weekly so a platform break surfaces within a week, and by hand. Never a required
 # check: per-change CI stays Linux-only and fast.
+# Its own runs, not a release's, also test the newest hosted SDKs the peer ranges allow, which is what users install.
 on:
   schedule:
     - cron: "29 13 * * 1" # weekly, Monday
@@ -36,6 +37,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          lfs: true # test fixtures
 
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -51,3 +53,35 @@ jobs:
 
       - name: Test
         run: corepack pnpm test
+
+  newest-sdks:
+    name: newest hosted SDKs
+    if: github.workflow == 'Release suite' # skipped when the release workflow calls this one
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          lfs: true # test fixtures
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the newest SDKs in range
+        run: |
+          # `pnpm add` would keep the locked version. pnpm holds back a release less than a day old.
+          jq '.devDependencies += .peerDependencies' package.json > "$RUNNER_TEMP/package.json"
+          mv "$RUNNER_TEMP/package.json" package.json
+          jq -r '(.peerDependencies + (.dependencies | with_entries(select(.key | startswith("@clockgrove/"))))) | keys[]' package.json | xargs corepack pnpm update
+          corepack pnpm list --depth 0
+
+      - name: Type-check
+        run: corepack pnpm exec tsc --noEmit
+
+      - name: Test what uses them
+        run: node --test "test/hosted*.test.ts" test/folder-convert.test.ts test/serve-s3.test.ts test/server-blob.test.ts test/blob-source.test.ts

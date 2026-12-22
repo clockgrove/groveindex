@@ -5,8 +5,7 @@ import { LocalIndex, type LocalIndexOptions } from "./local.ts";
 import { readPutFile } from "./push.ts";
 
 export type OpenIndexOptions =
-  | ({ backend: "local" } & LocalIndexOptions)
-  | ({ backend: "server" } & GroveIndexClientOptions);
+  ({ backend: "local" } & LocalIndexOptions) | ({ backend: "server" } & GroveIndexClientOptions);
 
 const read = <T extends ClientDocument | PutDocument>(documents: T | T[]) =>
   Promise.all(
