@@ -5,7 +5,10 @@
     "answers": [
       {
         "id": "best-practices.md",
-        "anchor": { "section": ["Documenting your processes", "Write down your project's vision"] }
+        "anchor": {
+          "section": ["Documenting your processes", "Write down your project's vision"]
+        },
+        "quotes": ["Start by writing down the goals of your project"]
       }
     ]
   },
@@ -15,7 +18,10 @@
     "answers": [
       {
         "id": "best-practices.md",
-        "anchor": { "section": ["Documenting your processes", "Keep communication public"] }
+        "anchor": {
+          "section": ["Documenting your processes", "Keep communication public"]
+        },
+        "quotes": ["Wherever you can, keep communication about your project public"]
       }
     ]
   },
@@ -23,7 +29,15 @@
     "kind": "literal",
     "query": "How can I reduce unwanted contributions?",
     "answers": [
-      { "id": "best-practices.md", "anchor": { "section": ["Learning to say no", "Be proactive"] } }
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["Learning to say no", "Be proactive"]
+        },
+        "quotes": [
+          "explain your project's process for submitting and accepting contributions in your contributing guide"
+        ]
+      }
     ]
   },
   {
@@ -37,7 +51,8 @@
             "Bring in the robots",
             "Require tests and other checks to improve the quality of your code"
           ]
-        }
+        },
+        "quotes": ["Tests help contributors feel confident that they won't break anything"]
       }
     ]
   },
@@ -49,7 +64,8 @@
         "id": "best-practices.md",
         "anchor": {
           "section": ["Bring in the robots", "Use tools to automate basic maintenance tasks"]
-        }
+        },
+        "quotes": ["closes issues where the author hasn't responded"]
       }
     ]
   },
@@ -59,7 +75,10 @@
     "answers": [
       {
         "id": "best-practices.md",
-        "anchor": { "section": ["Learning to say no", "Embrace mentorship"] }
+        "anchor": {
+          "section": ["Learning to say no", "Embrace mentorship"]
+        },
+        "quotes": ["Try pointing them to an easier or less ambiguous task"]
       }
     ]
   },
@@ -71,14 +90,23 @@
         "id": "best-practices.md",
         "anchor": {
           "section": ["Leverage your community", "Let others build the solutions they need"]
-        }
+        },
+        "quotes": ["gently encourage them to work on their own fork"]
       }
     ]
   },
   {
     "kind": "paraphrase",
     "query": "I dread checking the repository these days. Can I take a break?",
-    "answers": [{ "id": "best-practices.md", "anchor": { "section": ["It's okay to hit pause"] } }]
+    "answers": [
+      {
+        "id": "best-practices.md",
+        "anchor": {
+          "section": ["It's okay to hit pause"]
+        },
+        "quotes": ["take a break!"]
+      }
+    ]
   },
   {
     "kind": "paraphrase",
@@ -86,7 +114,10 @@
     "answers": [
       {
         "id": "best-practices.md",
-        "anchor": { "section": ["Leverage your community", "Share the workload"] }
+        "anchor": {
+          "section": ["Leverage your community", "Share the workload"]
+        },
+        "quotes": ["start by asking around"]
       }
     ]
   },
@@ -98,7 +129,8 @@
         "id": "best-practices.md",
         "anchor": {
           "section": ["Bring in the robots", "Use tools to automate basic maintenance tasks"]
-        }
+        },
+        "quotes": ["mentions potential reviewers for pull requests"]
       }
     ]
   },
@@ -108,7 +140,12 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Setting your project up for success", "Make people feel welcome"] }
+        "anchor": {
+          "section": ["Setting your project up for success", "Make people feel welcome"]
+        },
+        "quotes": [
+          "how someone at the top of the funnel (a potential user) might theoretically make their way to the bottom (an active maintainer)"
+        ]
       }
     ]
   },
@@ -123,7 +160,11 @@
             "Setting your project up for success",
             "Give your community a place to congregate"
           ]
-        }
+        },
+        "quotes": [
+          "Help people get to know each other",
+          "If you don't give people a public place to talk about your project, they will likely contact you directly"
+        ]
       }
     ]
   },
@@ -133,7 +174,10 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Growing your community", "Don't tolerate bad actors"] }
+        "anchor": {
+          "section": ["Growing your community", "Don't tolerate bad actors"]
+        },
+        "quotes": ["adopt a zero-tolerance policy"]
       }
     ]
   },
@@ -143,7 +187,12 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts", "Treat your README as a constitution"] }
+        "anchor": {
+          "section": ["Resolving conflicts", "Treat your README as a constitution"]
+        },
+        "quotes": [
+          "it may help to revisit your README and talk about the higher vision of your project"
+        ]
       }
     ]
   },
@@ -153,7 +202,12 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts", "Identify a community tiebreaker"] }
+        "anchor": {
+          "section": ["Resolving conflicts", "Identify a community tiebreaker"]
+        },
+        "quotes": [
+          "the primary maintainer of the project, or it could be a small group of people who make a decision based on voting"
+        ]
       }
     ]
   },
@@ -163,7 +217,10 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Setting your project up for success", "Be responsive"] }
+        "anchor": {
+          "section": ["Setting your project up for success", "Be responsive"]
+        },
+        "quotes": ["When you respond quickly, people will feel they are part of a dialogue"]
       }
     ]
   },
@@ -173,7 +230,10 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts", "Set the bar for kindness"] }
+        "anchor": {
+          "section": ["Resolving conflicts", "Set the bar for kindness"]
+        },
+        "quotes": ["take the position of a moderator or facilitator"]
       }
     ]
   },
@@ -185,7 +245,8 @@
         "id": "building-community.md",
         "anchor": {
           "section": ["Resolving conflicts", "Focus on the journey, not the destination"]
-        }
+        },
+        "quotes": ["Voting can become political"]
       }
     ]
   },
@@ -195,7 +256,10 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts", "Keep the conversation focused on action"] }
+        "anchor": {
+          "section": ["Resolving conflicts", "Keep the conversation focused on action"]
+        },
+        "quotes": ["Which steps should we take next?"]
       }
     ]
   },
@@ -205,14 +269,25 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts", "Pick your battles wisely"] }
+        "anchor": {
+          "section": ["Resolving conflicts", "Pick your battles wisely"]
+        },
+        "quotes": ["Is everybody in the community upset about, or even engaged with, this issue?"]
       }
     ]
   },
   {
     "kind": "literal",
     "query": "How do I figure out my project's message?",
-    "answers": [{ "id": "finding-users.md", "anchor": { "section": ["Figure out your message"] } }]
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Figure out your message"]
+        },
+        "quotes": ["What makes your project different or interesting? Why did you create it?"]
+      }
+    ]
   },
   {
     "kind": "literal",
@@ -220,7 +295,10 @@
     "answers": [
       {
         "id": "finding-users.md",
-        "anchor": { "section": ["Help people find and follow your project"] }
+        "anchor": {
+          "section": ["Help people find and follow your project"]
+        },
+        "quotes": ["an easy way to point people to your project"]
       }
     ]
   },
@@ -230,7 +308,10 @@
     "answers": [
       {
         "id": "finding-users.md",
-        "anchor": { "section": ["Go where your project's audience is (online)"] }
+        "anchor": {
+          "section": ["Go where your project's audience is (online)"]
+        },
+        "quotes": ["Find people experiencing the problem that your project solves"]
       }
     ]
   },
@@ -240,14 +321,25 @@
     "answers": [
       {
         "id": "finding-users.md",
-        "anchor": { "section": ["Go where your project's audience is (offline)"] }
+        "anchor": {
+          "section": ["Go where your project's audience is (offline)"]
+        },
+        "quotes": ["Look for conferences that are specific to your language or ecosystem"]
       }
     ]
   },
   {
     "kind": "literal",
     "query": "How do I build a reputation in open source?",
-    "answers": [{ "id": "finding-users.md", "anchor": { "section": ["Build a reputation"] } }]
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Build a reputation"]
+        },
+        "quotes": ["share and contribute to their projects"]
+      }
+    ]
   },
   {
     "kind": "paraphrase",
@@ -255,7 +347,10 @@
     "answers": [
       {
         "id": "finding-users.md",
-        "anchor": { "section": ["Help people find and follow your project"] }
+        "anchor": {
+          "section": ["Help people find and follow your project"]
+        },
+        "quotes": ["make sure that your contact information is included in your bio or slides"]
       }
     ]
   },
@@ -265,7 +360,10 @@
     "answers": [
       {
         "id": "finding-users.md",
-        "anchor": { "section": ["Go where your project's audience is (online)"] }
+        "anchor": {
+          "section": ["Go where your project's audience is (online)"]
+        },
+        "quotes": ["Don't spam as many people as possible"]
       }
     ]
   },
@@ -275,14 +373,27 @@
     "answers": [
       {
         "id": "finding-users.md",
-        "anchor": { "section": ["Go where your project's audience is (offline)"] }
+        "anchor": {
+          "section": ["Go where your project's audience is (offline)"]
+        },
+        "quotes": ["start by finding a local meetup"]
       }
     ]
   },
   {
     "kind": "paraphrase",
     "query": "Can helping beginners make strangers more likely to trust my work?",
-    "answers": [{ "id": "finding-users.md", "anchor": { "section": ["Build a reputation"] } }]
+    "answers": [
+      {
+        "id": "finding-users.md",
+        "anchor": {
+          "section": ["Build a reputation"]
+        },
+        "quotes": [
+          "Helping newcomers, sharing resources, and making thoughtful contributions to others' projects will help you build a positive reputation"
+        ]
+      }
+    ]
   },
   {
     "kind": "paraphrase",
@@ -290,7 +401,12 @@
     "answers": [
       {
         "id": "finding-users.md",
-        "anchor": { "section": ["Go where your project's audience is (online)"] }
+        "anchor": {
+          "section": ["Go where your project's audience is (online)"]
+        },
+        "quotes": [
+          "Search through related forums for people who fall into your project's target audience"
+        ]
       }
     ]
   },
@@ -300,7 +416,10 @@
     "answers": [
       {
         "id": "how-to-contribute.md",
-        "anchor": { "section": ["What it means to contribute", "Do you like to design?"] }
+        "anchor": {
+          "section": ["What it means to contribute", "Do you like to design?"]
+        },
+        "quotes": ["Restructure layouts to improve the project's usability"]
       }
     ]
   },
@@ -312,7 +431,8 @@
         "id": "how-to-contribute.md",
         "anchor": {
           "section": ["Finding a project to contribute to", "A checklist before you contribute"]
-        }
+        },
+        "quotes": ["Does it have a license?", "When was the latest commit?"]
       }
     ]
   },
@@ -322,7 +442,10 @@
     "answers": [
       {
         "id": "how-to-contribute.md",
-        "anchor": { "section": ["How to submit a contribution", "Opening an issue"] }
+        "anchor": {
+          "section": ["How to submit a contribution", "Opening an issue"]
+        },
+        "quotes": ["Report an error you can't solve yourself"]
       }
     ]
   },
@@ -332,7 +455,10 @@
     "answers": [
       {
         "id": "how-to-contribute.md",
-        "anchor": { "section": ["How to submit a contribution", "Opening a pull request"] }
+        "anchor": {
+          "section": ["How to submit a contribution", "Opening a pull request"]
+        },
+        "quotes": ["and clone it locally", "for your edits"]
       }
     ]
   },
@@ -347,7 +473,8 @@
             "What happens after you submit your contribution",
             "🚧 Someone requests changes to your contribution"
           ]
-        }
+        },
+        "quotes": ["When someone requests changes, be responsive"]
       }
     ]
   },
@@ -362,7 +489,8 @@
             "Why contribute to open source?",
             "Build public artifacts that help you grow a reputation (and a career)"
           ]
-        }
+        },
+        "quotes": ["you get free examples to take anywhere as a demonstration of what you can do"]
       }
     ]
   },
@@ -377,7 +505,10 @@
             "What it means to contribute",
             "You don't just have to work on software projects!"
           ]
-        }
+        },
+        "quotes": [
+          "There are books, recipes, lists, and classes that get developed as open source projects"
+        ]
       }
     ]
   },
@@ -387,7 +518,12 @@
     "answers": [
       {
         "id": "how-to-contribute.md",
-        "anchor": { "section": ["How to submit a contribution", "Gathering context"] }
+        "anchor": {
+          "section": ["How to submit a contribution", "Gathering context"]
+        },
+        "quotes": [
+          "Skim the project's README, issues (open and closed), mailing list, and Stack Overflow"
+        ]
       }
     ]
   },
@@ -402,7 +538,8 @@
             "What happens after you submit your contribution",
             "😭 You don't get a response"
           ]
-        }
+        },
+        "quotes": ["politely respond in that same thread, asking someone for a review"]
       }
     ]
   },
@@ -417,7 +554,8 @@
             "What happens after you submit your contribution",
             "👎 Your contribution doesn't get accepted"
           ]
-        }
+        },
+        "quotes": ["You're always welcome to fork and work on your own version if you disagree"]
       }
     ]
   },
@@ -427,7 +565,10 @@
     "answers": [
       {
         "id": "leadership-and-governance.md",
-        "anchor": { "section": ["What are examples of formal roles used in open source projects?"] }
+        "anchor": {
+          "section": ["What are examples of formal roles used in open source projects?"]
+        },
+        "quotes": ["Maintainer", "Contributor", "Committer"]
       }
     ]
   },
@@ -437,7 +578,10 @@
     "answers": [
       {
         "id": "leadership-and-governance.md",
-        "anchor": { "section": ["When should I give someone commit access?"] }
+        "anchor": {
+          "section": ["When should I give someone commit access?"]
+        },
+        "quotes": ["only give commit access to people who have demonstrated their commitment"]
       }
     ]
   },
@@ -449,7 +593,8 @@
         "id": "leadership-and-governance.md",
         "anchor": {
           "section": ["What are some of the common governance structures for open source projects?"]
-        }
+        },
+        "quotes": ["Benevolent Dictator for Life"]
       }
     ]
   },
@@ -461,7 +606,8 @@
         "id": "leadership-and-governance.md",
         "anchor": {
           "section": ["What happens if corporate employees start submitting contributions?"]
-        }
+        },
+        "quotes": ["each contribution must be evaluated on its technical merits"]
       }
     ]
   },
@@ -471,7 +617,10 @@
     "answers": [
       {
         "id": "leadership-and-governance.md",
-        "anchor": { "section": ["Do I need a legal entity to support my project?"] }
+        "anchor": {
+          "section": ["Do I need a legal entity to support my project?"]
+        },
+        "quotes": ["A fiscal sponsor accepts donations on your behalf"]
       }
     ]
   },
@@ -481,7 +630,10 @@
     "answers": [
       {
         "id": "leadership-and-governance.md",
-        "anchor": { "section": ["How do I formalize these leadership roles?"] }
+        "anchor": {
+          "section": ["How do I formalize these leadership roles?"]
+        },
+        "quotes": ["Establish a clear process for how someone can become a maintainer"]
       }
     ]
   },
@@ -491,7 +643,13 @@
     "answers": [
       {
         "id": "leadership-and-governance.md",
-        "anchor": { "section": ["When should I give someone commit access?"] }
+        "anchor": {
+          "section": ["When should I give someone commit access?"]
+        },
+        "quotes": [
+          "Doing so could encourage more people to feel ownership of your project",
+          "only give commit access to people who have demonstrated their commitment"
+        ]
       }
     ]
   },
@@ -503,7 +661,8 @@
         "id": "leadership-and-governance.md",
         "anchor": {
           "section": ["What are some of the common governance structures for open source projects?"]
-        }
+        },
+        "quotes": ["this is based on current work and not historic contributions"]
       }
     ]
   },
@@ -513,7 +672,10 @@
     "answers": [
       {
         "id": "leadership-and-governance.md",
-        "anchor": { "section": ["Do I need governance docs when I launch my project?"] }
+        "anchor": {
+          "section": ["Do I need governance docs when I launch my project?"]
+        },
+        "quotes": ["There is no right time to write down your project's governance"]
       }
     ]
   },
@@ -523,7 +685,10 @@
     "answers": [
       {
         "id": "leadership-and-governance.md",
-        "anchor": { "section": ["Do I need a legal entity to support my project?"] }
+        "anchor": {
+          "section": ["Do I need a legal entity to support my project?"]
+        },
+        "quotes": ["find a nonprofit fiscal sponsor instead"]
       }
     ]
   },
@@ -535,7 +700,10 @@
         "id": "starting-a-project.md",
         "anchor": {
           "section": ["The \"what\" and \"why\" of open source", "What does \"open source\" mean?"]
-        }
+        },
+        "quotes": [
+          "anybody is free to use, study, modify, and distribute your project for any purpose"
+        ]
       }
     ]
   },
@@ -550,7 +718,8 @@
             "The \"what\" and \"why\" of open source",
             "Does open source mean \"free of charge\"?"
           ]
-        }
+        },
+        "quotes": ["\"free of charge\" is not part of the open source definition"]
       }
     ]
   },
@@ -565,7 +734,12 @@
             "Launching your own open source project",
             "Writing your contributing guidelines"
           ]
-        }
+        },
+        "quotes": [
+          "How to file a bug report",
+          "How to suggest a new feature",
+          "How to set up your environment and run tests"
+        ]
       }
     ]
   },
@@ -577,7 +751,8 @@
         "id": "starting-a-project.md",
         "anchor": {
           "section": ["Launching your own open source project", "Establishing a code of conduct"]
-        }
+        },
+        "quotes": ["a code of conduct helps set ground rules for behavior"]
       }
     ]
   },
@@ -585,7 +760,13 @@
     "kind": "literal",
     "query": "Where's the pre-launch checklist for an open source project?",
     "answers": [
-      { "id": "starting-a-project.md", "anchor": { "section": ["Your pre-launch checklist"] } }
+      {
+        "id": "starting-a-project.md",
+        "anchor": {
+          "section": ["Your pre-launch checklist"]
+        },
+        "quotes": ["Project has a LICENSE file with an open source license"]
+      }
     ]
   },
   {
@@ -599,7 +780,8 @@
             "Should I launch my own open source project?",
             "Contributing to other projects"
           ]
-        }
+        },
+        "quotes": ["consider contributing to an existing project"]
       }
     ]
   },
@@ -609,7 +791,10 @@
     "answers": [
       {
         "id": "starting-a-project.md",
-        "anchor": { "section": ["Launching your own open source project", "Choosing a license"] }
+        "anchor": {
+          "section": ["Launching your own open source project", "Choosing a license"]
+        },
+        "quotes": ["You must include a license when you launch an open source project"]
       }
     ]
   },
@@ -619,7 +804,10 @@
     "answers": [
       {
         "id": "starting-a-project.md",
-        "anchor": { "section": ["Launching your own open source project", "Writing a README"] }
+        "anchor": {
+          "section": ["Launching your own open source project", "Writing a README"]
+        },
+        "quotes": ["They also explain why your project matters, and what your users can do with it"]
       }
     ]
   },
@@ -629,7 +817,10 @@
     "answers": [
       {
         "id": "starting-a-project.md",
-        "anchor": { "section": ["Naming and branding your project", "Choosing the right name"] }
+        "anchor": {
+          "section": ["Naming and branding your project", "Choosing the right name"]
+        },
+        "quotes": ["Pick a name that is easy to remember"]
       }
     ]
   },
@@ -639,7 +830,10 @@
     "answers": [
       {
         "id": "starting-a-project.md",
-        "anchor": { "section": ["Naming and branding your project", "Avoiding name conflicts"] }
+        "anchor": {
+          "section": ["Naming and branding your project", "Avoiding name conflicts"]
+        },
+        "quotes": ["do a quick Google search for your project name"]
       }
     ]
   },
@@ -649,7 +843,10 @@
     "answers": [
       {
         "id": "by_4.0.html",
-        "anchor": { "section": ["Creative Commons Legal Code", "Attribution 4.0 International"] }
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "Attribution 4.0 International"]
+        },
+        "quotes": ["Official translations of this license are available"]
       }
     ]
   },
@@ -659,7 +856,10 @@
     "answers": [
       {
         "id": "by_4.0.html",
-        "anchor": { "section": ["Creative Commons Legal Code", "Attribution 4.0 International"] }
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "Attribution 4.0 International"]
+        },
+        "quotes": ["is not a law firm and does not provide legal services or legal advice"]
       }
     ]
   },
@@ -675,7 +875,10 @@
             "Attribution 4.0 International",
             "Creative Commons Attribution 4.0 International Public License"
           ]
-        }
+        },
+        "quotes": [
+          "Adapted Material means material subject to Copyright and Similar Rights that is derived from or based upon the Licensed Material"
+        ]
       }
     ]
   },
@@ -691,7 +894,10 @@
             "Attribution 4.0 International",
             "Creative Commons Attribution 4.0 International Public License"
           ]
-        }
+        },
+        "quotes": [
+          "grants You the right to extract, reuse, reproduce, and Share all or a substantial portion of the contents of the database"
+        ]
       }
     ]
   },
@@ -707,7 +913,10 @@
             "Attribution 4.0 International",
             "Creative Commons Attribution 4.0 International Public License"
           ]
-        }
+        },
+        "quotes": [
+          "if You fail to comply with this Public License, then Your rights under this Public License terminate automatically"
+        ]
       }
     ]
   },
@@ -723,7 +932,10 @@
             "Attribution 4.0 International",
             "Creative Commons Attribution 4.0 International Public License"
           ]
-        }
+        },
+        "quotes": [
+          "Nothing in this Public License constitutes or may be construed as permission to assert or imply that You are"
+        ]
       }
     ]
   },
@@ -739,7 +951,8 @@
             "Attribution 4.0 International",
             "Creative Commons Attribution 4.0 International Public License"
           ]
-        }
+        },
+        "quotes": ["within 30 days of Your discovery of the violation"]
       }
     ]
   },
@@ -755,7 +968,8 @@
             "Attribution 4.0 International",
             "Creative Commons Attribution 4.0 International Public License"
           ]
-        }
+        },
+        "quotes": ["indicate if You modified the Licensed Material"]
       }
     ]
   },
@@ -771,7 +985,8 @@
             "Attribution 4.0 International",
             "Creative Commons Attribution 4.0 International Public License"
           ]
-        }
+        },
+        "quotes": ["You may not offer or impose any additional or different terms or conditions on"]
       }
     ]
   },
@@ -787,7 +1002,10 @@
             "Attribution 4.0 International",
             "Creative Commons Attribution 4.0 International Public License"
           ]
-        }
+        },
+        "quotes": [
+          "stop distributing the Licensed Material at any time; however, doing so will not terminate this Public License"
+        ]
       }
     ]
   },
@@ -797,7 +1015,10 @@
     "answers": [
       {
         "id": "zero_1.0.html",
-        "anchor": { "section": ["Creative Commons Legal Code", "CC0 1.0 Universal"] }
+        "anchor": {
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal"]
+        },
+        "quotes": ["DOES NOT CREATE AN ATTORNEY-CLIENT RELATIONSHIP"]
       }
     ]
   },
@@ -809,7 +1030,11 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": [
+          "the right to reproduce, adapt, distribute, perform, display, communicate, and translate a Work",
+          "database rights"
+        ]
       }
     ]
   },
@@ -821,7 +1046,10 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": [
+          "Should any part of the Waiver for any reason be judged legally invalid or ineffective under applicable law, then the Waiver shall be preserved"
+        ]
       }
     ]
   },
@@ -833,7 +1061,8 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": ["No trademark or patent rights held by Affirmer are waived"]
       }
     ]
   },
@@ -845,7 +1074,8 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": ["the person associating CC0 with a Work (the \"Affirmer\")"]
       }
     ]
   },
@@ -857,7 +1087,8 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": ["for any purposes, including without limitation commercial purposes"]
       }
     ]
   },
@@ -869,7 +1100,8 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": ["hereby grants to each affected person a royalty-free"]
       }
     ]
   },
@@ -881,7 +1113,8 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": ["Affirmer disclaims responsibility for clearing rights of other persons"]
       }
     ]
   },
@@ -893,7 +1126,8 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": ["such Waiver shall not be subject to revocation"]
       }
     ]
   },
@@ -905,7 +1139,8 @@
         "id": "zero_1.0.html",
         "anchor": {
           "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
-        }
+        },
+        "quotes": ["in any current or future medium"]
       }
     ]
   }

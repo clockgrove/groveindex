@@ -7,7 +7,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["AutoGen: Enabling Next-Gen LLM Applications via Multi-Agent Conversation"]
-        }
+        },
+        "quotes": ["Qingyun Wu , Gagan Bansal , Jieyu Zhang"]
       }
     ]
   },
@@ -19,7 +20,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["AutoGen: Enabling Next-Gen LLM Applications via Multi-Agent Conversation"]
-        }
+        },
+        "quotes": ["Qingyun Wu , Gagan Bansal , Jieyu Zhang"]
       }
     ]
   },
@@ -31,7 +33,10 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Abstract"]
-        }
+        },
+        "quotes": [
+          "AutoGen is an open-source framework that allows developers to build LLM applications via multiple agents"
+        ]
       }
     ]
   },
@@ -43,7 +48,10 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Abstract"]
-        }
+        },
+        "quotes": [
+          "domains ranging from mathematics, coding, question answering, operations research"
+        ]
       }
     ]
   },
@@ -55,7 +63,10 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Abstract"]
-        }
+        },
+        "quotes": [
+          "Both natural language and computer code can be used to program flexible conversation patterns"
+        ]
       }
     ]
   },
@@ -67,7 +78,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Abstract"]
-        }
+        },
+        "quotes": ["various modes that employ combinations of LLMs, human inputs, and tools"]
       }
     ]
   },
@@ -79,7 +91,10 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Abstract"]
-        }
+        },
+        "quotes": [
+          "Empirical studies demonstrate the effectiveness of the framework in many example applications"
+        ]
       }
     ]
   },
@@ -91,7 +106,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction"]
-        }
+        },
+        "quotes": ["multiple agents can help encourage divergent thinking (Liang et al., 2023)"]
       }
     ]
   },
@@ -103,7 +119,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction"]
-        }
+        },
+        "quotes": ["multiple agents can help encourage divergent thinking"]
       }
     ]
   },
@@ -115,7 +132,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction"]
-        }
+        },
+        "quotes": ["improve factuality and reasoning (Du et al., 2023)"]
       }
     ]
   },
@@ -127,7 +145,10 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction"]
-        }
+        },
+        "quotes": [
+          "an intuitive approach to scale up the power of agents is to use multiple agents that cooperate"
+        ]
       }
     ]
   },
@@ -139,7 +160,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction"]
-        }
+        },
+        "quotes": ["reasoning, tool usage, and adapting to new observations (Yao et al., 2022"]
       }
     ]
   },
@@ -151,7 +173,12 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": [
+          "show the ability to incorporate feedback",
+          "a single LLM can exhibit a broad range of capabilities",
+          "solve complex tasks when the tasks are broken into simpler subtasks"
+        ]
       }
     ]
   },
@@ -163,7 +190,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": ["chat optimized LLMs (e.g., GPT-4) show the ability to incorporate feedback"]
       }
     ]
   },
@@ -175,7 +203,10 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": [
+          "conversations between differently configured agents can help combine these broad LLM capabilities"
+        ]
       }
     ]
   },
@@ -187,7 +218,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": ["chat optimized LLMs (e.g., GPT-4) show the ability to incorporate feedback"]
       }
     ]
   },
@@ -199,7 +231,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": ["solve complex tasks when the tasks are broken into simpler subtasks"]
       }
     ]
   },
@@ -211,7 +244,11 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": [
+          "How can we design individual agents that are capable, reusable",
+          "How can we develop a straightforward, unified interface"
+        ]
       }
     ]
   },
@@ -223,7 +260,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": ["static vs. dynamic conversation"]
       }
     ]
   },
@@ -235,7 +273,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": ["single- or multi-turn dialogs"]
       }
     ]
   },
@@ -247,7 +286,8 @@
         "id": "autogen-paper.docx",
         "anchor": {
           "section": ["Introduction", "d666f1f7-46cb-42bd-9a39-9a39cf2a509f"]
-        }
+        },
+        "quotes": ["different human involvement modes"]
       }
     ]
   },
@@ -259,7 +299,8 @@
         "id": "feature-status.docx",
         "anchor": {
           "section": ["Complex Document"]
-        }
+        },
+        "quotes": ["Authentication", "Active"]
       }
     ]
   },
@@ -271,7 +312,8 @@
         "id": "feature-status.docx",
         "anchor": {
           "section": ["Complex Document"]
-        }
+        },
+        "quotes": ["Encryption", "Enabled"]
       }
     ]
   },
@@ -283,7 +325,8 @@
         "id": "feature-status.docx",
         "anchor": {
           "section": ["Complex Document"]
-        }
+        },
+        "quotes": ["Authentication", "Encryption"]
       }
     ]
   },
@@ -295,7 +338,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 1
-        }
+        },
+        "quotes": ["Doug Burger, Chi Wang"]
       }
     ]
   },
@@ -307,7 +351,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 1
-        }
+        },
+        "quotes": ["Qingyun Wu , Gagan Bansal , Jieyu Zhang"]
       }
     ]
   },
@@ -319,7 +364,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 2
-        }
+        },
+        "quotes": ["AutoGen is an open-source framework"]
       }
     ]
   },
@@ -331,7 +377,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 2
-        }
+        },
+        "quotes": ["AutoGen agents are customizable"]
       }
     ]
   },
@@ -343,7 +390,10 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 2
-        }
+        },
+        "quotes": [
+          "domains ranging from mathematics, coding, question answering, operations research"
+        ]
       }
     ]
   },
@@ -355,7 +405,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 2
-        }
+        },
+        "quotes": ["combinations of LLMs, human inputs, and tools"]
       }
     ]
   },
@@ -367,7 +418,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 2
-        }
+        },
+        "quotes": ["The first page of the AutoGen ArXiv paper"]
       }
     ]
   },
@@ -379,7 +431,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 3
-        }
+        },
+        "quotes": ["ColA ColB ColC ColD ColE ColF"]
       }
     ]
   },
@@ -391,7 +444,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 3
-        }
+        },
+        "quotes": ["13 14 15 16 17 18"]
       }
     ]
   },
@@ -403,7 +457,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 3
-        }
+        },
+        "quotes": ["1b92870d-e3b5-4e65-8153-919f4ff45592"]
       }
     ]
   },
@@ -415,7 +470,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 4
-        }
+        },
+        "quotes": ["2000", "2003"]
       }
     ]
   },
@@ -427,7 +483,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 4
-        }
+        },
+        "quotes": ["2000 2000", "2003 2003"]
       }
     ]
   },
@@ -439,7 +496,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 5
-        }
+        },
+        "quotes": ["This is a nested shape with content in 2 shapes", "Comment 1", "Comment 2"]
       }
     ]
   },
@@ -451,7 +509,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 5
-        }
+        },
+        "quotes": ["Sub comment 2"]
       }
     ]
   },
@@ -463,7 +522,8 @@
         "id": "autogen-slides.pptx",
         "anchor": {
           "slide": 6
-        }
+        },
+        "quotes": ["This phrase of the caption is Human-written"]
       }
     ]
   },
@@ -476,7 +536,8 @@
         "anchor": {
           "sheet": "Complex Report",
           "range": "A4:B4"
-        }
+        },
+        "quotes": ["Jan 1000"]
       }
     ]
   },
@@ -489,7 +550,8 @@
         "anchor": {
           "sheet": "Complex Report",
           "range": "A5:B5"
-        }
+        },
+        "quotes": ["Feb 1200"]
       }
     ]
   },
@@ -502,7 +564,8 @@
         "anchor": {
           "sheet": "Complex Report",
           "range": "A4:B5"
-        }
+        },
+        "quotes": ["Jan 1000", "Feb 1200"]
       }
     ]
   },
@@ -515,7 +578,8 @@
         "anchor": {
           "sheet": "Complex Report",
           "range": "A7:B7"
-        }
+        },
+        "quotes": ["Total 2200"]
       }
     ]
   },
@@ -528,7 +592,8 @@
         "anchor": {
           "sheet": "Customers",
           "range": "A3:B3"
-        }
+        },
+        "quotes": ["New Customers 250"]
       }
     ]
   },
@@ -541,7 +606,8 @@
         "anchor": {
           "sheet": "Customers",
           "range": "A4:B4"
-        }
+        },
+        "quotes": ["Retention Rate 92"]
       }
     ]
   },
@@ -554,7 +620,8 @@
         "anchor": {
           "sheet": "Regions",
           "range": "A4:B4"
-        }
+        },
+        "quotes": ["North 800K"]
       }
     ]
   },
@@ -567,7 +634,8 @@
         "anchor": {
           "sheet": "Regions",
           "range": "A5:B5"
-        }
+        },
+        "quotes": ["South 600K"]
       }
     ]
   },
@@ -580,7 +648,8 @@
         "anchor": {
           "sheet": "Regions",
           "range": "A4:B5"
-        }
+        },
+        "quotes": ["North 800K", "South 600K"]
       }
     ]
   },
@@ -593,7 +662,8 @@
         "anchor": {
           "sheet": "Sales Q1",
           "range": "A2:B2"
-        }
+        },
+        "quotes": ["Widget A 100"]
       }
     ]
   },
@@ -606,7 +676,8 @@
         "anchor": {
           "sheet": "Sales Q1",
           "range": "A3:B3"
-        }
+        },
+        "quotes": ["Widget B 150"]
       }
     ]
   },
@@ -619,7 +690,8 @@
         "anchor": {
           "sheet": "Sales Q1",
           "range": "A2:B3"
-        }
+        },
+        "quotes": ["Widget A 100", "Widget B 150"]
       }
     ]
   },
@@ -632,7 +704,8 @@
         "anchor": {
           "sheet": "Forecast Q2",
           "range": "A2:B2"
-        }
+        },
+        "quotes": ["Widget A 120"]
       }
     ]
   },
@@ -645,7 +718,8 @@
         "anchor": {
           "sheet": "Forecast Q2",
           "range": "A3:B3"
-        }
+        },
+        "quotes": ["Widget B 180"]
       }
     ]
   },
@@ -658,7 +732,8 @@
         "anchor": {
           "sheet": "Forecast Q2",
           "range": "A2:B3"
-        }
+        },
+        "quotes": ["Widget A 120", "Widget B 180"]
       }
     ]
   },
@@ -671,7 +746,8 @@
         "anchor": {
           "sheet": "Sheet",
           "range": "A2:B2"
-        }
+        },
+        "quotes": ["Total Revenue 500,000"]
       }
     ]
   },
@@ -684,7 +760,8 @@
         "anchor": {
           "sheet": "Sheet",
           "range": "A3:B3"
-        }
+        },
+        "quotes": ["Total Expenses 300,000"]
       }
     ]
   },
@@ -697,7 +774,8 @@
         "anchor": {
           "sheet": "Sheet",
           "range": "A4:B4"
-        }
+        },
+        "quotes": ["Net Profit 200,000"]
       }
     ]
   },
@@ -710,7 +788,8 @@
         "anchor": {
           "sheet": "Sheet",
           "range": "A2:B4"
-        }
+        },
+        "quotes": ["Total Revenue 500,000", "Total Expenses 300,000", "Net Profit 200,000"]
       }
     ]
   },
@@ -723,7 +802,8 @@
         "anchor": {
           "sheet": "Sheet",
           "range": "A10:B10"
-        }
+        },
+        "quotes": ["Signature:"]
       }
     ]
   },
@@ -736,7 +816,8 @@
         "anchor": {
           "sheet": "Budget",
           "range": "A2:B2"
-        }
+        },
+        "quotes": ["Marketing 100,000"]
       }
     ]
   },
@@ -749,7 +830,8 @@
         "anchor": {
           "sheet": "Budget",
           "range": "A3:B3"
-        }
+        },
+        "quotes": ["R&D 150,000"]
       }
     ]
   },
@@ -762,7 +844,8 @@
         "anchor": {
           "sheet": "Budget",
           "range": "A4:B4"
-        }
+        },
+        "quotes": ["Operations 50,000"]
       }
     ]
   },
@@ -775,7 +858,8 @@
         "anchor": {
           "sheet": "Budget",
           "range": "A2:B4"
-        }
+        },
+        "quotes": ["Marketing 100,000", "R&D 150,000", "Operations 50,000"]
       }
     ]
   },
@@ -788,7 +872,8 @@
         "anchor": {
           "sheet": "Budget",
           "range": "A10:B10"
-        }
+        },
+        "quotes": ["Approved:"]
       }
     ]
   },
@@ -801,7 +886,8 @@
         "anchor": {
           "sheet": "Revenue",
           "range": "A3:B3"
-        }
+        },
+        "quotes": ["Revenue 50,000"]
       }
     ]
   },
@@ -814,7 +900,8 @@
         "anchor": {
           "sheet": "Revenue",
           "range": "A8:B8"
-        }
+        },
+        "quotes": ["Profit Margin 40"]
       }
     ]
   },
@@ -827,7 +914,8 @@
         "anchor": {
           "sheet": "Revenue",
           "range": "A3:B8"
-        }
+        },
+        "quotes": ["Revenue 50,000", "Profit Margin 40"]
       }
     ]
   },
@@ -840,7 +928,8 @@
         "anchor": {
           "sheet": "Expenses",
           "range": "A3:B3"
-        }
+        },
+        "quotes": ["Expenses 30,000"]
       }
     ]
   },
@@ -853,7 +942,8 @@
         "anchor": {
           "sheet": "Expenses",
           "range": "A8:B8"
-        }
+        },
+        "quotes": ["Savings 5,000"]
       }
     ]
   },
@@ -866,7 +956,8 @@
         "anchor": {
           "sheet": "Expenses",
           "range": "A3:B8"
-        }
+        },
+        "quotes": ["Expenses 30,000", "Savings 5,000"]
       }
     ]
   }

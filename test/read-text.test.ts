@@ -117,6 +117,23 @@ it("find over MCP pages, and lists passages", async () => {
   assert.notEqual(second.hits[0].shared.id, first.hits[0].shared.id);
 });
 
+it("find over MCP brings the text around the matches unless told not to", async () => {
+  const context = async (args: object) =>
+    (await call("find", { words: "clause harbour", ...args })).hits.find(
+      (hit: { shared: { id: string } }) => hit.shared.id === "long.md",
+    ).shared.context as { text: string; offset: number }[] | undefined;
+  const size = (pieces?: { text: string }[]) =>
+    (pieces ?? []).reduce((n, { text }) => n + text.length, 0);
+  const usual = await context({});
+  assert.ok(size(usual) > 1000 && size(usual) <= 8000);
+  const [piece] = usual!;
+  const read = await call("read", { id: "long.md", offset: piece!.offset, limit: 100 });
+  assert.equal(read.shared.text, piece!.text.slice(0, 100));
+  const less = size(await context({ context: 500 }));
+  assert.ok(less > 0 && less <= 500);
+  assert.equal(await context({ context: 0 }), undefined);
+});
+
 it("every tool refuses an argument it does not know, by name", async () => {
   for (const { name, inputSchema } of (await client.listTools()).tools) {
     assert.equal(inputSchema.additionalProperties, false, name);

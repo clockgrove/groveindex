@@ -8,8 +8,10 @@ import type { Embedder } from "../../src/embedder.ts";
 import type { Reranker } from "../../src/rerank.ts";
 import { localTextEmbedder, type LocalTextOptions } from "../../src/local-endpoint.ts";
 import { folderSource } from "../../src/folder.ts";
+import { defaultModelsDir } from "../../src/paths.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
-import { type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
+import { loadReranker } from "../../src/text-model.ts";
+import { answered, type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
 
 interface Document {
   id: string;
@@ -63,6 +65,9 @@ async function download(doc: Document) {
   return data;
 }
 
+/** The limits on a hit's context to compare; with 0 a hit returns its passage. */
+const CONTEXTS = [0, 2000, 4000, 8000];
+
 const examples = [
   {
     id: "baking.md",
@@ -110,6 +115,8 @@ export async function run(
     textEndpoint?: LocalTextOptions;
     reranker?: Reranker;
     onRanking?: (hits: Hit[]) => void;
+    /** Measure only how often the text returned at each limit answers. */
+    contexts?: number[];
   } = {},
 ) {
   const { documents, queries, bytes } = prepared;
@@ -148,6 +155,24 @@ export async function run(
     const indexMsPerMB = ((performance.now() - start) * 1_000_000) / bytes;
     for (const { id } of documents)
       if (!converted.has(id)) throw new Error(`${id} was not converted`);
+    if (options.contexts) {
+      reranking = true;
+      const results: Record<string, ReturnType<typeof answered>> = {};
+      for (const context of options.contexts) {
+        const found = [];
+        for (const { query } of queries) {
+          const { hits } = await index.find({ words: query, limit: 3, context });
+          found.push(
+            hits.map(({ id, text = "", context }) => ({
+              id,
+              texts: context?.map((piece) => piece.text) ?? [text],
+            })),
+          );
+        }
+        results[context || "passage"] = answered(queries, found);
+      }
+      return { contexts: results };
+    }
     let queryMs = 0;
     async function measure(mode: "hybrid" | "keyword" | "vector") {
       const rankings: Hit[][] = [];
@@ -189,11 +214,23 @@ export async function run(
   }
 }
 
+/** Every limit reranks the same passages, so each is scored once. */
+function remembering(reranker: Reranker): Reranker {
+  const scores = new Map<string, Promise<number[]>>();
+  return (query, texts) => {
+    const key = JSON.stringify([query, texts]);
+    const known = scores.get(key) ?? reranker(query, texts);
+    scores.set(key, known);
+    return known;
+  };
+}
+
 export function benchOptions() {
   const { values } = parseArgs({
     options: {
       fixture: { type: "boolean", default: false },
       measure: { type: "boolean", default: false },
+      context: { type: "boolean", default: false },
       "text-url": { type: "string" },
       "text-model": { type: "string" },
       "text-dimension": { type: "string" },
@@ -204,6 +241,7 @@ export function benchOptions() {
   const {
     fixture,
     measure,
+    context,
     "text-url": baseUrl,
     "text-model": model,
     "text-dimension": dimension,
@@ -221,11 +259,11 @@ export function benchOptions() {
       dimension: dimension === undefined ? undefined : Number(dimension),
     };
   }
-  return { fixture, measure, textEndpoint };
+  return { fixture, measure, context, textEndpoint };
 }
 
 if (import.meta.main) {
-  const { fixture, measure, textEndpoint } = benchOptions();
+  const { fixture, measure, context, textEndpoint } = benchOptions();
   const root = await mkdtemp(join(tmpdir(), "groveindex-documents-"));
   try {
     const folder = join(root, "documents");
@@ -236,9 +274,13 @@ if (import.meta.main) {
           : "scripted"
         : undefined,
       textEndpoint: fixture ? undefined : textEndpoint,
+      ...(context && {
+        contexts: CONTEXTS,
+        reranker: remembering(await loadReranker(defaultModelsDir())),
+      }),
     });
     console.log(JSON.stringify(report, null, 2));
-    if (!fixture && !measure) {
+    if (!fixture && !measure && "quality" in report) {
       const failures = regressions(report.quality, await json<Report>("bars.json"));
       if (failures.length) throw new Error(failures.join("\n"));
     }

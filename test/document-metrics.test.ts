@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Query, regressions, score } from "../bench/documents/metrics.ts";
+import { answered, holds, type Query, regressions, score } from "../bench/documents/metrics.ts";
+import { corpus } from "../bench/documents/run.ts";
 import type { Anchor } from "../src/source.ts";
 
 const docs = [
@@ -84,4 +85,28 @@ test("bars require each measured slice to hold even when the overall result hold
     "byKind.literal.anchorAccuracy: 0 below 1",
     "byFormat.pdf: query count changed",
   ]);
+});
+
+test("a text answers when it holds every quote, whatever its punctuation and Markdown", () => {
+  assert.ok(holds(["| Total | **2,200** |"], ["Total 2200"]));
+  assert.ok(holds(["first part", "second part"], ["First part", "second"]));
+  assert.ok(!holds(["first part"], ["first part", "second"]));
+});
+
+test("answered splits the questions by document and counts the right document's text only", () => {
+  const ask = (id: string) => ({ ...query, answers: [{ ...a, id, quotes: ["yes"] }] });
+  const hit = (id: string, text: string) => ({ id, texts: [text] });
+  const { choosing, reporting } = answered(
+    [ask("a"), ask("a"), ask("b")],
+    [[hit("a", "yes")], [hit("b", "yes"), hit("a", "yes!")], [hit("a", "yes")]],
+  );
+  assert.deepEqual(choosing, { count: 2, first: 0.5, firstThree: 1, characters: 3 });
+  assert.deepEqual(reporting, { count: 1, first: 0, firstThree: 0, characters: 3 });
+});
+
+test("every question of the document bench quotes its answer", async () => {
+  const { queries } = await corpus();
+  assert.equal(queries.length, 200);
+  for (const { query, answers } of queries)
+    for (const { quotes } of answers) assert.ok(quotes?.length && quotes.every(Boolean), query);
 });

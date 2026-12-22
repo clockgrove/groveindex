@@ -1,10 +1,12 @@
+import { markdownToText } from "@clockgrove/groveconvert";
 import type { Anchor } from "../../src/source.ts";
 import { mean, reciprocalRank } from "../metrics.ts";
 
 export interface Query {
   kind: string;
   query: string;
-  answers: { id: string; anchor: Anchor }[];
+  /** `quotes` are the words of the document that answer it: a text answers it when it holds them all. */
+  answers: { id: string; anchor: Anchor; quotes?: string[] }[];
 }
 
 export interface Hit {
@@ -83,6 +85,48 @@ function summarize(rows: Scores): Metrics {
     mrr: mean(rows.map((r) => r.mrr)),
     anchorAccuracy: mean(rows.map((r) => r.anchorAccuracy)),
   };
+}
+
+const letters = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** Whether the texts hold every quote, whatever their punctuation, spacing and Markdown. */
+export function holds(texts: string[], quotes: string[]): boolean {
+  const read = texts.flatMap((text) => [letters(markdownToText(text)), letters(text)]);
+  return quotes.every((quote) => read.some((text) => text.includes(letters(quote))));
+}
+
+export interface Answered {
+  count: number;
+  /** The share of questions whose first hit, or first three, return the text that answers. */
+  first: number;
+  firstThree: number;
+  /** The mean characters of text the first hit returns. */
+  characters: number;
+}
+
+/** What the returned texts answer, on two halves of the questions split by the answer's document. */
+export function answered(queries: Query[], found: { id: string; texts: string[] }[][]) {
+  const documents = [...new Set(queries.map((q) => q.answers[0]!.id))].sort();
+  const halves = [0, 1].map((half): Answered => {
+    const rows = queries.flatMap(({ answers }, i) => {
+      if (documents.indexOf(answers[0]!.id) % 2 !== half) return [];
+      const place = found[i]!.findIndex(({ id, texts }) =>
+        answers.some((a) => a.id === id && a.quotes && holds(texts, a.quotes)),
+      );
+      return [{ place, characters: found[i]![0]?.texts.join("").length ?? 0 }];
+    });
+    return {
+      count: rows.length,
+      first: mean(rows.map((r) => Number(r.place === 0))),
+      firstThree: mean(rows.map((r) => Number(r.place >= 0 && r.place < 3))),
+      characters: mean(rows.map((r) => r.characters)),
+    };
+  });
+  return { choosing: halves[0]!, reporting: halves[1]! };
 }
 
 function groups(rows: Map<string, Scores>) {

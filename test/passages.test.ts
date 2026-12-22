@@ -5,7 +5,10 @@ import { after, before, it } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import { findAcross, type Index } from "../src/contract.ts";
 import { createKey } from "../src/keys.ts";
+import { isDocumentTextRow, TEXT_VIEW } from "../src/indexer.ts";
+import { contextOf } from "../src/search-page.ts";
 import { startServer } from "../src/server.ts";
+import type { Row } from "../src/store.ts";
 import { closeIndex, indexFolder, openSurfaceIndex } from "../src/surface.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -138,4 +141,112 @@ it("a server passes passages on and names no path", async () => {
   } finally {
     await server.close();
   }
+});
+
+const spans = (hit: { context?: { text: string; offset: number }[] }) => hit.context ?? [];
+
+it("a hit's context is the sections of its matches, once each, in reading order", async () => {
+  const words = "granite notice";
+  const plain = await one.index.find({ words, mode: "keyword" });
+  const { hits } = await one.index.find({ words, mode: "keyword", context: 700 });
+  assert.deepEqual(
+    hits.map(({ context: _, ...hit }) => hit),
+    plain.hits,
+    "asking for context changes nothing else",
+  );
+  const long = hits.find((hit) => hit.id === "long.md")!;
+  assert.deepEqual(
+    spans(long).map(({ text }) => /notice by (\w+)/.exec(text)?.[1]),
+    ["letter", "courier", "telegram"],
+  );
+  const whole = (await one.index.get({ id: "long.md", text: {} }))!.text!.content;
+  for (const { text, offset } of spans(long)) {
+    assert.equal(whole.slice(offset, offset + text.length), text);
+    assert.ok(!text.includes("harbour"), "stays inside its section");
+  }
+  assert.deepEqual(await one.index.find({ words, mode: "keyword", context: 0 }), plain);
+});
+
+it("context keeps to its limit, and out of range it is refused", async () => {
+  for (const context of [20, 60, 120, 5000]) {
+    const { hits } = await one.index.find({ words: "granite notice", context });
+    for (const hit of hits) {
+      const length = spans(hit).reduce((n, { text }) => n + text.length, 0);
+      assert.ok(length > 0 && length <= context, `${hit.id}: ${length} of ${context}`);
+    }
+  }
+  for (const context of [-1, 1.5, 200_001]) {
+    await assert.rejects(one.index.find({ words: "granite", context }), { code: "invalid_input" });
+  }
+});
+
+it("context comes from several indexes and over the wire", async () => {
+  const { secret, entry } = createKey({ scope: "read", label: "test" });
+  const server = await startServer({ indexes: [one.index, two.index], keys: [entry], port: 0 });
+  try {
+    const [first, second] = ["default", "second"].map(
+      (collection) => new GroveIndexClient({ url: server.url, key: secret, collection }),
+    );
+    const query = { words: "mason notice", context: 700 };
+    const local = await findAcross([one.index, two.index], query);
+    const remote = await findAcross([first!, second!], query);
+    for (const { hits } of [local, remote]) {
+      const other = hits.find((hit) => hit.id === "other.md")!;
+      assert.equal(spans(other).length, 3);
+    }
+  } finally {
+    await server.close();
+  }
+});
+
+const row = (view: string, text: string, anchor?: Row["anchor"], viewKind = "text") =>
+  ({ key: view, tree: "t", path: "p", id: "d", view, viewKind, text, anchor }) as Row;
+
+it("context widens to the page, or to neighbours without one, and serves images and sound", () => {
+  const rows = [
+    row("m0", "one", { page: 1 }),
+    row("m1", "two", { page: 2 }),
+    row("m2", "three", { page: 2 }),
+    row("m3", "four", { page: 3 }),
+  ];
+  const read = (matched: Row[], limit = 100, from = rows) =>
+    contextOf(from, matched, "", limit, false).map((c) => c.text);
+  assert.deepEqual(read([rows[2]!]), ["two\n\nthree"]);
+  assert.deepEqual(read([rows[2]!, rows[1]!]), ["two\n\nthree"], "one page, returned once");
+  assert.deepEqual(read([rows[3]!, rows[0]!]), ["one", "four"]);
+  assert.deepEqual(read([row("i0", "", { page: 2 }, "image")]), ["two\n\nthree"]);
+  assert.deepEqual(read([row("i1", "", { page: 9 }, "image")]), []);
+  const plain = ["one", "two", "three"].map((text, i) => row(`m${i}`, text));
+  assert.deepEqual(read([plain[1]!], 100, plain), ["one\n\ntwo\n\nthree"]);
+  assert.deepEqual(read([plain[1]!], 11, plain), ["two\n\nthree"]);
+  const said = [0, 5, 10].map((startS) =>
+    row(`t${startS}`, `at ${startS}`, { startS, endS: startS + 5 }, "transcript"),
+  );
+  const heard = row("a1", "", { startS: 6, endS: 7 }, "audio");
+  assert.deepEqual(read([heard], 6, said), ["at 5"]);
+});
+
+it("a passage longer than the limit is cut around the words, between words", () => {
+  const long = `${"alpha beta ".repeat(20)}granite ${"gamma delta ".repeat(20)}`.trim();
+  const rows = [row("m0", long, { page: 1 })];
+  const [piece, ...rest] = contextOf(rows, rows, "granite", 60, false);
+  assert.equal(rest.length, 0);
+  assert.ok(piece!.text.length <= 60 && piece!.text.includes("granite"));
+  assert.match(piece!.text, /^(alpha|beta) .* (gamma|delta)$/);
+  assert.equal(long.slice(piece!.offset, piece!.offset + piece!.text.length), piece!.text);
+  const word = [row("m0", "x".repeat(50))];
+  assert.deepEqual(contextOf(word, word, "", 10, false), [{ text: "x".repeat(10), offset: 0 }]);
+});
+
+it("a match in text no passage covers brings that text", () => {
+  const text = "Important introductory answer.\n\nSection contents.";
+  const own = { ...row("", text), key: `t:p#${TEXT_VIEW}` } as Row;
+  assert.ok(isDocumentTextRow(own));
+  const views = [row("m0", "Section contents.", { page: 1 })];
+  const read = (words: string, rows = [own, ...views]) =>
+    contextOf(rows, [own], words, 100, false).map((c) => c.text);
+  assert.deepEqual(read("introductory"), [text]);
+  assert.deepEqual(read("contents"), ["Section contents."]);
+  const said = row("t0", "Spoken words.", { startS: 0, endS: 5 }, "transcript");
+  assert.ok(read("introductory", [own, said])[0]!.startsWith("Important introductory answer."));
 });

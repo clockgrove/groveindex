@@ -275,6 +275,11 @@ export interface FindQuery extends ReadOptions {
   include?: "documentText"[];
   /** The most passages each hit lists in `passages`, 1 to 20. Absent, a hit has only its `text`. */
   passages?: number;
+  /**
+   * The most characters of `context` each hit carries, up to 200,000: the text around the places
+   * that matched. Absent or 0, a hit has only its `text`.
+   */
+  context?: number;
   /** findAcross requests extra results while retaining the caller's limit and example grouping. */
   merge?: { limit?: number; examples: number[] };
   words?: string;
@@ -408,6 +413,13 @@ export interface Passage {
   score: number;
 }
 
+/** A run of a document's text. */
+export interface ContextPiece {
+  text: string;
+  /** Where it starts in the whole text, which `get` reads on from. */
+  offset: number;
+}
+
 export interface IndexHit {
   collection: string;
   id: string;
@@ -424,6 +436,11 @@ export interface IndexHit {
   text?: string;
   /** The document's matching passages, when asked for: the hit's own first, then best first. */
   passages?: Passage[];
+  /**
+   * When asked for, the text around the document's best passages: each one's page, slide, sheet or
+   * section, as far as the limit allows, in reading order.
+   */
+  context?: ContextPiece[];
   documentText?: string;
   provenance: Provenance;
   metadata?: Record<string, unknown>;
@@ -791,6 +808,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
         minScore: unranked ? query.minScore : undefined,
         cursor: undefined,
         passages: unranked ? query.passages : undefined,
+        context: unranked ? query.context : undefined,
         like: resolved.length === 0 ? undefined : resolved,
         limit: local && !unranked ? pool : query.limit,
         merge: { limit: local ? limit : query.limit, examples: callerOf },
@@ -865,10 +883,10 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   }
 
   const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
-  /** One page, with its hits' passages, which are looked up only for the hits returned. */
+  /** One page, with its hits' passages and context, which are looked up only for the hits returned. */
   const answer = async (merged: IndexHit[]): Promise<FindResult> => {
     const found = page.slice(merged);
-    if (query.passages !== undefined) {
+    if (query.passages !== undefined || query.context) {
       const holder = new Map(
         all.map(({ hit, at }) => [JSON.stringify([hit.collection, hit.id]), at]),
       );
@@ -876,23 +894,27 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
       const lists = await settleReads(
         results.map(async ({ index, request }, at) => {
           const ids = found.hits.flatMap((hit, i) => (held[i] === at ? [hit.id] : []));
-          if (!ids.length) return new Map<string, Passage[]>();
+          if (!ids.length) return new Map<string, IndexHit>();
           const { hits } = await index.find({
             ...request,
             ...readOptions(),
             include: undefined,
             passages: query.passages,
+            context: query.context,
             filter: [...(request.filter ?? []), { field: "id", op: "in", value: ids }],
             limit: ids.length,
           });
-          return new Map(hits.map((hit) => [hit.id, hit.passages ?? []]));
+          return new Map(hits.map((hit) => [hit.id, hit]));
         }),
       );
       found.hits = found.hits.map((hit, i) => {
-        const passages = lists[held[i]!]?.get(hit.id);
-        if (!passages) return hit;
-        const own = passages.filter((p) => p.view === hit.view);
-        return { ...hit, passages: [...own, ...passages.filter((p) => p.view !== hit.view)] };
+        const { passages, context } = lists[held[i]!]?.get(hit.id) ?? {};
+        const own = passages?.filter((p) => p.view === hit.view) ?? [];
+        return {
+          ...hit,
+          ...(passages && { passages: [...own, ...passages.filter((p) => p.view !== hit.view)] }),
+          ...(context && { context }),
+        };
       });
     }
     return { ...found, fresh, indexes: freshness };

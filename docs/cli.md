@@ -263,6 +263,7 @@ gidx find --like photo.png                         # by an example file
 gidx find --like-id lamps/lantern.png --limit 2    # by an indexed document
 gidx find lamp --where folder=lamps --where 'size<16000'
 gidx find notice period --passages 3               # up to three places in each document
+gidx find notice period --context 4000             # the pages or sections that matched
 ```
 
 | Option           | What it does                                                                                                                                                            |
@@ -270,8 +271,9 @@ gidx find notice period --passages 3               # up to three places in each 
 | `--like <file>`  | An example image or audio file. Repeatable.                                                                                                                             |
 | `--like-id <id>` | An indexed document as an example. Repeatable.                                                                                                                          |
 | `--where <expr>` | A field filter. Repeatable; all must hold.                                                                                                                              |
-| `--limit <n>`    | The most hits to return. Default 20.                                                                                                                                    |
+| `--limit <n>`    | The most hits to return. Default 20, or 10 with `--context`.                                                                                                            |
 | `--passages <n>` | Also print up to this many matching passages of each hit, 1 to 20.                                                                                                      |
+| `--context <n>`  | Also print up to this many characters of [text around the matches](concepts.md#context) of each hit.                                                                    |
 | `--embed-query`  | Embed the query with a hosted embedder, which sends it to that service. With `--allow-retention`, the index records the query under `provider-terms` before it is sent. |
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
@@ -285,7 +287,7 @@ Output, one line per hit: rank, id and fused score.
 2. bridge.png  0.0484
 ```
 
-With `--passages`, each hit is followed by one indented line per passage: its kind, where it lies, and its text.
+With `--passages`, each hit is followed by one indented line per passage: its kind, where it lies, and its text. With `--context`, the text around the matches follows, indented.
 
 A hit whose best view is anchored also shows that view's kind and moment, such as `transcript 0:10.0–0:15.0` for an audio file in an index with a transcriber.
 

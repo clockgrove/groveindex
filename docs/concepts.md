@@ -114,11 +114,19 @@ In full text, words in quotes are a phrase: a match holds them next to each othe
 
 The original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
 
-Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits.
+Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits, or 10 when each brings its [context](#context).
 
 ### Passages
 
 A hit is a document, shown at the place that matched best: its `view`, `anchor` and `text`. A long document can match in several places. Ask for `passages`, from 1 to 20, and each hit also lists them, each with its own `view`, `media`, `anchor`, `text` and `score`. The hit's own place comes first and the others follow, best first. A passage's score orders the passages of one document. It does not compare with another document's, or with the hit's score. An image or sound that matched is a passage without `text`. Without words or examples a hit lists only its own place.
+
+### Context
+
+A search matches a short passage, and the answer often stands beside it or elsewhere in the same document. Ask for `context`, a number of characters, and each hit returns more of its document's text: its five best passages, as many as fit, then each widened to the page, slide, sheet or section it lies in. A passage without one of these, such as a transcript's, is widened to its neighbours. Nothing is returned twice, and the pieces come in reading order.
+
+Each piece is `{ text, offset }`, where `offset` is its place in the document's whole text, so [`get`](library.md#find) can read on from there. The hit's own `view`, `anchor` and `text` still say what matched. A picture is given the text of its page or slide, and a sound what is said at its time.
+
+An MCP `find` returns up to 8,000 characters of context for each hit unless it asks for another number. The library, the server and `gidx find` return none unless asked. The [document bench](bench.md#text-returned-with-a-hit) compares the limits.
 
 ## Sync and freshness
 

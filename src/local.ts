@@ -5,7 +5,15 @@
  */
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
-import { passage, searchPage, textRows, textSlice, wholeText } from "./search-page.ts";
+import {
+  CONTEXT_PASSAGES,
+  contextOf,
+  passage,
+  searchPage,
+  textRows,
+  textSlice,
+  wholeText,
+} from "./search-page.ts";
 import type {
   DocumentSelector,
   PatchResult,
@@ -1179,13 +1187,14 @@ export class LocalIndex implements Index {
         if (row.anchor !== undefined) hit.anchor = row.anchor;
         const text = passage(row, words);
         if (text !== undefined) hit.text = text;
-        if (q.passages !== undefined) {
-          const within = await rowsWithin(asked[0]!, row.id, rankings, fields, q.passages + 1);
+        const wanted = Math.max(q.passages ?? 0, q.context ? CONTEXT_PASSAGES : 0);
+        if (wanted > 0) {
+          const within = await rowsWithin(asked[0]!, row.id, rankings, fields, wanted + 1);
           const own = within.find((h) => h.row.key === row.key);
           const rest = within.filter((h) => h !== own);
-          hit.passages = [{ row, score: own?.score ?? rest[0]?.score ?? score }, ...rest]
-            .slice(0, q.passages)
-            .map((h): Passage => {
+          const matched = [{ row, score: own?.score ?? rest[0]?.score ?? score }, ...rest];
+          if (q.passages !== undefined) {
+            hit.passages = matched.slice(0, q.passages).map((h): Passage => {
               const { view, viewKind: media, anchor } = h.row;
               const text = passage(h.row, words);
               return {
@@ -1196,6 +1205,13 @@ export class LocalIndex implements Index {
                 score: h.score,
               };
             });
+          }
+          if (q.context) {
+            const rows = await textRows(this.store, row, fields);
+            const best = matched.slice(0, CONTEXT_PASSAGES).map((h) => h.row);
+            const context = contextOf(rows, best, words, q.context, overlaps);
+            if (context.length > 0) hit.context = context;
+          }
         }
         if (q.include?.includes("documentText")) {
           const documentText = await wholeText(this.store, row, fields, overlaps);
