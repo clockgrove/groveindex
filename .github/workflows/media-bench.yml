@@ -12,8 +12,8 @@ on:
       speech:
         description: The speech model that transcribes the clips
         type: choice
-        options: [whisper-large-v3-turbo]
-        default: whisper-large-v3-turbo
+        options: [parakeet-tdt-0.6b-v3, whisper-large-v3-turbo]
+        default: parakeet-tdt-0.6b-v3
 
 concurrency:
   group: media-bench
@@ -76,17 +76,7 @@ jobs:
         env:
           CLAP_VARIANT: ${{ matrix.variant }}
           SPEECH: ${{ inputs.speech }}
-        run: >-
-          node --input-type=module -e
-          "const { setupModel, pinnedDownload, speechManifest } = await import('./src/index.ts');
-          const { CLAP_VARIANTS } = await import('./bench/media/clap.ts');
-          const modelsDir = process.env.RUNNER_TEMP + '/models';
-          const download = pinnedDownload(modelsDir);
-          const manifests = [undefined, CLAP_VARIANTS[process.env.CLAP_VARIANT], speechManifest(process.env.SPEECH)];
-          for (const manifest of manifests) {
-            const out = await setupModel({ modelsDir, download, manifest });
-            console.log('installed', out.dir);
-          }"
+        run: node bench/setup.ts --models "$RUNNER_TEMP/models" --clap "$CLAP_VARIANT" --speech "$SPEECH"
 
       - name: Run the bench
         env:

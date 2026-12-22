@@ -237,7 +237,7 @@ The bench reads the set from `bench/media/manifest.json`, format `groveindex-med
 
 Each run syncs the clip folder with `syncSource` into `openIndex({ backend: "local" })` on its default LanceDB store in a temporary folder. Image frames go through SigLIP2, sound through CLAP and speech through the speech model. Every query is answered with `Index.find`, limit 10, over the whole set.
 
-Each run also prints, and writes in its JSON under `speech`, the transcription seconds per audio minute, the peak resident memory (`maxRSS`), and the transcript segments emitted on the `sound` clips (and per kind). The bars stay set from the Whisper run.
+Each run also prints, and writes in its JSON under `speech`, the transcription seconds per audio minute, the peak resident memory (`maxRSS`), and the transcript segments emitted on the `sound` clips (and per kind).
 
 Measures, per kind:
 
@@ -277,21 +277,23 @@ This runs offline with a scripted embedder, a scripted audio embedder, a scripte
 
 The slots are the `media-*` rows of the Bars table above, read by `bench/bars.ts`. A slot reading `not set` is reported as "no bar set" and neither passes nor fails.
 
-All nine media bars are set from one run of the hand-run workflow `.github/workflows/media-bench.yml` (Actions → Media bench → Run workflow) in the shipped configuration: CLAP htsat-unfused with its audio model at fp32, scene threshold 0.4, speech model `whisper-large-v3-turbo`. Each bar follows the rule above the Bars table: the measured value minus two standard errors, rounded down to 0.05. Recall@10 and mean reciprocal rank take the standard error of the per-query values (sample standard deviation over the square root of the query count). Moment accuracy takes the binomial standard error over the judged clips found, the square root of p(1 − p)/n.
+All nine media bars were set from one run of the hand-run workflow `.github/workflows/media-bench.yml` (Actions → Media bench → Run workflow) with CLAP htsat-unfused at fp32, scene threshold 0.4 and the speech model `whisper-large-v3-turbo`. Each bar follows the rule above the Bars table: the measured value minus two standard errors, rounded down to 0.05. Recall@10 and mean reciprocal rank take the standard error of the per-query values (sample standard deviation over the square root of the query count). Moment accuracy takes the binomial standard error over the judged clips found, the square root of p(1 − p)/n. Where every query or clip succeeded, the standard error is zero, so the bar is instead the score with one miss (7 of 8, 8 of 9, 10 of 11), rounded down to 0.05.
 
-| Id                      | Measured | Count     | Standard error | Bar  |
-| ----------------------- | -------- | --------- | -------------- | ---- |
-| `media-sound-recall10`  | 1.000    | 8 queries | 0.000          | 0.85 |
-| `media-sound-mrr`       | 0.830    | 8 queries | 0.116          | 0.55 |
-| `media-sound-moment`    | 1.000    | 11 clips  | 0.000          | 0.90 |
-| `media-speech-recall10` | 1.000    | 8 queries | 0.000          | 0.85 |
-| `media-speech-mrr`      | 0.688    | 8 queries | 0.092          | 0.50 |
-| `media-speech-moment`   | 1.000    | 8 clips   | 0.000          | 0.85 |
-| `media-video-recall10`  | 1.000    | 9 queries | 0.000          | 0.85 |
-| `media-video-mrr`       | 0.944    | 9 queries | 0.056          | 0.80 |
-| `media-video-moment`    | 0.889    | 9 clips   | 0.105          | 0.65 |
+The bars hold for the default speech model, `parakeet-tdt-0.6b-v3`, too. Both models, with the code of `5eb363d` and the same CLAP and scene threshold:
 
-Where every query or clip succeeded, the standard error is zero, so the bar is instead the score with one miss (7 of 8, 8 of 9, 10 of 11), rounded down to 0.05. With 8 to 11 queries, a bar of 1.00 would fail on one miss, and the same configuration has measured one miss on a different runner.
+| Id                      | Count     | Parakeet (default) | Whisper | Bar  |
+| ----------------------- | --------- | ------------------ | ------- | ---- |
+| `media-sound-recall10`  | 8 queries | 1.000              | 1.000   | 0.85 |
+| `media-sound-mrr`       | 8 queries | 0.830              | 0.726   | 0.55 |
+| `media-sound-moment`    | 11 clips  | 0.909              | 0.909   | 0.90 |
+| `media-speech-recall10` | 8 queries | 1.000              | 1.000   | 0.85 |
+| `media-speech-mrr`      | 8 queries | 0.813              | 0.750   | 0.50 |
+| `media-speech-moment`   | 8 clips   | 1.000              | 1.000   | 0.85 |
+| `media-video-recall10`  | 9 queries | 1.000              | 1.000   | 0.85 |
+| `media-video-mrr`       | 9 queries | 0.907              | 0.944   | 0.80 |
+| `media-video-moment`    | 9 clips   | 0.667              | 0.889   | 0.65 |
+
+With so few queries and clips, one more miss moves a score by about 0.1. Whisper lands on the right moment in two more of the nine video clips. In the runs of the matrix, on GitHub's hosted runners, Parakeet transcribed a minute of audio in 1.2 to 3.5 s with a peak of 4.4 GB of memory for the whole bench, and Whisper in 35 to 71 s with 9.0 GB.
 
 The workflow's matrix runs CLAP htsat-unfused at fp32 and q8 and scene thresholds 0.3, 0.4 and 0.5, each held to these bars.
 

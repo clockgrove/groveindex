@@ -14,7 +14,7 @@ import {
   ScriptedEmbedder,
   ScriptedTranscriber,
 } from "../../src/scripted.ts";
-import { speechModels, type Transcriber } from "@clockgrove/groveconvert/media";
+import { defaultSpeechModel, speechModels, type Transcriber } from "@clockgrove/groveconvert/media";
 import { DOCS_URL, readSlots } from "../bars.ts";
 import { formatMediaReport, missedMediaBars, runMediaBench } from "./bench.ts";
 import { CLAP_DTYPES, CLAP_VARIANTS, type ClapDtype, type ClapVariant } from "./clap.ts";
@@ -35,7 +35,7 @@ const { values } = parseArgs({
     models: { type: "string" },
     clap: { type: "string", default: "htsat-unfused" },
     "clap-dtype": { type: "string", default: "fp32" },
-    speech: { type: "string", default: "whisper-large-v3-turbo" },
+    speech: { type: "string", default: defaultSpeechModel },
     "scene-threshold": { type: "string" },
     json: { type: "string" },
   },
