@@ -228,6 +228,12 @@ jobs:
           TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
         run: node scripts/image.ts "$IMAGE" --tarball "$TARBALL"
 
+      - name: Let containers make user namespaces
+        run: |
+          sudo cp deploy/docker/groveindex.apparmor /etc/apparmor.d/groveindex
+          sudo apparmor_parser --replace /etc/apparmor.d/groveindex
+          echo "GROVEINDEX_APPARMOR=groveindex" >> "$GITHUB_ENV"
+
       - name: Start it, wait until it is ready, and use it
         env:
           IMAGE: ${{ matrix.image }}

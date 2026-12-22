@@ -29,7 +29,8 @@ const { secret, entry } = createKey({ scope: "write", label: "prove" });
 const started = docker(
   ...["run", "--detach", "--init", "--publish", "127.0.0.1::7700", "--tmpfs", "/tmp"],
   ...["--cap-drop", "ALL", "--security-opt", "no-new-privileges:true"],
-  ...["seccomp", "apparmor", "systempaths"].flatMap((s) => ["--security-opt", `${s}=unconfined`]),
+  ...["seccomp", "systempaths"].flatMap((s) => ["--security-opt", `${s}=unconfined`]),
+  ...["--security-opt", `apparmor=${process.env.GROVEINDEX_APPARMOR || "unconfined"}`],
   ...["--env", `GROVEINDEX_CONFIG_JSON=${JSON.stringify({ keys: [entry] })}`],
   ...(slim ? ["--env", "GROVEINDEX_EMBEDDER=scripted"] : []),
   tag,
@@ -40,7 +41,16 @@ try {
   const address = docker("port", server, "7700").stdout.split("\n")[0];
   const proof = [join(root, "scripts/prove-server.ts"), `http://${address}`, secret];
   const { status } = spawnSync(process.execPath, proof, { stdio: "inherit" });
-  if (status !== 0) throw new Error(docker("logs", server).stderr);
+  if (status !== 0) {
+    // The parser sandbox's own steps, to show which one the host refuses.
+    const sandbox = "unshare --user --map-current-user --net bwrap --unshare-user --disable-userns";
+    const tried = docker(
+      ...["exec", server, "sh", "-c"],
+      `cat /proc/self/attr/current; ${sandbox} --unshare-pid --cap-drop ALL --ro-bind / / true`,
+    );
+    console.error(`sandbox: exit ${tried.status}\n${tried.stdout}\n${tried.stderr}`);
+    throw new Error(docker("logs", server).stderr);
+  }
   console.log(
     `memory ${docker("stats", "--no-stream", "--format", "{{.MemUsage}}", server).stdout}`,
   );

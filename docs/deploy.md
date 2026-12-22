@@ -48,6 +48,13 @@ The index is kept in the `index` volume. To keep it in object storage instead, s
 
 The server runs without root and without capabilities. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
 
+Ubuntu, from 23.10 on, also restricts user namespaces on the host. There, load the recipe's AppArmor profile once and set `GROVEINDEX_APPARMOR=groveindex` in `.env`:
+
+```sh
+sudo cp groveindex.apparmor /etc/apparmor.d/groveindex
+sudo apparmor_parser --replace /etc/apparmor.d/groveindex
+```
+
 To update, set `GROVEINDEX_IMAGE` to the new version and digest, then run `docker compose up --detach --wait` again. The release's notes say when an index must be rebuilt.
 
 ## On Cloudflare

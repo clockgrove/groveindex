@@ -41,6 +41,12 @@ jobs:
       - name: Build the slim image
         run: node scripts/image.ts slim
 
+      - name: Let containers make user namespaces
+        run: |
+          sudo cp deploy/docker/groveindex.apparmor /etc/apparmor.d/groveindex
+          sudo apparmor_parser --replace /etc/apparmor.d/groveindex
+          echo "GROVEINDEX_APPARMOR=groveindex" >> "$GITHUB_ENV"
+
       - name: Run it as it is
         run: node scripts/prove-image.ts slim
 
@@ -53,6 +59,7 @@ jobs:
             echo "GROVEINDEX_DOMAIN=localhost"
             echo "GROVEINDEX_CONFIG_JSON='$(jq -c '{keys: [.entry]}' <<< "$key")'"
             echo "GROVEINDEX_EMBEDDER=scripted"
+            echo "GROVEINDEX_APPARMOR=$GROVEINDEX_APPARMOR"
           } > .env
           docker compose up --detach --wait --wait-timeout 120
           docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/root.crt"
