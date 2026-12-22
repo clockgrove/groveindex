@@ -3,7 +3,7 @@ version = 1
 [[annotations]]
 path = "**"
 precedence = "aggregate"
-SPDX-FileCopyrightText = "2026 Clockgrove"
+SPDX-FileCopyrightText = "2026 Kirk Marple"
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
