@@ -1,14 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  GetObjectCommand,
-  PutObjectCommand,
-  S3Client,
-  S3ServiceException,
-} from "@aws-sdk/client-s3";
+import { S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { GroveIndexError } from "./errors.ts";
-import { readS3Object } from "./s3-read.ts";
+import { putS3Object, readS3Object } from "./s3-request.ts";
 import { counted } from "./telemetry.ts";
 
 const record = z.object({
@@ -20,7 +15,6 @@ type Stored = z.infer<typeof record> & { etag: string };
 type Held = Stored & { writtenAt: number };
 const LEASE = "_groveindex/lease.json";
 const spacingMs = 1_001;
-const requestMs = 5_000;
 
 export function s3Root(uri: string, options: Record<string, string>) {
   const root = new URL(uri);
@@ -94,15 +88,10 @@ export class S3Lease {
   readonly holder = randomUUID();
   readonly stepMs: number;
   private readonly durationMs: number;
-  private readonly client: S3Client;
-  private readonly target: { Bucket: string; Key: string };
+  private readonly root: ReturnType<typeof s3Root>;
   private held?: Held;
   private busy = false;
   private readonly closed = new AbortController();
-
-  private deadline() {
-    return AbortSignal.any([this.closed.signal, AbortSignal.timeout(requestMs)]);
-  }
 
   constructor(uri: string, options: Record<string, string>, durationMs = 60_000, stepMs = 30_000) {
     if (
@@ -114,9 +103,7 @@ export class S3Lease {
       throw new RangeError("Invalid lease or step duration");
     this.durationMs = durationMs;
     this.stepMs = stepMs;
-    const root = s3Root(uri, options);
-    this.client = root.client;
-    this.target = root.target(LEASE);
+    this.root = s3Root(uri, options);
   }
 
   remainingMs(epoch: number) {
@@ -124,29 +111,9 @@ export class S3Lease {
   }
 
   private async read(): Promise<Stored | undefined> {
-    const abortSignal = this.deadline();
     try {
-      const { Body, ETag, ContentLength } = await this.client.send(
-        new GetObjectCommand(this.target),
-        {
-          abortSignal,
-        },
-      );
-      if (!Body || !("destroy" in Body)) throw locked();
-      if (!ETag || !ContentLength || ContentLength > 4096 || abortSignal.aborted) {
-        Body.destroy();
-        throw locked();
-      }
-      const abort = () => Body.destroy(abortSignal.reason);
-      abortSignal.addEventListener("abort", abort, { once: true });
-      try {
-        abortSignal.throwIfAborted();
-        const value = record.parse(JSON.parse(await Body.transformToString()));
-        abortSignal.throwIfAborted();
-        return { ...value, etag: ETag };
-      } finally {
-        abortSignal.removeEventListener("abort", abort);
-      }
+      const { bytes, ETag } = await readS3Object(this.root, LEASE, 4096, this.closed.signal);
+      return { ...record.parse(JSON.parse(bytes.toString())), etag: ETag };
     } catch (error) {
       if (error instanceof S3ServiceException && error.name === "NoSuchKey") return;
       throw error;
@@ -154,20 +121,13 @@ export class S3Lease {
   }
 
   private async write(epoch: number, expiresAt: number, match?: string): Promise<Held> {
-    const abortSignal = this.deadline();
-    abortSignal.throwIfAborted();
     const value = record.parse({ holder: this.holder, epoch, expiresAt });
-    const { ETag } = await this.client.send(
-      new PutObjectCommand({
-        ...this.target,
-        Body: JSON.stringify(value),
-        ...(match ? { IfMatch: match } : { IfNoneMatch: "*" }),
-      }),
-      { abortSignal },
-    );
-    abortSignal.throwIfAborted();
-    if (!ETag) throw locked(expiresAt);
-    return { ...value, etag: ETag, writtenAt: Date.now() };
+    const etag = await putS3Object(this.root, LEASE, JSON.stringify(value), {
+      match,
+      closed: this.closed.signal,
+    });
+    if (!etag) throw locked(expiresAt);
+    return { ...value, etag, writtenAt: Date.now() };
   }
 
   private async change<T>(mode: "acquire" | "replace", operation: () => Promise<T>): Promise<T> {
@@ -178,7 +138,7 @@ export class S3Lease {
     try {
       return await operation();
     } catch (error) {
-      if (error instanceof GroveIndexError) throw error;
+      if (error instanceof GroveIndexError && error.code === "store_locked") throw error;
       if (
         error instanceof S3ServiceException &&
         [409, 412].includes(error.$metadata.httpStatusCode ?? 0)
@@ -275,6 +235,6 @@ export class S3Lease {
   destroy() {
     this.closed.abort();
     this.held = undefined;
-    this.client.destroy();
+    this.root.client.destroy();
   }
 }

@@ -12,6 +12,9 @@ type Put = {
   status: number;
 };
 
+/** "before" drops the connection with the request unread; "after", once the bucket has done it. */
+type Cut = { method: string; key: string; when: "before" | "after"; times: number };
+
 export async function startConditionalS3(t: TestContext) {
   const { endpoint, region, bucket, credentials } = await startS3(t);
   const client = new S3Client({
@@ -25,6 +28,7 @@ export async function startConditionalS3(t: TestContext) {
   const puts: Put[] = [];
   const pending = new Map<string, Promise<void>>();
   let matches: ((key: string) => boolean) | undefined;
+  const cuts: Cut[] = [];
   let waiting: { key: string; release: (paired: boolean) => void } | undefined;
 
   async function pair(key: string) {
@@ -53,7 +57,7 @@ export async function startConditionalS3(t: TestContext) {
     }
   }
 
-  async function forward(req: IncomingMessage, res: ServerResponse) {
+  async function forward(req: IncomingMessage, res: ServerResponse, dropped = false) {
     // Lease expiry waits can race idle socket retirement on either side of the proxy.
     const upstream = request(endpoint + req.url, {
       method: req.method,
@@ -63,13 +67,21 @@ export async function startConditionalS3(t: TestContext) {
     const response = once(upstream, "response");
     req.pipe(upstream);
     const [reply] = await response;
+    if (dropped) {
+      reply.resume();
+      await once(reply, "end");
+      return void res.destroy();
+    }
     res.writeHead(reply.statusCode, reply.headers);
     await pipeline(reply, res);
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
-    if (req.method !== "PUT") return forward(req, res);
     const key = decodeURIComponent(req.url!.split("?")[0]!.slice(bucket.length + 2));
+    const dropped = cuts.find((c) => c.times > 0 && c.method === req.method && key.endsWith(c.key));
+    if (dropped) dropped.times--;
+    if (dropped?.when === "before") return void res.destroy();
+    if (req.method !== "PUT") return forward(req, res, !!dropped);
     const ifNoneMatch = req.headers["if-none-match"];
     const ifMatch = req.headers["if-match"];
     res.once("finish", () => puts.push({ key, ifNoneMatch, ifMatch, status: res.statusCode }));
@@ -97,7 +109,7 @@ export async function startConditionalS3(t: TestContext) {
           return;
         }
       }
-      await forward(req, res);
+      await forward(req, res, !!dropped);
     } finally {
       resolve();
       if (pending.get(key) === promise) pending.delete(key);
@@ -124,6 +136,12 @@ export async function startConditionalS3(t: TestContext) {
     bucket,
     credentials,
     puts,
+    /** How many of the drops asked for are still to happen. */
+    drops: () => cuts.reduce((sum, c) => sum + c.times, 0),
+    /** Drops the connection of the next `times` requests of this method for keys that end in `key`. */
+    drop(method: string, key: string, when: Cut["when"], times = 1) {
+      cuts.push({ method, key, when, times });
+    },
     collide(predicate: (key: string) => boolean) {
       matches = predicate;
     },

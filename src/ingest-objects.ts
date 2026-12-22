@@ -1,15 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import {
-  DeleteObjectCommand,
-  HeadObjectCommand,
-  PutObjectCommand,
-  S3ServiceException,
-} from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, HeadObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { s3Root } from "./lease.ts";
-import { readS3Object } from "./s3-read.ts";
+import { putS3Object, readS3Object, repeatable } from "./s3-request.ts";
 
-const requestMs = 5_000;
 export const resultLimit = 64 * 1024 * 1024;
 const record = z.object({ token: z.uuid(), expiresAt: z.int().positive() });
 export type IngestClaim = Readonly<z.infer<typeof record> & { shard: string; etag: string }>;
@@ -46,20 +40,10 @@ export class IngestObjects {
   }
 
   private async write(key: string, body: Uint8Array | string, match?: string) {
-    const { client, target } = this.root;
-    const abortSignal = AbortSignal.timeout(requestMs);
     try {
-      const { ETag } = await client.send(
-        new PutObjectCommand({
-          ...target(key),
-          Body: body,
-          ...(match ? { IfMatch: match } : { IfNoneMatch: "*" }),
-        }),
-        { abortSignal },
-      );
-      abortSignal.throwIfAborted();
-      if (!ETag) throw new Error("Missing ingest object ETag");
-      return ETag;
+      const etag = await putS3Object(this.root, key, body, { match });
+      if (!etag) throw new Error("Missing ingest object ETag");
+      return etag;
     } catch (error) {
       if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 412) return;
       throw error;
@@ -106,9 +90,8 @@ export class IngestObjects {
 
   async drop(name: string) {
     const { client, target } = this.root;
-    await client.send(new DeleteObjectCommand(target(`ingest/${name}`)), {
-      abortSignal: AbortSignal.timeout(requestMs),
-    });
+    const command = new DeleteObjectCommand(target(`ingest/${name}`));
+    await repeatable((abortSignal) => client.send(command, { abortSignal }));
   }
 
   async stage(item: string, token: string, bytes: Uint8Array) {
@@ -120,9 +103,9 @@ export class IngestObjects {
   async staged(item: string, token: string) {
     const { client, target } = this.root;
     try {
-      const { ContentLength } = await client.send(
-        new HeadObjectCommand(target(resultKey(item, token))),
-        { abortSignal: AbortSignal.timeout(requestMs) },
+      const command = new HeadObjectCommand(target(resultKey(item, token)));
+      const { ContentLength } = await repeatable((abortSignal) =>
+        client.send(command, { abortSignal }),
       );
       return ContentLength ?? 0;
     } catch (error) {

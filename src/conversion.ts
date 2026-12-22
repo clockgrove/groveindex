@@ -581,9 +581,20 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         () => false,
         (e) => e.code === "ENOENT",
       );
-      if (missing && (await stat(file)).mtimeMs < Date.now() - KEEP_MISSING_FOLDER_MS) {
-        await rm(file, { force: true });
-        continue;
+      // Written when the folder is first found missing, so its time says since when.
+      const marker = `${file}.missing`;
+      if (!missing) await rm(marker, { force: true });
+      else {
+        const since = await stat(marker).then(
+          (s) => s.mtimeMs,
+          () => undefined,
+        );
+        if (since === undefined) await writeFile(marker, "");
+        else if (since < Date.now() - KEEP_MISSING_FOLDER_MS) {
+          await rm(file, { force: true });
+          await rm(marker, { force: true });
+          continue;
+        }
       }
       for (const { key } of Object.values(recorded.files)) if (key) used.add(key);
     }
