@@ -15,12 +15,9 @@ import {
   type ModelFile,
   type ModelManifest,
   mirrorUrl,
-  PARAKEET_MANIFEST,
   primaryUrl,
   RERANKER_MANIFEST,
-  SILERO_VAD_MANIFEST,
   TEXT_MANIFEST,
-  WHISPER_MANIFEST,
 } from "../src/model-manifest.ts";
 
 const REPO = "clockgrove/groveindex";
@@ -77,7 +74,7 @@ async function publish(manifest: ModelManifest, tag: string, files: ModelFile[])
     const download = pinnedDownload(dir);
     for (const file of files) {
       const path = await download({
-        urls: [primaryUrl(manifest, manifest.primaryBase, file)],
+        urls: [primaryUrl(manifest, manifest.primaryBase as string, file)],
         version: manifest.revision,
         sha256: file.sha256,
         path: assetName(file),
@@ -93,15 +90,7 @@ async function publish(manifest: ModelManifest, tag: string, files: ModelFile[])
 
 if (import.meta.main) {
   const problems: string[] = [];
-  for (const manifest of [
-    MODEL_MANIFEST,
-    TEXT_MANIFEST,
-    RERANKER_MANIFEST,
-    CLAP_MANIFEST,
-    WHISPER_MANIFEST,
-    PARAKEET_MANIFEST,
-    SILERO_VAD_MANIFEST,
-  ]) {
+  for (const manifest of [MODEL_MANIFEST, TEXT_MANIFEST, RERANKER_MANIFEST, CLAP_MANIFEST]) {
     if (manifest.mirrorBase === undefined) {
       console.log(`${manifest.id}: no mirror`);
       continue;

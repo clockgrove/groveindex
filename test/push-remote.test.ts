@@ -57,7 +57,7 @@ describe("put and remove over loopback HTTP", () => {
     const { remote } = await open();
     const files = await tempDir("push-remote-files");
     dirs.push(files);
-    await writeFile(join(files, "note.md"), "# Harbour\nfishing boats at the harbour");
+    await writeFile(join(files, "harbour.png"), "fishing boats at the harbour");
     const client = { name: "agent", version: "1.2" };
     const one = await remote.put(
       {
@@ -72,7 +72,7 @@ describe("put and remove over loopback HTTP", () => {
     assert.deepEqual(one.written, ["a"]);
     const batch = await remote.put([
       { id: "b", markdown: "granite quarry above the valley" },
-      { id: "c", file: join(files, "note.md") },
+      { id: "c", file: join(files, "harbour.png"), mediaType: "image/png" },
     ]);
     assert.deepEqual(batch.written.sort(), ["b", "c"]);
 
@@ -127,11 +127,11 @@ describe("put and remove over loopback HTTP", () => {
     );
   });
 
-  it("carries unsupported_media across the wire", async () => {
+  it("carries the refusal of a document across the wire", async () => {
     const { remote } = await open();
     await assert.rejects(
-      remote.put({ id: "x", bytes: Buffer.from("x").toString("base64"), mediaType: "video/mp4" }),
-      code("unsupported_media", "video/mp4"),
+      remote.put({ id: "x", document: {} as never }),
+      code("invalid_input", 'Document "x" is not a canonical document'),
     );
   });
 

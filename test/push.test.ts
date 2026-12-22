@@ -5,10 +5,12 @@ import { after, describe, it } from "node:test";
 import { type PutDocument, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
+import { canonicalizePut } from "../src/push.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
+import type { LoadedView } from "../src/source.ts";
 import type { Store } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -294,13 +296,16 @@ describe("put and remove", () => {
   });
 
   it("refuses a media type it cannot read and accepts image and audio", async () => {
-    const zip = {
+    const unreadable = {
       id: "z",
-      bytes: Buffer.from("x").toString("base64"),
-      mediaType: "application/zip",
+      bytes: Buffer.from([0, 1, 2]).toString("base64"),
+      mediaType: "application/octet-stream",
     };
     const { index } = await open();
-    await assert.rejects(index.put(zip), code("unsupported_media", "application/zip"));
+    await assert.rejects(
+      index.put(unreadable),
+      code("unsupported_media", "application/octet-stream"),
+    );
     await index.put({
       id: "i",
       bytes: Buffer.from("x").toString("base64"),
@@ -316,7 +321,7 @@ describe("put and remove", () => {
     assert.ok(r.embeddedAudio > 0);
     const files = await tempDir("push-files");
     dirs.push(files);
-    await writeFile(join(files, "x.bin"), "x");
+    await writeFile(join(files, "x.bin"), Buffer.from([0, 1, 2]));
     await assert.rejects(
       index.put({ id: "f", file: join(files, "x.bin") }),
       code("unsupported_media", "application/octet-stream"),
@@ -345,6 +350,41 @@ describe("put and remove", () => {
       code("payload_too_large", "16"),
     );
     await index.put({ id: "ok", markdown: "x".repeat(16) });
+  });
+
+  it("reads pushed Markdown as it reads the same file in a folder, HTML blocks included", async () => {
+    const root = await tempDir("push-html");
+    dirs.push(root);
+    const files = {
+      "centred.md": '# Lamp\n\n<div align="center">\n  <b>Copper</b> lantern\n</div>\n\nafter\n',
+      "details.md": "<details>\n<summary>More</summary>\nhidden bridge\n\n</details>\n\nend\n",
+      "table.md":
+        "<table><tr><th>City</th><th>Rain</th></tr><tr><td>Bergen</td><td>heavy</td></tr></table>\n",
+      "front.md": "---\ntitle: Kept\n---\n\nbody\n",
+      "code.md": `# Log\n\n\`\`\`\nstart\n${"-".repeat(120)}\nend\n\`\`\`\n`,
+    };
+    for (const [name, text] of Object.entries(files)) await writeFile(join(root, name), text);
+    const folder = folderSource(root);
+    const seen: string[] = [];
+    for (const item of await folder.list()) {
+      const name = item.path as keyof typeof files;
+      const { loaded } = await canonicalizePut({ id: name, markdown: files[name] }, FOLDER_FIELDS);
+      const passages = (views: LoadedView[]) =>
+        views.map(({ kind, text, plain, anchor }) => ({ kind, text, plain, anchor }));
+      assert.deepEqual(passages(loaded.views), passages((await folder.load(item)).views), name);
+      seen.push(...loaded.views.map((v) => v.plain ?? v.text ?? ""));
+    }
+    for (const words of [
+      "Copper lantern",
+      "hidden bridge",
+      "City: Bergen; Rain: heavy",
+      "-".repeat(120),
+    ])
+      assert.ok(
+        seen.some((plain) => plain.includes(words)),
+        words,
+      );
+    assert.ok(!seen.some((plain) => plain.includes("title:")));
   });
 
   it("keeps origins apart", async () => {

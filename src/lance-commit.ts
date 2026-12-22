@@ -5,7 +5,9 @@ import {
   CommitJournal,
   type CommitLayout,
   type CommitStep,
+  savedInPart,
 } from "./commit-intent.ts";
+import { GroveIndexError } from "./errors.ts";
 import type { IndexFormat } from "./index-format.ts";
 import { S3Lease } from "./lease.ts";
 
@@ -19,6 +21,8 @@ export class LanceCommit {
   private tail = Promise.resolve();
   private owner?: Owner;
   private closed = false;
+  /** The turn of the writer that holds the slot, and whether it has saved a batch. */
+  private turn?: { saved: boolean };
   private readonly create: () => Promise<Owner>;
 
   constructor(
@@ -39,6 +43,14 @@ export class LanceCommit {
     };
   }
 
+  begin() {
+    this.turn = { saved: false };
+  }
+
+  end() {
+    this.turn = undefined;
+  }
+
   private enqueue(work: () => Promise<void>) {
     const done = this.tail.then(work);
     this.tail = done.catch(() => {});
@@ -54,10 +66,14 @@ export class LanceCommit {
       const batch: Batch = { steps: [], open: true };
       const commit = async (steps: CommitStep[]) => {
         try {
-          if (steps.length) await journal.commit(steps, "held", this.layout);
-          else await journal.recover();
+          if (steps.length) {
+            await journal.commit(steps, "held", this.layout);
+            if (this.turn) this.turn.saved = true;
+          } else await journal.recover();
         } catch (error) {
           if (!(error instanceof CheckpointTooLarge)) this.owner = undefined;
+          if (this.turn?.saved && error instanceof GroveIndexError && error.code === "store_locked")
+            throw savedInPart("Send it again to finish it.", error);
           throw error;
         }
       };

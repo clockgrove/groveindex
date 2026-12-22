@@ -3,7 +3,6 @@ import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
 import { documentText } from "./portable.ts";
 import type { Fields, FilterTerm, Row, Store } from "./store.ts";
-import { MAX_CHUNK } from "./views.ts";
 
 export function searchPage(query: FindQuery) {
   const limit = query.limit ?? 20;
@@ -140,17 +139,20 @@ export function joinText(rows: Row[], overlaps: boolean): { text: string; starts
   const starts = rows.map((row, i) => {
     if (i === 0) return 0;
     const next = row.text!;
-    const inside = own === undefined ? -1 : own.indexOf(next, from);
-    if (inside >= 0) {
-      from = inside;
-      return inside;
+    if (own !== undefined) {
+      let at = own.indexOf(next, from);
+      // A passage that continues a table starts with the table's header, which stands further up.
+      if (at < 0) at = own.indexOf(next.split("\n").slice(2).join("\n") || next, from);
+      if (at >= 0) {
+        from = at;
+        return at;
+      }
     }
     const before = rows[i - 1]!;
     const same = JSON.stringify(before.anchor) === JSON.stringify(row.anchor);
     const repeated = overlaps && same ? overlapOf(before.text!, next) : 0;
-    // A passage cut at the limit goes on in the middle of its line.
-    const cut = repeated > 0 || (!overlaps && same && before.text!.length === MAX_CHUNK);
-    if (!cut) text += "\n\n";
+    // A passage that the next one continues ends with the space or line break between them.
+    if (repeated === 0 && !/\s$/.test(before.text!)) text += "\n\n";
     const start = text.length - repeated;
     text += next.slice(repeated);
     return start;

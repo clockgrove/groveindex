@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, posix, resolve } from "node:path";
-import { AUDIO_EXTENSIONS } from "../audio.ts";
-import { VIDEO_EXTENSIONS } from "../video.ts";
+import { mediaKind } from "../media.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
   PUBLIC_USER_AGENT,
@@ -80,8 +79,7 @@ function extensionOf(contentType: string | null, url: string, audio: boolean): s
   try {
     const m = /\.([A-Za-z0-9]{1,5})$/.exec(new URL(url).pathname);
     const ext = m?.[1]?.toLowerCase();
-    if (ext !== undefined && (!audio || AUDIO_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext)))
-      return ext;
+    if (ext !== undefined && (!audio || mediaKind(`clip.${ext}`) !== undefined)) return ext;
   } catch {
     // not a URL: fall through
   }

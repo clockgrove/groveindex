@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import type { AudioSamples, Transcriber } from "@clockgrove/groveconvert/media";
 import { loadClap } from "../src/clap.ts";
 import { modelSession, readProviders } from "../src/device.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -133,10 +134,17 @@ function offlineModels(dir: string) {
     audio: encoder("clap", new ScriptedAudioEmbedder()),
     text: encoder("text", new ScriptedEmbedder(384, { inputs: ["text"] })),
     transcriber: {
-      ...transcriber,
-      transcribe: async (audio: Uint8Array) =>
-        transcriber.transcribe(Uint8Array.from(await speech(Float32Array.from(audio)))),
-    },
+      id: transcriber.id,
+      revision: transcriber.revision,
+      paid: false,
+      leavesMachine: false,
+      async transcribe(audio) {
+        const pieces: AudioSamples[] = [];
+        for await (const piece of "samples" in audio ? [audio] : audio)
+          pieces.push({ ...piece, samples: await speech(piece.samples) });
+        return transcriber.transcribe(pieces);
+      },
+    } satisfies Transcriber,
     reranker,
     release: () => Promise.all(releases.map((release) => release())),
   };

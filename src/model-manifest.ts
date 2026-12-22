@@ -1,10 +1,7 @@
 import clapJson from "./clap-manifest.json" with { type: "json" };
 import manifestJson from "./model-manifest.json" with { type: "json" };
-import parakeetJson from "./parakeet-manifest.json" with { type: "json" };
-import sileroVadJson from "./silero-vad-manifest.json" with { type: "json" };
 import rerankerJson from "./reranker-manifest.json" with { type: "json" };
 import textJson from "./text-manifest.json" with { type: "json" };
-import whisperJson from "./whisper-manifest.json" with { type: "json" };
 
 export interface ModelFile {
   path: string;
@@ -12,16 +9,20 @@ export interface ModelFile {
   sha256: string;
   /** Size in bytes; pinned with the hash. */
   bytes: number;
+  /** Where it is fetched from, in order; absent for the manifest's own repository and mirror. */
+  urls?: readonly string[];
 }
 
 export interface ModelManifest {
+  /** The name of its folder in the models folder. */
   id: string;
-  repo: string;
+  /** The Hugging Face repository; absent when each file names its own `urls`. */
+  repo?: string;
   /** The Hugging Face commit the weights are pinned to; empty while not pinned. */
   revision: string;
   /** Vector size; absent for a model that makes text, not vectors. */
   dimension?: number;
-  primaryBase: string;
+  primaryBase?: string;
   /** The release that mirrors the files; absent when one is over the 2 GiB a release file may have. */
   mirrorBase?: string;
   files: ModelFile[];
@@ -33,13 +34,10 @@ export const MODEL_MANIFEST: ModelManifest = manifestJson;
 export const RERANKER_MANIFEST: ModelManifest = rerankerJson;
 export const TEXT_MANIFEST: ModelManifest = textJson;
 export const CLAP_MANIFEST: ModelManifest = clapJson;
-export const WHISPER_MANIFEST: ModelManifest = whisperJson;
-export const PARAKEET_MANIFEST: ModelManifest = parakeetJson;
-export const SILERO_VAD_MANIFEST: ModelManifest = sileroVadJson;
 
 export function isPinned(m: ModelManifest): boolean {
   return (
-    /^[0-9a-f]{40}$/.test(m.revision) &&
+    (m.repo === undefined || /^[0-9a-f]{40}$/.test(m.revision)) &&
     m.files.length > 0 &&
     m.files.every(
       (f) => /^[0-9a-f]{64}$/.test(f.sha256) && Number.isSafeInteger(f.bytes) && f.bytes > 0,
@@ -53,4 +51,12 @@ export function primaryUrl(m: ModelManifest, base: string, file: ModelFile): str
 }
 export function mirrorUrl(base: string, file: ModelFile): string {
   return `${base}/${file.path.replaceAll("/", "__")}`;
+}
+/** Every place a file is fetched from, in order. */
+export function fileUrls(m: ModelManifest, file: ModelFile): string[] {
+  if (file.urls) return [...file.urls];
+  return [
+    ...(m.primaryBase === undefined ? [] : [primaryUrl(m, m.primaryBase, file)]),
+    ...(m.mirrorBase === undefined ? [] : [mirrorUrl(m.mirrorBase, file)]),
+  ];
 }

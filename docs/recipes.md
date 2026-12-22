@@ -1,6 +1,6 @@
 # Recipes
 
-Each recipe is a complete program for one common job. They use `loadSiglip2`, so run `gidx setup` or `setupModel` first. To try one offline, swap in `new ScriptedEmbedder()`.
+Each recipe is a complete program for one common job. They load the model from `.models`, so run `gidx setup --models .models` first. To try one offline, swap in `new ScriptedEmbedder()`.
 
 - [Index your own catalog](#index-your-own-catalog)
 - [Let an agent save what it reads](#let-an-agent-save-what-it-reads)

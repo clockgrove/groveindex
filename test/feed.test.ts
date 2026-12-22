@@ -5,12 +5,13 @@ import type { AddressInfo } from "node:net";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { type Index, type IndexDescription, type IndexHit, syncSource } from "../src/contract.ts";
-import { FEED_FIELDS, feedSource, plainText } from "../src/feed.ts";
+import { type IndexHit, syncSource } from "../src/contract.ts";
+import { createKey, GroveIndexClient, startServer } from "../src/index.ts";
+import { FEED_FIELDS, feedSource } from "../src/feed.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
-import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
+import type { AudioInput, Transcriber, Transcript } from "@clockgrove/groveconvert/media";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -40,12 +41,14 @@ NOTE ignored
 class Recording implements Transcriber {
   readonly id = "recording-transcriber";
   readonly revision = "1";
+  readonly paid = false;
+  readonly leavesMachine = false;
   heard: string[] = [];
   private readonly inner = new ScriptedTranscriber();
-  async transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
-    const segments = await this.inner.transcribe(audio);
-    this.heard.push(segments.map((s) => s.text).join(" "));
-    return segments;
+  async transcribe(audio: AudioInput): Promise<Transcript> {
+    const transcript = await this.inner.transcribe(audio);
+    this.heard.push(transcript.segments.map((s) => s.text).join(" "));
+    return transcript;
   }
 }
 
@@ -161,8 +164,8 @@ describe("a podcast feed source", () => {
 <entry><title>Herons</title><id>urn:b1</id><updated>2024-02-01T00:00:00Z</updated><link rel="alternate" href="${base}/ep/b1"/>
 <link rel="enclosure" href="${base}/b.wav" type="audio/wav" length="${ATOM_AUDIO.length}"/><summary>about herons</summary></entry></feed>`;
 
-  async function open(t: Transcriber) {
-    const dir = await tempDir("feed-index");
+  async function open(t: Transcriber, at?: string) {
+    const dir = at ?? (await tempDir("feed-index"));
     dirs.push(dir);
     const local = await LocalIndex.open({
       dir,
@@ -170,7 +173,7 @@ describe("a podcast feed source", () => {
       spaces: [new ScriptedAudioEmbedder(512)],
       transcriber: t,
       fields: FEED_FIELDS,
-      store: new MemoryStore(FEED_FIELDS),
+      ...(at === undefined && { store: new MemoryStore(FEED_FIELDS) }),
     });
     locals.push(local);
     return local;
@@ -324,44 +327,50 @@ describe("a podcast feed source", () => {
     assert.equal(walrus.hits[0]?.media, "transcript");
   });
 
-  it("sends nothing to a remote index or one with a hosted space", async () => {
-    const local: IndexDescription = {
-      backend: "local",
-      collection: "c",
-      embedder: { id: "e", revision: "1", dimension: 4, paid: false },
-      spaces: [],
-      media: [],
-      fields: {},
-    };
-    const hostedSpace = {
-      id: "h",
-      revision: "1",
-      dimension: 4,
-      paid: true,
-      inputs: [],
-      hosted: {},
-    } as unknown as IndexDescription["spaces"][number];
-    for (const d of [
-      { ...local, backend: "server" },
-      { ...local, spaces: [hostedSpace] },
-    ]) {
-      requests.length = 0;
-      const index = { describe: async () => d } as unknown as Index;
-      await assert.rejects(
-        syncSource(index, sourceA()),
-        (e: { code?: string }) => e.code === "invalid_input",
-      );
-      assert.deepEqual(requests, []);
-    }
+  it("hears an episode again from its cached copy when the speech model changes", async () => {
+    const dir = await tempDir("feed-heard");
+    const source = () =>
+      feedSource({ feeds: [feedA, `${base}/r.xml`], cacheDir, env: { PATH: noPath } });
+    await syncSource(await open(new Recording(), dir), source());
+    locals.pop()?.close();
+
+    const other = Object.assign(new Recording(), { id: "another-transcriber" });
+    const local = await open(other, dir);
+    requests.length = 0;
+    const again = await syncSource(local, source());
+    // The kettle and both otters; neither the publisher's transcript nor the film is heard.
+    assert.equal(again.written, 3);
+    assert.equal(other.heard.length, 3);
+    assert.ok(!other.heard.some((h) => h.includes("secret")));
+    const sent = requests.filter((q) => q.path === "/r.wav");
+    assert.deepEqual(
+      sent.map((q) => q.status),
+      [304],
+      "asked whether it changed, and sent nothing",
+    );
+    requests.length = 0;
+    assert.equal((await syncSource(local, source())).written, 0);
+    assert.ok(!requests.some((q) => q.path.endsWith(".wav")));
   });
 
-  it("reads show notes as HTML and keeps a < that opens no tag", () => {
-    assert.equal(plainText("if a < b then c > d"), "if a < b then c > d");
-    assert.equal(plainText("x &lt; y &amp;&amp; z &gt; w"), "x < y && z > w");
-    assert.equal(
-      plainText("<p>One <b>two</b></p><script>evil()</script><style>p{}</style>three<br>four"),
-      "One two\nthree\nfour",
-    );
+  it("indexes an episode into a server, found at the same moment as in a local index", async () => {
+    const dir = await tempDir("feed-server");
+    dirs.push(dir);
+    const { secret, entry } = createKey({ scope: "write", label: "feeds" });
+    const remote = await startServer({
+      indexes: [await open(new Recording(), dir)],
+      keys: [entry],
+    });
+    try {
+      const client = new GroveIndexClient({ url: remote.url, key: secret, collection: "default" });
+      assert.equal((await syncSource(client, sourceA())).written, 4);
+      const { hits } = await client.find({ words: "otter", limit: 1 });
+      assert.equal(hits[0]?.id, `${feedA}#g1`);
+      assert.deepEqual(hits[0]?.anchor, OTTER_MOMENT);
+      assert.equal((await syncSource(client, sourceA())).written, 0);
+    } finally {
+      await remote.close();
+    }
   });
 
   it("needs feeds or an OPML file", () => {

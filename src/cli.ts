@@ -11,6 +11,7 @@ import {
   type Example,
   type FindQuery,
   type Index,
+  type IndexStatus,
   type IngestJobStatus,
   type PutDocument,
   type SyncResult,
@@ -41,7 +42,7 @@ import {
 } from "./keys.ts";
 import { readSettings } from "./serve-settings.ts";
 import { startServer } from "./server.ts";
-import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
+import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
 import { parseWhere } from "./where.ts";
@@ -105,10 +106,10 @@ const UNREAD_SHOWN = 10;
 function unreadLines(unread: SyncResult["unread"] = []): string[] {
   const more = unread.length - UNREAD_SHOWN;
   return [
-    ...(unread.length ? [`${unread.length} not read, so indexed by name only:`] : []),
+    ...(unread.length ? [`${unread.length} not fully read:`] : []),
     ...unread.slice(0, UNREAD_SHOWN).map(({ id, message }) => {
       const [first = ""] = message.split("\n");
-      return `not read: ${id} (${first.slice(0, 200)})`;
+      return `not fully read: ${id} (${first.slice(0, 200)})`;
     }),
     ...(more > 0 ? [`and ${more} more; --json lists them all`] : []),
   ];
@@ -152,6 +153,18 @@ function parseNumber(name: string, text: string): number {
   if (text.trim() === "" || !Number.isFinite(n))
     throw invalid(`${name} must be a number, not "${text}".`);
   return n;
+}
+
+function heardLines(h: NonNullable<IndexStatus["heardOtherwise"]>): string[] {
+  const own = h.documents - h.pushed;
+  return [
+    ...(own > 0 ? [`out of date: ${own} heard by another speech model (run gidx index)`] : []),
+    ...(h.pushed > 0
+      ? [
+          `out of date: ${h.pushed} pushed, heard by another speech model (put them again): ${h.pushedIds.slice(0, 10).join(", ")}${h.pushed > 10 ? ", …" : ""}`,
+        ]
+      : []),
+  ];
 }
 
 const pieceLine = (p: BaselinePiece): string =>
@@ -419,7 +432,7 @@ export function build(io: Io): Command {
     )
     .option(
       "--speech <id>",
-      `the speech model: ${SPEECH_MODELS.join(" or ")} (default ${DEFAULT_SPEECH_MODEL}); gidx setup records it`,
+      `the speech model: ${speechModelIds.join(" or ")} (default ${defaultSpeechModel}); gidx setup records it`,
     )
     .option(
       "--state <dir>",
@@ -529,7 +542,7 @@ export function build(io: Io): Command {
     if (g.speech !== undefined && !isSpeechModel(g.speech)) {
       throw invalid(
         `Unknown speech model "${g.speech}".`,
-        `Choose one of: ${SPEECH_MODELS.join(", ")}.`,
+        `Choose one of: ${speechModelIds.join(", ")}.`,
       );
     }
     if (
@@ -1237,6 +1250,12 @@ export function build(io: Io): Command {
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
+            ...(s.hidden
+              ? [
+                  `left out: ${s.hidden.files} files and ${s.hidden.folders} folders whose names start with a dot`,
+                ]
+              : []),
+            ...(s.heardOtherwise ? heardLines(s.heardOtherwise) : []),
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
             ...(s.retention ?? []).map((r) => `retention ${r.kind} ${r.id}: ${r.retention}`),
             ...(s.drift ?? []).map((d) =>
@@ -1252,6 +1271,7 @@ export function build(io: Io): Command {
                 ? `baseline ${name}: installed`
                 : `baseline ${name}: missing (run gidx setup)`,
             ),
+            ...(s.baseline ? [`speech model: ${s.baseline.pieces.speech.title}`] : []),
             ...(s.localEndpoint
               ? [
                   `${s.localEndpoint.local ? "local" : "public"} text: ${s.localEndpoint.host} ${s.localEndpoint.model} (${s.localEndpoint.dimension} dimensions)`,

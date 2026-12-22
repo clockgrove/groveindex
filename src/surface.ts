@@ -16,8 +16,8 @@ import {
   syncSource,
   toBase64,
 } from "./contract.ts";
-import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
-import { VIDEO_EXTENSIONS } from "./video.ts";
+import type { Transcriber } from "./transcriber.ts";
+import { mediaOf, soundOf } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
@@ -39,15 +39,16 @@ import { loadClap } from "./clap.ts";
 import {
   chooseSpeech,
   chosenSpeech,
+  describeSpeechModels,
   loadSpeech,
-  speechManifest,
+  speechModel,
   speechManifests,
 } from "./speech.ts";
-import type { Transcriber } from "./transcriber.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { lazyEmbedder, lazySpeech } from "./lazy-model.ts";
 import { loadReranker, loadTextModel } from "./text-model.ts";
+import type { Reranker } from "./rerank.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
@@ -93,6 +94,8 @@ export interface SurfaceOptions {
   language?: string;
   /** Whether the local text models rerank; "bundled" when absent. */
   reranker?: "bundled" | "none";
+  /** What reranks in place of the bundled model. */
+  rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
   convertWith?: string[];
 }
@@ -258,9 +261,11 @@ export async function openSurfaceIndex(
     ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
     ...audioRest,
     ...(spaces.length > 0 && { spaces }),
-    ...(defaults &&
-      o.reranker !== "none" &&
-      !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
+    ...(o.rerankWith
+      ? { reranker: o.rerankWith }
+      : defaults &&
+        o.reranker !== "none" &&
+        !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields: SURFACE_FIELDS,
@@ -301,7 +306,7 @@ export async function installedAudioModels(
   for (const m of speechManifests(chosen)) if (!(await present(m))) speechReady = false;
   const speech = speechReady
     ? ((await loaders.speech?.(chosen, modelsDir)) ??
-      lazySpeech(speechManifest(chosen), () => loadSpeech(chosen, modelsDir)))
+      lazySpeech(speechModel(chosen), () => loadSpeech(chosen, modelsDir)))
     : undefined;
   return {
     ...(clap !== undefined && { spaces: [clap] }),
@@ -324,6 +329,12 @@ export async function setup(
   }
   const modelsDir = o.models ?? defaultModelsDir();
   if (o.speech !== undefined) await chooseSpeech(modelsDir, o.speech);
+  if (onProgress !== undefined && seams.localModels !== false) {
+    const chosen = await chosenSpeech(modelsDir);
+    onProgress("Speech models; choose one with `gidx setup --speech <id>`:");
+    for (const line of describeSpeechModels(chosen)) onProgress(`  ${line}`);
+    onProgress("The next `gidx index` hears again the recordings another model heard.");
+  }
   return setupBaseline({
     modelsDir,
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),
@@ -502,6 +513,8 @@ export async function folderStatus(
     checkDeadline();
     const conversion = await source.conversionStatus?.();
     checkDeadline();
+    const hidden = await source.hidden?.();
+    checkDeadline();
     const retention = [
       ...(theirRetention ?? []).filter((r) => r.kind === "embedder"),
       ...(conversion?.retention ?? []).map((r) => ({
@@ -513,6 +526,7 @@ export async function folderStatus(
     return {
       ...status,
       ...(decoders !== undefined && { decoders }),
+      ...(hidden && hidden.files + hidden.folders > 0 && { hidden }),
       ...(conversion !== undefined && { conversion }),
       ...(retention.length > 0 && { retention }),
       providers: await readProviders(o.models ?? defaultModelsDir()),
@@ -543,18 +557,12 @@ export async function exampleFromFile(
       cause: e,
     });
   }
-  const ext = extname(path).slice(1).toLowerCase();
-  if (!AUDIO_EXTENSIONS.has(ext) && !VIDEO_EXTENSIONS.has(ext)) {
-    return { image: bytes.toString("base64") };
-  }
-  const data = new Uint8Array(bytes);
-  const found = isWav(data)
-    ? null
-    : resolveFfmpeg({
-        ...(ffmpeg === undefined ? {} : { ffmpeg }),
-        modelsDir: models ?? defaultModelsDir(),
-      });
-  return { audio: toBase64(encodeWav(await decodeAudio(data, { ffmpeg: found }))) };
+  if ((await mediaOf(path)) === undefined) return { image: bytes.toString("base64") };
+  const sound = await soundOf(new Uint8Array(bytes), {
+    ...(ffmpeg === undefined ? {} : { ffmpeg }),
+    modelsDir: models ?? defaultModelsDir(),
+  });
+  return { audio: toBase64(sound) };
 }
 
 export async function closeIndex(index: Index): Promise<void> {

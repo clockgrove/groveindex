@@ -1,10 +1,13 @@
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { Tenant } from "../src/tenant.ts";
 import { findAcross, type Index, type SyncRequest, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
+import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openClient } from "./helpers/client.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
@@ -281,6 +284,50 @@ describe("a GroveIndex server over loopback HTTP", () => {
     assert.equal(
       requests.some((r) => r.op === "sync" && r.body.documents.some((d) => d.content)),
       false,
+    );
+  });
+
+  it("embeds the same plain text whether the caller or the server does it", async () => {
+    const texts = async (caller: boolean) => {
+      const seen: string[] = [];
+      class Listening extends CountingEmbedder {
+        override embedTexts(batch: string[]) {
+          seen.push(...batch);
+          return super.embedTexts(batch);
+        }
+      }
+      const [store, dir, stateDir] = [
+        await tempDir("text-store"),
+        await tempDir("text-folder"),
+        await tempDir("text-state"),
+      ];
+      dirs.push(store, dir, stateDir);
+      const index = await LocalIndex.open({
+        dir: store,
+        collection: "project",
+        embedder: caller ? new CountingEmbedder() : new Listening(),
+        fields: FOLDER_FIELDS,
+      });
+      locals.push(index);
+      const { url } = await serve(index);
+      const remote = await openClient({
+        url,
+        keyVariable: KEY_VARIABLE,
+        collection: "project",
+        ...(caller && { embedder: new Listening() }),
+      });
+      await writeFile(
+        join(dir, "trees.md"),
+        "# Trees\n\n| Name | Fruit |\n| - | - |\n| Rowan | **red** |\n",
+      );
+      await syncSource(remote, folderSource(dir, { stateDir }));
+      return seen.filter(Boolean).sort();
+    };
+    const own = await texts(true);
+    assert.deepEqual(own, await texts(false));
+    assert.ok(
+      own.some((t) => t.includes("Name: Rowan; Fruit: red")),
+      own.join("\n"),
     );
   });
 

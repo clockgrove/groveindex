@@ -24,7 +24,7 @@ export { FEED_FIELDS, type FeedSourceOptions, feedSource } from "./feed.ts";
 export { FORMAT_FIELDS, PUT_FORMATS, fetchPublicImage, fromFormat } from "./formats.ts";
 export type { PutFormat } from "./formats.ts";
 export { sha256Hex } from "./source.ts";
-export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
+export { DEFAULT_BODY_LIMIT, readPutFile } from "./push.ts";
 export type {
   Anchor,
   LoadedDocument,
@@ -43,32 +43,27 @@ export type { IndexFormat } from "./index-format.ts";
 export { cosine, normalize } from "./embedder.ts";
 export { inputsOf } from "./portable.ts";
 export type { Embedder, EmbedderInput, JobEmbedding, JobSegment, JobStatus } from "./embedder.ts";
-export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
-export {
-  AUDIO_EXTENSIONS,
-  audioWindows,
-  decodeAudio,
-  decodeWav,
-  encodeWav,
-  isWav,
-  resolveFfmpeg,
-} from "./audio.ts";
+export type {
+  AudioInput,
+  AudioSamples,
+  TranscribeOptions,
+  Transcriber,
+  Transcript,
+  TranscriptSegment,
+} from "./transcriber.ts";
+export { type FfmpegLookup, resolveFfmpeg } from "./media.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { loadSiglip2 } from "./siglip2.ts";
 export { loadTextModel, loadReranker } from "./text-model.ts";
 export { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 export { loadClap } from "./clap.ts";
-export { loadWhisper } from "./whisper.ts";
-export { loadParakeet } from "./sherpa.ts";
 export {
   chooseSpeech,
   chosenSpeech,
-  DEFAULT_SPEECH_MODEL,
+  installSpeechModel,
   loadSpeech,
-  SPEECH_MODELS,
-  speechManifests,
+  speechModelIds,
 } from "./speech.ts";
-export type { SpeechModelId } from "./speech.ts";
 
 export { checkFields } from "./store.ts";
 export type {
@@ -115,9 +110,6 @@ export {
   MODEL_MANIFEST,
   TEXT_MANIFEST,
   RERANKER_MANIFEST,
-  PARAKEET_MANIFEST,
-  SILERO_VAD_MANIFEST,
-  WHISPER_MANIFEST,
 } from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 

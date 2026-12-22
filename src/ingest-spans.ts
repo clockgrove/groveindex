@@ -1,4 +1,4 @@
-import { WINDOW_S } from "./audio.ts";
+import { WINDOW_S } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { IngestInput } from "./ingest-ledger.ts";
 import { type LoadedDocument, type LoadedView, sha256Hex } from "./source.ts";

@@ -37,7 +37,8 @@ after(async () => {
 
 async function connect(ctx: McpContext): Promise<Client> {
   const [a, b] = InMemoryTransport.createLinkedPair();
-  await createMcpServer(ctx).connect(a);
+  // The sandbox that a server reads pages in needs Linux and a user other than root.
+  await createMcpServer(ctx, { sandbox: false }).connect(a);
   const client = new Client({ name: "test-agent", version: "1.0.0" });
   await client.connect(b);
   return client;

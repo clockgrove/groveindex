@@ -115,8 +115,8 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
           const client = new GroveIndexClient({ url, key });
           const out = {};
           out.warm = await client.warm({ deadlineMs: 20000 });
-          out.byHash = await client.put({ id: "hash", sha256, mediaType: "text/markdown" });
-          out.byBytes = await client.put({ id: "bytes", bytes: btoa("A blue lamp."), mediaType: "text/plain" });
+          out.byHash = await client.put({ id: "hash", sha256, mediaType: "image/png" });
+          out.byBytes = await client.put({ id: "bytes", bytes: btoa("A blue lamp."), mediaType: "image/png" });
           const listed = { id: "listed", uri: "doc:listed", version: "1", text: "a stone bridge" };
           out.needed = (await client.sync({ documents: [listed] })).needed;
           const content = { sha256, views: [] };
@@ -126,7 +126,7 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
           out.removed = await client.remove("bytes");
           out.collections = (await client.collections()).map((c) => [c.name, c.documents]);
           try {
-            await client.put({ id: "bad", bytes: "AA==", mediaType: "application/x-unknown" });
+            await client.put({ id: "bad", document: {} });
           } catch (e) {
             out.error = [e instanceof GroveIndexError, e.code, e.details.id];
           }
@@ -150,7 +150,7 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
     found: "hash",
     removed: { removed: 1 },
     collections: [["default", 2]],
-    error: [true, "unsupported_media", "bad"],
+    error: [true, "invalid_input", "bad"],
   });
 });
 
@@ -166,7 +166,7 @@ it("reaches a server through a service binding, which needs no address", async (
             key: await request.text(),
             fetch: (url, init) => env.GROVEINDEX.fetch(url, init),
           });
-          await client.put({ id: "note", bytes: btoa("A red lantern."), mediaType: "text/plain" });
+          await client.put({ id: "note", markdown: "A red lantern." });
           return Response.json((await client.find({ words: "red lantern" })).hits[0].id);
         },
       };`,

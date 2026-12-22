@@ -1,7 +1,8 @@
 import type { Embedder, EmbedderInput } from "../../src/embedder.ts";
 import type { LoadedView, Source, SourceDocument } from "../../src/source.ts";
 import type { Fields } from "../../src/store.ts";
-import type { Transcriber, TranscriptSegment } from "../../src/transcriber.ts";
+import type { AudioInput, Transcriber, Transcript } from "@clockgrove/groveconvert/media";
+import { spokenWav } from "./wav.ts";
 
 export const MEDIA_FIELDS = { kind: "string" } as const satisfies Fields;
 
@@ -46,7 +47,7 @@ function initial(): Map<string, State> {
       view: `window-${i}`,
       kind: "audio" as const,
       anchor: WINDOWS[i] as { startS: number; endS: number },
-      audio: bytes(lines.join("\n")),
+      audio: spokenWav(lines.join("\n")),
     })),
   );
   add("notes/handbook", "handbook", [
@@ -167,6 +168,8 @@ export class CountedEmbedder implements Embedder {
 export class CountedTranscriber implements Transcriber {
   readonly id: string;
   readonly revision: string;
+  readonly paid: boolean;
+  readonly leavesMachine: boolean;
   calls = 0;
   private readonly inner: Transcriber;
 
@@ -174,9 +177,11 @@ export class CountedTranscriber implements Transcriber {
     this.inner = inner;
     this.id = inner.id;
     this.revision = inner.revision;
+    this.paid = inner.paid;
+    this.leavesMachine = inner.leavesMachine;
   }
 
-  transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
+  transcribe(audio: AudioInput): Promise<Transcript> {
     this.calls++;
     return this.inner.transcribe(audio);
   }

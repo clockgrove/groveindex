@@ -145,7 +145,7 @@ export interface SourceRow {
   version: string;
   /** sha256 of the file's bytes. */
   sha256: string;
-  /** Digest of the listed id, URI, text and fields, optionally followed by ":" and a loaded view context digest. */
+  /** Digest of the listed id, URI, text and fields, optionally followed by ":" and a loaded view context digest, then for a recording by what heard it (`heardMark`). */
   meta: string;
 }
 

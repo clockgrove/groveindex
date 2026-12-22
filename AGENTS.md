@@ -13,6 +13,7 @@ Search any media library by words or by example, for people and agents, on the u
 ## Rules
 
 - GroveIndex serves any app. Code, tests and docs never name a consumer.
+- GroveConvert reads files; GroveIndex does not. A file GroveConvert refuses is reported as unsupported, never read another way here. A gap is fixed in GroveConvert.
 - Its vocabulary is documents, fields, collections, embedders and stores, with no domain words.
 - Every issue goes through `pendulum file-issue` with a native type and one priority label; every pull request closes one (`Fixes #N`).
 - Docs state what holds now.

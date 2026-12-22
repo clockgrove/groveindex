@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
 import { loadClap } from "../src/clap.ts";
-import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST } from "../src/model-manifest.ts";
 import { assertModelFiles, loadSiglip2 } from "../src/siglip2.ts";
-import { loadWhisper } from "../src/whisper.ts";
+import { loadSpeech } from "../src/speech.ts";
 import { DEFAULT_VIEWPORT } from "../src/web/capture.ts";
 import { type ChromiumLike, playwrightCapture } from "../src/web/playwright.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -50,7 +50,7 @@ describe("an error caused by a missing baseline piece names it and the fix", () 
     const cases = [
       ["siglip2", () => loadSiglip2(dir, { ...MODEL_MANIFEST }, { platform })],
       ["clap", () => loadClap(dir, { ...CLAP_MANIFEST }, { platform })],
-      ["speech", () => loadWhisper(dir, { ...WHISPER_MANIFEST }, { platform })],
+      ["speech", () => loadSpeech("whisper-large-v3-turbo", dir)],
     ] as const;
     for (const [piece, load] of cases) {
       await assert.rejects(load(), (e) => {

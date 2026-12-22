@@ -7,10 +7,13 @@ import * as arrow from "apache-arrow";
 import { FORMAT_TABLE } from "../src/index-format.ts";
 import { builtTableName, LanceStore } from "../src/lance-store.ts";
 import { lazyEmbedder, lazySpeech } from "../src/lazy-model.ts";
-import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST } from "../src/model-manifest.ts";
+import { defaultSpeechModel } from "@clockgrove/groveconvert/media";
+import { speechManifests, speechModel } from "../src/speech.ts";
 import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { modelFolder } from "../src/setup.ts";
 import { installedAudioModels, loadEmbedder } from "../src/surface.ts";
+import { spoken } from "./helpers/wav.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 test("warm opens existing Lance tables once and readiness follows the live root", async (t) => {
@@ -66,7 +69,7 @@ test("warm shares one model load with queries and leaves speech cold", async (t)
   const load = t.mock.fn(async () => new ScriptedEmbedder());
   const speechLoad = t.mock.fn(async () => new ScriptedTranscriber());
   const model = lazyEmbedder(MODEL_MANIFEST, "image", load);
-  const speech = lazySpeech(WHISPER_MANIFEST, speechLoad);
+  const speech = lazySpeech(speechModel(defaultSpeechModel), speechLoad);
   assert.equal(model.ready?.(), false);
   assert.equal(load.mock.callCount(), 0);
   await Promise.all([model.warm?.(), model.warm?.()]);
@@ -76,8 +79,8 @@ test("warm shares one model load with queries and leaves speech cold", async (t)
   await model.embedImages?.([Buffer.from("image")]);
   assert.equal(load.mock.callCount(), 1);
   assert.equal(speechLoad.mock.callCount(), 0);
-  await speech.detectLanguage?.(Buffer.from("speech"));
-  await speech.transcribe(Buffer.from("speech"));
+  await speech.transcribe(spoken("speech"));
+  await speech.transcribe(spoken("again"));
   assert.equal(speechLoad.mock.callCount(), 1);
 });
 
@@ -96,7 +99,7 @@ test("a failed load stays cold and a later query can retry", async () => {
 test("the surface selects installed audio and speech without loading weights", async (t) => {
   const models = await tempDir("cold");
   t.after(() => cleanup(models));
-  for (const manifest of [CLAP_MANIFEST, WHISPER_MANIFEST]) {
+  for (const manifest of [CLAP_MANIFEST, ...speechManifests(defaultSpeechModel)]) {
     for (const file of manifest.files) {
       const path = join(modelFolder(models, manifest), file.path);
       await mkdir(dirname(path), { recursive: true });
@@ -104,8 +107,8 @@ test("the surface selects installed audio and speech without loading weights", a
     }
   }
   const image = await loadEmbedder({ models });
-  const { spaces, transcriber } = await installedAudioModels(models, {}, WHISPER_MANIFEST.id);
+  const { spaces, transcriber } = await installedAudioModels(models, {}, defaultSpeechModel);
   assert.equal(image.ready?.(), false);
   assert.equal(spaces?.[0]?.ready?.(), false);
-  assert.equal(transcriber?.id, WHISPER_MANIFEST.id);
+  assert.equal(transcriber?.id, defaultSpeechModel);
 });

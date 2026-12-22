@@ -49,10 +49,10 @@ import {
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, Fields, Row, SourceRow, Store } from "./store.ts";
 import { operate, Operation, operation } from "./telemetry.ts";
-import type { Transcriber } from "./transcriber.ts";
+import { heardOtherwise, hearing, type Transcriber } from "./transcriber.ts";
 
 /** Bumped when a staged result's layout or the conversion of a document changes. */
-const FORMAT = "1";
+const FORMAT = "2";
 const RETRY_MS = 60_000;
 const COUNTED = [
   "embeddedImages",
@@ -663,7 +663,11 @@ export class IngestJobs {
     const { doc, loaded, seed } = await this.read(work);
     const [held] = await base.sourcesByPaths(tree, [doc.path]);
     checkOwner(doc.id, held, work.origin);
-    if (held?.version === doc.version && held.meta.split(":", 1)[0] === documentMeta(doc, fields))
+    if (
+      held?.version === doc.version &&
+      held.meta.split(":", 1)[0] === documentMeta(doc, fields) &&
+      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language))
+    )
       return Buffer.alloc(0);
 
     const { store, staged } = stagedStore(base, (write) => this.exclusive(() => base.batch(write)));

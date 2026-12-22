@@ -64,8 +64,8 @@ export async function renderInSandbox(
       document = await fetchedPage(url, response);
     } else document = input;
     const runtime = nodeRuntime(
-      ["web/browser-worker", "web/capture", "web/extract", "errors"],
-      ["playwright-core", "pngjs", "linkedom", "defuddle"],
+      ["web/browser-worker", "web/capture", "errors"],
+      ["playwright-core", "pngjs"],
     );
     runtime.files.push([shell, "/browser/chrome-headless-shell"]);
     for (const name of [
@@ -103,14 +103,10 @@ export async function renderInSandbox(
       },
     );
     if (code) throw new Error(stderr);
-    const { html, title, shot, full, extracted, tiles } = JSON.parse(
-      Buffer.from(stdout).toString(),
-    );
+    const { html, title, shot, full, tiles } = JSON.parse(Buffer.from(stdout).toString());
     if (
       typeof html !== "string" ||
       typeof title !== "string" ||
-      typeof extracted?.title !== "string" ||
-      typeof extracted.markdown !== "string" ||
       !Array.isArray(tiles) ||
       tiles.length > maxTiles
     )
@@ -130,7 +126,6 @@ export async function renderInSandbox(
         viewport: png(shot),
         fullPage: png(full),
       },
-      extracted,
       tiles: tiles.map(png),
     };
   } catch (cause) {

@@ -1,0 +1,332 @@
+/**
+ * Audio and video, read through GroveConvert: this module finds FFmpeg, runs it in the server's
+ * sandbox, and turns what GroveConvert reads into views.
+ */
+import { execFile } from "node:child_process";
+import {
+  accessSync,
+  closeSync,
+  constants,
+  openSync,
+  readSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { open } from "node:fs/promises";
+import { delimiter, extname, join } from "node:path";
+import { ConvertError } from "@clockgrove/groveconvert";
+import {
+  type AudioSamples,
+  audioChunks,
+  decodeAudio,
+  encodeWav,
+  type FfmpegRunner,
+  type MediaOptions,
+  type MediaSource,
+  mediaHeadBytes,
+  mediaKind,
+  parseCaptions,
+  mediaRevision,
+  videoFrames,
+} from "@clockgrove/groveconvert/media";
+import type { DecoderStatus } from "./contract.ts";
+import { readOptions } from "./deadline.ts";
+import { GroveIndexError } from "./errors.ts";
+import { defaultModelsDir } from "./paths.ts";
+import { ffmpegPathFor, missingPiece } from "./pieces.ts";
+import { inServer, neverStarted, runSandbox } from "./sandbox.ts";
+import { type LoadedDocument, type LoadedView, sha256Hex } from "./source.ts";
+
+export { mediaKind };
+
+/** The rate audio views are kept at, which is the rate CLAP reads. */
+const AUDIO_RATE = 48_000;
+/** The length of an audio view. */
+export const WINDOW_S = 10;
+/** Within the 0.3 to 0.5 range the FFmpeg manual suggests for scene-change detection. */
+export const DEFAULT_SCENE_THRESHOLD = 0.4;
+export const DEFAULT_FRAME_EVERY_S = 10;
+
+export interface FfmpegLookup {
+  ffmpeg?: string;
+  env?: NodeJS.ProcessEnv;
+  modelsDir?: string;
+}
+
+export interface VideoOptions {
+  sceneThreshold?: number;
+  frameEveryS?: number;
+}
+
+const isScript = (path: string) => [".js", ".mjs", ".cjs"].includes(extname(path).toLowerCase());
+
+const isExecutable = (path: string): boolean => {
+  try {
+    if (inServer() || !isScript(path)) accessSync(path, constants.X_OK);
+    if (!statSync(path).isFile()) return false;
+    if (!inServer()) return true;
+    // The Linux sandbox mounts the binary and libraries, but no script interpreter.
+    const fd = openSync(path, "r");
+    try {
+      const magic = Buffer.alloc(4);
+      return readSync(fd, magic) === magic.length && magic.toString("latin1") === "\x7fELF";
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+};
+
+/** An FFmpeg: the named one, else the first on PATH, else the build `gidx setup` installed in the models folder. */
+export function resolveFfmpeg(o: FfmpegLookup = {}): string | null {
+  const env = o.env ?? process.env;
+  const named = o.ffmpeg ?? (env.GROVEINDEX_FFMPEG ? env.GROVEINDEX_FFMPEG : undefined);
+  if (named !== undefined) return isExecutable(named) ? named : null;
+  // Windows starts only a real executable, so an extensionless `ffmpeg` (a shell script) is not one.
+  const name = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (dir === "") continue;
+    const candidate = join(dir, name);
+    if (isExecutable(candidate)) return candidate;
+  }
+  const installed = ffmpegPathFor(o.modelsDir ?? defaultModelsDir(env));
+  return isExecutable(installed) ? installed : null;
+}
+
+/** The audio decoders this FFmpeg lookup finds: WAV, built in, and FFmpeg, found or not. */
+export function audioDecoders(o: FfmpegLookup = {}): DecoderStatus[] {
+  const ffmpeg = resolveFfmpeg(o);
+  return [
+    { name: "wav", found: true, formats: "WAV" },
+    {
+      name: "ffmpeg",
+      found: ffmpeg !== null,
+      ...(ffmpeg !== null && { path: ffmpeg }),
+      formats: "video and every audio format but WAV",
+    },
+  ];
+}
+
+/** Runs FFmpeg in the parser sandbox, which sees only the input and the output folder. */
+export const sandboxRunner =
+  (ffmpeg: string): FfmpegRunner =>
+  async (job) => {
+    const { input, outputDir, maxOutputBytes, timeoutMs, signal } = job;
+    const args = job.args({ input: "/input.mp4", output: "/frames" });
+    const { code, stderr } = await runSandbox(ffmpeg, [...args], {
+      input: "path" in input ? input : input.bytes,
+      outputDir,
+      maxOutputBytes,
+      timeoutMs,
+      ...(signal && { signal }),
+      // The static build setup installs crashes on a transport stream if it loads the host's gconv modules.
+      env: { GCONV_PATH: "/nonexistent" },
+    });
+    return { code, stderr };
+  };
+
+/** Runs a `.js`, `.mjs` or `.cjs` file named as FFmpeg under this Node, which Windows cannot start by itself. */
+const scriptRunner =
+  (script: string): FfmpegRunner =>
+  ({ input, args, outputDir, timeoutMs, signal }) =>
+    new Promise((resolve, reject) => {
+      const path = "path" in input ? input.path : join(outputDir, ".input");
+      if ("bytes" in input) writeFileSync(path, input.bytes);
+      execFile(
+        process.execPath,
+        [script, ...args({ input: path, output: outputDir })],
+        { env: {}, timeout: timeoutMs, killSignal: "SIGKILL", ...(signal && { signal }) },
+        (error, _stdout, stderr) => {
+          if (error && typeof error.code !== "number") reject(error);
+          else resolve({ code: Number(error?.code ?? 0), stderr });
+        },
+      );
+    });
+
+function mediaOptions(ffmpeg: string | null): MediaOptions {
+  const { signal } = readOptions();
+  return {
+    ...(ffmpeg !== null && {
+      ffmpeg: inServer() ? sandboxRunner(ffmpeg) : isScript(ffmpeg) ? scriptRunner(ffmpeg) : ffmpeg,
+    }),
+    ...(signal && { signal }),
+  };
+}
+
+/** What GroveConvert could not read, as GroveIndex's own error. */
+export function mediaError(error: unknown): unknown {
+  if (!(error instanceof ConvertError)) return error;
+  const { reason } = error.details;
+  const code =
+    reason === "platform_unsupported" || reason === "model_missing" ? reason : "decode_failed";
+  const piece =
+    reason === "ffmpeg_missing"
+      ? missingPiece("ffmpeg")
+      : reason === "model_missing"
+        ? missingPiece("speech")
+        : undefined;
+  return new GroveIndexError(code, piece ? `${error.message} ${piece.fix}` : error.message, {
+    ...(piece && { hint: piece.fix }),
+    details: {
+      ...error.details,
+      ...piece?.details,
+      // An FFmpeg or model that cannot run says nothing about the file.
+      ...(error.code === "unavailable" && { started: false }),
+    },
+    cause: error,
+  });
+}
+
+/** Runs one of GroveConvert's media functions with its errors as GroveIndex's own. */
+export async function reading<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    throw mediaError(error);
+  }
+}
+
+/** Whether a file is audio or video. It is opened only when its name could mean either media or text. */
+export async function mediaOf(path: string): Promise<"audio" | "video" | undefined> {
+  const kind = mediaKind(path);
+  if (kind !== "unsure") return kind;
+  const file = await open(path, "r");
+  try {
+    const head = new Uint8Array(mediaHeadBytes);
+    const { bytesRead } = await file.read(head);
+    return mediaKind(path, head.subarray(0, bytesRead));
+  } finally {
+    await file.close();
+  }
+}
+
+/** The samples of an audio view, which holds a WAV. */
+export const viewSamples = (wav: Uint8Array): Promise<AudioSamples> =>
+  reading(() => decodeAudio({ bytes: wav }, { sampleRate: AUDIO_RATE })).catch((error) => {
+    if (!(error instanceof GroveIndexError) || error.details.reason !== "ffmpeg_missing")
+      throw error;
+    throw new GroveIndexError("invalid_input", "An audio view must hold a WAV.", {
+      hint: "Index the file through a folder, a feed or `gidx put`, which decode it, or send WAV.",
+      cause: error,
+    });
+  });
+
+/** The sound of an audio or video file, or of its first `maxS` seconds, as an audio view holds it. */
+export const soundOf = (
+  bytes: Uint8Array,
+  lookup: FfmpegLookup = {},
+  maxS?: number,
+): Promise<Uint8Array> =>
+  reading(async () =>
+    encodeWav(
+      await decodeAudio(
+        { bytes },
+        {
+          ...mediaOptions(resolveFfmpeg(lookup)),
+          sampleRate: AUDIO_RATE,
+          ...(maxS !== undefined && { maxS }),
+        },
+      ),
+    ),
+  );
+
+/** The cues of a WebVTT or SubRip text, whose kind is read from it when `type` is absent. */
+export const captionsOf = async (text: string, type?: "vtt" | "srt") =>
+  (await parseCaptions(text, type && { type })).segments;
+
+async function audioViews(source: MediaSource, options: MediaOptions): Promise<LoadedView[]> {
+  const views: LoadedView[] = [];
+  const chunks = audioChunks(source, { ...options, sampleRate: AUDIO_RATE, chunkS: WINDOW_S });
+  for await (const { samples, sampleRate, startS = 0 } of chunks) {
+    views.push({
+      view: `w${views.length}`,
+      kind: "audio",
+      anchor: { startS, endS: startS + samples.length / sampleRate },
+      audio: encodeWav({ samples, sampleRate }),
+    });
+  }
+  return views;
+}
+
+async function videoViews(
+  source: MediaSource,
+  options: MediaOptions,
+  { sceneThreshold, frameEveryS }: Required<VideoOptions>,
+): Promise<LoadedView[]> {
+  const views: LoadedView[] = [];
+  const frames = videoFrames(source, { ...options, sceneThreshold, everyS: frameEveryS });
+  for await (const { startS, endS, image } of frames)
+    views.push({ view: `f${views.length}`, anchor: { startS, endS }, image });
+  try {
+    return [...views, ...(await audioViews(source, options))];
+  } catch (error) {
+    if (error instanceof ConvertError && error.details.reason === "no_audio") return views;
+    throw error;
+  }
+}
+
+/** What a media document's version says of how it is read, so it is read again when that changes. */
+export function mediaVersion(
+  kind: "audio" | "video",
+  { sceneThreshold, frameEveryS }: Required<VideoOptions>,
+  ffmpeg: string | null,
+): string {
+  const frames = kind === "video" ? `:scene=${sceneThreshold}:every=${frameEveryS}` : "";
+  return `:media=${mediaRevision}${frames}${ffmpeg === null ? ":no-ffmpeg" : ""}`;
+}
+
+/**
+ * An audio or video file as a loaded document. Audio is 10-second `audio` views `w0`, `w1`, ... A
+ * video is its kept frames as image views `f0`, `f1`, ... and then its audio, all on the video's own
+ * timeline. Media that cannot be decoded has no views and says why, as does media that needs
+ * FFmpeg when there is none; a decoder that cannot start throws.
+ */
+export async function mediaDocument(
+  kind: "audio" | "video",
+  file: { bytes: Uint8Array; path?: string },
+  options: FfmpegLookup & Required<VideoOptions>,
+): Promise<LoadedDocument> {
+  const { bytes, path } = file;
+  const source = path === undefined ? { bytes } : { path };
+  const ffmpeg = resolveFfmpeg(options);
+  const read = mediaOptions(ffmpeg);
+  const hash = (how: string) => sha256Hex(`${how}:${sha256Hex(bytes)}`);
+  try {
+    const views = await reading(() =>
+      kind === "video" ? videoViews(source, read, options) : audioViews(source, read),
+    );
+    return { bytes, sha256: hash(`${kind}${mediaVersion(kind, options, "")}`), views };
+  } catch (error) {
+    if (!(error instanceof GroveIndexError) || error.code !== "decode_failed") throw error;
+    if (error.details.reason === "ffmpeg_missing")
+      return { bytes, sha256: hash("no-ffmpeg"), views: [] };
+    if (neverStarted(error)) throw error;
+    return {
+      bytes,
+      sha256: hash(`undecoded:${mediaRevision}`),
+      views: [],
+      problem: { code: error.code, message: error.message },
+    };
+  }
+}
+
+/** The effective options; throws `invalid_input` unless 0 < sceneThreshold < 1 and frameEveryS is positive and finite. */
+export function checkVideoOptions(o: VideoOptions = {}): Required<VideoOptions> {
+  const sceneThreshold = o.sceneThreshold ?? DEFAULT_SCENE_THRESHOLD;
+  const frameEveryS = o.frameEveryS ?? DEFAULT_FRAME_EVERY_S;
+  if (!(sceneThreshold > 0 && sceneThreshold < 1)) {
+    throw new GroveIndexError("invalid_input", "sceneThreshold must be above 0 and below 1.", {
+      hint: "FFmpeg's manual suggests 0.3 to 0.5.",
+      details: { sceneThreshold },
+    });
+  }
+  if (!(Number.isFinite(frameEveryS) && frameEveryS > 0)) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "frameEveryS must be a positive number of seconds.",
+      { details: { frameEveryS } },
+    );
+  }
+  return { sceneThreshold, frameEveryS };
+}

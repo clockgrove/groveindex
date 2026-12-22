@@ -12,7 +12,7 @@ import {
   providerFetch,
 } from "../src/public/provider.ts";
 import { fusePublic, searchPublic } from "../src/public/search.ts";
-import { encodeWav } from "../src/audio.ts";
+import { encodeWav } from "@clockgrove/groveconvert/media";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { type PublicServer, type Route, startPublicServer } from "./helpers/public-server.ts";
 
@@ -506,7 +506,10 @@ describe("fusePublic", () => {
 });
 
 const wavSaying = (text: string) =>
-  encodeWav(Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)), 48000);
+  encodeWav({
+    samples: Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)),
+    sampleRate: 48000,
+  });
 
 interface Work {
   id: string;
@@ -624,7 +627,7 @@ describe("searchPublic media", () => {
     const long = (text: string) => {
       const samples = new Float32Array((PREVIEW_MAX_SECONDS + 15) * 48000);
       samples.set([...text].map((c) => c.charCodeAt(0) / 256));
-      return encodeWav(samples, 48000);
+      return encodeWav({ samples, sampleRate: 48000 });
     };
     server = await startPublicServer(mediaRoutes("snd", SOUNDS, long));
     const providers = [mediaProvider("snd", server.base, ["audio"])];

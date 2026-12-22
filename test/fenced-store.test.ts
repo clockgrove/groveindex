@@ -86,6 +86,27 @@ test("a failed remote renewal leaves both versions intact and reads still refres
   assert.deepEqual(await next.embedders(), f.embedders);
 });
 
+test("a writer that loses the lease after saving a batch does not say it did nothing", {
+  timeout: 30_000,
+}, async (t) => {
+  const f = await setup(t);
+  const slot = await f.writer.writerSlot();
+  await f.writer.recordBuiltFrom("tree", { head: "saved", at: "now" });
+  await f.invalidate(9);
+  const second = f.writer.reset({ keepVectors: true });
+  await assert.rejects(second, { code: "unavailable", hint: /Part of the write may be saved/ });
+  await slot.release();
+  // The next writer's turn starts with nothing saved, so a refusal is safe to send again.
+  const next = await f.writer.writerSlot();
+  await f.invalidate(10);
+  await f.writer.recordBuiltFrom("tree", { head: "again", at: "now" });
+  await next.release();
+  const third = await f.writer.writerSlot();
+  await f.invalidate(11);
+  await assert.rejects(f.writer.reset({ keepVectors: true }), { code: "store_locked" });
+  await third.release();
+});
+
 test("a new remote writer completes the interrupted reset before staging more work", {
   timeout: 30_000,
 }, async (t) => {

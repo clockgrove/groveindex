@@ -1,30 +1,37 @@
+import type { Transcriber } from "@clockgrove/groveconvert/media";
 import { GroveIndexError } from "./errors.ts";
+import { sha256Hex } from "./source.ts";
 
-/** One stretch of transcribed speech, in seconds from the start of the audio. */
-export interface TranscriptSegment {
-  startS: number;
-  endS: number;
-  text: string;
-}
+export type {
+  AudioInput,
+  AudioSamples,
+  TranscribeOptions,
+  Transcriber,
+  Transcript,
+  TranscriptSegment,
+} from "@clockgrove/groveconvert/media";
 
-/** A transcriber turns encoded audio into timed text. */
-export interface Transcriber {
-  /** Stable name of the model. */
-  readonly id: string;
-  /** The pinned revision of the model, or a version for scripted transcribers. */
-  readonly revision: string;
-  /** Each call costs money. */
-  readonly paid?: boolean;
-  /** The audio is sent off this machine. */
-  readonly leavesMachine?: boolean;
-  /** Transcribes the clip; `language` is the code spoken in it (e.g. "en"), when known. */
-  transcribe(audio: Uint8Array, options?: { language?: string }): Promise<TranscriptSegment[]>;
-  /** The language code spoken in the clip (e.g. "en"), or undefined when the model cannot tell. */
-  detectLanguage?(audio: Uint8Array): Promise<string | undefined>;
-}
+/** Names what turned a recording into words: the transcriber, its revision and the language it was given. */
+export const hearing = (t: Transcriber, language?: string): string =>
+  sha256Hex(JSON.stringify([t.id, t.revision, language ?? null])).slice(0, 16);
+
+const HEARD = ":heard=";
+
+/** The mark a recording's record carries in its `meta`: what heard it, or "none". */
+export const heardMark = (by: string | undefined): string => `${HEARD}${by ?? "none"}`;
+
+/** The mark at the end of a record's `meta`; empty for a document with no recording to hear. */
+export const markOf = (meta: string): string => {
+  const at = meta.indexOf(HEARD);
+  return at < 0 ? "" : meta.slice(at);
+};
+
+/** Whether a record's words came from something other than `by`. Without a transcriber nothing can hear it again. */
+export const heardOtherwise = (meta: string, by: string | undefined): boolean =>
+  by !== undefined && markOf(meta) !== "" && markOf(meta) !== heardMark(by);
 
 /** Whether the transcriber runs only when the caller names it. */
-export const gated = (t: Transcriber): boolean => t.paid === true || t.leavesMachine === true;
+export const gated = (t: Transcriber): boolean => t.paid || t.leavesMachine;
 
 /** The refusal of a sync or put that would run a gated transcriber it did not name. */
 export function transcriberNotNamed(

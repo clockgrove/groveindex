@@ -10,6 +10,7 @@ import {
   embedderKey,
   embedderRecord,
   widenedRecords,
+  heardBy,
   pendingWork,
   recordQueryTerms,
   refreshTree,
@@ -27,8 +28,10 @@ import {
   type Anchor,
   type Source,
   type ViewKind,
+  PUSH_ORIGIN,
 } from "./source.ts";
-import { gated, type Transcriber } from "./transcriber.ts";
+import type { IndexStatus } from "./contract.ts";
+import { gated, heardOtherwise, type Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
 import { readForWrite, writeBatch } from "./store.ts";
 import { embedding } from "./telemetry.ts";
@@ -826,13 +829,18 @@ export class SearchIndex {
     files: number;
     builtFrom: BuiltFrom | null;
     fresh: boolean;
+    heardOtherwise?: NonNullable<IndexStatus["heardOtherwise"]>;
   }> {
     const { id, revision } = this.embedder;
     const builtFrom = await this.store.builtFrom(this.tree);
     checkDeadline();
     const recordedEmbedders = await this.store.embedders();
     checkDeadline();
-    const files = (await this.store.sources(this.tree)).length;
+    const sources = await this.store.sources(this.tree);
+    const files = sources.length;
+    const by = heardBy(this.o);
+    const other = sources.filter((s) => heardOtherwise(s.meta, by));
+    const pushed = other.filter((s) => s.origin === PUSH_ORIGIN);
     // Empty, unbuilt layouts can still discover the recorded endpoint for a rebuild.
     if ((builtFrom !== undefined || files > 0) && this.hasEndpoint(recordedEmbedders)) {
       this.checkEmbedders(recordedEmbedders);
@@ -843,7 +851,16 @@ export class SearchIndex {
       recordedEmbedders,
       files,
       builtFrom: builtFrom ?? null,
-      fresh: this.o.readOnly ? await this.sharedFreshness() : builtFrom !== undefined,
+      fresh: this.o.readOnly
+        ? await this.sharedFreshness()
+        : builtFrom !== undefined && other.length === pushed.length,
+      ...(other.length > 0 && {
+        heardOtherwise: {
+          documents: other.length,
+          pushed: pushed.length,
+          pushedIds: pushed.slice(0, 100).map((s) => s.path),
+        },
+      }),
     };
   }
 
@@ -854,6 +871,7 @@ export class SearchIndex {
       store: this.store,
       embedders: this.embedders,
       ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+      ...(this.o.language !== undefined && { language: this.o.language }),
       source: this.o.source,
       fields: this.o.fields,
       tree: this.tree,

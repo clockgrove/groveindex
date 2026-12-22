@@ -40,7 +40,14 @@ import type {
 } from "./contract.ts";
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import { documentText, fromBase64, inputsOf, modalityOf, sourceDocument } from "./portable.ts";
+import {
+  documentInput,
+  fromBase64,
+  inputsOf,
+  modalityOf,
+  sourceDocument,
+  viewInput,
+} from "./portable.ts";
 import {
   COLLECTIONS_PATH,
   FIND_PATH,
@@ -528,13 +535,14 @@ export class GroveIndexClient implements Index {
     };
     const texts = new Set<string>();
     for (const d of withContent) {
-      texts.add(documentText(sourceDocument(d), served.fields));
+      texts.add(documentInput(sourceDocument(d), served.fields, d.content?.views ?? []));
       for (const v of d.content?.views ?? []) {
         for (const kind of ["image", "audio", "video"] as const) {
           const bytes = v[kind];
           if (bytes !== undefined && !held[kind].has(v.sha256)) media[kind].set(v.sha256, bytes);
         }
-        if (v.text !== undefined) texts.add(v.text);
+        const input = viewInput(v);
+        if (input !== undefined) texts.add(input);
       }
     }
     const vectorsBy = new Map<string, Map<string, number[]>>();
@@ -585,7 +593,7 @@ export class GroveIndexClient implements Index {
 
     const documents = request.documents.map((d): SyncDocument => {
       if (d.content === undefined) return d;
-      const text = documentText(sourceDocument(d), served.fields);
+      const text = documentInput(sourceDocument(d), served.fields, d.content?.views ?? []);
       const textVectors: Record<string, number[]> = {};
       for (const space of spaces) {
         const vec = vectorFor(space, "text", text);
@@ -600,9 +608,7 @@ export class GroveIndexClient implements Index {
           for (const space of spaces) {
             const vec =
               modality === "text"
-                ? v.text === undefined
-                  ? undefined
-                  : vectorFor(space, "text", v.text)
+                ? vectorFor(space, "text", viewInput(v) ?? "")
                 : vectorFor(space, modality, v.sha256);
             if (vec !== undefined) vectors[space.id] = vec;
           }

@@ -112,6 +112,8 @@ export interface SyncView {
   audio?: string;
   video?: string;
   text?: string;
+  /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
+  plain?: string;
   vectors?: Record<string, number[]>;
 }
 
@@ -169,7 +171,7 @@ export interface SyncResult {
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   needed: string[];
-  /** Documents indexed by name and fields, since their content could not be read. */
+  /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
   unread?: UnreadDocument[];
   /** The job that indexes what was sent, when the index queues it; the counts are then zero. */
   job?: string;
@@ -555,12 +557,19 @@ export interface IndexStatus {
   documents: number;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
+  /**
+   * Recordings whose words came from another speech model or language than this index hears with now. A sync reads
+   * the source's again. `pushed` of them were pushed, so put those again: `pushedIds` holds the first 100.
+   */
+  heardOtherwise?: { documents: number; pushed: number; pushedIds: string[] };
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */
   baseline?: BaselineReadiness;
   /** Last provider recorded for each local model in this folder surface's models directory. */
   providers?: Providers;
+  /** Files and folders of this folder left out because their names start with a dot, when there are any. */
+  hidden?: { files: number; folders: number };
   /** The source's conversions, when it converts. */
   conversion?: ConversionStatus;
   /** The retention terms each hosted embedder and converter this index used worked under; absent when none is hosted. */
@@ -985,25 +994,9 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
+  if (v.plain !== undefined) out.plain = v.plain;
   if (v.context !== undefined) out.context = v.context;
   return out;
-}
-
-/** Refuses an index that would send a document's content off this machine: one on a server, or one with a hosted space. */
-function assertKeepsLocal(d: IndexDescription): void {
-  const hosted = d.spaces.filter((s) => s.hosted !== undefined).map((s) => s.id);
-  if (d.backend !== "local" || hosted.length > 0) {
-    throw new GroveIndexError(
-      "invalid_input",
-      d.backend !== "local"
-        ? "This source's content stays on this machine; it is not sent to a server."
-        : `This source's content stays on this machine; it is not sent to the hosted space ${hosted.join(", ")}.`,
-      {
-        hint: "Index it into a local index whose spaces are all local.",
-        details: { backend: d.backend, hosted },
-      },
-    );
-  }
 }
 
 async function loadContent(
@@ -1050,7 +1043,6 @@ export async function syncSource(
     );
   }
   const described = await index.describe();
-  if (source.staysLocal === true) assertKeepsLocal(described);
   const leftOut: ListingOmission[] = [];
   const unread = new Map<string, UnreadDocument>();
   const collect = (item: ListingOmission) => leftOut.push(item);

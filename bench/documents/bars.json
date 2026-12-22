@@ -1,66 +1,66 @@
 {
   "overall": {
     "count": 200,
-    "recallAt10": 0.975,
-    "mrr": 0.8000980894105895,
-    "anchorAccuracy": 0.635
+    "recallAt10": 0.97,
+    "mrr": 0.792499549062049,
+    "anchorAccuracy": 0.615
   },
   "byKind": {
     "literal": {
       "count": 101,
       "recallAt10": 1,
-      "mrr": 0.9614961496149615,
-      "anchorAccuracy": 0.8712871287128713
+      "mrr": 0.9612211221122112,
+      "anchorAccuracy": 0.8910891089108911
     },
     "paraphrase": {
       "count": 99,
-      "recallAt10": 0.9494949494949495,
-      "mrr": 0.6354394623334019,
-      "anchorAccuracy": 0.3939393939393939
+      "recallAt10": 0.9393939393939394,
+      "mrr": 0.620369459384611,
+      "anchorAccuracy": 0.3333333333333333
     }
   },
   "byFormat": {
     "docx": {
       "count": 24,
       "recallAt10": 1,
-      "mrr": 0.634507275132275,
-      "anchorAccuracy": 0.4583333333333333
+      "mrr": 0.711276455026455,
+      "anchorAccuracy": 0.5
     },
     "pptx": {
       "count": 15,
-      "recallAt10": 0.9333333333333333,
-      "mrr": 0.5961111111111111,
-      "anchorAccuracy": 0.3333333333333333
+      "recallAt10": 1,
+      "mrr": 0.6350793650793651,
+      "anchorAccuracy": 0.4
     },
     "xlsx": {
       "count": 31,
-      "recallAt10": 0.8709677419354839,
-      "mrr": 0.7956021129408226,
+      "recallAt10": 0.8064516129032258,
+      "mrr": 0.7683406647116324,
       "anchorAccuracy": 0.6774193548387096
     },
     "scan": {
       "count": 14,
       "recallAt10": 1,
-      "mrr": 0.9642857142857143,
-      "anchorAccuracy": 0.9285714285714286
+      "mrr": 0.880952380952381,
+      "anchorAccuracy": 0.7857142857142857
     },
     "pdf": {
       "count": 36,
       "recallAt10": 1,
-      "mrr": 0.901388888888889,
-      "anchorAccuracy": 0.6666666666666666
+      "mrr": 0.8650793650793651,
+      "anchorAccuracy": 0.5833333333333334
     },
     "md": {
       "count": 60,
       "recallAt10": 1,
-      "mrr": 0.8033796296296297,
+      "mrr": 0.7941666666666667,
       "anchorAccuracy": 0.6333333333333333
     },
     "html": {
       "count": 20,
       "recallAt10": 1,
-      "mrr": 0.8516666666666666,
-      "anchorAccuracy": 0.75
+      "mrr": 0.8479166666666667,
+      "anchorAccuracy": 0.7
     }
   }
 }

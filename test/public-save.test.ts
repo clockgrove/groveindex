@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { test } from "node:test";
-import { encodeWav } from "../src/audio.ts";
+import { encodeWav } from "@clockgrove/groveconvert/media";
 import { folderSource } from "../src/folder.ts";
 import { publicProviders } from "../src/public/providers.ts";
 import type { PublicCandidate, PublicProvider } from "../src/public/provider.ts";
@@ -13,7 +13,11 @@ const routes = [
   { path: "/search/photos", body: fixture("unsplash/search.json") },
   { path: "/photos/eOLpJytrbsQ/download", body: '{"url":"x"}' },
   { path: "/photo-eOLpJytrbsQ", contentType: "image/jpeg", body: "unsplash-bytes" },
-  { path: "/clip", contentType: "audio/wav", body: encodeWav(new Float32Array(160)) },
+  {
+    path: "/clip",
+    contentType: "audio/wav",
+    body: encodeWav({ samples: new Float32Array(160), sampleRate: 48000 }),
+  },
   { path: "/poster", contentType: "image/jpeg", body: "poster-bytes" },
   { path: "/fallback", contentType: "application/octet-stream", body: "poster-bytes" },
   { path: "/movie", contentType: "video/mp4", body: "movie-bytes" },

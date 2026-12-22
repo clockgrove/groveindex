@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { CANARY_TEXT } from "../src/canary.ts";
-import { convert } from "../src/canonical.ts";
+import { wrapMarkdown } from "../src/canonical.ts";
 import { pendingSource, syncSource } from "../src/contract.ts";
 import type { Embedder } from "../src/embedder.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -45,7 +45,7 @@ it("hosted text keeps one character-sized passage in pending and sync with defau
     list: async () => [{ id: "book", uri: "file:book", path: "book", version: "1" }],
     load: async (_, model) => ({
       bytes,
-      views: viewsOf(convert("book", bytes, "text/markdown"), {}, "book", model),
+      views: viewsOf(wrapMarkdown(text), {}, "book", model),
     }),
   };
   const pending = await pendingSource(index, source);

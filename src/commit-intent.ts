@@ -184,6 +184,13 @@ type Apply = (step: CommitStep, guard: () => number, layout?: CommitLayout) => P
  * for a committed version and false for a no-op.
  * Abandon the instance on failure: an uncancellable native commit may still land.
  */
+/** The error when the lease goes after some of a write is saved: unlike `store_locked`, not safe to send again unseen. */
+export const savedInPart = (then: string, cause: GroveIndexError) =>
+  new GroveIndexError("unavailable", "The write lease was lost during a write.", {
+    hint: `Part of the write may be saved. ${then}`,
+    cause,
+  });
+
 export class CommitJournal {
   private readonly root: ReturnType<typeof s3Root>;
   private readonly lease: S3Lease;
@@ -520,10 +527,7 @@ export class CommitJournal {
     } catch (error) {
       if (!(error instanceof CheckpointTooLarge)) this.destroy();
       if (own?.next && error instanceof GroveIndexError && error.code === "store_locked")
-        throw new GroveIndexError("unavailable", "The write lease was lost during a commit.", {
-          hint: "Part of the write may be saved. The next write finishes it.",
-          cause: error,
-        });
+        throw savedInPart("The next write finishes it.", error);
       throw error;
     } finally {
       this.active = false;

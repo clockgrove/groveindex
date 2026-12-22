@@ -16,6 +16,7 @@ import { openClient } from "./helpers/client.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Store } from "../src/store.ts";
+import { spokenWav } from "./helpers/wav.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { jsonIndex } from "./helpers/json-index.ts";
 import {
@@ -175,14 +176,14 @@ for (const backend of ["local", "json", "server"] as const) {
       media.change("talk/interview", "v2");
       const same = await syncSource(index, media.source);
       assert.equal(same.written, 1);
-      assert.equal(transcriber.calls, 2);
+      assert.equal(transcriber.calls, 1);
       assert.equal(audioSpace.count.audio, 0);
     });
 
     it("transcribes, and reports it, when an audio document is first synced", async () => {
       const { index, transcriber } = await open();
       const result = await syncSource(index, mediaSource().source);
-      assert.equal(transcriber.calls, 2);
+      assert.equal(transcriber.calls, 1);
       assert.equal(result.embeddedAudio, 2);
       assert.equal(result.transcribedS, 20);
     });
@@ -346,7 +347,7 @@ for (const backend of ["local", "json", "server"] as const) {
           view: "window-0",
           kind: "audio",
           anchor: WINDOWS[0],
-          audio: bytes(WINDOW_LINES[0].join("\n")),
+          audio: spokenWav(WINDOW_LINES[0].join("\n")),
         },
       ]);
       await syncSource(a.index, media.source);

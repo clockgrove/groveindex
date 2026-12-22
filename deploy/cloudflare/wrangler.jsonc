@@ -44,6 +44,8 @@
     "GROVEINDEX_SPACE_DIMENSION": "",
     // bundled or none.
     "GROVEINDEX_RERANKER": "",
+    // whisper-large-v3-turbo for recordings in a language other than the European ones.
+    "GROVEINDEX_SPEECH": "",
     // true lets hosted services keep data under their own retention terms.
     "GROVEINDEX_ALLOW_RETENTION": "",
     // For Workers AI through Cloudflare AI Gateway.

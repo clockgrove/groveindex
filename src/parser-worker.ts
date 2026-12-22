@@ -11,14 +11,12 @@ import {
   type ConvertOptions,
 } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
-import { convert as readText } from "./canonical.ts";
 import type { Request } from "./parser.ts";
 
 async function run(request: Request) {
   const bytes = new Uint8Array(readFileSync("/input.mp4"));
   const { name } = request;
   if (request.op === "detect") return detectMediaType(bytes, name);
-  if (request.op === "text") return readText(name, bytes, request.mediaType);
   if (request.op === "estimate") return estimate(bytes, { name, converter: request.converter });
   let options: ConvertOptions;
   if (request.op === "child") {
@@ -28,7 +26,8 @@ async function run(request: Request) {
       limits: { maxAttachmentDepth: defaultLimits.maxAttachmentDepth - 1 },
     };
   } else if (request.op === "convert") {
-    options = { name, converter: request.converter };
+    const { converter, hints } = request;
+    options = { name, ...(converter && { converter }), ...(hints && { hints }) };
   } else {
     // GroveConvert invokes this adapter only after detection and ZIP preflight.
     const adapter: Converter = {

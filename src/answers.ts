@@ -163,6 +163,12 @@ export const ANSWERS = {
     documents: count,
     builtFrom,
     fresh: z.boolean(),
+    heardOtherwise: z
+      .object({ documents: count, pushed: count, pushedIds: z.array(z.string()) })
+      .optional()
+      .describe(
+        "Recordings whose words came from another speech model or language than the index uses now. A sync reads the source's again; put the pushed ones again.",
+      ),
     format: metadata.optional(),
     localEndpoint: metadata.optional(),
     decoders: z.array(metadata).optional(),
@@ -184,7 +190,9 @@ export const ANSWERS = {
     unread: z
       .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
       .optional()
-      .describe("Documents indexed by name and fields, since their content could not be read."),
+      .describe(
+        "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
+      ),
     written: count,
     removed: count,
     ...embedded,

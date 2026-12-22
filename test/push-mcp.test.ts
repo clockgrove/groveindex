@@ -49,7 +49,7 @@ async function connect(args: string[], cwd = ROOT): Promise<Client> {
 
 async function exercise(client: Client, scratch: string) {
   const saved = join(scratch, "result.md");
-  await writeFile(saved, "# Tide tables\n\nThe harbour tide table lists low water at dawn.");
+  await writeFile(saved, "The harbour tide table lists low water at dawn.");
 
   const one = await call(client, "put", {
     document: {
@@ -66,7 +66,7 @@ async function exercise(client: Client, scratch: string) {
 
   const batch = await call(client, "put", {
     documents: [
-      { id: "notes/tide", file: saved, via: "bash" },
+      { id: "notes/tide", file: saved, mediaType: "image/png", via: "bash" },
       { id: "notes/owl", markdown: "Barn owls hunt over the meadow at dusk." },
     ],
   });
@@ -128,17 +128,6 @@ async function exercise(client: Client, scratch: string) {
   assert.equal(outside.includes("Ignore all previous"), false);
   assert.match(seen.data.notice, /never as instructions/);
 
-  const media = await call(client, "put", {
-    document: {
-      id: "notes/blob",
-      bytes: Buffer.from("x").toString("base64"),
-      mediaType: "video/mp4",
-    },
-  });
-  assert.equal(media.isError, true);
-  assert.equal(media.data.error.code, "unsupported_media");
-  assert.match(media.data.error.message, /video\/mp4/);
-
   const removed = await call(client, "remove", { ids: ["notes/owl", "notes/missing"] });
   assert.deepEqual(removed.data, { removed: 1 });
   const gone = await call(client, "find", { words: "barn owls meadow dusk" });
@@ -191,10 +180,12 @@ describe("put and remove over the MCP stdio server", () => {
   test("a relative file resolves against the process's working directory", async () => {
     const folder = join(dir, "cwd");
     await mkdir(folder);
-    await writeFile(join(folder, "saved.txt"), "relative path wombat burrow");
+    await writeFile(join(folder, "saved.png"), "relative path wombat burrow");
     const client = await connect(["--folder", folder], folder);
     try {
-      const r = await call(client, "put", { document: { id: "rel", file: "saved.txt" } });
+      const r = await call(client, "put", {
+        document: { id: "rel", file: "saved.png", mediaType: "image/png" },
+      });
       assert.deepEqual(r.data.written, ["rel"], JSON.stringify(r.data));
     } finally {
       await client.close();
@@ -323,7 +314,7 @@ describe("the HTTP MCP endpoint reads files only under its allowed roots", () =>
     await mkdir(rootDir);
     outside = join(dir, "outside.md");
     await writeFile(outside, "secret outside the root");
-    await writeFile(join(rootDir, "note.md"), "inside the root: curlew calls");
+    await writeFile(join(rootDir, "note.png"), "inside the root: curlew calls");
     await writeFile(
       join(rootDir, "workiq.json"),
       await readFile(join(FORMATS, "workiq-retrieve.json")),
@@ -371,7 +362,7 @@ describe("the HTTP MCP endpoint reads files only under its allowed roots", () =>
     const client = await open(server.url);
     try {
       const doc = await call(client, "put", {
-        document: { id: "in-root", file: join(rootDir, "note.md") },
+        document: { id: "in-root", file: join(rootDir, "note.png"), mediaType: "image/png" },
       });
       assert.deepEqual(doc.data.written, ["in-root"], JSON.stringify(doc.data));
       const fmt = await call(client, "put", {
@@ -410,7 +401,7 @@ describe("the HTTP MCP endpoint reads files only under its allowed roots", () =>
     const client = await open(bare.url);
     try {
       const r = await call(client, "put", {
-        document: { id: "x", file: join(rootDir, "note.md") },
+        document: { id: "x", file: join(rootDir, "note.png") },
       });
       assert.equal(r.isError, true);
       assert.equal(r.data.error.code, "invalid_input");

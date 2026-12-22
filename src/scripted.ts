@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { decodeWav, isWav } from "./audio.ts";
+import type { AudioInput, AudioSamples, Transcriber, Transcript } from "./transcriber.ts";
+import { viewSamples } from "./media.ts";
 import { normalize, type Embedder, type EmbedderInput } from "./embedder.ts";
-import type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 
 function hashedVector(seed: string, dimension: number, weight: number, into: Float32Array): void {
   const h = createHash("sha256").update(seed).digest();
@@ -87,51 +87,80 @@ export class ScriptedAudioEmbedder implements Embedder {
   }
 
   async embedAudio(clips: Uint8Array[]): Promise<Float32Array[]> {
-    return clips.map((b) => this.embedText(heardText(b)));
+    return Promise.all(clips.map(async (b) => this.embedText(await heardText(b))));
   }
 }
 
-/** A deterministic transcriber for offline tests: each non-empty line of a clip's UTF-8 text is one segment. */
+/**
+ * A deterministic transcriber for offline tests: each non-empty line of what the audio says is one
+ * segment, from the start of the piece it is first heard in, `segmentS` seconds after the line before it there.
+ */
 export class ScriptedTranscriber implements Transcriber {
   readonly id = "scripted-transcriber";
-  readonly revision = "1";
+  readonly revision = "2";
+  readonly paid = false;
+  readonly leavesMachine = false;
   private readonly segmentS: number;
   constructor(options: { segmentS?: number } = {}) {
     this.segmentS = options.segmentS ?? 5;
   }
 
-  /** The `xx` of a `[lang:xx]` marker in what the clip says; the marker stays in the segment text. */
-  async detectLanguage(audio: Uint8Array): Promise<string | undefined> {
-    return /\[lang:([^[\]\s]+)\]/.exec(heardText(audio))?.[1];
+  /** The `xx` of a `[lang:xx]` marker in what the audio says; the marker stays in the segment text. */
+  async detectLanguage(audio: AudioInput): Promise<string | undefined> {
+    let text = "";
+    for await (const piece of piecesOf(audio)) text += heardSamples(piece.samples);
+    return /\[lang:([^[\]\s]+)\]/.exec(text)?.[1];
   }
 
-  async transcribe(
-    audio: Uint8Array,
-    _options?: { language?: string },
-  ): Promise<TranscriptSegment[]> {
-    return heardText(audio)
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l !== "")
-      .map((text, i) => ({
-        startS: i * this.segmentS,
-        endS: (i + 1) * this.segmentS,
-        text,
-      }));
+  async transcribe(audio: AudioInput): Promise<Transcript> {
+    const segments: Transcript["segments"] = [];
+    let audioS = 0;
+    // A line that runs on into the next piece is one line, as a word is to a real transcriber.
+    let open: { startS: number; text: string } | undefined;
+    let endS = 0;
+    const close = () => {
+      const text = open?.text.trim();
+      if (open && text)
+        segments.push({ startS: open.startS, endS: open.startS + this.segmentS, text });
+      open = undefined;
+    };
+    for await (const { samples, sampleRate, startS = 0 } of piecesOf(audio)) {
+      if (Math.abs(startS - endS) > 1 / sampleRate || open?.text === "") close();
+      const [first = "", ...rest] = heardSamples(samples).split("\n");
+      const runsOn = open !== undefined && first !== "";
+      open ??= { startS, text: "" };
+      open.text += first;
+      rest.forEach((line, i) => {
+        close();
+        open = { startS: startS + (i + (runsOn ? 0 : 1)) * this.segmentS, text: line };
+      });
+      endS = startS + samples.length / sampleRate;
+      audioS += samples.length / sampleRate;
+    }
+    close();
+    return { segments, audioS, warnings: [] };
   }
 }
 
-/** What the scripted classes hear in a clip: a WAV's samples read as character codes (sample = code / 256), anything else as UTF-8. */
-export function heardText(clip: Uint8Array): string {
-  if (!isWav(clip)) return Buffer.from(clip).toString("utf8");
-  const { channels } = decodeWav(clip);
-  const n = channels[0]?.length ?? 0;
+async function* piecesOf(audio: AudioInput): AsyncIterable<AudioSamples> {
+  if ("samples" in audio) yield audio;
+  else yield* audio;
+}
+
+/** What the scripted classes hear in samples: character codes (sample = code / 256). */
+function heardSamples(samples: Float32Array): string {
   let text = "";
-  for (let i = 0; i < n; i++) {
-    let sum = 0;
-    for (const c of channels) sum += c[i] as number;
-    const code = Math.round((sum / channels.length) * 256);
+  for (const sample of samples) {
+    const code = Math.round(sample * 256);
     if (code > 0) text += String.fromCharCode(code);
   }
   return text;
+}
+
+/** What the scripted classes hear in a clip: a WAV's samples as text, anything else as UTF-8. */
+export async function heardText(clip: Uint8Array): Promise<string> {
+  return viewSamples(clip).then(
+    ({ samples }) => heardSamples(samples),
+    () => Buffer.from(clip).toString("utf8"),
+  );
 }

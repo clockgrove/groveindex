@@ -17,7 +17,7 @@ GroveIndex is before 1.0, so a minor release can change any part of it. See [ver
 
 ```sh
 npm install -g @clockgrove/groveindex   # puts gidx on your PATH
-gidx setup                              # once: installs and verifies the local models, FFmpeg and a browser (about 4.3 GB)
+gidx setup                              # once: installs and verifies the local models, FFmpeg and a browser (about 2 GB)
 gidx index ~/photos                     # indexes the folder; run it again after changes
 gidx find red lantern at night --folder ~/photos
 ```
@@ -121,7 +121,7 @@ Words, examples and `--where` field filters mix in one query.
 
 ### Audio and video
 
-Audio is embedded by its sound with CLAP and by its speech with Whisper. Video is indexed as frames at scene changes plus its audio track, with the FFmpeg that `gidx setup` installed or one on `PATH`. A video hit is a frame and its time span:
+Audio is embedded by its sound with CLAP and by its speech with Parakeet. Video is indexed as frames at scene changes plus its audio track, with the FFmpeg that `gidx setup` installed or one on `PATH`. A video hit is a frame and its time span:
 
 ```text
 1. clips/market.mp4  0.0656  image 1:12.0–1:20.0
@@ -136,6 +136,13 @@ gidx find the boats leave at five
 
 ```text
 1. https://example.com/feed.xml#episode-12  0.0656  transcript 12:05.0–12:15.0
+```
+
+**Recordings are taken to be in English unless you choose another speech model.** The default, Parakeet, also covers [24 other European languages](https://github.com/clockgrove/groveconvert/blob/main/docs/media.md#speech-models). For any other language, such as Japanese or Arabic, choose Whisper, a 3 GB download:
+
+```sh
+gidx setup --speech whisper-large-v3-turbo
+gidx index                             # hears the recordings again
 ```
 
 ### Documents
@@ -429,7 +436,7 @@ With the local models installed, GroveIndex sends nothing. Each row below sends 
 | Folder images, audio and video          | Nothing by default. A hosted `--embedder` receives the views it supports. A hosted `--space` receives only text, including transcripts.                                                                                                                                               |
 | Folder documents                        | Nothing by default. A hosted converter receives the document. A hosted embedder receives the extracted views it supports.                                                                                                                                                             |
 | `gidx setup`                            | Download requests to `huggingface.co`, then to GroveIndex's GitHub releases if that fails, and to `github.com` and `cdn.playwright.dev`. Indexing afterwards sends nothing.                                                                                                           |
-| Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                                                                                            |
+| Podcast feeds and enclosures            | Requests to the hosts the feeds name. What is sent on follows folder images, audio and video.                                                                                                                                                                                         |
 | Web pages                               | The local browser loads each page, from the page's own hosts.                                                                                                                                                                                                                         |
 | Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. With a hosted embedder and `--embed-query`, the embedder also receives query inputs and thumbnails. |
 | Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--server`.                                                                                                                                                                                                          |
@@ -479,16 +486,16 @@ Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and Co
 | all-MiniLM-L6-v2       | documents and transcripts   | 23,685,047 bytes    | Apache 2.0 |
 | ms-marco-MiniLM-L-6-v2 | passage reranking           | 23,856,961 bytes    | Apache 2.0 |
 | CLAP                   | sound                       | 246,243,365 bytes   | Apache 2.0 |
-| Whisper large-v3-turbo | speech, many languages      | 2,991,020,839 bytes | MIT        |
-| Parakeet TDT 0.6B v2   | speech, English only        | 663,096,048 bytes   | CC-BY-4.0  |
+| Parakeet TDT 0.6B v3   | speech, the default         | 673,414,913 bytes   | CC-BY-4.0  |
+| Whisper large-v3-turbo | speech, most languages      | 2,991,020,839 bytes | MIT        |
 
 For local document search, [MiniLM](docs/models.md) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches. For a local words search, a second MiniLM model reads the query together with each of the top ten hits to refine their order. You get the original passage and anchor. Run `gidx setup` and rebuild existing indexes to use the new text space.
 
-Whisper is the default speech model; it detects each recording's language, or takes the collection's `language`. Parakeet is the smaller choice for English: `gidx setup --speech parakeet-tdt-0.6b-v2`. It ignores `language`, and its size includes Silero VAD (MIT, 1,807,522 bytes), which cuts audio into speech spans first. A paid or off-machine transcriber you pass in code runs only when named ([recipe](docs/recipes.md#see-the-work-before-a-paid-transcriber-runs)).
+Parakeet is the default speech model, for [recordings in English](#audio-and-video) and other European languages. Its size includes Silero VAD (MIT, 1,807,522 bytes), which cuts audio into speech spans first. A paid or off-machine transcriber you pass in code runs only when named ([recipe](docs/recipes.md#see-the-work-before-a-paid-transcriber-runs)).
 
-Parakeet TDT 0.6B v2 by NVIDIA, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); int8 ONNX export by the k2-fsa sherpa-onnx project.
+Parakeet TDT 0.6B v3 by NVIDIA, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); int8 ONNX export by the k2-fsa sherpa-onnx project.
 
-Setup also installs FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB): about 4.3 GB in all with Whisper. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
+Setup also installs FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB): about 2 GB in all, or 4.3 GB with Whisper. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
 
 - Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - FFmpeg, for audio other than WAV and for video: installed by `gidx setup`, unless one is on `PATH` or named.

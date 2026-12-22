@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
-import { resolveFfmpeg } from "./audio.ts";
+import { resolveFfmpeg } from "./media.ts";
 import { inServer } from "./sandbox.ts";
 import type { BaselinePiece, BaselinePieceName, BaselineReadiness } from "./contract.ts";
 import { type Download, pinnedDownload } from "./download.ts";
@@ -19,7 +19,7 @@ import {
 } from "./model-manifest.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { modelFolder, setupModel, sha256File } from "./setup.ts";
-import { chosenSpeech, SPEECH_TITLES, speechManifests } from "./speech.ts";
+import { chosenSpeech, speechManifests, speechModel } from "./speech.ts";
 import { playwrightInstaller } from "./web/setup.ts";
 import { BASELINE_PIECES, BASELINE_TITLES, FFMPEG_RELEASE, ffmpegPathFor } from "./pieces.ts";
 
@@ -198,7 +198,7 @@ async function speechPin(
     return { manifests: pins.models.speech, title: BASELINE_TITLES.speech };
   }
   const id = override ?? (await chosenSpeech(modelsDir));
-  return { manifests: speechManifests(id), title: SPEECH_TITLES[id as keyof typeof SPEECH_TITLES] };
+  return { manifests: speechManifests(id), title: speechModel(id).title };
 }
 
 async function manifestPresent(dir: string, m: ModelManifest): Promise<boolean> {

@@ -6,7 +6,8 @@ import { json } from "node:stream/consumers";
 import { promisify } from "node:util";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { corpus, rerank } from "../bench/documents/run.ts";
+import { corpus } from "../bench/documents/run.ts";
+import { rerank } from "../src/rerank.ts";
 
 test("offline document CLI converts Markdown, indexes and finds answering sections", () => {
   const script = fileURLToPath(new URL("../bench/documents/run.ts", import.meta.url));

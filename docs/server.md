@@ -58,7 +58,7 @@ A server without a key fails to start with `invalid_input`. There are no account
 
 ## Audio and hosted spaces
 
-`gidx serve` opens the index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--server`. The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --server` does, and embeds hosted spaces itself.
+`gidx serve` opens the index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--server`. Recordings are taken to be in English, or another European language, unless you start it with [`--speech whisper-large-v3-turbo`](models.md#the-language-of-recordings). The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --server` does, and embeds hosted spaces itself.
 
 A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A client sends only the server's API key, no vendor key.
 
@@ -245,17 +245,17 @@ The sandbox supports the pinned static Linux build that setup installs. The serv
 
 If the sandbox cannot start, the FFmpeg invocation fails with `decode_failed`. The server never falls back to running FFmpeg directly. The enclosing request can still succeed. For example, when an audio preview fails to decode, the MCP `find_public` tool records the preview error and keeps the candidate in provider order.
 
-The parent reads the input and collects the results. Each FFmpeg process gets an empty environment, a private temporary directory, its input, read-only access to its executable and runtime libraries, and no network access. Video frame extraction also gets a private output directory. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation.
+The parent reads the input and collects the results. Each FFmpeg process gets an environment with nothing of the server's, a private temporary directory, read-only access to its input, its executable and runtime libraries, a private output directory with a size limit, and no network access. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation.
 
 The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. The parent returns `decode_failed` if the process is killed or if it recognizes an allocation error such as `ENOMEM` on standard error, even when the process exits with status zero. The kernel limit alone cannot tell the parent that a parser handled a refused allocation silently and returned success.
 
-The `-protocol_whitelist file,pipe` option still permits local file references in nested inputs. The isolated filesystem keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
+FFmpeg may open only files, and only as one of a fixed list of media containers, so a playlist cannot make it read others. The isolated filesystem also keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
 
 ## Document conversion and OCR
 
-HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates, built-in GroveConvert conversions and folder text conversion. This includes parsing pushed CSV and subtitle files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
+HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates and built-in GroveConvert conversions, for the files of a folder and for pushed files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
-For pushed `text/plain` and `text/markdown` bodies and Markdown already extracted from web pages, the parent decodes UTF-8 and adds document metadata directly. These operations need no parser. Folder detection and conversion still run in the sandbox, even for plain text.
+A file sent as bytes is converted in the sandbox, even plain text. Text sent as `markdown` is not: GroveConvert's Markdown converter reads it in a worker thread of the parent, with time and memory limits, and refuses it if it is really a PDF, an archive or another kind of file. The parent splits that same text into passages itself, so a sandbox would add no protection, and a server on macOS or Windows, or one running as root, could then take no notes at all. Markdown already extracted from a web page is not converted again.
 
 Each job has a ten-minute deadline. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
 
@@ -267,7 +267,7 @@ Only install custom converters you trust. The sandbox handles GroveConvert's med
 
 For HTTP requests, and MCP over stdio on Linux, built-in web capture uses the [Linux sandbox prerequisites](#ffmpeg-sandbox) and the Chromium headless shell installed by `gidx setup`. The server rejects browser channels and remote browser connections. Standalone local capture still supports those choices.
 
-The parent fetches the main document, follows redirects and keeps the cache. For each changed page it passes the response to a separate non-root process with an empty environment, private temporary storage, read-only runtime files and no network access. The sandbox renders the page at its final URL, extracts Markdown and cuts the screenshot into tiles. External scripts, stylesheets, fonts and images cannot load, so the result can differ from a live page.
+The parent fetches the main document, follows redirects and keeps the cache. For each changed page it passes the response to a separate non-root process with an empty environment, private temporary storage, read-only runtime files and no network access. The sandbox renders the page at its final URL and cuts the screenshot into tiles. GroveConvert then reads the article from the rendered page in the [parsing sandbox](#ffmpeg-sandbox). External scripts, stylesheets, fonts and images cannot load, so the result can differ from a live page.
 
 If the sandbox cannot start or the job exceeds its deadline, capture fails with `decode_failed`. The server never retries in an unrestricted browser. Only use capture implementations you trust. An application-supplied capture runs with the parent's privileges and can make its own network requests.
 

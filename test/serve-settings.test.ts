@@ -59,7 +59,7 @@ test("serve takes every setting from the environment, and loads its models at on
     GROVEINDEX_REGION: "",
   });
   const client = new GroveIndexClient({ url, key: bearer, collection: "photos" });
-  await client.put({ id: "bridge", sha256, mediaType: "text/markdown" });
+  await client.put({ id: "bridge", sha256, mediaType: "image/png" });
   assert.equal((await client.find({ words: "bridge" })).hits[0]?.id, "bridge");
   await assert.rejects(client.put({ id: "big", markdown: "a".repeat(3000) }), {
     code: "payload_too_large",
@@ -89,7 +89,7 @@ test("serve reads media from a second bucket with the store's credentials", asyn
     AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
   });
   const client = new GroveIndexClient({ url, key: bearer });
-  await client.put({ id: "a", sha256, mediaType: "text/markdown" });
+  await client.put({ id: "a", sha256, mediaType: "image/png" });
   assert.equal((await client.find({ words: "lantern" })).hits[0]?.id, "a");
 });
 

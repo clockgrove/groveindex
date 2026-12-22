@@ -3,19 +3,19 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { defaultSpeechModel, speechModels } from "@clockgrove/groveconvert/media";
 import { GroveIndexError } from "../src/errors.ts";
 import { isPinned } from "../src/model-manifest.ts";
 import {
   chooseSpeech,
   chosenSpeech,
-  DEFAULT_SPEECH_MODEL,
   isSpeechModel,
   loadSpeech,
-  SPEECH_MODELS,
-  SPEECH_TITLES,
-  speechManifest,
   speechManifests,
+  speechModel,
 } from "../src/speech.ts";
+
+const SPEECH_MODELS = Object.keys(speechModels);
 
 async function withDir(fn: (dir: string) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), "speech-"));
@@ -29,8 +29,8 @@ async function withDir(fn: (dir: string) => Promise<void>) {
 describe("speech choices", () => {
   it("defaults when nothing is recorded", () =>
     withDir(async (dir) => {
-      assert.equal(await chosenSpeech(dir), DEFAULT_SPEECH_MODEL);
-      assert.equal(await chosenSpeech(join(dir, "absent")), DEFAULT_SPEECH_MODEL);
+      assert.equal(await chosenSpeech(dir), defaultSpeechModel);
+      assert.equal(await chosenSpeech(join(dir, "absent")), defaultSpeechModel);
     }));
 
   it("round-trips each choice, creating the folder", () =>
@@ -72,13 +72,13 @@ describe("speech choices", () => {
     for (const id of SPEECH_MODELS) assert.ok(String(e.hint).includes(id), id);
   });
 
-  it("maps every choice to its pinned manifest", () => {
+  it("knows a choice by its id", () => {
     for (const id of SPEECH_MODELS) {
       assert.ok(isSpeechModel(id));
-      assert.equal(speechManifest(id).id, id);
-      assert.ok(isPinned(speechManifest(id)), id);
+      assert.equal(speechModel(id).id, id);
     }
     assert.equal(isSpeechModel("nope"), false);
+    assert.equal(isSpeechModel("toString"), false);
   });
 
   it("lists every manifest a choice needs, all pinned", () => {
@@ -87,11 +87,11 @@ describe("speech choices", () => {
       ["whisper-large-v3-turbo"],
     );
     assert.deepEqual(
-      speechManifests("parakeet-tdt-0.6b-v2").map((m) => m.id),
-      ["parakeet-tdt-0.6b-v2", "silero-vad"],
+      speechManifests("parakeet-tdt-0.6b-v3").map((m) => m.id),
+      ["parakeet-tdt-0.6b-v3", "silero-vad"],
     );
     for (const id of SPEECH_MODELS) {
-      assert.ok(SPEECH_TITLES[id], id);
+      assert.ok(speechModel(id).title, id);
       for (const m of speechManifests(id)) assert.ok(isPinned(m), m.id);
     }
   });

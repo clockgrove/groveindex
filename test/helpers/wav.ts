@@ -32,3 +32,18 @@ export function spokenWav(
   }
   return out;
 }
+
+/** The samples of a mono 16-bit WAV with the plain 44-byte header, which is what an audio view holds. */
+export function wavSamples(bytes: Uint8Array): { sampleRate: number; samples: Float32Array } {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint16(22, true) !== 1 || view.getUint16(34, true) !== 16)
+    throw new Error("not mono 16-bit");
+  const samples = Float32Array.from(
+    { length: view.getUint32(40, true) / 2 },
+    (_, i) => view.getInt16(44 + i * 2, true) / 32768,
+  );
+  return { sampleRate: view.getUint32(24, true), samples };
+}
+
+/** One recording for a transcriber: the speech of `text` from `startS`. */
+export const spoken = (text: string, startS = 0) => ({ ...wavSamples(spokenWav(text)), startS });

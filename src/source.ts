@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
-import { documentText } from "./portable.ts";
+import { documentInput, documentText, viewInput } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";
 import {
   checkFields,
@@ -62,6 +62,8 @@ export interface LoadedView {
   audio?: Uint8Array;
   video?: Uint8Array;
   text?: string;
+  /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
+  plain?: string;
   /** Title and headings that fit alongside this passage. Empty suppresses inferred context. */
   context?: string;
   /** An image's width times height when the caller already read it; otherwise read from `image`'s header. */
@@ -78,7 +80,7 @@ export interface ReadProblem {
   message: string;
 }
 
-/** A document whose content could not be read. Its name and fields are indexed. */
+/** A document whose content, or part of it, could not be read. Its name, its fields and what was read are indexed. */
 export interface UnreadDocument extends ReadProblem {
   id: string;
 }
@@ -137,15 +139,12 @@ export interface Source {
   decoders?(): DecoderStatus[];
   /** Forecasts the conversions loading these documents would run, converting nothing. */
   forecastConversions?(docs: SourceDocument[]): Promise<ConversionForecast>;
+  /** The files and folders it passes over because their names start with a dot. */
+  hidden?(): Promise<{ files: number; folders: number }>;
   /** What its conversions report: converters missing here, per-file warnings and stale conversions. */
   conversionStatus?(): Promise<ConversionStatus>;
   /** Called when a sync has ended, to drop what the source keeps for documents that are gone. */
   forget?(o: { rebuild: boolean }): Promise<void>;
-  /**
-   * Its documents' content stays on this machine: `syncSource` refuses an index that would send it
-   * elsewhere (a server, or a hosted space). A transcriber the caller names still runs.
-   */
-  staysLocal?: boolean;
 }
 
 export const originOf = (source: Source): string => source.origin ?? DEFAULT_ORIGIN;
@@ -153,13 +152,13 @@ export const originOf = (source: Source): string => source.origin ?? DEFAULT_ORI
 export const sha256Hex = (data: Uint8Array | string): string =>
   createHash("sha256").update(data).digest("hex");
 
-export { documentText };
+export { documentInput, documentText, viewInput };
 
 export const viewKind = (v: LoadedView): ViewKind => v.kind ?? "image";
 
 /** The view's hash: its `sha256`, else that of its image, audio or text (of no bytes when it has none). */
 export const viewSha256 = (v: LoadedView): string =>
-  v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.video ?? v.text ?? new Uint8Array());
+  v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.video ?? v.plain ?? v.text ?? new Uint8Array());
 
 /** The sha256 of a document's id, uri, text and field values: what decides whether its rows need rewriting. */
 export function documentMeta(doc: SourceDocument, fields: Fields): string {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { type Converter, defaultRegistry } from "@clockgrove/groveconvert";
@@ -66,7 +66,7 @@ const WORDS: [string, string, Record<string, unknown>][] = [
   ["deck.pptx", "Quarterly orchids bloom early", { slide: 2 }],
   ["budget.xlsx", "Velvet hammocks", { sheet: "Costs", range: "A1:B3" }],
   ["message.eml", "granite pelicans arrive on Thursday", { section: ["body"] }],
-  ["page.html", "Lunar kelp drifts northward", { section: ["Guide > Tides"] }],
+  ["page.html", "Lunar kelp drifts northward", { section: ["Guide", "Tides"] }],
   ["talk.srt", "Marble foxes sing in winter", { startS: 5.5, endS: 9.25 }],
 ];
 
@@ -433,7 +433,29 @@ describe("what a folder's conversions report", () => {
     folder = await writeFolder({
       ...documentFolder(),
       "broken.pdf": "%PDF-1.4\nnot really",
+      ".notes.md": "Left out.",
+      ".broken.pdf.public.json": "{}",
+      "attached.eml": [
+        "From: a@example.com",
+        "Subject: Kiln schedule",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/mixed; boundary="b"',
+        "",
+        "--b",
+        "Content-Type: text/plain",
+        "",
+        "Fire the kiln on Tuesday.",
+        "--b",
+        'Content-Type: text/markdown; name="glaze.md"',
+        'Content-Disposition: attachment; filename="glaze.md"',
+        "",
+        "# Glaze",
+        "--b--",
+        "",
+      ].join("\r\n"),
     });
+    await mkdir(join(folder, ".drafts"));
+    await writeFile(join(folder, ".drafts", "plan.md"), "Left out.");
     indexDir = await scratch("index");
     state = await scratch("state");
     const index = await openSurfaceIndex({ folder, index: indexDir, state, embedder: "scripted" });
@@ -476,7 +498,12 @@ describe("what a folder's conversions report", () => {
     );
     assert.equal(code, 0, stderr);
     assert.doesNotMatch(stdout, /^converter liteparse-wasm: missing/m);
+    assert.match(stdout, /^left out: 1 files and 1 folders whose names start with a dot$/m);
     assert.match(stdout, /^warning broken\.pdf: \S+: /m);
+    assert.match(
+      stdout,
+      /^warning attached\.eml: attachments_not_indexed: The text of 1 attachment is not indexed\.$/m,
+    );
   });
 
   it("prints a conversion by an older converter revision as stale in gidx status", async () => {

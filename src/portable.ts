@@ -68,6 +68,20 @@ export function documentText(doc: SourceDocument, fields: Fields): string {
     .join("\n");
 }
 
+/** What a text view is embedded by: its plain text, where that differs from the Markdown it shows. */
+export const viewInput = (v: { plain?: string; text?: string }): string | undefined =>
+  v.plain ?? v.text;
+
+/** What a document's own text is embedded by: its views' plain text where they hold all of it. */
+export function documentInput(
+  doc: SourceDocument,
+  fields: Fields,
+  views: { plain?: string; text?: string }[],
+): string {
+  const inputs = doc.textInViews ? views.map(viewInput).filter((s) => s !== undefined) : [];
+  return inputs.length > 0 ? inputs.join("\n\n") : documentText(doc, fields);
+}
+
 /** The source document a sync entry describes: what both the server and a caller compose its text from. */
 export function sourceDocument(d: SyncDocument): SourceDocument {
   return {
