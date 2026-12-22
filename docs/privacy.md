@@ -79,7 +79,7 @@ To remove both at once, run `gidx index --rebuild`. It embeds every file again, 
 
 Some things stay:
 
-- When a folder is found empty, its conversions stay until `--rebuild`, in case its drive is not mounted. Those of a folder that no longer exists stay 30 days, and go at the next `gidx index` of any folder that has files.
+- When a folder is found empty, its conversions stay until `--rebuild`, in case its drive is not mounted. Those of a folder that no longer exists stay 30 days from the first `gidx index` of another folder that finds it gone, and go at the next one after that.
 - Cached vectors of deleted files stay in the index. They hold numbers, not text.
 - Captured web pages and the podcast cache stay in the state directory.
 - In [object storage](server.md), replaced files stay.

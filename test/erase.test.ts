@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { connect } from "@lancedb/lancedb";
@@ -145,18 +145,28 @@ test("later runs that change nothing finish removing deleted and edited text", a
   assert.equal((await gidx(folder, "find", "bridges")).hits.length > 0, true);
 });
 
-test("the conversions of a folder that no longer exists go after 30 days", async (t) => {
+test("the conversions of a missing folder go 30 days after it is first found missing", async (t) => {
   const { folder, state, gidx } = await library(t, notes);
   const other = await tempDir("erase-gone");
-  t.after(() => cleanup(other));
+  const away = `${other}-away`;
+  t.after(() => cleanup(other, away));
   await writeFile(join(other, "secret.md"), SECRET["secret.md"]);
   await gidx(folder, "index");
   await gidx(other, "index");
-  await rm(other, { recursive: true });
-  await backdate(29 * 24 * HOUR, state);
-  await gidx(folder, "index");
-  assert.equal((await holding(["zebrafish"], state)).length, 1);
-  await backdate(31 * 24 * HOUR, state);
-  await gidx(folder, "index");
-  assert.deepEqual(await holding(["zebrafish"], state), []);
+  const kept = async (days: number) => {
+    await backdate(days * 24 * HOUR, state);
+    await gidx(folder, "index");
+    return (await holding(["zebrafish"], state)).length;
+  };
+
+  // Its record is a year old, but the folder has only just gone.
+  await rename(other, away);
+  assert.equal(await kept(365), 1);
+  assert.equal(await kept(29), 1);
+  // Coming back starts the 30 days again.
+  await rename(away, other);
+  assert.equal(await kept(31), 1);
+  await rename(other, away);
+  assert.equal(await kept(31), 1);
+  assert.equal(await kept(31), 0);
 });
