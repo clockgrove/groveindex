@@ -2,7 +2,12 @@
  * The bench's caller: a Worker that searches the deployed server as an app would, through
  * GroveIndex's client and with a token minted per search, and times each search.
  */
-import { type FindQuery, GroveIndexClient, mintToken } from "../../../src/client.ts";
+import {
+  type FindQuery,
+  GroveIndexClient,
+  GroveIndexError,
+  mintToken,
+} from "../../../src/client.ts";
 
 export interface DriverEnv {
   /** The server's Worker. */
@@ -23,6 +28,12 @@ export interface Timings {
   /** The hits each query returned. */
   hits: number[];
   errors: string[];
+}
+
+/** Logs an error in the Worker, and names it for the runner by its code alone. */
+function describe(error: unknown): string {
+  console.error(error);
+  return error instanceof GroveIndexError ? error.code : "internal";
 }
 
 const URL_BASE = "https://groveindex.internal";
@@ -53,7 +64,7 @@ async function find(env: DriverEnv, queries: FindQuery[], concurrency: number, r
           timings.ms.push(Date.now() - start);
           timings.hits.push(hits.length);
         } catch (error) {
-          timings.errors.push(String(error));
+          timings.errors.push(describe(error));
         }
       }
     }),
@@ -106,7 +117,7 @@ export default {
         }
       }
     } catch (error) {
-      return new Response(String(error), { status: 500 });
+      return new Response(`The driver failed: ${describe(error)}`, { status: 500 });
     }
     return new Response(null, { status: 404 });
   },
