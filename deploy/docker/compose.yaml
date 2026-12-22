@@ -20,7 +20,7 @@ services:
       - systempaths=unconfined
 
   proxy:
-    image: caddy:2.11.4-alpine
+    image: caddy:2.11.9-alpine
     command: caddy reverse-proxy --from ${GROVEINDEX_DOMAIN:?Set GROVEINDEX_DOMAIN in .env} --to groveindex:7700
     ports:
       - "80:80"
