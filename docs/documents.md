@@ -24,7 +24,7 @@ Image and audio bodies are indexed as the media itself. The bytes of extracted a
 
 ## Views
 
-GroveConvert cuts a document into passages, and each becomes a `text` view. A passage stays under one heading and on one page, slide or sheet. The default local model allows 256 tokens per view, including the document title, heading path and special tokens. A longer paragraph is cut at a sentence, else at a space, and the next passage can repeat its last 16 tokens. Without a passage tokenizer, a passage holds up to 2,000 characters. Each view carries the page, slide or cells it came from, else its heading path `{ section: [...] }`.
+GroveConvert cuts a document into passages, and each becomes a `text` view. A passage stays under one heading and on one page, slide or sheet. The default local model allows 256 tokens per view, including the document title, heading path and special tokens. A longer paragraph is cut at a sentence, else at a space, and the next passage can repeat its last 16 tokens. A hosted model's passages hold up to 1,000 characters, title and headings included, and can repeat the last 62. Without any passage model, a passage holds up to 2,000 characters and is embedded alone. Each view carries the page, slide or cells it came from, else its heading path `{ section: [...] }`.
 
 A hit's text is Markdown. What is embedded is its plain text, in which each row of a table names its columns, after the title and headings, for example `Install guide › macOS`. If the complete label will not fit, GroveIndex keeps the nearest headings first. The returned text excludes this added label.
 

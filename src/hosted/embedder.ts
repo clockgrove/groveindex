@@ -7,6 +7,7 @@ import {
 } from "../embedder.ts";
 import { checkDeadline, readFetch } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
+import { CHARACTERS } from "../passages.ts";
 import { operation } from "../telemetry.ts";
 import {
   catalogModel,
@@ -140,6 +141,7 @@ class Hosted implements HostedEmbedder {
   readonly id: string;
   readonly revision: string;
   readonly dimension: number;
+  readonly passageModel = CHARACTERS;
   readonly paid = true;
   readonly inputs: EmbedderInput[];
   readonly hosted: HostedDescriptor;

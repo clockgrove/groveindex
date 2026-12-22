@@ -301,7 +301,7 @@ export class LocalIndex implements Index {
 
   static async open(o: LocalIndexOptions): Promise<LocalIndex> {
     const encoders = [o.embedder, ...(o.spaces ?? [])].filter((space) => space.passageModel);
-    if (encoders.length > 1) {
+    if (new Set(encoders.map((space) => space.passageModel)).size > 1) {
       throw invalid("An index supports only one passage model.", {
         spaces: encoders.map((space) => space.id),
       });

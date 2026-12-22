@@ -3,9 +3,10 @@ import { it } from "node:test";
 import { CANARY_TEXT } from "../src/canary.ts";
 import { wrapMarkdown } from "../src/canonical.ts";
 import { pendingSource, syncSource } from "../src/contract.ts";
-import type { Embedder } from "../src/embedder.ts";
+import { indexedInputs, type Embedder } from "../src/embedder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MODEL_MANIFEST } from "../src/model-manifest.ts";
+import { CHARACTERS } from "../src/passages.ts";
 import type { Source } from "../src/source.ts";
 import { openSurfaceIndex } from "../src/surface.ts";
 import { viewsOf } from "../src/views.ts";
@@ -71,4 +72,24 @@ it("rejects multiple passage models when opening in either order", async () => {
       /only one passage model/,
     );
   }
+});
+
+it("hosted spaces share an index, and the image model embeds text beside them", async (t) => {
+  const hosted = (id: string): Embedder => ({
+    ...media,
+    id,
+    paid: true,
+    passageModel: CHARACTERS,
+  });
+  const index = await LocalIndex.open({
+    dir: ".",
+    store: { memory: true },
+    fields: {},
+    embedder: media,
+    spaces: [hosted("one"), hosted("two")],
+  });
+  t.after(() => index.close());
+  const local: Embedder = { ...hosted("mini"), paid: false };
+  assert.ok(indexedInputs(media, [media, hosted("one")]).includes("text"));
+  assert.ok(!indexedInputs(media, [media, local]).includes("text"));
 });

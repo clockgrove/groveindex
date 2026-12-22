@@ -168,7 +168,16 @@ describe("a hosted text space beside a local image-text space", () => {
     assert.ok(vendor.requests.length > 0);
     const sent = vendor.requests.flatMap((r) => r.inputs);
     for (const input of sent) assert.equal(typeof input, "string");
-    for (const text of Object.values(SEGMENTS).flat()) assert.ok(sent.includes(text));
+    for (const text of Object.values(SEGMENTS).flat())
+      assert.ok(
+        sent.some(
+          (input) =>
+            typeof input === "string" &&
+            /\S/.test(input.split(`\n${text}`)[0]!) &&
+            input.endsWith(`\n${text}`),
+        ),
+        "a passage is sent with its title and headings",
+      );
   });
 
   it("sends the query to the hosted space only when asked", async () => {

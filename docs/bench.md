@@ -169,15 +169,16 @@ Context is drawn from five passages because that beats widening one. The best pa
 
 Longer passages did not help. With `nomic-embed-text-v1.5`, whose window is 8,192 tokens, and a context of 8,000 characters:
 
-| Passages embedded                                 | Choosing: first hit | First three | Checking: first hit | First three |
-| ------------------------------------------------- | ------------------: | ----------: | ------------------: | ----------: |
-| Up to 256 tokens, with title and headings         |               70.9% |       81.6% |               70.1% |       84.5% |
-| Up to 400 tokens, with title and headings         |               67.0% |       79.6% |               62.9% |       79.4% |
-| Up to 600 tokens, with title and headings         |               67.0% |       78.6% |               60.8% |       79.4% |
-| Up to 1,000 characters, without title or headings |               65.0% |       76.7% |               64.9% |       75.3% |
-| Up to 2,000 characters, without title or headings |               64.1% |       72.8% |               64.9% |       77.3% |
+| Passages embedded                               | Choosing: first hit | First three | Checking: first hit | First three |
+| ----------------------------------------------- | ------------------: | ----------: | ------------------: | ----------: |
+| Up to 256 tokens, with title and headings       |               70.9% |       81.6% |               70.1% |       84.5% |
+| Up to 400 tokens, with title and headings       |               67.0% |       79.6% |               62.9% |       79.4% |
+| Up to 600 tokens, with title and headings       |               67.0% |       78.6% |               60.8% |       79.4% |
+| Up to 1,000 characters, with title and headings |               71.8% |       80.6% |               66.0% |       82.5% |
+| Up to 2,000 characters, with title and headings |               68.0% |       77.7% |               64.9% |       81.4% |
+| Up to 2,000 characters, alone                   |               64.1% |       72.8% |               64.9% |       77.3% |
 
-The last row is how a model without a declared window is served.
+Hosted models, whose tokenizer is not at hand, get up to 1,000 characters with title and headings.
 
 ### Compare text models
 
