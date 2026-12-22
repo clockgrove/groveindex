@@ -1,6 +1,7 @@
 # Pendulum: unattended Objectives. Written by `/pendulum setup`; edit the env block, not the jobs.
 # Triggers: cron, manual (one issue), a new pendulum:objective label or its removal, the review job's own last step,
-# pull_request when the Pendulum App labels a PR pendulum:review-trigger, and a review submitted on a Pendulum PR.
+# pull_request when the Pendulum App labels a PR pendulum:review-trigger, a review submitted on a Pendulum PR, and
+# the Pendulum App's pendulum-wake when an Objective's blocker in another repository closes.
 # Never from a fork: the Objective text (a writer) and the label (a maintainer) are the only inputs. PENDULUM_AUTO_MERGE (below) decides the merge: true merges the reviewed head
 # with no human read, gated by your CI workflow's checks on that exact head (and the merge queue's commit), the
 # comment-only reviewer pass and the queue's own re-run; false leaves a ready-for-review PR.
@@ -17,6 +18,8 @@ on:
     types: [opened, labeled, unlabeled, closed] # a pendulum:account:<name> label put on or taken off ends an account wait
   pull_request: # fires because the App (not the job token) applies pendulum:review-trigger, a human marks a Question draft ready (the App's own ready mark starts no job), a Pendulum PR merged (siblings may be stale now), or the merge queue dropped one (the dispatcher re-enqueues it once, then Blocks)
     types: [labeled, ready_for_review, closed, dequeued]
+  repository_dispatch: # pendulum-wake: an Objective's blocker in another repository closed (that repository's Pendulum sends it with the App's token, naming the Objective)
+    types: [pendulum-wake]
   issue_comment: # a maintainer's comment on an Objective: the answer to its Question
     types: [created]
   pull_request_review: # an App's review of a Pendulum PR (a third-party reviewer's): the dispatcher puts back the review label a stage waiting for it took off
@@ -66,7 +69,7 @@ permissions: # the job token reads code and Actions; every write goes through th
 jobs:
   dispatch:
     # Ticks: the */10 cron only (a backstop: GitHub fires schedules late or not at all; other schedules are other
-    # jobs'), a manual run, a new Objective's label or its removal (a stop), a restart's label, a draft's label applied or removed (a stop, a start), any issue closing (it may block an Objective), Pendulum's own jobs'
+    # jobs'), a manual run, a new Objective's label or its removal (a stop), a restart's label, a draft's label applied or removed (a stop, a start), any issue closing (it may block an Objective; the cross-wake job wakes those in other repositories), a pendulum-wake naming an Objective (its blocker in another repository closed), Pendulum's own jobs'
     # last steps (a slot freed, a failed or requeued start), a pendulum:account label, a merged Pendulum PR, any PR merged into the default branch and CI finishing on it or on a merge-group ref (a wait for the default branch ends in that tick), the merge queue dropping one
     # (only GitHub and people with write access dequeue), an App's review on a Pendulum PR that is not Pendulum's own (a
     # third-party reviewer's: a review stage may wait for it; a person's review ticks nothing), the queue watch, and, without a sandbox, CI finishing on a
@@ -74,8 +77,9 @@ jobs:
     # events and ticks this job itself).
     if: >-
       (github.event_name == 'schedule' && github.event.schedule == '*/10 * * * *') || github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'repository_dispatch' && github.event.action == 'pendulum-wake') ||
       (github.event_name == 'issues' && (github.event.action == 'closed' || github.event.label.name == 'pendulum:objective' || github.event.label.name == 'pendulum:draft' || startsWith(github.event.label.name, 'pendulum:account:') || (github.event.action == 'labeled' && github.event.label.name == 'pendulum:restart') || (github.event.action == 'opened' && contains(join(github.event.issue.labels.*.name, ','), 'pendulum:objective')))) ||
-      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && (startsWith(github.head_ref, 'pendulum/') || github.base_ref == github.event.repository.default_branch)) ||
+      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && (startsWith(github.head_ref, 'pendulum/') || github.base_ref == github.event.repository.default_branch)) ||
       (github.event_name == 'pull_request' && github.event.action == 'dequeued' && startsWith(github.head_ref, 'pendulum/') && github.event.pull_request.head.repo.full_name == github.repository) ||
       (github.event_name == 'pull_request_review' && github.event.review.user.type == 'Bot' && startsWith(github.event.pull_request.head.ref, 'pendulum/') && github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.event.review.body, '<!-- pendulum:')) ||
       (github.event_name == 'check_suite' && (github.event.check_suite.head_branch == github.event.repository.default_branch || startsWith(github.event.check_suite.head_branch, 'gh-readonly-queue/'))) ||
@@ -95,9 +99,23 @@ jobs:
       wake_at: "${{ steps.f.outputs.wake_at }}"
       wake_kind: "${{ steps.f.outputs.wake_kind }}"
     steps:
-      - uses: clockgrove/pendulum@v1.2.3
+      - uses: clockgrove/pendulum@161ded5b4d1600f69d3d05d266a56d66ffeb1d2d # v1.3.1
         id: f
         with: { mode: dispatch, issue: "${{ inputs.issue }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
+  cross-wake:
+    # Any issue closing, on every route: a pendulum-wake repository_dispatch to each Objective it blocks in another
+    # repository, with the App's token for that repository, so that Objective starts now, not at its own schedule. Its
+    # own job with no concurrency group: the dispatcher's group keeps one pending run, and a merge's other events (its
+    # pull_request, check_suite and workflow_run) would replace the close's tick and lose the wake. A close that blocks
+    # no issue ends at once; one with no App secrets here says so in one line.
+    name: cross-wake
+    if: github.event_name == 'issues' && github.event.action == 'closed' && (github.event.issue.issue_dependencies_summary.total_blocking > 0 || !github.event.issue.issue_dependencies_summary)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, issues: read } # the job token only reads the closed issue's dependents, as the fallback
+    steps:
+      - uses: clockgrove/pendulum@161ded5b4d1600f69d3d05d266a56d66ffeb1d2d # v1.3.1
+        with: { mode: cross-wake, app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
   queue-watch:
     # The PRs the merge pass left in the merge queue: this job reads each entry every 30 s until it leaves the queue,
     # then ticks the dispatcher, whose merge pass re-enqueues a dropped PR once, then Blocks. The tick is this job's own
@@ -115,7 +133,7 @@ jobs:
     permissions: { contents: read, actions: write } # actions: write only for the dispatcher tick
     concurrency: { group: pendulum-queue-watch, cancel-in-progress: false }
     steps:
-      - uses: clockgrove/pendulum@v1.2.3
+      - uses: clockgrove/pendulum@161ded5b4d1600f69d3d05d266a56d66ffeb1d2d # v1.3.1
         id: w
         with: { mode: watch, pr: "${{ needs.dispatch.outputs.queue_watch }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
       - name: Dispatch tick (a watched PR left the queue or stalled there, or the watch's time is up)
@@ -170,7 +188,7 @@ jobs:
     cache-mode: write
     concurrency: { group: "pendulum-pendulum/${{ matrix.issue }}", cancel-in-progress: false } # one job per Objective, with its review job (which merges): a repeat waits, siblings keep running
     steps:
-      - uses: clockgrove/pendulum@v1.2.3
+      - uses: clockgrove/pendulum@161ded5b4d1600f69d3d05d266a56d66ffeb1d2d # v1.3.1
         id: account # several accounts (PENDULUM_ACCOUNTS): the one this stage runs on, so the step below gets only its secrets
         if: env.PENDULUM_ACCOUNTS != ''
         with: { mode: account, rendered_accounts: "", issue: "${{ matrix.issue }}", harness: "${{ inputs.harness }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
@@ -179,7 +197,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: store # the package managers' download stores an earlier job's install fetched (docs/INSTALL.md, Download store): every install still runs, fetching only what is new
         with: { path: "${{ runner.temp }}/pendulum-store", key: "pendulum-store-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/go.sum', '**/uv.lock', '**/poetry.lock') }}", restore-keys: "pendulum-store-${{ runner.os }}-" }
-      - uses: clockgrove/pendulum@v1.2.3
+      - uses: clockgrove/pendulum@161ded5b4d1600f69d3d05d266a56d66ffeb1d2d # v1.3.1
         id: f
         with:
           vars: ${{ toJSON(vars) }} # the repository's variables: each PENDULUM_<NAME> one sets that setting over the env block (docs/INSTALL.md, Settings in layers)
@@ -218,7 +236,7 @@ jobs:
     permissions: { contents: read, issues: write, actions: write } # actions: write here, for the tick below, triage's rerun of failed CI jobs and path checks' dispatch
     concurrency: { group: "pendulum-${{ github.head_ref }}", cancel-in-progress: false } # the Objective's one group, with its work job (pendulum/<issue>)
     steps:
-      - uses: clockgrove/pendulum@v1.2.3
+      - uses: clockgrove/pendulum@161ded5b4d1600f69d3d05d266a56d66ffeb1d2d # v1.3.1
         id: account # several accounts (PENDULUM_ACCOUNTS): the one this stage runs on, so the step below gets only its secrets
         if: env.PENDULUM_ACCOUNTS != ''
         with: { mode: account, rendered_accounts: "", pr: "${{ github.event.pull_request.number }}", harness: "${{ inputs.harness }}", app_id: "${{ secrets.PENDULUM_APP_ID }}", app_private_key: "${{ secrets.PENDULUM_APP_PRIVATE_KEY }}", vars: "${{ toJSON(vars) }}" }
@@ -227,7 +245,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: store # the work job's saved store (a PR's own save would serve that PR alone)
         with: { path: "${{ runner.temp }}/pendulum-store", key: "pendulum-store-${{ runner.os }}-${{ hashFiles('**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/go.sum', '**/uv.lock', '**/poetry.lock') }}", restore-keys: "pendulum-store-${{ runner.os }}-" }
-      - uses: clockgrove/pendulum@v1.2.3
+      - uses: clockgrove/pendulum@161ded5b4d1600f69d3d05d266a56d66ffeb1d2d # v1.3.1
         id: f
         with:
           vars: ${{ toJSON(vars) }}
