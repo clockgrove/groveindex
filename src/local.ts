@@ -1017,6 +1017,7 @@ export class LocalIndex implements Index {
     checkDeadline();
     const rows = await this.store.query({ filter, limit: Number.MAX_SAFE_INTEGER });
     checkDeadline();
+    if (rows.length === 0) await this.engine.assertNotElsewhere();
     const unique = bestViewPerDocument(rows).sort(({ row: a }, { row: b }) =>
       a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
     );
@@ -1463,6 +1464,7 @@ export class LocalIndex implements Index {
       const selected = await readForWrite(this.store, () =>
         this.selectDocuments(selector, !fields),
       );
+      if (selected.length === 0) await this.engine.assertNotElsewhere();
       let changed = 0;
       for (let i = 0; i < selected.length; i += SOURCE_BATCH) {
         await publishCheckpoint(

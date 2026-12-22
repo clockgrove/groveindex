@@ -12,7 +12,11 @@ export interface IndexFormat {
 }
 
 export const FORMAT_TABLE = "index_format";
-const FORMAT_VERSION = 1;
+/**
+ * Every version reads this record at each table access and refuses a number it does not know, which
+ * is all that stops an older one from serving and writing tables a newer one has left behind.
+ */
+export const FORMAT_VERSION = 1;
 
 // LanceDB exports its dist entry point but not its package.json.
 const writer = {
