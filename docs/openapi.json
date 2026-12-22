@@ -2381,7 +2381,7 @@
             "type": "string"
           },
           "unread": {
-            "description": "Documents indexed by name and fields, since their content could not be read.",
+            "description": "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
             "type": "array",
             "items": {
               "type": "object",

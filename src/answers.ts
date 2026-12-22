@@ -184,7 +184,9 @@ export const ANSWERS = {
     unread: z
       .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
       .optional()
-      .describe("Documents indexed by name and fields, since their content could not be read."),
+      .describe(
+        "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
+      ),
     written: count,
     removed: count,
     ...embedded,

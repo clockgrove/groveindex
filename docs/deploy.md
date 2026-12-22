@@ -29,11 +29,16 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                            |
 | `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                           |
 | `GROVEINDEX_RERANKER`                                  | no     | `bundled` or `none`                                                                |
+| `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                    |
 | `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                    |
 | `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                       |
 | `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket |
 | `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region                                                  |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                               |
+
+## The language of recordings
+
+Recordings are taken to be in English by default. The default speech model also covers other European languages. For any other language, such as Japanese or Arabic, set `GROVEINDEX_SPEECH=whisper-large-v3-turbo` and restart the server; the full image already holds that model. Recordings already indexed keep their old text, so remove them and push them again. [Local models](models.md#the-language-of-recordings) says more.
 
 ## On a Docker host
 

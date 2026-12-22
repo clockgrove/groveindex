@@ -34,6 +34,34 @@ export function speechModel(id: string): SpeechModel {
   return speechModels[id];
 }
 
+const languageNames = new Intl.DisplayNames("en", { type: "language" });
+
+/** Each speech model on its own line, with its languages and download size, for someone choosing one. */
+export function describeSpeechModels(chosen: string): string[] {
+  return Object.values(speechModels).map(({ id, bytes, languages }) => {
+    const spoken =
+      languages === "many"
+        ? "many languages"
+        : languages.map((code) => languageNames.of(code) ?? code).join(", ");
+    const mark = id === chosen ? " (chosen)" : "";
+    return `${id}${mark}: ${(bytes / 1e9).toFixed(1)} GB, ${spoken}`;
+  });
+}
+
+/** Refuses speech in a language the transcriber does not know: its text would be wrong, and found by wrong words. */
+export function unknownLanguage(transcriber: string): GroveIndexError {
+  const wider = Object.values(speechModels).find((m) => m.languages === "many")?.id;
+  const fix =
+    isSpeechModel(transcriber) && transcriber !== wider
+      ? ` Run \`gidx setup --speech ${wider}\`, then \`gidx index --rebuild\`.`
+      : "";
+  return new GroveIndexError(
+    "unsupported_media",
+    `Its speech is probably not in a language ${transcriber} knows, so its words are not indexed.${fix}`,
+    { details: { reason: "language_unsupported", transcriber } },
+  );
+}
+
 /** The model's pinned files as manifests, one for each folder of the models folder. */
 export function speechManifests(id: string): ModelManifest[] {
   const { revision, files } = speechModel(id);

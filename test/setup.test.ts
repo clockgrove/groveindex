@@ -20,6 +20,7 @@ import { GroveIndexError } from "../src/errors.ts";
 import { isPinned, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
 import { loadSiglip2 } from "../src/siglip2.ts";
 import { modelFolder, setupModel, setupModels } from "../src/setup.ts";
+import { speechModels } from "@clockgrove/groveconvert/media";
 import { chooseSpeech, chosenSpeech, speechManifests } from "../src/speech.ts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -281,7 +282,7 @@ describe("offline loading", () => {
 });
 
 const [WHISPER_MANIFEST] = speechManifests("whisper-large-v3-turbo") as [ModelManifest];
-const [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST] = speechManifests("parakeet-tdt-0.6b-v2") as [
+const [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST] = speechManifests("parakeet-tdt-0.6b-v3") as [
   ModelManifest,
   ModelManifest,
 ];
@@ -325,7 +326,9 @@ describe("audio setup", () => {
         await writeFile(join(modelFolder(dir, m), f.path), "");
       }
     };
-    await place(WHISPER_MANIFEST);
+    await place(PARAKEET_MANIFEST);
+    assert.deepEqual(await installedAudioModels(dir, loaders), {}, "its helper is missing");
+    await place(SILERO_VAD_MANIFEST);
     assert.deepEqual(await installedAudioModels(dir, loaders), { transcriber: whisper });
     await place(CLAP_MANIFEST);
     assert.deepEqual(await installedAudioModels(dir, loaders), {
@@ -538,7 +541,7 @@ describe("setup", () => {
   it("records the speech choice, installs exactly its manifests' files and reports its piece", async () => {
     const models = await mkdtemp(join(tmpdir(), "gi-setup-"));
     const state = await mkdtemp(join(tmpdir(), "gi-setup-state-"));
-    const chosen = speechManifests("parakeet-tdt-0.6b-v2");
+    const chosen = speechManifests("whisper-large-v3-turbo");
     const ids = chosen.map((m) => `${m.id}/`);
     const requested: string[] = [];
     const base = await seams([]);
@@ -550,18 +553,23 @@ describe("setup", () => {
     };
     const { speech: _own, ...models2 } = base.pins.models;
     const seam = { ...base, download, pins: { ...base.pins, models: models2 } };
-    await setup({ models, state, speech: "parakeet-tdt-0.6b-v2" }, undefined, {}, seam);
-    assert.equal(await chosenSpeech(models), "parakeet-tdt-0.6b-v2");
+    const said: string[] = [];
+    const say = (line: string) => void said.push(line);
+    await setup({ models, state, speech: "whisper-large-v3-turbo" }, say, {}, seam);
+    for (const [id, model] of Object.entries(speechModels)) {
+      const line = said.find((l) => l.trimStart().startsWith(id));
+      assert.ok(line?.includes(`${(model.bytes / 1e9).toFixed(1)} GB, `), line);
+      assert.equal(line?.includes("(chosen)"), id === "whisper-large-v3-turbo");
+    }
+    assert.equal(await chosenSpeech(models), "whisper-large-v3-turbo");
     assert.deepEqual(
       requested,
       chosen.flatMap((m) => m.files.map((f) => `${m.id}/${f.path}`)),
     );
-    assert.ok(requested.some((p) => p.startsWith(`${PARAKEET_MANIFEST.id}/`)));
-    assert.ok(requested.some((p) => p.startsWith(`${SILERO_VAD_MANIFEST.id}/`)));
     const ready = await baselineReadiness(models, { pins: { ...base.pins, models: models2 } });
-    assert.equal(ready.pieces.speech.title, "Parakeet TDT 0.6B v2");
-    assert.equal(ready.pieces.speech.version, PARAKEET_MANIFEST.revision);
-    assert.equal(ready.pieces.speech.bytes, 661288526 + 1807522);
+    assert.equal(ready.pieces.speech.title, "Whisper large-v3 turbo");
+    assert.equal(ready.pieces.speech.version, WHISPER_MANIFEST.revision);
+    assert.equal(ready.pieces.speech.bytes, 2991020839);
     assert.equal(ready.pieces.speech.installed, false);
     await rm(models, { recursive: true, force: true });
     await rm(state, { recursive: true, force: true });
@@ -583,12 +591,14 @@ describe("setup", () => {
     };
     const { speech: _own, ...models2 } = base.pins.models;
     const seam = { ...base, download, pins: { ...base.pins, models: models2 } };
-    const globals = { models, state, speech: "parakeet-tdt-0.6b-v2" };
+    const globals = { models, state, speech: "whisper-large-v3-turbo" };
     await mcpSetup(globals, seam)();
     await assert.rejects(readFile(join(models, "speech.json")), { code: "ENOENT" });
     assert.deepEqual(
       requested,
-      WHISPER_MANIFEST.files.map((f) => `${WHISPER_MANIFEST.id}/${f.path}`),
+      [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST].flatMap((m) =>
+        m.files.map((f) => `${m.id}/${f.path}`),
+      ),
     );
     await rm(models, { recursive: true, force: true });
     await rm(state, { recursive: true, force: true });
@@ -621,7 +631,7 @@ describe("setup", () => {
       }),
       stop,
     );
-    assert.ok(requested[0]?.startsWith(`${WHISPER_MANIFEST.id}/`), requested[0]);
+    assert.ok(requested[0]?.startsWith(`${PARAKEET_MANIFEST.id}/`), requested[0]);
     await rm(models, { recursive: true, force: true });
   });
 

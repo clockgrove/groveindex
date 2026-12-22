@@ -57,7 +57,13 @@ export { loadSiglip2 } from "./siglip2.ts";
 export { loadTextModel, loadReranker } from "./text-model.ts";
 export { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 export { loadClap } from "./clap.ts";
-export { chooseSpeech, chosenSpeech, installSpeechModel, loadSpeech } from "./speech.ts";
+export {
+  chooseSpeech,
+  chosenSpeech,
+  installSpeechModel,
+  loadSpeech,
+  speechModelIds,
+} from "./speech.ts";
 
 export { checkFields } from "./store.ts";
 export type {

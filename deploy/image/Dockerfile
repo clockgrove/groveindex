@@ -29,10 +29,10 @@ RUN npm install --ignore-scripts --no-audit --no-fund --no-package-lock --omit=d
 FROM build AS tools
 RUN gidx setup --no-local-models --models /models > /dev/null
 
-# The last run records the default speech model, Whisper.
+# Every speech model is installed; with no choice recorded, the default one runs.
 FROM build AS models
-RUN gidx setup --speech parakeet-tdt-0.6b-v2 --models /models > /dev/null \
-  && gidx setup --speech whisper-large-v3-turbo --models /models > /dev/null
+RUN gidx setup --models /models > /dev/null \
+  && node --input-type=module -e 'import { installSpeechModel, speechModelIds } from "@clockgrove/groveindex"; for (const model of speechModelIds) await installSpeechModel({ modelsDir: "/models", model });'
 
 FROM base AS server
 RUN useradd --uid 10001 --create-home groveindex && install -d -o groveindex /data

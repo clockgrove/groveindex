@@ -227,7 +227,7 @@ Options:
 - `--models <dir>`: where the models are installed.
 - `--clap htsat-unfused`: the CLAP variant.
 - `--clap-dtype fp32|q8`: the precision of the CLAP audio model.
-- `--speech whisper-large-v3-turbo|parakeet-tdt-0.6b-v2`: the speech model.
+- `--speech parakeet-tdt-0.6b-v3|whisper-large-v3-turbo`: the speech model.
 - `--scene-threshold <n>`: the scene threshold for video frames.
 - `--json <path>`: writes the report as JSON.
 

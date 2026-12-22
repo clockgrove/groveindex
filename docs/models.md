@@ -22,6 +22,23 @@ The default local reranker is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes)
 
 ## Images, sound and speech
 
-SigLIP 2 matches images to words and example images. CLAP matches sound to words. Whisper or Parakeet transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.
+SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.
 
 In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Pass `await loadReranker(modelsDir)` as the `reranker` option. Hosted spaces remain optional.
+
+## The language of recordings
+
+Recordings are taken to be in English by default. The default speech model, Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, 0.7 GB), also covers [24 other European languages](https://github.com/clockgrove/groveconvert/blob/main/docs/media.md#speech-models). For any other language, such as Japanese or Arabic, choose Whisper (`whisper-large-v3-turbo`, 3.0 GB), which detects each recording's language:
+
+```sh
+gidx setup --speech whisper-large-v3-turbo
+```
+
+`gidx setup` lists each speech model with its size and languages, and `gidx status` names the one in use. On a server, set `GROVEINDEX_SPEECH=whisper-large-v3-turbo` and restart it. The full container image already holds both models.
+
+Parakeet writes wrong words for a language it does not know. It usually notices, and then GroveIndex leaves the words out of the index and reports the recording: `gidx index` indexes it by its sound, name and fields and lists it as not fully read, while `gidx put` and a job refuse it with `unsupported_media`. A short recording, or one that mixes languages, can go unnoticed.
+
+Recordings that are already indexed keep the words the earlier model heard. After you change the model, index them again:
+
+- A folder: `gidx index --rebuild`.
+- Documents you pushed: remove them with `gidx remove`, then put them again.

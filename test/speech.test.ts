@@ -87,8 +87,8 @@ describe("speech choices", () => {
       ["whisper-large-v3-turbo"],
     );
     assert.deepEqual(
-      speechManifests("parakeet-tdt-0.6b-v2").map((m) => m.id),
-      ["parakeet-tdt-0.6b-v2", "silero-vad"],
+      speechManifests("parakeet-tdt-0.6b-v3").map((m) => m.id),
+      ["parakeet-tdt-0.6b-v3", "silero-vad"],
     );
     for (const id of SPEECH_MODELS) {
       assert.ok(speechModel(id).title, id);

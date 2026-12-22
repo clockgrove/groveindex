@@ -105,10 +105,10 @@ const UNREAD_SHOWN = 10;
 function unreadLines(unread: SyncResult["unread"] = []): string[] {
   const more = unread.length - UNREAD_SHOWN;
   return [
-    ...(unread.length ? [`${unread.length} not read, so indexed by name only:`] : []),
+    ...(unread.length ? [`${unread.length} not fully read:`] : []),
     ...unread.slice(0, UNREAD_SHOWN).map(({ id, message }) => {
       const [first = ""] = message.split("\n");
-      return `not read: ${id} (${first.slice(0, 200)})`;
+      return `not fully read: ${id} (${first.slice(0, 200)})`;
     }),
     ...(more > 0 ? [`and ${more} more; --json lists them all`] : []),
   ];
@@ -1252,6 +1252,7 @@ export function build(io: Io): Command {
                 ? `baseline ${name}: installed`
                 : `baseline ${name}: missing (run gidx setup)`,
             ),
+            ...(s.baseline ? [`speech model: ${s.baseline.pieces.speech.title}`] : []),
             ...(s.localEndpoint
               ? [
                   `${s.localEndpoint.local ? "local" : "public"} text: ${s.localEndpoint.host} ${s.localEndpoint.model} (${s.localEndpoint.dimension} dimensions)`,

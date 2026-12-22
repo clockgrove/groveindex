@@ -5,7 +5,9 @@ import { after, it } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { main } from "../src/cli.ts";
-import { ScriptedEmbedder } from "../src/scripted.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
+import { defaultSpeechModel } from "../src/speech.ts";
+import type { AudioInput } from "../src/transcriber.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { folderSource } from "../src/folder.ts";
 import { syncSource } from "../src/index.ts";
@@ -111,6 +113,54 @@ it("an image the embedder cannot decode leaves the others embedded", async () =>
   }
 });
 
+it("speech in a language the model does not know is left out and reported, not indexed as wrong text", async () => {
+  const root = await dir("unread-language");
+  await writeFile(join(root, "talk.wav"), spokenWav("wrong words"));
+  await writeFile(join(root, "ours.wav"), spokenWav("copper lantern"));
+  class Unsure extends ScriptedTranscriber {
+    override readonly id = defaultSpeechModel as never;
+    override async transcribe(audio: AudioInput) {
+      const heard = await super.transcribe(audio);
+      const unsure = heard.segments.some(({ text }) => text.includes("wrong"));
+      const warnings = unsure ? [{ code: "language_unsupported" as const, message: "unsure" }] : [];
+      return { ...heard, warnings };
+    }
+  }
+  const index = await LocalIndex.open({
+    dir: await dir("unread-language-index"),
+    embedder: new ScriptedEmbedder(),
+    spaces: [new ScriptedAudioEmbedder(512)],
+    transcriber: new Unsure(),
+    fields: { folder: "string", name: "string", ext: "string", size: "number", media: "string" },
+  });
+  try {
+    const result = await syncSource(index, folderSource(root));
+    assert.equal(result.written, 2);
+    assert.equal(result.embeddedAudio, 2, "its sound is still searchable");
+    assert.deepEqual(
+      result.unread?.map(({ id, code }) => [id, code]),
+      [["talk.wav", "unsupported_media"]],
+    );
+    const [first] = result.unread ?? [];
+    assert.match(first?.message ?? "", /gidx setup --speech whisper-large-v3-turbo.*--rebuild/);
+    assert.ok((first?.message.length ?? 0) < 200, "the command line shows it whole");
+    const kinds = async (words: string, id: string) =>
+      (await index.find({ words, passages: 5 })).hits
+        .filter((h) => h.id === id)
+        .flatMap((h) => [h.media, ...(h.passages ?? []).map((p) => p.media)]);
+    assert.ok((await kinds("copper lantern", "ours.wav")).includes("transcript"));
+    assert.ok(!(await kinds("wrong words", "talk.wav")).includes("transcript"));
+    assert.ok((await kinds("talk", "talk.wav")).length > 0, "found by its name");
+    const bytes = Buffer.from(spokenWav("wrong words")).toString("base64");
+    await assert.rejects(index.put({ id: "pushed", bytes, mediaType: "audio/wav" }), {
+      code: "unsupported_media",
+      details: { reason: "language_unsupported", transcriber: defaultSpeechModel },
+    });
+  } finally {
+    index.close();
+  }
+});
+
 it("gidx index prints the files it could not read", async () => {
   const root = await mixedFolder();
   let out = "";
@@ -119,8 +169,8 @@ it("gidx index prints the files it could not read", async () => {
     stderr: (s: string) => (out += s),
   });
   assert.equal(code, 0, out);
-  assert.match(out, /2 not read, so indexed by name only:/);
-  assert.match(out, /not read: broken\.wav \(/);
+  assert.match(out, /2 not fully read:/);
+  assert.match(out, /not fully read: broken\.wav \(/);
 });
 
 it("a file unread because the sandbox could not start is read by the next run", async () => {

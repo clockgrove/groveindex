@@ -5,6 +5,7 @@
  */
 import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
 import { reading, viewSamples } from "./media.ts";
+import { unknownLanguage } from "./speech.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
 import {
@@ -107,7 +108,7 @@ export interface RefreshOptions {
   span?: boolean;
   /** A partial update leaves unlisted documents alone. */
   partial?: boolean;
-  /** Collects documents holding an image that cannot be decoded; without it, one stops the refresh. */
+  /** Collects documents holding an image or speech that cannot be read; without it, one stops the refresh. */
   unread?: UnreadDocument[];
   /** Whether to record built-from (default true). */
   recordBuiltFrom?: boolean;
@@ -943,14 +944,21 @@ async function refreshBatch(
         if (gate && gated(gate) && !o.transcriberNamed) throw transcriberNotNamed(gate);
         checkDeadline();
         const { signal } = readOptions();
-        const { segments, audioS } = await reading(() =>
+        const { segments, audioS, warnings } = await reading(() =>
           (o.transcriber as Transcriber).transcribe(samplesOf(recording), {
             ...(o.language !== undefined && { language: o.language }),
             ...(signal && { signal }),
           }),
         );
         const { view } = recording;
-        segments.forEach(({ startS, endS, text }, i) => {
+        const unknown =
+          segments.length > 0 && warnings.some((w) => w.code === "language_unsupported");
+        if (unknown) {
+          const error = unknownLanguage(gate!.id);
+          if (o.unread === undefined) throw error;
+          o.unread.push({ id: item.id, code: error.code, message: error.message });
+        }
+        (unknown ? [] : segments).forEach(({ startS, endS, text }, i) => {
           pieces.push({
             view: view === undefined ? `t${i}` : `${view}#t${i}`,
             keyView: view === undefined ? `#t${i}` : `${keyPart(view)}#t${i}`,

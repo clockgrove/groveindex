@@ -1138,7 +1138,7 @@ interface SyncResult {
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   needed: string[];
-  /** Documents indexed by name and fields, since their content could not be read. */
+  /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
   unread?: UnreadDocument[];
   /** The job that indexes what was sent, when the index queues it; the counts are then zero. */
   job?: string;
@@ -1553,7 +1553,7 @@ interface SourceOmission {
 ### UnreadDocument
 
 ```ts
-/** A document whose content could not be read. Its name and fields are indexed. */
+/** A document whose content, or part of it, could not be read. Its name, its fields and what was read are indexed. */
 interface UnreadDocument extends ReadProblem {
   id: string;
 }
@@ -2093,6 +2093,12 @@ function loadTextModel(
     embedQueries(texts: string[]): Promise<Float32Array[]>;
   }
 >;
+```
+
+### speechModelIds
+
+```ts
+const speechModelIds: SpeechModelId[];
 ```
 
 ### withDevice

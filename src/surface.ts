@@ -36,7 +36,14 @@ import { parse as parseYaml } from "yaml";
 import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { readProviders } from "./device.ts";
 import { loadClap } from "./clap.ts";
-import { chooseSpeech, chosenSpeech, loadSpeech, speechModel, speechManifests } from "./speech.ts";
+import {
+  chooseSpeech,
+  chosenSpeech,
+  describeSpeechModels,
+  loadSpeech,
+  speechModel,
+  speechManifests,
+} from "./speech.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { lazyEmbedder, lazySpeech } from "./lazy-model.ts";
@@ -317,6 +324,14 @@ export async function setup(
   }
   const modelsDir = o.models ?? defaultModelsDir();
   if (o.speech !== undefined) await chooseSpeech(modelsDir, o.speech);
+  if (onProgress !== undefined && seams.localModels !== false) {
+    const chosen = await chosenSpeech(modelsDir);
+    onProgress("Speech models; choose one with `gidx setup --speech <id>`:");
+    for (const line of describeSpeechModels(chosen)) onProgress(`  ${line}`);
+    onProgress(
+      "Recordings already indexed with another model keep its text until `gidx index --rebuild`.",
+    );
+  }
   return setupBaseline({
     modelsDir,
     ...(o.ffmpeg !== undefined && { ffmpeg: o.ffmpeg }),

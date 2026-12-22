@@ -15,7 +15,7 @@ import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
-import { speechModel } from "../src/speech.ts";
+import { defaultSpeechModel, speechModel } from "../src/speech.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -593,15 +593,20 @@ describe("gidx serve blob source flags", () => {
       const bad = await gidx([...args, "--speech", "nope"]);
       assert.equal(bad.code, 1);
       assert.match(bad.stderr, /invalid_input|Unknown speech model "nope"/);
-      const whisper = JSON.parse((await gidx(args)).stdout).baseline.pieces.speech;
-      assert.equal(whisper.title, "Whisper large-v3 turbo");
-      const parakeet = JSON.parse(
-        (await gidx([...args, "--speech", "parakeet-tdt-0.6b-v2"])).stdout,
+      const usual = JSON.parse((await gidx(args)).stdout).baseline.pieces.speech;
+      assert.equal(usual.title, speechModel(defaultSpeechModel).title);
+      const whisper = JSON.parse(
+        (await gidx([...args, "--speech", "whisper-large-v3-turbo"])).stdout,
       ).baseline.pieces.speech;
-      assert.equal(parakeet.title, "Parakeet TDT 0.6B v2");
-      assert.equal(parakeet.version, speechModel("parakeet-tdt-0.6b-v2").revision);
-      assert.equal(parakeet.bytes, 661288526 + 1807522);
-      assert.equal(parakeet.installed, false);
+      assert.equal(whisper.title, "Whisper large-v3 turbo");
+      assert.equal(whisper.version, speechModel("whisper-large-v3-turbo").revision);
+      assert.equal(whisper.bytes, speechModel("whisper-large-v3-turbo").bytes);
+      assert.equal(whisper.installed, false);
+      const shown = (await gidx(args.filter((a) => a !== "--json"))).stdout;
+      assert.match(
+        shown,
+        new RegExp(`^speech model: ${speechModel(defaultSpeechModel).title}$`, "m"),
+      );
     } finally {
       await cleanup(models);
       await cleanup(own);
