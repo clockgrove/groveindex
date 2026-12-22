@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import type { Converter } from "@clockgrove/groveconvert";
+import { type Converter, defaultRegistry } from "@clockgrove/groveconvert";
 import groveConvertPackage from "@clockgrove/groveconvert/package.json" with { type: "json" };
 import { main } from "../src/cli.ts";
 import { pendingSource, syncSource } from "../src/contract.ts";
@@ -18,7 +18,7 @@ import {
   openSurfaceIndex,
   pendingFolder,
 } from "../src/surface.ts";
-import { documentFolder } from "./helpers/documents.ts";
+import { documentFolder, zip } from "./helpers/documents.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const dirs: string[] = [];
@@ -89,6 +89,43 @@ const CONVERTERS: Record<string, string> = {
   "talk.srt": "captions",
 };
 
+const registry = defaultRegistry();
+const REVISIONS = new Map(
+  Object.values(CONVERTERS).map((id) => [id, registry.get(id)?.revision] as const),
+);
+
+it("reads blank and odd texts, and reports a damaged document", async () => {
+  const folder = await writeFolder({
+    "empty.py": "",
+    "blank.txt": " \n",
+    "bell.log": "a bell \x07 rang",
+    "damaged.pdf": "not a PDF",
+    "binary.dat": new Uint8Array([0, 1, 2, 3]),
+  });
+  const index = await openLocal();
+  const { unread } = await syncSource(index, folderSource(folder));
+  assert.deepEqual(unread?.map((u) => u.id).sort(), ["binary.dat", "damaged.pdf"]);
+  const { hits } = await index.find({ words: "bell rang", mode: "keyword" });
+  assert.equal(hits[0]?.id, "bell.log");
+  await index.close();
+});
+
+it("reads calendars, and an archive's file names", async () => {
+  const folder = await writeFolder({
+    "week.ics":
+      "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1\r\nDTSTART:20260105T090000Z\r\nSUMMARY:Lighthouse survey\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+    "bundle.zip": zip({ "plans/harbour.txt": "words kept inside" }),
+  });
+  const index = await openLocal();
+  await syncSource(index, folderSource(folder));
+  const ids = async (words: string) =>
+    (await index.find({ words, mode: "keyword" })).hits.map((h) => h.id);
+  assert.deepEqual(await ids("lighthouse survey"), ["week.ics"]);
+  assert.deepEqual(await ids("harbour"), ["bundle.zip"]);
+  assert.deepEqual(await ids("kept inside"), []);
+  await index.close();
+});
+
 describe("a folder of documents, converted through GroveConvert", () => {
   let folder: string;
   let indexDir: string;
@@ -136,7 +173,7 @@ describe("a folder of documents, converted through GroveConvert", () => {
             .digest("hex"),
           size: Buffer.byteLength(fixture[file] as string | Uint8Array),
           mediaType: MEDIA_TYPES[file],
-          converter: { id: CONVERTERS[file], revision: "1" },
+          converter: { id: CONVERTERS[file], revision: REVISIONS.get(CONVERTERS[file] as string) },
         });
       } finally {
         await closeIndex(index);
@@ -476,7 +513,7 @@ describe("what a folder's conversions report", () => {
       { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) },
     );
     assert.equal(code, 0, stderr);
-    assert.match(stdout, /^stale page\.html: source_missing: .*html@0.*html@1/m);
+    assert.match(stdout, /^stale page\.html: source_missing: .*html@0.*html@\d+/m);
   });
 
   it("reports a conversion whose source is gone and whose converter was revised as stale", async () => {
