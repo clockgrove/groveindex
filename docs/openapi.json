@@ -2610,6 +2610,31 @@
                 "provenance": {
                   "type": "object",
                   "properties": {
+                    "via": {
+                      "type": "string"
+                    },
+                    "sourceUri": {
+                      "type": "string"
+                    },
+                    "retrievedAt": {
+                      "type": "string"
+                    },
+                    "pushedAt": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["name", "version"],
+                      "additionalProperties": false
+                    },
                     "sourcePath": {
                       "type": "string"
                     },
@@ -3060,6 +3085,31 @@
                 "provenance": {
                   "type": "object",
                   "properties": {
+                    "via": {
+                      "type": "string"
+                    },
+                    "sourceUri": {
+                      "type": "string"
+                    },
+                    "retrievedAt": {
+                      "type": "string"
+                    },
+                    "pushedAt": {
+                      "type": "string"
+                    },
+                    "client": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["name", "version"],
+                      "additionalProperties": false
+                    },
                     "sourcePath": {
                       "type": "string"
                     },

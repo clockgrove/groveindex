@@ -149,9 +149,11 @@ describe("status reports drift only when asked", () => {
       headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
       body: JSON.stringify({ checkdrift: true }),
     });
-    // Only `checkDrift` asks: any other key is ignored, as before, and sends nothing.
-    assert.equal(response.status, 200);
-    assert.equal(((await response.json()) as { drift?: unknown }).drift, undefined);
+    // Only `checkDrift` asks: a misspelled key is an error, and sends nothing.
+    assert.equal(response.status, 400);
+    const body = (await response.json()) as { error?: { code?: string; message?: string } };
+    assert.equal(body.error?.code, "invalid_input");
+    assert.match(body.error?.message ?? "", /checkdrift/);
     assert.equal(rec.sent.length, 1);
   });
 });

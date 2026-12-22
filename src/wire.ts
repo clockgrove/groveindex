@@ -50,6 +50,11 @@ const syncDocument = z.strictObject({
   sidecar: z.record(z.string(), fieldValue.or(z.boolean())).optional(),
   provenance: z
     .strictObject({
+      via: z.string().optional(),
+      sourceUri: z.string().optional(),
+      retrievedAt: z.string().optional(),
+      pushedAt: z.string().optional(),
+      client: z.strictObject({ name: z.string(), version: z.string() }).optional(),
       sourcePath: z.string().optional(),
       sha256: z.string().optional(),
       size: z.number().optional(),
