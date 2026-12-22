@@ -5,6 +5,7 @@ import { after, before, it } from "node:test";
 import { GroveIndexClient } from "../src/client.ts";
 import { findAcross, type Index } from "../src/contract.ts";
 import { createKey } from "../src/keys.ts";
+import { isDocumentTextRow, TEXT_VIEW } from "../src/indexer.ts";
 import { contextOf } from "../src/search-page.ts";
 import { startServer } from "../src/server.ts";
 import type { Row } from "../src/store.ts";
@@ -235,4 +236,17 @@ it("a passage longer than the limit is cut around the words, between words", () 
   assert.equal(long.slice(piece!.offset, piece!.offset + piece!.text.length), piece!.text);
   const word = [row("m0", "x".repeat(50))];
   assert.deepEqual(contextOf(word, word, "", 10, false), [{ text: "x".repeat(10), offset: 0 }]);
+});
+
+it("a match in text no passage covers brings that text", () => {
+  const text = "Important introductory answer.\n\nSection contents.";
+  const own = { ...row("", text), key: `t:p#${TEXT_VIEW}` } as Row;
+  assert.ok(isDocumentTextRow(own));
+  const views = [row("m0", "Section contents.", { page: 1 })];
+  const read = (words: string, rows = [own, ...views]) =>
+    contextOf(rows, [own], words, 100, false).map((c) => c.text);
+  assert.deepEqual(read("introductory"), [text]);
+  assert.deepEqual(read("contents"), ["Section contents."]);
+  const said = row("t0", "Spoken words.", { startS: 0, endS: 5 }, "transcript");
+  assert.ok(read("introductory", [own, said])[0]!.startsWith("Important introductory answer."));
 });

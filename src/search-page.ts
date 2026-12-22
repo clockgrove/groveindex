@@ -239,21 +239,26 @@ export function contextOf(
   overlaps: boolean,
 ): ContextPiece[] {
   const { text, starts } = joinText(rows, overlaps);
-  // A document's own text only repeats its passages, unless it has none.
-  const cut = rows.length > 1 && isDocumentTextRow(rows[0]!) ? 1 : 0;
+  // A document's own text repeats its passages, save for what stands before the first of them.
+  const own = rows[0] && isDocumentTextRow(rows[0]) ? rows[0] : undefined;
+  const cut = own && rows.length > 1 ? 1 : 0;
   const pieces = rows.slice(cut).map((row, i) => {
     const start = starts[i + cut]!;
     const next = starts[i + cut + 1] ?? text.length;
     return { row, place: placeOf(row), start, end: next > start ? next : start + row.text!.length };
   });
+  const first = pieces[0]?.start ?? 0;
+  if (own && cut && text.slice(0, first).trim()) {
+    pieces.unshift({ row: own, place: undefined, start: 0, end: first });
+  }
 
   function indexOf(row: Row): number {
-    const at = pieces.findIndex((piece) => piece.row.key === row.key);
-    if (at >= 0) return at;
-    if (isDocumentTextRow(row) || row.viewKind === "text") {
+    if (isDocumentTextRow(row)) {
       const [start] = excerpt(text, words, 1);
       return pieces.findIndex((piece) => piece.start <= start && start < piece.end);
     }
+    const at = pieces.findIndex((piece) => piece.row.key === row.key);
+    if (at >= 0) return at;
     // An image or sound: the text of its place, or what is said at its time.
     const place = placeOf(row);
     if (place !== undefined) return pieces.findIndex((piece) => piece.place === place);
@@ -279,12 +284,12 @@ export function contextOf(
   const best = pieces[found[0] ?? -1];
   if (!best) return [];
   if (best.end - best.start > limit) {
-    const own = text.slice(best.start, best.end);
-    const [start, end] = excerpt(own, words, limit);
-    const part = own.slice(start, end);
+    const passage = text.slice(best.start, best.end);
+    const [start, end] = excerpt(passage, words, limit);
+    const part = passage.slice(start, end);
     // Whole words, unless it is all one word.
     const from = start === 0 || !/\s/.test(part) ? 0 : /^\S*\s*/.exec(part)![0].length;
-    const whole = end === own.length ? part : part.replace(/\s+\S*$/, "");
+    const whole = end === passage.length ? part : part.replace(/\s+\S*$/, "");
     return [
       {
         text: whole.slice(from) || part,
@@ -296,13 +301,13 @@ export function contextOf(
     const { place } = pieces[at]!;
     const within = (i: number) =>
       pieces[i] !== undefined && (place === undefined || pieces[i].place === place) && take(i);
-    let first = at;
-    let last = at;
+    let from = at;
+    let to = at;
     for (let more = true; more; ) {
-      const next = within(last + 1);
-      if (next) last++;
-      const before = within(first - 1);
-      if (before) first--;
+      const next = within(to + 1);
+      if (next) to++;
+      const before = within(from - 1);
+      if (before) from--;
       more = next || before;
     }
   }
