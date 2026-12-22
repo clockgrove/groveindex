@@ -3,7 +3,9 @@ import { cp, readdir, readFile, rm, truncate, writeFile } from "node:fs/promises
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { main } from "../src/cli.ts";
+import { LanceStore } from "../src/lance-store.ts";
 import { statusFor } from "../src/routes.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const made: string[] = [];
@@ -93,6 +95,28 @@ it("a damaged index says so, without the path, and how to recover", async () => 
     assert.ok(!JSON.stringify(error).includes(folder));
   }
   assert.equal(statusFor("store_corrupt"), 500);
+});
+
+it("closing tolerates a table that a failed read still uses", async () => {
+  const store = await LanceStore.open(await dir("damaged-index-close"), {
+    fields: {},
+    embedders: [new ScriptedEmbedder(8)],
+  });
+  const closed: string[] = [];
+  const refusal = "The same native value cannot be borrowed mutably while another borrow is active";
+  const table = (name: string, message?: string) => ({
+    close() {
+      closed.push(name);
+      if (message !== undefined) throw new Error(message);
+    },
+  });
+  const { tables } = store as unknown as { tables: Map<string, unknown> };
+  tables.set("busy", table("busy", refusal));
+  tables.set("idle", table("idle"));
+  store.close();
+  assert.deepEqual(closed, ["busy", "idle"]);
+  tables.set("broken", table("broken", "disk failure"));
+  assert.throws(() => store.close(), /disk failure/);
 });
 
 it("docs/errors.md lists every code with its status", async () => {

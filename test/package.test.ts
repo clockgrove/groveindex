@@ -11,7 +11,7 @@ const repo = join(import.meta.dirname, "..");
 
 const shared = {
   "@clockgrove/grovestore": "^1.0.1",
-  "@clockgrove/groveconvert": "^1.3.0",
+  "@clockgrove/groveconvert": "^1.3.1",
 };
 
 function pnpm(args: string[], cwd: string): void {

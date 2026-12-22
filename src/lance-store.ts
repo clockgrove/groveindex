@@ -1311,15 +1311,16 @@ export class LanceStore implements Store {
   /** Closes the open tables and the connection. */
   close(): void {
     this.remote?.close();
-    for (const t of this.tables.values()) t.close();
-    this.tables.clear();
-    try {
-      this.db?.close();
-    } catch (error) {
-      // A read that failed can leave another opening a table, and LanceDB then refuses to close.
-      // That error would hide the first; the process's end closes the connection.
-      if (!/while another borrow is active/.test(String(error))) throw error;
+    for (const opened of [...this.tables.values(), this.db]) {
+      try {
+        opened?.close();
+      } catch (error) {
+        // A read that failed can leave another running, and LanceDB then refuses to close what it
+        // uses. That error would hide the first; the process's end closes the rest.
+        if (!/while another borrow is active/.test(String(error))) throw error;
+      }
     }
+    this.tables.clear();
     this.db = undefined;
   }
 }
