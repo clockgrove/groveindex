@@ -212,7 +212,7 @@ describe("gidx public", () => {
       assert.equal(bad.code, 1);
       assert.match(bad.stderr, /invalid_input/);
 
-      const remote = await gidx(["--remote", "http://x", "public", "x", "--embedder", "scripted"]);
+      const remote = await gidx(["--server", "http://x", "public", "x", "--embedder", "scripted"]);
       assert.equal(remote.code, 1);
       assert.match(remote.stderr, /invalid_input/);
     } finally {

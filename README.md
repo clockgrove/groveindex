@@ -292,7 +292,7 @@ Without the model, drop the `setupModel` line and pass `new ScriptedEmbedder()` 
 1 red-lantern 0.0328
 ```
 
-`backend: "remote"` runs the same contract against a server. `listCollections(store)` lists the collections in a store without opening an index, and `gidx collections` does the same from the command line. `searchPublic` searches public media apart from the index. See the [library reference](docs/library.md) and the [recipes](docs/recipes.md).
+The GroveIndex client runs the same contract [against a server](#run-a-server). `listCollections(store)` lists the collections in a store without opening an index, and `gidx collections` does the same from the command line. `searchPublic` searches public media apart from the index. See the [library reference](docs/library.md) and the [recipes](docs/recipes.md).
 
 ## Share an index
 
@@ -320,7 +320,7 @@ Keep `credential.json` private. The server needs only `server.json`. See [Access
 ```sh
 gidx serve --config server.json --folder media --embedder scripted &
 export GROVEINDEX_API_KEY=$(jq -r .secret credential.json)
-gidx --remote http://127.0.0.1:7700 find red lantern
+gidx --server http://127.0.0.1:7700 find red lantern
 curl -s http://127.0.0.1:7700/v1/indexes/default/find \
   -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
   -H "Content-Type: application/json" \
@@ -335,17 +335,21 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
 {"rank":2,"id":"https://example.com/harbour","score":0.03200204813108039}
 ```
 
-From TypeScript, the same `Index` contract:
+From TypeScript, the GroveIndex client has the same methods as a local index. It needs only `fetch`, so it runs in Node, Cloudflare Workers, browsers, Deno and Bun:
 
 ```ts
-const index = await openIndex({
-  backend: "remote",
+import { GroveIndexClient } from "@clockgrove/groveindex/client";
+
+const index = new GroveIndexClient({
   url: "http://127.0.0.1:7700",
-  collection: "default",
+  key: process.env.GROVEINDEX_API_KEY ?? "",
 });
+const { hits } = await index.find({ words: "red lantern", limit: 2 });
 ```
 
-An agent reaches the server through `gidx mcp --remote <url>`, or with an unrestricted write key over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).
+In a Worker, pass a secret binding as `key`. See [the GroveIndex client](docs/library.md#the-groveindex-client).
+
+An agent reaches the server through `gidx mcp --server <url>`, or with an unrestricted write key over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).
 
 ### Keep the index in object storage
 
@@ -411,9 +415,9 @@ With the local models installed, GroveIndex sends nothing. Each row below sends 
 | Podcast feeds and enclosures            | Requests only to the hosts the feeds name.                                                                                                                                                                                                                                            |
 | Web pages                               | The local browser loads each page, from the page's own hosts.                                                                                                                                                                                                                         |
 | Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. With a hosted embedder and `--embed-query`, the embedder also receives query inputs and thumbnails. |
-| Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--remote`.                                                                                                                                                                                                          |
+| Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--server`.                                                                                                                                                                                                          |
 | A paid transcriber or a hosted embedder | Only the inputs it processes when you name it. `cloudflare`, `gateway` and `openrouter` request zero retention by default. Direct vendor routes require `--allow-retention`. `gidx status` shows the terms used.                                                                      |
-| A remote server or an object store      | The index's content, to the server or store you name.                                                                                                                                                                                                                                 |
+| A GroveIndex server or an object store  | The index's content, to the server or store you name.                                                                                                                                                                                                                                 |
 
 [What leaves the machine](docs/privacy.md) lists every call.
 

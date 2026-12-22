@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -22,7 +22,7 @@ test("get, list and media honor cancellation locally and deadlines over HTTP", a
   });
   const keyVariable = "GROVEINDEX_ROW_TEST_KEY";
   process.env[keyVariable] = bearer;
-  const remote = await RemoteIndex.open({ url: server.url, keyVariable });
+  const remote = await openClient({ url: server.url, keyVariable });
   const signal = AbortSignal.abort();
   const expired = { name: "GroveIndexError", code: "deadline_exceeded" };
   const sha256 = "a".repeat(64);

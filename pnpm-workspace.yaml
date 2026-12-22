@@ -14,6 +14,9 @@ ignoredOptionalDependencies:
 allowBuilds:
   # Its only install script is a postinstall type check that always exits 0; the package ships built.
   "@openrouter/sdk": false
+  # Their install scripts only check or relink a binary that comes as its own package.
+  esbuild: false
+  workerd: false
   onnxruntime-node: false
   protobufjs: false
 # Our own packages are trusted the moment they publish: pnpm's minimumReleaseAge waits a day on

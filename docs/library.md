@@ -16,7 +16,7 @@ const index = await openIndex({
 });
 ```
 
-`openIndex(options)` returns an `Index`. `backend` is `"local"` or `"remote"`; anything else is `invalid_input`.
+`openIndex(options)` returns an `Index`. `backend` is `"local"` or `"server"`; anything else is `invalid_input`.
 
 ### Local options
 
@@ -48,20 +48,59 @@ Every `Store` must implement `format(): Promise<IndexStatus["format"]>`. A persi
 
 Refuse reads and writes if an existing index has a missing or unreadable record or an unsupported format. If the adapter lacks `format()` at runtime, `LocalIndex.status()` raises a `GroveIndexError` with code `index_format_unsupported`, and served index operations return HTTP 409 with the same code.
 
-### Remote options
+### Server options
 
-| Option        | Required | What it is                                                                                   |
-| ------------- | -------- | -------------------------------------------------------------------------------------------- |
-| `url`         | yes      | The server's base URL.                                                                       |
-| `collection`  |          | The served collection. Default `"default"`.                                                  |
-| `keyVariable` |          | The environment variable holding the API key. Default `GROVEINDEX_API_KEY`.                  |
-| `embedder`    |          | When given, this process embeds and sends vectors, never media. Otherwise the server embeds. |
-| `spaces`      |          | More spaces after `embedder`. With `embedder`, they must match the server's.                 |
-| `fetch`       |          | A `fetch` to use instead of the global one.                                                  |
+| Option       | Required | What it is                                                                                   |
+| ------------ | -------- | -------------------------------------------------------------------------------------------- |
+| `url`        | yes      | The server's base URL.                                                                       |
+| `key`        | yes      | An API key or a [signed token](access.md#signed-tokens), given by value.                     |
+| `collection` |          | The served collection. Default `"default"`.                                                  |
+| `fetch`      |          | Used for every request in place of the global `fetch`.                                       |
+| `retries`    |          | How often a request that is safe to repeat is tried again. Default 3.                        |
+| `embedder`   |          | When given, this process embeds and sends vectors, never media. Otherwise the server embeds. |
+| `spaces`     |          | More spaces after `embedder`. With `embedder`, they must match the server's.                 |
 
-`RemoteIndex.open(options)` does the same without `backend`. A remote index rethrows the server's errors as the same `GroveIndexError`. A transport failure is `remote_failed`.
+`backend: "server"` opens the [GroveIndex client](#the-groveindex-client), which in Node also reads a document's `file` before sending it.
 
-A remote index holds no vendor key. The server embeds audio and its hosted spaces from its own environment, and `pending()` prices their image and audio work as a local index does. See [Audio and hosted spaces](server.md#audio-and-hosted-spaces).
+A client holds no vendor key. The server embeds audio and its hosted spaces from its own environment, and `pending()` prices their image and audio work as a local index does. See [Audio and hosted spaces](server.md#audio-and-hosted-spaces).
+
+## The GroveIndex client
+
+`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It has the same methods, results and errors as a local index. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
+
+```ts
+import { GroveIndexClient } from "@clockgrove/groveindex/client";
+
+const index = new GroveIndexClient({
+  url: "https://index.example.com",
+  key: process.env.GROVEINDEX_API_KEY ?? "",
+  collection: "photos",
+});
+const { hits } = await index.find({ words: "red lantern", deadlineMs: 500 });
+```
+
+In a Worker, the key comes from a secret binding. A service binding reaches a server that has no public URL:
+
+```ts
+import { GroveIndexClient } from "@clockgrove/groveindex/client";
+
+export default {
+  async fetch(request: Request, env: { INDEX: { fetch: typeof fetch }; INDEX_KEY: string }) {
+    const index = new GroveIndexClient({
+      url: "https://index.internal",
+      key: env.INDEX_KEY,
+      fetch: (input, init) => env.INDEX.fetch(input, init),
+    });
+    const words = new URL(request.url).searchParams.get("q") ?? "";
+    return Response.json(await index.find({ words, deadlineMs: 500 }));
+  },
+};
+```
+
+- **Documents.** `put` and `submit` take documents with their content, or by `url` or `sha256` for the server to read. The client refuses a `file`; in Node, `readPutFile` from the main entry reads one. `waitForJob(index, job)` waits for a [job](#ingest-jobs).
+- **Deadlines.** Every read takes `deadlineMs` and `signal`. The client stops at the deadline and tells the server the time left. Either side fails with `deadline_exceeded`.
+- **Retries.** A read is tried again, with growing pauses, when the server cannot be reached, a gateway answers 502, 503 or 504, or the error is `store_locked`, `rate_limited`, `quota_exceeded` or `unavailable`. A write is tried again only on `store_locked`, which means the server did none of it. The pause is at least the error's `retryAfterMs`.
+- **Errors.** The server's errors arrive as the same `GroveIndexError`. A server that cannot be reached is `remote_failed`.
 
 ## The Index contract
 
@@ -75,7 +114,7 @@ Every backend implements these methods. Except for the library-only `signal`, th
 | `remove(selector)`                                | `{ removed }`      | Removes pushed documents by id or filter.                                                                                                                                                    |
 | `rank({ ids })`                                   | `RankResult`       | The listed documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty.                           |
 | `status({ checkDrift? })`                         | `IndexStatus`      | Collection, backend, embedder, document count, freshness, audio decoders, and with `checkDrift` each hosted space's `drift`                                                                  |
-| `collections(options?)`                           | `CollectionInfo[]` | The collections in the store this index lives in, as `listCollections` lists them; a remote index asks the server's `GET /v1/collections`                                                    |
+| `collections(options?)`                           | `CollectionInfo[]` | The collections in the store this index lives in, as `listCollections` lists them; a client asks the server's `GET /v1/collections`                                                          |
 | `describe(options?)`                              | `IndexDescription` | Backend, collection, embedder, every space with its inputs, `media`, transcriber, fields                                                                                                     |
 | `warm(options?)`                                  | `{}`               | Opens existing tables and loads the query models used by the collection’s spaces                                                                                                             |
 | `sync(request)`                                   | `SyncResult`       | One step of a sync. `syncSource` drives it.                                                                                                                                                  |
@@ -87,7 +126,7 @@ Every backend implements these methods. Except for the library-only `signal`, th
 
 ### Read deadlines and cancellation
 
-Every local and remote index read accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `rank`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local `hasMedia` check takes the same request options. Pass the options directly to the local `format` and `ready` probes. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
+Every read, local or through a client, accepts an optional `deadlineMs` (a nonnegative integer in milliseconds) and `signal` (an `AbortSignal`). Pass them on the request to `find`, `rank`, `get`, `list`, `pending` and `heldViews`, in the options to `describe`, `collections`, `status` and `warm`, or in the third argument to `exampleVector`. The local `hasMedia` check takes the same request options. Pass the options directly to the local `format` and `ready` probes. The [HTTP `media` operation](server.md#read-media-by-hash) accepts `deadlineMs` in its POST body.
 
 ```ts
 await index.warm({ deadlineMs: 30000 });
@@ -103,7 +142,7 @@ Zero expires immediately. If the budget expires or the signal aborts, the read r
 
 A custom store needs `clearBuiltFrom` to refresh an existing build when a read has a deadline or signal. Without that hook, the refresh fails with `invalid_input` before replacing or removing documents so a cancelled refresh cannot leave new rows under an earlier build head.
 
-Call `warm` before the first query to pay the table and model startup cost in advance. With a remote index, this warms the selected collection on the server. [Check readiness](server.md#warm-up-and-health) with `GET /readyz` before sending traffic. `GET /healthz` checks only that the process is up.
+Call `warm` before the first query to pay the table and model startup cost in advance. Through a client, this warms the selected collection on the server. [Check readiness](server.md#warm-up-and-health) with `GET /readyz` before sending traffic. `GET /healthz` checks only that the process is up.
 
 ### find
 
@@ -170,7 +209,7 @@ for (;;) {
 }
 ```
 
-The remote client uses the [server's per-tenant caps](server.md#query-caps). By default a request allows 100 hits, 16 examples totalling 8 MiB, 8 collections and 64 filter terms. Reduce a query that exceeds a cap (`invalid_input`). When the tenant already has 16 reads in progress, the client throws `quota_exceeded`. Wait `details.retryAfterMs` milliseconds before trying again.
+A client is bound by the [server's per-tenant caps](server.md#query-caps). By default a request allows 100 hits, 16 examples totalling 8 MiB, 8 collections and 64 filter terms. Reduce a query that exceeds a cap (`invalid_input`). When the tenant already has 16 reads in progress, the client throws `quota_exceeded`. Wait `details.retryAfterMs` milliseconds before trying again.
 
 ### put and remove
 
@@ -249,11 +288,11 @@ const { outcome, committed, failed, errors } = await jobs.wait(job);
 | `wait(job)`                                                | Resolves once it is `committed`, `failed`, `cancelled` or `paused`                                             |
 | `stop()`                                                   | Stops after the document in progress. `index.close()` does this too, so await it when you use jobs             |
 
-The same jobs are reached through `index.submit`, `index.job` and `index.controlJob`, which also work on a remote index. A remote index's `put` of 64 documents or more returns a `PutResult` that holds only the `job`:
+The same jobs are reached through `index.submit`, `index.job` and `index.controlJob`, which also work through a client. A client's `put` of 64 documents or more returns a `PutResult` that holds only the `job`:
 
 ```ts
-const { job } = await remote.submit({ documents });
-const status = await waitForJob(remote, job);
+const { job } = await client.submit({ documents });
+const status = await waitForJob(client, job);
 ```
 
 - **Sources.** `{ id, url, mediaType }` is fetched when the document's turn comes, over public `https` only, up to 64 MiB in 30 seconds. `{ id, sha256, mediaType }` is read from the blob source in `blobs`. A document sent in the request may take up to 64 MiB as JSON.
@@ -363,11 +402,11 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 
 ## Search across indexes
 
-| Export                       | What it does                                                                                                                                                                                                                                                                                   |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `findAcross(indexes, query)` | One query over several indexes, local or remote, merged per signal by score, then fused per input and across inputs like a single `find`. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
-| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                |
-| `RRF_K`                      | The fusion constant, 60                                                                                                                                                                                                                                                                        |
+| Export                       | What it does                                                                                                                                                                                                                                                                                        |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findAcross(indexes, query)` | One query over several indexes, local or on a server, merged per signal by score, then fused per input and across inputs like a single `find`. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
+| `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                     |
+| `RRF_K`                      | The fusion constant, 60                                                                                                                                                                                                                                                                             |
 
 Each example counts as one input across all its spaces. When only one index has hits, `findAcross` preserves the order of a direct `find` with the same inputs and limit.
 
@@ -539,7 +578,7 @@ It never writes: an empty store, or a folder that does not exist, lists `[]`. A 
 
 | Export                     | What it does                                                                                                                                                                                                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, close() }`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options.                                                                                                                                   |
+| `startServer(options)`     | Serves indexes over HTTP. Returns `{ url, fetch(request), close() }`. With `listen: false` it opens no port and answers only through `fetch`. See [Access](access.md) for `api.entry` and [HTTP server](server.md) for options.                                           |
 | `openBlobSource(settings)` | Async. A read-only content-addressed source, opened through [GroveStore](https://github.com/clockgrove/grovestore): `read(sha256)` returns `{ found: true, bytes }`, `{ found: false, reason: "missing" \| "refused" }` or `{ found: false, reason: "mismatch", actual }` |
 | `blobKey(sha256)`          | `sha256/<hex>`, the key a blob lives under                                                                                                                                                                                                                                |
 

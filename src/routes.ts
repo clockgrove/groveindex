@@ -1,0 +1,88 @@
+/** The HTTP paths, operation names and error codes a client and a server share. Loads no `node:` module. */
+import type { IngestJobAction } from "./contract.ts";
+import type { GroveIndexErrorCode } from "./errors.ts";
+
+export const OPERATIONS = [
+  "warm",
+  "describe",
+  "status",
+  "sync",
+  "pending",
+  "held-views",
+  "find",
+  "example-vector",
+  "rank",
+  "get",
+  "list",
+  "media",
+  "put",
+  "patch",
+  "remove",
+] as const;
+export type Operation = (typeof OPERATIONS)[number];
+
+export const isOperation = (s: string): s is Operation =>
+  (OPERATIONS as readonly string[]).includes(s);
+
+export const CAPABILITIES_PATH = "/v1/capabilities";
+
+/** GET; answers `{ collections: CollectionInfo[] }`, the collections of every served store, sorted by name. */
+export const COLLECTIONS_PATH = "/v1/collections";
+
+/** What a server can do beyond the contract's operations. */
+export interface Capabilities {
+  /** True when the server reads a view sent as `sha256` and `mediaType` alone from its blob source. */
+  resolvesHashes: boolean;
+}
+
+export const JOB_ACTIONS = ["pause", "resume", "cancel"] as const;
+
+/** GET for a job's status; POST with an action after it to control the job. */
+export const jobPath = (collection: string, id: string, action?: IngestJobAction): string =>
+  `/v1/indexes/${encodeURIComponent(collection)}/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ""}`;
+
+export const operationPath = (collection: string, op: Operation): string =>
+  `/v1/indexes/${encodeURIComponent(collection)}/${op}`;
+
+export interface ErrorBody {
+  error: {
+    code: GroveIndexErrorCode;
+    message: string;
+    hint?: string;
+    details: Record<string, unknown>;
+  };
+}
+
+const STATUS: Record<GroveIndexErrorCode, number> = {
+  unauthorized: 401,
+  token_expired: 401,
+  forbidden: 403,
+  invalid_input: 400,
+  payload_too_large: 413,
+  store_settings_invalid: 400,
+  source_unclean: 400,
+  index_format_unsupported: 409,
+  store_locked: 409,
+  embedder_changed: 409,
+  deadline_exceeded: 504,
+  model_missing: 500,
+  browser_missing: 500,
+  model_unpinned: 500,
+  download_failed: 500,
+  hash_mismatch: 500,
+  decode_failed: 422,
+  hash_unresolvable: 422,
+  platform_unsupported: 500,
+  remote_failed: 500,
+  unavailable: 503,
+  credential_missing: 500,
+  dependency_missing: 500,
+  rate_limited: 429,
+  quota_exceeded: 429,
+  unsupported_media: 415,
+};
+
+export const statusFor = (code: GroveIndexErrorCode): number => STATUS[code];
+
+export const isErrorCode = (code: unknown): code is GroveIndexErrorCode =>
+  typeof code === "string" && Object.hasOwn(STATUS, code);

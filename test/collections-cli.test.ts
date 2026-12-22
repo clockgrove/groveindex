@@ -95,7 +95,7 @@ describe("gidx collections", () => {
   test("refuses flags that do not fit together", async () => {
     for (const args of [
       ["--store-region", "auto"],
-      ["--store", empty, "--remote", "http://127.0.0.1:1"],
+      ["--store", empty, "--server", "http://127.0.0.1:1"],
       ["--store", "s3://b/x", "--store-credential", "nofield"],
     ]) {
       const r = await gidx(["collections", ...args, "--json"]);

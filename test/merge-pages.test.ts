@@ -5,7 +5,7 @@ import { setImmediate } from "node:timers/promises";
 import { findAcross } from "../src/contract.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { Tenant } from "../src/tenant.ts";
@@ -29,8 +29,7 @@ async function open(t: TestContext, maxLimit = 20) {
     logs.close();
     await cleanup(dir);
   });
-  const remote = (collection: string) =>
-    RemoteIndex.open({ url: server.url, keyVariable, collection });
+  const remote = (collection: string) => openClient({ url: server.url, keyVariable, collection });
   return { notes, logs, collections, indexes, remote };
 }
 

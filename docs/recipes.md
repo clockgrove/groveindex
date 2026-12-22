@@ -126,14 +126,15 @@ On another machine, with `key.secret` in `GROVEINDEX_API_KEY`:
 import { openIndex } from "@clockgrove/groveindex";
 
 const photos = await openIndex({
-  backend: "remote",
+  backend: "server",
   url: "http://server:7700",
+  key: process.env.GROVEINDEX_API_KEY ?? "",
   collection: "photos",
 });
 const { hits } = await photos.find({ words: "red lantern" });
 ```
 
-The remote index has the same methods and errors as the local one. Serve over TLS through your own terminator: the server has no TLS. See [HTTP server](server.md).
+It has the same methods and errors as a local index. Serve over TLS through your own terminator: the server has no TLS. See [HTTP server](server.md).
 
 ## Keep the index in object storage
 
@@ -213,7 +214,7 @@ Without `transcriber: hostedTranscriber.id`, the sync fails with `invalid_input`
 
 ## Search several indexes at once
 
-`findAcross` runs one query over local and remote indexes and fuses the results. The indexes must use the same embedders.
+`findAcross` runs one query over local and served indexes and fuses the results. The indexes must use the same embedders.
 
 ```ts
 import { findAcross, loadSiglip2, openIndex } from "@clockgrove/groveindex";
@@ -227,8 +228,9 @@ const mine = await openIndex({
   fields: {},
 });
 const team = await openIndex({
-  backend: "remote",
+  backend: "server",
   url: "http://server:7700",
+  key: process.env.GROVEINDEX_API_KEY ?? "",
   collection: "photos",
 });
 

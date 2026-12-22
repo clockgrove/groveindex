@@ -57,14 +57,14 @@ With the package installed in a project, use `"command": "/path/to/project/node_
 
 ### Against a GroveIndex server
 
-Over stdio, `--remote <url>` points the tools at a GroveIndex server. The server's API key comes from the environment variable `GROVEINDEX_API_KEY`, or the one `--key-env` names.
+Over stdio, `--server <url>` points the tools at a GroveIndex server. The server's API key comes from the environment variable `GROVEINDEX_API_KEY`, or the one `--key-env` names.
 
 ```json
 {
   "mcpServers": {
     "groveindex": {
       "command": "gidx",
-      "args": ["mcp", "--remote", "https://index.example.com"],
+      "args": ["mcp", "--server", "https://index.example.com"],
       "env": { "GROVEINDEX_API_KEY": "<key>" }
     }
   }
@@ -74,7 +74,7 @@ Over stdio, `--remote <url>` points the tools at a GroveIndex server. The server
 Claude Code:
 
 ```sh
-claude mcp add groveindex --env GROVEINDEX_API_KEY=<key> -- gidx mcp --remote https://index.example.com
+claude mcp add groveindex --env GROVEINDEX_API_KEY=<key> -- gidx mcp --server https://index.example.com
 ```
 
 A client that speaks Streamable HTTP can connect to the server directly. The endpoint `<server>/mcp` requires an unrestricted [write key](access.md). To authenticate, send `Authorization: Bearer <key>`. It is stateless, so each request stands alone. Cursor and clients with the same form:
@@ -126,7 +126,7 @@ For `setup` and `status`, `ready` requires a complete local installation and a d
 
 | Tool               | Input                                                                                        | What it does                                                                                                                                                   |
 | ------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `setup`            | none                                                                                         | Installs and verifies the whole local baseline, as `gidx setup` does, and returns its `{ ready, pieces }` object. Absent with `--remote` and over HTTP.        |
+| `setup`            | none                                                                                         | Installs and verifies the whole local baseline, as `gidx setup` does, and returns its `{ ready, pieces }` object. Absent with `--server` and over HTTP.        |
 | `index`            | `rebuild?`, `feeds?`, `opml?`, `urls?`, `sitemap?`, `ignoreRobots?`                          | Brings the index up to date with the server's folder, or with podcast feeds, or with the web pages `urls` or `sitemap` name                                    |
 | `find`             | `words?`, `examples?`, `where?`, `limit?`, `embedQuery?`                                     | Finds documents by words, examples, or both                                                                                                                    |
 | `rank`             | `ids`                                                                                        | Orders documents by distance from the rest, most distant first. Only documents with an image or audio view count; with fewer than three, the ranking is empty. |
@@ -143,7 +143,7 @@ Inputs:
 - `examples` is a list of `{ id }` (an indexed document with an image or audio view; a text-only document is `invalid_input`), `{ uri }` (the same, by URI), or `{ file }` (a path inside the server's folder; a path that leaves the folder is refused). An audio file is decoded as the folder's audio is.
 - `embedQuery` sends the query to a hosted embedder. Without it a hosted space embeds nothing at query time.
 - `index` with `feeds` (feed URLs) or `opml` (an OPML file inside the server's folder) indexes those [podcast feeds](cli.md#podcast-feeds) instead of the folder. Over Streamable HTTP it fetches feed, enclosure and transcript URLs only from public `https` addresses: `http`, or a host that is or resolves to a private, loopback or link-local address, is refused with `invalid_input`.
-- `urls` is a list of http(s) URLs and `sitemap` a sitemap URL; either indexes those pages as [`gidx index --urls` and `--sitemap`](cli.md#index-web-pages) do, and `ignoreRobots` skips robots.txt. They are offered only by the stdio server (`gidx mcp`, on a local or `--remote` index). The HTTP `/mcp` of `gidx serve` does not offer them, so a key holder cannot make the server browse URLs.
+- `urls` is a list of http(s) URLs and `sitemap` a sitemap URL; either indexes those pages as [`gidx index --urls` and `--sitemap`](cli.md#index-web-pages) do, and `ignoreRobots` skips robots.txt. They are offered only by the stdio server (`gidx mcp`, on a local or `--server` index). The HTTP `/mcp` of `gidx serve` does not offer them, so a key holder cannot make the server browse URLs.
 - `where` is a list of [`where` expressions](cli.md#gidx-find), such as `"ext=png"`.
 - For `patch` and `remove`, give ids or a nonempty array of [filter terms](server.md#patch-and-remove). All terms must match. Both tools commit before returning.
 - A `put` document has the keys of [`PutDocument`](library.md#put-and-remove). Over stdio, `file` is a path the server process can read, so an agent can index a saved tool result without sending it again. Over HTTP, a `file` is read only when its real path lies under a root given with `gidx serve --allow-root <dir>`; any other path is `invalid_input`, and with no roots every file is. A symlink that leads out of a root is refused.

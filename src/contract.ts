@@ -38,6 +38,8 @@ import type {
 } from "./store.ts";
 
 export type { Provenance } from "./store.ts";
+import { toBase64, waitForJob } from "./portable.ts";
+export { fromBase64, settled, sourceDocument, toBase64, waitForJob } from "./portable.ts";
 import { transcriberNotNamed } from "./transcriber.ts";
 
 /** Which embedder built the vectors. */
@@ -533,7 +535,7 @@ export interface IndexStatus {
 export interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
-  /** Local source preparation only. Never sent to a remote index. */
+  /** Local source preparation only. Never sent to a server. */
   readonly passageModel?: PassageModel | undefined;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
@@ -573,10 +575,6 @@ export interface Index {
   /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
   remove(selector: DocumentSelector): Promise<RemoveResult>;
 }
-
-export const toBase64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
-
-export const fromBase64 = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "base64"));
 
 const signalKey = (s: Signal): string => `${s.signal}:${s.space ?? ""}:${s.example ?? ""}`;
 
@@ -715,7 +713,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
 
   const { limit } = page;
   const pool = poolFor(limit);
-  // Each remote request respects the page limit. Apply the score floor only after fusion.
+  // Each request to a server respects the page limit. Apply the score floor only after fusion.
   const unranked = !query.words?.trim() && !resolved.length;
   const results = await settleReads(
     indexes.map(async (index, at) => {
@@ -866,22 +864,6 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   return { ...page.slice(ranked(fused)), fresh, indexes: freshness };
 }
 
-/** The source document a sync entry describes: what both the server and a caller compose its text from. */
-export function sourceDocument(d: SyncDocument): SourceDocument {
-  return {
-    id: d.id,
-    uri: d.uri,
-    path: d.id,
-    version: d.version,
-    ...(d.text !== undefined && { text: d.text }),
-    ...(d.textInViews !== undefined && { textInViews: d.textInViews }),
-    ...(d.passageTitle !== undefined && { passageTitle: d.passageTitle }),
-    ...(d.fields !== undefined && { fields: d.fields }),
-    ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
-    ...(d.provenance !== undefined && { provenance: d.provenance }),
-  };
-}
-
 function listing(docs: SourceDocument[]): SyncDocument[] {
   return docs.map((d) => {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
@@ -916,14 +898,14 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   return out;
 }
 
-/** Refuses an index that would send a document's content off this machine: a remote one, or one with a hosted space. */
+/** Refuses an index that would send a document's content off this machine: one on a server, or one with a hosted space. */
 function assertKeepsLocal(d: IndexDescription): void {
   const hosted = d.spaces.filter((s) => s.hosted !== undefined).map((s) => s.id);
   if (d.backend !== "local" || hosted.length > 0) {
     throw new GroveIndexError(
       "invalid_input",
       d.backend !== "local"
-        ? "This source's content stays on this machine; it is not sent to a remote index."
+        ? "This source's content stays on this machine; it is not sent to a server."
         : `This source's content stays on this machine; it is not sent to the hosted space ${hosted.join(", ")}.`,
       {
         hint: "Index it into a local index whose spaces are all local.",
@@ -951,29 +933,6 @@ async function loadContent(
     leftOut?.push(error.omission);
     return undefined;
   }
-}
-
-/** Polls a job until it is no longer running. */
-export async function settled(
-  status: () => Promise<IngestJobStatus>,
-  { signal }: { signal?: AbortSignal } = {},
-): Promise<IngestJobStatus> {
-  for (let ms = 20; ; ms = Math.min(ms * 2, 2000)) {
-    signal?.throwIfAborted();
-    const found = await status();
-    if (found.outcome !== "running") return found;
-    await new Promise((resolve) => setTimeout(resolve, ms));
-  }
-}
-
-/** Waits for a job of an index: it ended, or was paused. */
-export function waitForJob(
-  index: Index,
-  job: string,
-  options: { signal?: AbortSignal } = {},
-): Promise<IngestJobStatus> {
-  if (!index.job) throw new GroveIndexError("invalid_input", "This index has no ingest jobs.");
-  return settled(() => index.job!(job), options);
 }
 
 /**

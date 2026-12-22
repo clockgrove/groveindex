@@ -20,7 +20,7 @@ import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { LocalIndex } from "./local.ts";
-import { RemoteIndex } from "./remote-index.ts";
+import { GroveIndexClient } from "./client.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
@@ -54,6 +54,7 @@ import {
   parsePutBody,
   publicSurface,
   readStdin,
+  serverKey,
   type SurfaceOptions,
   mcpSetup,
   setup,
@@ -248,8 +249,8 @@ interface ServeFlags extends BlobFlags, StoreFlags {
  * The MCP endpoint is served at /mcp over the same index, behind the same key.
  */
 export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<void> {
-  if (o.remote !== undefined) {
-    throw invalid("serve opens a store directly.", "Drop --remote.");
+  if (o.server !== undefined) {
+    throw invalid("serve opens a store directly.", "Drop --server.");
   }
   const blobSource = blobSourceOptions(o);
   const allowedRoots = (o.allowRoot ?? []).map((dir) => {
@@ -361,7 +362,7 @@ function build(io: Io): Command {
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
     .option("--collection <name>", 'the collection\'s name (default "default")')
-    .option("--remote <url>", "use the GroveIndex at this URL")
+    .option("--server <url>", "use the GroveIndex server at this URL")
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
     .addOption(
@@ -493,7 +494,7 @@ function build(io: Io): Command {
     ) {
       if (!g.textUrl || !g.textModel) throw invalid("Give both --text-url and --text-model.");
       if (
-        g.remote !== undefined ||
+        g.server !== undefined ||
         g.space !== undefined ||
         (g.embedder !== "siglip2" && g.embedder !== "scripted")
       ) {
@@ -525,7 +526,7 @@ function build(io: Io): Command {
     }
     const space: unknown = g.space;
     if (typeof space === "string") {
-      if (g.remote !== undefined) throw invalid("--space applies to a local index.");
+      if (g.server !== undefined) throw invalid("--space applies to a local index.");
       g.spaces = [
         hosted(
           space,
@@ -1041,8 +1042,8 @@ function build(io: Io): Command {
         cmd: Command,
       ) => {
         const g = globals(cmd);
-        if (g.remote !== undefined) {
-          throw invalid("public search runs on this machine.", "Drop --remote.");
+        if (g.server !== undefined) {
+          throw invalid("public search runs on this machine.", "Drop --server.");
         }
         if (o.media !== "image" && o.media !== "audio" && o.media !== "video") {
           throw invalid(`--media is ${o.media}.`, "Use image, audio or video.");
@@ -1097,8 +1098,8 @@ function build(io: Io): Command {
     )
     .action(async (file: string, _o, cmd: Command) => {
       const g = globals(cmd);
-      if (g.remote !== undefined) {
-        throw invalid("save copies into this machine's folder.", "Drop --remote.");
+      if (g.server !== undefined) {
+        throw invalid("save copies into this machine's folder.", "Drop --server.");
       }
       const hit = await hitFromFile(file);
       const { saved, indexed } = await publicSurface(g).save(hit);
@@ -1226,22 +1227,15 @@ function build(io: Io): Command {
     async (o: StoreFlags, cmd: Command) => {
       const g = globals(cmd);
       const spec = storeSpecOptions(o);
-      if (spec !== undefined && g.remote !== undefined) {
-        throw invalid("--store lists a store directly.", "Drop --remote or --store.");
+      if (spec !== undefined && g.server !== undefined) {
+        throw invalid("--store lists a store directly.", "Drop --server or --store.");
       }
       let collections: CollectionInfo[];
       if (spec !== undefined) {
         collections = await listCollections(spec);
-      } else if (g.remote !== undefined) {
-        const remote = await RemoteIndex.open({
-          url: g.remote,
-          ...(g.keyEnv !== undefined && { keyVariable: g.keyEnv }),
-        });
-        try {
-          collections = await remote.collections();
-        } finally {
-          await closeIndex(remote);
-        }
+      } else if (g.server !== undefined) {
+        const client = new GroveIndexClient({ url: g.server, key: serverKey(g.keyEnv) });
+        collections = await client.collections();
       } else {
         collections = await listCollections({ dir: g.index ?? join(g.folder, ".gidx") });
       }
@@ -1313,7 +1307,7 @@ function build(io: Io): Command {
         index: openShared,
         ...folderOptions(g),
         ...(g.state !== undefined && { state: g.state }),
-        ...(g.remote === undefined && { setup: mcpSetup(g) }),
+        ...(g.server === undefined && { setup: mcpSetup(g) }),
         ...(g.models !== undefined && { models: g.models }),
         web: {
           ...(g.state !== undefined && { state: g.state }),

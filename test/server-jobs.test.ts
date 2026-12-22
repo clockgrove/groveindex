@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { type IngestJobStatus, type PutResult, waitForJob } from "../src/contract.ts";
 import { createKey } from "../src/keys.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { LocalIndex } from "../src/local.ts";
 import { startServer } from "../src/server.ts";
@@ -65,12 +65,12 @@ it("answers a large put with its job, and shows and controls jobs only to a perm
     assert.equal((await call("GET", path, undefined, key)).status, status, path);
   assert.equal((await call("POST", `/v1/jobs/${job}/restart`)).status, 404);
 
-  const remote = await RemoteIndex.open({ url, collection: "a" });
+  const remote = await openClient({ url, collection: "a" });
   const done = await waitForJob(remote, job);
   assert.deepEqual([done.outcome, done.committed, done.total], ["committed", 64, 64]);
   assert.equal((await remote.status()).documents, 64);
 
-  const other = await RemoteIndex.open({ url, collection: "b" });
+  const other = await openClient({ url, collection: "b" });
   await assert.rejects(other.job(job), { code: "invalid_input" });
 
   const cancelled = await remote.submit({ documents: { id: "late", markdown: "never" } });
@@ -85,7 +85,7 @@ it("answers a large put with its job, and shows and controls jobs only to a perm
 
 it("fails a private URL in its job without fetching it", async (t) => {
   const { url } = await served(t);
-  const remote = await RemoteIndex.open({ url, collection: "a" });
+  const remote = await openClient({ url, collection: "a" });
   const { job } = await remote.submit({
     documents: { id: "meta", url: "https://169.254.169.254/latest", mediaType: "text/plain" },
   });
@@ -105,7 +105,7 @@ it("resumes by itself after the server is killed, committing every document once
     );
     const [line] = await once(child.stdout, "data");
     const exited = once(child, "exit");
-    return { child, exited, remote: await RemoteIndex.open({ url: String(line).trim() }) };
+    return { child, exited, remote: await openClient({ url: String(line).trim() }) };
   };
   const first = await start();
   const { job } = await first.remote.submit({ documents: notes(24) });

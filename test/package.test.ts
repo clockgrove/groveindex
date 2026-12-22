@@ -170,6 +170,9 @@ describe("published tarball", { timeout: 600_000 }, () => {
       ].join("\n"),
     );
     const names = JSON.parse(node(["check.mjs"], project)) as string[];
+    const client = 'import { GroveIndexClient } from "@clockgrove/groveindex/client";';
+    const made = `${client} new GroveIndexClient({ url: "http://x", key: "k" });`;
+    node(["--input-type=module", "--eval", made], project);
     for (const name of ["openIndex", "LocalIndex", "startServer"]) {
       assert.ok(names.includes(name), `${name} not exported`);
     }
