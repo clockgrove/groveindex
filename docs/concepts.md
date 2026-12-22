@@ -172,7 +172,9 @@ The first write to each table builds a B-tree on each of these columns.
 | Sources                        | `tree`, `path`, `origin`                     |
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
 
-A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. LanceDB updates the cache indexes as entries are written. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.
+A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.
+
+LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 10 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, replaced versions stay.
 
 ### The ingest ledger
 
