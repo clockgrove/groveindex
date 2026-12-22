@@ -83,7 +83,7 @@
     "@aws-sdk/credential-provider-ini": "3.974.2",
     "@aws-sdk/lib-storage": "3.1194.0",
     "@aws-sdk/s3-request-presigner": "3.1194.0",
-    "@biomejs/biome": "2.6.10",
+    "@biomejs/biome": "2.6.11",
     "@llamaindex/liteparse": "2.26.0",
     "@mistralai/mistralai": "4.2.0",
     "@openrouter/sdk": "1.5.261",

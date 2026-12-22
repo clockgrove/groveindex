@@ -45,6 +45,10 @@ updates:
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
     groups:
+      # A Biome update can reformat code, which needs a person. Kept out of the group that merges by itself.
+      biome:
+        applies-to: version-updates
+        patterns: ["@biomejs/biome"]
       # pnpm-workspace.yaml patches this exact version, so a person finishes the update. Kept out of the group below,
       # which merges by itself.
       pinned-elsewhere:

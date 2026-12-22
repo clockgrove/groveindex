@@ -208,11 +208,7 @@ export interface QueryVectors {
 
 /** The signal a ranking carries. */
 export type SignalName =
-  | "words-image"
-  | "words-audio"
-  | "words-text"
-  | "words-fulltext"
-  | "example";
+  "words-image" | "words-audio" | "words-text" | "words-fulltext" | "example";
 
 /** One ranking: the store query and the signal, space and example it stands for. */
 export interface Ranking {
