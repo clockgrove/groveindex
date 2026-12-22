@@ -82,6 +82,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 ```sh
 gidx setup                                  # the whole local baseline
 gidx setup --json                           # the same, as JSON
+gidx setup --no-local-models                # FFmpeg and the browser alone, for a hosted embedder
 gidx setup --channel chrome                 # capture web pages with an installed Chrome
 gidx setup --connect ws://host:3000/        # a Playwright browser server
 gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
@@ -508,6 +509,9 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 
 | Option                                | Default     | What it does                                                                                                                                                           |
 | ------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--config <file>`                     | none        | The server JSON with [keys](access.md). This or `--config-json` is required.                                                                                           |
+| `--config-json <json>`                | none        | The same JSON itself, for a host that passes it as a secret in the environment.                                                                                        |
+| `--reranker <name>`                   | `bundled`   | Reorders the best text hits of the local models. `none` leaves it out.                                                                                                 |
 | `--store <root>`                      | local index | The index root, a folder or a `file://` or `s3://` URL.                                                                                                                |
 | `--store-endpoint <url>`              | none        | The S3-compatible endpoint, for example an R2 endpoint.                                                                                                                |
 | `--store-region <region>`             | none        | The S3 region.                                                                                                                                                         |
