@@ -32,10 +32,11 @@
     // https://<account id>.r2.cloudflarestorage.com
     "GROVEINDEX_STORE_ENDPOINT": "",
     "GROVEINDEX_STORE_REGION": "auto",
-    // Media read by hash, from sha256/<hash> under this root. It may be another bucket.
+    // Media read by hash, from sha256/<hash> under this root. It may be another bucket. For one in R2,
+    // set the endpoint as above and the region to auto. The server refuses them without a source.
     "GROVEINDEX_BLOB_SOURCE": "",
     "GROVEINDEX_BLOB_ENDPOINT": "",
-    "GROVEINDEX_BLOB_REGION": "auto",
+    "GROVEINDEX_BLOB_REGION": "",
     // A hosted embedder, <route>/<vendor>/<model>. Empty: the full image's local models.
     "GROVEINDEX_EMBEDDER": "",
     "GROVEINDEX_DIMENSION": "",
