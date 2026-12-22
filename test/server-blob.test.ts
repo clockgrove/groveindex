@@ -7,10 +7,10 @@ import { type StoreAdapter, StoreError } from "@clockgrove/grovestore";
 import {
   type FindResult,
   type IngestJobStatus,
-  settled,
   type SyncRequest,
   type SyncResult,
 } from "../src/contract.ts";
+import { settled } from "../src/portable.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";

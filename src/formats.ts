@@ -360,10 +360,9 @@ export function isPublicAddress(ip: string): boolean {
   return true;
 }
 
-type Lookup = (hostname: string, options: { all: true }) => Promise<LookupAddress[]>;
-
 export interface FetchPublicImageOptions {
-  lookup?: Lookup;
+  /** Resolves a host in place of the system resolver. */
+  lookup?: (hostname: string, options: { all: true }) => Promise<LookupAddress[]>;
   limit?: number;
   timeoutMs?: number;
 }
@@ -375,7 +374,8 @@ export async function fetchPublicImage(
 ): Promise<string> {
   const limit = options.limit ?? DEFAULT_BODY_LIMIT;
   const timeoutMs = options.timeoutMs ?? 30000;
-  const lookup: Lookup = options.lookup ?? ((h, o) => dns.lookup(h, o));
+  const lookup: NonNullable<FetchPublicImageOptions["lookup"]> =
+    options.lookup ?? ((h, o) => dns.lookup(h, o));
   const refuse = (why: string) =>
     invalid(`Screenshot ${url} ${why}; a screenshot is fetched only from a public https address.`);
   if (!URL.canParse(url)) throw refuse("is not a URL");

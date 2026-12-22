@@ -4,7 +4,7 @@ import { MAX_RETRIES, realSleep, type Sleep, waitMs } from "./retry.ts";
 
 async function post(ctx: RouteContext, body: unknown, sleep: Sleep): Promise<Response> {
   for (let attempt = 0; ; attempt++) {
-    const res = await ctx.fetch(`${ctx.baseURL.replace(/\/+$/, "")}/embeddings`, {
+    const res = await ctx.fetch(`${ctx.baseUrl.replace(/\/+$/, "")}/embeddings`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${ctx.key}` },
       body: JSON.stringify(body),

@@ -29,7 +29,7 @@ import { serverScope } from "./sandbox.ts";
 import { carried, type Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
-type Mcp = {
+export type Mcp = {
   (request: Request): Promise<Response>;
   forTenant?: (index: Index, state: string) => Mcp;
 };
@@ -75,7 +75,7 @@ export interface TenantOptions
   /** How long a job waits for a worker that stopped answering before another takes over, in
    * milliseconds; 60,000 when absent. */
   jobClaimMs?: number;
-  /** Told what each step of an ingest job used, once it ends. */
+  /** @internal Told what each step of an ingest job used, once it ends. */
   onStep?: (collection: string, job: string, op: Operation) => void;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];

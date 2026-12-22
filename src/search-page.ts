@@ -115,6 +115,9 @@ export async function textRows(
     });
 }
 
+/** The most characters of a text that one answer holds. */
+export const MAX_TEXT = 200_000;
+
 /** Longer than the overlap of two passages: a sixteenth of a model's window of 256 tokens. */
 const MAX_OVERLAP = 160;
 
@@ -166,7 +169,7 @@ export function textSlice(rows: Row[], request: TextRequest, overlaps: boolean):
   if (
     !Number.isSafeInteger(limit) ||
     limit < 1 ||
-    limit > 200_000 ||
+    limit > MAX_TEXT ||
     (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || view !== undefined))
   )
     throw new GroveIndexError(

@@ -1,6 +1,6 @@
 # Contributing to GroveIndex
 
-Until 1.0, GroveIndex does not accept pull requests from outside contributors: the design is still changing quickly. Issues are welcome, and so are private security reports ([SECURITY.md](SECURITY.md)).
+Issues and pull requests are welcome, and so are private security reports ([SECURITY.md](SECURITY.md)). For a larger change, open an issue first, so the approach is agreed before you write it.
 
 GroveIndex is licensed under the [MIT License](LICENSE). Contributions are accepted under the MIT License: by opening a pull request you agree that your contribution is licensed under it, and you confirm that you have the right to license it so.
 
@@ -18,7 +18,7 @@ Search the existing issues first. Each issue has a native type (`Feature`, `Task
 
 ## Releases
 
-Versions stay 0.x until the owner decides otherwise. To release, bump the version in `package.json` in a pull request, then push the tag `v<version>`. The Release workflow packs one tarball, attests it, verifies it on Linux, macOS and Windows, and publishes it only after the owner approves in the `npm-release` environment, through npm trusted publishing (no npm token). A manual run of the workflow packs, attests and verifies without publishing.
+Versions follow [semantic versioning](https://semver.org) for [what 1.x keeps stable](docs/concepts.md#what-1x-keeps-stable). To release, bump the version in `package.json` in a pull request, then push the tag `v<version>`. The Release workflow packs one tarball, attests it, verifies it on Linux, macOS and Windows, and publishes it only after the owner approves in the `npm-release` environment, through npm trusted publishing (no npm token). A manual run of the workflow packs, attests and verifies without publishing.
 
 ## Security
 

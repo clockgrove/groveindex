@@ -19,8 +19,6 @@ export interface ObjectStoreSettings {
   credentialsEnv?: CredentialsEnv;
 }
 
-type Env = Record<string, string | undefined>;
-
 /** Per URI scheme, each credential field and the object-store key LanceDB is handed it under. */
 const CREDENTIAL_KEYS: Record<
   string,
@@ -52,7 +50,7 @@ export const settingsInvalid = (
 export function credentialValues(
   scheme: string,
   credentialsEnv: CredentialsEnv | undefined,
-  env: Env,
+  env: Record<string, string | undefined>,
   what: string,
 ): Partial<Record<keyof CredentialsEnv, string>> {
   const keys = CREDENTIAL_KEYS[scheme];
@@ -86,7 +84,10 @@ export function credentialValues(
  * The storage options LanceDB is given: the endpoint and region, and the credentials the settings
  * name (credentialValues), under the keys the URI's scheme reads.
  */
-export function storageOptions(settings: ObjectStoreSettings, env: Env): Record<string, string> {
+export function storageOptions(
+  settings: ObjectStoreSettings,
+  env: Record<string, string | undefined>,
+): Record<string, string> {
   const out: Record<string, string> = {};
   if (settings.options?.endpoint !== undefined) out.endpoint = settings.options.endpoint;
   if (settings.options?.region !== undefined) out.region = settings.options.region;
@@ -99,7 +100,10 @@ export function storageOptions(settings: ObjectStoreSettings, env: Env): Record<
   return out;
 }
 
-export type StoreSpec = { memory: true } | { dir: string } | (ObjectStoreSettings & { env?: Env });
+export type StoreSpec =
+  | { memory: true }
+  | { dir: string }
+  | (ObjectStoreSettings & { env?: Record<string, string | undefined> });
 
 const serverHttp = Symbol("serverHttp");
 
@@ -115,7 +119,9 @@ export interface OpenStoreOptions {
   /** Further vector spaces, after `embedder`. */
   spaces?: Embedder[];
   fields: Fields;
+  /** @internal */
   platform?: LanceStoreOptions["platform"];
+  /** @internal */
   importLance?: LanceStoreOptions["importLance"];
 }
 

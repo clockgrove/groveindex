@@ -42,7 +42,7 @@ export interface BlobSource {
   read(sha256: string, limits?: BlobLimits): Promise<BlobRead>;
 }
 
-interface BlobLimits {
+export interface BlobLimits {
   maxBytes: number;
   signal: AbortSignal;
 }

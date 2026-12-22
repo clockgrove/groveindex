@@ -99,7 +99,7 @@ export interface SurfaceOptions {
 
 export { defaultModelsDir, defaultStateDir };
 
-type FolderOptions = Pick<
+export type FolderOptions = Pick<
   SurfaceOptions,
   "ffmpeg" | "sceneThreshold" | "frameEveryS" | "state" | "models" | "speech"
 > & {
@@ -351,7 +351,7 @@ export function mcpSetup(
     );
 }
 
-type SyncChoices = { rebuild?: boolean | undefined; wait?: boolean | undefined };
+export type SyncChoices = { rebuild?: boolean | undefined; wait?: boolean | undefined };
 const syncChoices = ({ rebuild, wait }: SyncChoices) => ({
   ...(rebuild !== undefined && { rebuild }),
   ...(wait !== undefined && { wait }),

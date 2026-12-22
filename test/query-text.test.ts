@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { LocalIndex } from "../src/index.ts";
+import { LocalIndex } from "../src/local.ts";
 import { queryText } from "../src/portable.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";

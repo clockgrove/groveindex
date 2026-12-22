@@ -9,12 +9,9 @@ export {
 export * from "./contract.ts";
 export type { ReadOptions } from "./deadline.ts";
 export { withDevice, type Device, type Provider, type Providers } from "./device.ts";
-export { CANARY_TEXT } from "./canary.ts";
-export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
-export type { IngestJobs } from "./ingest-jobs.ts";
 export { openIndex } from "./open-index.ts";
-export type { OpenIndexOptions } from "./open-index.ts";
+export type { IngestJobs, LocalIndex, OpenIndexOptions } from "./open-index.ts";
 export { GroveIndexClient } from "./client.ts";
 export type { ClientDocument, GroveIndexClientOptions } from "./client.ts";
 export { mintToken, type TokenOptions } from "./token.ts";
@@ -22,7 +19,7 @@ export type { QueryCaps } from "./query-caps.ts";
 export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
 
-export { FOLDER_FIELDS, folderSource, resolveInside } from "./folder.ts";
+export { FOLDER_FIELDS, folderSource } from "./folder.ts";
 export { FEED_FIELDS, type FeedSourceOptions, feedSource } from "./feed.ts";
 export { FORMAT_FIELDS, PUT_FORMATS, fetchPublicImage, fromFormat } from "./formats.ts";
 export type { PutFormat } from "./formats.ts";
@@ -40,20 +37,15 @@ export type {
   ViewKind,
 } from "./source.ts";
 
-export { cosine, inputsOf, normalize } from "./embedder.ts";
-export type {
-  Embedder,
-  EmbedderInput,
-  JobEmbedding,
-  JobSegment,
-  JobStatus,
-} from "./embedder.ts";
+export type { PassageModel } from "./passages.ts";
+export type { Reranker } from "./rerank.ts";
+export type { IndexFormat } from "./index-format.ts";
+export { cosine, normalize } from "./embedder.ts";
+export { inputsOf } from "./portable.ts";
+export type { Embedder, EmbedderInput, JobEmbedding, JobSegment, JobStatus } from "./embedder.ts";
 export type { Transcriber, TranscriptSegment } from "./transcriber.ts";
 export {
   AUDIO_EXTENSIONS,
-  AUDIO_RATE,
-  FFMPEG_ARGS,
-  WINDOW_S,
   audioWindows,
   decodeAudio,
   decodeWav,
@@ -62,22 +54,18 @@ export {
   resolveFfmpeg,
 } from "./audio.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
-export { assertModelFiles, loadSiglip2 } from "./siglip2.ts";
+export { loadSiglip2 } from "./siglip2.ts";
 export { loadTextModel, loadReranker } from "./text-model.ts";
 export { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 export { loadClap } from "./clap.ts";
 export { loadWhisper } from "./whisper.ts";
-export { loadParakeet, sentenceSegments } from "./sherpa.ts";
-export type { SherpaEngine } from "./sherpa.ts";
+export { loadParakeet } from "./sherpa.ts";
 export {
   chooseSpeech,
   chosenSpeech,
   DEFAULT_SPEECH_MODEL,
-  isSpeechModel,
   loadSpeech,
   SPEECH_MODELS,
-  SPEECH_TITLES,
-  speechManifest,
   speechManifests,
 } from "./speech.ts";
 export type { SpeechModelId } from "./speech.ts";
@@ -133,9 +121,7 @@ export {
 } from "./model-manifest.ts";
 export type { ModelFile, ModelManifest } from "./model-manifest.ts";
 
-export { RRF_K } from "./find.ts";
-
-export { searchPublic, fusePublic, PUBLIC_POOL_MAX } from "./public/search.ts";
+export { searchPublic, fusePublic } from "./public/search.ts";
 export type { PublicQuery, PublicResult, SearchPublicOptions, FusedHit } from "./public/search.ts";
 export { publicProviders } from "./public/providers.ts";
 export { openverseProvider } from "./public/openverse.ts";
@@ -184,59 +170,37 @@ export {
   type CaptureOptions,
   type CapturedPage,
   type Viewport,
-  DEFAULT_VIEWPORT,
-  MAX_TILES,
   pageTiles,
 } from "./web/capture.ts";
 export { playwrightCapture, type PlaywrightCaptureOptions } from "./web/playwright.ts";
 export { ScriptedCapture } from "./web/scripted-capture.ts";
-export {
-  webSource,
-  type WebSourceOptions,
-  WEB_FIELDS,
-  WEB_ORIGIN,
-  webPageDir,
-} from "./web/source.ts";
+export { webSource, type WebSourceOptions, WEB_FIELDS, WEB_ORIGIN } from "./web/source.ts";
 export { defaultStateDir, folderStatus, indexFolder, pendingFolder } from "./surface.ts";
 export type { ConversionOptions } from "./conversion.ts";
-export {
-  BASELINE_PIECES,
-  baselineReadiness,
-  browserExecutable,
-  installedFfmpegPath,
-  setupBaseline,
-} from "./baseline.ts";
-export type { SetupBaselineOptions } from "./baseline.ts";
 export { defaultModelsDir } from "./paths.ts";
 export {
   setupWeb,
   readBrowserChoice,
-  recordBrowserChoice,
   type BrowserChoice,
   type SetupWebOptions,
 } from "./web/setup.ts";
-export { WEB_USER_AGENT } from "./web/robots.ts";
 export { hostedEmbedder } from "./hosted/embedder.ts";
 export type {
   HostedDescriptor,
   HostedEmbedder,
   HostedOptions,
-  HostedSeam,
   HostedSpend,
   HostedUsage,
 } from "./hosted/embedder.ts";
-export { CATALOG, ROUTES, catalogModel, maxInputsFor } from "./hosted/catalog.ts";
-export type { CatalogModel, RouteInfo } from "./hosted/catalog.ts";
-export { HttpStatusError, rateLimitedFrom } from "./hosted/route.ts";
-export type {
-  HostedInput,
-  RouteClient,
-  RouteContext,
-  RouteCost,
-  RouteFactory,
-  RouteName,
-  RouteUsage,
-  Retention,
-} from "./hosted/route.ts";
-export { PRICES, priceOf, pricesFor } from "./hosted/prices.ts";
-export type { PriceRow, PriceUnit, Units } from "./hosted/prices.ts";
+export type { RouteName, Retention } from "./hosted/route.ts";
+export type { Units } from "./hosted/prices.ts";
+export type { ListingOmission, SidecarOmission, SourceOmission } from "./source.ts";
+export type { LoadHashes, SidecarFields } from "./store.ts";
+export type { FetchPublicImageOptions, FromFormatOptions } from "./formats.ts";
+export type { LocalEndpoint } from "./embedder.ts";
+export type { BlobLimits } from "./blob-source.ts";
+export type { FetchedPage, ProcessedPage } from "./web/capture.ts";
+export type { FolderOptions, SurfaceOptions, SyncChoices } from "./surface.ts";
+export type { Mcp, TenantOptions } from "./tenant.ts";
+export type { HostedInput } from "./hosted/route.ts";
+export type { PriceRow, PriceUnit } from "./hosted/prices.ts";

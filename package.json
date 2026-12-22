@@ -50,7 +50,8 @@
     "test": "node --test --test-concurrency=2 \"test/**/*.test.ts\"",
     "test:part": "node --test --test-concurrency=2 --test-shard",
     "pin-model": "node scripts/pin-model.ts",
-    "openapi": "node scripts/openapi.ts && biome format --write docs/openapi.json"
+    "openapi": "node scripts/openapi.ts && biome format --write docs/openapi.json",
+    "reference": "node scripts/reference.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1194.0",

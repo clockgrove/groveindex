@@ -129,7 +129,7 @@ const GATEWAY_DIMENSION: Record<string, string> = {
 
 export const gateway = sdkRoute("gateway", async (ctx) => {
   const { createGateway } = await loadPeer<typeof import("@ai-sdk/gateway")>("@ai-sdk/gateway");
-  const provider = createGateway({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
+  const provider = createGateway({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
   const size = GATEWAY_DIMENSION[ctx.vendor];
   return {
     model: textModel(provider, `${ctx.vendor}/${ctx.model}`),
@@ -148,7 +148,7 @@ export const gateway = sdkRoute("gateway", async (ctx) => {
 
 export const openai = sdkRoute("openai", async (ctx) => {
   const { createOpenAI } = await loadPeer<typeof import("@ai-sdk/openai")>("@ai-sdk/openai");
-  const provider = createOpenAI({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
+  const provider = createOpenAI({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
   return {
     model: textModel(provider, ctx.model),
     providerOptions: { openai: { dimensions: ctx.dimension } },
@@ -160,7 +160,7 @@ export const google = sdkRoute("google", async (ctx) => {
     await loadPeer<typeof import("@ai-sdk/google")>("@ai-sdk/google");
   const provider = createGoogleGenerativeAI({
     apiKey: ctx.key,
-    baseURL: ctx.baseURL,
+    baseURL: ctx.baseUrl,
     fetch: ctx.fetch,
   });
   const part = (kind: EmbedderInput, b: Uint8Array) => ({
@@ -185,8 +185,8 @@ export const google = sdkRoute("google", async (ctx) => {
 
 export const cohere = sdkRoute("cohere", async (ctx) => {
   const { createCohere } = await loadPeer<typeof import("@ai-sdk/cohere")>("@ai-sdk/cohere");
-  // The SDK posts to `${baseURL}/embed`; the catalog's host is the API root, whose v2 API it wants.
-  const root = ctx.baseURL.replace(/\/+$/, "");
+  // The SDK posts to `${baseUrl}/embed`; the catalog's host is the API root, whose v2 API it wants.
+  const root = ctx.baseUrl.replace(/\/+$/, "");
   const provider = createCohere({
     apiKey: ctx.key,
     baseURL: /\/v\d+$/.test(root) ? root : `${root}/v2`,
@@ -222,7 +222,7 @@ export const cohere = sdkRoute("cohere", async (ctx) => {
 export const voyage = sdkRoute("voyage", async (ctx) => {
   const { createVoyage } =
     await loadPeer<typeof import("voyage-ai-provider")>("voyage-ai-provider");
-  const provider = createVoyage({ apiKey: ctx.key, baseURL: ctx.baseURL, fetch: ctx.fetch });
+  const provider = createVoyage({ apiKey: ctx.key, baseURL: ctx.baseUrl, fetch: ctx.fetch });
   const info = catalogModel("voyage", ctx.vendor, ctx.model);
   if ((ctx.inputs ?? info?.inputs ?? []).includes("image")) {
     return {

@@ -27,6 +27,7 @@ import type {
   SpaceDescription,
   StatusOptions,
 } from "./contract.ts";
+import { sourceDocument } from "./portable.ts";
 import type {
   IndexHit,
   Passage,
@@ -52,7 +53,6 @@ import {
   type ListResult,
   type StoredDocument,
   fromBase64,
-  sourceDocument,
 } from "./contract.ts";
 import {
   type Embedder,
@@ -165,7 +165,9 @@ export interface LocalIndexOptions {
   bodyLimit?: number;
   lockTimeoutMs?: number;
   onProgress?: (done: number, total: number) => void;
+  /** @internal */
   platform?: SearchIndexOptions["platform"];
+  /** @internal */
   importLance?: SearchIndexOptions["importLance"];
 }
 

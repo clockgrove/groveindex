@@ -126,7 +126,7 @@ describe("mistral route", () => {
       vendor: mm.vendor,
       model: mm.model,
       dimension: mm.dimension,
-      baseURL: "https://api.mistral.ai/v1",
+      baseUrl: "https://api.mistral.ai/v1",
       fetch: fetchFn,
       inputs: ["text", "image", "video"],
     });
@@ -138,7 +138,7 @@ describe("mistral route", () => {
   });
 
   it("keeps a configured base path as given and appends only /embeddings", async () => {
-    for (const [baseURL, url] of [
+    for (const [baseUrl, url] of [
       ["https://api.mistral.ai/v1", "https://api.mistral.ai/v1/embeddings"],
       ["https://proxy.example/mistral", "https://proxy.example/mistral/embeddings"],
       ["https://proxy.example/mistral/v1/", "https://proxy.example/mistral/v1/embeddings"],
@@ -150,7 +150,7 @@ describe("mistral route", () => {
         vendor: text.vendor,
         model: text.model,
         dimension: text.dimension,
-        baseURL,
+        baseUrl,
         fetch: fetchFn,
       });
       await client.embed("text", ["a"]);

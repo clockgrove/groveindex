@@ -7,7 +7,7 @@ import { sha256Hex } from "./source.ts";
 
 export interface LocalTextOptions {
   /** OpenAI-compatible base, including any path such as /v1. */
-  baseURL: string;
+  baseUrl: string;
   model: string;
   /** Name of the environment variable containing the bearer token. */
   keyEnv?: string;
@@ -25,8 +25,8 @@ localIPs.addSubnet("192.168.0.0", 16);
 localIPs.addAddress("::1", "ipv6");
 localIPs.addSubnet("fc00::", 7, "ipv6");
 
-function destination(baseURL: string, allowPublic: boolean) {
-  const url = URL.parse(baseURL);
+function destination(baseUrl: string, allowPublic: boolean) {
+  const url = URL.parse(baseUrl);
   if (
     !url ||
     !["http:", "https:"].includes(url.protocol) ||
@@ -60,7 +60,7 @@ const batchSize = 32;
 
 /** A passage space backed by the user's OpenAI-compatible embeddings server. */
 export async function localTextEmbedder({
-  baseURL,
+  baseUrl,
   model,
   keyEnv,
   dimension,
@@ -68,7 +68,7 @@ export async function localTextEmbedder({
 }: LocalTextOptions): Promise<
   Embedder & { localEndpoint: { host: string; model: string; local: boolean } }
 > {
-  const { base, host, local } = destination(baseURL, allowPublic);
+  const { base, host, local } = destination(baseUrl, allowPublic);
   if (!model?.trim()) throw new GroveIndexError("invalid_input", "Name the text endpoint model.");
   if (dimension !== undefined && (!Number.isSafeInteger(dimension) || dimension < 1)) {
     throw new GroveIndexError("invalid_input", "The text dimension must be a positive integer.");

@@ -9,9 +9,9 @@
 
 Type "dog barking" and get the moment it barks. Hand it a photo and get the photos that look like it. Ask "the quarterly budget" and get page 4 of the PDF. GroveIndex ranks every kind of media in one list, and each hit lands on the moment that matched: a video frame, a spoken sentence, a page or a section.
 
-It is one engine with four doors: a TypeScript library, the `gidx` command line, an MCP server for agents, and an HTTP server for a shared index. It runs entirely on your machine by default. A shared index, a server and hosted models come in only when you name them.
+It runs entirely on your machine: use the `gidx` command line, give an agent its MCP tools, or call the TypeScript library. Hosted models come in only when you name them. To share one index between machines, there is also an [HTTP server](docs/server.md), which is a preview.
 
-**Status:** version 0.2.0, on npm as `@clockgrove/groveindex`. Commands, the library API, the HTTP API and the index format can change before 1.0.
+The library, the commands, the MCP tools and the local index follow semantic versioning: [what 1.x keeps stable](docs/concepts.md#what-1x-keeps-stable). The HTTP server can still change in any minor release.
 
 ## Quick start
 

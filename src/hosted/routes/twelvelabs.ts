@@ -42,7 +42,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
         throw new GroveIndexError("invalid_input", "twelvelabs embeds one input per request");
       }
       const { TwelvelabsApiClient } = await sdk();
-      const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseURL });
+      const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseUrl });
       const item = items[0] as string | Uint8Array;
       const request: Parameters<typeof client.embed.v2.create>[0] = {
         inputType: "multi_input",
@@ -70,7 +70,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
           throw new GroveIndexError("invalid_input", `twelvelabs embeds ${kind} synchronously`);
         }
         const { TwelvelabsApiClient } = await sdk();
-        const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseURL });
+        const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseUrl });
         const input = {
           mediaSource: { base64String: base64(media) },
           embeddingScope: kind === "image" ? ["asset" as const] : ["clip" as const],
@@ -89,7 +89,7 @@ export const twelvelabs: RouteFactory = (ctx) => {
       },
       async poll(job: string): Promise<RouteJobStatus> {
         const { TwelvelabsApiClient } = await sdk();
-        const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseURL });
+        const client = new TwelvelabsApiClient({ apiKey: ctx.key, baseUrl: ctx.baseUrl });
         let task: Awaited<ReturnType<typeof client.embed.v2.tasks.retrieve>>;
         try {
           task = await client.embed.v2.tasks.retrieve(job);

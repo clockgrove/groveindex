@@ -44,7 +44,7 @@ export interface HostedOptions {
   inputs?: HostedInput[];
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
-  baseURL?: string;
+  baseUrl?: string;
   region?: string;
   /** Cloudflare identifier variable names, defaulting to CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID. */
   accountIdEnv?: string;
@@ -234,7 +234,7 @@ class Hosted implements HostedEmbedder {
     }
     const known = catalogModel(route, vendor, model);
     if (route === "cloudflare") {
-      if (!known || options.baseURL !== undefined) {
+      if (!known || options.baseUrl !== undefined) {
         throw new GroveIndexError(
           "invalid_input",
           "cloudflare requires a catalog model and its fixed API endpoint",
@@ -561,7 +561,7 @@ class Hosted implements HostedEmbedder {
       model: o.model,
       dimension: this.dimension,
       retention: this.hosted.retention,
-      baseURL: o.baseURL ?? defaultBaseURL(o.route, o.region),
+      baseUrl: o.baseUrl ?? defaultBaseURL(o.route, o.region),
       fetch: readFetch(o.fetch),
       record: this.#record,
       ...(this.#seam.recordCloudflare && { recordCloudflare: this.#seam.recordCloudflare }),
@@ -578,6 +578,9 @@ class Hosted implements HostedEmbedder {
 }
 
 /** A hosted embedder: its key comes from the named environment variable, its client is built on first use. */
+export function hostedEmbedder(options: HostedOptions): HostedEmbedder;
+/** @internal */
+export function hostedEmbedder(options: HostedOptions, seam?: HostedSeam): HostedEmbedder;
 export function hostedEmbedder(options: HostedOptions, seam: HostedSeam = {}): HostedEmbedder {
   return new Hosted(options, seam);
 }

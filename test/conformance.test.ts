@@ -21,7 +21,6 @@ describe("package root", () => {
     assert.equal(calls, 0);
     for (const name of [
       "openIndex",
-      "LocalIndex",
       "GroveIndexClient",
       "startServer",
       "findAcross",
@@ -44,7 +43,6 @@ describe("package root", () => {
     ]) {
       assert.equal(typeof api[name], "function", name);
     }
-    assert.equal(typeof api.RRF_K, "number");
     assert.equal(typeof api.MODEL_MANIFEST, "object");
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.equal(pkg.exports["."], "./src/index.ts");
@@ -54,6 +52,8 @@ describe("package root", () => {
     const api: Record<string, unknown> = await import("@clockgrove/groveindex");
     for (const name of [
       "SearchIndex",
+      "LocalIndex",
+      "RRF_K",
       "LanceStore",
       "compileFilter",
       "storageOptions",

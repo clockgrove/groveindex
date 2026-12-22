@@ -2,7 +2,7 @@ import type { EmbedderInput } from "../embedder.ts";
 import type { HostedInput, Retention, RouteName } from "./route.ts";
 
 export interface RouteInfo {
-  baseURL: string;
+  baseUrl: string;
   /** Published most inputs one request may carry (see `source`). */
   maxInputs: number;
   /** How many single-request calls may run at once. */
@@ -12,73 +12,73 @@ export interface RouteInfo {
 
 export const ROUTES: Record<RouteName, RouteInfo> = {
   cloudflare: {
-    baseURL: "https://api.cloudflare.com/client/v4",
+    baseUrl: "https://api.cloudflare.com/client/v4",
     maxInputs: 1,
     concurrency: 1,
     source:
       "https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/ (one input per request here)",
   },
   openai: {
-    baseURL: "https://api.openai.com/v1",
+    baseUrl: "https://api.openai.com/v1",
     maxInputs: 2048,
     concurrency: 1,
     source:
       "https://platform.openai.com/docs/api-reference/embeddings/create (array of at most 2048)",
   },
   google: {
-    baseURL: "https://generativelanguage.googleapis.com/v1beta",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     maxInputs: 100,
     concurrency: 1,
     source: "https://ai.google.dev/api/embeddings (batchEmbedContents takes at most 100 requests)",
   },
   mistral: {
-    baseURL: "https://api.mistral.ai/v1",
+    baseUrl: "https://api.mistral.ai/v1",
     maxInputs: 32,
     concurrency: 1,
     source:
       "https://docs.mistral.ai/api/endpoint/embeddings (Mistral's API reference states no per-request limit; 32 is kept as the route's batch size)",
   },
   bedrock: {
-    baseURL: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
     maxInputs: 1,
     concurrency: 4,
     source:
       "https://docs.aws.amazon.com/nova/latest/nova2-userguide/embeddings-schema.html (one input per InvokeModel)",
   },
   cohere: {
-    baseURL: "https://api.cohere.com",
+    baseUrl: "https://api.cohere.com",
     maxInputs: 96,
     concurrency: 1,
     source: "https://docs.cohere.com/reference/embed (texts: at most 96 per call)",
   },
   voyage: {
-    baseURL: "https://api.voyageai.com/v1",
+    baseUrl: "https://api.voyageai.com/v1",
     maxInputs: 128,
     concurrency: 1,
     source:
       "voyage-ai-provider's embedding models take at most 128 values per call (maxEmbeddingsPerCall)",
   },
   jina: {
-    baseURL: "https://api.jina.ai/v1",
+    baseUrl: "https://api.jina.ai/v1",
     maxInputs: 2048,
     concurrency: 1,
     source:
       "https://jina.ai/embeddings (up to 2048 sentences per request); https://api.jina.ai/openapi.json (POST /v1/embeddings)",
   },
   twelvelabs: {
-    baseURL: "https://api.twelvelabs.io/v1.3",
+    baseUrl: "https://api.twelvelabs.io/v1.3",
     maxInputs: 1,
     concurrency: 1,
     source: "https://docs.twelvelabs.io/ (each embed task takes one input)",
   },
   gateway: {
-    baseURL: "https://ai-gateway.vercel.sh/v3/ai",
+    baseUrl: "https://ai-gateway.vercel.sh/v3/ai",
     maxInputs: 32,
     concurrency: 1,
     source: "https://vercel.com/docs/ai-gateway (the upstream vendor's limit, see GATEWAY_LIMITS)",
   },
   openrouter: {
-    baseURL: "https://openrouter.ai/api/v1",
+    baseUrl: "https://openrouter.ai/api/v1",
     maxInputs: 32,
     concurrency: 1,
     source:
@@ -91,7 +91,7 @@ export function defaultBaseURL(route: RouteName, region?: string): string {
   if (route === "bedrock" && region !== undefined && region !== "") {
     return `https://bedrock-runtime.${region}.amazonaws.com`;
   }
-  return ROUTES[route].baseURL;
+  return ROUTES[route].baseUrl;
 }
 
 /** A gateway or OpenRouter request goes to one host serving the vendor's model, and the vendor's limit applies. */

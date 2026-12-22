@@ -43,7 +43,7 @@ export interface PlaywrightCaptureOptions {
   connect?: string;
   /** A Chrome DevTools Protocol endpoint (`chromium.connectOverCDP`). */
   connectOverCDP?: string;
-  /** Tests pass a stand-in; playwright-core's `chromium` when absent. */
+  /** @internal Tests pass a stand-in; playwright-core's `chromium` when absent. */
   chromium?: ChromiumLike;
   /** The navigation timeout; 30 s when absent. */
   timeoutMs?: number;

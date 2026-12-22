@@ -40,7 +40,7 @@ import type {
 
 export type { Provenance } from "./store.ts";
 import { toBase64, waitForJob } from "./portable.ts";
-export { fromBase64, settled, sourceDocument, toBase64, waitForJob } from "./portable.ts";
+export { fromBase64, toBase64, waitForJob } from "./portable.ts";
 import { transcriberNotNamed } from "./transcriber.ts";
 
 /** Which embedder built the vectors. */

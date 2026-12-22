@@ -128,7 +128,7 @@ export const bedrock = (ctx: RouteContext): RouteClient => {
           };
     const client = new sdk.BedrockRuntimeClient({
       region,
-      endpoint: ctx.baseURL,
+      endpoint: ctx.baseUrl,
       maxAttempts: 3,
       retryMode: "standard",
       defaultsMode: "standard",

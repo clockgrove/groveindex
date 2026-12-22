@@ -172,7 +172,7 @@ describe("hosted embedders through the AI SDK routes", () => {
           vendor: c.vendor,
           model: c.model,
           dimension: c.dim,
-          baseURL: ROUTES[c.route].baseURL,
+          baseUrl: ROUTES[c.route].baseUrl,
           fetch: rec.fn,
           region: "eu-west-1",
         });

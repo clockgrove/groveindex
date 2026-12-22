@@ -174,7 +174,7 @@ export interface PublicHit extends PublicCandidate {
 }
 
 /** The User-Agent every provider request sends: names GroveIndex, its version and where to reach it. */
-export const PUBLIC_USER_AGENT = `GroveIndex/${packageVersion} (https://github.com/clockgrove/groveindex; public media search)`;
+export const PUBLIC_USER_AGENT: string = `GroveIndex/${packageVersion} (https://github.com/clockgrove/groveindex; public media search)`;
 
 /** Fetches with a 15 s timeout through ctx and throws GroveIndexError("remote_failed") on a non-2xx status. */
 /** Query parameters that carry an API key, removed from every URL GroveIndex records or reports. */

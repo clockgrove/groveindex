@@ -27,7 +27,7 @@ function mediaPart(kind: HostedInput, bytes: Uint8Array) {
 export const cloudflare: RouteFactory = (ctx) => {
   if (!ctx.cloudflare) throw new GroveIndexError("invalid_input", "missing Cloudflare gateway");
   const { accountId, gatewayId } = ctx.cloudflare;
-  const url = `${ctx.baseURL}/accounts/${accountId}/ai/run/@cf/${ctx.vendor}/${ctx.model}`;
+  const url = `${ctx.baseUrl}/accounts/${accountId}/ai/run/@cf/${ctx.vendor}/${ctx.model}`;
   const headers = new Headers({
     Authorization: `Bearer ${ctx.key}`,
     "Content-Type": "application/json",

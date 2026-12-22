@@ -21,6 +21,7 @@ import { type CollectionInfo, listCollections } from "./collections.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { LocalIndex } from "./local.ts";
 import { GroveIndexClient } from "./client.ts";
+import { MAX_TEXT } from "./search-page.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
@@ -337,7 +338,9 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       })),
   });
   io.stdout(
-    o.json ? `${JSON.stringify({ url: server.url })}\n` : `GroveIndex server at ${server.url}\n`,
+    o.json
+      ? `${JSON.stringify({ url: server.url })}\n`
+      : `GroveIndex server at ${server.url}\nThe server is a preview: its API can change in any minor release.\n`,
   );
   for (const line of early) io.stdout(`${line}\n`);
   early = undefined;
@@ -399,7 +402,7 @@ class DeviceCommand extends Command {
   }
 }
 
-function build(io: Io): Command {
+export function build(io: Io): Command {
   const program = new DeviceCommand("gidx")
     .description("Index and search a folder of images, audio and video, and web pages.")
     .version(packageVersion)
@@ -547,7 +550,7 @@ function build(io: Io): Command {
         );
       }
       g.textEndpoint = {
-        baseURL: g.textUrl,
+        baseUrl: g.textUrl,
         model: g.textModel,
         keyEnv: g.textKeyEnv,
         dimension:
@@ -981,11 +984,18 @@ function build(io: Io): Command {
     .description("read a stored document by id")
     .argument("<id>")
     .option("--where <expr>", "a field filter (repeatable)", collect)
-    .action(async (id: string, o: { where?: string[] }, cmd: Command) => {
+    .option("--text", "with its text, up to 200,000 characters")
+    .option("--offset <n>", "where in the text to start; implies --text")
+    .action(async (id: string, o: { where?: string[]; text?: true; offset?: string }, cmd) => {
       const g = globals(cmd);
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
-        const doc = await index.get({ id, ...(o.where && { where: o.where }) });
+        const offset = o.offset === undefined ? undefined : parseCount("--offset", o.offset);
+        const doc = await index.get({
+          id,
+          ...(o.where && { where: o.where }),
+          ...((o.text || offset !== undefined) && { text: { limit: MAX_TEXT, offset } }),
+        });
         print(g, doc, JSON.stringify(doc, null, 2));
       } finally {
         await closeIndex(index);
@@ -1317,7 +1327,11 @@ function build(io: Io): Command {
     },
   );
 
-  withStore(sub("serve").description("serve a folder or object store over HTTP"))
+  withStore(
+    sub("serve").description(
+      "serve a folder or object store over HTTP (preview: its API can change in any minor release)",
+    ),
+  )
     .option("--config <file>", "server JSON with keys and optional signingKeys")
     .option("--config-json <json>", "the same JSON itself, to pass as a secret in the environment")
     .addOption(

@@ -38,7 +38,7 @@ export function mistralRoute(sleep: Sleep): RouteFactory {
       // The SDK appends `v1/embeddings` to its server URL; the configured base already names the
       // API root (the default is https://api.mistral.ai/v1), so its own path is kept as given and
       // only `/embeddings` follows it, whatever that path is.
-      const base = ctx.baseURL.replace(/\/+$/, "");
+      const base = ctx.baseUrl.replace(/\/+$/, "");
       const server = new URL(base).origin;
       const toBase = (url: string) =>
         url.startsWith(`${server}/v1/`) ? `${base}/${url.slice(server.length + 4)}` : url;

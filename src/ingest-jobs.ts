@@ -3,7 +3,7 @@
  * index: how a document is submitted, embedded away from the writer, and folded into the tables.
  */
 import type { BlobSource } from "./blob-source.ts";
-import { settled } from "./contract.ts";
+import { settled } from "./portable.ts";
 import type {
   IngestRequest,
   IngestJobStatus,

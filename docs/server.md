@@ -1,5 +1,7 @@
 # HTTP server
 
+> **Preview.** The server, its HTTP API, tokens and indexes in object storage can change in any minor release. See [what 1.x keeps stable](concepts.md#what-1x-keeps-stable).
+
 The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The [GroveIndex client](library.md#the-groveindex-client) and `gidx --server` talk to it, and any HTTP client can.
 
 ## Start it
@@ -102,7 +104,7 @@ The budget is a nonnegative integer in milliseconds. Zero expires immediately. I
 
 Within `/v1`, a request that works keeps working, and answers only gain fields. Ignore a field or an error code you do not know.
 
-Every answer carries the server's GroveIndex version in the `GroveIndex-Version` header. A request may carry the caller's. The server refuses one from an incompatible version with 409 `version_unsupported`: another major version, or another minor version before 1.0. A request without the header is served.
+Every answer carries the server's GroveIndex version in the `GroveIndex-Version` header. A request may carry the caller's. The server refuses one from an incompatible version with 409 `version_unsupported`: another major or minor version. Keep a client and its server on the same minor release. A request without the header is served.
 
 ## Warm-up and health
 

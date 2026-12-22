@@ -23,7 +23,7 @@ test("aborting find disconnects the in-flight local text request", { timeout: 50
   const address = server.address();
   assert.ok(address && typeof address !== "string");
   const embedder = await localTextEmbedder({
-    baseURL: `http://127.0.0.1:${address.port}/v1`,
+    baseUrl: `http://127.0.0.1:${address.port}/v1`,
     model: "example",
     dimension: 2,
   });
