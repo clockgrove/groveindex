@@ -196,6 +196,6 @@ An empty store has no record until its first write. An existing index with a mis
 
 ## Versions
 
-GroveIndex follows [semantic versioning](https://semver.org) and is before 1.0. A minor release, such as 0.4.0, can change any part of it. A patch release, such as 0.3.1, keeps a program that uses the exports in the [reference](reference.md), the [command line](cli.md) or the [MCP tools](mcp.md#tools) working. The range `^0.3.0` takes patch releases only.
+GroveIndex follows [semantic versioning](https://semver.org) and is before 1.0. A minor release, such as 0.5.0, can change any part of it. A patch release, such as 0.4.1, keeps a program that uses the exports in the [reference](reference.md), the [command line](cli.md) or the [MCP tools](mcp.md#tools) working. The range `^0.4.0` takes patch releases only.
 
 A release that cannot read an index written by an earlier one stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
