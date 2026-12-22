@@ -263,6 +263,16 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       `bodyLimit must be an integer from 1 to ${DEFAULT_BODY_LIMIT} bytes.`,
     );
   }
+  const timeout = o.documentTimeoutMs;
+  if (
+    timeout !== undefined &&
+    (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > 600000)
+  ) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "documentTimeoutMs must be an integer from 1 to 600000 milliseconds.",
+    );
+  }
   const scraper = metricsCredentials(o.metricsKeys);
   const metrics = new ServerMetrics();
   const print = o.log ?? ((line: string) => void process.stdout.write(`${line}\n`));
@@ -360,7 +370,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }
     c.set("key", key);
     c.set("tenant", tenant);
-    await serverScope(next);
+    await serverScope(next, { timeoutMs: o.documentTimeoutMs });
   });
   app.use("/v1/indexes/:collection/:op", async (c, next) => {
     if (!permits(c.var.key, c.req.param("op"), c.req.param("collection"))) return forbidden();

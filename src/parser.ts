@@ -1,7 +1,8 @@
 /**
  * Where files reach GroveConvert. It reads them, or refuses them; nothing here or beyond tries another
- * way. A server parses files in the sandbox and Markdown sent as text in a worker thread; everything
- * else parses in this process.
+ * way. A server reads and cuts pushed files, Markdown and canonical documents in the sandbox, under
+ * its limits; Markdown and canonical documents fall back to this process only where the sandbox cannot
+ * start. Outside a server everything parses in this process.
  */
 import { extname } from "node:path";
 import { sha256Hex } from "./source.ts";
@@ -26,18 +27,29 @@ import type {
   VisionRoute,
 } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
-import { inServer, nodeRuntime, runSandbox } from "./sandbox.ts";
+import { checkCanonical } from "./canonical.ts";
+import type { Cut } from "./cut.ts";
+import type { Measure, ModelSpec, PassageModel } from "./passages.ts";
+import { documentTimeout, inServer, neverStarted, nodeRuntime, runSandbox } from "./sandbox.ts";
 
 const ext = extname(import.meta.filename);
 
 let modules: ReturnType<typeof nodeRuntime> | undefined;
 type Assets = [string, string][];
+type SentCut = { views: Cut["views"]; pictures: (Cut["pictures"][number] | null)[] };
+const receivedCut = ({ views, pictures }: SentCut): Cut => ({
+  views,
+  pictures: pictures.map((p) => p ?? undefined),
+});
 type Prepared = { mediaType: string; forecast?: Estimate };
 type Hosted = { model: string; route?: VisionRoute };
 type Extension = Pick<Converter, "id" | "revision" | "leavesMachine" | "retention" | "accepts">;
+export type CutRequest = { id: string; model?: ModelSpec };
 export type Request = { name: string } & (
   | { op: "detect" }
-  | { op: "convert"; converter?: string; hints?: Hints }
+  | { op: "convert"; converter?: string; hints?: Hints; cut?: CutRequest }
+  | { op: "markdown"; cut: CutRequest }
+  | { op: "canonical"; cut: CutRequest }
   | { op: "estimate"; converter: string }
   | { op: "prepare"; extension: Extension; hosted?: Hosted }
   | {
@@ -49,7 +61,15 @@ export type Request = { name: string } & (
     }
   | { op: "child"; hints?: Hints }
 );
-async function parse<T>(bytes: Uint8Array, request: Request): Promise<T> {
+function runtime(tokenizer?: string) {
+  modules ??= nodeRuntime(
+    ["parser-worker", "parser-work", "errors", "cut", "passages", "canonical", "version"],
+    ["@clockgrove/groveconvert", "ajv", "ajv-formats", "@huggingface/transformers"],
+  );
+  if (tokenizer === undefined) return modules;
+  return { ...modules, files: [...modules.files, [tokenizer, "/tokenizer"] as [string, string]] };
+}
+async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<T> {
   try {
     // Limit Wasm reservations to 4096 pages (256 MiB) so Node can load
     // TypeScript and start the GroveConvert worker within RLIMIT_AS.
@@ -64,10 +84,8 @@ async function parse<T>(bytes: Uint8Array, request: Request): Promise<T> {
       {
         input: bytes,
         stdin: Buffer.from(JSON.stringify(request)),
-        runtime: (modules ??= nodeRuntime(
-          ["parser-worker", "errors"],
-          ["@clockgrove/groveconvert"],
-        )),
+        timeoutMs: documentTimeout(),
+        runtime: runtime(tokenizer),
       },
     );
     if (code !== 0) throw new Error(stderr);
@@ -221,11 +239,16 @@ async function convertInSandbox(
     true,
   );
 }
-async function documentInSandbox(bytes: Uint8Array, request: Request): Promise<DocumentWithAssets> {
-  const { document, assets } = await parse<{
+async function documentInSandbox(
+  bytes: Uint8Array,
+  request: Request,
+  tokenizer?: string,
+): Promise<DocumentWithAssets & { cut?: Cut }> {
+  const { document, assets, cut } = await parse<{
     document: CanonicalDocument;
     assets: Assets;
-  }>(bytes, request);
+    cut?: SentCut;
+  }>(bytes, request, tokenizer);
   const result = new Map<string, Uint8Array>();
   for (const [hash, encoded] of assets) {
     const data = Buffer.from(encoded, "base64");
@@ -233,7 +256,7 @@ async function documentInSandbox(bytes: Uint8Array, request: Request): Promise<D
       throw new GroveIndexError("decode_failed", "Invalid conversion asset");
     result.set(hash, data);
   }
-  return { document, assets: result };
+  return { document, assets: result, ...(cut && { cut: receivedCut(cut) }) };
 }
 
 /** The media type of a file's bytes; the name decides only among text formats. */
@@ -267,9 +290,9 @@ export function convertFile(
 }
 
 /**
- * Markdown a caller sends as text. Only GroveConvert's Markdown converter reads it, in a worker
- * thread with limits. A server uses no sandbox for it: the server splits the same text in its own
- * process anyway, and one that cannot start a sandbox could take no notes at all.
+ * Markdown a caller sends as text, read in this process by GroveConvert's Markdown converter in a
+ * worker thread with limits. A server reads it in the sandbox (see `readDocument`) and comes here
+ * only where the sandbox cannot start, so that it still takes notes.
  */
 export const convertMarkdown = (markdown: string): Promise<DocumentWithAssets> =>
   convert(new Uint8Array(Buffer.from(markdown, "utf8")), {
@@ -279,3 +302,68 @@ export const convertMarkdown = (markdown: string): Promise<DocumentWithAssets> =
   });
 
 const extra = (c: Converter): Converter[] => (builtins.includes(c) ? [] : [c]);
+
+export type PushedBody =
+  { markdown: string } | { canonical: unknown } | { bytes: Uint8Array; hints: Hints };
+
+/**
+ * A pushed document read and cut into passages. A server does both in the sandbox, under its limits,
+ * loading the model's tokenizer there; Markdown and canonical documents fall back to this process
+ * only when the sandbox never started. Any other failure propagates, and bytes never fall back.
+ * Outside a server, or with a model that cannot be rebuilt in the sandbox, no cut is returned.
+ */
+export async function readDocument(
+  body: PushedBody,
+  id: string,
+  model?: PassageModel,
+): Promise<{ document: CanonicalDocument; assets: Map<string, Uint8Array>; cut?: Cut }> {
+  const inProcess = async () => {
+    if ("markdown" in body) return convertMarkdown(body.markdown);
+    if ("canonical" in body)
+      return {
+        document: checkCanonical(id, body.canonical),
+        assets: new Map<string, Uint8Array>(),
+      };
+    return convertFile(body.bytes, { hints: body.hints });
+  };
+  if (!inServer() || (model && !model.measure)) return inProcess();
+  let spec: ModelSpec | undefined;
+  let tokenizer: string | undefined;
+  if (model?.measure) {
+    const measure: Measure = model.measure;
+    if (typeof measure === "object") tokenizer = measure.tokenizer;
+    spec = {
+      window: model.window,
+      ...(model.prefix !== undefined && { prefix: model.prefix }),
+      measure: typeof measure === "object" ? { tokenizer: "/tokenizer" } : measure,
+    };
+  }
+  const cut: CutRequest = { id, ...(spec && { model: spec }) };
+  if ("bytes" in body)
+    return documentInSandbox(
+      body.bytes,
+      { op: "convert", name: "", hints: body.hints, cut },
+      tokenizer,
+    );
+  try {
+    if ("markdown" in body)
+      return await documentInSandbox(
+        new Uint8Array(Buffer.from(body.markdown, "utf8")),
+        { op: "markdown", name: "", cut },
+        tokenizer,
+      );
+    const { cut: made } = await parse<{ cut: SentCut }>(
+      new Uint8Array(Buffer.from(JSON.stringify(body.canonical), "utf8")),
+      { op: "canonical", name: "", cut },
+      tokenizer,
+    );
+    return {
+      document: body.canonical as CanonicalDocument,
+      assets: new Map(),
+      cut: receivedCut(made),
+    };
+  } catch (error) {
+    if (neverStarted(error)) return inProcess();
+    throw error;
+  }
+}

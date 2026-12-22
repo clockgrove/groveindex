@@ -75,6 +75,9 @@ export interface TenantOptions
   /** How long a job waits for a worker that stopped answering before another takes over, in
    * milliseconds; 60,000 when absent. */
   jobClaimMs?: number;
+  /** How long the sandbox may take to read one file or pushed document and cut it into passages, in
+   * milliseconds; 600,000 when absent. */
+  documentTimeoutMs?: number;
   /** @internal Told what each step of an ingest job used, once it ends. */
   onStep?: (collection: string, job: string, op: Operation) => void;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
@@ -214,19 +217,22 @@ export class Tenant {
       for (const index of tenant.indexes.values()) {
         if (index instanceof LocalIndex && index.leasedStore) tenant.stores.add(index.leasedStore);
       }
-      await serverScope(async () => {
-        for (const [collection, index] of tenant.indexes) {
-          if (!(index instanceof LocalIndex) || !index.durable) continue;
-          recordTableRequests(await import("@lancedb/lancedb"));
-          const jobs = await index.jobs({
-            ...(tenant.blobs && { blobs: tenant.blobs }),
-            ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
-            ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
-            exclusive: (work) => tenant.enqueued(work, index),
-          });
-          tenant.working.set(index, jobs);
-        }
-      });
+      await serverScope(
+        async () => {
+          for (const [collection, index] of tenant.indexes) {
+            if (!(index instanceof LocalIndex) || !index.durable) continue;
+            recordTableRequests(await import("@lancedb/lancedb"));
+            const jobs = await index.jobs({
+              ...(tenant.blobs && { blobs: tenant.blobs }),
+              ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
+              ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
+              exclusive: (work) => tenant.enqueued(work, index),
+            });
+            tenant.working.set(index, jobs);
+          }
+        },
+        { timeoutMs: o.documentTimeoutMs },
+      );
       return tenant;
     } catch (error) {
       await tenant.close();

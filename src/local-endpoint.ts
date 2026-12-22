@@ -3,6 +3,7 @@ import { readOptions } from "./deadline.ts";
 import { type Embedder, normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { loadPeer } from "./hosted/peer.ts";
+import type { PassageModel } from "./passages.ts";
 import { sha256Hex } from "./source.ts";
 
 export interface LocalTextOptions {
@@ -55,7 +56,11 @@ function destination(baseUrl: string, allowPublic: boolean) {
   return { base: url.href.replace(/\/+$/, ""), host: url.host, local };
 }
 
-const passageModel = { window: 512, count: (text: string) => Buffer.byteLength(text) };
+const passageModel: PassageModel = {
+  window: 512,
+  count: (text) => Buffer.byteLength(text),
+  measure: "bytes",
+};
 const batchSize = 32;
 
 /** A passage space backed by the user's OpenAI-compatible embeddings server. */

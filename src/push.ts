@@ -8,9 +8,9 @@ import { basename } from "node:path";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { ConvertError } from "@clockgrove/groveconvert";
 import type { PutDocument, PutOptions } from "./contract.ts";
-import { checkCanonical } from "./canonical.ts";
+import type { Cut } from "./cut.ts";
 import { GroveIndexError } from "./errors.ts";
-import { convertFile, convertMarkdown, detectFile } from "./parser.ts";
+import { detectFile, readDocument } from "./parser.ts";
 import { neverStarted } from "./sandbox.ts";
 import {
   checkDocument,
@@ -216,21 +216,26 @@ function prepare(
 export async function canonicalizePut(...args: Parameters<typeof prepare>) {
   const input = prepare(...args);
   const { doc, kind, body, assets } = input;
-  if (doc.document !== undefined) return finish(input, checkCanonical(doc.id, doc.document));
   if (kind !== "text") return finish(input);
   const type = bare(input.mediaType);
   // The declared type is the hint. An id is not a file name, so it says nothing about the type.
   const hints = { mediaType: type === "text/srt" ? "application/x-subrip" : type };
-  const { document, assets: found } = await reading(doc.id, () =>
-    doc.markdown !== undefined && type === "text/markdown"
-      ? convertMarkdown(doc.markdown)
-      : convertFile(body, { hints }),
-  );
+  const pushed =
+    doc.document !== undefined
+      ? { canonical: doc.document }
+      : doc.markdown !== undefined && type === "text/markdown"
+        ? { markdown: doc.markdown }
+        : { bytes: body, hints };
+  const {
+    document,
+    assets: found,
+    cut,
+  } = await reading(doc.id, () => readDocument(pushed, doc.id, input.model));
   for (const { id, sha256 } of document.assets) {
     const bytes = sha256 === undefined ? undefined : found.get(sha256);
     if (bytes) assets[id] = bytes;
   }
-  return finish(input, document);
+  return finish(input, document, cut);
 }
 
 function finish(
@@ -247,6 +252,7 @@ function finish(
     assets,
   }: ReturnType<typeof prepare>,
   canonical?: CanonicalDocument,
+  cut?: Cut,
 ): { source: SourceDocument; loaded: LoadedDocument } {
   if (doc.assetBytes !== undefined) {
     const known = new Set((canonical?.assets ?? []).map((a) => a.id));
@@ -262,7 +268,7 @@ function finish(
   const views: LoadedView[] = [];
   if (kind === "image") views.push({ view: "", kind: "image", image: body });
   if (kind === "audio") views.push({ view: "", kind: "audio", audio: body });
-  if (canonical !== undefined) views.push(...viewsOf(canonical, assets, doc.id, model));
+  if (canonical !== undefined) views.push(...viewsOf(canonical, assets, doc.id, model, cut));
   if (screenshot !== undefined)
     views.push({ view: "screenshot", kind: "image", image: screenshot });
 
