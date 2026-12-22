@@ -33,7 +33,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                    |
 | `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                       |
 | `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket |
-| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region                                                  |
+| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region. Only with a source                              |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                               |
 
 ## The language of recordings
