@@ -39,8 +39,10 @@ async function holding(words: string[], ...folders: string[]) {
 }
 
 /** Makes every file look as if it was written an hour ago. */
-async function age(...folders: string[]) {
-  const then = new Date(Date.now() - HOUR);
+const age = (...folders: string[]) => backdate(HOUR, ...folders);
+
+async function backdate(ms: number, ...folders: string[]) {
+  const then = new Date(Date.now() - ms);
   for (const folder of folders) {
     for (const entry of await readdir(folder, { recursive: true, withFileTypes: true })) {
       if (entry.isFile()) await utimes(join(entry.parentPath, entry.name), then, then);
@@ -141,4 +143,20 @@ test("later runs that change nothing finish removing deleted and edited text", a
   await gidx(folder, "index");
   assert.deepEqual(await versions(), settled);
   assert.equal((await gidx(folder, "find", "bridges")).hits.length > 0, true);
+});
+
+test("the conversions of a folder that no longer exists go after 30 days", async (t) => {
+  const { folder, state, gidx } = await library(t, notes);
+  const other = await tempDir("erase-gone");
+  t.after(() => cleanup(other));
+  await writeFile(join(other, "secret.md"), SECRET["secret.md"]);
+  await gidx(folder, "index");
+  await gidx(other, "index");
+  await rm(other, { recursive: true });
+  await backdate(29 * 24 * HOUR, state);
+  await gidx(folder, "index");
+  assert.equal((await holding(["zebrafish"], state)).length, 1);
+  await backdate(31 * 24 * HOUR, state);
+  await gidx(folder, "index");
+  assert.deepEqual(await holding(["zebrafish"], state), []);
 });
