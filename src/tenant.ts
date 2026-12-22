@@ -47,7 +47,14 @@ async function queried<T extends { hits: unknown[] }>(find: Promise<T>): Promise
 export interface TenantOptions
   extends Pick<
     SurfaceOptions,
-    "collection" | "embedder" | "spaces" | "models" | "speech" | "language" | "convertWith"
+    | "collection"
+    | "embedder"
+    | "spaces"
+    | "models"
+    | "speech"
+    | "language"
+    | "convertWith"
+    | "reranker"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in
@@ -85,7 +92,8 @@ function known(status: IngestJobStatus | undefined): IngestJobStatus {
   return status;
 }
 
-function serverStore(store: StoreSpec): StoreSpec {
+/** An `s3://` place without credentials of its own takes the standard AWS variables. */
+function serverStore<T extends StoreSpec | BlobSourceSettings>(store: T): T {
   if (!("uri" in store) || !store.uri.startsWith("s3://") || store.credentialsEnv !== undefined)
     return store;
   return {
@@ -128,7 +136,7 @@ export class Tenant {
     }
     const tenant = new Tenant(
       queryCaps(o.queryCaps),
-      o.blobSource && (await openBlobSource(o.blobSource)),
+      o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
     );
     try {
       if (o.store !== undefined) {
@@ -148,6 +156,7 @@ export class Tenant {
             speech: o.speech,
             language: o.language,
             convertWith: o.convertWith,
+            reranker: o.reranker,
           },
           { store },
         );

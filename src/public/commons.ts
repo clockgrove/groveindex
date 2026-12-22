@@ -12,7 +12,7 @@ import {
 export interface CommonsOptions {
   /** Defaults to process.env. */
   env?: NodeJS.ProcessEnv;
-  /** The MediaWiki API endpoint; defaults to env.GIDX_COMMONS_URL, then Wikimedia Commons. */
+  /** The MediaWiki API endpoint; defaults to env.GROVEINDEX_COMMONS_URL, then Wikimedia Commons. */
   apiUrl?: string;
 }
 
@@ -117,7 +117,8 @@ export const plain = (html: string): string => {
 
 export function commonsProvider(o: CommonsOptions = {}): PublicProvider {
   const env = o.env ?? process.env;
-  const apiUrl = o.apiUrl ?? env.GIDX_COMMONS_URL ?? "https://commons.wikimedia.org/w/api.php";
+  const apiUrl =
+    o.apiUrl ?? env.GROVEINDEX_COMMONS_URL ?? "https://commons.wikimedia.org/w/api.php";
   const headers = { "User-Agent": PUBLIC_USER_AGENT, "Api-User-Agent": PUBLIC_USER_AGENT };
 
   // Wikimedia asks for serial requests: every call joins this one chain.

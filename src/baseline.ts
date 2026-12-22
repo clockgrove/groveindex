@@ -144,6 +144,8 @@ export interface BaselineReadinessOptions {
 
 export interface SetupBaselineOptions extends BaselineReadinessOptions {
   modelsDir: string;
+  /** False installs FFmpeg and the browser alone. */
+  localModels?: boolean;
   onProgress?: (message: string) => void;
   download?: Download;
   installBrowser?: (args: string[], env: NodeJS.ProcessEnv) => Promise<void>;
@@ -376,7 +378,7 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
     ["clap", BASELINE_TITLES.clap, [pins.models.clap]],
     ["speech", speech.title, speech.manifests],
   ];
-  for (const [name, title, manifests] of models) {
+  for (const [name, title, manifests] of options.localModels === false ? [] : models) {
     say(`${name}: ${title}`);
     for (const manifest of manifests) {
       await setupModel({

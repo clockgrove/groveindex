@@ -10,7 +10,7 @@ import {
 export interface UnsplashOptions {
   /** default process.env */
   env?: NodeJS.ProcessEnv;
-  /** default env.GIDX_UNSPLASH_URL ?? "https://api.unsplash.com" */
+  /** default env.GROVEINDEX_UNSPLASH_URL ?? "https://api.unsplash.com" */
   baseUrl?: string;
 }
 
@@ -55,7 +55,7 @@ function toCandidate(p: UnsplashPhoto): PublicCandidate | undefined {
 /** Unsplash, keyed by UNSPLASH_ACCESS_KEY. All its photos share the Unsplash licence, so a request that excludes "unsplash" is answered with no hits and no request. */
 export function unsplashProvider(o: UnsplashOptions = {}): PublicProvider {
   const env = o.env ?? process.env;
-  let base = o.baseUrl ?? env.GIDX_UNSPLASH_URL ?? "https://api.unsplash.com";
+  let base = o.baseUrl ?? env.GROVEINDEX_UNSPLASH_URL ?? "https://api.unsplash.com";
   while (base.endsWith("/")) base = base.slice(0, -1);
   const variable = "UNSPLASH_ACCESS_KEY";
   const key = env[variable] || undefined;

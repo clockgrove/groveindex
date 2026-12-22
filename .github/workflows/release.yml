@@ -182,3 +182,122 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "${TAG#v}" --generate-notes --latest
+
+  # The two server images, from the tarball npm has. Each is used before it is pushed.
+  images:
+    name: ${{ matrix.image }} server image
+    needs: [pack, publish]
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [slim, full]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Download the published tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/tarball
+
+      # The full image holds about 5 GB of models, several times over while it is built.
+      - name: Make room on the disk
+        if: matrix.image == 'full'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - name: Build
+        env:
+          IMAGE: ${{ matrix.image }}
+          TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
+        run: node scripts/image.ts "$IMAGE" --tarball "$TARBALL"
+
+      - name: Let containers make user namespaces
+        run: |
+          sudo cp deploy/docker/groveindex.apparmor /etc/apparmor.d/groveindex
+          sudo apparmor_parser --replace /etc/apparmor.d/groveindex
+          echo "GROVEINDEX_APPARMOR=groveindex" >> "$GITHUB_ENV"
+
+      - name: Start it, wait until it is ready, and use it
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: node scripts/prove-image.ts "$IMAGE"
+
+      - name: Push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ matrix.image }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          tag="ghcr.io/clockgrove/groveindex:${VERSION#v}"
+          if [ "$IMAGE" = slim ]; then tag="$tag-slim"; fi
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          docker push "$tag"
+          docker image inspect "$tag" --format '{{index .RepoDigests 0}}' > "$IMAGE.txt"
+          cat "$IMAGE.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image }}
+          path: ${{ matrix.image }}.txt
+          if-no-files-found: error
+
+  # Points both templates at the images just published, in a pull request.
+  templates:
+    name: name the images in the templates
+    needs: images
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts CI, which a pull request opened by a workflow does not
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Download the digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+
+      - name: Open the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGESTS: ${{ runner.temp }}/digests
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          full="ghcr.io/clockgrove/groveindex:$version@$(cut -d@ -f2 "$DIGESTS/full.txt")"
+          slim="ghcr.io/clockgrove/groveindex:$version-slim@$(cut -d@ -f2 "$DIGESTS/slim.txt")"
+          sed -i -E "s#^FROM ghcr\.io/\S+ AS full#FROM $full AS full#; s#^FROM ghcr\.io/\S+ AS slim#FROM $slim AS slim#" deploy/cloudflare/Dockerfile
+          sed -i -E "s#^GROVEINDEX_IMAGE=.*#GROVEINDEX_IMAGE=$full#" deploy/docker/.env.example
+          branch="release/images-$version"
+          git switch --create "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --all --message "Name the $version server images in the templates"
+          git push origin "$branch"
+          gh pr create --head "$branch" --title "Name the $version server images in the templates" \
+            --body "The Cloudflare and Docker templates name the images version $version published, by digest."
+          gh workflow run ci.yml --ref "$branch"

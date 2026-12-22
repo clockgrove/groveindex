@@ -1,0 +1,53 @@
+{
+  // A GroveIndex server: this Worker, one Durable Object, and one Container behind it.
+  // Settings are here; secrets are in .dev.vars.example.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "groveindex",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  // Picks the image: slim when GROVEINDEX_EMBEDDER names a hosted embedder, else full.
+  "build": { "command": "node select-image.ts" },
+  "containers": [
+    {
+      "class_name": "GroveIndexServer",
+      "image": "./Dockerfile",
+      // The full image needs standard-2. The slim image also fits basic.
+      "instance_type": "standard-2",
+      // One server writes one index.
+      "max_instances": 1
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "SERVER", "class_name": "GroveIndexServer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroveIndexServer"] }],
+  // Created by the deploy if missing. The Container reaches it by its S3 address, below.
+  "r2_buckets": [{ "binding": "INDEX", "bucket_name": "groveindex" }],
+  "vars": {
+    // How long the Container stays up after its last request: 30s, 10m, 1h.
+    "SLEEP_AFTER": "10m",
+    // Every GROVEINDEX_*, AWS_* and CLOUDFLARE_* value that is not empty reaches the server.
+    "GROVEINDEX_STORE": "s3://groveindex/index",
+    // https://<account id>.r2.cloudflarestorage.com
+    "GROVEINDEX_STORE_ENDPOINT": "",
+    "GROVEINDEX_STORE_REGION": "auto",
+    // Media read by hash, from sha256/<hash> under this root. It may be another bucket.
+    "GROVEINDEX_BLOB_SOURCE": "",
+    "GROVEINDEX_BLOB_ENDPOINT": "",
+    "GROVEINDEX_BLOB_REGION": "auto",
+    // A hosted embedder, <route>/<vendor>/<model>. Empty: the full image's local models.
+    "GROVEINDEX_EMBEDDER": "",
+    "GROVEINDEX_DIMENSION": "",
+    // A second, text space from a hosted embedder.
+    "GROVEINDEX_SPACE": "",
+    "GROVEINDEX_SPACE_DIMENSION": "",
+    // bundled or none.
+    "GROVEINDEX_RERANKER": "",
+    // true lets hosted services keep data under their own retention terms.
+    "GROVEINDEX_ALLOW_RETENTION": "",
+    // For Workers AI through Cloudflare AI Gateway.
+    "CLOUDFLARE_ACCOUNT_ID": "",
+    "CLOUDFLARE_GATEWAY_ID": ""
+  }
+}

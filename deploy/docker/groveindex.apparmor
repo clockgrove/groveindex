@@ -1,0 +1,20 @@
+# Lets the server's container make the user namespaces its parser sandbox is built from.
+# Needed where the host restricts them, as Ubuntu does from 23.10 on:
+#   sudo cp groveindex.apparmor /etc/apparmor.d/groveindex
+#   sudo apparmor_parser --replace /etc/apparmor.d/groveindex
+# then set GROVEINDEX_APPARMOR=groveindex in .env.
+abi <abi/4.0>,
+
+profile groveindex flags=(attach_disconnected,mediate_deleted) {
+  userns,
+  capability,
+  file,
+  mount,
+  remount,
+  umount,
+  pivot_root,
+  network,
+  unix,
+  signal,
+  ptrace,
+}

@@ -54,7 +54,7 @@ const pixabayRoutes = [
 
 test("unsplash maps results, sends Client-ID and declares its rules", async () => {
   await withServer(unsplashRoutes, async (server) => {
-    const env = { GIDX_UNSPLASH_URL: server.base, UNSPLASH_ACCESS_KEY: "u-key" };
+    const env = { GROVEINDEX_UNSPLASH_URL: server.base, UNSPLASH_ACCESS_KEY: "u-key" };
     const p = unsplashProvider({ env });
     assert.deepEqual(p.credential, { variable: "UNSPLASH_ACCESS_KEY", present: true });
     assert.equal(p.paid, false);
@@ -95,7 +95,7 @@ test("unsplash maps results, sends Client-ID and declares its rules", async () =
 test("unsplash save calls download_location with the key", async () => {
   await withServer(unsplashRoutes, async (server) => {
     const p = unsplashProvider({
-      env: { GIDX_UNSPLASH_URL: server.base, UNSPLASH_ACCESS_KEY: "u-key" },
+      env: { GROVEINDEX_UNSPLASH_URL: server.base, UNSPLASH_ACCESS_KEY: "u-key" },
     });
     const [a] = await p.search({ words: "coffee", limit: 5 }, ctx);
     assert.ok(a);
@@ -118,7 +118,9 @@ test("unsplash save calls download_location with the key", async () => {
 
 test("pexels maps results and sends the key in Authorization only", async () => {
   await withServer(pexelsRoutes, async (server) => {
-    const p = pexelsProvider({ env: { GIDX_PEXELS_URL: server.base, PEXELS_API_KEY: "p-key" } });
+    const p = pexelsProvider({
+      env: { GROVEINDEX_PEXELS_URL: server.base, PEXELS_API_KEY: "p-key" },
+    });
     assert.deepEqual(p.credential, { variable: "PEXELS_API_KEY", present: true });
     assert.equal(p.paid, false);
     assert.equal(p.rules.cache, "query");
@@ -159,7 +161,7 @@ test("pexels maps results and sends the key in Authorization only", async () => 
 test("pixabay maps results and sends the key as a query parameter", async () => {
   await withServer(pixabayRoutes, async (server) => {
     const p = pixabayProvider({
-      env: { GIDX_PIXABAY_URL: server.base, PIXABAY_API_KEY: "x-key" },
+      env: { GROVEINDEX_PIXABAY_URL: server.base, PIXABAY_API_KEY: "x-key" },
     });
     assert.deepEqual(p.credential, { variable: "PIXABAY_API_KEY", present: true });
     assert.equal(p.paid, false);
@@ -197,7 +199,7 @@ test("pixabay keeps a reply for 24 hours", async () => {
   await withServer(pixabayRoutes, async (server) => {
     let clock = 1_000_000;
     const p = pixabayProvider({
-      env: { GIDX_PIXABAY_URL: server.base, PIXABAY_API_KEY: "x-key" },
+      env: { GROVEINDEX_PIXABAY_URL: server.base, PIXABAY_API_KEY: "x-key" },
       now: () => clock,
     });
     const request = { words: "flower", limit: 10 };
@@ -219,9 +221,9 @@ test("pixabay keeps a reply for 24 hours", async () => {
 test("a missing key throws credential_missing before any request", async () => {
   await withServer([], async (server) => {
     const cases = [
-      [unsplashProvider({ env: { GIDX_UNSPLASH_URL: server.base } }), "UNSPLASH_ACCESS_KEY"],
-      [pexelsProvider({ env: { GIDX_PEXELS_URL: server.base } }), "PEXELS_API_KEY"],
-      [pixabayProvider({ env: { GIDX_PIXABAY_URL: server.base } }), "PIXABAY_API_KEY"],
+      [unsplashProvider({ env: { GROVEINDEX_UNSPLASH_URL: server.base } }), "UNSPLASH_ACCESS_KEY"],
+      [pexelsProvider({ env: { GROVEINDEX_PEXELS_URL: server.base } }), "PEXELS_API_KEY"],
+      [pixabayProvider({ env: { GROVEINDEX_PIXABAY_URL: server.base } }), "PIXABAY_API_KEY"],
     ] as const;
     for (const [p, variable] of cases) {
       assert.deepEqual(p.credential, { variable, present: false });
@@ -240,9 +242,9 @@ test("a licence filter that excludes the site licence makes no request", async (
   await withServer([], async (server) => {
     const key = { UNSPLASH_ACCESS_KEY: "k", PEXELS_API_KEY: "k", PIXABAY_API_KEY: "k" };
     const providers = [
-      unsplashProvider({ env: { ...key, GIDX_UNSPLASH_URL: server.base } }),
-      pexelsProvider({ env: { ...key, GIDX_PEXELS_URL: server.base } }),
-      pixabayProvider({ env: { ...key, GIDX_PIXABAY_URL: server.base } }),
+      unsplashProvider({ env: { ...key, GROVEINDEX_UNSPLASH_URL: server.base } }),
+      pexelsProvider({ env: { ...key, GROVEINDEX_PEXELS_URL: server.base } }),
+      pixabayProvider({ env: { ...key, GROVEINDEX_PIXABAY_URL: server.base } }),
     ];
     for (const p of providers) {
       assert.deepEqual(await p.search({ words: "x", limit: 5, licences: ["cc0", "by"] }, ctx), []);
@@ -255,7 +257,7 @@ test("a licence filter that excludes the site licence makes no request", async (
 test("a dry run asks the plan with the query's licences", async () => {
   await withServer(pixabayRoutes, async (server) => {
     const providers = [
-      pixabayProvider({ env: { PIXABAY_API_KEY: "k", GIDX_PIXABAY_URL: server.base } }),
+      pixabayProvider({ env: { PIXABAY_API_KEY: "k", GROVEINDEX_PIXABAY_URL: server.base } }),
     ];
     const embedder = new ScriptedEmbedder();
     const excluded = await searchPublic(
@@ -276,7 +278,7 @@ test("an API key in the URL is never recorded or reported", async () => {
   await withServer(pixabayRoutes, async (server) => {
     const secret = "pixa-secret-key";
     const providers = [
-      pixabayProvider({ env: { PIXABAY_API_KEY: secret, GIDX_PIXABAY_URL: server.base } }),
+      pixabayProvider({ env: { PIXABAY_API_KEY: secret, GROVEINDEX_PIXABAY_URL: server.base } }),
     ];
     const r = await searchPublic(
       { words: "blossom", providers: ["pixabay"], limit: 2 },

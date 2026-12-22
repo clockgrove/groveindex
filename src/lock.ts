@@ -1,9 +1,40 @@
-import { mkdir, open, readFile, stat, unlink } from "node:fs/promises";
+import { readFileSync, readlinkSync } from "node:fs";
+import { mkdir, open, readFile, stat, unlink, utimes } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { GroveIndexError } from "./errors.ts";
 
 const STALE_EMPTY_MS = 10_000;
+/** How often a holder touches its lock, and how long an untouched one lasts. */
+const BEAT_MS = 5_000;
+const STALE_BEAT_MS = 30_000;
+
+function attempt<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
+/** When a process started, in clock ticks since boot. Only Linux says. */
+function startOf(pid: number): string {
+  const stat = attempt(() => readFileSync(`/proc/${pid}/stat`, "utf8"));
+  // The second field is the program's name in brackets, which may itself hold spaces.
+  return stat?.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? "-";
+}
+
+/**
+ * Where this process's id means something: this boot and PID namespace, or this host. A restarted
+ * container gives its server the same id again, and two containers cannot see each other's.
+ */
+const SPACE = (() => {
+  const boot = attempt(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim());
+  const namespace = attempt(() => readlinkSync("/proc/self/ns/pid"));
+  return boot && namespace ? `${boot}/${namespace}` : encodeURIComponent(hostname());
+})();
+const OWNER = `${process.pid} ${startOf(process.pid)} ${SPACE}\n`;
 
 function lockPath(storeDir: string): string {
   return join(storeDir, "write.lock");
@@ -11,14 +42,20 @@ function lockPath(storeDir: string): string {
 
 export class WriteLock {
   readonly path: string;
+  private readonly beat: NodeJS.Timeout;
   constructor(path: string) {
     this.path = path;
+    this.beat = setInterval(() => {
+      const now = new Date();
+      utimes(path, now, now).catch(() => undefined);
+    }, BEAT_MS).unref();
   }
 
   async release(): Promise<void> {
+    clearInterval(this.beat);
     try {
       const text = await retryBusy(() => readFile(this.path, "utf8"));
-      if (Number.parseInt(text.trim(), 10) !== process.pid) return;
+      if (text !== OWNER) return;
       await retryBusy(() => unlink(this.path));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
@@ -39,12 +76,12 @@ function busy(e: unknown): boolean {
 }
 
 async function retryBusy<T>(operation: () => Promise<T>): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
+  for (let tries = 1; ; tries++) {
     try {
       return await operation();
     } catch (e) {
-      if (!busy(e) || attempt >= 10) throw e;
-      await sleep(5 * attempt);
+      if (!busy(e) || tries >= 10) throw e;
+      await sleep(5 * tries);
     }
   }
 }
@@ -71,17 +108,21 @@ async function heldState(
     if (busy(e)) return { state: "held" };
     throw e;
   }
-  const pid = Number.parseInt(text.trim(), 10);
-  if (!Number.isInteger(pid) || pid <= 0) {
+  const untouchedFor = async (ms: number) => {
     try {
       const { mtimeMs } = await stat(path);
-      return { state: Date.now() - mtimeMs > STALE_EMPTY_MS ? "stale" : "held", text };
+      return { state: Date.now() - mtimeMs > ms ? ("stale" as const) : ("held" as const), text };
     } catch {
-      return { state: "free" };
+      return { state: "free" as const };
     }
-  }
-  if (pid === process.pid) return { state: "held", text };
-  return { state: alive(pid) ? "held" : "stale", text };
+  };
+  const [id = "", start = "-", space] = text.trim().split(" ");
+  const pid = Number.parseInt(id, 10);
+  if (!Number.isInteger(pid) || pid <= 0) return untouchedFor(STALE_EMPTY_MS);
+  // Another container or host holds it, so only its touches show that it lives.
+  if (space !== undefined && space !== SPACE) return untouchedFor(STALE_BEAT_MS);
+  const same = start === "-" || start === startOf(pid);
+  return { state: alive(pid) && same ? "held" : "stale", text };
 }
 
 /**
@@ -108,7 +149,7 @@ async function removeStale(path: string, staleText: string): Promise<void> {
     return;
   }
   try {
-    await handle.writeFile(`${process.pid}\n`);
+    await handle.writeFile(OWNER);
     await handle.close();
     handle = undefined;
     const now = await heldState(path);
@@ -128,11 +169,11 @@ async function removeStale(path: string, staleText: string): Promise<void> {
 export async function tryAcquireWriteLock(storeDir: string): Promise<WriteLock | undefined> {
   await mkdir(storeDir, { recursive: true });
   const path = lockPath(storeDir);
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let tries = 0; tries < 2; tries++) {
     try {
       const handle = await retryBusy(() => open(path, "wx"));
       try {
-        await handle.writeFile(`${process.pid}\n`);
+        await handle.writeFile(OWNER);
       } finally {
         await handle.close();
       }

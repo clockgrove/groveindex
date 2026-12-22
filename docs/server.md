@@ -1,8 +1,10 @@
 # HTTP server
 
-The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The remote backend (`openIndex({ backend: "remote" })`) and `gidx --server` talk to it, and any HTTP client can.
+The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The [GroveIndex client](library.md#the-groveindex-client) and `gidx --server` talk to it, and any HTTP client can.
 
 ## Start it
+
+To run the published container image, see [Run your own server](deploy.md).
 
 First [configure keys](access.md). From the command line, over a folder:
 
@@ -50,7 +52,7 @@ console.log(server.url); // http://127.0.0.1:7700
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
-A server without a key fails to start with `invalid_input`. There are no accounts or built-in TLS. Put the server behind your own TLS terminator before it leaves the machine.
+A server without a key fails to start with `invalid_input`. There are no accounts or built-in TLS. Put the server behind your own TLS terminator before it leaves the machine, as [both templates](deploy.md) do.
 
 ## Audio and hosted spaces
 

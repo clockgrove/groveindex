@@ -8,13 +8,13 @@ function userCacheDir(env: NodeJS.ProcessEnv): string {
   return join(homedir(), ".cache", "groveindex");
 }
 
-/** GroveIndex's state directory: GIDX_STATE, else the user cache folder's `groveindex`. */
+/** GroveIndex's state directory: GROVEINDEX_STATE, else the user cache folder's `groveindex`. */
 export function defaultStateDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.GIDX_STATE ? env.GIDX_STATE : userCacheDir(env);
+  return env.GROVEINDEX_STATE ? env.GROVEINDEX_STATE : userCacheDir(env);
 }
 
-/** The models folder, where `gidx setup` installs the baseline: GIDX_MODELS, else `<state>/models`. */
+/** The models folder, where `gidx setup` installs the baseline: GROVEINDEX_MODELS, else `<state>/models`. */
 export function defaultModelsDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.GIDX_MODELS) return env.GIDX_MODELS;
+  if (env.GROVEINDEX_MODELS) return env.GROVEINDEX_MODELS;
   return join(defaultStateDir(env), "models");
 }

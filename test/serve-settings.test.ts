@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { main } from "../src/cli.ts";
+import { GroveIndexClient } from "../src/client.ts";
+import { FULL_IMAGE } from "../src/serve-settings.ts";
+import { bearer, keys } from "./helpers/access.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { startS3 } from "./helpers/s3.ts";
+import { serveEnv } from "./helpers/serve.ts";
+
+const config = JSON.stringify({ keys });
+const hosted = "gateway/openai/text-embedding-3-small";
+
+async function folder(t: TestContext) {
+  const dir = await tempDir("serve-settings");
+  t.after(() => cleanup(dir));
+  return dir;
+}
+
+/** Runs `gidx serve` in this process with these variables, to the failure it starts with. */
+async function refused(t: TestContext, env: Record<string, string>, flags: string[] = []) {
+  for (const [name, value] of Object.entries(env)) {
+    const before = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+  }
+  let error = "";
+  const code = await main(["serve", "--json", ...flags], {
+    stdout: () => {},
+    stderr: (text) => {
+      error += text;
+    },
+  });
+  for (const name of Object.keys(env)) delete process.env[name];
+  assert.equal(code, 1);
+  return JSON.parse(error).error;
+}
+
+test("serve takes every setting from the environment, and loads its models at once", async (t) => {
+  const dir = await folder(t);
+  const blobs = join(dir, "blobs");
+  const sha256 = createHash("sha256").update("A stone bridge.").digest("hex");
+  await mkdir(join(blobs, "sha256"), { recursive: true });
+  await writeFile(join(blobs, "sha256", sha256), "A stone bridge.");
+  const { url } = await serveEnv(t, {
+    GROVEINDEX_CONFIG_JSON: config,
+    GROVEINDEX_STORE: join(dir, "store"),
+    GROVEINDEX_COLLECTION: "photos",
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_BLOB_SOURCE: blobs,
+    GROVEINDEX_BODY_LIMIT: "2000",
+    GROVEINDEX_PORT: "0",
+    GROVEINDEX_REGION: "",
+  });
+  const client = new GroveIndexClient({ url, key: bearer, collection: "photos" });
+  await client.put({ id: "bridge", sha256, mediaType: "text/markdown" });
+  assert.equal((await client.find({ words: "bridge" })).hits[0]?.id, "bridge");
+  await assert.rejects(client.put({ id: "big", markdown: "a".repeat(3000) }), {
+    code: "payload_too_large",
+  });
+  let status = 0;
+  for (let i = 0; i < 100 && status !== 200; i++) {
+    status = (await fetch(`${url}/readyz`)).status;
+    if (status !== 200) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(status, 200);
+});
+
+test("serve reads media from a second bucket with the store's credentials", async (t) => {
+  const { bucket, endpoint, region, credentials, put } = await startS3(t);
+  const body = "A red lantern.";
+  const sha256 = createHash("sha256").update(body).digest("hex");
+  await put(`media/sha256/${sha256}`, Buffer.from(body));
+  const { url } = await serveEnv(t, {
+    GROVEINDEX_CONFIG_JSON: config,
+    GROVEINDEX_STORE: await folder(t),
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_BLOB_SOURCE: `s3://${bucket}/media`,
+    GROVEINDEX_BLOB_ENDPOINT: endpoint,
+    GROVEINDEX_BLOB_REGION: region,
+    GROVEINDEX_PORT: "0",
+    AWS_ACCESS_KEY_ID: credentials.accessKeyId,
+    AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
+  });
+  const client = new GroveIndexClient({ url, key: bearer });
+  await client.put({ id: "a", sha256, mediaType: "text/markdown" });
+  assert.equal((await client.find({ words: "lantern" })).hits[0]?.id, "a");
+});
+
+test("a hosted embedder's key is read from one fixed variable, and runs only when named", async (t) => {
+  const dir = await folder(t);
+  const base = {
+    GROVEINDEX_CONFIG_JSON: config,
+    GROVEINDEX_STORE: join(dir, "store"),
+    GROVEINDEX_PORT: "0",
+    GROVEINDEX_EMBEDDER_KEY: "secret",
+  };
+  const { url } = await serveEnv(t, {
+    ...base,
+    GROVEINDEX_VARIANT: "slim",
+    GROVEINDEX_EMBEDDER: hosted,
+    GROVEINDEX_DIMENSION: "1536",
+  });
+  const { spaces } = await new GroveIndexClient({ url, key: bearer }).describe();
+  assert.deepEqual(
+    spaces.map((space) => [space.paid, space.hosted?.keyEnv]),
+    [[true, "GROVEINDEX_EMBEDDER_KEY"]],
+  );
+  // A key alone chooses nothing: the server wants its own models, which this folder lacks.
+  const models = join(dir, "models");
+  const error = await refused(t, { ...base, GROVEINDEX_MODELS: models });
+  assert.equal(error.code, "model_missing");
+});
+
+test("a slim server without a hosted embedder refuses to start", async (t) => {
+  const slim = { GROVEINDEX_VARIANT: "slim", GROVEINDEX_CONFIG_JSON: config };
+  const unset = await refused(t, slim);
+  assert.equal(unset.code, "invalid_input");
+  assert.deepEqual(unset.details.variables, ["GROVEINDEX_EMBEDDER", "GROVEINDEX_EMBEDDER_KEY"]);
+  const local = await refused(t, { ...slim, GROVEINDEX_EMBEDDER: "siglip2" });
+  assert.equal(local.code, "model_missing");
+  assert.equal(local.details.image, FULL_IMAGE);
+});
+
+test("the command line wins over the environment, and a bad setting is named", async (t) => {
+  const scripted = { GROVEINDEX_CONFIG_JSON: config, GROVEINDEX_EMBEDDER: "scripted" };
+  const flags = ["--body-limit", "0"];
+  const error = await refused(t, { ...scripted, GROVEINDEX_BODY_LIMIT: "1000" }, flags);
+  assert.match(error.message, /bodyLimit/);
+  const retention = await refused(t, { ...scripted, GROVEINDEX_ALLOW_RETENTION: "yes" });
+  assert.match(retention.message, /GROVEINDEX_ALLOW_RETENTION/);
+  assert.match((await refused(t, { GROVEINDEX_EMBEDDER: "scripted" })).message, /--config-json/);
+});

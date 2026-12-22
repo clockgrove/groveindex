@@ -14,7 +14,7 @@ Every command takes these. Put them before or after the command name.
 | `--server <url>`            | none                                               | Use a GroveIndex server instead of the local index.                                                                                                                                                                                                                                                  |
 | `--key-env <name>`          | `GROVEINDEX_API_KEY`                               | The environment variable that holds the server's API key.                                                                                                                                                                                                                                            |
 | `--models <dir>`            | see below                                          | Where the models are kept.                                                                                                                                                                                                                                                                           |
-| `--device <mode>`           | `GIDX_DEVICE` or `auto`                            | Local inference device (`auto` or `cpu`).                                                                                                                                                                                                                                                            |
+| `--device <mode>`           | `GROVEINDEX_DEVICE` or `auto`                      | Local inference device (`auto` or `cpu`).                                                                                                                                                                                                                                                            |
 | `--state <dir>`             | see below                                          | GroveIndex's state directory: the podcast feed cache, web captures and the browser choice.                                                                                                                                                                                                           |
 | `--embedder <name>`         | `siglip2`                                          | `siglip2`, `scripted` for an offline deterministic embedder (tests and demos), or a hosted `<route>/<vendor>/<model>`.                                                                                                                                                                               |
 | `--embedder-key-env <name>` | none                                               | The environment variable that holds the hosted embedder's key. Exactly one of this and `--embedder-profile`.                                                                                                                                                                                         |
@@ -40,9 +40,9 @@ Every command takes these. Put them before or after the command name.
 | `-V`, `--version`           |                                                    | Print the version.                                                                                                                                                                                                                                                                                   |
 | `-h`, `--help`              |                                                    | Print help, for `gidx` or one command.                                                                                                                                                                                                                                                               |
 
-By default local models try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64 and use CPU elsewhere. A provider failure produces a warning and a CPU retry. Run `gidx --device cpu index` to force CPU once or set `GIDX_DEVICE=cpu` for subsequent commands. The flag takes precedence, so `--device auto` restores automatic selection for one command.
+By default local models try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64 and use CPU elsewhere. A provider failure produces a warning and a CPU retry. Run `gidx --device cpu index` to force CPU once or set `GROVEINDEX_DEVICE=cpu` for subsequent commands. The flag takes precedence, so `--device auto` restores automatic selection for one command.
 
-The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GIDX_MODELS`, and `models` in `$GIDX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
+The state directory is the first of: `--state`, `$GROVEINDEX_STATE`, `$XDG_CACHE_HOME/groveindex`, `%LOCALAPPDATA%\groveindex` on Windows, and `~/.cache/groveindex`. The models folder is the first of: `--models`, `$GROVEINDEX_MODELS`, and `models` in `$GROVEINDEX_STATE` or the default state directory (`--state` moves only the feed cache, the web captures and the browser choice).
 
 With the default `siglip2`, the local index uses SigLIP 2 for images and [MiniLM](models.md) for document and transcript passages. A MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten fused hits before applying the limit on local words searches. Run `gidx setup` and rebuild indexes created without the text space.
 
@@ -82,6 +82,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 ```sh
 gidx setup                                  # the whole local baseline
 gidx setup --json                           # the same, as JSON
+gidx setup --no-local-models                # FFmpeg and the browser alone, for a hosted embedder
 gidx setup --channel chrome                 # capture web pages with an installed Chrome
 gidx setup --connect ws://host:3000/        # a Playwright browser server
 gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
@@ -101,7 +102,7 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 
 Everything comes to about 4.3 GB on disk with Whisper. The `speech` piece reports the chosen model's title, revision, bytes and path in `gidx status --json` and in the MCP `setup` and `status` output as `pieces.speech`. The browser's executable is pinned by sha256 per platform and checked after install. Windows x64 FFmpeg is also used on Windows on Arm. The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). A model file is downloaded from Hugging Face, and when that host fails, from the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. On an Intel Mac, setup is refused with `platform_unsupported`.
 
-The models folder is `$GIDX_MODELS`, else `models` in the state directory (`$GIDX_STATE`, else `groveindex` in the user cache folder).
+The models folder is `$GROVEINDEX_MODELS`, else `models` in the state directory (`$GROVEINDEX_STATE`, else `groveindex` in the user cache folder).
 
 `--json` prints one object:
 
@@ -180,7 +181,7 @@ A file with a video extension (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`,
 
 Every other file is a document. PDF, Word, PowerPoint, Excel, email, HTML, subtitles, CSV and Markdown are converted through GroveConvert, and plain text and JSON are read directly; its words are searched, and a hit names the page, section, slide, sheet range or moment. [Documents](documents.md#documents-in-a-folder) says how the converter is chosen and what is kept. A file no converter accepts is indexed by its text and fields, and `gidx status` lists it as a warning.
 
-`--convert-with <id>` names a converter to convert with, ahead of GroveConvert's own choice. It is repeatable. `mistral-ocr` is available: it reads its key from `MISTRAL_API_KEY` and sends the document to Mistral's service, and it runs only when named with `--allow-retention` to accept Mistral's retention terms. `--convert-with` applies to a folder only. Conversions are kept in the state directory (`--state`, `GIDX_STATE`).
+`--convert-with <id>` names a converter to convert with, ahead of GroveConvert's own choice. It is repeatable. `mistral-ocr` is available: it reads its key from `MISTRAL_API_KEY` and sends the document to Mistral's service, and it runs only when named with `--allow-retention` to accept Mistral's retention terms. `--convert-with` applies to a folder only. Conversions are kept in the state directory (`--state`, `GROVEINDEX_STATE`).
 
 Output:
 
@@ -508,6 +509,9 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 
 | Option                                | Default     | What it does                                                                                                                                                           |
 | ------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--config <file>`                     | none        | The server JSON with [keys](access.md). This or `--config-json` is required.                                                                                           |
+| `--config-json <json>`                | none        | The same JSON itself, for a host that passes it as a secret in the environment.                                                                                        |
+| `--reranker <name>`                   | `bundled`   | Reorders the best text hits of the local models. `none` leaves it out.                                                                                                 |
 | `--store <root>`                      | local index | The index root, a folder or a `file://` or `s3://` URL.                                                                                                                |
 | `--store-endpoint <url>`              | none        | The S3-compatible endpoint, for example an R2 endpoint.                                                                                                                |
 | `--store-region <region>`             | none        | The S3 region.                                                                                                                                                         |
@@ -543,19 +547,20 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 ## Environment variables
 
-| Variable                                                                                             | Read by                          | What it holds                                              |
-| ---------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                 | `--server`                       | The server's API key (rename with `--key-env`)             |
-| `GIDX_MODELS`                                                                                        | every command                    | The model folder, when `--models` is not given             |
-| `GIDX_DEVICE`                                                                                        | local inference                  | Device mode when `--device` is absent (`auto` or `cpu`)    |
-| `GIDX_STATE`                                                                                         | every command                    | The state directory, when `--state` is not given           |
-| `GROVEINDEX_FFMPEG`                                                                                  | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given            |
-| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                     | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits          |
-| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                           | `public`, `save`, `mcp --public` | The key of each keyed provider, read only when it is named |
-| `GIDX_OPENVERSE_URL`, `GIDX_COMMONS_URL`, `GIDX_UNSPLASH_URL`, `GIDX_PEXELS_URL`, `GIDX_PIXABAY_URL` | `public`, `save`, `mcp --public` | Other endpoints for the providers, such as a test server   |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                    | `serve`                          | Default S3 store credentials                               |
-| the names given to `--store-credential`                                                              | `serve`, `collections`           | Explicit S3 store credentials                              |
-| the names given to `--blob-credential`                                                               | `serve`                          | `s3://` blob source credentials                            |
+| Variable                                                                                                                           | Read by                          | What it holds                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------- |
+| `GROVEINDEX_API_KEY`                                                                                                               | `--server`                       | The server's API key (rename with `--key-env`)                                            |
+| `GROVEINDEX_<FLAG>`                                                                                                                | `serve`                          | Any flag of `serve`, such as `GROVEINDEX_STORE_ENDPOINT` ([settings](deploy.md#settings)) |
+| `GROVEINDEX_MODELS`                                                                                                                | every command                    | The model folder, when `--models` is not given                                            |
+| `GROVEINDEX_DEVICE`                                                                                                                | local inference                  | Device mode when `--device` is absent (`auto` or `cpu`)                                   |
+| `GROVEINDEX_STATE`                                                                                                                 | every command                    | The state directory, when `--state` is not given                                          |
+| `GROVEINDEX_FFMPEG`                                                                                                                | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given                                           |
+| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                   | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits                                         |
+| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                                                         | `public`, `save`, `mcp --public` | The key of each keyed provider, read only when it is named                                |
+| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `public`, `save`, `mcp --public` | Other endpoints for the providers, such as a test server                                  |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                                                  | `serve`                          | Default S3 store credentials                                                              |
+| the names given to `--store-credential`                                                                                            | `serve`, `collections`           | Explicit S3 store credentials                                                             |
+| the names given to `--blob-credential`                                                                                             | `serve`                          | `s3://` blob source credentials                                                           |
 
 ## Output and errors
 

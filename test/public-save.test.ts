@@ -32,7 +32,7 @@ async function withSetup(
   const server = await startPublicServer(routes);
   const folder = await tempDir("public-save");
   try {
-    const providers = publicProviders({ env: { ...env, GIDX_UNSPLASH_URL: server.base } });
+    const providers = publicProviders({ env: { ...env, GROVEINDEX_UNSPLASH_URL: server.base } });
     await run({ server, folder, providers });
   } finally {
     await server.close();

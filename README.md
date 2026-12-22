@@ -366,7 +366,7 @@ const token = await mintToken({
 
 For another language, generate a client from the server's OpenAPI document at `/v1/openapi.json`, or from [the copy in this repository](docs/openapi.json).
 
-An agent reaches the server through `gidx mcp --server <url>`, or with an unrestricted write key over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).
+An agent reaches the server through `gidx mcp --server <url>`, or with an unrestricted write key over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md), and [Run your own server](docs/deploy.md) for the container image, Docker and Cloudflare.
 
 ### Keep the index in object storage
 
@@ -471,7 +471,7 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 
 `gidx setup` installs and verifies the local baseline in one step. Every piece is pinned by version and sha256, and checked on install.
 
-Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere and warn before retrying on CPU if acceleration fails. Use `gidx --device cpu index` for one run or set `GIDX_DEVICE=cpu`. Check `gidx status` for each model's [execution provider](docs/models.md#hardware-acceleration).
+Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere and warn before retrying on CPU if acceleration fails. Use `gidx --device cpu index` for one run or set `GROVEINDEX_DEVICE=cpu`. Check `gidx status` for each model's [execution provider](docs/models.md#hardware-acceleration).
 
 | Model                  | For                         | Size                | Licence    |
 | ---------------------- | --------------------------- | ------------------- | ---------- |
@@ -504,6 +504,7 @@ Setup also installs FFmpeg (46 to 83 MB, by platform) and a headless browser (22
 | [Documents](docs/documents.md)             | The canonical document format, text media types, anchors and assets     |
 | [Agent push](docs/agents.md)               | Put scrape, crawl, retrieve and blob results, or a saved result by path |
 | [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, object stores, public images     |
+| [Run your own server](docs/deploy.md)      | The container image, on Docker or Cloudflare                            |
 | [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source          |
 | [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                                 |
 | [Hosted embedders](docs/hosted.md)         | Routes, models, dimensions and prices                                   |

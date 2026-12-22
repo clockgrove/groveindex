@@ -1,0 +1,114 @@
+name: Server image
+
+# Builds the slim server image from this checkout, runs it from the Compose recipe behind its TLS
+# proxy, and packs the Cloudflare template onto it. A run by hand also builds and runs the full image.
+# Not a required check. The release builds both images, proves them and publishes them (release.yml).
+on:
+  pull_request:
+    paths: ["deploy/**", "src/**", "scripts/image.ts", "scripts/prove-*.ts", "package.json", "pnpm-lock.yaml", ".github/workflows/server-image.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: server-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0" # Corepack fetches package.json's pnpm without asking
+
+jobs:
+  image:
+    name: slim image, Compose and Cloudflare templates
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Build the slim image
+        run: node scripts/image.ts slim
+
+      - name: Let containers make user namespaces
+        run: |
+          sudo cp deploy/docker/groveindex.apparmor /etc/apparmor.d/groveindex
+          sudo apparmor_parser --replace /etc/apparmor.d/groveindex
+          echo "GROVEINDEX_APPARMOR=groveindex" >> "$GITHUB_ENV"
+
+      - name: Run it as it is
+        run: node scripts/prove-image.ts slim
+
+      - name: Run it from the Compose recipe and use it over TLS
+        working-directory: deploy/docker
+        run: |
+          key=$(node ../../src/cli.ts keys new --scope write --json)
+          {
+            echo "GROVEINDEX_IMAGE=ghcr.io/clockgrove/groveindex:$(node -p 'require("../../package.json").version')-slim"
+            echo "GROVEINDEX_DOMAIN=localhost"
+            echo "GROVEINDEX_CONFIG_JSON='$(jq -c '{keys: [.entry]}' <<< "$key")'"
+            echo "GROVEINDEX_EMBEDDER=scripted"
+            echo "GROVEINDEX_APPARMOR=$GROVEINDEX_APPARMOR"
+          } > .env
+          docker compose up --detach --wait --wait-timeout 120
+          docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/root.crt"
+          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/root.crt" node ../../scripts/prove-server.ts https://localhost "$(jq -r .secret <<< "$key")"
+
+      - name: Show the servers' logs
+        if: failure()
+        working-directory: deploy/docker
+        run: docker compose logs
+
+      - name: Dry-run the Cloudflare deploy on that image
+        working-directory: deploy/cloudflare
+        run: |
+          slim="ghcr.io/clockgrove/groveindex:$(node -p 'require("../../package.json").version')-slim"
+          sed -i -E "s#^FROM ghcr\.io/\S+ AS (full|slim)#FROM $slim AS \1#" Dockerfile
+          npm ci --ignore-scripts
+          ../../node_modules/.bin/tsc --project .
+          npx wrangler deploy --dry-run
+          grep -qx "FROM full" Dockerfile
+          sed -i 's|"GROVEINDEX_EMBEDDER": ""|"GROVEINDEX_EMBEDDER": "openai/openai/text-embedding-3-small"|' wrangler.jsonc
+          npx wrangler deploy --dry-run
+          grep -qx "FROM slim" Dockerfile
+
+  full:
+    name: full image
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      # The image holds about 5 GB of models, several times over while it is built.
+      - name: Make room on the disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - name: Build the full image
+        run: node scripts/image.ts full
+
+      - name: Run it
+        run: node scripts/prove-image.ts full

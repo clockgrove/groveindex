@@ -220,8 +220,8 @@ describe("indexing podcast feeds from the command line and the MCP server", () =
 });
 
 describe("the state and models directories", () => {
-  it("take GIDX_STATE, then the user cache folder", () => {
-    assert.equal(defaultStateDir({ GIDX_STATE: "/s", XDG_CACHE_HOME: "/x" }), "/s");
+  it("take GROVEINDEX_STATE, then the user cache folder", () => {
+    assert.equal(defaultStateDir({ GROVEINDEX_STATE: "/s", XDG_CACHE_HOME: "/x" }), "/s");
     assert.equal(defaultStateDir({ XDG_CACHE_HOME: "/x" }), join("/x", "groveindex"));
     if (process.platform !== "win32") {
       assert.equal(defaultStateDir({}), join(homedir(), ".cache", "groveindex"));
@@ -229,8 +229,8 @@ describe("the state and models directories", () => {
   });
 
   it("keep the models where they were, or under the state directory", () => {
-    assert.equal(defaultModelsDir({ GIDX_MODELS: "/m", GIDX_STATE: "/s" }), "/m");
-    assert.equal(defaultModelsDir({ GIDX_STATE: "/s" }), join("/s", "models"));
+    assert.equal(defaultModelsDir({ GROVEINDEX_MODELS: "/m", GROVEINDEX_STATE: "/s" }), "/m");
+    assert.equal(defaultModelsDir({ GROVEINDEX_STATE: "/s" }), join("/s", "models"));
     assert.equal(defaultModelsDir({ XDG_CACHE_HOME: "/x" }), join("/x", "groveindex", "models"));
   });
 });

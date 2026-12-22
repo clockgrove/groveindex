@@ -67,8 +67,11 @@ it("bundles for the web from its own sources alone", async () => {
   await assert.rejects(bundle({ stdin: 'import "../src/deadline.ts";' }), /node:async_hooks/);
 });
 
-/** Runs a module in workerd on a free port; the worker may call this machine. */
-async function runWorker(t: TestContext, script: string) {
+/**
+ * Runs a module in workerd on a free port; the worker may call this machine. With a server's URL
+ * it is bound to the module as the service GROVEINDEX.
+ */
+async function runWorker(t: TestContext, script: string, server?: string) {
   const dir = await tempDir("workerd");
   await writeFile(join(dir, "worker.js"), script);
   await writeFile(
@@ -79,7 +82,9 @@ const config :Workerd.Config = (
     (name = "main", worker = (
       modules = [(name = "worker", esModule = embed "worker.js")],
       compatibilityDate = "2026-01-01",
+      bindings = [${server ? '(name = "GROVEINDEX", service = "server")' : ""}],
     )),
+    ${server ? `(name = "server", external = (address = "${new URL(server).host}", http = ())),` : ""}
     (name = "internet", network = (allow = ["public", "private"])),
   ],
   sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")],
@@ -147,6 +152,28 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
     collections: [["default", 2]],
     error: [true, "unsupported_media", "bad"],
   });
+});
+
+it("reaches a server through a service binding, which needs no address", async (t) => {
+  const server = await serve(t);
+  const { outputFiles } = await bundle({
+    stdin: `
+      import { GroveIndexClient } from "../src/client.ts";
+      export default {
+        async fetch(request, env) {
+          const client = new GroveIndexClient({
+            url: "https://groveindex.internal",
+            key: await request.text(),
+            fetch: (url, init) => env.GROVEINDEX.fetch(url, init),
+          });
+          await client.put({ id: "note", bytes: btoa("A red lantern."), mediaType: "text/plain" });
+          return Response.json((await client.find({ words: "red lantern" })).hits[0].id);
+        },
+      };`,
+  });
+  const url = await runWorker(t, outputFiles[0]!.text, server.url);
+  const response = await fetch(url, { method: "POST", body: bearer });
+  assert.equal(await response.text(), '"note"');
 });
 
 it("mints a token inside workerd that the server accepts", async (t) => {

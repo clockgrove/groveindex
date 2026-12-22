@@ -42,7 +42,7 @@ async function withServer(
 
 test("anonymous search maps results and sends no credentials", async () => {
   await withServer(async (server) => {
-    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const provider = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
     const found = await provider.search({ words: "stone bridge fog", limit: 40 }, ctx);
     assert.deepEqual(
       found.map((c) => [c.id, c.licence, c.licenceVersion]),
@@ -87,7 +87,7 @@ test("an unrecognised licence and a missing attribution are normalised", async (
   delete reply.results[3].attribution;
   delete reply.results[3].license_url;
   await withServer(async (server) => {
-    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const provider = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
     const found = await provider.search({ words: "stone bridge fog", limit: 40 }, ctx);
     assert.equal(found[3]?.licence, "unknown");
     assert.equal(found[3]?.licenceVersion, undefined);
@@ -103,7 +103,7 @@ test("credentials from the environment fetch one token and reuse it", async () =
   await withServer(async (server) => {
     const provider = openverseProvider({
       env: {
-        GIDX_OPENVERSE_URL: server.base,
+        GROVEINDEX_OPENVERSE_URL: server.base,
         OPENVERSE_CLIENT_ID: "the-id",
         OPENVERSE_CLIENT_SECRET: "the-secret",
       },
@@ -132,7 +132,7 @@ test("credentials from the environment fetch one token and reuse it", async () =
 test("only one credential stays anonymous", async () => {
   await withServer(async (server) => {
     const provider = openverseProvider({
-      env: { GIDX_OPENVERSE_URL: server.base, OPENVERSE_CLIENT_ID: "the-id" },
+      env: { GROVEINDEX_OPENVERSE_URL: server.base, OPENVERSE_CLIENT_ID: "the-id" },
     });
     await provider.search({ words: "bridge", limit: 5 }, ctx);
     assert.equal(server.requests.length, 1);
@@ -142,7 +142,7 @@ test("only one credential stays anonymous", async () => {
 
 test("licences become a license filter, unless unknown is asked for", async () => {
   await withServer(async (server) => {
-    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const provider = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
     await provider.search({ words: "x", limit: 5, licences: ["by", "cc0"] }, ctx);
     await provider.search({ words: "x", limit: 5, licences: ["unknown"] }, ctx);
     await provider.search({ words: "x", limit: 5, licences: ["by", "unknown"] }, ctx);
@@ -164,7 +164,7 @@ test("rules declare query-only caching and no hotlinking", () => {
 
 test("thumbnail returns the preview bytes", async () => {
   await withServer(async (server) => {
-    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const provider = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
     const [first] = await provider.search({ words: "bridge", limit: 5 }, ctx);
     assert.ok(first);
     const bytes = await provider.thumbnail(first, ctx);
@@ -178,7 +178,7 @@ test("thumbnail returns the preview bytes", async () => {
 test("trailing slashes on the base URL are dropped, however many", async () => {
   await withServer(async (server) => {
     const provider = openverseProvider({
-      env: { GIDX_OPENVERSE_URL: `${server.base}${"/".repeat(5000)}` },
+      env: { GROVEINDEX_OPENVERSE_URL: `${server.base}${"/".repeat(5000)}` },
     });
     const found = await provider.search({ words: "stone bridge fog", limit: 40 }, ctx);
     assert.equal(found.length, 4);
@@ -214,7 +214,7 @@ async function withAudioServer(run: (server: PublicServer) => Promise<void>) {
 
 test("audio search asks /v1/audio/ and maps duration, preview, licence and credit", async () => {
   await withAudioServer(async (server) => {
-    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const provider = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
     assert.deepEqual(provider.media, ["image", "audio"]);
     const found = await provider.search({ words: "creek", limit: 40, media: "audio" }, ctx);
     const query = new URL(server.requests[0]?.path ?? "", server.base);
@@ -250,7 +250,7 @@ test("an audio result without a landing page falls back to its Openverse page", 
   delete reply.results[0].foreign_landing_url;
   const server = await startPublicServer([{ path: "/v1/audio/", body: JSON.stringify(reply) }]);
   try {
-    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const provider = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
     const found = await provider.search({ words: "creek", limit: 5, media: "audio" }, ctx);
     assert.equal(found[0]?.landing, `https://openverse.org/audio/${AUDIO_IDS[0]}`);
   } finally {
@@ -260,7 +260,7 @@ test("an audio result without a landing page falls back to its Openverse page", 
 
 test("image results carry the Openverse credit and backlink", async () => {
   await withServer(async (server) => {
-    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const provider = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
     const found = await provider.search({ words: "bridge", limit: 5 }, ctx);
     assert.equal(found.length, 4);
     for (const c of found) {
@@ -278,11 +278,11 @@ test("preview returns the clip bytes and keeps the token off a foreign host", as
   try {
     await withAudioServer(async (server) => {
       const env = {
-        GIDX_OPENVERSE_URL: server.base,
+        GROVEINDEX_OPENVERSE_URL: server.base,
         OPENVERSE_CLIENT_ID: "the-id",
         OPENVERSE_CLIENT_SECRET: "the-secret",
       };
-      const anonymous = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+      const anonymous = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
       const keyed = openverseProvider({ env });
       const [first] = await anonymous.search({ words: "creek", limit: 5, media: "audio" }, ctx);
       assert.ok(first);
@@ -318,7 +318,7 @@ test("searchPublic ranks Openverse audio previews against the words", async () =
     const found = await searchPublic(
       { words: "tape hiss", media: "audio" },
       {
-        providers: [openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } })],
+        providers: [openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } })],
         audioEmbedder: new ScriptedAudioEmbedder(),
       },
     );
@@ -349,7 +349,7 @@ test("an audio preview reads at most PREVIEW_MAX_BYTES of a long recording", asy
     { path: "/long.mp3", contentType: "audio/mpeg", body: long },
   ]);
   try {
-    const provider = openverseProvider({ env: { GIDX_OPENVERSE_URL: server.base } });
+    const provider = openverseProvider({ env: { GROVEINDEX_OPENVERSE_URL: server.base } });
     const bytes = await provider.preview?.(
       {
         id: "x",

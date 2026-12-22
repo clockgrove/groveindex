@@ -11,7 +11,7 @@ import {
 export interface PixabayOptions {
   /** default process.env */
   env?: NodeJS.ProcessEnv;
-  /** default env.GIDX_PIXABAY_URL ?? "https://pixabay.com" */
+  /** default env.GROVEINDEX_PIXABAY_URL ?? "https://pixabay.com" */
   baseUrl?: string;
   /** Milliseconds clock for the reply cache; default Date.now. */
   now?: () => number;
@@ -54,7 +54,7 @@ function toCandidate(h: PixabayHit): PublicCandidate | undefined {
 /** Pixabay, keyed by PIXABAY_API_KEY. Its terms ask that API replies be cached for 24 hours, so replies are kept in memory by request URL for that long. All its images share the Pixabay licence, so a request that excludes "pixabay" is answered with no hits and no request. */
 export function pixabayProvider(o: PixabayOptions = {}): PublicProvider {
   const env = o.env ?? process.env;
-  let base = o.baseUrl ?? env.GIDX_PIXABAY_URL ?? "https://pixabay.com";
+  let base = o.baseUrl ?? env.GROVEINDEX_PIXABAY_URL ?? "https://pixabay.com";
   while (base.endsWith("/")) base = base.slice(0, -1);
   const now = o.now ?? Date.now;
   const variable = "PIXABAY_API_KEY";
