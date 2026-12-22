@@ -153,6 +153,11 @@ export interface LocalIndexOptions {
   store?: StoreSpec | Store;
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
+  /**
+   * Whether what these documents were indexed from is unchanged, for an index without a source;
+   * `find` and `status` report it as `fresh`. Such an index is fresh once built when absent.
+   */
+  unchanged?: (documents: SourceRow[]) => Promise<boolean>;
   readOnly?: boolean;
   /** The most bytes a pushed document's body may have; 256 MiB when absent. */
   bodyLimit?: number;
@@ -749,7 +754,9 @@ export class LocalIndex implements Index {
 
   private async fresh(): Promise<boolean> {
     if (this.o.source === undefined) {
-      return (await this.store.builtFrom(this.collection)) !== undefined;
+      if ((await this.store.builtFrom(this.collection)) === undefined) return false;
+      const { unchanged } = this.o;
+      return unchanged === undefined || unchanged(await this.store.sources(this.collection));
     }
     if ((this.anyPaid() || this.gatedTranscriber()) && !this.o.readOnly) return false;
     return (await this.engine.refresh()).fresh;
@@ -970,7 +977,10 @@ export class LocalIndex implements Index {
     const { limit, mode } = page;
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
     checkDeadline();
-    const fresh = await this.fresh();
+    // A source is refreshed from before the search; comparing a folder can run beside it.
+    const freshness = this.fresh();
+    freshness.catch(() => {});
+    if (this.o.source !== undefined) await freshness;
     checkDeadline();
     const terms = await this.terms(q);
     checkDeadline();
@@ -1102,6 +1112,7 @@ export class LocalIndex implements Index {
         return hit;
       }),
     );
+    const fresh = await freshness;
     return {
       ...continuation,
       ...(q.merge && {
@@ -1388,7 +1399,7 @@ export class LocalIndex implements Index {
           : { id: recorded.id, revision: recorded.revision, dimension: recorded.dimension },
       documents: engine.files,
       builtFrom: engine.builtFrom,
-      fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
+      fresh: this.o.source === undefined ? await this.fresh() : engine.fresh,
       ...(decoders !== undefined && { decoders }),
       ...(conversion !== undefined && { conversion }),
       ...(retention.length > 0 && { retention }),

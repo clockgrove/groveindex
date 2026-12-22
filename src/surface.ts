@@ -22,7 +22,7 @@ import { GroveIndexError } from "./errors.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
-import { FOLDER_FIELDS, folderSource } from "./folder.ts";
+import { FOLDER_FIELDS, folderMatches, folderSource } from "./folder.ts";
 import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 import type { StoreSpec } from "./open-store.ts";
 import { openIndex } from "./open-index.ts";
@@ -264,6 +264,15 @@ export async function openSurfaceIndex(
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields: SURFACE_FIELDS,
+    // A server's store is filled by its callers, not from a folder.
+    ...(store === undefined && {
+      unchanged: async (documents) => {
+        const indexed = documents.filter((d) => d.origin === "folder");
+        if (indexed.length === 0) return true;
+        // `index` may name the index of a folder other than this one, which says nothing of it.
+        return (await folderMatches(o.folder, indexed)) ?? o.index !== undefined;
+      },
+    }),
     ...(readOnly === true && { readOnly }),
   });
 }

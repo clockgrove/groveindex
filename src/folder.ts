@@ -265,6 +265,65 @@ function isLfsPointer(bytes: Uint8Array): boolean {
   );
 }
 
+/**
+ * Whether a folder still holds exactly the files a sync recorded, by path, size, modification time
+ * and public sidecar; it reads no file but sidecars and possible Git LFS pointers. Undefined when it
+ * holds none of them, so another folder may have been indexed.
+ */
+export async function folderMatches(
+  dir: string,
+  recorded: { path: string; version: string }[],
+): Promise<boolean | undefined> {
+  const versions = new Map(recorded.map((r) => [r.path, r.version]));
+  let known = 0;
+  let same = true;
+  const compare = async (relPath: string, sidecar: boolean) => {
+    const abs = join(dir, relPath);
+    const s = await stat(abs);
+    const version = versions.get(relPath);
+    if (version === undefined) {
+      const { signal } = readOptions();
+      if (!pointerSize(s.size) || !isLfsPointer(await readFile(abs, { signal }))) same = false;
+      return;
+    }
+    known++;
+    const stamp = sidecar ? (await readSidecar(abs, relPath, {}, () => {}))?.stamp : undefined;
+    if (
+      version.split(":", 2).join(":").split("+")[0] !== `${s.size}:${s.mtimeMs}` ||
+      /\+([0-9a-f]{64})$/.exec(version)?.[1] !== stamp
+    ) {
+      same = false;
+    }
+  };
+  const walk = async (rel: string): Promise<void> => {
+    checkDeadline();
+    const entries = await readdir(join(dir, rel), { withFileTypes: true });
+    const names = new Set(entries.map((e) => e.name));
+    const at = (name: string) => (rel === "" ? name : `${rel}/${name}`);
+    const files = entries.filter((e) => e.isFile() && !e.name.startsWith("."));
+    // Enough at a time to keep the file system busy, without a promise per file of a large folder.
+    for (let i = 0; i < files.length; i += 64) {
+      checkDeadline();
+      await Promise.all(
+        files.slice(i, i + 64).map((e) => compare(at(e.name), names.has(`.${e.name}.public.json`))),
+      );
+      if (!same && known > 0) return;
+    }
+    for (const e of entries) {
+      if (e.isDirectory() && !e.name.startsWith(".")) await walk(at(e.name));
+      if (!same && known > 0) return;
+    }
+  };
+  try {
+    await walk("");
+  } catch (error) {
+    // A file or folder that went away while it was compared.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    same = false;
+  }
+  return known === 0 && versions.size > 0 ? undefined : same && known === versions.size;
+}
+
 export function folderSource(
   dir: string,
   options: {

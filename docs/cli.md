@@ -280,7 +280,7 @@ Output, one line per hit: rank, id and fused score.
 
 A hit whose best view is anchored also shows that view's kind and moment, such as `transcript 0:10.0–0:15.0` for an audio file in an index with a transcriber.
 
-`note: the index is stale; run gidx index.` follows the hits when the result is not fresh.
+`note: the index is stale; run gidx index.` follows the hits when the folder changed since the last run. See [what is compared](concepts.md#sync-and-freshness).
 
 ### gidx rank
 

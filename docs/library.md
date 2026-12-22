@@ -33,6 +33,7 @@ const index = await openIndex({
 | `store`         |          | `{ memory: true }`, `{ dir }`, an object-store spec for `openStore`, or an open `Store`. Default `{ dir }`.                                       |
 | `convertWith`   |          | Ids of the converters that convert a folder's documents, besides those a call names. A hosted converter runs only when named here or in the call. |
 | `source`        |          | When given, `find` refreshes from it first and never waits for another writer.                                                                    |
+| `unchanged`     |          | For an index without a `source`: given the recorded documents, whether what they came from is unchanged. `fresh` reports the answer.              |
 | `readOnly`      |          | Never write. `find` reports whether the store is fresh for the source.                                                                            |
 | `bodyLimit`     |          | The most bytes a pushed document's body may have. Default 256 MiB (`DEFAULT_BODY_LIMIT`).                                                         |
 | `lockTimeoutMs` |          | How long a writer waits for a filesystem lock before `store_locked`. Default 60,000. S3 uses a lease instead.                                     |

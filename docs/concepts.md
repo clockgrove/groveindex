@@ -127,7 +127,11 @@ You do not hand GroveIndex every document on every run. A sync works in two step
 
 An index is fresh when it was built from the source's current state. A source that reports a commit (`head()`) records it as `builtFrom.head`, and `changedSince(commit)` lets an older build count as fresh. A source that reports uncommitted changes (`clean()` returns false) is refused with `source_unclean`. When `openIndex` is given a `source`, `find` first refreshes from it. It never waits for another writer; when one holds the lock, the result says `fresh: false`.
 
-An index without a source is fresh once any sync has run. `gidx find` prints `note: the index is stale; run gidx index.` when the result is not fresh.
+An index without a source is fresh once any sync has run, unless it is given an `unchanged` check.
+
+`gidx` and its MCP server over stdio check the indexed folder. The index is stale when a file was added, removed or renamed since the last sync, or has another size, modification time or [public sidecar](cli.md#gidx-index). The check reads no other file contents and re-indexes nothing. It covers the folder only: not feeds, not web pages, not a changed setting such as `--convert-with`. A server is never compared with a folder.
+
+`gidx find` prints `note: the index is stale; run gidx index.` when the result is not fresh.
 
 ## Origins
 
