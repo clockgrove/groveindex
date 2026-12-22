@@ -76,7 +76,10 @@ const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
 const byKey = (a: { key: string }, b: { key: string }): number =>
   a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
 
-/** Bumped whenever the tables' columns change, so tables of another layout are never opened. */
+/**
+ * Bumped whenever the tables' columns change, so tables of another layout are never opened. Bump
+ * `FORMAT_VERSION` with it, and bring older indexes along: see `test/index-layout.test.ts`.
+ */
 const LAYOUT = "4";
 
 const safe = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "_");
@@ -188,6 +191,11 @@ export class LanceStore implements Store {
   private readonly remote?: LanceCommit;
   private db: Lance.Connection | undefined;
   private readonly tables = new Map<string, Lance.Table>();
+  /**
+   * The collections known to live in this store's tables: they hold documents, or a rebuild has
+   * begun to fill them. Every write asks, and looking costs a store in a bucket several requests.
+   */
+  readonly settled = new Set<string>();
 
   private constructor(dir: string, m: LanceModules, options: LanceStoreOptions) {
     this.dir = dir;
@@ -822,7 +830,7 @@ export class LanceStore implements Store {
 
   /** Whether this collection has documents, and only in tables made for other embedders or fields. */
   async heldByAnotherLayout(tree: string): Promise<boolean> {
-    if (!(await this.format())) return false;
+    if (!(await this.guard("read"))) return false;
     checkDeadline();
     const names = (await (await this.connection()).tableNames()).filter((n) =>
       n.startsWith("sources_"),
@@ -832,10 +840,12 @@ export class LanceStore implements Store {
       const table = await this.table(name, "read");
       return ((await table?.countRows(`tree = ${sqlString(tree)}`)) ?? 0) > 0;
     };
-    if (names.includes(this.layout.sourcesName) && (await holds(this.layout.sourcesName)))
+    const own = this.layout.sourcesName;
+    if (names.includes(own) && (await holds(own))) {
+      this.settled.add(tree);
       return false;
-    for (const name of names)
-      if (name !== this.layout.sourcesName && (await holds(name))) return true;
+    }
+    for (const name of names) if (name !== own && (await holds(name))) return true;
     return false;
   }
 

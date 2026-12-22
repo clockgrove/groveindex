@@ -520,6 +520,7 @@ export async function startOver(
       }
     }
     await store.recordEmbedders(widenedRecords(built, current) ?? current);
+    if (store instanceof LanceStore) store.settled.add(tree);
   });
 }
 
@@ -800,14 +801,26 @@ export class SearchIndex {
     const built = await this.store.embedders();
     if (o.sameTablesOnly && this.store instanceof LanceStore && !this.hasEndpoint(built)) return;
     this.checkEmbedders(built);
+    if (!o.sameTablesOnly) await this.assertNotElsewhere();
   }
 
-  /** An empty answer is a mistake when the documents are there, but under other embedders. */
+  /**
+   * An empty answer is a mistake when the documents are there, but in tables made for other
+   * embedders or declared fields. So is a write, which would split the collection in two.
+   */
   async assertNotElsewhere(): Promise<void> {
     if (!(this.store instanceof LanceStore)) return;
-    const built = await this.store.embedders();
-    if (built.length === 0 || sameEmbedders(built, this.embedders.map(embedderRecord))) return;
-    if (await this.store.heldByAnotherLayout(this.tree)) this.checkEmbedders(built);
+    if (this.store.settled.has(this.tree)) return;
+    if ((await this.store.builtFrom(this.tree)) !== undefined) return;
+    if (!(await this.store.heldByAnotherLayout(this.tree))) return;
+    this.checkEmbedders(await this.store.embedders());
+    throw new GroveIndexError(
+      "index_format_unsupported",
+      `The collection "${this.tree}" at ${this.dir} was indexed with other declared fields.`,
+      {
+        hint: "Open it with the fields it was indexed with. To change them, rebuild it from its source, or use an empty store.",
+      },
+    );
   }
 
   private hasEndpoint(built: EmbedderRecord[]): boolean {
@@ -850,6 +863,9 @@ export class SearchIndex {
     if ((builtFrom !== undefined || files > 0) && this.hasEndpoint(recordedEmbedders)) {
       this.checkEmbedders(recordedEmbedders);
     }
+    // Other embedders are reported below, for the caller to compare.
+    if (files === 0 && sameEmbedders(recordedEmbedders, this.embedders.map(embedderRecord)))
+      await this.assertNotElsewhere();
     return {
       embedder: { id, revision },
       recordedEmbedder: recordedEmbedders[0] ?? null,
