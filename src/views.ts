@@ -1,5 +1,9 @@
 import { markdownToText } from "@clockgrove/groveconvert";
-import type { Anchor as CanonicalAnchor, CanonicalDocument } from "@clockgrove/groveconvert";
+import type {
+  Anchor as CanonicalAnchor,
+  CanonicalDocument,
+  Segment,
+} from "@clockgrove/groveconvert";
 import { plainDocument } from "./canonical.ts";
 import { passages, type Passage, type PassageModel } from "./passages.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -27,6 +31,20 @@ function passageAnchor({ anchors, headings }: Passage): Anchor | undefined {
   return anchors[0] && viewAnchor(anchors[0]);
 }
 
+/** The document with line breaks in place of what was said, which keeps the offsets of its other segments. */
+function without(doc: CanonicalDocument, spoken: Uint8Array, segments: Segment[]) {
+  const { markdown } = doc;
+  let rest = "";
+  for (let from = 0; from < markdown.length; ) {
+    const said = spoken[from];
+    const end = spoken.indexOf(said ? 0 : 1, from);
+    const to = end < 0 ? markdown.length : end;
+    rest += said ? "\n".repeat(to - from) : markdown.slice(from, to);
+    from = to;
+  }
+  return { ...doc, markdown: rest, segments };
+}
+
 export function viewsOf(
   doc: CanonicalDocument,
   assetBytes: Record<string, Uint8Array> = {},
@@ -39,9 +57,16 @@ export function viewsOf(
   const views: LoadedView[] = [];
 
   // What was said is found at its moment, so each timed segment is a view of its own.
-  for (const { start, end, anchors } of doc.segments) {
+  const untimed: Segment[] = [];
+  const spoken = new Uint8Array(markdown.length);
+  for (const segment of doc.segments) {
+    const { start, end, anchors } = segment;
     const time = anchors.map((a) => anchorById.get(a)).find((a) => a?.startS !== undefined);
-    if (!time) continue;
+    if (!time) {
+      untimed.push(segment);
+      continue;
+    }
+    spoken.fill(1, start, end);
     const said = plainDocument(markdownToText(markdown.slice(start, end)));
     for (const { plain, context } of passages(said, [title], model)) {
       const view = `t${views.length}`;
@@ -49,11 +74,14 @@ export function viewsOf(
     }
   }
 
-  const cut = views.length > 0 ? [] : passages(doc, [title], model).filter((p) => !p.path.length);
+  // The text around it is cut as any other text.
+  const around = views.length > 0 ? without(doc, spoken, untimed) : doc;
+  const cut = passages(around, [title], model).filter((p) => !p.path.length);
   const places = cut.map((p) => ({ ...p, anchor: passageAnchor(p) }));
   let cells = 0;
   let texts = 0;
-  for (const { text, plain, context, anchor } of places) {
+  for (const { text: cutText, plain, context, anchor } of places) {
+    const text = around === doc ? cutText : cutText.replace(/^\n+/, "").replace(/\n{3,}/g, "\n\n");
     const view = anchor && "sheet" in anchor ? `r${cells++}` : `m${texts++}`;
     views.push({
       view,

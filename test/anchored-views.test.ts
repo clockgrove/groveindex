@@ -50,6 +50,37 @@ const invalid = (e: unknown) => {
   return true;
 };
 
+it("finds the text around a transcript as well as what was said", async () => {
+  const lines = ["Anna: hello there", "Ben: a lantern"];
+  const markdown = `# Episode 5\n\nAn introduction about copper.\n\n## Transcript\n\n${lines.join("\n\n")}\n\n## Links\n\nThe harbour page.\n`;
+  const document = {
+    ...wrapMarkdown(markdown),
+    anchors: lines.map((_, i) => ({ id: `t${i}`, startS: i, endS: i + 1 })),
+    segments: lines.map((line, i) => {
+      const start = markdown.indexOf(line);
+      return { start, end: start + line.length, anchors: [`t${i}`] };
+    }),
+  };
+  checkCanonical("episode", document);
+  assert.deepEqual(
+    viewsOf(document, {}, "episode").map(({ kind, text, anchor }) => ({ kind, text, anchor })),
+    [
+      { kind: "transcript", text: lines[0], anchor: { startS: 0, endS: 1 } },
+      { kind: "transcript", text: lines[1], anchor: { startS: 1, endS: 2 } },
+      {
+        kind: "text",
+        text: "# Episode 5\n\nAn introduction about copper.",
+        anchor: { section: ["Episode 5"] },
+      },
+      {
+        kind: "text",
+        text: "## Transcript\n\n## Links\n\nThe harbour page.",
+        anchor: { section: ["Episode 5", "Links"] },
+      },
+    ],
+  );
+});
+
 describe("markdown views", () => {
   it("anchors a hit to its heading path and keeps the whole file as the document text", async () => {
     const index = await open();
