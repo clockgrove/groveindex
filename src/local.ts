@@ -86,6 +86,7 @@ import {
   type QueryVectors,
   rankAcross,
   rankedLists,
+  bestWithin,
   rowsWithin,
   rankingsFor,
   SearchIndex,
@@ -1102,14 +1103,30 @@ export class LocalIndex implements Index {
 
     checkDeadline();
     const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
+    const chosen = this.o.reranker;
+    const classify =
+      words &&
+      !examples.length &&
+      !q.merge &&
+      (chosen?.hosted !== undefined || !this.spaces.some(hostedOf))
+        ? chosen
+        : undefined;
     const rankings = rankingsFor(
       this.spaces,
       mode === "vector" ? "" : words,
       vectors,
-      poolFor(candidateLimit),
+      poolFor(
+        Math.max(
+          candidateLimit,
+          (classify?.passages ?? 1) > 1
+            ? (classify?.documents ?? RERANK_LIMIT) * (classify?.passages ?? 1)
+            : 0,
+        ),
+      ),
     );
     const asked = [{ store: this.store, filter: terms }];
     let ranked: Hit[];
+    let lists: Hit[][] = [];
     let total: number | undefined;
     const signals = new Map<string, Signal[]>();
     if (rankings.length === 0 && mode === "vector") {
@@ -1127,7 +1144,7 @@ export class LocalIndex implements Index {
       if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
-      const lists = await rankedLists(asked, rankings, fields);
+      lists = await rankedLists(asked, rankings, fields);
       ranked = fuseInputs(lists, rankings);
       lists.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
@@ -1142,14 +1159,6 @@ export class LocalIndex implements Index {
       });
     }
     checkDeadline();
-    const chosen = this.o.reranker;
-    const classify =
-      words &&
-      !examples.length &&
-      !q.merge &&
-      (chosen?.hosted !== undefined || !this.spaces.some(hostedOf))
-        ? chosen
-        : undefined;
     const documents = bestViewPerDocument(ranked);
     // Rerank the same leading window before slicing any page.
     const resolved = new Map<Hit, Hit["row"]>();
@@ -1159,13 +1168,11 @@ export class LocalIndex implements Index {
       const groups = await Promise.all(
         documents.slice(0, classify.documents ?? RERANK_LIMIT).map(async (hit) => {
           const row = await hitRow([this.store], hit.row);
-          const more =
-            perDocument > 1
-              ? (await rowsWithin(asked[0]!, row.id, rankings, fields, perDocument))
-                  .filter((h) => h.row.key !== row.key && h.row.text !== undefined)
-                  .slice(0, perDocument - 1)
-                  .map((h) => h.row)
-              : [];
+          const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
+          const more = bestWithin(own, perDocument)
+            .map((h) => h.row)
+            .filter((r) => r.key !== row.key && r.text !== undefined)
+            .slice(0, perDocument - 1);
           return [row, ...more].map((row, i) => {
             const own = i === 0 ? hit : { ...hit, row };
             resolved.set(own, row);
