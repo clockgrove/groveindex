@@ -481,7 +481,7 @@ export class CommitJournal {
   async commit(steps: CommitStep[], mode: "acquire" | "held" = "acquire", origin?: CommitLayout) {
     if (this.active) throw new Error("Concurrent journal access");
     this.active = true;
-    let replaying = false;
+    let own: z.infer<typeof batch> | undefined;
     try {
       const work = z.array(step).parse(steps);
       if (mode === "held") await this.lease.beforeStep(this.epoch);
@@ -519,16 +519,11 @@ export class CommitJournal {
       };
       await this.prepare(state.versions, state.pending);
       await this.save(state);
-      replaying = true;
+      own = state.pending;
       await this.replay(state);
     } catch (error) {
       if (!(error instanceof CheckpointTooLarge)) this.destroy();
-      if (
-        replaying &&
-        this.mutated &&
-        error instanceof GroveIndexError &&
-        error.code === "store_locked"
-      )
+      if (own?.next && error instanceof GroveIndexError && error.code === "store_locked")
         throw new GroveIndexError("unavailable", "The write lease was lost during a commit.", {
           hint: "Part of the write may be saved. The next write finishes it.",
           cause: error,
