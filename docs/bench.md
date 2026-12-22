@@ -131,16 +131,16 @@ The baseline below used the default local setup on Linux with Node 26.15.0 at `8
 
 | Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
 | ---------- | --------: | --------: | -----: | --------------: |
-| Overall    |       200 |    0.9750 | 0.8001 |          0.6350 |
-| literal    |       101 |    1.0000 | 0.9615 |          0.8713 |
-| paraphrase |        99 |    0.9495 | 0.6354 |          0.3939 |
-| docx       |        24 |    1.0000 | 0.6345 |          0.4583 |
-| pptx       |        15 |    0.9333 | 0.5961 |          0.3333 |
-| xlsx       |        31 |    0.8710 | 0.7956 |          0.6774 |
-| scan       |        14 |    1.0000 | 0.9643 |          0.9286 |
-| pdf        |        36 |    1.0000 | 0.9014 |          0.6667 |
-| md         |        60 |    1.0000 | 0.8034 |          0.6333 |
-| html       |        20 |    1.0000 | 0.8517 |          0.7500 |
+| Overall    |       200 |    0.9700 | 0.7925 |          0.6150 |
+| literal    |       101 |    1.0000 | 0.9612 |          0.8911 |
+| paraphrase |        99 |    0.9394 | 0.6204 |          0.3333 |
+| docx       |        24 |    1.0000 | 0.7113 |          0.5000 |
+| pptx       |        15 |    1.0000 | 0.6351 |          0.4000 |
+| xlsx       |        31 |    0.8065 | 0.7683 |          0.6774 |
+| scan       |        14 |    1.0000 | 0.8810 |          0.7857 |
+| pdf        |        36 |    1.0000 | 0.8651 |          0.5833 |
+| md         |        60 |    1.0000 | 0.7942 |          0.6333 |
+| html       |        20 |    1.0000 | 0.8479 |          0.7000 |
 
 The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
 
