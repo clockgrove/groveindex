@@ -56,7 +56,7 @@ async function setup(t: TestContext, embedder: Embedder) {
       );
       return true;
     });
-    await assert.rejects(write(), { code: "store_locked" });
+    await assert.rejects(write(), { code: "unavailable" });
     await replacement;
     const { pending, versions } = await checkpoint();
     assert.equal(versions[table].batchId, pending.batchId);
