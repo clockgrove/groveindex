@@ -383,9 +383,12 @@ export interface IngestJobStatus {
   embeddedAudio: number;
   embeddedVideo: number;
   transcribedS: number;
-  errors: { id: string; error: { code: GroveIndexErrorCode; message: string; hint?: string } }[];
+  errors: {
+    id: string;
+    error: { code: GroveIndexErrorCode | (string & {}); message: string; hint?: string };
+  }[];
   /** Why no document can be processed right now. The job goes on when this passes. */
-  blocked?: { code: GroveIndexErrorCode; message: string; hint?: string };
+  blocked?: { code: GroveIndexErrorCode | (string & {}); message: string; hint?: string };
 }
 
 export type IngestJobAction = "pause" | "resume" | "cancel";

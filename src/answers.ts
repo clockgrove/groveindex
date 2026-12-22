@@ -16,11 +16,14 @@ import type {
   StoredDocument,
   SyncResult,
 } from "./contract.ts";
-import { type Capabilities, type ErrorBody, isErrorCode, type Operation } from "./routes.ts";
+import { type Capabilities, type ErrorBody, type Operation } from "./routes.ts";
 import { anchor } from "./wire.ts";
 
 const count = z.number().int().nonnegative();
-const kind = z.enum(["image", "audio", "video", "transcript", "text"]);
+const kind = z
+  .enum(["image", "audio", "video", "transcript", "text"])
+  .describe("A kind of media. A later server may send a new kind; accept it.");
+const newShape = "A later server may send a new shape; accept it.";
 const fields = z.record(
   z.string(),
   z.union([z.string(), z.number(), z.array(z.string()), z.boolean()]),
@@ -30,7 +33,9 @@ const price = z.union([z.object({ usd: z.number() }), z.literal("unknown")]);
 const builtFrom = z.object({ head: z.string(), at: z.string() }).nullable();
 const revision = z.object({ id: z.string(), revision: z.string() });
 const embedder = revision.extend({ dimension: count, paid: z.boolean() });
-const code = z.string().refine(isErrorCode).describe("Stable. A caller must accept a new one.");
+const code = z
+  .string()
+  .describe("Stable. A later server may send a code this version does not define; accept it.");
 const problem = z.object({ code, message: z.string(), hint: z.string().optional() });
 const itemErrors = z.array(z.object({ id: z.string(), error: problem }));
 
@@ -56,7 +61,7 @@ const hit = z.object({
   score: z.number(),
   view: z.string(),
   media: kind.describe("The kind of the view that matched best."),
-  anchor: anchor.optional().describe("Where in the document that view lies."),
+  anchor: anchor.optional().describe(`Where in the document that view lies. ${newShape}`),
   fields,
   text: z.string().optional().describe("The matched passage."),
   passages: z
@@ -64,7 +69,7 @@ const hit = z.object({
       z.object({
         view: z.string(),
         media: kind,
-        anchor: anchor.optional(),
+        anchor: anchor.optional().describe(`Where in the document the passage lies. ${newShape}`),
         text: z.string().optional(),
         score: z.number(),
       }),
@@ -92,7 +97,9 @@ const hit = z.object({
   metadata: metadata.optional(),
   signals: z.array(
     z.object({
-      signal: z.enum(["words-image", "words-audio", "words-text", "words-fulltext", "example"]),
+      signal: z
+        .enum(["words-image", "words-audio", "words-text", "words-fulltext", "example"])
+        .describe("Which signal. A later server may send a new one; accept it."),
       space: z.string().optional(),
       example: count.optional(),
       rank: z.number().int().positive(),
@@ -125,7 +132,9 @@ const work = { images: count, texts: count, audio: count, video: count };
 const job: z.ZodType<IngestJobStatus> = z.object({
   job: z.string(),
   collection: z.string(),
-  outcome: z.enum(["running", "paused", "cancelled", "committed", "failed"]),
+  outcome: z
+    .enum(["running", "paused", "cancelled", "committed", "failed"])
+    .describe("The one closed set: a later server within v1 sends no other outcome."),
   total: count,
   embedded: count.describe("Processed, and waiting to be published."),
   committed: count.describe("Published, removals included."),
@@ -149,11 +158,15 @@ export const ANSWERS = {
     embedder,
     spaces: z.array(
       embedder.extend({
-        inputs: z.array(z.enum(["image", "text", "audio", "video"])),
+        inputs: z
+          .array(z.enum(["image", "text", "audio", "video"]))
+          .describe("The media the space reads. A later server may add a kind; accept it."),
         hosted: metadata.optional().describe("A hosted space's route, model and prices."),
       }),
     ),
-    media: z.array(z.enum(["image", "audio", "video", "text"])),
+    media: z
+      .array(z.enum(["image", "audio", "video", "text"]))
+      .describe("The media the collection holds. A later server may add a kind; accept it."),
     transcriber: revision
       .extend({
         paid: z.literal(true).optional(),
@@ -161,7 +174,9 @@ export const ANSWERS = {
         language: z.string().optional(),
       })
       .optional(),
-    fields: z.record(z.string(), z.enum(["string", "number", "strings", "version"])),
+    fields: z
+      .record(z.string(), z.enum(["string", "number", "strings", "version"]))
+      .describe("Each field's type. A later server may add a type; accept it."),
     convertWith: z.array(z.string()).optional(),
   }) as unknown as z.ZodType<IndexDescription>,
   status: z.object({
@@ -185,7 +200,9 @@ export const ANSWERS = {
     retention: z
       .array(
         z.object({
-          kind: z.enum(["embedder", "converter"]),
+          kind: z
+            .enum(["embedder", "converter"])
+            .describe("What is retained. A later server may add a kind; accept it."),
           id: z.string(),
           retention: z.string(),
         }),

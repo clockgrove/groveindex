@@ -23,7 +23,7 @@ export interface IngestItem extends IngestInput {
   createdAt: number;
   /** The size of the result waiting for the writer; 0 when there is none. */
   stagedBytes: number;
-  error?: { code: GroveIndexErrorCode; message: string; hint?: string };
+  error?: { code: GroveIndexErrorCode | (string & {}); message: string; hint?: string };
 }
 
 export type IngestPatch = Partial<

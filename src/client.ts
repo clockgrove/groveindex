@@ -48,14 +48,7 @@ import {
   sourceDocument,
   viewInput,
 } from "./portable.ts";
-import {
-  COLLECTIONS_PATH,
-  FIND_PATH,
-  isErrorCode,
-  jobPath,
-  type Operation,
-  operationPath,
-} from "./routes.ts";
+import { COLLECTIONS_PATH, FIND_PATH, jobPath, type Operation, operationPath } from "./routes.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 
 export type * from "./contract.ts";
@@ -299,7 +292,7 @@ export class GroveIndexClient implements Index {
         "version_unsupported",
         `The server runs GroveIndex ${server}, which this client (${packageVersion}) cannot speak to.`,
         {
-          hint: "Use a client and a server of the same major and minor version.",
+          hint: "Use a client and a server of the same major version, and before 1.0 of the same minor version.",
           details: { client: packageVersion, server },
         },
       );
@@ -317,7 +310,12 @@ export class GroveIndexClient implements Index {
     }
     if (response.ok) return json as T;
     const error = isObject(json) ? json.error : undefined;
-    if (isObject(error) && isErrorCode(error.code) && typeof error.message === "string") {
+    if (
+      isObject(error) &&
+      typeof error.code === "string" &&
+      error.code !== "" &&
+      typeof error.message === "string"
+    ) {
       throw new GroveIndexError(error.code, error.message, {
         ...(typeof error.hint === "string" && { hint: error.hint }),
         details: isObject(error.details) ? error.details : {},

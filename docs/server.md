@@ -102,9 +102,9 @@ The budget is a nonnegative integer in milliseconds. Zero expires immediately. I
 
 `GET /v1/openapi.json` answers an OpenAPI 3.1 document of every `/v1` route, its request and its answer, to any valid credential. Generate a client for another language from it, or from [the copy in the repository](openapi.json). The document is made from the schemas the server checks requests against.
 
-Within `/v1`, a request that works keeps working, and answers only gain fields. Ignore a field or an error code you do not know.
+Within `/v1`, a request that works keeps working. An answer may gain fields, and an error may carry a code you do not know: over HTTP handle it by its status, message and hint, and through the client, which does not carry the status, by its message and hint. A set of values in an answer may gain a value: media kinds (`media`, `inputs`), `signals[].signal`, field types in `describe`, retention `kind` and error codes. An `anchor` may take a new shape. Today it is a time span, a page with an optional bbox, a section, a sheet range, a slide or a fragment. Accept what you do not know. The one closed set is a job's `outcome`: `running`, `paused`, `cancelled`, `committed` or `failed`.
 
-Every answer carries the server's GroveIndex version in the `GroveIndex-Version` header. A request may carry the caller's. The server refuses one from an incompatible version with 409 `version_unsupported`: another major or minor version. Keep a client and its server on the same minor release. A request without the header is served.
+Every answer carries the server's GroveIndex version in the `GroveIndex-Version` header. A request may carry the caller's. The server refuses one from an incompatible version with 409 `version_unsupported`, and the client refuses an answer from an incompatible server the same way. Two versions are compatible when their major versions match, from 1.0 on. Before 1.0, their minor versions must match too. A request without the header is served.
 
 ## Warm-up and health
 

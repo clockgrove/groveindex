@@ -206,4 +206,6 @@ An empty store has no record until its first write. An existing index with a mis
 
 GroveIndex follows [semantic versioning](https://semver.org) and is before 1.0. A minor release, such as 0.6.0, can change any part of it. A patch release, such as 0.5.1, keeps a program that uses the exports in the [reference](reference.md), the [command line](cli.md) or the [MCP tools](mcp.md#tools) working. The range `^0.5.0` takes patch releases only.
 
+A client and a server of the same major version work together whatever their minor versions, from 1.0 on. Before 1.0 they need the same minor version. See [the v1 contract](server.md#the-v1-contract).
+
 A release that cannot read an index written by an earlier one stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
