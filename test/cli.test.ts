@@ -15,6 +15,7 @@ import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
+import { speechModel } from "../src/speech.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -597,8 +598,8 @@ describe("gidx serve blob source flags", () => {
       const parakeet = JSON.parse(
         (await gidx([...args, "--speech", "parakeet-tdt-0.6b-v2"])).stdout,
       ).baseline.pieces.speech;
-      assert.equal(parakeet.title, "Parakeet TDT 0.6B v2 speech model (English)");
-      assert.equal(parakeet.version, "84b478d541cdbf0c296a7ab5f1e20a6f8f998114");
+      assert.equal(parakeet.title, "Parakeet TDT 0.6B v2");
+      assert.equal(parakeet.version, speechModel("parakeet-tdt-0.6b-v2").revision);
       assert.equal(parakeet.bytes, 661288526 + 1807522);
       assert.equal(parakeet.installed, false);
     } finally {
