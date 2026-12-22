@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Index } from "../src/contract.ts";
 import { createMcpServer } from "../src/mcp.ts";
+import { plainDocument } from "../src/canonical.ts";
 import { passages } from "../src/passages.ts";
 import { joinText } from "../src/search-page.ts";
 import type { Row } from "../src/store.ts";
@@ -126,8 +127,8 @@ it("every tool refuses an argument it does not know, by name", async () => {
 it("overlapping passages join to the text they were cut from", () => {
   const text = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
   const model = { window: 256, count: (s: string) => s.length };
-  const rows = passages(model, "", [], text).map(
-    ({ text }) => ({ key: "", tree: "", path: "", text }) as Row,
+  const rows = passages(plainDocument(text), [], model).map(
+    ({ plain }) => ({ key: "", tree: "", path: "", text: plain }) as Row,
   );
   assert.ok(rows.length > 5);
   assert.equal(joinText(rows, true).text, text);

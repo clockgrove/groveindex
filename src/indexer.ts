@@ -6,6 +6,7 @@
 import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
 import { reading, viewSamples } from "./media.ts";
 import { unknownLanguage } from "./speech.ts";
+import { plainDocument } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
 import {
@@ -913,18 +914,20 @@ function preparePassages(
       return [{ ...piece, context: label, passage: { content: input, sha256: sha256Hex(input) } }];
     }
     const [title = "", ...path] = label.split(" › ");
-    return passages(model, title, path, piece.text).map(({ text, context }, i) => {
-      const content = passageInput(model, context, text);
-      return {
-        ...piece,
-        keyView: i === 0 ? piece.keyView : `${piece.keyView}#p${i}`,
-        text,
-        context,
-        content: text,
-        sha256: sha256Hex(text),
-        passage: { content, sha256: sha256Hex(content) },
-      };
-    });
+    return passages(plainDocument(piece.text), [title, ...path], model).map(
+      ({ plain: text, context }, i) => {
+        const content = passageInput(model, context, text);
+        return {
+          ...piece,
+          keyView: i === 0 ? piece.keyView : `${piece.keyView}#p${i}`,
+          text,
+          context,
+          content: text,
+          sha256: sha256Hex(text),
+          passage: { content, sha256: sha256Hex(content) },
+        };
+      },
+    );
   });
 }
 

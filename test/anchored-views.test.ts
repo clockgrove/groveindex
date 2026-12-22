@@ -10,7 +10,7 @@ import { LocalIndex } from "../src/local.ts";
 import { canonicalizePut } from "../src/push.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { MAX_CHUNK, viewsOf } from "../src/views.ts";
+import { viewsOf } from "../src/views.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const fixtures = fileURLToPath(new URL("./fixtures/documents/", import.meta.url));
@@ -67,10 +67,10 @@ describe("markdown views", () => {
     assert.equal(source.text, whole);
   });
 
-  it("cuts at most MAX_CHUNK, splits a long section under one path, and ignores fenced hashes", async () => {
+  it("cuts at most 2,000 characters, splits a long section under one path, and ignores fenced hashes", async () => {
     const bytes = await readFile(fixture("guide.md"));
     const views = viewsOf(wrapMarkdown(bytes.toString()));
-    for (const v of views) assert.ok((v.text ?? "").length <= MAX_CHUNK, v.view);
+    for (const v of views) assert.ok((v.text ?? "").length <= 2000, v.view);
     const long = views.filter(
       (v) => v.anchor && "section" in v.anchor && v.anchor.section[1] === "Long Section",
     );
@@ -233,7 +233,7 @@ describe("canonical document checks", () => {
     }
     assert.match(
       await readFile(join(src, "canonical.ts"), "utf8"),
-      /import \{ canonicalDocumentSchema \} from "@clockgrove\/groveconvert"/,
+      /import \{ canonicalDocumentSchema, serialize \} from "@clockgrove\/groveconvert"/,
     );
     assert.match(
       await readFile(new URL("../docs/documents.md", import.meta.url), "utf8"),

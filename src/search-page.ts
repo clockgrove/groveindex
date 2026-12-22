@@ -1,9 +1,9 @@
+import { markdownToText } from "@clockgrove/groveconvert";
 import type { FindQuery, StoredText, TextRequest } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
 import { documentText } from "./portable.ts";
 import type { Fields, FilterTerm, Row, Store } from "./store.ts";
-import { MAX_CHUNK } from "./views.ts";
 
 export function searchPage(query: FindQuery) {
   const limit = query.limit ?? 20;
@@ -133,10 +133,12 @@ function overlapOf(before: string, next: string): number {
  * begins. With `overlaps`, neighbouring passages may repeat a few words, which are kept once.
  */
 export function joinText(rows: Row[], overlaps: boolean): { text: string; starts: number[] } {
-  // A document's own text already holds its passages.
+  // A document's own text already holds its passages, which are plain where that text is Markdown.
   const own = rows[0] && isDocumentTextRow(rows[0]) ? rows[0].text! : undefined;
+  const plain = own === undefined || rows.length === 1 ? undefined : markdownToText(own);
   let text = rows[0]?.text ?? "";
   let from = 0;
+  let fromPlain = 0;
   const starts = rows.map((row, i) => {
     if (i === 0) return 0;
     const next = row.text!;
@@ -145,12 +147,17 @@ export function joinText(rows: Row[], overlaps: boolean): { text: string; starts
       from = inside;
       return inside;
     }
+    const at = plain?.indexOf(next, fromPlain) ?? -1;
+    if (own !== undefined && at >= 0) {
+      fromPlain = at;
+      const [word = ""] = /[\p{L}\p{N}]+/u.exec(next) ?? [];
+      from = Math.max(from, own.indexOf(word, from));
+      return from;
+    }
     const before = rows[i - 1]!;
     const same = JSON.stringify(before.anchor) === JSON.stringify(row.anchor);
     const repeated = overlaps && same ? overlapOf(before.text!, next) : 0;
-    // A passage cut at the limit goes on in the middle of its line.
-    const cut = repeated > 0 || (!overlaps && same && before.text!.length === MAX_CHUNK);
-    if (!cut) text += "\n\n";
+    if (repeated === 0) text += "\n\n";
     const start = text.length - repeated;
     text += next.slice(repeated);
     return start;

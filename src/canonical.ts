@@ -1,4 +1,4 @@
-import { canonicalDocumentSchema } from "@clockgrove/groveconvert";
+import { canonicalDocumentSchema, serialize } from "@clockgrove/groveconvert";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import Ajv2020 from "ajv/dist/2020.js";
 import type { ValidateFunction } from "ajv/dist/2020.js";
@@ -84,4 +84,21 @@ export function wrapMarkdown(markdown: string): CanonicalDocument {
       leavesMachine: false,
     },
   };
+}
+
+/** Text with no markup, as a document whose plain text it is. */
+export function plainDocument(text: string): CanonicalDocument {
+  const children = text
+    .split(/\n\s*\n/)
+    .filter((block) => block.trim() !== "")
+    .map((block) => ({
+      type: "paragraph" as const,
+      children: block
+        .split(/\r?\n/)
+        .flatMap((value, i) => [
+          ...(i > 0 ? [{ type: "break" as const }] : []),
+          { type: "text" as const, value },
+        ]),
+    }));
+  return wrapMarkdown(serialize({ type: "root", children }).markdown);
 }
