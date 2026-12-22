@@ -123,6 +123,21 @@ describe("stale note through a server", () => {
     assert.match(found.stdout, /^1\. /m);
     assert.doesNotMatch(found.stdout, STALE);
   });
+
+  test("status through a server does not ask the client to install models", async () => {
+    const models = await tempDir("cli-notes-models");
+    try {
+      const r = ["--server", url, "--key-env", WRITE_VAR, "--embedder", "scripted"];
+      const s = await gidx(["status", ...r, "--models", models], { [WRITE_VAR]: bearer });
+      assert.equal(s.code, 0, s.stderr);
+      assert.match(s.stdout, /^backend: server$/m);
+      assert.doesNotMatch(s.stdout, /^baseline /m);
+      assert.doesNotMatch(s.stdout, /run gidx setup/);
+      assert.doesNotMatch(s.stdout, /^speech model: /m);
+    } finally {
+      await cleanup(models);
+    }
+  });
 });
 
 describe("filtered key through a server", () => {

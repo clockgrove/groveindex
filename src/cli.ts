@@ -1275,6 +1275,7 @@ export function build(io: Io): Command {
           ...folderOptions(g),
           ...(o.checkDrift === true && { checkDrift: true }),
         });
+        const baseline = s.backend === "server" ? undefined : s.baseline;
         print(
           g,
           s,
@@ -1307,18 +1308,18 @@ export function build(io: Io): Command {
             ...Object.entries(s.providers ?? {}).map(
               ([name, provider]) => `provider ${name}: ${provider ?? "unknown"}`,
             ),
-            ...Object.entries(s.baseline?.pieces ?? {}).map(([name, p]) =>
+            ...Object.entries(baseline?.pieces ?? {}).map(([name, p]) =>
               p.installed
                 ? `baseline ${name}: installed`
                 : `baseline ${name}: missing (run gidx setup)`,
             ),
-            ...(s.baseline ? [`speech model: ${s.baseline.pieces.speech.title}`] : []),
+            ...(baseline ? [`speech model: ${baseline.pieces.speech.title}`] : []),
             ...(s.localEndpoint
               ? [
                   `${s.localEndpoint.local ? "local" : "public"} text: ${s.localEndpoint.host} ${s.localEndpoint.model} (${s.localEndpoint.dimension} dimensions)`,
                 ]
-              : s.baseline
-                ? [`local text: ${s.baseline.pieces.text.title} ${s.baseline.pieces.text.version}`]
+              : baseline
+                ? [`local text: ${baseline.pieces.text.title} ${baseline.pieces.text.version}`]
                 : []),
             ...(s.decoders ?? []).map((d) =>
               d.found

@@ -293,7 +293,7 @@ With `--passages`, each hit is followed by one indented line per passage: its ki
 
 A hit whose best view is anchored also shows that view's kind and moment, such as `transcript 0:10.0–0:15.0` for an audio file in an index with a transcriber.
 
-`note: the index is stale; run gidx index.` follows the hits when an index was built from a folder and that folder changed since the last run. An index filled only by `put`, and the answer to a key with a base filter, get no note. See [what is compared](concepts.md#sync-and-freshness).
+`note: the index is stale; run gidx index.` follows the hits when an index was built from a folder and that folder changed since the last run. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
 
 ### gidx rank
 
@@ -337,7 +337,7 @@ retention embedder openrouter/google/gemini-embedding-2: zero
 
 `gidx status` shows the last recorded [execution provider](models.md#hardware-acceleration) for each local model. Both `--json` and MCP `status` return a `providers` map with `null` for an unknown provider. Parakeet and Silero mark accelerator requests as `(requested, unverified)` because Sherpa can silently switch to CPU.
 
-There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). `--json` carries the same object that `gidx setup --json` prints, as `baseline`.
+There is one `baseline <piece>: installed|missing (run gidx setup)` line per piece of the [local baseline](#gidx-setup). Through `--server` these lines, and the baseline's `local text` and `speech model` lines, are left out, because the server uses its own models. `--json` carries the same object that `gidx setup --json` prints, as `baseline`, also through `--server`.
 
 There is one `retention embedder <id>: <terms>` or `retention converter <id>: <terms>` line per hosted embedder (space) and hosted converter the index used, with the terms (`zero` or `provider-terms`) that applied; once any run or query (`gidx find --embed-query`) sent data under `provider-terms`, the record stays `provider-terms` while the index holds that embedder's vectors, a rebuild included. `--json` carries `retention: [{ kind: "embedder" | "converter", id, retention }]`, absent when the index used no hosted model.
 
