@@ -46,7 +46,15 @@ import type {
   LoadHashes,
   Store,
 } from "./store.ts";
-import { type AudioSamples, gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
+import {
+  type AudioSamples,
+  gated,
+  heardMark,
+  heardOtherwise,
+  hearing,
+  type Transcriber,
+  transcriberNotNamed,
+} from "./transcriber.ts";
 
 /** The `view` under which a text's vector is cached, and the key suffix of a document's own text row. */
 export const TEXT_VIEW = "#text";
@@ -115,10 +123,21 @@ export interface RefreshOptions {
 }
 
 // Listing can check the first digest alone. A version change lets us compare loaded context too.
-function contextSuffix(views: LoadedView[]): string {
+function metaSuffix(views: LoadedView[], o: Listening): string {
   const labels = views.flatMap((v) => (v.context === undefined ? [] : [[v.view, v.context]]));
-  return labels.length ? `:${sha256Hex(JSON.stringify(labels))}` : "";
+  const context = labels.length ? `:${sha256Hex(JSON.stringify(labels))}` : "";
+  const recording = !ownsTranscript(views) && views.some((v) => viewKind(v) === "audio");
+  return recording ? context + heardMark(heardBy(o)) : context;
 }
+
+/** The transcriber an index hears recordings with, and the language it is given. */
+interface Listening {
+  transcriber?: Transcriber | undefined;
+  language?: string | undefined;
+}
+
+export const heardBy = (o: Listening): string | undefined =>
+  o.transcriber && hearing(o.transcriber, o.language);
 
 export const embedderRecord = (e: Embedder): EmbedderRecord => ({
   id: e.id,
@@ -564,6 +583,8 @@ export async function sourceChanges(
   fields: Fields,
   rebuild = false,
   hasContent: (item: SourceDocument) => boolean = () => true,
+  /** What hears recordings now: one heard by another is stale. */
+  by?: string,
 ): Promise<Changes> {
   const stale: SourceDocument[] = [];
   const previous: Changes["previous"] = new Map();
@@ -574,7 +595,8 @@ export async function sourceChanges(
       if (!rebuild && row) {
         if (
           row.version === item.version &&
-          row.meta.split(":", 1)[0] === documentMeta(item, fields)
+          row.meta.split(":", 1)[0] === documentMeta(item, fields) &&
+          !heardOtherwise(row.meta, by)
         )
           continue;
         if (hasContent(item)) previous.set(item.path, { sha256: row.sha256, meta: row.meta });
@@ -601,7 +623,9 @@ export async function refreshTree(o: RefreshOptions): Promise<RefreshStats> {
   const items = (await source.list()).filter((i) => !skip.has(i.path));
   const changes =
     o.changes ??
-    (await readForWrite(store, () => sourceChanges(store, tree, items, originOf(source), fields)));
+    (await readForWrite(store, () =>
+      sourceChanges(store, tree, items, originOf(source), fields, false, undefined, heardBy(o)),
+    ));
   if (!o.partial) {
     const listed = new Set(items.map((i) => i.path));
     for (const path of skip) listed.add(path);
@@ -712,6 +736,7 @@ export async function pendingWork(o: {
   store: Store;
   embedders: Embedder[];
   transcriber?: Transcriber;
+  language?: string;
   source: Source;
   fields: Fields;
   tree: string;
@@ -724,7 +749,17 @@ export async function pendingWork(o: {
   const items = await source.list();
   checkDeadline();
   const { stale, previous } =
-    o.changes ?? (await sourceChanges(store, tree, items, originOf(source), fields, o.rebuild));
+    o.changes ??
+    (await sourceChanges(
+      store,
+      tree,
+      items,
+      originOf(source),
+      fields,
+      o.rebuild,
+      undefined,
+      heardBy(o),
+    ));
   checkDeadline();
   const gone = o.rebuild
     ? []
@@ -741,7 +776,7 @@ export async function pendingWork(o: {
     const loaded = await source.load(item, model);
     checkDeadline();
     const sha256 = loaded.sha256 ?? sha256Hex(loaded.bytes);
-    const suffix = contextSuffix(loaded.views);
+    const suffix = metaSuffix(loaded.views, o);
     hashed.set(hashKey(tree, item), { sha256, suffix });
     const meta = documentMeta(item, fields) + suffix;
     const was = previous.get(item.path);
@@ -935,7 +970,7 @@ async function refreshBatch(
     const loaded = await source.load(item, model);
     checkDeadline();
     const sha256 = loaded.sha256 ?? memo?.sha256 ?? sha256Hex(loaded.bytes);
-    const meta = listedMeta + contextSuffix(loaded.views);
+    const meta = listedMeta + metaSuffix(loaded.views, o);
     sources.push({ tree, path: item.path, origin, version: item.version, sha256, meta });
     if (identical(sha256, meta)) continue;
     const pieces = piecesOf(loaded.views, item, fields, model);

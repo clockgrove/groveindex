@@ -1,5 +1,5 @@
 import { GroveIndexError } from "../../errors.ts";
-import { audioFormat, imageMime, videoFormat } from "../media.ts";
+import { audioFormat, imageMime, nameFor } from "../media.ts";
 import { loadPeer } from "../peer.ts";
 import {
   HttpStatusError,
@@ -7,6 +7,17 @@ import {
   type RouteClient,
   type RouteContext,
 } from "../route.ts";
+
+const VIDEO_FORMATS = {
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "video/x-matroska": "mkv",
+  "video/webm": "webm",
+  "video/x-flv": "flv",
+  "video/mpeg": "mpeg",
+  "video/x-ms-wmv": "wmv",
+  "video/3gpp": "3gp",
+} as const;
 
 type Body = Record<string, unknown>;
 type Shape = (kind: HostedInput, item: string | Uint8Array, dimension: number) => Body;
@@ -45,7 +56,7 @@ function nova(model: string): Shape {
       case "video":
         return single({
           video: {
-            format: videoFormat(bytes),
+            format: nameFor(VIDEO_FORMATS, bytes),
             embeddingMode: "AUDIO_VIDEO_COMBINED",
             source: { bytes: base64(bytes) },
           },

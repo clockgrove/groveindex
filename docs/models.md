@@ -38,7 +38,7 @@ gidx setup --speech whisper-large-v3-turbo
 
 Parakeet writes wrong words for a language it does not know. It usually notices, and then GroveIndex leaves the words out of the index and reports the recording: `gidx index` indexes it by its sound, name and fields and lists it as not fully read, while `gidx put` and a job refuse it with `unsupported_media`. A short recording, or one that mixes languages, can go unnoticed.
 
-Recordings that are already indexed keep the words the earlier model heard. After you change the model, index them again:
+After you change the speech model or the collection's `--language`, the recordings already indexed are out of date, and `gidx status` counts them:
 
-- A folder: `gidx index --rebuild`.
-- Documents you pushed: remove them with `gidx remove`, then put them again.
+- In a folder or a feed, the next `gidx index` hears them again. Nothing else is read again.
+- Recordings you pushed are listed by id. GroveIndex keeps no copy of a pushed file, so put them again.

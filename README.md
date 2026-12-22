@@ -142,7 +142,7 @@ gidx find the boats leave at five
 
 ```sh
 gidx setup --speech whisper-large-v3-turbo
-gidx index --rebuild                   # only if recordings are already indexed
+gidx index                             # hears the recordings again
 ```
 
 ### Documents

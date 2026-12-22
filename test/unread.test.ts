@@ -142,7 +142,10 @@ it("speech in a language the model does not know is left out and reported, not i
       [["talk.wav", "unsupported_media"]],
     );
     const [first] = result.unread ?? [];
-    assert.match(first?.message ?? "", /gidx setup --speech whisper-large-v3-turbo.*--rebuild/);
+    assert.match(
+      first?.message ?? "",
+      /gidx setup --speech whisper-large-v3-turbo`, then `gidx index`/,
+    );
     assert.ok((first?.message.length ?? 0) < 200, "the command line shows it whole");
     const kinds = async (words: string, id: string) =>
       (await index.find({ words, passages: 5 })).hits

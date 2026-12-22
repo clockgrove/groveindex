@@ -1,5 +1,6 @@
 import type { Transcriber } from "@clockgrove/groveconvert/media";
 import { GroveIndexError } from "./errors.ts";
+import { sha256Hex } from "./source.ts";
 
 export type {
   AudioInput,
@@ -9,6 +10,25 @@ export type {
   Transcript,
   TranscriptSegment,
 } from "@clockgrove/groveconvert/media";
+
+/** Names what turned a recording into words: the transcriber, its revision and the language it was given. */
+export const hearing = (t: Transcriber, language?: string): string =>
+  sha256Hex(JSON.stringify([t.id, t.revision, language ?? null])).slice(0, 16);
+
+const HEARD = ":heard=";
+
+/** The mark a recording's record carries in its `meta`: what heard it, or "none". */
+export const heardMark = (by: string | undefined): string => `${HEARD}${by ?? "none"}`;
+
+/** The mark at the end of a record's `meta`; empty for a document with no recording to hear. */
+export const markOf = (meta: string): string => {
+  const at = meta.indexOf(HEARD);
+  return at < 0 ? "" : meta.slice(at);
+};
+
+/** Whether a record's words came from something other than `by`. Without a transcriber nothing can hear it again. */
+export const heardOtherwise = (meta: string, by: string | undefined): boolean =>
+  by !== undefined && markOf(meta) !== "" && markOf(meta) !== heardMark(by);
 
 /** Whether the transcriber runs only when the caller names it. */
 export const gated = (t: Transcriber): boolean => t.paid || t.leavesMachine;

@@ -38,7 +38,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 
 ## The language of recordings
 
-Recordings are taken to be in English by default. The default speech model also covers other European languages. For any other language, such as Japanese or Arabic, set `GROVEINDEX_SPEECH=whisper-large-v3-turbo` and restart the server; the full image already holds that model. Recordings already indexed keep their old text, so remove them and push them again. [Local models](models.md#the-language-of-recordings) says more.
+Recordings are taken to be in English by default. The default speech model also covers other European languages. For any other language, such as Japanese or Arabic, set `GROVEINDEX_SPEECH=whisper-large-v3-turbo` and restart the server; the full image already holds that model. Recordings already indexed keep their old words until you push them again; `status` lists them under `heardOtherwise`. [Local models](models.md#the-language-of-recordings) says more.
 
 ## On a Docker host
 

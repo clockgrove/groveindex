@@ -91,6 +91,7 @@ import {
   embedderKey,
   modalityOf,
   type Changes,
+  heardBy,
   pendingWork,
   type PendingWork,
   refreshTree,
@@ -130,7 +131,13 @@ import {
   type Hit,
   type Store,
 } from "./store.ts";
-import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
+import {
+  gated,
+  heardOtherwise,
+  markOf,
+  type Transcriber,
+  transcriberNotNamed,
+} from "./transcriber.ts";
 import { checkTerms, resolveWhere, versionOrder } from "./where.ts";
 
 export interface LocalIndexOptions {
@@ -491,6 +498,7 @@ export class LocalIndex implements Index {
       this.o.fields,
       req.rebuild,
       (d) => contents.get(d.id) !== undefined,
+      heardBy(this.listening()),
     );
     const needed = changes.stale.filter((d) => contents.get(d.id) === undefined).map((d) => d.id);
     return { contents, changes, needed };
@@ -760,7 +768,7 @@ export class LocalIndex implements Index {
     return pendingWork({
       store: this.store,
       embedders: this.spaces,
-      ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+      ...this.listening(),
       source,
       changes,
       fields: this.o.fields,
@@ -797,11 +805,25 @@ export class LocalIndex implements Index {
     return { spaces, price };
   }
 
+  private listening() {
+    return {
+      ...(this.o.transcriber && { transcriber: this.o.transcriber }),
+      ...(this.language !== undefined && { language: this.language }),
+    };
+  }
+
   private async fresh(): Promise<boolean> {
     if (this.o.source === undefined) {
       if ((await this.store.builtFrom(this.collection)) === undefined) return false;
       const { unchanged } = this.o;
-      return unchanged === undefined || unchanged(await this.store.sources(this.collection));
+      const by = heardBy(this.listening());
+      if (unchanged === undefined && by === undefined) return true;
+      const held = await this.store.sources(this.collection);
+      // Pushed documents cannot be read again here, so they do not make the source stale.
+      return (
+        !held.some((s) => s.origin !== PUSH_ORIGIN && heardOtherwise(s.meta, by)) &&
+        (unchanged === undefined || unchanged(held))
+      );
     }
     if ((this.anyPaid() || this.gatedTranscriber()) && !this.o.readOnly) return false;
     return (await this.engine.refresh()).fresh;
@@ -1233,7 +1255,16 @@ export class LocalIndex implements Index {
     try {
       const changes = await readForWrite(this.store, async () => {
         await this.engine.assertSameEmbedder();
-        return sourceChanges(this.store, this.collection, docs, PUSH_ORIGIN, this.o.fields);
+        return sourceChanges(
+          this.store,
+          this.collection,
+          docs,
+          PUSH_ORIGIN,
+          this.o.fields,
+          false,
+          undefined,
+          heardBy(this.listening()),
+        );
       });
       const stale = new Set(changes.stale.map((d) => d.id));
       const t = this.o.transcriber;
@@ -1398,7 +1429,9 @@ export class LocalIndex implements Index {
                 { field: "id", op: "in", value: paths },
               ];
               // The old digest includes the original fields. A subsequent put or sync must recheck them.
-              await this.store.putSources(batch.map((source) => ({ ...source, meta: "" })));
+              await this.store.putSources(
+                batch.map((source) => ({ ...source, meta: markOf(source.meta) })),
+              );
               for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
                 await this.store.upsert(
                   page.map(({ row }) => ({ ...row, fields: { ...row.fields, ...fields } })),
@@ -1472,6 +1505,7 @@ export class LocalIndex implements Index {
       documents: engine.files,
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? await this.fresh() : engine.fresh,
+      ...(engine.heardOtherwise && { heardOtherwise: engine.heardOtherwise }),
       ...(decoders !== undefined && { decoders }),
       ...(conversion !== undefined && { conversion }),
       ...(retention.length > 0 && { retention }),

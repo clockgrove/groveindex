@@ -226,7 +226,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       "setup",
       {
         description:
-          "Install and verify GroveIndex's whole local baseline (SigLIP 2, CLAP, the chosen speech model, FFmpeg, the browser) and return each piece's readiness. Recordings are taken to be in English or another European language; for any other, the person runs `gidx setup --speech whisper-large-v3-turbo`, then `gidx index --rebuild`.",
+          "Install and verify GroveIndex's whole local baseline (SigLIP 2, CLAP, the chosen speech model, FFmpeg, the browser) and return each piece's readiness. Recordings are taken to be in English or another European language; for any other, the person runs `gidx setup --speech whisper-large-v3-turbo`, then `gidx index`.",
         inputSchema: z.strictObject({}),
         outputSchema: loose,
       },

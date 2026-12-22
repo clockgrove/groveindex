@@ -163,6 +163,12 @@ export const ANSWERS = {
     documents: count,
     builtFrom,
     fresh: z.boolean(),
+    heardOtherwise: z
+      .object({ documents: count, pushed: count, pushedIds: z.array(z.string()) })
+      .optional()
+      .describe(
+        "Recordings whose words came from another speech model or language than the index uses now. A sync reads the source's again; put the pushed ones again.",
+      ),
     format: metadata.optional(),
     localEndpoint: metadata.optional(),
     decoders: z.array(metadata).optional(),

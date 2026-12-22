@@ -11,6 +11,7 @@ import {
   type Example,
   type FindQuery,
   type Index,
+  type IndexStatus,
   type IngestJobStatus,
   type PutDocument,
   type SyncResult,
@@ -152,6 +153,18 @@ function parseNumber(name: string, text: string): number {
   if (text.trim() === "" || !Number.isFinite(n))
     throw invalid(`${name} must be a number, not "${text}".`);
   return n;
+}
+
+function heardLines(h: NonNullable<IndexStatus["heardOtherwise"]>): string[] {
+  const own = h.documents - h.pushed;
+  return [
+    ...(own > 0 ? [`out of date: ${own} heard by another speech model (run gidx index)`] : []),
+    ...(h.pushed > 0
+      ? [
+          `out of date: ${h.pushed} pushed, heard by another speech model (put them again): ${h.pushedIds.slice(0, 10).join(", ")}${h.pushed > 10 ? ", …" : ""}`,
+        ]
+      : []),
+  ];
 }
 
 const pieceLine = (p: BaselinePiece): string =>
@@ -1237,6 +1250,7 @@ export function build(io: Io): Command {
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
+            ...(s.heardOtherwise ? heardLines(s.heardOtherwise) : []),
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
             ...(s.retention ?? []).map((r) => `retention ${r.kind} ${r.id}: ${r.retention}`),
             ...(s.drift ?? []).map((d) =>

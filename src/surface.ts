@@ -328,9 +328,7 @@ export async function setup(
     const chosen = await chosenSpeech(modelsDir);
     onProgress("Speech models; choose one with `gidx setup --speech <id>`:");
     for (const line of describeSpeechModels(chosen)) onProgress(`  ${line}`);
-    onProgress(
-      "Recordings already indexed with another model keep its text until `gidx index --rebuild`.",
-    );
+    onProgress("The next `gidx index` hears again the recordings another model heard.");
   }
   return setupBaseline({
     modelsDir,

@@ -15,7 +15,7 @@ const SENTINEL = "sentinel-must-not-be-used";
 const TEAM_ACCESS = "AKIATEAMPROFILE00001";
 const REGION = "eu-west-1";
 
-const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const wav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45]);
 const mp4 = new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
 
@@ -334,7 +334,7 @@ describe("bedrock route", () => {
     for (const call of [e.embedAudio?.([junk]), e.embedVideo?.([junk]), e.embedImages?.([junk])]) {
       await assert.rejects(
         call!,
-        (err: unknown) => (err as { code: string }).code === "invalid_input",
+        (err: unknown) => (err as { code: string }).code === "unsupported_media",
       );
     }
     assert.equal(h.seen.length, 0);

@@ -53,7 +53,7 @@ export function unknownLanguage(transcriber: string): GroveIndexError {
   const wider = Object.values(speechModels).find((m) => m.languages === "many")?.id;
   const fix =
     isSpeechModel(transcriber) && transcriber !== wider
-      ? ` Run \`gidx setup --speech ${wider}\`, then \`gidx index --rebuild\`.`
+      ? ` Run \`gidx setup --speech ${wider}\`, then \`gidx index\`.`
       : "";
   return new GroveIndexError(
     "unsupported_media",
@@ -122,7 +122,7 @@ const unusableChoice = (file: string, reason: string, cause?: unknown): GroveInd
     "invalid_input",
     `The speech choice in "${file}" cannot be used (${reason}).`,
     {
-      hint: `Record the speech model again with \`gidx setup\`.`,
+      hint: `Choose one again with \`gidx setup --speech <id>\`: ${speechModelIds.join(" or ")}.`,
       details: { file, reason },
       ...(cause !== undefined && { cause }),
     },

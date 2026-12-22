@@ -693,6 +693,15 @@ interface IndexStatus {
   documents: number;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
+  /**
+   * Recordings whose words came from another speech model or language than this index hears with now. A sync reads
+   * the source's again. `pushed` of them were pushed, so put those again: `pushedIds` holds the first 100.
+   */
+  heardOtherwise?: {
+    documents: number;
+    pushed: number;
+    pushedIds: string[];
+  };
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */
@@ -2926,7 +2935,7 @@ interface SourceRow {
   version: string;
   /** sha256 of the file's bytes. */
   sha256: string;
-  /** Digest of the listed id, URI, text and fields, optionally followed by ":" and a loaded view context digest. */
+  /** Digest of the listed id, URI, text and fields, optionally followed by ":" and a loaded view context digest, then for a recording by what heard it (`heardMark`). */
   meta: string;
 }
 ```
