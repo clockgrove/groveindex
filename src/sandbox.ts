@@ -2,8 +2,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
-import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { lstat, mkdtemp, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { constants, tmpdir } from "node:os";
 import { basename, extname, join, posix, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 
@@ -67,8 +67,12 @@ interface Options {
   browser?: boolean;
   stdin?: Uint8Array;
   timeoutMs?: number;
-  input?: Uint8Array;
+  /** Bytes, or the path of a regular file, bound read-only at `/input.mp4`. */
+  input?: Uint8Array | { path: string };
   outputDir?: string;
+  /** Most bytes the parser may write to `outputDir`. */
+  maxOutputBytes?: number;
+  signal?: AbortSignal;
   runtime?: { files: [string, string][]; links: [string, string][] };
 }
 
@@ -144,6 +148,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
   if (process.platform !== "linux" || !process.getuid?.()) {
     throw failure("requires a non-root Linux user", undefined, false);
   }
+  options.signal?.throwIfAborted();
   const filter = memoryFilter(options.browser);
   let dir: string | undefined;
   try {
@@ -174,8 +179,11 @@ export async function runSandbox(command: string, args: string[], options: Optio
       );
     }
     if (options.input !== undefined) {
-      const input = join(dir, "input");
-      await writeFile(input, options.input, { mode: 0o600 });
+      let input: string;
+      if (options.input instanceof Uint8Array) {
+        input = join(dir, "input");
+        await writeFile(input, options.input, { mode: 0o600 });
+      } else input = await realpath(options.input.path);
       mounts.push("--ro-bind", input, "/input.mp4");
     }
     if (options.outputDir) mounts.push("--bind", options.outputDir, "/frames");
@@ -194,6 +202,9 @@ export async function runSandbox(command: string, args: string[], options: Optio
       `--as=${addressSpace}:${addressSpace}`,
       ...(options.browser ? [`--data=${memory}:${memory}`] : []),
       "--core=0:0",
+      ...(options.maxOutputBytes === undefined
+        ? []
+        : [`--fsize=${options.maxOutputBytes + 1}:${options.maxOutputBytes + 1}`]),
       "--",
       "/usr/bin/unshare",
       "--user",
@@ -260,10 +271,21 @@ export async function runSandbox(command: string, args: string[], options: Optio
     }
   } catch (cause) {
     if (cause instanceof GroveIndexError) throw cause;
+    options.signal?.throwIfAborted();
     throw failure("could not start", cause, false);
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true });
   }
+}
+
+/** The bytes held by the regular files under `dir`. */
+async function written(dir: string): Promise<number> {
+  let bytes = 0;
+  for (const entry of await readdir(dir, { recursive: true })) {
+    const stat = await lstat(join(dir, entry)).catch(() => undefined);
+    if (stat?.isFile()) bytes += stat.size;
+  }
+  return bytes;
 }
 
 function execute(argv: string[], options: Options, filterFd: number) {
@@ -279,6 +301,29 @@ function execute(argv: string[], options: Options, filterFd: number) {
       child.kill("SIGKILL");
     };
     const timer = setTimeout(() => stop("timed out"), options.timeoutMs ?? 600_000);
+    const aborted = () => child.kill("SIGKILL");
+    options.signal?.addEventListener("abort", aborted, { once: true });
+    if (options.signal?.aborted) aborted();
+    // RLIMIT_FSIZE stops one file a byte past the limit, so a parser that handles the signal is
+    // still seen to have passed it. The folder's total is watched while the parser runs, and
+    // checked once more when it ends.
+    const { outputDir, maxOutputBytes } = options;
+    const over = async () =>
+      outputDir !== undefined &&
+      maxOutputBytes !== undefined &&
+      (await written(outputDir)) > maxOutputBytes;
+    let watching = false;
+    const watch = setInterval(async () => {
+      if (watching) return;
+      watching = true;
+      if (await over().catch(() => false)) stop("output limit exceeded");
+      watching = false;
+    }, 200);
+    const settle = () => {
+      clearTimeout(timer);
+      clearInterval(watch);
+      options.signal?.removeEventListener("abort", aborted);
+    };
     function collect(stream: NodeJS.ReadableStream, limit: number) {
       const chunks: Buffer[] = [];
       stream.on("data", (chunk: Buffer) => {
@@ -293,7 +338,7 @@ function execute(argv: string[], options: Options, filterFd: number) {
     const { stdin, stdout, stderr } = child;
     if (!stdin || !stdout || !stderr) {
       stop("missing parser pipe");
-      clearTimeout(timer);
+      settle();
       child.on("error", reject);
       return reject(stopped);
     }
@@ -302,8 +347,14 @@ function execute(argv: string[], options: Options, filterFd: number) {
     child.on("error", (cause) => {
       stopped ??= failure("could not start", cause, false);
     });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
+    child.on("close", async (code, signal) => {
+      settle();
+      if (options.signal?.aborted) return reject(options.signal.reason);
+      if (
+        !stopped &&
+        (code === 128 + constants.signals.SIGXFSZ || (await over().catch(() => true)))
+      )
+        stop("output limit exceeded");
       if (stopped) return reject(stopped);
       const stderr = Buffer.concat(diagnostics).toString("utf8");
       // FFmpeg indents metadata (including arbitrary titles). Parser diagnostics

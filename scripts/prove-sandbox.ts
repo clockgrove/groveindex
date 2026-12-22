@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { constants } from "node:os";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants, tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
 import { inServer, runSandbox, serverScope } from "../src/sandbox.ts";
@@ -128,4 +130,60 @@ test("caught 3 GiB allocation cannot return success", async () => {
     assert.deepEqual(error.cause, { stderr: "allocating\n", stdoutBytes: 0 });
     return true;
   });
+});
+
+const reasonIs = (reason: string) => (e: unknown) =>
+  e instanceof GroveIndexError && e.code === "decode_failed" && e.details.reason === reason;
+
+test("an input path is bound read-only and leaves the file as it was", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "prove-input-"));
+  try {
+    const path = join(dir, "talk.mp4");
+    await writeFile(path, "original");
+    const probe = `
+      const fs = require("node:fs");
+      let code;
+      try { fs.writeFileSync("/input.mp4", "changed") } catch (e) { code = e.code }
+      console.log(fs.readFileSync("/input.mp4", "utf8"), code);
+    `;
+    const run = await runSandbox(process.execPath, ["-e", probe], { input: { path } });
+    assert.match(Buffer.from(run.stdout).toString(), /^original (EROFS|EACCES)\n$/);
+    assert.equal(await readFile(path, "utf8"), "original");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a parser may not write more than its limit, in one file or in many", async () => {
+  const write = (files: number, bytes: number) => `
+    const fs = require("node:fs");
+    for (let i = 0; i < ${files}; i++) fs.writeFileSync("/frames/" + i, Buffer.alloc(${bytes}));
+  `;
+  const run = async (files: number, bytes: number, maxOutputBytes: number) => {
+    const outputDir = await mkdtemp(join(tmpdir(), "prove-output-"));
+    try {
+      return await runSandbox(process.execPath, ["-e", write(files, bytes)], {
+        outputDir,
+        maxOutputBytes,
+        timeoutMs: 20_000,
+      });
+    } finally {
+      await rm(outputDir, { recursive: true, force: true });
+    }
+  };
+  assert.equal((await run(4, 1000, 4000)).code, 0);
+  await assert.rejects(run(5, 1000, 4000), reasonIs("output limit exceeded"));
+  await assert.rejects(run(1, 5000, 4000), reasonIs("output limit exceeded"));
+});
+
+test("an abort kills the parser and rejects with its reason", async () => {
+  const stop = new AbortController();
+  const reason = new Error("no longer wanted");
+  setTimeout(() => stop.abort(reason), 300);
+  const began = performance.now();
+  await assert.rejects(
+    runSandbox(process.execPath, ["-e", "for (;;) {}"], { signal: stop.signal }),
+    (e) => e === reason,
+  );
+  assert.ok(performance.now() - began < 5000);
 });
