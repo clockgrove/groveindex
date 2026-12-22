@@ -61,10 +61,11 @@ export type Request = { name: string } & (
     }
   | { op: "child"; hints?: Hints }
 );
-function runtime(tokenizer?: string) {
+/** What the sandbox holds: these sources and packages, and the tokenizer's folder. */
+export function runtime(tokenizer?: string) {
   modules ??= nodeRuntime(
     ["parser-worker", "parser-work", "errors", "cut", "passages", "canonical", "version"],
-    ["@clockgrove/groveconvert", "ajv", "ajv-formats", "@huggingface/transformers"],
+    ["@clockgrove/groveconvert", "ajv", "ajv-formats", "@huggingface/tokenizers"],
   );
   if (tokenizer === undefined) return modules;
   return { ...modules, files: [...modules.files, [tokenizer, "/tokenizer"] as [string, string]] };

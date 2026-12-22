@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { gunzipSync } from "node:zlib";
 import { AutoTokenizer } from "@huggingface/transformers";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { checkCanonical } from "../src/canonical.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { run } from "../src/parser-work.ts";
+import { runtime } from "../src/parser.ts";
 import { CHARACTERS, type ModelSpec, type PassageModel } from "../src/passages.ts";
 import { canonicalizePut } from "../src/push.ts";
 import { serverScope } from "../src/sandbox.ts";
@@ -204,4 +208,32 @@ test("a server that cannot start its sandbox still takes Markdown and canonical 
     if (previous === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = previous;
   }
+});
+
+test("the files the sandbox holds are enough to cut with a tokenizer", async (t) => {
+  const tokenizer = await tokenizerFolder();
+  const root = await mkdtemp(join(tmpdir(), "sandbox-files-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Laid out in a folder of its own, a package the sandbox lacks is not found.
+  const { files, links } = runtime(tokenizer);
+  for (const [from, at] of files) await cp(from, join(root, at), { recursive: true });
+  for (const [target, at] of links) {
+    await mkdir(dirname(join(root, at)), { recursive: true });
+    await symlink(join(root, target), join(root, at));
+  }
+  const request = {
+    op: "markdown",
+    name: "",
+    cut: { id: "log", model: { window: 64, measure: { tokenizer: join(root, "tokenizer") } } },
+  };
+  const worker = pathToFileURL(join(root, "app/src/parser-work.ts")).href;
+  const code = `const { run } = await import(${JSON.stringify(worker)});
+    const { cut } = await run(${JSON.stringify(request)}, Buffer.from(${JSON.stringify(markdown)}));
+    process.stdout.write(String(cut.views.length));`;
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--input-type=module",
+    "--eval",
+    code,
+  ]);
+  assert.ok(Number(stdout) > 1, stdout);
 });

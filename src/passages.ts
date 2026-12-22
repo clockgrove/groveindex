@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { chunk, ConvertError } from "@clockgrove/groveconvert";
 import type { CanonicalDocument, Chunk } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
@@ -35,11 +37,15 @@ export async function measuredModel(spec: ModelSpec): Promise<PassageModel> {
   if (measure === "characters") count = (input) => input.length;
   else if (measure === "bytes") count = (input) => Buffer.byteLength(input);
   else {
-    const tjs = await import("@huggingface/transformers");
-    const tokenizer = await tjs.AutoTokenizer.from_pretrained(measure.tokenizer, {
-      local_files_only: true,
-    });
-    count = (text) => tokenizer.encode(text).length;
+    // What the transformers library counts with, without the image and model runtimes it loads.
+    const { Tokenizer } = await import("@huggingface/tokenizers");
+    const read = async (name: string) =>
+      JSON.parse(await readFile(join(measure.tokenizer, name), "utf8"));
+    const tokenizer = new Tokenizer(
+      await read("tokenizer.json"),
+      await read("tokenizer_config.json"),
+    );
+    count = (text) => tokenizer.encode(text).ids.length;
   }
   return { window, ...(prefix !== undefined && { prefix }), measure, count };
 }
