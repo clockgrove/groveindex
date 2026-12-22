@@ -179,7 +179,7 @@ test("measured dimensions parse as numbers and unavailable dimensions never sati
     ["width>2", ["1"]],
     ["width>=2", ["0", "1"]],
     ["width=10", ["1"]],
-    ["width!=10", ["0"]],
+    ["width!=10", ["0", "2"]],
     ["width>-1", ["0", "1"]],
   ] as Array<[string, string[]]>) {
     const parsed = parseWhere(filter, FIELDS);
@@ -189,7 +189,10 @@ test("measured dimensions parse as numbers and unavailable dimensions never sati
       expected,
     );
   }
-  assert.equal(compileFilter(parseWhere("width!=10", FIELDS), FIELDS), "`width` != 10");
+  assert.equal(
+    compileFilter(parseWhere("width!=10", FIELDS), FIELDS),
+    "(`width` IS NULL OR `width` != 10)",
+  );
   for (const invalid of ["width=Infinity", "height=NaN", "width=", "width=2px", "release<=v3"])
     assert.throws(() => parseWhere(invalid, FIELDS), { code: "invalid_input" });
 });

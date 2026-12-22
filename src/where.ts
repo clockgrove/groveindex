@@ -122,9 +122,10 @@ export async function resolveWhere(
   }
   if (dynamic.length === 0) return terms;
   // A column and a sidecar can hold different types for the same name on different documents.
-  if (dynamic.some(({ field }) => Object.hasOwn(fields, field))) {
+  // A document with no sidecar at all is missing the field too, so `!=` needs every document.
+  if (dynamic.some(({ field, op }) => op === "!=" || Object.hasOwn(fields, field))) {
     for (const { row } of all ?? (await rows())) {
-      values.set(row.id, { ...row.fields, ...row.sidecar });
+      values.set(row.id, { ...values.get(row.id), ...row.fields, ...row.sidecar });
     }
   }
 
@@ -133,8 +134,7 @@ export async function resolveWhere(
     const match = dynamic.every((part) => {
       const { field, op, value } = part;
       const actual = doc[field];
-      if (actual === undefined)
-        return op === "!=" && ["string", "version"].includes(fields[field] ?? "");
+      if (actual === undefined) return op === "!=";
       if (fields[field] === "version" && typeof actual === "string" && (op === "<" || op === ">")) {
         const order = compareVersions(actual, value);
         return op === "<" ? order < 0 : order > 0;
@@ -211,8 +211,7 @@ export function compileFilter(terms: FilterTerm[], fields: Fields): string | und
         return `${col} IN (${t.value.map((v) => literal(v, t)).join(", ")})`;
       }
       const lit = literal(t.value, t);
-      if (t.op === "!=" && !t.access && type !== "number")
-        return `(${col} IS NULL OR ${col} != ${lit})`;
+      if (t.op === "!=" && !t.access) return `(${col} IS NULL OR ${col} != ${lit})`;
       return `${col} ${t.op} ${lit}`;
     })
     .join(" AND ");

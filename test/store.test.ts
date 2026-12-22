@@ -142,7 +142,10 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
         ]);
         assert.deepEqual(await ids([{ field: "widthPx", op: "<=", value: 64 }]), [lantern]);
         assert.deepEqual(await ids([{ field: "widthPx", op: ">", value: 64 }]), [crystal]);
-        assert.deepEqual(await ids([{ field: "widthPx", op: "!=", value: 64 }]), [crystal]);
+        assert.deepEqual(
+          (await ids([{ field: "widthPx", op: "!=", value: 64 }])).sort(),
+          [crystal, "stone bridge at dawn"].sort(),
+        );
         assert.deepEqual(await ids([{ field: "tags", op: "has", value: "gem" }]), [crystal]);
         assert.deepEqual(await ids([{ field: "tags", op: "has", value: "nothing" }]), []);
         assert.deepEqual(await ids([{ field: "kind", op: "in", value: ["tile", "nothing"] }]), [
