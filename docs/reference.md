@@ -1507,12 +1507,6 @@ interface Source {
   conversionStatus?(): Promise<ConversionStatus>;
   /** Called when a sync has ended, to drop what the source keeps for documents that are gone. */
   forget?(o: { rebuild: boolean }): Promise<void>;
-  /**
-   * Why its documents' content stays on this machine, as a sentence. With one, `syncSource` refuses
-   * an index that would send it elsewhere (a server, or a hosted space). A transcriber the caller
-   * names still runs.
-   */
-  staysLocal?: string;
 }
 ```
 

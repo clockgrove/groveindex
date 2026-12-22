@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { type Index, type IndexDescription, type IndexHit, syncSource } from "../src/contract.ts";
+import { type IndexHit, syncSource } from "../src/contract.ts";
+import { createKey, GroveIndexClient, startServer } from "../src/index.ts";
 import { FEED_FIELDS, feedSource } from "../src/feed.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
@@ -352,34 +353,23 @@ describe("a podcast feed source", () => {
     assert.ok(!requests.some((q) => q.path.endsWith(".wav")));
   });
 
-  it("sends nothing to a remote index or one with a hosted space", async () => {
-    const local: IndexDescription = {
-      backend: "local",
-      collection: "c",
-      embedder: { id: "e", revision: "1", dimension: 4, paid: false },
-      spaces: [],
-      media: [],
-      fields: {},
-    };
-    const hostedSpace = {
-      id: "h",
-      revision: "1",
-      dimension: 4,
-      paid: true,
-      inputs: [],
-      hosted: {},
-    } as unknown as IndexDescription["spaces"][number];
-    for (const d of [
-      { ...local, backend: "server" },
-      { ...local, spaces: [hostedSpace] },
-    ]) {
-      requests.length = 0;
-      const index = { describe: async () => d } as unknown as Index;
-      await assert.rejects(syncSource(index, sourceA()), {
-        code: "invalid_input",
-        message: /belong to their publishers/,
-      });
-      assert.deepEqual(requests, []);
+  it("indexes an episode into a server, found at the same moment as in a local index", async () => {
+    const dir = await tempDir("feed-server");
+    dirs.push(dir);
+    const { secret, entry } = createKey({ scope: "write", label: "feeds" });
+    const remote = await startServer({
+      indexes: [await open(new Recording(), dir)],
+      keys: [entry],
+    });
+    try {
+      const client = new GroveIndexClient({ url: remote.url, key: secret, collection: "default" });
+      assert.equal((await syncSource(client, sourceA())).written, 4);
+      const { hits } = await client.find({ words: "otter", limit: 1 });
+      assert.equal(hits[0]?.id, `${feedA}#g1`);
+      assert.deepEqual(hits[0]?.anchor, OTTER_MOMENT);
+      assert.equal((await syncSource(client, sourceA())).written, 0);
+    } finally {
+      await remote.close();
     }
   });
 
