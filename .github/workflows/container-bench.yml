@@ -1,7 +1,7 @@
 name: Container bench
 
 # Builds a 100,000-document collection in R2 (or keeps the one there), deploys the Cloudflare template
-# at each container size, times searches from a Worker beside it, and deletes both Workers. See
+# at each container size, times searches from a Worker beside it, and removes all it deployed. See
 # docs/bench.md. It costs money on the bench account.
 on:
   workflow_dispatch:
@@ -9,6 +9,10 @@ on:
       documents:
         description: Documents in the collection
         default: "100000"
+      remove_only:
+        description: Only remove what an earlier run left deployed
+        type: boolean
+        default: false
 
 concurrency:
   group: container-bench
@@ -45,31 +49,41 @@ jobs:
       - name: Install the locked dependencies
         run: corepack pnpm install --frozen-lockfile
 
+      - name: Remove what an earlier run left
+        run: node bench/container/run.ts --remove
+
       - name: Prepare the account and its bucket
+        if: ${{ !inputs.remove_only }}
         run: node bench/container/account.ts
 
       # The image holds about 5 GB of models, several times over while it is built.
       - name: Make room on the disk
+        if: ${{ !inputs.remove_only }}
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
 
       - name: Time the longest commits
+        if: ${{ !inputs.remove_only }}
         run: node scripts/measure-commit.ts
 
       - name: Install the local models
+        if: ${{ !inputs.remove_only }}
         run: node src/cli.ts setup --models "$RUNNER_TEMP/models"
 
       - name: Build the collections
+        if: ${{ !inputs.remove_only }}
         run: |
           node bench/container/build.ts --image full --documents "$DOCUMENTS" --models "$RUNNER_TEMP/models"
           node bench/container/build.ts --image slim --documents "$DOCUMENTS"
           rm -r "$RUNNER_TEMP/models"
 
       - name: Build the server's images
+        if: ${{ !inputs.remove_only }}
         run: node scripts/image.ts
 
       - name: Measure each container size
+        if: ${{ !inputs.remove_only }}
         run: node bench/container/run.ts --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Show the rows
-        if: always()
+        if: always() && !inputs.remove_only
         run: cat "$RUNNER_TEMP/rows.md" >> "$GITHUB_STEP_SUMMARY"

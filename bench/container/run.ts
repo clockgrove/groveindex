@@ -1,7 +1,8 @@
 /**
  * Measures the Cloudflare template at each container size and prints the rows of docs/bench.md:
  * `node bench/container/run.ts [--documents 100000] [--queries 200] [--wakes 5] [--out file]`.
- * It deploys two Workers, the template's and the caller beside it, and deletes both at the end.
+ * It deploys two Workers, the template's and the caller beside it, and removes both and the server's
+ * container at the end. `--remove` only removes what an earlier run left.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
  */
 import { spawnSync } from "node:child_process";
@@ -68,6 +69,41 @@ function required(name: string): string {
   return value;
 }
 
+/**
+ * Deletes the server's container application, which outlives its Worker and bills while it runs, then
+ * both Workers. The Workers go through the API, as `wrangler delete` also needs access to KV.
+ */
+export async function remove(
+  wrangler: (args: string[]) => string,
+  o: { account: string; token: string; fetcher?: typeof fetch },
+): Promise<string[]> {
+  const failures: string[] = [];
+  const attempt = async (what: string, work: () => unknown) => {
+    try {
+      await work();
+    } catch (error) {
+      failures.push(`${what} was not removed: ${error}`);
+    }
+  };
+  await attempt("The container", async () => {
+    const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
+    const all: { id: string; name: string }[] = JSON.parse(listed.slice(listed.indexOf("[")));
+    for (const { id, name } of all.filter((c) => c.name.startsWith(SERVER))) {
+      await attempt(`The container ${name}`, () => wrangler(["containers", "delete", id]));
+    }
+  });
+  for (const name of [DRIVER, SERVER]) {
+    await attempt(`The Worker ${name}`, async () => {
+      const { ok, status } = await (o.fetcher ?? fetch)(
+        `https://api.cloudflare.com/client/v4/accounts/${o.account}/workers/scripts/${name}?force=true`,
+        { method: "DELETE", headers: { authorization: `Bearer ${o.token}` } },
+      );
+      if (!ok && status !== 404) throw new Error(`status ${status}`);
+    });
+  }
+  return failures;
+}
+
 const newKey = (...args: string[]): { secret: string; entry: { keyId: string } } =>
   JSON.parse(run(root, process.execPath, ["src/cli.ts", ...args, "--json"]));
 
@@ -80,6 +116,7 @@ async function main() {
       queries: { type: "string", default: "200" },
       wakes: { type: "string", default: "5" },
       out: { type: "string" },
+      remove: { type: "boolean", default: false },
     },
   });
   const [documents, count, wakes] = [values.documents, values.queries, values.wakes].map(
@@ -87,6 +124,42 @@ async function main() {
   ) as [number, number, number];
   const account = required("CLOUDFLARE_ACCOUNT_ID");
   const token = required("CLOUDFLARE_API_TOKEN");
+  const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
+  const wrangler = (args: string[]) =>
+    run(dir, process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args]);
+  await cp(join(root, "deploy/cloudflare"), dir, { recursive: true });
+  run(dir, "npm", ["ci", "--ignore-scripts"]);
+  const removeAll = async () => {
+    for (const failure of await remove(wrangler, { account, token })) {
+      console.error(failure);
+      process.exitCode = 1;
+    }
+  };
+  if (values.remove) {
+    await removeAll();
+    const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
+    const containers: { name: string }[] = JSON.parse(listed.slice(listed.indexOf("[")));
+    const list = async (path: string) => {
+      const response = await fetch(
+        `https://api.cloudflare.com/client/v4/accounts/${account}/${path}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      );
+      if (!response.ok) return `not listed (status ${response.status})`;
+      const { result } = (await response.json()) as {
+        result: { id: string }[] | { buckets: { name: string }[] };
+      };
+      const names = Array.isArray(result)
+        ? result.map((worker) => worker.id)
+        : result.buckets.map((bucket) => bucket.name);
+      return names.join(", ") || "none";
+    };
+    console.log(`Containers left: ${containers.map((c) => c.name).join(", ") || "none"}`);
+    console.log(`Workers left: ${await list("workers/scripts")}`);
+    console.log(`Buckets: ${await list("r2/buckets")}`);
+    await rm(dir, { recursive: true, force: true });
+    return;
+  }
+
   const bucket = required("BENCH_REMOTE_BUCKET");
   const lines = await sentences();
 
@@ -95,9 +168,6 @@ async function main() {
   const metrics = newKey("metrics-keys", "new");
   const benchKey = randomBytes(32).toString("hex");
 
-  const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
-  const wrangler = (args: string[]) =>
-    run(dir, process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args]);
   let driver = "";
   const call = async <T>(path: string, body?: unknown): Promise<T> => {
     const response = await fetch(`${driver}${path}`, {
@@ -175,6 +245,7 @@ async function main() {
       try {
         return await call("/warm");
       } catch (error) {
+        if (attempt === 1 || attempt % 5 === 0) console.log(`Not ready yet. ${error}`);
         if (attempt === 20) throw error;
         await sleep(15_000);
       }
@@ -212,14 +283,11 @@ async function main() {
     console.log(line);
   };
   try {
-    await cp(join(root, "deploy/cloudflare"), dir, { recursive: true });
     const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
     await writeFile(
       join(dir, "Dockerfile"),
       `FROM ${image} AS full\nFROM ${image}-slim AS slim\nFROM full\n`,
     );
-    run(dir, "npm", ["ci", "--ignore-scripts"]);
-
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
     for (const kind of ["full", "slim"] as const) {
@@ -271,14 +339,7 @@ async function main() {
     }
   } finally {
     if (values.out) await writeFile(values.out, `${report.join("\n")}\n`);
-    for (const name of [DRIVER, SERVER]) {
-      try {
-        wrangler(["delete", "--name", name, "--force"]);
-      } catch (error) {
-        console.error(String(error));
-        process.exitCode = 1;
-      }
-    }
+    await removeAll();
     await rm(dir, { recursive: true, force: true });
   }
 }
