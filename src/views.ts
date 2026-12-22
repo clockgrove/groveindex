@@ -174,8 +174,12 @@ export function viewsOf(
       )
         best = c;
     }
-    if (best) return viewAnchor(best.anchor);
     const path = pathAt(headings, offset);
+    if (best) {
+      // GroveConvert writes a heading path as one string.
+      const whole = best.anchor.section !== undefined && best.anchor.section === path.join(" > ");
+      return whole ? { section: path } : viewAnchor(best.anchor);
+    }
     return path.length > 0 ? { section: path } : undefined;
   };
 

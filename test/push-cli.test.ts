@@ -139,13 +139,13 @@ function suite(
       );
       assert.equal(one.stdout.trim(), "put: 1 written, 0 unchanged");
 
-      const text = join(dir, "in", "saved.txt");
+      const text = join(dir, "in", "saved.png");
       await writeFile(text, "Saved result about badger setts.");
       const many = await run(
         ["put"],
         JSON.stringify([
           { id: "j/two", markdown: "Stoat in winter coat." },
-          { id: "j/file", file: text },
+          { id: "j/file", file: text, mediaType: "image/png" },
         ]),
       );
       assert.equal(many.stdout.trim(), "put: 2 written, 0 unchanged", many.stderr);

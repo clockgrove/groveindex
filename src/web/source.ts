@@ -9,7 +9,7 @@ import { isUtf8 } from "node:buffer";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inServer } from "../sandbox.ts";
-import { wrapText } from "../canonical.ts";
+import { wrapMarkdown } from "../canonical.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
   type LoadedDocument,
@@ -341,7 +341,7 @@ export function webSource(o: WebSourceOptions): Source {
       }
       const bytes = new Uint8Array(Buffer.from(prev.markdown, "utf8"));
       const views: LoadedView[] = viewsOf(
-        wrapText(doc.id, bytes, "text/markdown"),
+        wrapMarkdown(prev.markdown),
         {},
         prev.meta.title || doc.id,
         model,

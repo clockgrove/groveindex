@@ -1,9 +1,16 @@
+/**
+ * Where files reach GroveConvert. It reads them, or refuses them; nothing here or beyond tries another
+ * way. A server parses in the sandbox, everything else in this process.
+ */
 import { extname } from "node:path";
 import { sha256Hex } from "./source.ts";
 import {
+  convert,
   ConvertError,
   defaultLimits,
   defaultRegistry,
+  detectMediaType,
+  estimate,
   mistralOcrConverter,
   visionConverter,
 } from "@clockgrove/groveconvert";
@@ -18,7 +25,7 @@ import type {
   VisionRoute,
 } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
-import { nodeRuntime, runSandbox } from "./sandbox.ts";
+import { inServer, nodeRuntime, runSandbox } from "./sandbox.ts";
 
 const ext = extname(import.meta.filename);
 
@@ -29,8 +36,7 @@ type Hosted = { model: string; route?: VisionRoute };
 type Extension = Pick<Converter, "id" | "revision" | "leavesMachine" | "retention" | "accepts">;
 export type Request = { name: string } & (
   | { op: "detect" }
-  | { op: "text"; mediaType: string }
-  | { op: "convert"; converter: string }
+  | { op: "convert"; converter?: string; hints?: Hints }
   | { op: "estimate"; converter: string }
   | { op: "prepare"; extension: Extension; hosted?: Hosted }
   | {
@@ -58,8 +64,8 @@ async function parse<T>(bytes: Uint8Array, request: Request): Promise<T> {
         input: bytes,
         stdin: Buffer.from(JSON.stringify(request)),
         runtime: (modules ??= nodeRuntime(
-          ["parser-worker", "canonical", "version", "errors"],
-          ["@clockgrove/groveconvert", "ajv", "ajv-formats", "csv-parse"],
+          ["parser-worker", "errors"],
+          ["@clockgrove/groveconvert"],
         )),
       },
     );
@@ -78,11 +84,8 @@ async function parse<T>(bytes: Uint8Array, request: Request): Promise<T> {
     throw new GroveIndexError("decode_failed", "Conversion sandbox failed", { cause });
   }
 }
-export function detectInSandbox(bytes: Uint8Array, name: string) {
+function detectInSandbox(bytes: Uint8Array, name: string) {
   return parse<string>(bytes, { op: "detect", name });
-}
-export function readTextInSandbox(name: string, bytes: Uint8Array, mediaType: string) {
-  return parse<CanonicalDocument>(bytes, { op: "text", name, mediaType });
 }
 const builtins = defaultRegistry().list();
 // GroveConvert shares one accepts array per hosted factory, even for custom IDs.
@@ -143,25 +146,26 @@ async function injected<T>(
   }
 }
 
-export function estimateInSandbox(bytes: Uint8Array, name: string, converter: string | Converter) {
-  if (typeof converter !== "string" && !builtins.includes(converter))
+function estimateInSandbox(bytes: Uint8Array, name: string, converter: Converter) {
+  if (!builtins.includes(converter))
     return injected(bytes, name, converter, async (_, forecast) => forecast);
   return parse<Estimate>(bytes, {
     op: "estimate",
     name,
-    converter: typeof converter === "string" ? converter : converter.id,
+    converter: converter.id,
   });
 }
-export async function convertInSandbox(
+async function convertInSandbox(
   bytes: Uint8Array,
   name: string,
-  converter: string | Converter,
+  { converter, hints }: { converter?: Converter; hints?: Hints } = {},
 ): Promise<DocumentWithAssets> {
-  if (typeof converter === "string" || builtins.includes(converter))
+  if (converter === undefined || builtins.includes(converter))
     return documentInSandbox(bytes, {
       op: "convert",
       name,
-      converter: typeof converter === "string" ? converter : converter.id,
+      ...(converter && { converter: converter.id }),
+      ...(hints && { hints }),
     });
   return injected(
     bytes,
@@ -230,3 +234,35 @@ async function documentInSandbox(bytes: Uint8Array, request: Request): Promise<D
   }
   return { document, assets: result };
 }
+
+/** The media type of a file's bytes; the name decides only among text formats. */
+export function detectFile(bytes: Uint8Array, name: string): Promise<string> {
+  return inServer() ? detectInSandbox(bytes, name) : detectMediaType(bytes, name);
+}
+
+/** What converting a file with this converter takes, without converting it. */
+export function estimateFile(
+  bytes: Uint8Array,
+  name: string,
+  converter: Converter,
+): Promise<Estimate> {
+  return inServer()
+    ? estimateInSandbox(bytes, name, converter)
+    : estimate(bytes, { name, converter: converter.id, converters: extra(converter) });
+}
+
+/** A file's bytes as a canonical document, by `converter` or GroveConvert's own choice. */
+export function convertFile(
+  bytes: Uint8Array,
+  { name = "", hints, converter }: { name?: string; hints?: Hints; converter?: Converter } = {},
+): Promise<DocumentWithAssets> {
+  if (inServer()) return convertInSandbox(bytes, name, { converter, hints });
+  return convert(bytes, {
+    name,
+    assets: true,
+    ...(hints && { hints }),
+    ...(converter && { converter: converter.id, converters: extra(converter) }),
+  });
+}
+
+const extra = (c: Converter): Converter[] => (builtins.includes(c) ? [] : [c]);

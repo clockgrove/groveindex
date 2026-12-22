@@ -258,15 +258,7 @@ A `PutDocument` has an `id` and exactly one body:
 
 Optional keys: `uri` (defaults to `sourceUri`, then `id`), `fields` (declared ones only), `metadata`, `assetBytes` (with `document`: the base64 bytes of its extracted assets, by asset id), `screenshot` (a base64 image, indexed as an extra view), `collection` (must match the index's), `via`, `sourceUri` and `retrievedAt`. Any other key is `invalid_input`.
 
-Readable media types (`READABLE_MEDIA`):
-
-| Kind  | Media types                                                                                                   |
-| ----- | ------------------------------------------------------------------------------------------------------------- |
-| text  | `text/markdown`, `text/plain`, `application/json`, `text/csv`, `text/vtt`, `application/x-subrip`, `text/srt` |
-| image | `image/png`, `image/jpeg`, `image/webp`, `image/gif`                                                          |
-| audio | `audio/wav`, `audio/x-wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`                                           |
-
-A text body becomes a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)); GroveIndex keeps no copy of a pushed file. Another media type is `unsupported_media`. A body over `bodyLimit` is `payload_too_large`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, taking the media type from the extension.
+A PNG, JPEG, WebP or GIF image and any `audio/…` recording are indexed as themselves. [GroveConvert](https://github.com/clockgrove/groveconvert) converts every other file, whatever [formats](https://github.com/clockgrove/groveconvert/blob/main/docs/formats.md) it reads, to a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)). GroveIndex keeps no copy of a pushed file. A file GroveConvert does not read is `unsupported_media`. A body over `bodyLimit` is `payload_too_large`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, with the media type GroveConvert detects unless the document gives one.
 
 `put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is `{ written, unchanged, embeddedImages, embeddedTexts, embeddedAudio, transcribedS }`, with `written` and `unchanged` as id lists. Re-sending unchanged content writes nothing. Provenance does not count as content.
 

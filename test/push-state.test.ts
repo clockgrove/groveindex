@@ -3,10 +3,10 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
+import groveConvert from "@clockgrove/groveconvert/package.json" with { type: "json" };
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { packageVersion } from "../src/version.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const dirs: string[] = [];
@@ -57,18 +57,21 @@ describe("what an index keeps of a pushed file", () => {
     const query = { words: "quince pear medlar" };
     const hit = (await index.find(query)).hits[0];
     assert.equal(hit?.id, "stock");
-    assert.deepEqual(hit.anchor, { sheet: "stock", range: "A2:C2" });
+    assert.deepEqual(hit.anchor, { sheet: "Sheet1", range: "A1:C3" });
     assert.equal(hit.provenance.sourcePath, csvPath);
     assert.equal(hit.provenance.sha256, sha);
     assert.equal(hit.provenance.size, csv.length);
     assert.equal(hit.provenance.mediaType, "text/csv");
-    assert.deepEqual(hit.provenance.converter, { id: "groveindex/csv", revision: packageVersion });
+    assert.deepEqual(hit.provenance.converter, {
+      id: "@clockgrove/groveconvert/csv@2",
+      revision: groveConvert.version,
+    });
 
     await rm(csvPath);
     assert.equal((await stat(mdPath)).isFile(), true);
     const after = (await index.find(query)).hits[0];
     assert.equal(after?.id, "stock");
-    assert.deepEqual(after.anchor, { sheet: "stock", range: "A2:C2" });
+    assert.deepEqual(after.anchor, { sheet: "Sheet1", range: "A1:C3" });
 
     const changed = Buffer.from("alpha,beta,gamma\nturnip,swede,parsnip\nsorrel,chard,kale\n");
     await writeFile(csvPath, changed);
@@ -79,7 +82,7 @@ describe("what an index keeps of a pushed file", () => {
     await index.put({ id: "stock", file: csvPath });
     const fresh = (await index.find({ words: "turnip swede parsnip" })).hits[0];
     assert.equal(fresh?.id, "stock");
-    assert.deepEqual(fresh.anchor, { sheet: "stock", range: "A2:C2" });
+    assert.deepEqual(fresh.anchor, { sheet: "Sheet1", range: "A1:C3" });
     assert.equal(fresh.provenance.sha256, createHash("sha256").update(changed).digest("hex"));
   });
 });

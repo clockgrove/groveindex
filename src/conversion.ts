@@ -1,7 +1,6 @@
 /**
  * A folder's conversions: each file that is not natively an image, audio or video is converted to a
- * canonical document through GroveConvert, or read by GroveIndex's own reader when it is plain text
- * or JSON. The source file is never kept. What is kept, under `<stateDir>/conversions`, is the
+ * canonical document through GroveConvert. The source file is never kept. What is kept, under `<stateDir>/conversions`, is the
  * canonical document with its extracted assets, in a cache keyed by the file's sha256 and the
  * converter's id, revision and options, and a ledger of provenance per file (path, sha256, size,
  * media type, converter id and revision, warnings, error). Without a state directory both are in
@@ -15,27 +14,18 @@ import {
   type ConversionCache,
   ConvertError,
   type Converter,
-  convert as groveConvert,
   defaultRegistry,
-  detectMediaType,
   directoryCache,
-  estimate,
   memoryCache,
   type Registry,
 } from "@clockgrove/groveconvert";
 import groveConvertPackage from "@clockgrove/groveconvert/package.json" with { type: "json" };
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
-import { convert as readText } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { ConversionForecast, ConversionStatus, Price } from "./contract.ts";
-import {
-  convertInSandbox,
-  detectInSandbox,
-  estimateInSandbox,
-  readTextInSandbox,
-} from "./parser.ts";
-import { inServer, neverStarted } from "./sandbox.ts";
+import { convertFile, detectFile, estimateFile } from "./parser.ts";
+import { neverStarted } from "./sandbox.ts";
 import { sha256Hex } from "./source.ts";
 
 export interface ConversionOptions {
@@ -114,17 +104,6 @@ export interface FileStat {
 }
 
 const LITEPARSE = "liteparse";
-const TEXT_READER: ChosenConverter = { id: "text", revision: "1", leavesMachine: false };
-const TEXT_TYPES = new Set(["text/plain", "application/json"]);
-
-/** The bytes as text, or undefined when they are not UTF-8. */
-function utf8(bytes: Uint8Array): string | undefined {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return undefined;
-  }
-}
 
 const problem = (e: unknown): Problem =>
   e instanceof ConvertError || (e instanceof GroveIndexError && e.code === "decode_failed")
@@ -138,10 +117,8 @@ export const sortedJson = (v: unknown): string =>
       : x,
   );
 
-const optionsHashOf = (c: Converter | undefined): string =>
-  sha256Hex(
-    sortedJson(c ? { version: groveConvertPackage.version, options: c.options ?? {} } : {}),
-  );
+const optionsHashOf = (c: Converter): string =>
+  sha256Hex(sortedJson({ version: groveConvertPackage.version, options: c.options ?? {} }));
 
 export function folderConversions(root: string, options: ConversionOptions = {}) {
   const absRoot = resolve(root);
@@ -255,27 +232,23 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       return result;
     }
     result.mediaType = mediaType;
-    let converter: ChosenConverter;
-    let impl: Converter | undefined;
-    if (TEXT_TYPES.has(mediaType)) converter = TEXT_READER;
-    else {
-      try {
-        impl = await choose(mediaType);
-      } catch (e) {
-        result.error = problem(e);
-        return result;
-      }
-      converter = describeChoice(impl);
+    let impl: Converter;
+    try {
+      impl = await choose(mediaType);
+    } catch (e) {
+      result.error = problem(e);
+      return result;
     }
+    const converter = describeChoice(impl);
     result.converter = converter;
-    if (impl) result.producerVersion = groveConvertPackage.version;
+    result.producerVersion = groveConvertPackage.version;
     result.key = cacheKey({
       source: sha,
       converter: converter.id,
       revision: converter.revision,
       options: optionsHashOf(impl),
     });
-    if (impl?.id === LITEPARSE) result.ocr = true;
+    if (impl.id === LITEPARSE) result.ocr = true;
     const entry = entries[relPath];
     if (
       entry?.error &&
@@ -293,20 +266,10 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     relPath: string,
     bytes: Uint8Array,
   ): Promise<{ mediaType?: string; error?: Problem; retry?: true }> {
-    const detectType = inServer() ? detectInSandbox : detectMediaType;
     try {
-      return { mediaType: await detectType(bytes, relPath) };
+      return { mediaType: await detectFile(bytes, relPath) };
     } catch (e) {
       if (neverStarted(e)) return { error: problem(e), retry: true };
-      if (e instanceof ConvertError && e.details.mediaType === "application/octet-stream") {
-        // Detection refuses a blank text and one with a control character. The name alone tells
-        // whether such a file is a text or a damaged document.
-        const text = utf8(bytes);
-        if (text !== undefined && !text.includes("\0")) {
-          const type = await detectType(new TextEncoder().encode("text"), relPath).catch(() => "");
-          if (TEXT_TYPES.has(type)) return { mediaType: type };
-        }
-      }
       return { error: problem(e) };
     }
   }
@@ -314,8 +277,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   async function currentConversion(plan: FilePlan) {
     if (!plan.key) return;
     const hit = await cache.get(plan.key);
-    if (!plan.producerVersion || hit?.document.producer.version === plan.producerVersion)
-      return hit;
+    if (hit?.document.producer.version === plan.producerVersion) return hit;
   }
 
   async function load(
@@ -368,22 +330,12 @@ export function folderConversions(root: string, options: ConversionOptions = {})
             },
           );
         }
-        if (converter === TEXT_READER) {
-          document = inServer()
-            ? await readTextInSandbox(relPath, bytes, mediaType)
-            : readText(relPath, bytes, mediaType);
-        } else {
-          const done = inServer()
-            ? await convertInSandbox(bytes, relPath, await choose(mediaType))
-            : await groveConvert(bytes, {
-                name: relPath,
-                assets: true,
-                converter: converter.id,
-                converters: extra,
-              });
-          document = done.document;
-          assetBytes = done.assets;
-        }
+        const done = await convertFile(bytes, {
+          name: relPath,
+          converter: await choose(mediaType),
+        });
+        document = done.document;
+        assetBytes = done.assets;
         await cache.set(key, { document, assets: assetBytes });
         options.onConvert?.(relPath, converter.id);
       }
@@ -433,16 +385,10 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       if (entries[item.relPath]?.key === p.key && (await currentConversion(p))) continue;
       let pages = 1;
       let price: Price | undefined;
-      if (p.converter !== TEXT_READER && p.mediaType) {
+      if (p.mediaType) {
         const bytes = new Uint8Array(await readFile(item.abs));
         try {
-          const est = inServer()
-            ? await estimateInSandbox(bytes, item.relPath, await choose(p.mediaType))
-            : await estimate(bytes, {
-                name: item.relPath,
-                converter: p.converter.id,
-                converters: extra,
-              });
+          const est = await estimateFile(bytes, item.relPath, await choose(p.mediaType));
           pages = est.pages;
           price =
             est.price === undefined || est.price === "unknown" ? "unknown" : { usd: est.price.usd };
@@ -478,10 +424,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   /** The current revision of the converter that made this conversion, when it differs from the one recorded. */
   function revisedTo(e: LedgerEntry): string | undefined {
     if (!e.converter || !e.revision || !e.mediaType) return undefined;
-    const current =
-      e.converter === TEXT_READER.id && TEXT_TYPES.has(e.mediaType)
-        ? TEXT_READER.revision
-        : registry.get(e.converter)?.revision;
+    const current = registry.get(e.converter)?.revision;
     return current === undefined || current === e.revision ? undefined : current;
   }
 

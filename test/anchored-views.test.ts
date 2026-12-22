@@ -3,11 +3,11 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
-import { checkCanonical, convert } from "../src/canonical.ts";
+import { checkCanonical, wrapMarkdown } from "../src/canonical.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
-import { canonicalize } from "../src/push.ts";
+import { canonicalizePut } from "../src/push.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { MAX_CHUNK, viewsOf } from "../src/views.ts";
@@ -63,16 +63,13 @@ describe("markdown views", () => {
       hit.text,
       "### Subsection\n\nZirconium flanges require quarter turn tightening before pressure testing.",
     );
-    const { source } = canonicalize(
-      { id: "guide", bytes: Buffer.from(whole).toString("base64"), mediaType: "text/markdown" },
-      FOLDER_FIELDS,
-    );
+    const { source } = await canonicalizePut({ id: "guide", markdown: whole }, FOLDER_FIELDS);
     assert.equal(source.text, whole);
   });
 
   it("cuts at most MAX_CHUNK, splits a long section under one path, and ignores fenced hashes", async () => {
     const bytes = await readFile(fixture("guide.md"));
-    const views = viewsOf(convert("guide", bytes, "text/markdown"));
+    const views = viewsOf(wrapMarkdown(bytes.toString()));
     for (const v of views) assert.ok((v.text ?? "").length <= MAX_CHUNK, v.view);
     const long = views.filter(
       (v) => v.anchor && "section" in v.anchor && v.anchor.section[1] === "Long Section",
@@ -88,7 +85,7 @@ describe("markdown views", () => {
   it("reads setext headings, and leaves a thematic break and a list's rule alone", () => {
     const markdown =
       "Field Notes\n===========\n\nIntro.\n\nMoths\nand lamps\n---------\n\nLuna moths gather.\n\n---\n\n- item\n---\n\nStill moths.";
-    const views = viewsOf(convert("notes", Buffer.from(markdown), "text/markdown"));
+    const views = viewsOf(wrapMarkdown(markdown));
     const at = (words: string) => views.find((v) => v.text?.includes(words))?.anchor;
     assert.deepEqual(at("Intro."), { section: ["Field Notes"] });
     assert.deepEqual(at("Luna moths"), { section: ["Field Notes", "Moths and lamps"] });
@@ -98,7 +95,7 @@ describe("markdown views", () => {
   it("finds headings in linear time on long runs of spaces and hashes", () => {
     const markdown = `#${" ".repeat(50_000)}x\n${"#".repeat(6)}${" #".repeat(25_000)}!\n`;
     const started = performance.now();
-    viewsOf(convert("spaces", Buffer.from(markdown), "text/markdown"));
+    viewsOf(wrapMarkdown(markdown));
     assert.ok(performance.now() - started < 1000);
   });
 });
@@ -167,16 +164,6 @@ describe("canonical documents", () => {
 });
 
 describe("time-anchored views", () => {
-  it("strips only WebVTT's cue tags and decodes its references, and keeps SRT text as written", () => {
-    const vtt =
-      "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v.loud Ana>R&amp;D <i>moved</i></v> <00:00:01.500><c.x>a &lt;b&gt;</c> <script>\n";
-    const [cue] = viewsOf(convert("v", Buffer.from(vtt), "text/vtt"));
-    assert.equal(cue?.text, "R&D moved a <b> <script>");
-    const srt = "1\n00:00:01,000 --> 00:00:02,000\nif a < b and c > d, R&amp;D\n";
-    const [line] = viewsOf(convert("s", Buffer.from(srt), "application/x-subrip"));
-    assert.equal(line?.text, "if a < b and c > d, R&amp;D");
-  });
-
   it("anchors a cue past one hour by its start and end seconds", async () => {
     const index = await open();
     await index.put({ id: "talk", file: fixture("talk.vtt") });
@@ -203,36 +190,13 @@ describe("time-anchored views", () => {
 });
 
 describe("spreadsheet views", () => {
-  it("anchors a hit to its row and makes one text view per record", async () => {
+  it("anchors a hit to the sheet range that holds it", async () => {
     const index = await open();
     await index.put({ id: "inventory", file: fixture("inventory.csv") });
     const hit = (await index.find({ words: "linen apron faded indigo stripes" })).hits[0];
     assert.equal(hit?.id, "inventory");
     assert.equal(hit.media, "text");
-    assert.deepEqual(hit.anchor, { sheet: "inventory", range: "A4:C4" });
-    const quoted = (await index.find({ words: "copper kettle dented serviceable" })).hits[0];
-    assert.deepEqual(quoted?.anchor, { sheet: "inventory", range: "A2:C2" });
-
-    const bytes = await readFile(fixture("inventory.csv"));
-    const views = viewsOf(convert("inventory", bytes, "text/csv"));
-    assert.equal(views.length, 6);
-    assert.ok(views.every((v) => v.kind === "text"));
-    assert.equal(views[0]?.text, "sku: A100\nitem: copper kettle\nnotes: dented, but serviceable");
-    assert.deepEqual(
-      views.map((v) => v.anchor),
-      [2, 3, 4, 5, 6, 7].map((n) => ({ sheet: "inventory", range: `A${n}:C${n}` })),
-    );
-  });
-
-  it("numbers rows past a blank line as the sheet does, and names the sheet by the id", () => {
-    const views = viewsOf(convert("stock-1", Buffer.from("a,b\n1,2\n\n3,4\n"), "text/csv"));
-    assert.deepEqual(
-      views.map((v) => [v.text, v.anchor]),
-      [
-        ["a: 1\nb: 2", { sheet: "stock-1", range: "A2:B2" }],
-        ["a: 3\nb: 4", { sheet: "stock-1", range: "A4:B4" }],
-      ],
-    );
+    assert.equal(hit.anchor && "range" in hit.anchor && hit.anchor.range, "A1:C7");
   });
 });
 

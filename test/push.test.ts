@@ -294,13 +294,16 @@ describe("put and remove", () => {
   });
 
   it("refuses a media type it cannot read and accepts image and audio", async () => {
-    const zip = {
+    const unreadable = {
       id: "z",
-      bytes: Buffer.from("x").toString("base64"),
-      mediaType: "application/zip",
+      bytes: Buffer.from([0, 1, 2]).toString("base64"),
+      mediaType: "application/octet-stream",
     };
     const { index } = await open();
-    await assert.rejects(index.put(zip), code("unsupported_media", "application/zip"));
+    await assert.rejects(
+      index.put(unreadable),
+      code("unsupported_media", "application/octet-stream"),
+    );
     await index.put({
       id: "i",
       bytes: Buffer.from("x").toString("base64"),
@@ -316,7 +319,7 @@ describe("put and remove", () => {
     assert.ok(r.embeddedAudio > 0);
     const files = await tempDir("push-files");
     dirs.push(files);
-    await writeFile(join(files, "x.bin"), "x");
+    await writeFile(join(files, "x.bin"), Buffer.from([0, 1, 2]));
     await assert.rejects(
       index.put({ id: "f", file: join(files, "x.bin") }),
       code("unsupported_media", "application/octet-stream"),

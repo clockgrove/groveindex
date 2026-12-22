@@ -24,7 +24,7 @@ export { FEED_FIELDS, type FeedSourceOptions, feedSource } from "./feed.ts";
 export { FORMAT_FIELDS, PUT_FORMATS, fetchPublicImage, fromFormat } from "./formats.ts";
 export type { PutFormat } from "./formats.ts";
 export { sha256Hex } from "./source.ts";
-export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
+export { DEFAULT_BODY_LIMIT, readPutFile } from "./push.ts";
 export type {
   Anchor,
   LoadedDocument,

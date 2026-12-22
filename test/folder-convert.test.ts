@@ -66,7 +66,7 @@ const WORDS: [string, string, Record<string, unknown>][] = [
   ["deck.pptx", "Quarterly orchids bloom early", { slide: 2 }],
   ["budget.xlsx", "Velvet hammocks", { sheet: "Costs", range: "A1:B3" }],
   ["message.eml", "granite pelicans arrive on Thursday", { section: ["body"] }],
-  ["page.html", "Lunar kelp drifts northward", { section: ["Guide > Tides"] }],
+  ["page.html", "Lunar kelp drifts northward", { section: ["Guide", "Tides"] }],
   ["talk.srt", "Marble foxes sing in winter", { startS: 5.5, endS: 9.25 }],
 ];
 

@@ -253,9 +253,9 @@ FFmpeg may open only files, and only as one of a fixed list of media containers,
 
 ## Document conversion and OCR
 
-HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates, built-in GroveConvert conversions and folder text conversion. This includes parsing pushed CSV and subtitle files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
+HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates and built-in GroveConvert conversions, for the files of a folder and for pushed files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
-For pushed `text/plain` and `text/markdown` bodies and Markdown already extracted from web pages, the parent decodes UTF-8 and adds document metadata directly. These operations need no parser. Folder detection and conversion still run in the sandbox, even for plain text.
+Text pushed as `markdown`, and Markdown already extracted from a web page, need no parser, so the parent takes them as they are. Every pushed file is converted in the sandbox, even plain text.
 
 Each job has a ten-minute deadline. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
 

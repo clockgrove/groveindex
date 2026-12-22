@@ -4,13 +4,14 @@
  */
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
-import { extname } from "node:path";
+import { basename } from "node:path";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
+import { ConvertError } from "@clockgrove/groveconvert";
 import type { PutDocument, PutOptions } from "./contract.ts";
-import { checkCanonical, convert, wrapText } from "./canonical.ts";
+import { checkCanonical, wrapMarkdown } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
-import { readTextInSandbox } from "./parser.ts";
-import { inServer } from "./sandbox.ts";
+import { convertFile, detectFile } from "./parser.ts";
+import { neverStarted } from "./sandbox.ts";
 import {
   checkDocument,
   type LoadedDocument,
@@ -24,53 +25,42 @@ import type { Fields, Provenance } from "./store.ts";
 
 export const DEFAULT_BODY_LIMIT = 256 * 1024 * 1024;
 
-/** The media types GroveIndex reads, by the kind of body they are. */
-export const READABLE_MEDIA = {
-  text: [
-    "text/markdown",
-    "text/plain",
-    "application/json",
-    "text/csv",
-    "text/vtt",
-    "application/x-subrip",
-    "text/srt",
-  ],
-  image: ["image/png", "image/jpeg", "image/webp", "image/gif"],
-  audio: ["audio/wav", "audio/x-wav", "audio/mpeg", "audio/flac", "audio/ogg"],
-} as const;
-
-const EXTENSIONS: Record<string, string> = {
-  ".md": "text/markdown",
-  ".markdown": "text/markdown",
-  ".txt": "text/plain",
-  ".json": "application/json",
-  ".csv": "text/csv",
-  ".vtt": "text/vtt",
-  ".srt": "application/x-subrip",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".gif": "image/gif",
-  ".wav": "audio/wav",
-  ".mp3": "audio/mpeg",
-  ".flac": "audio/flac",
-  ".ogg": "audio/ogg",
-};
+/** The images indexed as pictures. */
+const IMAGES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 const invalid = (message: string, details?: Record<string, unknown>): GroveIndexError =>
   new GroveIndexError("invalid_input", message, details === undefined ? {} : { details });
 
 const bare = (mediaType: string): string => mediaType.split(";")[0]?.trim().toLowerCase() ?? "";
 
-function bodyKind(id: string, mediaType: string): "text" | "image" | "audio" {
+/** Images and sound are indexed as themselves. GroveConvert reads everything else, or refuses it. */
+function bodyKind(mediaType: string): "text" | "image" | "audio" {
   const type = bare(mediaType);
-  for (const kind of ["text", "image", "audio"] as const) {
-    if ((READABLE_MEDIA[kind] as readonly string[]).includes(type)) return kind;
+  if (IMAGES.has(type)) return "image";
+  return type.startsWith("audio/") ? "audio" : "text";
+}
+
+/** Runs GroveConvert on a document's bytes, with its refusal as GroveIndex's own error. */
+async function reading<T>(id: string, read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    if (neverStarted(error)) {
+      const { code, message, details } = error as GroveIndexError;
+      throw new GroveIndexError(code, `Document "${id}": ${message}`, {
+        hint: "A server reads files in a Linux sandbox (docs/server.md#ffmpeg-sandbox). Text you already have can go in `markdown`.",
+        details: { ...details, id },
+        cause: error,
+      });
+    }
+    if (!(error instanceof ConvertError)) throw error;
+    const unsupported = error.code === "unsupported_media" || error.code === "converter_missing";
+    throw new GroveIndexError(
+      unsupported ? "unsupported_media" : "decode_failed",
+      `Document "${id}": ${error.message}`,
+      { details: { ...error.details, id, reason: error.code }, cause: error },
+    );
   }
-  throw new GroveIndexError("unsupported_media", `GroveIndex cannot read ${type} yet.`, {
-    details: { id, mediaType: type },
-  });
 }
 
 function checkSize(id: string, size: number, limit: number): void {
@@ -142,9 +132,6 @@ export async function readPut(
   checkShape(doc);
   const path = doc.file;
   if (path === undefined) return { doc };
-  const mediaType =
-    doc.mediaType ?? EXTENSIONS[extname(path).toLowerCase()] ?? "application/octet-stream";
-  bodyKind(doc.id, mediaType);
   let bytes: Buffer;
   try {
     checkSize(doc.id, (await stat(path)).size, limit);
@@ -157,6 +144,9 @@ export async function readPut(
     });
   }
   checkSize(doc.id, bytes.length, limit);
+  const mediaType =
+    doc.mediaType ??
+    (await reading(doc.id, () => detectFile(new Uint8Array(bytes), basename(path))));
   const { file: _file, ...rest } = doc;
   return { doc: { ...rest, bytes: bytes.toString("base64"), mediaType }, sourcePath: path };
 }
@@ -201,7 +191,7 @@ function prepare(
       : doc.markdown !== undefined
         ? (doc.mediaType ?? "text/markdown")
         : (doc.mediaType as string);
-  const kind = doc.document !== undefined ? "text" : bodyKind(doc.id, mediaType);
+  const kind = doc.document !== undefined ? "text" : bodyKind(mediaType);
   const body =
     doc.document !== undefined
       ? new Uint8Array(Buffer.from(JSON.stringify(doc.document), "utf8"))
@@ -223,29 +213,22 @@ function prepare(
 }
 
 /** The source document and loaded content of a pushed document (its file already read). */
-export function canonicalize(...args: Parameters<typeof prepare>) {
-  const input = prepare(...args);
-  const { doc, kind, body, mediaType } = input;
-  return finish(
-    input,
-    kind === "text" && doc.document === undefined
-      ? convert(doc.id, body, bare(mediaType))
-      : undefined,
-  );
-}
-
 export async function canonicalizePut(...args: Parameters<typeof prepare>) {
-  if (!inServer()) return canonicalize(...args);
   const input = prepare(...args);
-  const { doc, kind, body, mediaType } = input;
-  if (kind !== "text" || doc.document !== undefined) return finish(input);
-  const type = bare(mediaType);
-  return finish(
-    input,
-    type === "text/markdown" || type === "text/plain"
-      ? wrapText(doc.id, body, type)
-      : await readTextInSandbox(doc.id, body, type),
-  );
+  const { doc, kind, body, assets } = input;
+  if (doc.document !== undefined) return finish(input, checkCanonical(doc.id, doc.document));
+  if (kind !== "text") return finish(input);
+  const type = bare(input.mediaType);
+  if (doc.markdown !== undefined && type === "text/markdown")
+    return finish(input, wrapMarkdown(doc.markdown));
+  // The declared type is the hint. An id is not a file name, so it says nothing about the type.
+  const hints = { mediaType: type === "text/srt" ? "application/x-subrip" : type };
+  const { document, assets: found } = await reading(doc.id, () => convertFile(body, { hints }));
+  for (const { id, sha256 } of document.assets) {
+    const bytes = sha256 === undefined ? undefined : found.get(sha256);
+    if (bytes) assets[id] = bytes;
+  }
+  return finish(input, document);
 }
 
 function finish(
@@ -261,9 +244,8 @@ function finish(
     screenshot,
     assets,
   }: ReturnType<typeof prepare>,
-  text?: CanonicalDocument,
+  canonical?: CanonicalDocument,
 ): { source: SourceDocument; loaded: LoadedDocument } {
-  const canonical = doc.document !== undefined ? checkCanonical(doc.id, doc.document) : text;
   if (doc.assetBytes !== undefined) {
     const known = new Set((canonical?.assets ?? []).map((a) => a.id));
     const stray = Object.keys(assets).filter((k) => !known.has(k));

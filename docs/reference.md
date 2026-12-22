@@ -1229,17 +1229,6 @@ const FORMAT_FIELDS: Fields;
 const PUT_FORMATS: readonly PutFormat[];
 ```
 
-### READABLE_MEDIA
-
-```ts
-/** The media types GroveIndex reads, by the kind of body they are. */
-const READABLE_MEDIA: {
-    readonly text: readonly ["text/markdown", "text/plain", "application/json", "text/csv", "text/vtt", "application/x-subrip", "text/srt"];
-    readonly image: readonly ["image/png", "image/jpeg", "image/webp", "image/gif"];
-    readonly audio: readonly ["audio/wav", "audio/x-wav", "audio/mpeg", "audio/flac", "audio/ogg"];
-};
-```
-
 ### feedSource
 
 ```ts

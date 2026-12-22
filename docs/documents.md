@@ -17,16 +17,10 @@ Every document `put` into an index is a canonical document, as GroveConvert defi
 ## How a document arrives
 
 - `document`: canonical JSON. It is checked against the schema and its cross-references: segment offsets lie inside the markdown and the anchor ids exist. A failure is `invalid_input` naming the path.
-- `markdown`, `bytes` with `mediaType`, or `file`: converted by GroveIndex's own converters.
+- `markdown`: taken as it is, with `groveindex` as its producer.
+- `bytes` with `mediaType`, or a `file`: converted by GroveConvert, whose [formats](https://github.com/clockgrove/groveconvert/blob/main/docs/formats.md) say what each kind of file becomes. The bytes tell most types; the media type tells text formats apart. The document's id plays no part. A `file` needs no media type: its bytes and name tell it.
 
-| Media type                                        | Converter                  | Result                                                                                                                                                                                                                         |
-| ------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `text/markdown`, `text/plain`, `application/json` | `markdown`, `text`, `json` | The text as markdown.                                                                                                                                                                                                          |
-| `text/vtt`                                        | `vtt`                      | One time anchor and segment per cue.                                                                                                                                                                                           |
-| `application/x-subrip`                            | `srt`                      | One time anchor and segment per cue.                                                                                                                                                                                           |
-| `text/csv`                                        | `csv`                      | The first row is the header; each later row is a record of `header: value` lines anchored `{ sheet, range }`. The sheet is the document's id; a blank line is a row with no record; the range is in A1 notation, like `A2:D2`. |
-
-The producer of a converted document is `{ name: "groveindex", version, converter }`. Image and audio bodies are indexed as the media itself. The bytes of extracted assets ride in `assetBytes` (`{ [assetId]: base64 }`).
+Image and audio bodies are indexed as the media itself. The bytes of extracted assets ride in `assetBytes` (`{ [assetId]: base64 }`).
 
 ## Views
 
@@ -72,7 +66,7 @@ A web scrape or crawl result in the `firecrawl` format, and a retrieve or blob f
 
 ## Documents in a folder
 
-`gidx index` and `folderSource` read a folder's files as documents. A file with an image extension (`png`, `jpg`, `jpeg`, `webp`, `gif`), an audio extension or a video extension is native: it is embedded as the media itself, as [the folder source](cli.md#gidx-index) describes. Every other file is converted to a canonical document through GroveConvert (`@clockgrove/groveconvert`), so PDF, Word, PowerPoint, Excel (the older `.doc`, `.ppt` and `.xls` included), email, calendars, HTML, subtitles, CSV, XML, YAML and Markdown become searchable by their words. An archive (`.zip`, `.tar`, `.gz`) is indexed by the names of the files in it, not by their contents. Plain text, source code and JSON are read by GroveIndex's own reader. A hit names where it came from: the page, section, slide, sheet range or moment.
+`gidx index` and `folderSource` read a folder's files as documents. A file with an image extension (`png`, `jpg`, `jpeg`, `webp`, `gif`), an audio extension or a video extension is native: it is embedded as the media itself, as [the folder source](cli.md#gidx-index) describes. Every other file is converted to a canonical document through GroveConvert (`@clockgrove/groveconvert`), so PDF, Word, PowerPoint, Excel (the older `.doc`, `.ppt` and `.xls` included), email, calendars, HTML, subtitles, CSV, JSON, XML, YAML, Markdown, source code and plain text become searchable by their words. An archive (`.zip`, `.tar`, `.gz`) is indexed by the names of the files in it, not by their contents. A hit names where it came from: the page, section, slide, sheet range or moment.
 
 The folder source skips Git LFS v1 pointers before conversion or embedding. A text file that merely mentions `https://git-lfs.github.com/spec/v1` is still indexed. When a pointer is present, `syncSource` reports its relative path in `leftOut` with reason `lfs_pointer`. GroveIndex does not fetch LFS content. Once the real content replaces the pointer, the next sync indexes the file as its media kind.
 

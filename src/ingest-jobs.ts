@@ -52,7 +52,7 @@ import { operate, Operation, operation } from "./telemetry.ts";
 import type { Transcriber } from "./transcriber.ts";
 
 /** Bumped when a staged result's layout or the conversion of a document changes. */
-const FORMAT = "1";
+const FORMAT = "2";
 const RETRY_MS = 60_000;
 const COUNTED = [
   "embeddedImages",
