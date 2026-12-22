@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { main } from "../src/cli.ts";
@@ -8,6 +8,7 @@ import { GroveIndexClient } from "../src/client.ts";
 import { FULL_IMAGE } from "../src/serve-settings.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { startS3 } from "./helpers/s3.ts";
 import { serveEnv } from "./helpers/serve.ts";
 
@@ -91,6 +92,35 @@ test("serve reads media from a second bucket with the store's credentials", asyn
   const client = new GroveIndexClient({ url, key: bearer });
   await client.put({ id: "a", sha256, mediaType: "image/png" });
   assert.equal((await client.find({ words: "lantern" })).hits[0]?.id, "a");
+});
+
+test("a server starts with the Cloudflare template's settings, with and without a media bucket", async (t) => {
+  const { bucket, endpoint, credentials } = await startConditionalS3(t);
+  const template = await readFile("deploy/cloudflare/wrangler.jsonc", "utf8");
+  const { vars } = JSON.parse(template.replace(/^\s*\/\/.*$/gm, "")) as {
+    vars: Record<string, string>;
+  };
+  const filled = {
+    ...vars,
+    GROVEINDEX_CONFIG_JSON: config,
+    GROVEINDEX_STORE: `s3://${bucket}/index`,
+    GROVEINDEX_STORE_ENDPOINT: endpoint,
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_PORT: "0",
+    AWS_ACCESS_KEY_ID: credentials.accessKeyId,
+    AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
+  };
+  const media = {
+    GROVEINDEX_BLOB_SOURCE: `s3://${bucket}/media`,
+    GROVEINDEX_BLOB_ENDPOINT: endpoint,
+    GROVEINDEX_BLOB_REGION: "auto",
+  };
+  for (const settings of [filled, { ...filled, ...media }]) {
+    // The template's Worker hands on only the values that are not empty.
+    const env = Object.fromEntries(Object.entries(settings).filter(([, value]) => value !== ""));
+    const { url } = await serveEnv(t, env);
+    assert.equal((await fetch(`${url}/healthz`)).status, 200);
+  }
 });
 
 test("a hosted embedder's key is read from one fixed variable, and runs only when named", async (t) => {
