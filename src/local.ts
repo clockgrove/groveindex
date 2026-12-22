@@ -1111,18 +1111,14 @@ export class LocalIndex implements Index {
       (chosen?.hosted !== undefined || !this.spaces.some(hostedOf))
         ? chosen
         : undefined;
+    const pool = poolFor(candidateLimit);
+    const perDocument = classify?.passages ?? 1;
+    const reads = classify?.documents ?? RERANK_LIMIT;
     const rankings = rankingsFor(
       this.spaces,
       mode === "vector" ? "" : words,
       vectors,
-      poolFor(
-        Math.max(
-          candidateLimit,
-          (classify?.passages ?? 1) > 1
-            ? (classify?.documents ?? RERANK_LIMIT) * (classify?.passages ?? 1)
-            : 0,
-        ),
-      ),
+      Math.max(pool, poolFor(perDocument > 1 ? reads * perDocument : 0)),
     );
     const asked = [{ store: this.store, filter: terms }];
     let ranked: Hit[];
@@ -1145,8 +1141,10 @@ export class LocalIndex implements Index {
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
       lists = await rankedLists(asked, rankings, fields);
-      ranked = fuseInputs(lists, rankings);
-      lists.forEach((list, li) => {
+      // The deeper rows only give a reranker passages: the ranking is the same with or without one.
+      const leading = lists.map((list) => list.slice(0, pool));
+      ranked = fuseInputs(leading, rankings);
+      leading.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {
           const doc = documentOf(h);
@@ -1164,9 +1162,8 @@ export class LocalIndex implements Index {
     const resolved = new Map<Hit, Hit["row"]>();
     let reranked: FindResult["reranked"];
     if (classify) {
-      const perDocument = classify.passages ?? 1;
       const groups = await Promise.all(
-        documents.slice(0, classify.documents ?? RERANK_LIMIT).map(async (hit) => {
+        documents.slice(0, reads).map(async (hit) => {
           const row = await hitRow([this.store], hit.row);
           const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
           const more = bestWithin(own, perDocument)

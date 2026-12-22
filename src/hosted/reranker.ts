@@ -1,7 +1,6 @@
 import type * as Ai from "ai";
 import { GroveIndexError } from "../errors.ts";
 import type { Reranker } from "../rerank.ts";
-import { ROUTES } from "./catalog.ts";
 import { loadPeer } from "./peer.ts";
 import type { Retention } from "./route.ts";
 
@@ -63,7 +62,8 @@ export function hostedReranker(
     const { rerank, experimental_decide: decide } = await loadPeer<typeof Ai>("ai");
     const provider = createGateway({
       apiKey,
-      baseURL: options.baseUrl ?? ROUTES.gateway.baseUrl,
+      // The SDK's own default otherwise: the embeddings route's older address has no decision models.
+      ...(options.baseUrl !== undefined && { baseURL: options.baseUrl }),
       ...(options.fetch && { fetch: options.fetch }),
     });
     const shared = {

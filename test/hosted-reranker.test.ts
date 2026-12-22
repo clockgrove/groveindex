@@ -21,13 +21,13 @@ function gateway(answer: (body: Sent) => unknown, status = 200) {
   return { sent, fetch };
 }
 
-async function openWith(t: TestContext, reranker: Reranker) {
+async function openWith(t: TestContext, reranker?: Reranker) {
   const dir = await tempDir("hosted-reranker");
   const index = await LocalIndex.open({
     dir,
     fields: {},
     embedder: new ScriptedEmbedder(),
-    reranker,
+    ...(reranker && { reranker }),
   });
   t.after(async () => {
     index.close();
@@ -67,6 +67,8 @@ it("asks a decision model one question per passage, with zero retention", async 
     },
   }));
   assert.deepEqual(await hostedReranker("jev", { env, fetch })("q", ["a", "b"]), [0.1, 0.8]);
+  // The gateway answers decisions at this version of its address, and at no older one.
+  assert.equal(sent[0]?.url, "https://ai-gateway.vercel.sh/v4/ai/decision-model");
   assert.deepEqual(sent[0]?.body.providerOptions.gateway, {
     zeroDataRetention: true,
     disallowPromptTraining: true,
@@ -116,4 +118,28 @@ it("keeps the fused order and says so when the service fails", async (t) => {
     by: "gateway/typesafe-ai/jev-1.16.0",
     error: "rerank_failed",
   });
+});
+
+it("ranks as without a reranker when the service fails, however deep it reads", async (t) => {
+  const documents = Array.from({ length: 30 }, (_, d) => ({
+    id: `d${d}`,
+    markdown: Array.from(
+      { length: 12 },
+      (_, i) => `# Part ${i}\n\n${"garden ".repeat(1 + ((d * 7 + i * 5) % 9))}plant ${d} ${i}`,
+    ).join("\n\n"),
+  }));
+  const down: Reranker = Object.assign(
+    async () => {
+      throw new Error("down");
+    },
+    { documents: 20, passages: 4, hosted: { id: "scripted" } },
+  );
+  const failing = await openWith(t, down);
+  const plain = await openWith(t);
+  await failing.put(documents);
+  await plain.put(documents);
+  const query = { words: "garden", limit: 20 };
+  const ranked = async (index: LocalIndex) =>
+    (await index.find(query)).hits.map(({ provenance: _, ...hit }) => hit);
+  assert.deepEqual(await ranked(failing), await ranked(plain));
 });
