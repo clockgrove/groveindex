@@ -1,0 +1,64 @@
+/**
+ * Prepares the bench's Cloudflare account: creates its bucket if missing and writes the settings the
+ * later steps read to `$GITHUB_ENV`. R2 takes an API token as S3 credentials: the token's id is the
+ * access key, and the SHA-256 of its value is the secret key.
+ */
+import { createHash } from "node:crypto";
+import { appendFile } from "node:fs/promises";
+
+const API = "https://api.cloudflare.com/client/v4";
+export const BUCKET = "groveindex-bench";
+const NEEDED = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID"] as const;
+
+export async function prepare(
+  env: Record<string, string | undefined>,
+  fetcher: typeof fetch = fetch,
+): Promise<Record<string, string>> {
+  const missing = NEEDED.filter((name) => !env[name]);
+  if (missing.length > 0) {
+    throw new Error(`Set the secrets ${missing.map((name) => `BENCH_${name}`).join(", ")}`);
+  }
+  const token = env.CLOUDFLARE_API_TOKEN as string;
+  const account = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}`;
+  const call = async (path: string, body?: unknown) => {
+    const response = await fetcher(API + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    const { result } = (await response.json().catch(() => ({}))) as { result?: { id?: string } };
+    return { status: response.status, id: response.ok ? result?.id : undefined };
+  };
+
+  // A token belongs to an account or to a user, and only its own endpoint knows it.
+  const id = (await call(`${account}/tokens/verify`)).id ?? (await call("/user/tokens/verify")).id;
+  if (id === undefined) {
+    throw new Error("Cloudflare does not accept BENCH_CLOUDFLARE_API_TOKEN for this account");
+  }
+
+  const found = await call(`${account}/r2/buckets/${BUCKET}`);
+  if (found.status === 404) {
+    const made = await call(`${account}/r2/buckets`, { name: BUCKET });
+    if (made.status !== 200) throw new Error(`Creating the bucket failed with ${made.status}`);
+  } else if (found.status !== 200) {
+    throw new Error(`Reading the bucket failed with ${found.status}: the token needs R2 edit`);
+  }
+
+  return {
+    BENCH_REMOTE_BUCKET: BUCKET,
+    BENCH_REMOTE_ENDPOINT: `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    BENCH_REMOTE_REGION: "auto",
+    AWS_ACCESS_KEY_ID: id,
+    AWS_SECRET_ACCESS_KEY: createHash("sha256").update(token).digest("hex"),
+  };
+}
+
+if (import.meta.main) {
+  const settings = await prepare(process.env);
+  for (const name of ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]) {
+    console.log(`::add-mask::${settings[name]}`);
+  }
+  const lines = Object.entries(settings).map(([name, value]) => `${name}=${value}\n`);
+  await appendFile(process.env.GITHUB_ENV as string, lines.join(""));
+  console.log(`The bench keeps its collections in the bucket ${BUCKET}`);
+}
