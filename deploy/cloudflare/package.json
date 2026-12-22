@@ -1,0 +1,31 @@
+{
+  "name": "groveindex-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "image": "node select-image.ts"
+  },
+  "dependencies": {
+    "@cloudflare/containers": "0.3.7"
+  },
+  "devDependencies": {
+    "wrangler": "4.176.2"
+  },
+  "cloudflare": {
+    "bindings": {
+      "GROVEINDEX_CONFIG_JSON": {
+        "description": "`{\"keys\": [...]}` with the `entry` that `gidx keys new` prints, never its `secret`."
+      },
+      "GROVEINDEX_EMBEDDER_KEY": {
+        "description": "The key of the hosted embedder named by GROVEINDEX_EMBEDDER. Leave empty for the local models."
+      },
+      "AWS_ACCESS_KEY_ID": {
+        "description": "The access key ID of an R2 API token that reads and writes the index bucket."
+      },
+      "AWS_SECRET_ACCESS_KEY": {
+        "description": "The same token's secret access key."
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+# The Worker's secrets. Set each with `wrangler secret put <NAME>`, or all of them from a copy of
+# this file with `wrangler deploy --secrets-file <file>`. An empty one counts as unset.
+
+# {"keys": [...], "signingKeys": [...]}: the `entry` printed by `gidx keys new`, never the `secret`.
+GROVEINDEX_CONFIG_JSON=
+# The R2 API token that reads and writes the index bucket, and reads the blob source's.
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+# The keys of the hosted embedders named by GROVEINDEX_EMBEDDER and GROVEINDEX_SPACE.
+GROVEINDEX_EMBEDDER_KEY=
+GROVEINDEX_SPACE_KEY=
