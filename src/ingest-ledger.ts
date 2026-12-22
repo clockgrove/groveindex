@@ -20,6 +20,9 @@ export interface IngestItem extends IngestInput {
   state: "queued" | "converting" | "embedded" | "committed" | "failed" | "superseded" | "cancelled";
   attempts: number;
   retryAt: number;
+  createdAt: number;
+  /** The size of the result waiting for the writer; 0 when there is none. */
+  stagedBytes: number;
   error?: { code: GroveIndexErrorCode; message: string; hint?: string };
 }
 
@@ -173,6 +176,8 @@ export class IngestLedger {
         state: "queued",
         attempts: 0,
         retryAt: 0,
+        createdAt: Date.now(),
+        stagedBytes: 0,
       }));
     });
   }

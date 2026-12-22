@@ -116,17 +116,17 @@ export class IngestObjects {
     return !!(await this.write(resultKey(item, token), bytes));
   }
 
-  /** Whether a result was written, without reading it. */
+  /** The size of a result that was written, without reading it. */
   async staged(item: string, token: string) {
     const { client, target } = this.root;
     try {
-      await client.send(new HeadObjectCommand(target(resultKey(item, token))), {
-        abortSignal: AbortSignal.timeout(requestMs),
-      });
-      return true;
+      const { ContentLength } = await client.send(
+        new HeadObjectCommand(target(resultKey(item, token))),
+        { abortSignal: AbortSignal.timeout(requestMs) },
+      );
+      return ContentLength ?? 0;
     } catch (error) {
-      if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 404)
-        return false;
+      if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 404) return;
       throw error;
     }
   }

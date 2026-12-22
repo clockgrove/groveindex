@@ -38,6 +38,8 @@ console.log(server.url); // http://127.0.0.1:7700
 | `keys`                        | required                   | API key entries. May be empty with signing keys.                                                         |
 | `signingKeys`                 | none                       | Public [signing-key entries](access.md#signed-tokens).                                                   |
 | `tokenLifetimeCeilingSeconds` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                  |
+| `metricsKeys`                 | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                      |
+| `log`                         | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                            |
 | `clockSkewSeconds`            | 0                          | Tolerance for a token issued in the future, in seconds.                                                  |
 | `host`                        | `127.0.0.1`                | The address to listen on.                                                                                |
 | `port`                        | `0` (any free port)        | The port.                                                                                                |

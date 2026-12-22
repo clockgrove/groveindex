@@ -1,4 +1,11 @@
-export { createKey, createSigningKeyPair, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
+export {
+  createKey,
+  createMetricsKey,
+  createSigningKeyPair,
+  type KeyEntry,
+  type MetricsKeyEntry,
+  type SigningKeyEntry,
+} from "./keys.ts";
 export * from "./contract.ts";
 export type { ReadOptions } from "./deadline.ts";
 export { withDevice, type Device, type Provider, type Providers } from "./device.ts";

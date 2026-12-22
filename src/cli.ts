@@ -32,9 +32,11 @@ import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
 import {
   createKey,
+  createMetricsKey,
   createSigningKeyPair,
   signToken,
   type KeyEntry,
+  type MetricsKeyEntry,
   type SigningKeyEntry,
 } from "./keys.ts";
 import { startServer } from "./server.ts";
@@ -263,6 +265,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   let config: {
     keys: KeyEntry[];
     signingKeys?: SigningKeyEntry[];
+    metricsKeys?: MetricsKeyEntry[];
     tokenLifetimeCeilingSeconds?: number;
     clockSkewSeconds?: number;
   };
@@ -272,7 +275,10 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   } catch {
     throw invalid("Pass --config a readable JSON file with a keys array.");
   }
+  // The address is the first line printed, before a resumed job's.
+  let early: string[] | undefined = [];
   const server = await startServer({
+    log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
     store: storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") },
     collection: o.collection,
     embedder: o.embedder,
@@ -283,6 +289,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     convertWith: o.convertWith,
     keys: config.keys,
     signingKeys: config.signingKeys,
+    metricsKeys: config.metricsKeys,
     tokenLifetimeCeilingSeconds: config.tokenLifetimeCeilingSeconds,
     clockSkewSeconds: config.clockSkewSeconds,
     host: o.host === true ? "0.0.0.0" : o.host,
@@ -301,6 +308,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   io.stdout(
     o.json ? `${JSON.stringify({ url: server.url })}\n` : `GroveIndex server at ${server.url}\n`,
   );
+  for (const line of early) io.stdout(`${line}\n`);
+  early = undefined;
   await new Promise<void>((resolve) => {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);
@@ -581,6 +590,16 @@ function build(io: Io): Command {
     .action((o: Restrictions & { scope: "read" | "write"; label: string }) => {
       const generated = createKey({ scope: o.scope, label: o.label, ...restrictions(o) });
       io.stdout(`${JSON.stringify(generated)}\n`);
+    });
+
+  sub("metrics-keys")
+    .description("manage metrics credentials")
+    .command("new")
+    .exitOverride()
+    .description("print a credential for /metrics and its server entry as JSON")
+    .option("--label <text>", "configuration label", "")
+    .action((o: { label: string }) => {
+      io.stdout(`${JSON.stringify(createMetricsKey(o))}\n`);
     });
 
   newKey("signing-keys", "manage signing keys")

@@ -26,6 +26,11 @@ const policy = z.strictObject({
   fieldTypes: z.record(z.string(), z.enum(["string", "number", "strings", "version"])).optional(),
 });
 const keyEntry = policy.extend({ ...identity, secretHash: z.string().regex(/^[0-9a-f]{64}$/) });
+const metricsKeyEntry = z.strictObject({
+  keyId: identity.keyId,
+  label: z.string(),
+  secretHash: keyEntry.shape.secretHash,
+});
 const signingPolicy = policy.omit({ scope: true, label: true }).extend({
   maxTokenLifetimeSeconds: z.int().positive(),
   expiresAt: z.int().optional(),
@@ -48,8 +53,16 @@ const claims = z
     jti: z.string().optional(),
   })
   .refine(({ iat, exp }) => exp > iat);
-export type Access = Omit<z.infer<typeof policy>, "label"> & { token?: true; sub?: string };
+export type Access = Omit<z.infer<typeof policy>, "label"> & {
+  token?: true;
+  keyId?: string;
+  /** The signing key and claims of a token. */
+  kid?: string;
+  sub?: string;
+  jti?: string;
+};
 export type KeyEntry = z.infer<typeof keyEntry>;
+export type MetricsKeyEntry = z.infer<typeof metricsKeyEntry>;
 export type SigningKeyEntry = z.infer<typeof signingKeyEntry>;
 
 const id = () => randomBytes(16).toString("hex");
@@ -98,6 +111,34 @@ export function createKey(options: z.infer<typeof policy>): { secret: string; en
     secretHash: digest(secret).toString("hex"),
   });
   return { secret: `gidx_${entry.tenantId}_${entry.keyId}_${secret}`, entry };
+}
+
+/** A credential for `/metrics` alone. */
+export function createMetricsKey(options: { label?: string } = {}): {
+  secret: string;
+  entry: MetricsKeyEntry;
+} {
+  const secret = randomBytes(32).toString("hex");
+  const entry = metricsKeyEntry.parse({
+    keyId: id(),
+    label: options.label ?? "",
+    secretHash: digest(secret).toString("hex"),
+  });
+  return { secret: `gidxm_${entry.keyId}_${secret}`, entry };
+}
+
+/** Checks a credential for `/metrics`. API keys and tokens never pass. */
+export function metricsCredentials(keys: MetricsKeyEntry[] = []) {
+  const entries = z.array(metricsKeyEntry).safeParse(keys);
+  if (!entries.success) throw invalid();
+  const byId = new Map(entries.data.map((entry) => [entry.keyId, entry]));
+  if (byId.size !== entries.data.length) throw invalid();
+  return (given: string): boolean => {
+    const [, keyId, secret] = /^gidxm_([^_]+)_(.+)$/.exec(given) ?? [];
+    const entry = keyId ? byId.get(keyId) : undefined;
+    const expected = entry ? Buffer.from(entry.secretHash, "hex") : Buffer.alloc(32);
+    return timingSafeEqual(digest(secret ?? ""), expected) && entry !== undefined;
+  };
 }
 
 export function createSigningKeyPair(options: z.infer<typeof signingPolicy>): {
@@ -151,7 +192,7 @@ async function verifyToken(
     if (!signer || signer.entry.revoked) return;
     const { entry, key } = signer;
     const { payload } = await compactVerify(given, key, { algorithms: ["EdDSA"] });
-    const { col, flt, exp, iat, sub } = claims.parse(
+    const { col, flt, exp, iat, sub, jti } = claims.parse(
       JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)),
     );
     const now = Math.floor(Date.now() / 1000);
@@ -168,7 +209,9 @@ async function verifyToken(
     return pinned<Access>({
       scope: "read",
       token: true,
+      kid,
       sub,
+      jti,
       collections: col ?? entry.collections,
       baseFilter: terms.length ? terms : undefined,
       fieldTypes: entry.fieldTypes,

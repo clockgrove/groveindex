@@ -48,6 +48,7 @@ import {
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, Fields, Row, SourceRow, Store } from "./store.ts";
+import { operate, Operation, operation } from "./telemetry.ts";
 import type { Transcriber } from "./transcriber.ts";
 
 /** Bumped when a staged result's layout or the conversion of a document changes. */
@@ -122,6 +123,8 @@ export interface JobOptions {
   exclusive?: Exclusive;
   /** How long a claim lasts without being extended, in milliseconds; 60,000 when absent. */
   claimMs?: number;
+  /** Told what each step of a job used, once it ends. */
+  onStep?: (job: string, op: Operation) => void;
 }
 
 const invalid = (message: string, details: Record<string, unknown> = {}) =>
@@ -283,6 +286,11 @@ export class IngestJobs {
       errors: status.errors.map(({ id, error }) => ({ id, error: error! })),
       ...(blocked && { blocked }),
     };
+  }
+
+  /** The state of the store's whole queue, for every collection. */
+  backlog() {
+    return this.host.store.ingestBacklog();
   }
 
   /** As `status`, or undefined when there is no such job. */
@@ -530,7 +538,14 @@ export class IngestJobs {
     }
   }
 
-  private async step(job: string, turn: Turn) {
+  private step(job: string, turn: Turn) {
+    const { onStep } = this.o;
+    if (!onStep) return this.work(job, turn);
+    const op = new Operation();
+    return operate(op, () => this.work(job, turn)).finally(() => onStep(job, op));
+  }
+
+  private async work(job: string, turn: Turn) {
     let next: Turn | undefined;
     try {
       const { outcome, nextAt } = await this.queue.step(job, this.processor);
@@ -540,14 +555,17 @@ export class IngestJobs {
       if (outcome === "running") next = { at: nextAt ?? 0, failures: 0 };
     } catch (error) {
       next = later(turn);
-      this.blocked.set(
-        job,
-        shown(
-          error instanceof GroveIndexError
-            ? error
-            : new GroveIndexError("unavailable", "The index could not be written."),
-        ),
+      const reason = shown(
+        error instanceof GroveIndexError
+          ? error
+          : new GroveIndexError("unavailable", "The index could not be written."),
       );
+      this.blocked.set(job, reason);
+      const op = operation();
+      if (op) {
+        op.outcome = reason.code;
+        op.pauses++;
+      }
     }
     // A control or a resend during the step asked for another look at once.
     if (this.waiting.get(job) !== turn) return;
@@ -627,9 +645,12 @@ export class IngestJobs {
       },
       Math.max(1, (this.o.claimMs ?? 60_000) / 3),
     );
+    const began = performance.now();
     try {
       return await this.embed(work);
     } finally {
+      const op = operation();
+      if (op) op.computeMs += performance.now() - began;
       clearInterval(beat);
       await renewing;
     }
@@ -653,11 +674,11 @@ export class IngestJobs {
     }
     const kept: string[] = [];
     const counts: Counts = {};
-    const refresh = async (into: Store, content: LoadedDocument, transcribe: boolean) => {
+    const refresh = async (into: Store, content: LoadedDocument, whole: boolean) => {
       const stats = await refreshTree({
         store: into,
         embedders: host.spaces,
-        ...(transcribe &&
+        ...(whole &&
           host.transcriber && {
             transcriber: host.transcriber,
             transcriberNamed: work.transcriber === host.transcriber.id,
@@ -668,6 +689,7 @@ export class IngestJobs {
         tree,
         changes: { stale: [doc], previous: new Map() },
         partial: true,
+        span: !whole,
         recordBuiltFrom: false,
       });
       for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];

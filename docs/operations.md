@@ -1,0 +1,105 @@
+# Operations
+
+How to check that a GroveIndex [HTTP server](server.md) is healthy, read its log and collect its metrics.
+
+## Health
+
+`GET /healthz` and `GET /readyz` need no credential and return an empty body. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
+
+## Logs
+
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
+
+A line never holds query text, a document's id or content, a file name, or a credential. A collection the server does not have is left out, because its name is the caller's text.
+
+```json
+{
+  "time": "2026-01-05T09:30:12.481Z",
+  "event": "request",
+  "requestId": "0b9f…",
+  "tenant": "default",
+  "keyId": "4c1e…",
+  "operation": "find",
+  "collection": "photos",
+  "hits": 10,
+  "latencyMs": 38,
+  "status": 200,
+  "outcome": "ok",
+  "usage": { "queries": 1, "texts": 1 }
+}
+```
+
+| Field               | On      | What it is                                                                                                        |
+| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| `event`             | both    | `request` or `step`.                                                                                              |
+| `requestId`         | request | A new id, also returned in the `X-Request-Id` response header.                                                    |
+| `tenant`            | both    | Always `default`.                                                                                                 |
+| `keyId`             | request | The API key's id.                                                                                                 |
+| `kid`, `sub`, `jti` | request | A [signed token](access.md#signed-tokens)'s signing key and claims.                                               |
+| `job`               | step    | The job's id.                                                                                                     |
+| `operation`         | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `mcp`, `capabilities`, `collections` or `unknown`. |
+| `collection`        | both    | The collection, when the path names one.                                                                          |
+| `hits`              | request | Hits returned, for a find.                                                                                        |
+| `latencyMs`         | both    | Time taken.                                                                                                       |
+| `computeSeconds`    | step    | Time spent converting, transcribing and embedding.                                                                |
+| `status`            | request | The HTTP status.                                                                                                  |
+| `outcome`           | both    | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                          |
+| `usage`             | both    | The units used, below.                                                                                            |
+| `storeRequests`     | step    | Object-store requests by kind. Empty for a store in a folder.                                                     |
+
+A field with no value is left out. `storeRequestsShared: true` marks a step that overlapped other work. The table library counts requests for the whole process, so the counts of such a step include the other work's.
+
+`usage` leaves out units that are zero:
+
+| Unit                           | What it counts                                                                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `queries`                      | Finds and ranks.                                                                                                                                              |
+| `documents`                    | Documents written, patched or removed. A job's documents count in the step that commits them.                                                                 |
+| `texts`, `images`              | Texts and images embedded, counted once in each space. Content already in the vector cache is not embedded again.                                             |
+| `audioSeconds`, `videoSeconds` | Seconds of audio and video embedded, where the length is known.                                                                                               |
+| `transcribedSeconds`           | Seconds of audio transcribed.                                                                                                                                 |
+| `pages`                        | Pages of the paged documents processed.                                                                                                                       |
+| `price`                        | `{ "usd": n }` as the [hosted embedder](hosted.md)'s service reported it, or `"unknown"` when any of its responses reported none. Absent without hosted work. |
+
+## Metrics
+
+`GET /metrics` serves [OpenMetrics](https://openmetrics.io/) text. It has its own credential, and API keys and signed tokens never open it. Create one, put its `entry` in the server configuration's `metricsKeys` array and give the `secret` to the scraper as a bearer credential:
+
+```sh
+credential=$(gidx metrics-keys new --label prometheus)
+printf '%s' "$credential" | jq '.entry'  # add to "metricsKeys" in server.json
+printf '%s' "$credential" | jq -r '.secret'  # the scraper's bearer credential
+```
+
+The configuration holds only a hash of the secret. Without `metricsKeys`, `/metrics` always answers 401. `createMetricsKey()` does the same from the library.
+
+Metrics are for running the server, not for billing. Counters start at zero with the process. No label names a caller, a collection or a document.
+
+| Metric                                        | Type      | Labels                 | What it is                                                                                                                         |
+| --------------------------------------------- | --------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `groveindex_requests_total`                   | counter   | `operation`, `outcome` | Requests answered.                                                                                                                 |
+| `groveindex_request_duration_seconds`         | histogram | `operation`            | Time to answer.                                                                                                                    |
+| `groveindex_embed_duration_seconds`           | histogram | `input`                | Time of each embedder call.                                                                                                        |
+| `groveindex_store_request_duration_seconds`   | histogram | `client`, `operation`  | Object-store round trip. `client` is `tables` for the tables, or `control` for the lease, the commit record and the ingest queue.  |
+| `groveindex_find_store_requests`              | histogram | `kind`                 | Object-store requests of one find. Only finds that ran with nothing else in the process are measured.                              |
+| `groveindex_write_queue_depth`                | gauge     |                        | Writes waiting for the writer.                                                                                                     |
+| `groveindex_lease_epoch`                      | gauge     |                        | The writer lease's epoch, which rises each time a server takes it. Bucket stores that have been written only, as are the next two. |
+| `groveindex_lease_held`                       | gauge     |                        | 1 when this server holds the lease.                                                                                                |
+| `groveindex_lease_holder_info`                | info      | `holder`               | The random id of the lease's holder, while it is held.                                                                             |
+| `groveindex_ingest_items`                     | gauge     | `state`                | Documents in the ingest ledger: `queued`, `converting`, `embedded`, `committed`, `failed`, `superseded` or `cancelled`.            |
+| `groveindex_ingest_oldest_item_age_seconds`   | gauge     |                        | Age of the oldest document not yet settled.                                                                                        |
+| `groveindex_ingest_staging_bytes`             | gauge     |                        | Size of the processed documents waiting to be committed.                                                                           |
+| `groveindex_ingest_commit_lag_seconds`        | histogram |                        | Time each document waited between being processed and committed.                                                                   |
+| `groveindex_ingest_steps_total`               | counter   | `outcome`              | Job steps run.                                                                                                                     |
+| `groveindex_ingest_redelivered_claims_total`  | counter   |                        | Claims taken over from a worker that stopped.                                                                                      |
+| `groveindex_ingest_backpressure_pauses_total` | counter   |                        | Times a job paused because the store could not be written or an embedder limited its rate.                                         |
+| `groveindex_store_up`                         | gauge     |                        | 0 when the store did not answer this scrape. The lease and ledger metrics are then missing.                                        |
+
+The ledger metrics cover every collection in the store and are read from it on each scrape.
+
+What to watch:
+
+- `groveindex_store_up` at 0: the store is unreachable or its credentials no longer work.
+- `groveindex_ingest_oldest_item_age_seconds` rising while `groveindex_ingest_steps_total` stands still: jobs are stuck, or paused by a caller.
+- `groveindex_ingest_redelivered_claims_total` rising: workers stop partway, often for lack of memory.
+- `groveindex_write_queue_depth` staying above zero: writes arrive faster than the store commits them.

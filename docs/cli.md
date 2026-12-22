@@ -70,6 +70,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
 | `gidx keys new`          | Create a bearer key and server entry                                |
 | `gidx signing-keys new`  | Create an Ed25519 pair                                              |
+| `gidx metrics-keys new`  | Create a credential for a server's [metrics](operations.md#metrics) |
 | `gidx token`             | Mint a [signed read token](access.md#signed-tokens) offline         |
 | `gidx get <id>`          | Read one stored document                                            |
 | `gidx list`              | Page through stored documents                                       |
