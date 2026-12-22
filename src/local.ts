@@ -29,6 +29,7 @@ import type {
 } from "./contract.ts";
 import type {
   IndexHit,
+  Passage,
   DecoderStatus,
   IndexStatus,
   PendingResult,
@@ -77,6 +78,7 @@ import {
   type QueryVectors,
   rankAcross,
   rankedLists,
+  rowsWithin,
   rankingsFor,
   SearchIndex,
   type SearchIndexOptions,
@@ -1144,6 +1146,24 @@ export class LocalIndex implements Index {
         if (row.anchor !== undefined) hit.anchor = row.anchor;
         const text = passage(row, words);
         if (text !== undefined) hit.text = text;
+        if (q.passages !== undefined) {
+          const within = await rowsWithin(asked[0]!, row.id, rankings, fields, q.passages + 1);
+          const own = within.find((h) => h.row.key === row.key);
+          const rest = within.filter((h) => h !== own);
+          hit.passages = [{ row, score: own?.score ?? rest[0]?.score ?? score }, ...rest]
+            .slice(0, q.passages)
+            .map((h): Passage => {
+              const { view, viewKind: media, anchor } = h.row;
+              const text = passage(h.row, words);
+              return {
+                view,
+                media,
+                ...(anchor !== undefined && { anchor }),
+                ...(text !== undefined && { text }),
+                score: h.score,
+              };
+            });
+        }
         if (q.include?.includes("documentText")) {
           const documentText = await wholeText(this.store, row);
           if (documentText !== undefined) hit.documentText = documentText;

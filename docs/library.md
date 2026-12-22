@@ -168,6 +168,7 @@ const result = await index.find({
 | `filter`      | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list).                                        |
 | `mode`        | `"hybrid"` (default) combines BM25 and vector rankings by reciprocal rank fusion. `"keyword"` uses only BM25. `"vector"` uses only vectors. There are no per-signal weights. |
 | `minScore`    | Keep scores at or above this number. Scores depend on which rankings participate.                                                                                            |
+| `passages`    | List up to this many matching passages of each hit, 1 to 20, in its `passages`.                                                                                              |
 | `include`     | Pass `["documentText"]` to request the whole document text in addition to the passage.                                                                                       |
 | `cursor`      | The previous page's `nextCursor`.                                                                                                                                            |
 | `collections` | On the server, search these collection names in place of the URL's collection.                                                                                               |
@@ -194,6 +195,7 @@ Each hit (`IndexHit`) has:
 | `anchor`                  | Where that view lies, when anchored                                                        |
 | `fields`                  | The document's field values                                                                |
 | `text`                    | The matched view's passage, when available                                                 |
+| `passages`                | When requested, the document's matching passages: `{ view, media, anchor?, text?, score }` |
 | `documentText`            | Whole document text, when requested and available                                          |
 | `provenance`              | `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt`, `client` |
 | `metadata`                | What a pushed document or source attached                                                  |

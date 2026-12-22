@@ -122,6 +122,7 @@ const findQuery = z.object({
   mode: z.enum(["hybrid", "keyword", "vector"]).optional(),
   minScore: z.number().optional(),
   include: z.array(z.literal("documentText")).optional(),
+  passages: z.number().int().min(1).max(20).optional(),
   cursor: z.string().min(1).optional(),
   embedQuery: z.boolean().optional(),
 });

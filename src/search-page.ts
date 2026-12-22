@@ -11,6 +11,8 @@ export function searchPage(query: FindQuery) {
     limit < 1 ||
     !["hybrid", "keyword", "vector"].includes(mode) ||
     (query.minScore !== undefined && !Number.isFinite(query.minScore)) ||
+    (query.passages !== undefined &&
+      (!Number.isSafeInteger(query.passages) || query.passages < 1 || query.passages > 20)) ||
     (query.include !== undefined &&
       (!Array.isArray(query.include) || query.include.some((field) => field !== "documentText")))
   )

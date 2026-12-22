@@ -402,6 +402,36 @@ export async function rankedLists(
   return rankings.map((_, i) => mergeByScore(lists.map((store) => store[i] as Hit[])));
 }
 
+/**
+ * The rows of one document that the rankings place best, at most `limit`, each scored within the
+ * document: by reciprocal rank fusion, or by its own score under a lone ranking. The document's
+ * whole-text row stands for no place in it, so it is left out.
+ */
+export async function rowsWithin(
+  s: Searched,
+  id: string,
+  rankings: Ranking[],
+  fields: Fields,
+  limit: number,
+): Promise<Hit[]> {
+  const filter: FilterTerm[] = [...s.filter, { field: "id", op: "=", value: id }];
+  const pooled = rankings.map((r) => ({ ...r, query: { ...r.query, limit: poolFor(limit) } }));
+  const lists = await rankedLists([{ store: s.store, filter }], pooled, fields);
+  const scored = new Map<string, Hit>();
+  for (const list of lists) {
+    list
+      .filter(({ row }) => !isDocumentTextRow(row))
+      .forEach(({ row, score }, i) => {
+        const had = scored.get(row.key);
+        const add = lists.length === 1 ? score : 1 / (RRF_K + i + 1);
+        scored.set(row.key, { row: had?.row ?? row, score: (had?.score ?? 0) + add });
+      });
+  }
+  return [...scored.values()]
+    .sort((a, b) => b.score - a.score || (a.row.key < b.row.key ? -1 : 1))
+    .slice(0, limit);
+}
+
 async function filtered(
   asked: Searched[],
   fields: Fields,

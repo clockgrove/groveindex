@@ -1019,6 +1019,7 @@ function build(io: Io): Command {
     .option("--like-id <id>", "an indexed document as an example (repeatable)", collect)
     .option("--where <expr>", "a field filter (repeatable)", collect)
     .option("--limit <n>", "the most hits to return")
+    .option("--passages <n>", "print up to this many matching passages per hit, 1 to 20")
     .option("--embed-query", "embed the query with a hosted embedder (sends it to that service)")
     .action(
       async (
@@ -1028,6 +1029,7 @@ function build(io: Io): Command {
           likeId?: string[];
           where?: string[];
           limit?: string;
+          passages?: string;
           embedQuery?: boolean;
         },
         cmd: Command,
@@ -1045,6 +1047,7 @@ function build(io: Io): Command {
           ...(like.length > 0 && { like }),
           ...(o.where !== undefined && { where: o.where }),
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
+          ...(o.passages !== undefined && { passages: parseCount("--passages", o.passages) }),
           ...(o.embedQuery && { embedQuery: true }),
         };
         // a query sent under "provider-terms" is recorded in the index, so the index opens writable
@@ -1053,11 +1056,16 @@ function build(io: Io): Command {
         });
         try {
           const r = await index.find(query);
-          const lines = r.hits.map((h) => {
+          const lines = r.hits.flatMap((h) => {
             const moment = momentOf(h.anchor);
             const label = moment ?? (h.view !== undefined && h.view !== "" ? h.view : undefined);
             const where = label === undefined ? "" : `  ${h.media} ${label}`;
-            return `${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`;
+            const passages = (h.passages ?? []).map((p) => {
+              const at = momentOf(p.anchor) ?? p.view;
+              const text = p.text === undefined ? "" : `: ${p.text.replace(/\s+/g, " ")}`;
+              return `   ${p.media} ${at}`.trimEnd() + text;
+            });
+            return [`${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`, ...passages];
           });
           if (!r.fresh) lines.push("note: the index is stale; run `gidx index`.");
           print(g, r, lines.join("\n"));
