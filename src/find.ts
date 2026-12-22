@@ -734,6 +734,14 @@ export class SearchIndex {
     }
     const lock = await this.acquireWriter();
     const { rebuild, before } = options;
+    if (rebuild) {
+      try {
+        await this.store.dropDamaged?.();
+      } catch (error) {
+        await lock.release();
+        throw error;
+      }
+    }
     return this.refreshUnder(
       lock,
       async (store) => {
@@ -756,6 +764,14 @@ export class SearchIndex {
     this.checkEmbedders(built);
   }
 
+  /** An empty answer is a mistake when the documents are there, but under other embedders. */
+  async assertNotElsewhere(): Promise<void> {
+    if (!(this.store instanceof LanceStore)) return;
+    const built = await this.store.embedders();
+    if (built.length === 0 || sameEmbedders(built, this.embedders.map(embedderRecord))) return;
+    if (await this.store.heldByAnotherLayout(this.tree)) this.checkEmbedders(built);
+  }
+
   private hasEndpoint(built: EmbedderRecord[]): boolean {
     return built.some((e) => e.localEndpoint) || this.embedders.some((e) => e.localEndpoint);
   }
@@ -767,7 +783,7 @@ export class SearchIndex {
       "embedder_changed",
       `The index at ${this.dir} was built by ${labels(built).join(", ")} and this request uses ${labels(current).join(", ")}.`,
       {
-        hint: "Rebuild the index: index({ rebuild: true }).",
+        hint: "Rebuild the index: `gidx index --rebuild`, or index({ rebuild: true }).",
         details: { built, current },
       },
     );

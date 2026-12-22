@@ -99,7 +99,22 @@ const invalid = (message: string, hint?: string): GroveIndexError =>
 const failedLine = ({ id, error }: IngestJobStatus["errors"][number]) =>
   `failed: ${id} (${error.message})`;
 
+const UNREAD_SHOWN = 10;
+
+function unreadLines(unread: SyncResult["unread"] = []): string[] {
+  const more = unread.length - UNREAD_SHOWN;
+  return [
+    ...(unread.length ? [`${unread.length} not read, so indexed by name only:`] : []),
+    ...unread.slice(0, UNREAD_SHOWN).map(({ id, message }) => {
+      const [first = ""] = message.split("\n");
+      return `not read: ${id} (${first.slice(0, 200)})`;
+    }),
+    ...(more > 0 ? [`and ${more} more; --json lists them all`] : []),
+  ];
+}
+
 const queuedLines = (r: SyncResult): string[] => [
+  ...unreadLines(r.unread),
   ...(r.failed ?? []).map(failedLine),
   ...(r.jobs ?? []).map((job) => `job: ${job}`),
 ];

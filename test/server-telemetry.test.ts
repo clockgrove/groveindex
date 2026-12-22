@@ -138,8 +138,8 @@ it("logs one line for each request, naming the caller and its use but none of th
   for (const [path, body, key, outcome] of [
     ["/v1/indexes/a/find", { words: "cobalt" }, "gidx_default_nobody_cobalt", "unauthorized"],
     ["/v1/indexes/a/put", { documents: [] }, reader.secret, "forbidden"],
-    ["/v1/indexes/cobalt/find", { words: "cobalt" }, bearer, "invalid_input"],
-    ["/v1/cobalt/amber", {}, bearer, "invalid_input"],
+    ["/v1/indexes/cobalt/find", { words: "cobalt" }, bearer, "not_found"],
+    ["/v1/cobalt/amber", {}, bearer, "not_found"],
     ["/v1/indexes/a/find", { words: "cobalt", limit: "cobalt" }, bearer, "invalid_input"],
   ] as const) {
     const before = lines.length;

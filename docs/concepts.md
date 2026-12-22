@@ -110,6 +110,8 @@ For a words-only search on a single default local index, the MiniLM cross-encode
 
 When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With one input and several rankings, the score is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
+In full text, words in quotes are a phrase: a match holds them next to each other, in that order, ignoring case. The query's other words then raise its score. Quotes narrow the full-text signal alone, so in the default mode another signal can still bring in a document without the phrase. Use `mode: "keyword"` for documents that hold it. Other punctuation is ignored.
+
 The original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
 
 Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits.
@@ -125,7 +127,11 @@ You do not hand GroveIndex every document on every run. A sync works in two step
 
 An index is fresh when it was built from the source's current state. A source that reports a commit (`head()`) records it as `builtFrom.head`, and `changedSince(commit)` lets an older build count as fresh. A source that reports uncommitted changes (`clean()` returns false) is refused with `source_unclean`. When `openIndex` is given a `source`, `find` first refreshes from it. It never waits for another writer; when one holds the lock, the result says `fresh: false`.
 
-An index without a source is fresh once any sync has run. `gidx find` prints `note: the index is stale; run gidx index.` when the result is not fresh.
+An index without a source is fresh once any sync has run, unless it is given an `unchanged` check.
+
+`gidx` and its MCP server over stdio check the indexed folder. The index is stale when a file was added, removed or renamed since the last sync, or has another size, modification time or [public sidecar](cli.md#gidx-index). The check reads no other file contents and re-indexes nothing. It covers the folder only: not feeds, not web pages, not a changed setting such as `--convert-with`. A server is never compared with a folder.
+
+`gidx find` prints `note: the index is stale; run gidx index.` when the result is not fresh.
 
 ## Origins
 
@@ -139,7 +145,7 @@ Each document records where it came from:
 | your own string | a `Source` with an `origin`                         |
 | `"source"`      | a `Source` without one                              |
 
-A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `invalid_input`. A rebuild keeps other origins' documents unless the embedders changed. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). Hosted capture services are not built in; their markdown and screenshots arrive through `put`.
+A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `conflict`. A rebuild keeps other origins' documents unless the embedders changed or the tables that hold them are damaged. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). Hosted capture services are not built in; their markdown and screenshots arrive through `put`.
 
 Hits carry their `provenance`: `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt` and the MCP `client`.
 

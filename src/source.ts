@@ -72,12 +72,25 @@ export interface LoadedView {
   sha256?: string;
 }
 
+/** Why a document's content, or part of it, could not be read. */
+export interface ReadProblem {
+  code: string;
+  message: string;
+}
+
+/** A document whose content could not be read. Its name and fields are indexed. */
+export interface UnreadDocument extends ReadProblem {
+  id: string;
+}
+
 /** A document loaded on demand: the media's bytes and each view to embed. */
 export interface LoadedDocument {
   bytes: Uint8Array;
   /** The content hash when the caller already took it; otherwise taken of `bytes`. */
   sha256?: string;
   views: LoadedView[];
+  /** Set when the content could not be read, so `views` lacks it. */
+  problem?: ReadProblem;
 }
 
 export const DEFAULT_ORIGIN = "source";

@@ -31,6 +31,7 @@ import {
   type ViewKind,
   viewKind,
   viewSha256,
+  type UnreadDocument,
 } from "./source.ts";
 import { readForWrite, writeBatch } from "./store.ts";
 import { embedding, operation } from "./telemetry.ts";
@@ -106,6 +107,8 @@ export interface RefreshOptions {
   span?: boolean;
   /** A partial update leaves unlisted documents alone. */
   partial?: boolean;
+  /** Collects documents holding an image that cannot be decoded; without it, one stops the refresh. */
+  unread?: UnreadDocument[];
   /** Whether to record built-from (default true). */
   recordBuiltFrom?: boolean;
 }
@@ -534,11 +537,9 @@ export interface Changes {
 
 export function checkOwner(id: string, row: SourceRow | undefined, origin: string) {
   if (row && row.origin !== origin) {
-    throw new GroveIndexError(
-      "invalid_input",
-      `Document "${id}" is held by origin "${row.origin}".`,
-      { details: { id, origin: row.origin, by: origin } },
-    );
+    throw new GroveIndexError("conflict", `Document "${id}" is held by origin "${row.origin}".`, {
+      details: { id, origin: row.origin, by: origin },
+    });
   }
 }
 
@@ -958,6 +959,7 @@ async function refreshBatch(
     if (!o.span) operation()?.add("pages", pagesOf(loaded.views));
   }
 
+  const damaged = new Map<string, GroveIndexError>();
   // Vectors by content: each space's cache first, its embedder only for what it has never seen.
   const bySpace = new Map<string, Map<string, Float32Array>>();
   const asked = await missingBy(
@@ -983,7 +985,7 @@ async function refreshBatch(
       )
         ? () => runJobs(store, serial, space, modality, todo)
         : modality === "image"
-          ? () => space.embedImages!(todo.map((w) => w.content as Uint8Array))
+          ? () => imageVectors(space, todo, o.unread && damaged)
           : modality === "audio"
             ? () => space.embedAudio!(todo.map((w) => w.content as Uint8Array))
             : modality === "video"
@@ -995,6 +997,10 @@ async function refreshBatch(
   const settled = await Promise.allSettled(calls.map((c) => c.result));
   checkDeadline();
   for (const s of settled) if (s.status === "rejected") throw s.reason;
+  for (const { item, pieces } of toWrite) {
+    const error = pieces.map((p) => damaged.get(p.sha256)).find((e) => e !== undefined);
+    if (error) o.unread?.push({ id: item.id, code: error.code, message: error.message });
+  }
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
     const vecs = (settled[i] as PromiseFulfilledResult<(Float32Array | JobSegment[])[]>).value;
@@ -1112,6 +1118,29 @@ async function refreshBatch(
     checkDeadline();
   });
   stats.written += toWrite.length;
+}
+
+/**
+ * One vector per image. An image the embedder cannot decode goes into `damaged` in place of
+ * stopping the others, and leaves `todo`.
+ */
+async function imageVectors(
+  space: Embedder,
+  todo: Wanted[],
+  damaged?: Map<string, GroveIndexError>,
+): Promise<Float32Array[]> {
+  while (todo.length > 0) {
+    try {
+      return await space.embedImages!(todo.map((w) => w.content as Uint8Array));
+    } catch (error) {
+      const at = error instanceof GroveIndexError ? error.details.image : undefined;
+      if (!damaged || typeof at !== "number" || !todo[at]) throw error;
+      damaged.set(todo[at].sha256, error as GroveIndexError);
+      todo.splice(at, 1);
+      checkDeadline();
+    }
+  }
+  return [];
 }
 
 /**

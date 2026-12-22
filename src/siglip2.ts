@@ -117,10 +117,15 @@ export async function loadSiglip2(
     },
     async embedImages(images) {
       const prepared = [];
-      for (const bytes of images) {
+      for (const [image, bytes] of images.entries()) {
         // Every format decodes the same way; anything with an alpha channel is flattened onto the
         // fixed background (Transformers.js's own rgb() would drop alpha without compositing).
-        const raw = await tjs.RawImage.fromBlob(new Blob([bytes]));
+        const raw = await tjs.RawImage.fromBlob(new Blob([bytes])).catch((cause: unknown) => {
+          throw new GroveIndexError("decode_failed", "The image could not be decoded.", {
+            details: { image },
+            cause,
+          });
+        });
         prepared.push(
           raw.channels === 4
             ? toTensorImage(flattenRgba(raw.width, raw.height, raw.data), tjs)

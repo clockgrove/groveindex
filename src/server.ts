@@ -439,13 +439,13 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     action = "",
   ) => {
     const known = (JOB_ACTIONS as readonly string[]).includes(action);
-    if (action && !known) return fail("invalid_input", "No such route.", 404);
+    if (action && !known) return fail("not_found", "No such route.", 404);
     const found = await c.var.tenant.job(
       id,
       collection,
       action ? (action as IngestJobAction) : undefined,
     );
-    return found ? Response.json(found) : fail("invalid_input", "No such job.", 404, { job: id });
+    return found ? Response.json(found) : fail("not_found", "No such job.", 404, { job: id });
   };
   for (const root of ["/v1/jobs/:id", "/v1/indexes/:collection/jobs/:id"] as const) {
     app.get(root, (c) => jobs(c, c.req.param("id"), c.req.param("collection" as never)));
@@ -566,7 +566,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     }
   };
   const unknownCollection = (collection: string) =>
-    fail("invalid_input", `No collection "${collection}" is served here.`, 404, { collection });
+    fail("not_found", `No collection "${collection}" is served here.`, 404, { collection });
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);
@@ -591,7 +591,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       return unknownCollection(collection);
     }
     if (!isOperation(op)) {
-      return fail("invalid_input", `Unknown operation "${op}".`, 404, { op });
+      return fail("not_found", `Unknown operation "${op}".`, 404, { op });
     }
     const read = await parsed(c);
     if ("refused" in read) return read.refused;
@@ -673,13 +673,13 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     return answerRead(c, op, [collection], body);
   });
   app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());
-  app.notFound(() => fail("invalid_input", "No such route.", 404));
+  app.notFound(() => fail("not_found", "No such route.", 404));
   app.onError((e, c) => {
     if (e instanceof GroveIndexError) {
       return c.json(errorBody(e), statusFor(e.code) as ContentfulStatusCode);
     }
     return c.json(
-      errorBody(new GroveIndexError("remote_failed", "The server failed to handle the request.")),
+      errorBody(new GroveIndexError("internal", "The server failed to handle the request.")),
       500,
     );
   });

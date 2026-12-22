@@ -154,7 +154,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 `GET /v1/capabilities` answers `{ "version": string, "resolvesHashes": boolean }`: the server's GroveIndex version, and whether it has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
-An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
+An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 
 Writes (`sync`, `put`, `patch`, `remove` and the commits of a job) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
 
@@ -189,7 +189,7 @@ The answer names the `job`. These routes need an unfiltered write key:
 | `POST /v1/jobs/{id}/resume` | Continues a paused job                                |
 | `POST /v1/jobs/{id}/cancel` | Ends the job. Documents already committed stay        |
 
-Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/indexes/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `invalid_input`.
+Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/indexes/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `not_found`.
 
 Sending the same request again returns the same job while its result stands. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
 

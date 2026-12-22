@@ -19,7 +19,7 @@
  */
 import { checkDeadline, readOptions } from "./deadline.ts";
 import { constants } from "node:fs";
-import { lstat, readdir, readFile, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -33,6 +33,7 @@ import {
 } from "./audio.ts";
 import { type ConversionOptions, folderConversions } from "./conversion.ts";
 import { GroveIndexError } from "./errors.ts";
+import { neverStarted } from "./sandbox.ts";
 import { isLicence } from "./public/provider.ts";
 import { safeName, serializeProvenance } from "./public/save.ts";
 import { FORMAT_FIELDS } from "./formats.ts";
@@ -51,7 +52,14 @@ import {
   sha256Hex,
 } from "./source.ts";
 import { checkFields, type Fields, type FieldValue } from "./store.ts";
-import { checkVideoOptions, decodeVideo, VIDEO_EXTENSIONS } from "./video.ts";
+import {
+  AMBIGUOUS_VIDEO,
+  checkVideoOptions,
+  decodeVideo,
+  isTransportStream,
+  TRANSPORT_HEAD,
+  VIDEO_EXTENSIONS,
+} from "./video.ts";
 
 export const FOLDER_FIELDS: Fields = {
   ...FORMAT_FIELDS,
@@ -211,6 +219,40 @@ export async function videoDocument(
   };
 }
 
+/** Media that cannot be decoded is that file's own problem; a decoder that cannot start is not. */
+export async function readable(
+  bytes: Uint8Array,
+  load: () => Promise<LoadedDocument>,
+): Promise<LoadedDocument> {
+  try {
+    return await load();
+  } catch (error) {
+    if (
+      !(error instanceof GroveIndexError) ||
+      error.code !== "decode_failed" ||
+      neverStarted(error)
+    )
+      throw error;
+    return {
+      bytes,
+      sha256: sha256Hex(`undecoded:${sha256Hex(bytes)}`),
+      views: [],
+      problem: { code: error.code, message: error.message },
+    };
+  }
+}
+
+async function headOf(path: string): Promise<Uint8Array> {
+  const file = await open(path, "r");
+  try {
+    const head = new Uint8Array(TRANSPORT_HEAD);
+    const { bytesRead } = await file.read(head);
+    return head.subarray(0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
 // The shortest v1 pointer has size 0 and no final newline. Git LFS probes at most 1 KiB.
 function pointerSize(size: number): boolean {
   return size >= 125 && size <= 1024;
@@ -221,6 +263,65 @@ function isLfsPointer(bytes: Uint8Array): boolean {
   return /^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n(?:ext-\d+-[\w.-]+ sha256:[0-9a-f]{64}\r?\n)*oid sha256:[0-9a-f]{64}\r?\nsize \d+(?:\r?\n)*$/.test(
     Buffer.from(bytes).toString("utf8"),
   );
+}
+
+/**
+ * Whether a folder still holds exactly the files a sync recorded, by path, size, modification time
+ * and public sidecar; it reads no file but sidecars and possible Git LFS pointers. Undefined when it
+ * holds none of them, so another folder may have been indexed.
+ */
+export async function folderMatches(
+  dir: string,
+  recorded: { path: string; version: string }[],
+): Promise<boolean | undefined> {
+  const versions = new Map(recorded.map((r) => [r.path, r.version]));
+  let known = 0;
+  let same = true;
+  const compare = async (relPath: string, sidecar: boolean) => {
+    const abs = join(dir, relPath);
+    const s = await stat(abs);
+    const version = versions.get(relPath);
+    if (version === undefined) {
+      const { signal } = readOptions();
+      if (!pointerSize(s.size) || !isLfsPointer(await readFile(abs, { signal }))) same = false;
+      return;
+    }
+    known++;
+    const stamp = sidecar ? (await readSidecar(abs, relPath, {}, () => {}))?.stamp : undefined;
+    if (
+      version.split(":", 2).join(":").split("+")[0] !== `${s.size}:${s.mtimeMs}` ||
+      /\+([0-9a-f]{64})$/.exec(version)?.[1] !== stamp
+    ) {
+      same = false;
+    }
+  };
+  const walk = async (rel: string): Promise<void> => {
+    checkDeadline();
+    const entries = await readdir(join(dir, rel), { withFileTypes: true });
+    const names = new Set(entries.map((e) => e.name));
+    const at = (name: string) => (rel === "" ? name : `${rel}/${name}`);
+    const files = entries.filter((e) => e.isFile() && !e.name.startsWith("."));
+    // Enough at a time to keep the file system busy, without a promise per file of a large folder.
+    for (let i = 0; i < files.length; i += 64) {
+      checkDeadline();
+      await Promise.all(
+        files.slice(i, i + 64).map((e) => compare(at(e.name), names.has(`.${e.name}.public.json`))),
+      );
+      if (!same && known > 0) return;
+    }
+    for (const e of entries) {
+      if (e.isDirectory() && !e.name.startsWith(".")) await walk(at(e.name));
+      if (!same && known > 0) return;
+    }
+  };
+  try {
+    await walk("");
+  } catch (error) {
+    // A file or folder that went away while it was compared.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    same = false;
+  }
+  return known === 0 && versions.size > 0 ? undefined : same && known === versions.size;
 }
 
 export function folderSource(
@@ -243,8 +344,11 @@ export function folderSource(
   const root = resolve(dir);
   const conversions = folderConversions(root, options);
   const NATIVE_IMAGES = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
-  const isNative = (ext: string) =>
-    NATIVE_IMAGES.has(ext) || AUDIO_EXTENSIONS.has(ext) || VIDEO_EXTENSIONS.has(ext);
+  const videoFile = async (ext: string, abs: string) =>
+    VIDEO_EXTENSIONS.has(ext) &&
+    (!AMBIGUOUS_VIDEO.has(ext) || isTransportStream(await headOf(abs)));
+  const isNative = (ext: string, isVideo: boolean) =>
+    NATIVE_IMAGES.has(ext) || AUDIO_EXTENSIONS.has(ext) || isVideo;
 
   async function walk(
     rel: string,
@@ -284,9 +388,9 @@ export function folderSource(
         // Audio FFmpeg would decode, while no FFmpeg is found, loads with no views: its version
         // records that, so the file is stale, and decoded, once FFmpeg appears.
         checkDeadline();
-        const isVideo = VIDEO_EXTENSIONS.has(ext);
+        const isVideo = await videoFile(ext, abs);
         present.add(relPath);
-        const native = isNative(ext);
+        const native = isNative(ext, isVideo);
         const plan = native ? undefined : await conversions.plan(relPath, abs, s);
         const imagePlan = NATIVE_IMAGES.has(ext)
           ? await conversions.plan(relPath, abs, s)
@@ -381,11 +485,13 @@ export function folderSource(
         options.onLeftOut?.(omission);
         throw new SourceOmitted(omission);
       }
-      if (!isNative(ext)) {
+      const isVideo = await videoFile(ext, abs);
+      if (!isNative(ext, isVideo)) {
         const loaded = await conversions.load(doc.path, abs, await stat(abs), bytes);
         await conversions.persist();
         return {
           bytes,
+          ...(loaded.plan.error && { problem: loaded.plan.error }),
           sha256: sha256Hex(
             loaded.plan.error || !loaded.key
               ? `unconverted:${loaded.plan.error?.code}:${loaded.plan.sha256}`
@@ -399,15 +505,14 @@ export function folderSource(
             : [],
         };
       }
-      if (VIDEO_EXTENSIONS.has(ext)) {
+      if (isVideo) {
         const ffmpeg = resolveFfmpeg(options);
         if (ffmpeg === null) {
           return { bytes, sha256: sha256Hex(`no-ffmpeg:${sha256Hex(bytes)}`), views: [] };
         }
-        return videoDocument(ffmpeg, abs, bytes, {
-          sceneThreshold,
-          frameEveryS,
-        });
+        return readable(bytes, () =>
+          videoDocument(ffmpeg, abs, bytes, { sceneThreshold, frameEveryS }),
+        );
       }
       if (!AUDIO_EXTENSIONS.has(ext)) {
         const only = { bytes, views: [{ view: "", image: bytes }] };
@@ -426,15 +531,16 @@ export function folderSource(
           views: [...only.views, ...text],
         };
       }
-      return audioDocument(bytes, options);
+      return readable(bytes, () => audioDocument(bytes, options));
     },
     decoders: () => audioDecoders(options),
     async forecastConversions(docs) {
       const items = [];
       for (const d of docs) {
         checkDeadline();
-        if (isNative(extname(d.path).slice(1).toLowerCase())) continue;
+        const ext = extname(d.path).slice(1).toLowerCase();
         const abs = resolveInside(root, d.path);
+        if (isNative(ext, await videoFile(ext, abs))) continue;
         items.push({ id: d.id, relPath: d.path, abs, stat: await stat(abs) });
       }
       checkDeadline();

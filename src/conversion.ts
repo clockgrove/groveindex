@@ -35,7 +35,7 @@ import {
   estimateInSandbox,
   readTextInSandbox,
 } from "./parser.ts";
-import { inServer } from "./sandbox.ts";
+import { inServer, neverStarted } from "./sandbox.ts";
 import { sha256Hex } from "./source.ts";
 
 export interface ConversionOptions {
@@ -68,6 +68,8 @@ interface LedgerEntry {
   key?: string;
   warnings: Problem[];
   error?: Problem;
+  /** The sandbox never ran, so the error says nothing about the file and is not written down. */
+  retry?: true;
 }
 
 interface Ledger {
@@ -176,7 +178,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     if (!dirty || ledger === undefined || ledgerPath === undefined) return;
     await mkdir(join(ledgerPath, ".."), { recursive: true });
     const tmp = `${ledgerPath}.${process.pid}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(ledger)}\n`);
+    const kept = Object.entries(ledger.files).filter(([, entry]) => !entry.retry);
+    await writeFile(tmp, `${JSON.stringify({ ...ledger, files: Object.fromEntries(kept) })}\n`);
     await rename(tmp, ledgerPath);
     dirty = false;
   }
@@ -216,7 +219,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     } else {
       const bytes = content ?? new Uint8Array(await readFile(abs));
       sha = sha256Hex(bytes);
-      ({ mediaType, error } = await detect(relPath, bytes));
+      const detected = await detect(relPath, bytes);
+      ({ mediaType, error } = detected);
       entries[relPath] = {
         size: s.size,
         mtimeMs: s.mtimeMs,
@@ -224,6 +228,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         ...(mediaType === undefined ? {} : { mediaType }),
         warnings: [],
         ...(error ? { error } : {}),
+        ...(detected.retry && { retry: true }),
       };
       dirty = true;
     }
@@ -270,11 +275,12 @@ export function folderConversions(root: string, options: ConversionOptions = {})
   async function detect(
     relPath: string,
     bytes: Uint8Array,
-  ): Promise<{ mediaType?: string; error?: Problem }> {
+  ): Promise<{ mediaType?: string; error?: Problem; retry?: true }> {
     try {
       const detectType = inServer() ? detectInSandbox : detectMediaType;
       return { mediaType: await detectType(bytes, relPath) };
     } catch (e) {
+      if (neverStarted(e)) return { error: problem(e), retry: true };
       if (e instanceof ConvertError && e.code === "unsupported_media") {
         if (e.details.mediaType === "text/plain") {
           return {
@@ -313,6 +319,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         ...(detected.mediaType === undefined ? {} : { mediaType: detected.mediaType }),
         warnings: [],
         ...(detected.error ? { error: detected.error } : {}),
+        ...(detected.retry && { retry: true }),
       };
       dirty = true;
     }
@@ -364,6 +371,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         options.onConvert?.(relPath, converter.id);
       }
     } catch (e) {
+      // Its type was read, so its listed version already stands for a finished conversion.
+      if (neverStarted(e)) throw e;
       // The retention refusal stops the run; any other failure is this file's own.
       if (e instanceof GroveIndexError && e.details.option === "retention") throw e;
       const error = problem(e);

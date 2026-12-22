@@ -372,6 +372,7 @@ export class IngestJobs {
     host.checkSync(request);
     const origin = host.originOf(request);
     const { changes, needed, gone } = await this.exclusive(async () => {
+      if (request.rebuild) await host.store.dropDamaged?.();
       if (!request.rebuild) await host.assertSameEmbedder();
       const view = pendingView(host.store, (await this.ledger.open(host.collection)).map(input));
       const found = await host.listing(request, view);

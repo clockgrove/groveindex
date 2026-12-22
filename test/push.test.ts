@@ -201,7 +201,7 @@ describe("put and remove", () => {
     const selector = { filter: [{ field: "access", op: "=" as const, value: "private" }] };
     assert.deepEqual(await index.patch("a", { access: "private" }), { patched: 1 });
     assert.deepEqual(await index.remove(selector), { removed: 0 });
-    await assert.rejects(index.remove("a"), code("invalid_input", "archive"));
+    await assert.rejects(index.remove("a"), code("conflict", "archive"));
     assert.deepEqual(await index.patch(selector, { access: "public" }), { patched: 1 });
     assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "public" });
     assert.equal((await index.find({ words: "lantern" })).hits[0]?.provenance.origin, "archive");
@@ -369,14 +369,11 @@ describe("put and remove", () => {
     assert.equal(changed.find((h) => h.id === folderIds[0])?.provenance.origin, "folder");
 
     const held = folderIds[0] as string;
-    await assert.rejects(
-      index.put({ id: held, markdown: "mine" }),
-      code("invalid_input", "folder"),
-    );
-    await assert.rejects(index.remove(held), code("invalid_input", "folder"));
+    await assert.rejects(index.put({ id: held, markdown: "mine" }), code("conflict", "folder"));
+    await assert.rejects(index.remove(held), code("conflict", "folder"));
     await assert.rejects(
       index.sync({ documents: [{ id: "pushed", uri: "u", version: "1" }] }),
-      code("invalid_input", "push"),
+      code("conflict", "push"),
     );
     await assert.rejects(index.sync({ origin: "push", documents: [] }), code("invalid_input"));
     assert.equal((await index.status()).documents, folderIds.length + 1);

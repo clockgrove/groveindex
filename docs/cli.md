@@ -150,10 +150,12 @@ Once installed, the audio models are used by every command that opens the local 
 
 ```sh
 gidx index ~/photos
-gidx index ~/photos --rebuild    # embed everything again
+gidx index ~/photos --rebuild    # embed everything again, or recover a damaged index
 ```
 
 The folder argument does the same as `--folder`. With `--server`, the command waits for the [jobs](server.md#ingest-jobs) the server queued, prints each document that failed and then exits 1; `--no-wait` prints the job ids instead. GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists these files in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again to index them.
+
+A file whose content cannot be read, such as a damaged recording or an unsupported type, does not stop the run or change the exit code. It is indexed by its name and fields. The command prints how many there are and the first 10, as lines such as `not read: talks/keynote.mp3 (…)`. With `--json`, the result lists them all in `unread`, each with its `id`, `code` and `message`. A file is reported when it is new or changed, and with `--rebuild`. A file left unread because the [parser sandbox](server.md#ffmpeg-sandbox) could not start is tried again by the next run. An FFmpeg that cannot start stops the run.
 
 Each remaining non-hidden file in the folder and its subfolders is a document:
 
@@ -177,7 +179,7 @@ A saved poster keeps `media` set to `video` while it stays under `public/<provid
 
 A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window and the speech model turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. WAV decodes in GroveIndex's own code. Every other format decodes through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
 
-A file with a video extension (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`, `mpg`, `mpeg`, `ts`, `m2ts`, `mts`, `3gp`, `flv`, `ogv`) is video, with `media` `video`. FFmpeg keeps its scene-change frames (`select='gt(scene,X)'`, `X` from `--scene-threshold`), its first frame, and a frame at least every `--frame-every` seconds; `showinfo` gives each frame's time. Each kept frame is one `image` view, anchored from its time to the next kept frame's (the last to the video's end). The audio track goes through the audio path above, anchored in the video's own timeline. Without FFmpeg, a video is indexed by its text and fields, `gidx status` says FFmpeg is missing, and the video is decoded at the next `gidx index` once FFmpeg is found.
+A file with a video extension (`mp4`, `m4v`, `mov`, `mkv`, `webm`, `avi`, `wmv`, `mpg`, `mpeg`, `ts`, `m2ts`, `mts`, `3gp`, `flv`, `ogv`) is video, with `media` `video`. A `ts` or `mts` file is video only when its bytes are an MPEG transport stream; TypeScript is text. FFmpeg keeps its scene-change frames (`select='gt(scene,X)'`, `X` from `--scene-threshold`), its first frame, and a frame at least every `--frame-every` seconds; `showinfo` gives each frame's time. Each kept frame is one `image` view, anchored from its time to the next kept frame's (the last to the video's end). The audio track goes through the audio path above, anchored in the video's own timeline. Without FFmpeg, a video is indexed by its text and fields, `gidx status` says FFmpeg is missing, and the video is decoded at the next `gidx index` once FFmpeg is found.
 
 Every other file is a document. PDF, Word, PowerPoint, Excel, email, HTML, subtitles, CSV and Markdown are converted through GroveConvert, and plain text and JSON are read directly; its words are searched, and a hit names the page, section, slide, sheet range or moment. [Documents](documents.md#documents-in-a-folder) says how the converter is chosen and what is kept. A file no converter accepts is indexed by its text and fields, and `gidx status` lists it as a warning.
 
@@ -278,7 +280,7 @@ Output, one line per hit: rank, id and fused score.
 
 A hit whose best view is anchored also shows that view's kind and moment, such as `transcript 0:10.0–0:15.0` for an audio file in an index with a transcriber.
 
-`note: the index is stale; run gidx index.` follows the hits when the result is not fresh.
+`note: the index is stale; run gidx index.` follows the hits when the folder changed since the last run. See [what is compared](concepts.md#sync-and-freshness).
 
 ### gidx rank
 
@@ -420,7 +422,7 @@ gidx remove notes/1 notes/2
 gidx remove --where sensitivityLabel=expired
 ```
 
-Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `invalid_input`. Prints `removed: <n>`.
+Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `conflict`. Prints `removed: <n>`.
 
 ### gidx public
 

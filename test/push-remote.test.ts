@@ -171,6 +171,6 @@ describe("put and remove over loopback HTTP", () => {
     assert.ok(
       (await remote.find({ words: "lantern", limit: 5 })).hits.some((h) => h.id === "pushed"),
     );
-    await assert.rejects(remote.put({ id: folderId, markdown: "mine" }), code("invalid_input"));
+    await assert.rejects(remote.put({ id: folderId, markdown: "mine" }), code("conflict"));
   });
 });

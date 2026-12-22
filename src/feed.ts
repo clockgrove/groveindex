@@ -15,7 +15,7 @@ import { parseFeed, parseOpml } from "feedsmith";
 import { Parser } from "htmlparser2";
 import { resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
-import { audioDocument, videoDocument } from "./folder.ts";
+import { audioDocument, readable, videoDocument } from "./folder.ts";
 import {
   type LoadedDocument,
   type LoadedView,
@@ -444,23 +444,25 @@ export function feedSource(o: FeedSourceOptions): Source {
       let enclosureSha = "";
       if (meta.enclosure.type.startsWith("audio/")) {
         const got = await cache.get(meta.enclosure.url);
-        base = await audioDocument(await cache.read(got), decodeOptions);
+        const bytes = await cache.read(got);
+        base = await readable(bytes, () => audioDocument(bytes, decodeOptions));
         enclosureSha = base.sha256 ?? got.sha256;
       } else if (meta.enclosure.type.startsWith("video/")) {
         // With no FFmpeg the video is never fetched: its text, fields and transcript index it.
         const ffmpeg = resolveFfmpeg(decodeOptions);
         if (ffmpeg !== null) {
           const got = await cache.get(meta.enclosure.url);
-          base = await videoDocument(ffmpeg, got.path, await cache.read(got), {
-            sceneThreshold,
-            frameEveryS,
-          });
+          const bytes = await cache.read(got);
+          base = await readable(bytes, () =>
+            videoDocument(ffmpeg, got.path, bytes, { sceneThreshold, frameEveryS }),
+          );
           enclosureSha = base.sha256 ?? got.sha256;
         }
       }
       const transcript = await transcriptViews(meta.transcripts);
       return {
         bytes: base.bytes,
+        ...(base.problem && { problem: base.problem }),
         sha256: sha256Hex(JSON.stringify([enclosureSha, ...transcript.hashes])),
         views: [...base.views, ...transcript.views],
       };

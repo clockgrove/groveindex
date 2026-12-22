@@ -61,7 +61,7 @@ import {
   inputsOf,
   passageModelOf,
 } from "./embedder.ts";
-import { GroveIndexError } from "./errors.ts";
+import { damaged, GroveIndexError } from "./errors.ts";
 import { unsupportedFormat } from "./index-format.ts";
 import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
@@ -115,6 +115,7 @@ import {
   type SourceDocument,
   type ViewKind,
   viewKind,
+  type UnreadDocument,
 } from "./source.ts";
 import { filterTerm } from "./wire.ts";
 import {
@@ -152,6 +153,11 @@ export interface LocalIndexOptions {
   store?: StoreSpec | Store;
   /** When given, find refreshes the collection from it first, never waiting for another writer. */
   source?: Source;
+  /**
+   * Whether what these documents were indexed from is unchanged, for an index without a source;
+   * `find` and `status` report it as `fresh`. Such an index is fresh once built when absent.
+   */
+  unchanged?: (documents: SourceRow[]) => Promise<boolean>;
   readOnly?: boolean;
   /** The most bytes a pushed document's body may have; 256 MiB when absent. */
   bodyLimit?: number;
@@ -169,6 +175,45 @@ const isStore = (s: StoreSpec | Store): s is Store =>
 
 const invalid = (message: string, details?: Record<string, unknown>): GroveIndexError =>
   new GroveIndexError("invalid_input", message, details === undefined ? {} : { details });
+
+/** Makes the index's methods report a damaged file as `store_corrupt`. */
+function reportsDamage(index: LocalIndex): LocalIndex {
+  const methods = [
+    "describe",
+    "collections",
+    "sync",
+    "heldViews",
+    "pending",
+    "exampleVector",
+    "get",
+    "list",
+    "hasMedia",
+    "find",
+    "put",
+    "patch",
+    "remove",
+    "rank",
+    "status",
+    "warm",
+    "localPaths",
+    "jobs",
+    "submit",
+    "job",
+    "controlJob",
+  ] as const;
+  for (const name of methods) {
+    const method = index[name] as (...args: unknown[]) => Promise<unknown>;
+    const reporting = async (...args: unknown[]) => {
+      try {
+        return await method.apply(index, args);
+      } catch (error) {
+        throw damaged(error);
+      }
+    };
+    Object.defineProperty(index, name, { value: reporting, configurable: true, writable: true });
+  }
+  return index;
+}
 
 export class LocalIndex implements Index {
   readonly backend = "local";
@@ -272,7 +317,7 @@ export class LocalIndex implements Index {
       onProgress: o.onProgress,
       readOnly: o.readOnly,
     });
-    return index;
+    return reportsDamage(index);
   }
 
   private identity(e: Embedder = this.o.embedder): EmbedderIdentity {
@@ -456,6 +501,7 @@ export class LocalIndex implements Index {
     this.checkVectors(req);
     const lock = await this.engine.acquireWriter();
     try {
+      if (req.rebuild) await this.store.dropDamaged?.();
       const { contents, changes, needed } = await readForWrite(this.store, async () => {
         if (!req.rebuild) await this.engine.assertSameEmbedder();
         return this.checkListing(req, docs, origin);
@@ -464,6 +510,7 @@ export class LocalIndex implements Index {
       if (req.rebuild) await startOver(this.store, this.spaces, this.collection, origin);
       await this.cacheSent(req, docs);
       await this.requireVectors(changes.stale, contents, changes.previous);
+      const unread: UnreadDocument[] = [];
       const stats = await refreshTree({
         store: this.store,
         embedders: this.spaces,
@@ -478,6 +525,7 @@ export class LocalIndex implements Index {
         onProgress: this.o.onProgress,
         changes,
         skip: new Set(needed),
+        unread,
         recordBuiltFrom: needed.length === 0,
       });
       if (needed.length === 0) {
@@ -492,6 +540,7 @@ export class LocalIndex implements Index {
       if (stats.written + stats.removed > 0) await this.store.optimize();
       return {
         needed,
+        ...(unread.length > 0 && { unread }),
         written: stats.written,
         removed: stats.removed,
         embeddedImages: stats.embeddedImages,
@@ -745,7 +794,9 @@ export class LocalIndex implements Index {
 
   private async fresh(): Promise<boolean> {
     if (this.o.source === undefined) {
-      return (await this.store.builtFrom(this.collection)) !== undefined;
+      if ((await this.store.builtFrom(this.collection)) === undefined) return false;
+      const { unchanged } = this.o;
+      return unchanged === undefined || unchanged(await this.store.sources(this.collection));
     }
     if ((this.anyPaid() || this.gatedTranscriber()) && !this.o.readOnly) return false;
     return (await this.engine.refresh()).fresh;
@@ -952,7 +1003,11 @@ export class LocalIndex implements Index {
   }
 
   async find(q: FindQuery): Promise<FindResult> {
-    return withDeadline(q, () => this.readFind(q));
+    return withDeadline(q, async () => {
+      const result = await this.readFind(q);
+      if (result.hits.length === 0) await this.engine.assertNotElsewhere();
+      return result;
+    });
   }
 
   private async readFind(q: FindQuery): Promise<FindResult> {
@@ -962,7 +1017,10 @@ export class LocalIndex implements Index {
     const { limit, mode } = page;
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
     checkDeadline();
-    const fresh = await this.fresh();
+    // A source is refreshed from before the search; comparing a folder can run beside it.
+    const freshness = this.fresh();
+    freshness.catch(() => {});
+    if (this.o.source !== undefined) await freshness;
     checkDeadline();
     const terms = await this.terms(q);
     checkDeadline();
@@ -1094,6 +1152,7 @@ export class LocalIndex implements Index {
         return hit;
       }),
     );
+    const fresh = await freshness;
     return {
       ...continuation,
       ...(q.merge && {
@@ -1235,10 +1294,11 @@ export class LocalIndex implements Index {
         if (!row) continue;
         if (remove && row.origin !== PUSH_ORIGIN) {
           if (!byId) continue;
-          throw invalid(`Document "${id}" is held by origin "${row.origin}".`, {
-            id,
-            origin: row.origin,
-          });
+          throw new GroveIndexError(
+            "conflict",
+            `Document "${id}" is held by origin "${row.origin}".`,
+            { details: { id, origin: row.origin } },
+          );
         }
         selected.push(row);
       }
@@ -1380,7 +1440,7 @@ export class LocalIndex implements Index {
           : { id: recorded.id, revision: recorded.revision, dimension: recorded.dimension },
       documents: engine.files,
       builtFrom: engine.builtFrom,
-      fresh: this.o.source === undefined ? engine.builtFrom !== null : engine.fresh,
+      fresh: this.o.source === undefined ? await this.fresh() : engine.fresh,
       ...(decoders !== undefined && { decoders }),
       ...(conversion !== undefined && { conversion }),
       ...(retention.length > 0 && { retention }),

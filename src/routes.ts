@@ -66,11 +66,14 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   token_expired: 401,
   forbidden: 403,
   invalid_input: 400,
+  not_found: 404,
+  conflict: 409,
   payload_too_large: 413,
   store_settings_invalid: 400,
   source_unclean: 400,
   index_format_unsupported: 409,
   store_locked: 409,
+  store_corrupt: 500,
   version_unsupported: 409,
   embedder_changed: 409,
   deadline_exceeded: 504,
@@ -89,6 +92,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   rate_limited: 429,
   quota_exceeded: 429,
   unsupported_media: 415,
+  internal: 500,
 };
 
 export const statusFor = (code: GroveIndexErrorCode): number => STATUS[code];
