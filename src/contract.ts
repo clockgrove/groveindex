@@ -461,6 +461,8 @@ export interface FindResult {
   merge?: { limit: number; total?: number };
   nextCursor?: string;
   hits: IndexHit[];
+  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
+  reranked?: { by: string; error?: string };
   fresh: boolean;
   indexes: IndexFreshness[];
 }

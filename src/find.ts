@@ -420,6 +420,11 @@ export async function rowsWithin(
   const filter: FilterTerm[] = [...s.filter, { field: "id", op: "=", value: id }];
   const pooled = rankings.map((r) => ({ ...r, query: { ...r.query, limit: poolFor(limit) } }));
   const lists = await rankedLists([{ store: s.store, filter }], pooled, fields);
+  return bestWithin(lists, limit);
+}
+
+/** `rowsWithin` for lists already read, each holding one document's rows. */
+export function bestWithin(lists: Hit[][], limit: number): Hit[] {
   const scored = new Map<string, Hit>();
   for (const list of lists) {
     list

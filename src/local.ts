@@ -86,6 +86,7 @@ import {
   type QueryVectors,
   rankAcross,
   rankedLists,
+  bestWithin,
   rowsWithin,
   rankingsFor,
   SearchIndex,
@@ -1102,14 +1103,26 @@ export class LocalIndex implements Index {
 
     checkDeadline();
     const candidateLimit = Math.min(q.merge?.limit ?? limit, limit);
+    const chosen = this.o.reranker;
+    const classify =
+      words &&
+      !examples.length &&
+      !q.merge &&
+      (chosen?.hosted !== undefined || !this.spaces.some(hostedOf))
+        ? chosen
+        : undefined;
+    const pool = poolFor(candidateLimit);
+    const perDocument = classify?.passages ?? 1;
+    const reads = classify?.documents ?? RERANK_LIMIT;
     const rankings = rankingsFor(
       this.spaces,
       mode === "vector" ? "" : words,
       vectors,
-      poolFor(candidateLimit),
+      Math.max(pool, poolFor(perDocument > 1 ? reads * perDocument : 0)),
     );
     const asked = [{ store: this.store, filter: terms }];
     let ranked: Hit[];
+    let lists: Hit[][] = [];
     let total: number | undefined;
     const signals = new Map<string, Signal[]>();
     if (rankings.length === 0 && mode === "vector") {
@@ -1127,9 +1140,11 @@ export class LocalIndex implements Index {
       if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
-      const lists = await rankedLists(asked, rankings, fields);
-      ranked = fuseInputs(lists, rankings);
-      lists.forEach((list, li) => {
+      lists = await rankedLists(asked, rankings, fields);
+      // The deeper rows only give a reranker passages: the ranking is the same with or without one.
+      const leading = lists.map((list) => list.slice(0, pool));
+      ranked = fuseInputs(leading, rankings);
+      leading.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {
           const doc = documentOf(h);
@@ -1142,26 +1157,41 @@ export class LocalIndex implements Index {
       });
     }
     checkDeadline();
-    const classify =
-      words && !examples.length && !q.merge && !this.spaces.some(hostedOf)
-        ? this.o.reranker
-        : undefined;
     const documents = bestViewPerDocument(ranked);
     // Rerank the same leading window before slicing any page.
     const resolved = new Map<Hit, Hit["row"]>();
+    let reranked: FindResult["reranked"];
     if (classify) {
-      const candidates = await Promise.all(
-        documents.slice(0, RERANK_LIMIT).map(async (hit) => {
+      const groups = await Promise.all(
+        documents.slice(0, reads).map(async (hit) => {
           const row = await hitRow([this.store], hit.row);
-          resolved.set(hit, row);
-          return { hit, media: row.viewKind, text: row.text };
+          const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
+          const more = bestWithin(own, perDocument)
+            .map((h) => h.row)
+            .filter((r) => r.key !== row.key && r.text !== undefined)
+            .slice(0, perDocument - 1);
+          return [row, ...more].map((row, i) => {
+            const own = i === 0 ? hit : { ...hit, row };
+            resolved.set(own, row);
+            return { hit: own, media: row.viewKind, text: row.text };
+          });
         }),
       );
       checkDeadline();
-      if (candidates.some((h) => h.media === "text" || h.media === "transcript")) {
-        const reordered = await rerank(words, candidates, classify);
+      if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
+        try {
+          const reordered = await rerank(words, groups, classify);
+          documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
+          if (classify.hosted) reranked = { by: classify.hosted.id };
+        } catch (err) {
+          // A service that is down must not take search with it: the fused order stands.
+          if (!classify.hosted) throw err;
+          reranked = {
+            by: classify.hosted.id,
+            error: err instanceof GroveIndexError ? err.code : "rerank_failed",
+          };
+        }
         checkDeadline();
-        documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
       }
     }
     const { hits: top, ...continuation } = page.slice(documents);
@@ -1231,6 +1261,7 @@ export class LocalIndex implements Index {
         },
       }),
       hits,
+      ...(reranked && { reranked }),
       fresh,
       indexes: [{ collection: this.collection, backend: "local", fresh, builtFrom }],
     };

@@ -407,6 +407,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         return {
           notice: SHARED_NOTICE,
           fresh: r.fresh,
+          ...(r.reranked !== undefined && { reranked: r.reranked }),
           ...(r.nextCursor !== undefined && { nextCursor: r.nextCursor }),
           hits: r.hits.map((h) => ({
             rank: h.rank,
