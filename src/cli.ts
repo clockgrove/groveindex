@@ -6,10 +6,20 @@ import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import { currentDevice, type Device, withDevice } from "./device.ts";
-import type { BaselinePiece, Example, FindQuery, Index, PutDocument } from "./contract.ts";
+import {
+  type BaselinePiece,
+  type Example,
+  type FindQuery,
+  type Index,
+  type IngestJobStatus,
+  type PutDocument,
+  type SyncResult,
+  waitForJob,
+} from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import type { StoreSpec } from "./open-store.ts";
+import { LocalIndex } from "./local.ts";
 import { RemoteIndex } from "./remote-index.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
@@ -81,6 +91,34 @@ const collect = (value: string, previous: string[] = []): string[] => [...previo
 
 const invalid = (message: string, hint?: string): GroveIndexError =>
   new GroveIndexError("invalid_input", message, hint === undefined ? {} : { hint });
+
+const failedLine = ({ id, error }: IngestJobStatus["errors"][number]) =>
+  `failed: ${id} (${error.message})`;
+
+const queuedLines = (r: SyncResult): string[] => [
+  ...(r.failed ?? []).map(failedLine),
+  ...(r.jobs ?? []).map((job) => `job: ${job}`),
+];
+
+function jobLines(s: IngestJobStatus): string[] {
+  const price = typeof s.price === "object" && s.price.usd > 0 ? `, $${s.price.usd}` : "";
+  return [
+    `job: ${s.job}`,
+    `${s.outcome}: ${s.committed} of ${s.total} indexed, ${s.failed} failed${price}`,
+    ...(s.blocked ? [`waiting: ${s.blocked.message}`] : []),
+    ...s.errors.map(failedLine),
+  ];
+}
+
+/** The other documents are indexed and printed; the command still fails. */
+function refuseFailed(failed: IngestJobStatus["errors"] = []): void {
+  const first = failed[0];
+  if (!first) return;
+  throw new GroveIndexError(first.error.code, `${failed.length} documents were not indexed.`, {
+    hint: "Correct them and index again.",
+    details: { ids: failed.map(({ id }) => id) },
+  });
+}
 
 function parseCount(name: string, text: string): number {
   const n = Number(text);
@@ -503,6 +541,11 @@ function build(io: Io): Command {
     }
     return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
   };
+  const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
+    const status = await (wait ? waitForJob(index, id) : index.job!(id));
+    print(g, status, jobLines(status).join("\n"));
+    if (wait) refuseFailed(status.errors);
+  };
   const print = (g: Globals, data: unknown, readable: string): void =>
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
   const sub = (name: string): Command => program.command(name).exitOverride();
@@ -630,10 +673,12 @@ function build(io: Io): Command {
       "a converter to convert documents with; the only way one that leaves this machine runs (repeatable)",
       collect,
     )
+    .option("--no-wait", "return the jobs a server queued instead of waiting for them")
     .action(
       async (
         folder: string | undefined,
         o: {
+          wait: boolean;
           rebuild?: boolean;
           feed?: string[];
           opml?: string;
@@ -670,6 +715,7 @@ function build(io: Io): Command {
               ...(o.urls !== undefined && { urlFile: o.urls }),
               ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
               ...(o.rebuild && { rebuild: true }),
+              ...(!o.wait && { wait: false }),
               ...(o.ignoreRobots && { ignoreRobots: true }),
               ...(g.state !== undefined && { state: g.state }),
               ...(g.models !== undefined && { models: g.models }),
@@ -681,13 +727,16 @@ function build(io: Io): Command {
               [
                 `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images and ${r.embeddedTexts} texts embedded`,
                 ...r.skipped.map((s) => `skipped: ${s.url} (${s.reason})`),
+                ...queuedLines(r),
               ].join("\n"),
             );
+            refuseFailed(r.failed);
             return;
           }
           const r = feeds
             ? await indexFeeds(index, {
                 ...(o.rebuild && { rebuild: true }),
+                ...(!o.wait && { wait: false }),
                 ...folderOptions(g),
                 ...(o.feed !== undefined && { feeds: o.feed }),
                 ...(o.opml !== undefined && { opml: o.opml }),
@@ -695,6 +744,7 @@ function build(io: Io): Command {
               })
             : await indexFolder(index, g.folder, {
                 ...(o.rebuild && { rebuild: true }),
+                ...(!o.wait && { wait: false }),
                 ...folderOptions(g),
                 ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
                 converters: [
@@ -719,8 +769,10 @@ function build(io: Io): Command {
                 const { id, field, reason } = item;
                 return `left out: ${id}${field === undefined ? "" : " (" + field + ")"}: ${reason}`;
               }),
+              ...queuedLines(r),
             ].join("\n"),
           );
+          refuseFailed(r.failed);
         } finally {
           await closeIndex(index);
         }
@@ -733,13 +785,38 @@ function build(io: Io): Command {
     .option("--id <id>", "the id of a markdown document")
     .option("--format <name>", `map a tool result: ${PUT_FORMATS.join(", ")}`)
     .option("--transcriber <id>", "a paid or off-machine transcriber allowed to run on the audio")
+    .option("--url <url>", "have the index fetch the document from this https URL (needs --id)")
+    .option("--media-type <type>", "the media type of the document at --url")
+    .option("--no-wait", "return the job instead of waiting for it")
     .action(
       async (
         file: string | undefined,
-        o: { id?: string; format?: string; transcriber?: string },
+        o: {
+          id?: string;
+          format?: string;
+          transcriber?: string;
+          url?: string;
+          mediaType?: string;
+          wait: boolean;
+        },
         cmd: Command,
       ) => {
         const g = globals(cmd);
+        const options = o.transcriber === undefined ? {} : { transcriber: o.transcriber };
+        if (o.url !== undefined || o.mediaType !== undefined) {
+          const { id, url, mediaType } = o;
+          if (file !== undefined || o.format !== undefined || !url || !id || !mediaType)
+            throw invalid("Give --url with --id and --media-type, and no file or --format.");
+          const index = await openSurfaceIndex(g);
+          try {
+            if (!index.submit) throw invalid("This index has no ingest jobs.");
+            const { job } = await index.submit({ documents: { id, url, mediaType }, ...options });
+            await reportJob(g, index, job, o.wait);
+          } finally {
+            await closeIndex(index);
+          }
+          return;
+        }
         if (o.format !== undefined) {
           if (!(PUT_FORMATS as readonly string[]).includes(o.format)) {
             throw invalid(
@@ -773,11 +850,37 @@ function build(io: Io): Command {
         }
         const index = await openSurfaceIndex(g);
         try {
-          const r = await index.put(
-            documents,
-            o.transcriber === undefined ? {} : { transcriber: o.transcriber },
-          );
+          const r = await index.put(documents, options);
+          if (r.job !== undefined) return await reportJob(g, index, r.job, o.wait);
           print(g, r, `put: ${r.written.length} written, ${r.unchanged.length} unchanged`);
+        } finally {
+          await closeIndex(index);
+        }
+      },
+    );
+
+  sub("job")
+    .description("show an ingest job, or pause, resume or cancel it")
+    .argument("<id>")
+    .option("--pause", "stop after the documents in progress")
+    .option("--resume", "continue a paused job")
+    .option("--cancel", "end it; documents already indexed stay")
+    .option("--wait", "wait until it ends, continuing a local index's unfinished jobs")
+    .action(
+      async (
+        id: string,
+        o: { pause?: boolean; resume?: boolean; cancel?: boolean; wait?: boolean },
+        cmd: Command,
+      ) => {
+        const actions = (["pause", "resume", "cancel"] as const).filter((action) => o[action]);
+        if (actions.length > 1) throw invalid("Give one of --pause, --resume and --cancel.");
+        const g = globals(cmd);
+        const index = await openSurfaceIndex(g);
+        try {
+          if (!index.job || !index.controlJob) throw invalid("This index has no ingest jobs.");
+          if (actions[0]) await index.controlJob(id, actions[0]);
+          if (o.wait && index instanceof LocalIndex) await index.jobs();
+          await reportJob(g, index, id, o.wait === true);
         } finally {
           await closeIndex(index);
         }

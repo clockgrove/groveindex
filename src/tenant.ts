@@ -10,11 +10,19 @@ import {
   resolveExamples,
   type QueryCaps,
 } from "./query-caps.ts";
-import { findAcross, type Index } from "./contract.ts";
+import {
+  findAcross,
+  type Index,
+  type IngestJobAction,
+  type IngestJobStatus,
+  type PutResult,
+} from "./contract.ts";
+import type { IngestJobs } from "./ingest-jobs.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
+import { serverScope } from "./sandbox.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
 type Mcp = {
@@ -28,6 +36,9 @@ export interface TenantOptions
     "collection" | "embedder" | "spaces" | "models" | "speech" | "language" | "convertWith"
   > {
   queryCaps?: Partial<QueryCaps>;
+  /** How long a job waits for a worker that stopped answering before another takes over, in
+   * milliseconds; 60,000 when absent. */
+  jobClaimMs?: number;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
@@ -38,6 +49,24 @@ export interface TenantOptions
   mcp?: Mcp;
   /** Build an MCP handler over the server's collection, sharing its write queue. */
   mcpForIndex?: (index: Index, state: string) => Mcp;
+}
+
+/** This many documents in one put make a job. */
+export const LARGE_PUT = 64;
+
+export const queuedPut = (job: string): PutResult => ({
+  job,
+  written: [],
+  unchanged: [],
+  embeddedImages: 0,
+  embeddedTexts: 0,
+  embeddedAudio: 0,
+  transcribedSeconds: 0,
+});
+
+function known(status: IngestJobStatus | undefined): IngestJobStatus {
+  if (!status) throw new GroveIndexError("invalid_input", "Unknown job.");
+  return status;
 }
 
 function serverStore(store: StoreSpec): StoreSpec {
@@ -63,6 +92,7 @@ export class Tenant {
   private stopped = false;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
+  private readonly working = new Map<Index, IngestJobs>();
   private owned?: Index;
   private scratch?: string;
 
@@ -142,6 +172,17 @@ export class Tenant {
       for (const index of tenant.indexes.values()) {
         if (index instanceof LocalIndex && index.leasedStore) tenant.stores.add(index.leasedStore);
       }
+      await serverScope(async () => {
+        for (const index of tenant.indexes.values()) {
+          if (!(index instanceof LocalIndex) || !index.durable) continue;
+          const jobs = await index.jobs({
+            ...(tenant.blobs && { blobs: tenant.blobs }),
+            ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
+            exclusive: (work) => tenant.enqueued(work, index),
+          });
+          tenant.working.set(index, jobs);
+        }
+      });
       return tenant;
     } catch (error) {
       await tenant.close();
@@ -155,16 +196,22 @@ export class Tenant {
 
   async queued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
     this.admit();
+    return this.enqueued(async () => {
+      this.admit();
+      return work();
+    }, index);
+  }
+
+  /** Jobs still record the document in progress while the tenant stops. */
+  private async enqueued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     this.pending.push(async () => {
       try {
-        this.admit();
         // Separately opened collections can have distinct handles to the same S3 root.
         if (index instanceof LocalIndex && index.leasedStore) {
           for (const store of this.stores) {
             if (store !== index.leasedStore) await store.releaseLease();
           }
-          this.admit();
         }
         resolve(await work());
       } catch (error) {
@@ -205,7 +252,25 @@ export class Tenant {
     }
   }
 
+  /** The queue a write to this collection goes through; none for a store that keeps no ledger. */
+  private jobsOf(index: Index) {
+    this.admit();
+    return this.working.get(index);
+  }
+
+  /** A job of a served collection, and the only one named when given. Other ids are unknown. */
+  async job(id: string, collection?: string, action?: IngestJobAction) {
+    const reader = this.jobsOf(this.working.keys().next().value as Index);
+    if (!reader) return;
+    const found = await this.read(() => reader.known(id));
+    if (!found || (collection !== undefined && found.collection !== collection)) return;
+    const index = this.indexes.get(found.collection);
+    const jobs = index && this.jobsOf(index);
+    if (jobs) return action ? jobs.control(id, action) : jobs.status(id);
+  }
+
   served(index: Index, beforeRead?: () => Promise<unknown>): Index & ExampleSearch {
+    const collection = () => [...this.indexes].find(([, held]) => held === index)?.[0] ?? "";
     const read = <T>(work: () => Promise<T>) =>
       this.read(async () => {
         await beforeRead?.();
@@ -250,8 +315,25 @@ export class Tenant {
           return index.exampleVector(...args);
         }),
       rank: (request) => read(() => index.rank(request)),
-      sync: (request) => this.queued(() => index.sync(request), index),
-      put: (documents, options) => this.queued(() => index.put(documents, options), index),
+      sync: async (request) =>
+        this.jobsOf(index)?.sync(request) ?? this.queued(() => index.sync(request), index),
+      put: async (documents, options) => {
+        const jobs = this.jobsOf(index);
+        if (!jobs || [documents].flat().length < LARGE_PUT)
+          return this.queued(() => index.put(documents, options), index);
+        const { job } = await jobs.submit({ documents, ...options });
+        return queuedPut(job);
+      },
+      submit: async (request) => {
+        const jobs = this.jobsOf(index);
+        if (!jobs)
+          throw new GroveIndexError("invalid_input", "This collection has no ingest jobs.", {
+            hint: "Keep the store in a folder or a bucket.",
+          });
+        return jobs.submit(request);
+      },
+      job: async (id) => known(await this.job(id, collection())),
+      controlJob: async (id, action) => known(await this.job(id, collection(), action)),
       patch: (selector, fields) => this.queued(() => index.patch(selector, fields), index),
       remove: (selector) => this.queued(() => index.remove(selector), index),
     };
@@ -259,6 +341,7 @@ export class Tenant {
 
   async close(): Promise<void> {
     this.stop();
+    await Promise.all([...this.working.keys()].map((index) => (index as LocalIndex).stopJobs()));
     await Promise.all([this.draining, this.idle.promise]);
     try {
       try {

@@ -4,12 +4,18 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { type StoreAdapter, StoreError } from "@clockgrove/grovestore";
-import type { FindResult, SyncRequest, SyncResult } from "../src/contract.ts";
+import {
+  type FindResult,
+  type IngestJobStatus,
+  settled,
+  type SyncRequest,
+  type SyncResult,
+} from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
-import { CAPABILITIES_PATH, operationPath } from "../src/wire.ts";
+import { CAPABILITIES_PATH, jobPath, operationPath } from "../src/wire.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS } from "./helpers/source.ts";
 
@@ -85,9 +91,19 @@ describe("a GroveIndex server with a blob source", () => {
     const first = await post(server, "sync", { documents: [doc(view, false)] });
     assert.equal(first.status, 200);
     assert.deepEqual((first.json as SyncResult).needed, ["porch"]);
-    return post(server, "sync", { documents: [doc(view, true)] } satisfies {
+    const sent = await post(server, "sync", { documents: [doc(view, true)] } satisfies {
       documents: unknown[];
     } as SyncRequest);
+    const { job } = sent.json as SyncResult;
+    if (job === undefined) return { ...sent, done: undefined };
+    const done = await settled(async () => {
+      const response = await fetch(server.url + jobPath("c", job), {
+        headers: { authorization: `Bearer ${KEY}` },
+      });
+      return (await response.json()) as IngestJobStatus;
+    });
+    assert.equal(done.outcome, "committed");
+    return { ...sent, done };
   }
 
   const words = async (server: GroveIndexServer) =>
@@ -133,7 +149,7 @@ describe("a GroveIndex server with a blob source", () => {
     const viaHash = await serve(byHash, { uri: root });
     const done = await syncView(viaHash, { view: "v", sha256: HASH, mediaType: "image/png" });
     assert.equal(done.status, 200);
-    assert.equal((done.json as SyncResult).embeddedImages, 1);
+    assert.equal(done.done?.embeddedImages, 1);
 
     const embedder = new CountingEmbedder();
     const direct = await serve(await local(embedder));

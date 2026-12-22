@@ -325,14 +325,20 @@ export function mcpSetup(
     );
 }
 
+type SyncChoices = { rebuild?: boolean | undefined; wait?: boolean | undefined };
+const syncChoices = ({ rebuild, wait }: SyncChoices) => ({
+  ...(rebuild !== undefined && { rebuild }),
+  ...(wait !== undefined && { wait }),
+});
+
 /** Indexes the folder; documents convert with the converters the call and the collection's settings name. */
 export async function indexFolder(
   index: Index,
   folder: string,
-  { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
+  { rebuild, wait, ...o }: SyncChoices & FolderOptions = {},
 ): Promise<SyncResult> {
   const source = await folderSourceFor(index, folder, o);
-  return syncSource(index, source, rebuild === undefined ? {} : { rebuild });
+  return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 
 /**
@@ -363,9 +369,11 @@ export function indexFeeds(
     models,
     publicOnly,
     rebuild,
+    wait,
     sceneThreshold,
     frameEveryS,
   }: {
+    wait?: boolean;
     sceneThreshold?: number;
     frameEveryS?: number;
     feeds?: string[];
@@ -387,7 +395,7 @@ export function indexFeeds(
     ...(sceneThreshold !== undefined && { sceneThreshold }),
     ...(frameEveryS !== undefined && { frameEveryS }),
   });
-  return syncSource(index, source, rebuild === true ? { rebuild } : {});
+  return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 
 export interface WebIndexOptions {
@@ -397,6 +405,8 @@ export interface WebIndexOptions {
   sitemap?: string;
   /** Capture every page again. */
   rebuild?: boolean;
+  /** False returns the jobs of an index that queues, instead of waiting for them. */
+  wait?: boolean;
   /** Index pages robots.txt disallows. */
   ignoreRobots?: boolean;
   state?: string;
@@ -433,7 +443,7 @@ export async function indexWeb(
         });
       }),
   });
-  const result = await syncSource(index, source, o.rebuild === true ? { rebuild: true } : {});
+  const result = await syncSource(index, source, syncChoices(o));
   return { ...result, skipped };
 }
 

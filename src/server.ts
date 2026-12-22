@@ -13,12 +13,15 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { Tenant, type TenantOptions } from "./tenant.ts";
+import { LocalIndex } from "./local.ts";
+import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
 import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import {
   type Index,
+  type IngestJobAction,
   type PutDocument,
+  type SourceReference,
   type SyncRequest,
   type SyncView,
   toBase64,
@@ -36,6 +39,7 @@ import {
   type Operation,
   type ErrorBody,
   isOperation,
+  JOB_ACTIONS,
   REQUEST_SCHEMAS,
   type RequestBodies,
   statusFor,
@@ -107,22 +111,22 @@ async function readView(
 }
 
 async function resolvePut(
-  documents: RequestBodies["put"]["documents"],
+  documents: (PutDocument | SourceReference)[],
   source: BlobSource | undefined,
-): Promise<PutDocument | PutDocument[]> {
+): Promise<PutDocument[]> {
   const resolved: PutDocument[] = [];
-  for (const doc of Array.isArray(documents) ? documents : [documents]) {
+  for (const doc of documents) {
     if (!("sha256" in doc)) {
-      resolved.push(doc);
+      resolved.push(doc as PutDocument);
       continue;
     }
     if (!source) {
       throw new GroveIndexError("invalid_input", "Putting media by hash requires a blob source.");
     }
-    const { view, sha256, ...rest } = doc;
-    resolved.push({ ...rest, bytes: await readView(source, { id: doc.id, view, sha256 }) });
+    const { sha256, ...rest } = doc;
+    resolved.push({ ...rest, bytes: await readView(source, { id: doc.id, view: "", sha256 }) });
   }
-  return Array.isArray(documents) ? resolved : resolved[0]!;
+  return resolved;
 }
 
 /** The request with each byte-less view's bytes read from the source and checked against its hash. */
@@ -296,6 +300,27 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       });
     });
   });
+  const jobs = async (
+    c: { var: { tenant: Tenant } },
+    id: string,
+    collection?: string,
+    action = "",
+  ) => {
+    const known = (JOB_ACTIONS as readonly string[]).includes(action);
+    if (action && !known) return fail("invalid_input", "No such route.", 404);
+    const found = await c.var.tenant.job(
+      id,
+      collection,
+      action ? (action as IngestJobAction) : undefined,
+    );
+    return found ? Response.json(found) : fail("invalid_input", "No such job.", 404, { job: id });
+  };
+  for (const root of ["/v1/jobs/:id", "/v1/indexes/:collection/jobs/:id"] as const) {
+    app.get(root, (c) => jobs(c, c.req.param("id"), c.req.param("collection" as never)));
+    app.post(`${root}/:action`, (c) =>
+      jobs(c, c.req.param("id")!, c.req.param("collection" as never), c.req.param("action")!),
+    );
+  }
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
@@ -353,12 +378,26 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         return c.json(await index.sync(request));
       }
       case "put": {
-        const { documents, client, transcriber } = body as RequestBodies["put"];
+        const { documents, client, transcriber, job, requestId } = body as RequestBodies["put"];
         const options = {
           ...(client && { client }),
           ...(transcriber !== undefined && { transcriber }),
         };
-        const resolved = await resolvePut(documents, tenant.blobs);
+        const given = [documents].flat().map((d) => {
+          if (!("sha256" in d)) return d;
+          const { view: _view, ...rest } = d;
+          return rest;
+        });
+        const large = given.length >= LARGE_PUT && raw instanceof LocalIndex && raw.durable;
+        if (job || requestId !== undefined || large || given.some((d) => "url" in d)) {
+          const { job } = await index.submit!({
+            documents: given,
+            ...options,
+            ...(requestId !== undefined && { requestId }),
+          });
+          return c.json(queuedPut(job));
+        }
+        const resolved = await resolvePut(given, tenant.blobs);
         return c.json(await index.put(resolved, options));
       }
       case "patch": {

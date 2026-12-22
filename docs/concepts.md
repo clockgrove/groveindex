@@ -164,6 +164,10 @@ The first write to each table builds a B-tree on each of these columns.
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. LanceDB updates the cache indexes as entries are written. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.
 
+### The ingest ledger
+
+The `ingest` table holds one row per document of each [ingest job](library.md#ingest-jobs), with its state and its place in the order of writes. It is the queue itself, shared by the collections of the store. Workers claim documents through files under `ingest/` in the store root, so only the writer that holds the store changes tables.
+
 ### Index format
 
 The first write to an empty LanceDB store creates a one-row `index_format` table at the store root, shared by all collections. Each write records the GroveIndex and LanceDB versions that wrote the index. The format version determines whether the index is readable.

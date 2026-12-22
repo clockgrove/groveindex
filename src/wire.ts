@@ -7,6 +7,7 @@ import type {
   GetRequest,
   ListRequest,
   HeldViewsRequest,
+  IngestJobAction,
   PutDocument,
   PutOptions,
   RankRequest,
@@ -50,6 +51,12 @@ export interface Capabilities {
   /** True when the server reads a view sent as `sha256` and `mediaType` alone from its blob source. */
   resolvesHashes: boolean;
 }
+
+export const JOB_ACTIONS = ["pause", "resume", "cancel"] as const;
+
+/** GET for a job's status; POST with an action after it to control the job. */
+export const jobPath = (collection: string, id: string, action?: IngestJobAction): string =>
+  `/v1/indexes/${encodeURIComponent(collection)}/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ""}`;
 
 export const operationPath = (collection: string, op: Operation): string =>
   `/v1/indexes/${encodeURIComponent(collection)}/${op}`;
@@ -201,16 +208,21 @@ export const putDocument = z
 const hashDocument = putDocument
   .omit({ markdown: true, bytes: true, document: true, assetBytes: true, screenshot: true })
   .extend({
-    view: z.literal(""),
+    view: z.literal("").optional(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     mediaType: z.string(),
   });
-const httpDocument = z.union([putDocument, hashDocument]);
-type HttpDocument = PutDocument | z.infer<typeof hashDocument>;
+const urlDocument = hashDocument
+  .omit({ view: true, sha256: true })
+  .extend({ url: z.url({ protocol: /^https$/ }) });
+const httpDocument = z.union([putDocument, hashDocument, urlDocument]);
+type HttpDocument = PutDocument | z.infer<typeof hashDocument> | z.infer<typeof urlDocument>;
 const put = z.object({
   documents: z.union([httpDocument, z.array(httpDocument)]),
   client: z.object({ name: z.string(), version: z.string() }).optional(),
   transcriber: z.string().optional(),
+  job: z.boolean().optional(),
+  requestId: z.string().optional(),
 });
 const byIds = z.strictObject({ ids: z.union([z.string(), z.array(z.string())]) });
 const byFilter = z.strictObject({ filter: z.array(filterTerm).min(1) });
@@ -238,7 +250,13 @@ export interface RequestBodies {
   get: GetRequest;
   list: ListRequest;
   media: Budget & { sha256: string; filter?: FilterTerm[] };
-  put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
+  put: {
+    documents: HttpDocument | HttpDocument[];
+    /** Index them in a job, whatever their number. */
+    job?: boolean;
+    /** Distinguishes a deliberate second job from a resend. */
+    requestId?: string;
+  } & PutOptions;
   patch: z.infer<typeof patch>;
   remove: z.infer<typeof remove>;
 }
