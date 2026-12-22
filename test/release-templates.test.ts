@@ -11,6 +11,7 @@ test("the templates the Release workflow edits are committed and name an image w
     ["deploy/cloudflare/Dockerfile", /^FROM ghcr\.io\/\S+ AS full$/m],
     ["deploy/cloudflare/Dockerfile", /^FROM ghcr\.io\/\S+ AS slim$/m],
     ["deploy/docker/.env.example", /^GROVEINDEX_IMAGE=ghcr\.io\/\S+$/m],
+    ["deploy/docker/.env.example", /^#GROVEINDEX_IMAGE=ghcr\.io\/\S+-slim\S*$/m],
   ] as const;
   const workflow = readFileSync(join(root, ".github/workflows/release.yml"), "utf8");
   for (const [path, line] of edits) {
