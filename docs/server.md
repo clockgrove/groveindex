@@ -102,6 +102,8 @@ The budget is a nonnegative integer in milliseconds. Zero expires immediately. I
 
 `GET /v1/openapi.json` answers an OpenAPI 3.1 document of every `/v1` route, its request and its answer, to any valid credential. Generate a client for another language from it, or from [the copy in the repository](openapi.json). The document is made from the schemas the server checks requests against.
 
+A request body with a key the server does not know, at any level, fails with 400 `invalid_input` naming the key. `merge` in a find body is internal to `findAcross` and outside the 1.x promise.
+
 Within `/v1`, a request that works keeps working, and answers only gain fields. Ignore a field or an error code you do not know.
 
 Every answer carries the server's GroveIndex version in the `GroveIndex-Version` header. A request may carry the caller's. The server refuses one from an incompatible version with 409 `version_unsupported`: another major or minor version. Keep a client and its server on the same minor release. A request without the header is served.
