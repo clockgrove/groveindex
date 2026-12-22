@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, rm, utimes, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -19,7 +19,7 @@ test("a held lock blocks a second acquire until released", () =>
   withDir(async (dir) => {
     const first = await tryAcquireWriteLock(join(dir, "store"));
     assert.ok(first);
-    assert.equal(await readFile(first.path, "utf8"), `${process.pid}\n`);
+    assert.equal(Number.parseInt(await readFile(first.path, "utf8"), 10), process.pid);
     assert.equal(await tryAcquireWriteLock(join(dir, "store")), undefined);
     assert.equal(await lockHeldByOther(join(dir, "store")), true);
     await first.release();
@@ -36,7 +36,7 @@ test("a lock with a dead pid is taken over", () =>
     await writeFile(join(dir, "write.lock"), `${dead}\n`);
     const lock = await tryAcquireWriteLock(dir);
     assert.ok(lock);
-    assert.equal(await readFile(lock.path, "utf8"), `${process.pid}\n`);
+    assert.equal(Number.parseInt(await readFile(lock.path, "utf8"), 10), process.pid);
     await lock.release();
   }));
 
@@ -51,6 +51,35 @@ test("racing takeovers of a dead pid's lock leave exactly one holder", () =>
       assert.equal(got.length, 1, `round ${round}: ${got.length} holders`);
       await got[0]!.release();
     }
+  }));
+
+test(
+  "a crashed process's lock is taken over by one that gets the same id",
+  {
+    skip: process.platform !== "linux" && "only Linux says when a process started",
+  },
+  () =>
+    withDir(async (dir) => {
+      const first = await tryAcquireWriteLock(dir);
+      assert.ok(first);
+      const [pid, start, space] = (await readFile(first.path, "utf8")).split(" ");
+      await writeFile(first.path, `${pid} ${Number(start) - 1} ${space}`);
+      const second = await tryAcquireWriteLock(dir);
+      assert.ok(second);
+      await second.release();
+    }),
+);
+
+test("a lock from another container is held while it is touched, and stale after", () =>
+  withDir(async (dir) => {
+    const path = join(dir, "write.lock");
+    await writeFile(path, `${process.pid} 1 elsewhere\n`);
+    assert.equal(await tryAcquireWriteLock(dir), undefined);
+    const crashed = new Date(Date.now() - 31_000);
+    await utimes(path, crashed, crashed);
+    const lock = await tryAcquireWriteLock(dir);
+    assert.ok(lock);
+    await lock.release();
   }));
 
 test("a fresh empty lock file counts as held", () =>

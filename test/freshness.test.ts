@@ -399,7 +399,7 @@ describe("the write lock", () => {
       let rows = -1;
       await index.index({
         before: async (s) => {
-          held = (await readFile(join(store, "write.lock"), "utf8")).trim() === String(process.pid);
+          held = Number.parseInt(await readFile(join(store, "write.lock"), "utf8"), 10) === process.pid;
           rows = (await s.query({ limit: 100 })).length;
         },
       });
