@@ -41,7 +41,15 @@ import type {
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { documentText, fromBase64, inputsOf, modalityOf, sourceDocument } from "./portable.ts";
-import { COLLECTIONS_PATH, isErrorCode, jobPath, type Operation, operationPath } from "./routes.ts";
+import {
+  COLLECTIONS_PATH,
+  FIND_PATH,
+  isErrorCode,
+  jobPath,
+  type Operation,
+  operationPath,
+} from "./routes.ts";
+import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 
 export type * from "./contract.ts";
 export type { CollectionInfo } from "./collections.ts";
@@ -49,6 +57,7 @@ export type { ReadOptions } from "./deadline.ts";
 export type { Embedder, EmbedderInput } from "./embedder.ts";
 export { GroveIndexError, type GroveIndexErrorCode } from "./errors.ts";
 export { toBase64, waitForJob } from "./portable.ts";
+export { mintToken, type TokenOptions } from "./token.ts";
 export type { FieldValue, FilterOp, FilterTerm, Scalar } from "./store.ts";
 
 function selection(selector: DocumentSelector) {
@@ -184,10 +193,14 @@ export class GroveIndexClient implements Index {
     );
   }
 
-  private read<T>(op: Operation, options: ReadOptions): Promise<T> {
+  private read<T>(
+    op: Operation,
+    options: ReadOptions,
+    path = operationPath(this.collection, op),
+  ): Promise<T> {
     const { signal: _signal, deadlineMs: _deadlineMs, ...body } = options;
     return this.reading(options, (signal, deadlineMs) =>
-      this.request<T>("POST", operationPath(this.collection, op), { ...body, deadlineMs }, signal),
+      this.request<T>("POST", path, { ...body, deadlineMs }, signal),
     );
   }
 
@@ -247,6 +260,7 @@ export class GroveIndexClient implements Index {
         ...(signal && { signal }),
         headers: {
           authorization: `Bearer ${this.key}`,
+          [VERSION_HEADER]: packageVersion,
           ...(method === "POST" && { "content-type": "application/json" }),
         },
         ...(method === "POST" && { body: JSON.stringify(body) }),
@@ -259,6 +273,16 @@ export class GroveIndexClient implements Index {
         { details: { url }, cause },
       );
     }
+    const server = response.headers.get(VERSION_HEADER);
+    if (server !== null && !compatible(packageVersion, server))
+      throw new GroveIndexError(
+        "version_unsupported",
+        `The server runs GroveIndex ${server}, which this client (${packageVersion}) cannot speak to.`,
+        {
+          hint: "Use a client and a server of the same major version, or minor version before 1.0.",
+          details: { client: packageVersion, server },
+        },
+      );
     const { status } = response;
     const Failed = GATEWAY_FAILURES.has(status) ? Unreached : GroveIndexError;
     let json: unknown;
@@ -360,8 +384,20 @@ export class GroveIndexClient implements Index {
     return this.read("list", request);
   }
 
-  async find(query: FindQuery): Promise<FindResult> {
-    const result = await this.read<FindResult>("find", query);
+  find(query: FindQuery): Promise<FindResult> {
+    return this.found(query);
+  }
+
+  /** One query over several of the server's collections, ranked together. */
+  findCollections(collections: string[], query: FindQuery): Promise<FindResult> {
+    return this.found({ ...query, collections }, FIND_PATH);
+  }
+
+  private async found(
+    query: FindQuery & { collections?: string[] },
+    path?: string,
+  ): Promise<FindResult> {
+    const result = await this.read<FindResult>("find", query, path);
     return {
       ...result,
       indexes: result.indexes.map((i) => ({ ...i, backend: "server" })),
@@ -380,7 +416,9 @@ export class GroveIndexClient implements Index {
         return undefined;
       collections.push(index.collection);
     }
-    return this.find({ ...query, collections });
+    // The server takes each collection once.
+    if (new Set(collections).size !== collections.length) return undefined;
+    return this.findCollections(collections, query);
   }
 
   async exampleVector(

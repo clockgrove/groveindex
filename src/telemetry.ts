@@ -20,6 +20,8 @@ const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
 export class Operation {
   readonly startedAt = performance.now();
   hits?: number;
+  /** The collections of a find that names several. */
+  collections?: string[];
   outcome = "ok";
   /** Whether nothing else used a store in this process meanwhile, which store counts need. */
   alone = false;

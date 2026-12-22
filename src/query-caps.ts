@@ -56,7 +56,7 @@ export function checkLike(caps: QueryCaps, like: Example | Example[]) {
   );
 }
 
-export function checkedQuery(caps: QueryCaps, query: FindQuery): FindQuery {
+export function checkedQuery(caps: QueryCaps, query: FindQuery, collections = 1): FindQuery {
   const limit = query.limit ?? Math.min(20, caps.maxLimit);
   check(caps, "maxLimit", limit);
   if (query.merge) {
@@ -64,7 +64,7 @@ export function checkedQuery(caps: QueryCaps, query: FindQuery): FindQuery {
     check(caps, "maxLike", query.merge.examples.length);
   }
   if (query.like) checkLike(caps, query.like);
-  check(caps, "maxCollections", query.collections?.length ?? 1);
+  check(caps, "maxCollections", collections);
   const where = typeof query.where === "string" ? 1 : (query.where?.length ?? 0);
   check(caps, "maxFilterTerms", where + (query.filter?.length ?? 0));
   return { ...query, limit };
@@ -72,7 +72,7 @@ export function checkedQuery(caps: QueryCaps, query: FindQuery): FindQuery {
 
 export interface ExampleSearch {
   findWithExamples<T>(
-    query: Omit<FindQuery, "collections" | "like">,
+    query: Omit<FindQuery, "like">,
     examples: T[],
     resolve: (input: T) => Promise<Example>,
   ): Promise<FindResult>;

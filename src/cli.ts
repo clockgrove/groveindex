@@ -34,13 +34,13 @@ import {
   createKey,
   createMetricsKey,
   createSigningKeyPair,
-  signToken,
   type KeyEntry,
   type MetricsKeyEntry,
   type SigningKeyEntry,
 } from "./keys.ts";
 import { startServer } from "./server.ts";
 import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
+import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
 import { parseWhere } from "./where.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
@@ -640,12 +640,12 @@ function build(io: Io): Command {
         const key = await readFile(o.privateKey, "utf8").catch(() => {
           throw invalid("Pass --private-key a readable Ed25519 PEM file.");
         });
-        const token = await signToken(key, o.kid, {
-          tid: "default",
-          iat: Math.floor(Date.now() / 1000),
-          exp: parseCount("--exp", o.exp),
-          col: o.collections?.split(","),
-          flt: parseJsonOption("--filter", o.filter),
+        const token = await mintToken({
+          privateKey: key,
+          keyId: o.kid,
+          expiresAt: parseCount("--exp", o.exp),
+          collections: o.collections?.split(","),
+          filter: parseJsonOption("--filter", o.filter),
           sub: o.sub,
           jti: o.jti,
         });

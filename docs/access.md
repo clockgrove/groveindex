@@ -67,12 +67,31 @@ Send only the token to the user over a secure connection. Anyone holding it can 
 
 Tokens allow only `find`, `rank`, `get`, `list` and media by hash, even with no filters. A backend can omit `--filter` on a signer without a base filter for all rows in the allowed collections. Tokens never grant metadata, write, job or MCP access.
 
+### Mint from code
+
+`mintToken` makes the same token in any JavaScript runtime with WebCrypto, such as a Cloudflare Worker. Call it on the backend, where the private key is safe:
+
+```ts
+import { mintToken } from "@clockgrove/groveindex/client";
+
+const token = await mintToken({
+  privateKey, // the PEM text of signing.pem
+  keyId,
+  expiresAt: Math.floor(Date.now() / 1000) + 120,
+  collections: ["notes"],
+  filter: [{ field: "groupId", op: "=", value: "g7" }],
+  sub: "u42",
+});
+```
+
+`collections`, `filter`, `sub` and `jti` are optional.
+
 ### Format and verification
 
 The compact JWS has three base64url segments separated by dots. The protected header has `alg: EdDSA` and `kid` equal to the signer's `keyId`. The server checks the Ed25519 signature with that registered, unexpired and unrevoked key. It rejects every other algorithm.
 
 - `tid` must match the signer's tenant, `default`.
-- `iat` and `exp` are required integer Unix seconds. The CLI sets `iat` at mint time. The operator's `clockSkewSeconds` (default zero) allows a future `iat` only within that tolerance. The lifetime `exp - iat` must be positive and within both limits. The token cannot expire after its signing key.
+- `iat` and `exp` are required integer Unix seconds. `mintToken` and the CLI set `iat` at mint time. The operator's `clockSkewSeconds` (default zero) allows a future `iat` only within that tolerance. The lifetime `exp - iat` must be positive and within both limits. The token cannot expire after its signing key.
 - Optional `col` (`--collections`, comma-separated) is an array naming a subset of the signer's collections. Omit it to inherit the signer's collection access.
 - Optional `flt` (`--filter`) is an array of structured `find` filter terms. A `where` string fails verification.
 - Optional `sub` (`--sub`) is an opaque user id and optional `jti` (`--jti`) identifies the token. The server [logs](operations.md#logs) both. They have no effect on access.
@@ -95,6 +114,8 @@ Write includes read. Collection restrictions apply to either scope. A base filte
 | `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read        |
 | `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, all jobs routes    | Unfiltered write       |
 | `/mcp`                                                                        | Unrestricted write     |
+
+`POST /v1/find` needs the permission of `find` in every collection it names. Any valid credential reads `/v1/openapi.json`. With a filtered credential, a find's answer also names the `spaces` searched, so [`findAcross`](library.md#search-across-indexes) can check them.
 
 The table covers authorization. The [HTTP server](server.md) lists the operations implemented today.
 

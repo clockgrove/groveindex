@@ -214,7 +214,7 @@ Without `transcriber: hostedTranscriber.id`, the sync fails with `invalid_input`
 
 ## Search several indexes at once
 
-`findAcross` runs one query over local and served indexes and fuses the results. The indexes must use the same embedders.
+`findAcross` runs one query over local and served indexes and fuses the results. The indexes must have the same spaces, meaning the same embedders at the same revisions, or the search fails with `embedder_changed`.
 
 ```ts
 import { findAcross, loadSiglip2, openIndex } from "@clockgrove/groveindex";

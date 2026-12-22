@@ -14,6 +14,7 @@ import {
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { packageVersion } from "../src/version.ts";
 import { sha256Hex } from "../src/source.ts";
 import { CAPABILITIES_PATH, jobPath, operationPath } from "../src/wire.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -246,8 +247,14 @@ describe("a GroveIndex server with a blob source", () => {
       fetch(`${s.url}${CAPABILITIES_PATH}`, {
         ...(key !== undefined && { headers: { authorization: `Bearer ${key}` } }),
       });
-    assert.deepEqual(await (await ask(withSource, KEY)).json(), { resolvesHashes: true });
-    assert.deepEqual(await (await ask(without, KEY)).json(), { resolvesHashes: false });
+    assert.deepEqual(await (await ask(withSource, KEY)).json(), {
+      version: packageVersion,
+      resolvesHashes: true,
+    });
+    assert.deepEqual(await (await ask(without, KEY)).json(), {
+      version: packageVersion,
+      resolvesHashes: false,
+    });
     assert.equal((await ask(withSource)).status, 401);
   });
 

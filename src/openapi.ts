@@ -1,0 +1,155 @@
+/** The OpenAPI document of the `/v1` contract, generated from the schemas the server checks. */
+import { z } from "zod";
+import {
+  ANSWERS,
+  CAPABILITIES_ANSWER,
+  COLLECTIONS_ANSWER,
+  ERROR_ANSWER,
+  JOB_ANSWER,
+} from "./answers.ts";
+import {
+  CAPABILITIES_PATH,
+  COLLECTIONS_PATH,
+  FIND_PATH,
+  JOB_ACTIONS,
+  OPENAPI_PATH,
+  type Operation,
+  OPERATIONS,
+} from "./routes.ts";
+import { FIND_SCHEMA, REQUEST_SCHEMAS } from "./wire.ts";
+
+const SUMMARIES: Record<Operation, string> = {
+  warm: "Open the collection's tables and load its query models",
+  describe: "What the collection is: its spaces, media, transcriber and fields",
+  status: "The collection's state",
+  sync: "List a source's documents, and send the content the answer asks for",
+  pending: "What a sync would do and cost",
+  "held-views": "Which view hashes the collection already holds",
+  find: "Find documents by words, by examples or by filters",
+  "example-vector": "The vector of an example in one space",
+  rank: "Order documents by distance from the rest",
+  get: "Read one stored document",
+  list: "Page through stored documents",
+  media: "Read a document's media by its hash",
+  put: "Index documents",
+  patch: "Set declared fields on documents",
+  remove: "Remove documents",
+};
+
+type Json = Record<string, unknown>;
+
+const title = (name: string) =>
+  name
+    .split("-")
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join("");
+
+export function openApi(): Json {
+  const schemas: Record<string, unknown> = {};
+  // Read as input, an object admits the fields a later version adds.
+  const ref = (name: string, schema: z.ZodType) => {
+    const { $schema: _, ...json } = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
+    schemas[name] ??= json;
+    return { $ref: `#/components/schemas/${name}` };
+  };
+  const json = (schema: Json) => ({ "application/json": { schema } });
+  const error = { description: "A failure", content: json(ref("Error", ERROR_ANSWER)) };
+  const operation = (operationId: string, summary: string, answer: Json, rest: Json = {}) => ({
+    operationId,
+    summary,
+    ...rest,
+    responses: { "200": { description: "The answer", content: answer }, default: error },
+  });
+  const body = (schema: Json) => ({ requestBody: { required: true, content: json(schema) } });
+  const inPath = (name: string) => ({
+    name,
+    in: "path",
+    required: true,
+    schema: { type: "string" },
+  });
+  const deadline = {
+    parameters: [
+      {
+        name: "deadlineMs",
+        in: "query",
+        description: "How long the server may take, in milliseconds.",
+        schema: { type: "integer", minimum: 0 },
+      },
+    ],
+  };
+
+  const paths: Record<string, Json> = {
+    [CAPABILITIES_PATH]: {
+      get: operation(
+        "capabilities",
+        "The server's version and what it can do",
+        json(ref("Capabilities", CAPABILITIES_ANSWER)),
+        deadline,
+      ),
+    },
+    [COLLECTIONS_PATH]: {
+      get: operation(
+        "collections",
+        "The collections the credential may read",
+        json(ref("Collections", COLLECTIONS_ANSWER)),
+        deadline,
+      ),
+    },
+    [OPENAPI_PATH]: {
+      get: operation("openapi", "This document", json({ type: "object" })),
+    },
+    [FIND_PATH]: {
+      post: operation(
+        "findCollections",
+        "Find documents in several collections, ranked together",
+        json(ref("FindAnswer", ANSWERS.find)),
+        body(ref("FindCollectionsRequest", FIND_SCHEMA)),
+      ),
+    },
+  };
+  for (const op of OPERATIONS) {
+    const answer =
+      op === "media"
+        ? { "application/octet-stream": { schema: {} } }
+        : json(ref(`${title(op)}Answer`, ANSWERS[op]));
+    paths[`/v1/indexes/{collection}/${op}`] = {
+      parameters: [inPath("collection")],
+      post: operation(
+        op,
+        SUMMARIES[op],
+        answer,
+        body(ref(`${title(op)}Request`, REQUEST_SCHEMAS[op])),
+      ),
+    };
+  }
+  const status = json(ref("Job", JOB_ANSWER));
+  for (const [suffix, root, parameters] of [
+    ["", "/v1/jobs/{id}", [inPath("id")]],
+    ["InCollection", "/v1/indexes/{collection}/jobs/{id}", [inPath("collection"), inPath("id")]],
+  ] as const) {
+    paths[root] = { parameters, get: operation(`job${suffix}`, "A job's state", status) };
+    for (const action of JOB_ACTIONS)
+      paths[`${root}/${action}`] = {
+        parameters,
+        post: operation(`${action}Job${suffix}`, `${title(action)} a job`, status),
+      };
+  }
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "GroveIndex",
+      version: "v1",
+      description:
+        "The HTTP contract of a GroveIndex server. Within v1, requests keep working and answers only gain fields, so ignore a field you do not know.",
+      license: { name: "MIT", identifier: "MIT" },
+    },
+    security: [{ bearer: [] }],
+    paths,
+    components: {
+      securitySchemes: {
+        bearer: { type: "http", scheme: "bearer", description: "An API key or a signed token." },
+      },
+      schemas,
+    },
+  };
+}

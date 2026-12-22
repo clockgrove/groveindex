@@ -73,13 +73,32 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
 
 The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`.
 
-The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller. To search several served collections in one request, set `collections` to a list of names in place of the URL's collection.
+The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller.
+
+To search several served collections in one request, send the same query to `POST /v1/find` with `collections`, a list of names:
+
+```sh
+curl -s http://127.0.0.1:7700/v1/find \
+  -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"words": "red lantern", "collections": ["photos", "notes"]}'
+```
+
+The results are ranked together, as [`findAcross`](library.md#search-across-indexes) ranks them. The credential must allow every collection named, and the collections must use the same embedders.
 
 ## Read deadlines
 
 For `find`, `rank`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
 
 The budget is a nonnegative integer in milliseconds. Zero expires immediately. If time runs out, the server returns HTTP 504 with code `deadline_exceeded` and no partial result.
+
+## The v1 contract
+
+`GET /v1/openapi.json` answers an OpenAPI 3.1 document of every `/v1` route, its request and its answer, to any valid credential. Generate a client for another language from it, or from [the copy in the repository](openapi.json). The document is made from the schemas the server checks requests against.
+
+Within `/v1`, a request that works keeps working, and answers only gain fields. Ignore a field or an error code you do not know.
+
+Every answer carries the server's GroveIndex version in the `GroveIndex-Version` header. A request may carry the caller's. The server refuses one from an incompatible version with 409 `version_unsupported`: another major version, or another minor version before 1.0. A request without the header is served.
 
 ## Warm-up and health
 
@@ -131,7 +150,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 `GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, limited to the permitted collection names. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
 
-`GET /v1/capabilities` answers `{ "resolvesHashes": boolean }`: whether the server has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
+`GET /v1/capabilities` answers `{ "version": string, "resolvesHashes": boolean }`: the server's GroveIndex version, and whether it has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
 An unknown collection, operation or route is 404 with `invalid_input`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
 

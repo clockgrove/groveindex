@@ -48,7 +48,8 @@
     "prepack": "tsc -p tsconfig.build.json && node scripts/copy-tokenizers.ts",
     "format": "biome format --write .",
     "test": "node --test --test-concurrency=2 \"test/**/*.test.ts\"",
-    "pin-model": "node scripts/pin-model.ts"
+    "pin-model": "node scripts/pin-model.ts",
+    "openapi": "node scripts/openapi.ts && biome format --write docs/openapi.json"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1194.0",

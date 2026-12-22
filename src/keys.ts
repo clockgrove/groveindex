@@ -1,13 +1,12 @@
 import {
   createHash,
   createPublicKey,
-  createPrivateKey,
   type KeyObject,
   generateKeyPairSync,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
-import { CompactSign, compactVerify, decodeProtectedHeader } from "jose";
+import { compactVerify, decodeProtectedHeader } from "jose";
 import { z } from "zod";
 import { GroveIndexError } from "./errors.ts";
 import type { FieldType, Fields } from "./store.ts";
@@ -161,22 +160,6 @@ export function createSigningKeyPair(options: z.infer<typeof signingPolicy>): {
       publicKey: pair.publicKey,
     }),
   };
-}
-
-export async function signToken(
-  privateKey: string,
-  kid: string,
-  payload: unknown,
-): Promise<string> {
-  try {
-    const key = createPrivateKey(privateKey);
-    if (key.asymmetricKeyType !== "ed25519") throw invalid();
-    return await new CompactSign(new TextEncoder().encode(JSON.stringify(claims.parse(payload))))
-      .setProtectedHeader(header.parse({ alg: "EdDSA", kid }))
-      .sign(key);
-  } catch {
-    throw new GroveIndexError("invalid_input", "Invalid token claims or Ed25519 private key.");
-  }
 }
 
 type Signer = { entry: SigningKeyEntry; key: KeyObject };

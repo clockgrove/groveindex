@@ -100,6 +100,9 @@ export default {
 - **Documents.** `put` and `submit` take documents with their content, or by `url` or `sha256` for the server to read. The client refuses a `file`; in Node, `readPutFile` from the main entry reads one. `waitForJob(index, job)` waits for a [job](#ingest-jobs).
 - **Deadlines.** Every read takes `deadlineMs` and `signal`. The client stops at the deadline and tells the server the time left. Either side fails with `deadline_exceeded`.
 - **Retries.** A read is tried again, with growing pauses, when the server cannot be reached, a gateway answers 502, 503 or 504, or the error is `store_locked`, `rate_limited`, `quota_exceeded` or `unavailable`. A write is tried again only on `store_locked`, which means the server did none of it. The pause is at least the error's `retryAfterMs`.
+- **Several collections.** `findCollections(["photos", "notes"], query)` searches several of the server's collections in one request and ranks the results together.
+- **Tokens.** `mintToken` makes a short-lived [signed token](access.md#mint-from-code) to use as a `key`.
+- **Versions.** The client and the server tell each other their version. If they do not share a contract, the call fails with `version_unsupported`.
 - **Errors.** The server's errors arrive as the same `GroveIndexError`. A server that cannot be reached is `remote_failed`.
 
 ## The Index contract
@@ -407,6 +410,10 @@ A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, 
 | `findAcross(indexes, query)` | One query over several indexes, local or on a server, merged per signal by score, then fused per input and across inputs like a single `find`. Ties break by the order the indexes are given, then each index's own order. They must describe the same spaces, or it fails with `embedder_changed`. |
 | `fuseHits(lists, k?)`        | Fuses hit lists by Reciprocal Rank Fusion. A document is its collection and id.                                                                                                                                                                                                                     |
 | `RRF_K`                      | The fusion constant, 60                                                                                                                                                                                                                                                                             |
+
+The indexes must have the same spaces: the same embedders at the same revisions, whichever machine each index is on. `findAcross` checks this before it searches. A server's index works with a key or token that sees only some documents. Such a credential cannot read an example's vector, so an example must be one that another of the indexes holds, or a `{ vector }`.
+
+Several collections of one server are searched in a single request, as `findCollections` does.
 
 Each example counts as one input across all its spaces. When only one index has hits, `findAcross` preserves the order of a direct `find` with the same inputs and limit.
 

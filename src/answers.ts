@@ -1,0 +1,234 @@
+/** The shape of each answer the server gives, for the OpenAPI document. */
+import { z } from "zod";
+import type { CollectionInfo } from "./collections.ts";
+import type {
+  FindResult,
+  HeldViewsResult,
+  IndexDescription,
+  IndexStatus,
+  IngestJobStatus,
+  ListResult,
+  PatchResult,
+  PendingResult,
+  PutResult,
+  RankResult,
+  RemoveResult,
+  StoredDocument,
+  SyncResult,
+} from "./contract.ts";
+import { type Capabilities, type ErrorBody, isErrorCode, type Operation } from "./routes.ts";
+import { anchor } from "./wire.ts";
+
+const count = z.number().int().nonnegative();
+const kind = z.enum(["image", "audio", "video", "transcript", "text"]);
+const fields = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.array(z.string()), z.boolean()]),
+);
+const metadata = z.record(z.string(), z.unknown());
+const price = z.union([z.object({ usd: z.number() }), z.literal("unknown")]);
+const builtFrom = z.object({ head: z.string(), at: z.string() }).nullable();
+const revision = z.object({ id: z.string(), revision: z.string() });
+const embedder = revision.extend({ dimension: count, paid: z.boolean() });
+const code = z.string().refine(isErrorCode).describe("Stable. A caller must accept a new one.");
+const problem = z.object({ code, message: z.string(), hint: z.string().optional() });
+const itemErrors = z.array(z.object({ id: z.string(), error: problem }));
+
+const indexFreshness = z.object({
+  collection: z.string(),
+  backend: z.string(),
+  fresh: z.boolean(),
+  builtFrom,
+  spaces: z
+    .array(revision)
+    .optional()
+    .describe("The spaces searched, for a credential that may not describe the collection."),
+});
+const hit = z.object({
+  collection: z.string(),
+  id: z.string(),
+  uri: z.string(),
+  rank: z.number().int().positive(),
+  score: z.number(),
+  view: z.string(),
+  media: kind.describe("The kind of the view that matched best."),
+  anchor: anchor.optional().describe("Where in the document that view lies."),
+  fields,
+  text: z.string().optional().describe("The matched passage."),
+  documentText: z.string().optional(),
+  provenance: z.object({
+    origin: z.string(),
+    via: z.string().optional(),
+    sourceUri: z.string().optional(),
+    retrievedAt: z.string().optional(),
+    pushedAt: z.string().optional(),
+    client: z.object({ name: z.string(), version: z.string() }).optional(),
+    sourcePath: z.string().optional(),
+    sha256: z.string().optional(),
+    size: z.number().optional(),
+    mediaType: z.string().optional(),
+    converter: revision.optional(),
+  }),
+  metadata: metadata.optional(),
+  signals: z.array(
+    z.object({
+      signal: z.enum(["words-image", "words-audio", "words-text", "words-fulltext", "example"]),
+      space: z.string().optional(),
+      example: count.optional(),
+      rank: z.number().int().positive(),
+      score: z.number(),
+    }),
+  ),
+});
+const find: z.ZodType<FindResult> = z.object({
+  hits: z.array(hit),
+  nextCursor: z.string().optional(),
+  fresh: z.boolean(),
+  indexes: z.array(indexFreshness),
+  merge: z
+    .object({ limit: count, total: count.optional() })
+    .optional()
+    .describe("Paging information for merging results."),
+});
+
+const stored = z.object({
+  id: z.string(),
+  uri: z.string(),
+  fields,
+  metadata: metadata.optional(),
+});
+const embedded = { embeddedImages: count, embeddedTexts: count, embeddedAudio: count };
+const transcribedSeconds = z.number().nonnegative();
+const work = { images: count, texts: count, audio: count, video: count };
+
+const job: z.ZodType<IngestJobStatus> = z.object({
+  job: z.string(),
+  collection: z.string(),
+  outcome: z.enum(["running", "paused", "cancelled", "committed", "failed"]),
+  total: count,
+  embedded: count.describe("Processed, and waiting to be published."),
+  committed: count.describe("Published, removals included."),
+  removed: count,
+  failed: count,
+  superseded: count.describe("Replaced by a later write before they were committed."),
+  cancelled: count,
+  price: price.optional(),
+  ...embedded,
+  embeddedVideo: count,
+  transcribedSeconds,
+  errors: itemErrors,
+  blocked: problem.optional().describe("Why no document can be processed right now."),
+});
+
+export const ANSWERS = {
+  warm: z.object({}),
+  describe: z.object({
+    backend: z.string(),
+    collection: z.string(),
+    embedder,
+    spaces: z.array(
+      embedder.extend({
+        inputs: z.array(z.enum(["image", "text", "audio", "video"])),
+        hosted: metadata.optional().describe("A hosted space's route, model and prices."),
+      }),
+    ),
+    media: z.array(z.enum(["image", "audio", "video", "text"])),
+    transcriber: revision
+      .extend({
+        paid: z.literal(true).optional(),
+        leavesMachine: z.literal(true).optional(),
+        language: z.string().optional(),
+      })
+      .optional(),
+    fields: z.record(z.string(), z.enum(["string", "number", "strings", "version"])),
+    convertWith: z.array(z.string()).optional(),
+  }) as unknown as z.ZodType<IndexDescription>,
+  status: z.object({
+    collection: z.string(),
+    backend: z.string(),
+    embedder,
+    recordedEmbedder: revision.extend({ dimension: count }).nullable(),
+    documents: count,
+    builtFrom,
+    fresh: z.boolean(),
+    format: metadata.optional(),
+    localEndpoint: metadata.optional(),
+    decoders: z.array(metadata).optional(),
+    conversion: metadata.optional(),
+    retention: z
+      .array(
+        z.object({
+          kind: z.enum(["embedder", "converter"]),
+          id: z.string(),
+          retention: z.string(),
+        }),
+      )
+      .optional(),
+    drift: z.array(z.object({ space: z.string(), cosine: z.number().nullable() })).optional(),
+  }) as unknown as z.ZodType<IndexStatus>,
+  sync: z.object({
+    needed: z.array(z.string()).describe("The ids whose content to send."),
+    job: z.string().optional().describe("The job that indexes what was sent."),
+    written: count,
+    removed: count,
+    ...embedded,
+    embeddedVideo: count,
+    transcribedSeconds,
+  }) as z.ZodType<SyncResult>,
+  pending: z.object({
+    needed: z.array(z.string()),
+    ...work,
+    spaces: z.array(
+      z.object({
+        space: z.string(),
+        ...work,
+        units: metadata.optional(),
+        price: price.optional(),
+      }),
+    ),
+    price,
+    audioWindows: count,
+    transcribeSeconds: z.number().nonnegative(),
+    fingerprint: z.string(),
+  }) as unknown as z.ZodType<PendingResult>,
+  "held-views": z.object({ views: z.array(z.string()) }) as z.ZodType<HeldViewsResult>,
+  find,
+  "example-vector": z.object({ vector: z.array(z.number()).nullable() }),
+  rank: z.object({
+    members: count,
+    ranking: z.array(z.object({ id: z.string(), distance: z.number() })),
+  }) as z.ZodType<RankResult>,
+  get: stored.nullable() as z.ZodType<StoredDocument | null>,
+  list: z.object({
+    documents: z.array(stored),
+    nextOffset: count.optional(),
+  }) as z.ZodType<ListResult>,
+  put: z.object({
+    job: z.string().optional().describe("The job that indexes the documents, if one does."),
+    written: z.array(z.string()),
+    unchanged: z.array(z.string()),
+    ...embedded,
+    transcribedSeconds,
+  }) as z.ZodType<PutResult>,
+  patch: z.object({ patched: count }) as z.ZodType<PatchResult>,
+  remove: z.object({ removed: count }) as z.ZodType<RemoveResult>,
+} satisfies Record<Exclude<Operation, "media">, z.ZodType>;
+
+export const JOB_ANSWER = job;
+export const CAPABILITIES_ANSWER: z.ZodType<Capabilities> = z.object({
+  version: z.string().describe("The server's GroveIndex version."),
+  resolvesHashes: z.boolean().describe("Whether it reads media sent by hash from a blob source."),
+});
+export const COLLECTIONS_ANSWER = z.object({
+  collections: z.array(
+    z.object({
+      name: z.string(),
+      spaces: z.array(revision.extend({ dimension: count, retention: z.string().optional() })),
+      documents: count,
+      builtFrom,
+    }),
+  ) as unknown as z.ZodType<CollectionInfo[]>,
+});
+export const ERROR_ANSWER = z.object({
+  error: problem.extend({ details: metadata }),
+}) as unknown as z.ZodType<ErrorBody>;

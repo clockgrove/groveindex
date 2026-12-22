@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { CompactSign, UnsecuredJWT } from "jose";
-import { createSigningKeyPair, signToken, type SigningKeyEntry } from "../src/keys.ts";
+import { createSigningKeyPair, type SigningKeyEntry } from "../src/keys.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { bearer, keys } from "./helpers/access.ts";
@@ -12,6 +12,7 @@ import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { LocalIndex } from "../src/local.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
+import { mintToken } from "../src/token.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS } from "./helpers/source.ts";
 
@@ -65,7 +66,7 @@ async function fixture(t: TestContext, signingKeys: SigningKeyEntry[]) {
     const global = op.startsWith("/");
     const r = await fetch(server.url + (global ? op : "/v1/indexes/one/" + op), {
       headers: { authorization: "Bearer " + token },
-      ...(!global && { method: "POST", body: JSON.stringify(body) }),
+      ...((!global || op === "/v1/find") && { method: "POST", body: JSON.stringify(body) }),
     });
     return { status: r.status, text: await r.text() };
   }
@@ -131,7 +132,7 @@ test("HTTP token verification rejects wrong algorithms, signatures, claims and s
   await refused(
     await signed({ flt: [{ field: "kind", op: "=", value: "image" }] }),
     "unauthorized",
-    "find",
+    "/v1/find",
     { words: "image", collections: ["one", "two"] },
   );
 });
@@ -144,13 +145,18 @@ test("token, signer and request filters intersect on all row routes and tokens c
   const unrestricted = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
   const { request, index, root } = await fixture(t, [limited.entry, unrestricted.entry]);
   const iat = Math.floor(Date.now() / 1000);
-  const claims = { tid: "default", iat, exp: iat + 120 };
-  const token = await signToken(limited.secret, limited.entry.keyId, {
-    ...claims,
-    col: ["one"],
-    flt: [{ field: "kind", op: "=", value: "image" }],
+  const token = await mintToken({
+    privateKey: limited.secret,
+    keyId: limited.entry.keyId,
+    expiresAt: iat + 100,
+    collections: ["one"],
+    filter: [{ field: "kind", op: "=", value: "image" }],
   });
-  const all = await signToken(unrestricted.secret, unrestricted.entry.keyId, claims);
+  const all = await mintToken({
+    privateKey: unrestricted.secret,
+    keyId: unrestricted.entry.keyId,
+    expiresAt: iat + 100,
+  });
   function doc(id: string, kind: string, state: string) {
     const sha256 = sha256Hex(id);
     return {
@@ -230,7 +236,7 @@ test("token, signer and request filters intersect on all row routes and tokens c
   );
   assert.deepEqual((await read(token, "list", { where: "state=draft" })).documents, []);
   assert.equal(
-    (await request(token, "find", { words: "visible", collections: ["one", "two"] })).status,
+    (await request(token, "/v1/find", { words: "visible", collections: ["one", "two"] })).status,
     403,
   );
 });
@@ -283,12 +289,12 @@ test("patch hides a document from a filtered token on the lease holder and the n
   const holder = await open();
   const reader = await open();
   const iat = Math.floor(Date.now() / 1000);
-  const token = await signToken(signer.secret, signer.entry.keyId, {
-    tid: "default",
-    iat,
-    exp: iat + 120,
-    col: ["one"],
-    flt: [{ field: "state", op: "=", value: "public" }],
+  const token = await mintToken({
+    privateKey: signer.secret,
+    keyId: signer.entry.keyId,
+    expiresAt: iat + 100,
+    collections: ["one"],
+    filter: [{ field: "state", op: "=", value: "public" }],
   });
   const id = "note";
   await holder(bearer, "put", {

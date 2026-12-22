@@ -17,6 +17,7 @@ export { openIndex } from "./open-index.ts";
 export type { OpenIndexOptions } from "./open-index.ts";
 export { GroveIndexClient } from "./client.ts";
 export type { ClientDocument, GroveIndexClientOptions } from "./client.ts";
+export { mintToken, type TokenOptions } from "./token.ts";
 export type { QueryCaps } from "./query-caps.ts";
 export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";

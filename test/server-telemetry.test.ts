@@ -4,10 +4,11 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { it, type TestContext } from "node:test";
 import type { PutResult } from "../src/contract.ts";
-import { createKey, createMetricsKey, createSigningKeyPair, signToken } from "../src/keys.ts";
+import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
 import type { StoreSpec } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
+import { mintToken } from "../src/token.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { bearer, keys } from "./helpers/access.ts";
@@ -59,10 +60,10 @@ async function served(t: TestContext, store: StoreSpec) {
   const signer = createSigningKeyPair({ maxTokenLifetimeSeconds: 300 });
   const metrics = createMetricsKey({ label: "scraper" });
   const now = Math.floor(Date.now() / 1000);
-  const token = await signToken(signer.secret, signer.entry.keyId, {
-    tid: "default",
-    iat: now,
-    exp: now + 300,
+  const token = await mintToken({
+    privateKey: signer.secret,
+    keyId: signer.entry.keyId,
+    expiresAt: now + 290,
     sub: "user-7",
     jti: "token-9",
   });
