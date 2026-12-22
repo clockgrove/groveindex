@@ -39,7 +39,10 @@ describe("embedder and transcriber manifests", () => {
   ] as const) {
     it(`pins ${name}: repository, revision, mirror, sha256 and bytes per file`, () => {
       assert.ok(m.repo);
-      assert.ok(m.mirrorBase.startsWith("https://"));
+      // A release file is under 2 GiB, so a model with a larger one has no mirror.
+      const fits = m.files.every((f) => f.bytes < 2 ** 31);
+      const mirror = `https://github.com/clockgrove/groveindex/releases/download/models-${m.id}`;
+      assert.equal(m.mirrorBase, fits ? mirror : undefined);
       assert.ok(isPinned(m));
       for (const f of m.files) {
         assert.match(f.sha256, /^[0-9a-f]{64}$/);

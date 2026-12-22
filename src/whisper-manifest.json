@@ -3,7 +3,6 @@
   "repo": "onnx-community/whisper-large-v3-turbo",
   "revision": "360ebcde2559d60bb474678be3c1de9ef347d01a",
   "primaryBase": "https://huggingface.co",
-  "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-whisper-large-v3-turbo",
   "files": [
     {
       "path": "config.json",

@@ -22,7 +22,8 @@ export interface ModelManifest {
   /** Vector size; absent for a model that makes text, not vectors. */
   dimension?: number;
   primaryBase: string;
-  mirrorBase: string;
+  /** The release that mirrors the files; absent when one is over the 2 GiB a release file may have. */
+  mirrorBase?: string;
   files: ModelFile[];
   /** Transformers.js dtype per ONNX part, such as `{ encoder_model: "fp32" }`; absent for the loader's default. */
   dtype?: Record<string, string>;
