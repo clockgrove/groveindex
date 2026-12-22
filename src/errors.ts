@@ -33,11 +33,12 @@ export type GroveIndexErrorCode =
   | "internal";
 
 export class GroveIndexError extends Error {
-  readonly code: GroveIndexErrorCode;
+  /** A code this version defines, or one a later server defines. */
+  readonly code: GroveIndexErrorCode | (string & {});
   readonly hint: string | undefined;
   readonly details: Record<string, unknown>;
   constructor(
-    code: GroveIndexErrorCode,
+    code: GroveIndexErrorCode | (string & {}),
     message: string,
     options: { hint?: string; details?: Record<string, unknown>; cause?: unknown } = {},
   ) {
