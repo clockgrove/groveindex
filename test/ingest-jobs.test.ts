@@ -145,9 +145,11 @@ it("continues a job another open left, and prices hosted work before any is spen
   const { open } = await setup(t);
   const route = scriptedRoute();
   const embedder = hostedSpace(route.factory);
+  const titled = (id: string, title: string) =>
+    note(id, `---\ntitle: ${title}\n---\n\nred lantern`);
   let index = await open({ embedder });
   const started = await index.jobs();
-  const { job } = await started.submit({ documents: [note("one", "red lantern")] });
+  const { job } = await started.submit({ documents: [titled("one", "Lamps")] });
   await started.control(job, "pause");
   await index.close();
   assert.deepEqual(route.sent, []);
@@ -160,9 +162,12 @@ it("continues a job another open left, and prices hosted work before any is spen
   assert.equal(done.outcome, "committed");
   assert.ok(typeof done.price === "object" && done.price.usd > 0);
   const spent = route.sent.length;
-  const next = await jobs.submit({ documents: [note("two", "red lantern")] });
-  await jobs.wait(next.job);
-  assert.equal(route.sent.length, spent);
+  const same = await jobs.submit({ documents: [titled("two", "Lamps")] });
+  await jobs.wait(same.job);
+  assert.equal(route.sent.length, spent, "the same text under the same title is paid for once");
+  const other = await jobs.submit({ documents: [titled("three", "Boats")] });
+  await jobs.wait(other.job);
+  assert.equal(route.sent.length, spent + 1, "a title is part of what is embedded");
 });
 
 it("embeds a long source span by span and keeps finished spans across a retry", async (t) => {
