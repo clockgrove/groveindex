@@ -30,10 +30,10 @@ export interface Timings {
   errors: string[];
 }
 
-/** Logs an error in the Worker, and names it for the runner by its code alone. */
+/** Logs an error in the Worker, and names it for the runner. */
 function describe(error: unknown): string {
   console.error(error);
-  return error instanceof GroveIndexError ? error.code : "internal";
+  return error instanceof GroveIndexError ? `${error.code}: ${error.message}` : "internal";
 }
 
 const URL_BASE = "https://groveindex.internal";
@@ -89,6 +89,18 @@ async function warm(env: DriverEnv) {
   return { ms: Date.now() - start };
 }
 
+/** The container's state and what it, or Cloudflare for it, answers to a plain request. */
+async function condition(env: DriverEnv): Promise<string> {
+  const state = await env.SERVER.getByName("server")
+    .getState()
+    .then(JSON.stringify, () => "unknown");
+  const answer = await env.API.fetch(`${URL_BASE}/readyz`).then(
+    async (r) => `${r.status} ${(await r.text()).slice(0, 500)}`,
+    () => "none",
+  );
+  return `Its container's state: ${state}. Its answer: ${answer}`;
+}
+
 export default {
   async fetch(request: Request, env: DriverEnv): Promise<Response> {
     if (request.headers.get("authorization") !== `Bearer ${env.BENCH_KEY}`)
@@ -99,7 +111,13 @@ export default {
         case "/state":
           return Response.json(await env.SERVER.getByName("server").getState());
         case "/warm":
-          return Response.json(await warm(env));
+          try {
+            return Response.json(await warm(env));
+          } catch (error) {
+            return new Response(`The driver failed: ${describe(error)} ${await condition(env)}`, {
+              status: 500,
+            });
+          }
         case "/metrics":
           return await env.API.fetch(`${URL_BASE}/metrics`, {
             headers: { authorization: `Bearer ${env.METRICS_KEY}` },

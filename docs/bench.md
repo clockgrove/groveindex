@@ -327,7 +327,7 @@ The workflow `.github/workflows/search-remote.yml` runs this round trip by hand 
 - **Cold starts.** The container sleeps after a minute without requests. Five times it is woken by a search, and five times by `warm`, which is followed by a search once `/readyz` answers.
 - **Commits.** `node scripts/measure-commit.ts` times each commit of one table of 100,000 rows with their vectors. The longest must stay under the writer lease's 60 seconds.
 
-The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). It keeps the collections in a bucket it creates, `groveindex-bench`, and uses the token as the bucket's S3 credentials. The run deletes both Workers when it ends.
+The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). It keeps the collections in a bucket it creates, `groveindex-bench`, and uses the token as the bucket's S3 credentials. The run removes both Workers and the server's container when it starts and when it ends. If a run is cut off, run the workflow with `remove_only`: a container left behind keeps billing.
 
 ## Hand-run workflows
 

@@ -5,7 +5,7 @@ import { after, before, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "../bench/container/build.ts";
 import { blended, collection, queries, sentences } from "../bench/container/collection.ts";
-import { percentile, serverConfig, smallest } from "../bench/container/run.ts";
+import { percentile, remove, serverConfig, smallest } from "../bench/container/run.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
 import { cosine } from "../src/embedder.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
@@ -79,6 +79,32 @@ it("deploys the template with its own name, size, bucket and settings", async ()
   assert.equal(config.vars.GROVEINDEX_STORE_REGION, "auto");
 });
 
+it("removes the server's container and both Workers, and says what it could not", async () => {
+  const calls: string[] = [];
+  const wrangler = (args: string[]) => {
+    calls.push(args.slice(0, 3).join(" "));
+    return args[1] === "list"
+      ? `a notice\n${JSON.stringify([
+          { id: "1", name: "groveindex-bench-server-groveindexserver" },
+          { id: "2", name: "another" },
+        ])}`
+      : "";
+  };
+  const fetcher = (async (url: string, init: RequestInit) => {
+    calls.push(`${init.method} ${new URL(url).pathname.split("/").at(-1)}`);
+    return new Response(null, { status: url.includes("driver") ? 404 : 403 });
+  }) as unknown as typeof fetch;
+  const failures = await remove(wrangler, { account: "a", token: "t", fetcher });
+  assert.deepEqual(calls, [
+    "containers list --per-page",
+    "containers delete 1",
+    "DELETE groveindex-bench-driver",
+    "DELETE groveindex-bench-server",
+  ]);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0]!, /Worker groveindex-bench-server was not removed: .*403/);
+});
+
 it("times searches of a server through the caller's Worker", async (t) => {
   const uri = pathToFileURL(join(dir, "served")).href;
   const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
@@ -121,6 +147,11 @@ it("times searches of a server through the caller's Worker", async (t) => {
   assert.equal((await call("/state", {}, "other")).status, 401);
   assert.deepEqual(await (await call("/state")).json(), { status: "stopped" });
   assert.ok(((await (await call("/warm")).json()) as { ms: number }).ms >= 0);
+  env.API_KEY = "wrong";
+  assert.match(
+    await (await call("/warm")).text(),
+    /^The driver failed: \w+: .* state: {"status":"stopped"}. Its answer: 200 /,
+  );
   const found = (await (
     await call("/find", { queries: queries("words", 8, lines), concurrency: 4, retries: 0 })
   ).json()) as Timings;
