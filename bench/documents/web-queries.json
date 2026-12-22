@@ -5,7 +5,7 @@
     "answers": [
       {
         "id": "best-practices.md",
-        "anchor": { "section": ["Documenting your processes > Write down your project's vision"] }
+        "anchor": { "section": ["Documenting your processes", "Write down your project's vision"] }
       }
     ]
   },
@@ -15,7 +15,7 @@
     "answers": [
       {
         "id": "best-practices.md",
-        "anchor": { "section": ["Documenting your processes > Keep communication public"] }
+        "anchor": { "section": ["Documenting your processes", "Keep communication public"] }
       }
     ]
   },
@@ -23,7 +23,7 @@
     "kind": "literal",
     "query": "How can I reduce unwanted contributions?",
     "answers": [
-      { "id": "best-practices.md", "anchor": { "section": ["Learning to say no > Be proactive"] } }
+      { "id": "best-practices.md", "anchor": { "section": ["Learning to say no", "Be proactive"] } }
     ]
   },
   {
@@ -34,7 +34,8 @@
         "id": "best-practices.md",
         "anchor": {
           "section": [
-            "Bring in the robots > Require tests and other checks to improve the quality of your code"
+            "Bring in the robots",
+            "Require tests and other checks to improve the quality of your code"
           ]
         }
       }
@@ -47,7 +48,7 @@
       {
         "id": "best-practices.md",
         "anchor": {
-          "section": ["Bring in the robots > Use tools to automate basic maintenance tasks"]
+          "section": ["Bring in the robots", "Use tools to automate basic maintenance tasks"]
         }
       }
     ]
@@ -58,7 +59,7 @@
     "answers": [
       {
         "id": "best-practices.md",
-        "anchor": { "section": ["Learning to say no > Embrace mentorship"] }
+        "anchor": { "section": ["Learning to say no", "Embrace mentorship"] }
       }
     ]
   },
@@ -69,7 +70,7 @@
       {
         "id": "best-practices.md",
         "anchor": {
-          "section": ["Leverage your community > Let others build the solutions they need"]
+          "section": ["Leverage your community", "Let others build the solutions they need"]
         }
       }
     ]
@@ -85,7 +86,7 @@
     "answers": [
       {
         "id": "best-practices.md",
-        "anchor": { "section": ["Leverage your community > Share the workload"] }
+        "anchor": { "section": ["Leverage your community", "Share the workload"] }
       }
     ]
   },
@@ -96,7 +97,7 @@
       {
         "id": "best-practices.md",
         "anchor": {
-          "section": ["Bring in the robots > Use tools to automate basic maintenance tasks"]
+          "section": ["Bring in the robots", "Use tools to automate basic maintenance tasks"]
         }
       }
     ]
@@ -107,7 +108,7 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Setting your project up for success > Make people feel welcome"] }
+        "anchor": { "section": ["Setting your project up for success", "Make people feel welcome"] }
       }
     ]
   },
@@ -119,7 +120,8 @@
         "id": "building-community.md",
         "anchor": {
           "section": [
-            "Setting your project up for success > Give your community a place to congregate"
+            "Setting your project up for success",
+            "Give your community a place to congregate"
           ]
         }
       }
@@ -131,7 +133,7 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Growing your community > Don't tolerate bad actors"] }
+        "anchor": { "section": ["Growing your community", "Don't tolerate bad actors"] }
       }
     ]
   },
@@ -141,7 +143,7 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts > Treat your README as a constitution"] }
+        "anchor": { "section": ["Resolving conflicts", "Treat your README as a constitution"] }
       }
     ]
   },
@@ -151,7 +153,7 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts > Identify a community tiebreaker"] }
+        "anchor": { "section": ["Resolving conflicts", "Identify a community tiebreaker"] }
       }
     ]
   },
@@ -161,7 +163,7 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Setting your project up for success > Be responsive"] }
+        "anchor": { "section": ["Setting your project up for success", "Be responsive"] }
       }
     ]
   },
@@ -171,7 +173,7 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts > Set the bar for kindness"] }
+        "anchor": { "section": ["Resolving conflicts", "Set the bar for kindness"] }
       }
     ]
   },
@@ -181,7 +183,9 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts > Focus on the journey, not the destination"] }
+        "anchor": {
+          "section": ["Resolving conflicts", "Focus on the journey, not the destination"]
+        }
       }
     ]
   },
@@ -191,7 +195,7 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts > Keep the conversation focused on action"] }
+        "anchor": { "section": ["Resolving conflicts", "Keep the conversation focused on action"] }
       }
     ]
   },
@@ -201,7 +205,7 @@
     "answers": [
       {
         "id": "building-community.md",
-        "anchor": { "section": ["Resolving conflicts > Pick your battles wisely"] }
+        "anchor": { "section": ["Resolving conflicts", "Pick your battles wisely"] }
       }
     ]
   },
@@ -296,7 +300,7 @@
     "answers": [
       {
         "id": "how-to-contribute.md",
-        "anchor": { "section": ["What it means to contribute > Do you like to design?"] }
+        "anchor": { "section": ["What it means to contribute", "Do you like to design?"] }
       }
     ]
   },
@@ -307,7 +311,7 @@
       {
         "id": "how-to-contribute.md",
         "anchor": {
-          "section": ["Finding a project to contribute to > A checklist before you contribute"]
+          "section": ["Finding a project to contribute to", "A checklist before you contribute"]
         }
       }
     ]
@@ -318,7 +322,7 @@
     "answers": [
       {
         "id": "how-to-contribute.md",
-        "anchor": { "section": ["How to submit a contribution > Opening an issue"] }
+        "anchor": { "section": ["How to submit a contribution", "Opening an issue"] }
       }
     ]
   },
@@ -328,7 +332,7 @@
     "answers": [
       {
         "id": "how-to-contribute.md",
-        "anchor": { "section": ["How to submit a contribution > Opening a pull request"] }
+        "anchor": { "section": ["How to submit a contribution", "Opening a pull request"] }
       }
     ]
   },
@@ -340,7 +344,8 @@
         "id": "how-to-contribute.md",
         "anchor": {
           "section": [
-            "What happens after you submit your contribution > 🚧 Someone requests changes to your contribution"
+            "What happens after you submit your contribution",
+            "🚧 Someone requests changes to your contribution"
           ]
         }
       }
@@ -354,7 +359,8 @@
         "id": "how-to-contribute.md",
         "anchor": {
           "section": [
-            "Why contribute to open source? > Build public artifacts that help you grow a reputation (and a career)"
+            "Why contribute to open source?",
+            "Build public artifacts that help you grow a reputation (and a career)"
           ]
         }
       }
@@ -368,7 +374,8 @@
         "id": "how-to-contribute.md",
         "anchor": {
           "section": [
-            "What it means to contribute > You don't just have to work on software projects!"
+            "What it means to contribute",
+            "You don't just have to work on software projects!"
           ]
         }
       }
@@ -380,7 +387,7 @@
     "answers": [
       {
         "id": "how-to-contribute.md",
-        "anchor": { "section": ["How to submit a contribution > Gathering context"] }
+        "anchor": { "section": ["How to submit a contribution", "Gathering context"] }
       }
     ]
   },
@@ -392,7 +399,8 @@
         "id": "how-to-contribute.md",
         "anchor": {
           "section": [
-            "What happens after you submit your contribution > 😭 You don't get a response"
+            "What happens after you submit your contribution",
+            "😭 You don't get a response"
           ]
         }
       }
@@ -406,7 +414,8 @@
         "id": "how-to-contribute.md",
         "anchor": {
           "section": [
-            "What happens after you submit your contribution > 👎 Your contribution doesn't get accepted"
+            "What happens after you submit your contribution",
+            "👎 Your contribution doesn't get accepted"
           ]
         }
       }
@@ -525,7 +534,7 @@
       {
         "id": "starting-a-project.md",
         "anchor": {
-          "section": ["The \"what\" and \"why\" of open source > What does \"open source\" mean?"]
+          "section": ["The \"what\" and \"why\" of open source", "What does \"open source\" mean?"]
         }
       }
     ]
@@ -538,7 +547,8 @@
         "id": "starting-a-project.md",
         "anchor": {
           "section": [
-            "The \"what\" and \"why\" of open source > Does open source mean \"free of charge\"?"
+            "The \"what\" and \"why\" of open source",
+            "Does open source mean \"free of charge\"?"
           ]
         }
       }
@@ -552,7 +562,8 @@
         "id": "starting-a-project.md",
         "anchor": {
           "section": [
-            "Launching your own open source project > Writing your contributing guidelines"
+            "Launching your own open source project",
+            "Writing your contributing guidelines"
           ]
         }
       }
@@ -565,7 +576,7 @@
       {
         "id": "starting-a-project.md",
         "anchor": {
-          "section": ["Launching your own open source project > Establishing a code of conduct"]
+          "section": ["Launching your own open source project", "Establishing a code of conduct"]
         }
       }
     ]
@@ -585,7 +596,8 @@
         "id": "starting-a-project.md",
         "anchor": {
           "section": [
-            "Should I launch my own open source project? > Contributing to other projects"
+            "Should I launch my own open source project?",
+            "Contributing to other projects"
           ]
         }
       }
@@ -597,7 +609,7 @@
     "answers": [
       {
         "id": "starting-a-project.md",
-        "anchor": { "section": ["Launching your own open source project > Choosing a license"] }
+        "anchor": { "section": ["Launching your own open source project", "Choosing a license"] }
       }
     ]
   },
@@ -607,7 +619,7 @@
     "answers": [
       {
         "id": "starting-a-project.md",
-        "anchor": { "section": ["Launching your own open source project > Writing a README"] }
+        "anchor": { "section": ["Launching your own open source project", "Writing a README"] }
       }
     ]
   },
@@ -617,7 +629,7 @@
     "answers": [
       {
         "id": "starting-a-project.md",
-        "anchor": { "section": ["Naming and branding your project > Choosing the right name"] }
+        "anchor": { "section": ["Naming and branding your project", "Choosing the right name"] }
       }
     ]
   },
@@ -627,7 +639,7 @@
     "answers": [
       {
         "id": "starting-a-project.md",
-        "anchor": { "section": ["Naming and branding your project > Avoiding name conflicts"] }
+        "anchor": { "section": ["Naming and branding your project", "Avoiding name conflicts"] }
       }
     ]
   },
@@ -637,7 +649,7 @@
     "answers": [
       {
         "id": "by_4.0.html",
-        "anchor": { "section": ["Creative Commons Legal Code > Attribution 4.0 International"] }
+        "anchor": { "section": ["Creative Commons Legal Code", "Attribution 4.0 International"] }
       }
     ]
   },
@@ -647,7 +659,7 @@
     "answers": [
       {
         "id": "by_4.0.html",
-        "anchor": { "section": ["Creative Commons Legal Code > Attribution 4.0 International"] }
+        "anchor": { "section": ["Creative Commons Legal Code", "Attribution 4.0 International"] }
       }
     ]
   },
@@ -659,7 +671,9 @@
         "id": "by_4.0.html",
         "anchor": {
           "section": [
-            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
           ]
         }
       }
@@ -673,7 +687,9 @@
         "id": "by_4.0.html",
         "anchor": {
           "section": [
-            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
           ]
         }
       }
@@ -687,7 +703,9 @@
         "id": "by_4.0.html",
         "anchor": {
           "section": [
-            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
           ]
         }
       }
@@ -701,7 +719,9 @@
         "id": "by_4.0.html",
         "anchor": {
           "section": [
-            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
           ]
         }
       }
@@ -715,7 +735,9 @@
         "id": "by_4.0.html",
         "anchor": {
           "section": [
-            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
           ]
         }
       }
@@ -729,7 +751,9 @@
         "id": "by_4.0.html",
         "anchor": {
           "section": [
-            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
           ]
         }
       }
@@ -743,7 +767,9 @@
         "id": "by_4.0.html",
         "anchor": {
           "section": [
-            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
           ]
         }
       }
@@ -757,7 +783,9 @@
         "id": "by_4.0.html",
         "anchor": {
           "section": [
-            "Creative Commons Legal Code > Attribution 4.0 International > Creative Commons Attribution 4.0 International Public License"
+            "Creative Commons Legal Code",
+            "Attribution 4.0 International",
+            "Creative Commons Attribution 4.0 International Public License"
           ]
         }
       }
@@ -769,7 +797,7 @@
     "answers": [
       {
         "id": "zero_1.0.html",
-        "anchor": { "section": ["Creative Commons Legal Code > CC0 1.0 Universal"] }
+        "anchor": { "section": ["Creative Commons Legal Code", "CC0 1.0 Universal"] }
       }
     ]
   },
@@ -780,7 +808,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
@@ -792,7 +820,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
@@ -804,7 +832,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
@@ -816,7 +844,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
@@ -828,7 +856,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
@@ -840,7 +868,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
@@ -852,7 +880,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
@@ -864,7 +892,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
@@ -876,7 +904,7 @@
       {
         "id": "zero_1.0.html",
         "anchor": {
-          "section": ["Creative Commons Legal Code > CC0 1.0 Universal > Statement of Purpose"]
+          "section": ["Creative Commons Legal Code", "CC0 1.0 Universal", "Statement of Purpose"]
         }
       }
     ]
