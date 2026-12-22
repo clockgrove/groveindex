@@ -239,7 +239,7 @@ The server never reads a path a request names: a document with `file` is refused
 
 ## FFmpeg sandbox
 
-To process audio or video with FFmpeg in HTTP or MCP requests (including MCP over stdio), run the server as a non-root user on x64 or arm64 Linux. Install Bubblewrap (`bwrap`) with seccomp support and util-linux (`unshare` and `prlimit`). The host must allow unprivileged user namespaces and the creation of network, mount and PID namespaces.
+To process audio or video with FFmpeg in HTTP or MCP requests, run the server as a non-root user on x64 or arm64 Linux. MCP over stdio needs the same on Linux, and [no sandbox on macOS and Windows](privacy.md#media-parsing). Install Bubblewrap (`bwrap`) with seccomp support and util-linux (`unshare` and `prlimit`). The host must allow unprivileged user namespaces and the creation of network, mount and PID namespaces.
 
 The sandbox supports the pinned static Linux build that setup installs. The server needs no C toolchain and does not check dynamic linkage. You can also put FFmpeg on the server's `PATH` or set `GROVEINDEX_FFMPEG` to its absolute path. MCP setup and status report `ready=true` when the baseline is installed and the server can find the FFmpeg executable. The server enforces the sandbox requirements when it launches the decoder.
 
@@ -253,7 +253,7 @@ The `-protocol_whitelist file,pipe` option still permits local file references i
 
 ## Document conversion and OCR
 
-HTTP and MCP (including stdio) require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates, built-in GroveConvert conversions and folder text conversion. This includes parsing pushed CSV and subtitle files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
+HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates, built-in GroveConvert conversions and folder text conversion. This includes parsing pushed CSV and subtitle files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
 For pushed `text/plain` and `text/markdown` bodies and Markdown already extracted from web pages, the parent decodes UTF-8 and adds document metadata directly. These operations need no parser. Folder detection and conversion still run in the sandbox, even for plain text.
 
@@ -265,7 +265,7 @@ Only install custom converters you trust. The sandbox handles GroveConvert's med
 
 ## Web capture
 
-For HTTP and MCP requests, built-in web capture uses the [Linux sandbox prerequisites](#ffmpeg-sandbox) and the Chromium headless shell installed by `gidx setup`. The server rejects browser channels and remote browser connections. Standalone local capture still supports those choices.
+For HTTP requests, and MCP over stdio on Linux, built-in web capture uses the [Linux sandbox prerequisites](#ffmpeg-sandbox) and the Chromium headless shell installed by `gidx setup`. The server rejects browser channels and remote browser connections. Standalone local capture still supports those choices.
 
 The parent fetches the main document, follows redirects and keeps the cache. For each changed page it passes the response to a separate non-root process with an empty environment, private temporary storage, read-only runtime files and no network access. The sandbox renders the page at its final URL, extracts Markdown and cuts the screenshot into tiles. External scripts, stylesheets, fonts and images cannot load, so the result can differ from a live page.
 

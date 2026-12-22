@@ -2,12 +2,16 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, it } from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { main } from "../src/cli.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { folderSource } from "../src/folder.ts";
 import { syncSource } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
+import { createMcpServer, sandboxesStdio } from "../src/mcp.ts";
+import { openSurfaceIndex } from "../src/surface.ts";
 import { serverScope } from "../src/sandbox.ts";
 import { isTransportStream } from "../src/video.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -158,5 +162,45 @@ it("a file unread because the sandbox could not start is read by the next run", 
     assert.equal(hits[0]?.id, "notes.md");
   } finally {
     index.close();
+  }
+});
+
+it("only Linux sandboxes MCP over stdio", () => {
+  assert.equal(sandboxesStdio("linux"), true);
+  assert.equal(sandboxesStdio("darwin"), false);
+  assert.equal(sandboxesStdio("win32"), false);
+});
+
+it("MCP without a sandbox reads documents, and one that cannot start names what it missed", async () => {
+  const getuid = process.getuid;
+  process.getuid = () => 0;
+  try {
+    for (const sandbox of [false, true]) {
+      const folder = await dir("unread-mcp");
+      const state = await dir("unread-mcp-state");
+      await writeFile(join(folder, "notes.md"), "# Notes\n\nA granite bridge.\n");
+      const server = createMcpServer(
+        { folder, state, index: () => openSurfaceIndex({ folder, embedder: "scripted" }) },
+        { sandbox },
+      );
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "test", version: "0" });
+      await Promise.all([server.connect(a), client.connect(b)]);
+      try {
+        const { structuredContent } = await client.callTool({ name: "index", arguments: {} });
+        const { unread } = structuredContent as { unread?: { id: string }[] };
+        const found = await client.callTool({ name: "find", arguments: { words: "granite" } });
+        assert.deepEqual(
+          unread?.map(({ id }) => id),
+          sandbox ? ["notes.md"] : undefined,
+        );
+        assert.equal(JSON.stringify(found.structuredContent).includes("granite bridge"), !sandbox);
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    }
+  } finally {
+    process.getuid = getuid!;
   }
 });
