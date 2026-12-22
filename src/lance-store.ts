@@ -473,6 +473,7 @@ export class LanceStore implements Store {
     const { promise, resolve } = Promise.withResolvers<void>();
     this.writer = promise;
     await previous;
+    this.remote?.begin();
     return {
       release: async () => {
         if (this.writer === promise) this.writer = undefined;
