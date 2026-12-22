@@ -1,0 +1,77 @@
+name: Container bench
+
+# Builds a 100,000-document collection in R2 (or keeps the one there), deploys the Cloudflare template
+# at each container size, times searches from a Worker beside it, and deletes both Workers. See
+# docs/bench.md. It costs money on the bench account.
+on:
+  workflow_dispatch:
+    inputs:
+      documents:
+        description: Documents in the collection
+        default: "100000"
+
+concurrency:
+  group: container-bench
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+jobs:
+  bench:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    env:
+      DOCUMENTS: ${{ inputs.documents }}
+      BENCH_REMOTE_BUCKET: ${{ secrets.R2_BUCKET }}
+      BENCH_REMOTE_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      BENCH_REMOTE_REGION: auto
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      # The image holds about 5 GB of models, several times over while it is built.
+      - name: Make room on the disk
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - name: Time the longest commits
+        run: node scripts/measure-commit.ts
+
+      - name: Install the local models
+        run: node src/cli.ts setup --models "$RUNNER_TEMP/models"
+
+      - name: Build the collections
+        run: |
+          node bench/container/build.ts --image full --documents "$DOCUMENTS" --models "$RUNNER_TEMP/models"
+          node bench/container/build.ts --image slim --documents "$DOCUMENTS"
+          rm -r "$RUNNER_TEMP/models"
+
+      - name: Build the server's images
+        run: node scripts/image.ts
+
+      - name: Measure each container size
+        run: node bench/container/run.ts --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+
+      - name: Show the rows
+        if: always()
+        run: cat "$RUNNER_TEMP/rows.md" >> "$GITHUB_STEP_SUMMARY"

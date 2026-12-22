@@ -1,0 +1,124 @@
+/**
+ * The bench's caller: a Worker that searches the deployed server as an app would, through
+ * GroveIndex's client and with a token minted per search, and times each search.
+ */
+import {
+  type FindQuery,
+  GroveIndexClient,
+  GroveIndexError,
+  mintToken,
+} from "../../../src/client.ts";
+
+export interface DriverEnv {
+  /** The server's Worker. */
+  API: { fetch: typeof fetch };
+  /** The Durable Object that runs its container, to see whether it sleeps. */
+  SERVER: { getByName(name: string): { getState(): Promise<{ status: string }> } };
+  /** What the runner must send to use this Worker. */
+  BENCH_KEY: string;
+  SIGNING_KEY_ID: string;
+  SIGNING_KEY: string;
+  API_KEY: string;
+  METRICS_KEY: string;
+}
+
+export interface Timings {
+  /** Milliseconds from the call to the client's answer, one per query. */
+  ms: number[];
+  /** The hits each query returned. */
+  hits: number[];
+  errors: string[];
+}
+
+/** Logs an error in the Worker, and names it for the runner by its code alone. */
+function describe(error: unknown): string {
+  console.error(error);
+  return error instanceof GroveIndexError ? error.code : "internal";
+}
+
+const URL_BASE = "https://groveindex.internal";
+const reach =
+  (env: DriverEnv): typeof fetch =>
+  (input, init) =>
+    env.API.fetch(input, init);
+
+async function search(env: DriverEnv, query: FindQuery, retries: number) {
+  const key = await mintToken({
+    privateKey: env.SIGNING_KEY,
+    keyId: env.SIGNING_KEY_ID,
+    expiresAt: Math.floor(Date.now() / 1000) + 240,
+  });
+  return new GroveIndexClient({ url: URL_BASE, key, fetch: reach(env), retries }).find(query);
+}
+
+/** Runs the queries with `concurrency` of them under way at any time. */
+async function find(env: DriverEnv, queries: FindQuery[], concurrency: number, retries: number) {
+  const timings: Timings = { ms: [], hits: [], errors: [] };
+  const left = queries.entries();
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      for (const [, query] of left) {
+        const start = Date.now();
+        try {
+          const { hits } = await search(env, query, retries);
+          timings.ms.push(Date.now() - start);
+          timings.hits.push(hits.length);
+        } catch (error) {
+          timings.errors.push(describe(error));
+        }
+      }
+    }),
+  );
+  return timings;
+}
+
+/** Calls `warm`, then waits until the server says it is ready. */
+async function warm(env: DriverEnv) {
+  const start = Date.now();
+  const client = new GroveIndexClient({
+    url: URL_BASE,
+    key: env.API_KEY,
+    fetch: reach(env),
+    retries: 20,
+  });
+  await client.warm();
+  while (!(await env.API.fetch(`${URL_BASE}/readyz`)).ok) {
+    if (Date.now() - start > 300_000) throw new Error("The server was not ready in 5 minutes.");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return { ms: Date.now() - start };
+}
+
+export default {
+  async fetch(request: Request, env: DriverEnv): Promise<Response> {
+    if (request.headers.get("authorization") !== `Bearer ${env.BENCH_KEY}`)
+      return new Response(null, { status: 401 });
+    const { cf } = request as { cf?: { colo?: string } };
+    try {
+      switch (new URL(request.url).pathname) {
+        case "/state":
+          return Response.json(await env.SERVER.getByName("server").getState());
+        case "/warm":
+          return Response.json(await warm(env));
+        case "/metrics":
+          return await env.API.fetch(`${URL_BASE}/metrics`, {
+            headers: { authorization: `Bearer ${env.METRICS_KEY}` },
+          });
+        case "/find": {
+          const { queries, concurrency, retries } = (await request.json()) as {
+            queries: FindQuery[];
+            concurrency: number;
+            retries: number;
+          };
+          return Response.json({
+            colo: cf?.colo,
+            ...(await find(env, queries, concurrency, retries)),
+          });
+        }
+      }
+    } catch (error) {
+      return new Response(`The driver failed: ${describe(error)}`, { status: 500 });
+    }
+    return new Response(null, { status: 404 });
+  },
+};

@@ -18,6 +18,7 @@ import {
   type IngestJobAction,
   type IngestJobStatus,
   type PutResult,
+  type Provenance,
 } from "./contract.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -35,13 +36,27 @@ type Mcp = {
 
 const used = (documents: number) => operation()?.add("documents", documents);
 
+/**
+ * A document as a server shows it. The path of a file is its machine's own business, so a `file:`
+ * address gives way to the id, as for a document put without one.
+ */
+function withoutPaths<T extends { id: string; uri: string; provenance?: Provenance }>(found: T): T {
+  const shown = found.uri.startsWith("file:") ? { ...found, uri: found.id } : { ...found };
+  if (found.provenance) {
+    const { sourcePath: _path, sourceUri, ...rest } = found.provenance;
+    const kept = sourceUri !== undefined && !sourceUri.startsWith("file:");
+    shown.provenance = { ...rest, ...(kept && { sourceUri }) };
+  }
+  return shown;
+}
+
 /** Counts a query and its hits for the operation that asked. */
-async function queried<T extends { hits: unknown[] }>(find: Promise<T>): Promise<T> {
+async function queried(find: Promise<FindResult>): Promise<FindResult> {
   const op = operation();
   op?.add("queries", 1);
   const result = await find;
   if (op) op.hits = (op.hits ?? 0) + result.hits.length;
-  return result;
+  return { ...result, hits: result.hits.map((hit) => withoutPaths(hit)) };
 }
 
 export interface TenantOptions
@@ -336,8 +351,16 @@ export class Tenant {
       status: (options) => read(() => index.status(options)),
       pending: (request) => read(() => index.pending(request)),
       heldViews: (request) => read(() => index.heldViews(request)),
-      get: (request) => read(() => index.get(request)),
-      list: (request) => read(() => index.list(request)),
+      get: (request) =>
+        read(async () => {
+          const found = await index.get(request);
+          return found && withoutPaths(found);
+        }),
+      list: (request) =>
+        read(async () => {
+          const { documents, ...rest } = await index.list(request);
+          return { ...rest, documents: documents.map((found) => withoutPaths(found)) };
+        }),
       hasMedia: (request) => read(() => index.hasMedia?.(request) ?? Promise.resolve(false)),
       findWithExamples: (query, examples, resolve) =>
         read(async () => {

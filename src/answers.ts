@@ -55,6 +55,18 @@ const hit = z.object({
   anchor: anchor.optional().describe("Where in the document that view lies."),
   fields,
   text: z.string().optional().describe("The matched passage."),
+  passages: z
+    .array(
+      z.object({
+        view: z.string(),
+        media: kind,
+        anchor: anchor.optional(),
+        text: z.string().optional(),
+        score: z.number(),
+      }),
+    )
+    .optional()
+    .describe("The document's matching passages: the hit's own first, then best first."),
   documentText: z.string().optional(),
   provenance: z.object({
     origin: z.string(),
@@ -202,7 +214,18 @@ export const ANSWERS = {
     members: count,
     ranking: z.array(z.object({ id: z.string(), distance: z.number() })),
   }) as z.ZodType<RankResult>,
-  get: stored.nullable() as z.ZodType<StoredDocument | null>,
+  get: stored
+    .extend({
+      text: z
+        .object({
+          content: z.string(),
+          offset: count.describe("Where `content` starts in the whole text."),
+          length: count.describe("The whole text's length in characters."),
+          nextOffset: count.optional().describe("Where to go on, when there is more."),
+        })
+        .optional(),
+    })
+    .nullable() as z.ZodType<StoredDocument | null>,
   list: z.object({
     documents: z.array(stored),
     nextOffset: count.optional(),

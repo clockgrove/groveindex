@@ -1,0 +1,286 @@
+/**
+ * Measures the Cloudflare template at each container size and prints the rows of docs/bench.md:
+ * `node bench/container/run.ts [--documents 100000] [--queries 200] [--wakes 5] [--out file]`.
+ * It deploys two Workers, the template's and the caller beside it, and deletes both at the end.
+ * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
+ */
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { packageVersion } from "../../src/version.ts";
+import { DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
+import { queries, sentences } from "./collection.ts";
+import type { Timings } from "./src/index.ts";
+
+const root = join(import.meta.dirname, "../..");
+/** The sizes that hold each image, smallest first. */
+export const SIZES: Record<Image, string[]> = {
+  full: ["standard-2", "standard-3", "standard-4"],
+  slim: ["basic", "standard-1", "standard-2"],
+};
+/** Warm searches: the slowest 95 of 100 end to end, at `CONCURRENCY` at a time. */
+export const CEILING_MS = 1000;
+const CONCURRENCY = 4;
+const SERVER = "groveindex-bench-server";
+const DRIVER = "groveindex-bench-driver";
+
+export function percentile(values: number[], p: number): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)] ?? Number.NaN;
+}
+
+export interface Row {
+  image: Image;
+  size: string;
+  words: number;
+  like?: number;
+}
+
+/** The smallest size whose p95s are within the ceiling, if one is. */
+export const smallest = (rows: Row[], image: Image): string | undefined =>
+  rows.find((r) => r.image === image && r.words <= CEILING_MS && (r.like ?? 0) <= CEILING_MS)?.size;
+
+/** The template's settings with the bench's own over them. */
+export function serverConfig(
+  template: string,
+  o: { size: string; bucket: string; vars: Record<string, string> },
+) {
+  const config = JSON.parse(template.replace(/^\s*\/\/.*$/gm, ""));
+  config.name = SERVER;
+  config.containers[0].instance_type = o.size;
+  config.r2_buckets[0].bucket_name = o.bucket;
+  Object.assign(config.vars, o.vars);
+  return config;
+}
+
+function run(cwd: string, command: string, args: string[], input?: string): string {
+  const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: "utf8", input });
+  if (status !== 0) throw new Error(`${command} ${args[0]} failed:\n${stdout}\n${stderr}`);
+  return stdout;
+}
+
+function required(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name}`);
+  return value;
+}
+
+const newKey = (...args: string[]): { secret: string; entry: { keyId: string } } =>
+  JSON.parse(run(root, process.execPath, ["src/cli.ts", ...args, "--json"]));
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      documents: { type: "string", default: String(DOCUMENTS) },
+      queries: { type: "string", default: "200" },
+      wakes: { type: "string", default: "5" },
+      out: { type: "string" },
+    },
+  });
+  const [documents, count, wakes] = [values.documents, values.queries, values.wakes].map(
+    Number,
+  ) as [number, number, number];
+  const account = required("CLOUDFLARE_ACCOUNT_ID");
+  const token = required("CLOUDFLARE_API_TOKEN");
+  const bucket = required("BENCH_REMOTE_BUCKET");
+  const lines = await sentences();
+
+  const api = newKey("keys", "new");
+  const signing = newKey("signing-keys", "new", "--max-token-lifetime-seconds", "300");
+  const metrics = newKey("metrics-keys", "new");
+  const benchKey = randomBytes(32).toString("hex");
+
+  const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
+  const wrangler = (args: string[]) =>
+    run(dir, process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args]);
+  let driver = "";
+  const call = async <T>(path: string, body?: unknown): Promise<T> => {
+    const response = await fetch(`${driver}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${benchKey}` },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    if (!response.ok) throw new Error(`${path}: ${response.status} ${text}`);
+    return (path === "/metrics" ? text : JSON.parse(text)) as T;
+  };
+
+  /** Deploys the server at a size, and the caller the first time. */
+  async function deploy(image: Image, size: string) {
+    const template = await readFile(join(root, "deploy/cloudflare/wrangler.jsonc"), "utf8");
+    const config = serverConfig(template, {
+      size,
+      bucket,
+      vars: {
+        SLEEP_AFTER: "1m",
+        GROVEINDEX_STORE: `s3://${bucket}/${prefixOf(image, documents)}`,
+        GROVEINDEX_STORE_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
+        ...(image === "slim" && {
+          GROVEINDEX_EMBEDDER: `${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`,
+          CLOUDFLARE_ACCOUNT_ID: account,
+          CLOUDFLARE_GATEWAY_ID: required("CLOUDFLARE_GATEWAY_ID"),
+        }),
+      },
+    });
+    await writeFile(join(dir, "wrangler.jsonc"), JSON.stringify(config));
+    const secrets = {
+      GROVEINDEX_CONFIG_JSON: JSON.stringify({
+        keys: [api.entry],
+        signingKeys: [signing.entry],
+        tokenLifetimeCeilingSeconds: 300,
+        metricsKeys: [metrics.entry],
+      }),
+      AWS_ACCESS_KEY_ID: required("AWS_ACCESS_KEY_ID"),
+      AWS_SECRET_ACCESS_KEY: required("AWS_SECRET_ACCESS_KEY"),
+      ...(image === "slim" && { GROVEINDEX_EMBEDDER_KEY: token }),
+    };
+    await writeFile(join(dir, "secrets.json"), JSON.stringify(secrets), { mode: 0o600 });
+    wrangler(["deploy", "--secrets-file", "secrets.json"]);
+    if (driver) return;
+    const bindings = {
+      name: DRIVER,
+      main: join(import.meta.dirname, "src/index.ts"),
+      compatibility_date: config.compatibility_date,
+      workers_dev: true,
+      services: [{ binding: "API", service: SERVER }],
+      durable_objects: {
+        bindings: [{ name: "SERVER", class_name: "GroveIndexServer", script_name: SERVER }],
+      },
+    };
+    const keys = {
+      BENCH_KEY: benchKey,
+      SIGNING_KEY_ID: signing.entry.keyId,
+      SIGNING_KEY: signing.secret,
+      API_KEY: api.secret,
+      METRICS_KEY: metrics.secret,
+    };
+    await writeFile(join(dir, "driver.json"), JSON.stringify(bindings));
+    await writeFile(join(dir, "driver-secrets.json"), JSON.stringify(keys), { mode: 0o600 });
+    const printed = wrangler([
+      ...["deploy", "--config", "driver.json"],
+      ...["--secrets-file", "driver-secrets.json"],
+    ]);
+    driver = /https:\/\/\S+\.workers\.dev/.exec(printed)?.[0] ?? "";
+    if (!driver) throw new Error("The account has no workers.dev subdomain.");
+  }
+
+  /** The caller answers a little after its first deploy, and a new size replaces the old container. */
+  async function ready() {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await call("/warm");
+      } catch (error) {
+        if (attempt === 20) throw error;
+        await sleep(15_000);
+      }
+    }
+  }
+
+  async function asleep() {
+    for (let waited = 0; waited < 600; waited += 10) {
+      const { status } = await call<{ status: string }>("/state");
+      if (status.startsWith("stopped")) return;
+      await sleep(10_000);
+    }
+    throw new Error("The container did not sleep in 10 minutes.");
+  }
+
+  async function timed(kind: "words" | "like"): Promise<Timings & { colo?: string }> {
+    const send = (some: ReturnType<typeof queries>) =>
+      call<Timings & { colo?: string }>("/find", {
+        queries: some,
+        concurrency: CONCURRENCY,
+        retries: 0,
+      });
+    const all = queries(kind, count + 20, lines);
+    await send(all.slice(0, 20)); // The first searches fill the caches a warm server has.
+    const result = await send(all.slice(20));
+    if (result.errors.length > 0 || result.hits.some((hits) => hits === 0))
+      throw new Error(`${kind}: ${result.errors[0] ?? "a search found nothing"}`);
+    return result;
+  }
+
+  const rows: Row[] = [];
+  const report: string[] = [];
+  const say = (line: string) => {
+    report.push(line);
+    console.log(line);
+  };
+  try {
+    await cp(join(root, "deploy/cloudflare"), dir, { recursive: true });
+    const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
+    await writeFile(
+      join(dir, "Dockerfile"),
+      `FROM ${image} AS full\nFROM ${image}-slim AS slim\nFROM full\n`,
+    );
+    run(dir, "npm", ["ci", "--ignore-scripts"]);
+
+    say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
+    say("| --- | --- | --- | --- | --- | --- | --- |");
+    for (const kind of ["full", "slim"] as const) {
+      for (const size of SIZES[kind]) {
+        await deploy(kind, size);
+        await ready();
+        const words = await timed("words");
+        // The slim image's hosted embedder takes words alone.
+        const like = kind === "full" ? await timed("like") : undefined;
+        const [w50, w95] = [50, 95].map((p) => percentile(words.ms, p)) as [number, number];
+        const [l50, l95] = [50, 95].map((p) => like && percentile(like.ms, p));
+        rows.push({ image: kind, size, words: w95, ...(l95 !== undefined && { like: l95 }) });
+        say(
+          `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${words.colo ?? ""} |`,
+        );
+      }
+    }
+    say("");
+    for (const line of (await call<string>("/metrics")).split("\n"))
+      if (/^groveindex_(find_store_requests_(sum|count)|lease_)/.test(line)) say(`    ${line}`);
+
+    say("");
+    say("| Image | Size | From sleep p50 | Worst | After `warm` p50 | Worst |");
+    say("| --- | --- | --- | --- | --- | --- |");
+    for (const kind of ["full", "slim"] as const) {
+      const named = smallest(rows, kind);
+      if (!named)
+        say(`No size meets ${CEILING_MS} ms for the ${kind} image; measured on the first.`);
+      const size = named ?? SIZES[kind][0]!;
+      await deploy(kind, size);
+      await ready();
+      const cold: number[] = [];
+      const warmed: number[] = [];
+      const wakeUps = queries("words", 1000, lines).slice(-2 * wakes);
+      for (const [i, query] of wakeUps.entries()) {
+        await asleep();
+        const after = i % 2 === 1;
+        if (after) await call("/warm");
+        const { ms, errors } = await call<Timings>("/find", {
+          queries: [query],
+          concurrency: 1,
+          retries: 20,
+        });
+        if (ms[0] === undefined) throw new Error(errors[0]);
+        (after ? warmed : cold).push(ms[0]);
+      }
+      const cells = [cold, warmed].flatMap((ms) => [percentile(ms, 50), Math.max(...ms)]);
+      say(`| ${kind} | \`${size}\` | ${cells.map((ms) => `${ms} ms`).join(" | ")} |`);
+    }
+  } finally {
+    if (values.out) await writeFile(values.out, `${report.join("\n")}\n`);
+    for (const name of [DRIVER, SERVER]) {
+      try {
+        wrangler(["delete", "--name", name, "--force"]);
+      } catch (error) {
+        console.error(String(error));
+        process.exitCode = 1;
+      }
+    }
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) await main();

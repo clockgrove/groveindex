@@ -116,6 +116,10 @@ The original signal ranks determine which view a hit reports. If full text locat
 
 Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits.
 
+### Passages
+
+A hit is a document, shown at the place that matched best: its `view`, `anchor` and `text`. A long document can match in several places. Ask for `passages`, from 1 to 20, and each hit also lists them, each with its own `view`, `media`, `anchor`, `text` and `score`. The hit's own place comes first and the others follow, best first. A passage's score orders the passages of one document. It does not compare with another document's, or with the hit's score. An image or sound that matched is a passage without `text`. Without words or examples a hit lists only its own place.
+
 ## Sync and freshness
 
 You do not hand GroveIndex every document on every run. A sync works in two steps:

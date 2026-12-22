@@ -100,7 +100,7 @@ gidx setup --cdp http://host:9222           # Chrome DevTools Protocol
 | `ffmpeg`   | the static FFmpeg build for this platform, unpacked                                                          | ffmpeg-static release b6.1.1                                       | linux-x64 79,826,272; linux-arm64 51,134,160; macOS arm64 45,568,216; Windows x64 82,797,568 bytes                                         | `github.com` (eugeneware/ffmpeg-static releases), served by `release-assets.githubusercontent.com`                                                                                  |
 | `browser`  | the Chromium headless shell, into `<models>/browsers`                                                        | Chrome for Testing 161.0.8219.4 (Playwright revision 1260)         | on disk: linux-x64 304,187,483; linux-arm64 300,806,374; macOS arm64 220,507,190; Windows x64 339,175,159 bytes (a 108 to 146 MB download) | `cdn.playwright.dev`, which redirects to `storage.googleapis.com` or `playwright.download.prss.microsoft.com`                                                                       |
 
-Everything comes to about 4.3 GB on disk with Whisper. The `speech` piece reports the chosen model's title, revision, bytes and path in `gidx status --json` and in the MCP `setup` and `status` output as `pieces.speech`. The browser's executable is pinned by sha256 per platform and checked after install. Windows x64 FFmpeg is also used on Windows on Arm. The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). A model file is downloaded from Hugging Face, and when that host fails, from the mirror on this repository's GitHub releases. A file already present with the right hash is skipped. On an Intel Mac, setup is refused with `platform_unsupported`.
+Everything comes to about 4.3 GB on disk with Whisper. The `speech` piece reports the chosen model's title, revision, bytes and path in `gidx status --json` and in the MCP `setup` and `status` output as `pieces.speech`. The browser's executable is pinned by sha256 per platform and checked after install. Windows x64 FFmpeg is also used on Windows on Arm. The installed FFmpeg is used when no FFmpeg is on `PATH` and none is named (`--ffmpeg`, `GROVEINDEX_FFMPEG`). A model file is downloaded from Hugging Face, and when that host fails, from the mirror on this repository's GitHub releases. Whisper has no mirror, because one of its files is over the size a release takes. Where Hugging Face cannot be reached, choose `--speech parakeet-tdt-0.6b-v2` for English. A file already present with the right hash is skipped. On an Intel Mac, setup is refused with `platform_unsupported`.
 
 The models folder is `$GROVEINDEX_MODELS`, else `models` in the state directory (`$GROVEINDEX_STATE`, else `groveindex` in the user cache folder).
 
@@ -257,6 +257,7 @@ gidx find red lantern                              # by words
 gidx find --like photo.png                         # by an example file
 gidx find --like-id lamps/lantern.png --limit 2    # by an indexed document
 gidx find lamp --where folder=lamps --where 'size<16000'
+gidx find notice period --passages 3               # up to three places in each document
 ```
 
 | Option           | What it does                                                                                                                                                            |
@@ -265,6 +266,7 @@ gidx find lamp --where folder=lamps --where 'size<16000'
 | `--like-id <id>` | An indexed document as an example. Repeatable.                                                                                                                          |
 | `--where <expr>` | A field filter. Repeatable; all must hold.                                                                                                                              |
 | `--limit <n>`    | The most hits to return. Default 20.                                                                                                                                    |
+| `--passages <n>` | Also print up to this many matching passages of each hit, 1 to 20.                                                                                                      |
 | `--embed-query`  | Embed the query with a hosted embedder, which sends it to that service. With `--allow-retention`, the index records the query under `provider-terms` before it is sent. |
 
 Give words, `--like`, `--like-id`, or a mix. An audio example is decoded as the folder's audio is. `--like-id` needs a document with an image or audio view: a text-only document, such as a pushed markdown note, is `invalid_input`.
@@ -277,6 +279,8 @@ Output, one line per hit: rank, id and fused score.
 1. lamps/lantern.png  0.0656
 2. bridge.png  0.0484
 ```
+
+With `--passages`, each hit is followed by one indented line per passage: its kind, where it lies, and its text.
 
 A hit whose best view is anchored also shows that view's kind and moment, such as `transcript 0:10.0–0:15.0` for an audio file in an index with a transcriber.
 

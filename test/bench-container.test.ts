@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, before, it } from "node:test";
+import { pathToFileURL } from "node:url";
+import { build } from "../bench/container/build.ts";
+import { blended, collection, queries, sentences } from "../bench/container/collection.ts";
+import { percentile, serverConfig, smallest } from "../bench/container/run.ts";
+import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
+import { cosine } from "../src/embedder.ts";
+import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
+import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { serveEnv } from "./helpers/serve.ts";
+
+let dir: string;
+let lines: string[];
+
+before(async () => {
+  dir = await tempDir("bench-container");
+  lines = await sentences();
+});
+after(() => cleanup(dir));
+
+it("builds a collection once, with three texts for every two images", async () => {
+  const documents = await collection(100, lines).list();
+  assert.equal(documents.filter((d) => d.id.startsWith("text-")).length, 60);
+  const store = { uri: pathToFileURL(join(dir, "store")).href };
+  const spaces = [new ScriptedEmbedder()];
+  assert.equal(await build({ store, spaces, documents: 100 }), true);
+  assert.equal(await build({ store, spaces, documents: 100 }), false);
+});
+
+it("blends the embeddings of a passage's own sentences", async () => {
+  const inner = new ScriptedEmbedder();
+  const space = blended(inner);
+  assert.equal(space.id, inner.id);
+  const [passage] = await space.embedTexts([`${lines[0]}\n${lines[1]}`]);
+  const [own, other] = await inner.embedTexts([lines[0]!, lines[9]!]);
+  assert.ok(cosine(passage!, own!) > 0.5);
+  assert.ok(cosine(passage!, own!) > cosine(passage!, other!));
+  assert.ok(Math.abs(cosine(passage!, passage!) - 1) < 1e-6);
+});
+
+it("asks no query twice", () => {
+  for (const kind of ["words", "like"] as const) {
+    const all = queries(kind, 60, lines).map((q) => JSON.stringify(q));
+    assert.equal(new Set(all).size, 60, kind);
+  }
+});
+
+it("names the smallest size that meets the ceiling", () => {
+  assert.equal(percentile([5, 1, 4, 2, 3], 50), 3);
+  assert.equal(
+    percentile(
+      Array.from({ length: 200 }, (_, i) => i + 1),
+      95,
+    ),
+    190,
+  );
+  const rows = [
+    { image: "full" as const, size: "standard-2", words: 800, like: 1200 },
+    { image: "full" as const, size: "standard-3", words: 700, like: 1000 },
+  ];
+  assert.equal(smallest(rows, "full"), "standard-3");
+  assert.equal(smallest(rows, "slim"), undefined);
+});
+
+it("deploys the template with its own name, size, bucket and settings", async () => {
+  const template = await readFile("deploy/cloudflare/wrangler.jsonc", "utf8");
+  const config = serverConfig(template, {
+    size: "basic",
+    bucket: "b",
+    vars: { SLEEP_AFTER: "1m" },
+  });
+  assert.equal(config.containers[0].instance_type, "basic");
+  assert.equal(config.r2_buckets[0].bucket_name, "b");
+  assert.equal(config.vars.SLEEP_AFTER, "1m");
+  assert.equal(config.vars.GROVEINDEX_STORE_REGION, "auto");
+});
+
+it("times searches of a server through the caller's Worker", async (t) => {
+  const uri = pathToFileURL(join(dir, "served")).href;
+  const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
+  await build({ store: { uri }, spaces, documents: 50 });
+  const api = createKey({ scope: "read", label: "" });
+  const signing = createSigningKeyPair({ maxTokenLifetimeSeconds: 300 });
+  const metrics = createMetricsKey();
+  const { url } = await serveEnv(t, {
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_STORE: uri,
+    GROVEINDEX_PORT: "0",
+    GROVEINDEX_CONFIG_JSON: JSON.stringify({
+      keys: [api.entry],
+      signingKeys: [signing.entry],
+      tokenLifetimeCeilingSeconds: 300,
+      metricsKeys: [metrics.entry],
+    }),
+  });
+  const env: DriverEnv = {
+    API: {
+      fetch: (input, init) =>
+        fetch(String(input).replace("https://groveindex.internal", url), init),
+    },
+    SERVER: { getByName: () => ({ getState: async () => ({ status: "stopped" }) }) },
+    BENCH_KEY: "bench",
+    SIGNING_KEY_ID: signing.entry.keyId,
+    SIGNING_KEY: signing.secret,
+    API_KEY: api.secret,
+    METRICS_KEY: metrics.secret,
+  };
+  const call = (path: string, body?: unknown, key = "bench") =>
+    driver.fetch(
+      new Request(`https://driver${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key}` },
+        body: JSON.stringify(body ?? {}),
+      }),
+      env,
+    );
+  assert.equal((await call("/state", {}, "other")).status, 401);
+  assert.deepEqual(await (await call("/state")).json(), { status: "stopped" });
+  assert.ok(((await (await call("/warm")).json()) as { ms: number }).ms >= 0);
+  const found = (await (
+    await call("/find", { queries: queries("words", 8, lines), concurrency: 4, retries: 0 })
+  ).json()) as Timings;
+  assert.deepEqual(found.errors, []);
+  assert.equal(found.ms.length, 8);
+  assert.ok(found.hits.every((hits) => hits > 0));
+  assert.match(await (await call("/metrics")).text(), /groveindex_find_store_requests/);
+});

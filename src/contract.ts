@@ -271,6 +271,8 @@ export interface FindQuery extends ReadOptions {
   minScore?: number;
   cursor?: string;
   include?: "documentText"[];
+  /** The most passages each hit lists in `passages`, 1 to 20. Absent, a hit has only its `text`. */
+  passages?: number;
   /** findAcross requests extra results while retaining the caller's limit and example grouping. */
   merge?: { limit?: number; examples: number[] };
   words?: string;
@@ -392,6 +394,18 @@ export interface RemoveResult {
   removed: number;
 }
 
+/** One place in a document that matched. */
+export interface Passage {
+  view: string;
+  media: ViewKind;
+  /** Where in the document it lies. */
+  anchor?: Anchor;
+  /** Its text; absent for an image or sound. */
+  text?: string;
+  /** Orders the passages of one document; it does not compare across documents. */
+  score: number;
+}
+
 export interface IndexHit {
   collection: string;
   id: string;
@@ -406,6 +420,8 @@ export interface IndexHit {
   fields: Record<string, FieldValue | boolean>;
   /** The matched passage. */
   text?: string;
+  /** The document's matching passages, when asked for: the hit's own first, then best first. */
+  passages?: Passage[];
   documentText?: string;
   provenance: Provenance;
   metadata?: Record<string, unknown>;
@@ -430,15 +446,39 @@ export interface FindResult {
   indexes: IndexFreshness[];
 }
 
+/** Which part of a document's text to return. */
+export interface TextRequest {
+  /** Center the text on the passage at this view, such as a hit's `view`. */
+  view?: string;
+  /** Start here instead, in characters; a result's `nextOffset` continues it. */
+  offset?: number;
+  /** The most characters, 1 to 200,000; 20,000 when absent. */
+  limit?: number;
+}
+
+export interface StoredText {
+  content: string;
+  /** Where `content` starts in the whole text. */
+  offset: number;
+  /** The whole text's length in characters. */
+  length: number;
+  /** Where to go on, when there is more. */
+  nextOffset?: number;
+}
+
 export interface StoredDocument {
   id: string;
   uri: string;
   fields: Record<string, FieldValue | boolean>;
   metadata?: Record<string, unknown>;
+  /** From `get`, when asked for and the document has text. */
+  text?: StoredText;
 }
 
 export interface GetRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   id: string;
+  /** Also return the document's text, or part of it. */
+  text?: TextRequest;
 }
 
 export interface ListRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
@@ -741,6 +781,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
         ...readOptions(),
         minScore: unranked ? query.minScore : undefined,
         cursor: undefined,
+        passages: unranked ? query.passages : undefined,
         like: resolved.length === 0 ? undefined : resolved,
         limit: local && !unranked ? pool : query.limit,
         merge: { limit: local ? limit : query.limit, examples: callerOf },
@@ -815,11 +856,43 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   }
 
   const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
+  /** One page, with its hits' passages, which are looked up only for the hits returned. */
+  const answer = async (merged: IndexHit[]): Promise<FindResult> => {
+    const found = page.slice(merged);
+    if (query.passages !== undefined) {
+      const holder = new Map(
+        all.map(({ hit, at }) => [JSON.stringify([hit.collection, hit.id]), at]),
+      );
+      const held = found.hits.map((hit) => holder.get(JSON.stringify([hit.collection, hit.id])));
+      const lists = await settleReads(
+        results.map(async ({ index, request }, at) => {
+          const ids = found.hits.flatMap((hit, i) => (held[i] === at ? [hit.id] : []));
+          if (!ids.length) return new Map<string, Passage[]>();
+          const { hits } = await index.find({
+            ...request,
+            ...readOptions(),
+            include: undefined,
+            passages: query.passages,
+            filter: [...(request.filter ?? []), { field: "id", op: "in", value: ids }],
+            limit: ids.length,
+          });
+          return new Map(hits.map((hit) => [hit.id, hit.passages ?? []]));
+        }),
+      );
+      found.hits = found.hits.map((hit, i) => {
+        const passages = lists[held[i]!]?.get(hit.id);
+        if (!passages) return hit;
+        const own = passages.filter((p) => p.view === hit.view);
+        return { ...hit, passages: [...own, ...passages.filter((p) => p.view !== hit.view)] };
+      });
+    }
+    return { ...found, fresh, indexes: freshness };
+  };
   const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
 
   if (!all.some((a) => a.hit.signals.length > 0)) {
     const hits = all.map((a, i) => ({ ...a.hit, rank: i + 1, signals: [] }));
-    return { ...page.slice(hits), fresh, indexes: freshness };
+    return answer(hits);
   }
 
   const keys = new Map<string, Signal>();
@@ -829,7 +902,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     const hits = all.map(({ hit }, i) =>
       keys.size === 1 ? { ...hit, score: 1 / (RRF_K + i + 1) } : hit,
     );
-    return { ...page.slice(hits), fresh, indexes: freshness };
+    return answer(hits);
   }
 
   const docKey = (h: IndexHit): string => `${h.collection}\0${h.id}`;
@@ -879,7 +952,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
     fuse,
     requested,
   );
-  return { ...page.slice(ranked(fused)), fresh, indexes: freshness };
+  return answer(ranked(fused));
 }
 
 function listing(docs: SourceDocument[]): SyncDocument[] {

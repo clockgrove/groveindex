@@ -79,7 +79,7 @@ export async function setupModel(options: SetupOptions): Promise<{ dir: string }
     await download({
       urls: [
         primaryUrl(manifest, manifest.primaryBase, file),
-        mirrorUrl(manifest.mirrorBase, file),
+        ...(manifest.mirrorBase === undefined ? [] : [mirrorUrl(manifest.mirrorBase, file)]),
       ],
       version: manifest.revision,
       sha256: file.sha256,

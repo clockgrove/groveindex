@@ -1,120 +1,141 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { BertTokenizer } from "@huggingface/transformers";
-import { convert } from "../src/canonical.ts";
-import { passageInput, passages } from "../src/passages.ts";
-import { viewsOf } from "../src/views.ts";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, before, it } from "node:test";
+import { GroveIndexClient } from "../src/client.ts";
+import { findAcross, type Index } from "../src/contract.ts";
+import { createKey } from "../src/keys.ts";
+import { startServer } from "../src/server.ts";
+import { closeIndex, indexFolder, openSurfaceIndex } from "../src/surface.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
 
-const tokenizer = new BertTokenizer(
-  {
-    model: {
-      type: "WordPiece",
-      continuing_subword_prefix: "##",
-      unk_token: "[UNK]",
-      vocab: { "[UNK]": 0, "[CLS]": 1, "[SEP]": 2, a: 3, "##a": 4 },
-    },
-    added_tokens: [],
-    decoder: null,
-    normalizer: null,
-    pre_tokenizer: { type: "BertPreTokenizer" },
-    post_processor: { type: "BertProcessing", sep: ["[SEP]", 2], cls: ["[CLS]", 1] },
-  },
-  {},
-);
-const model = { window: 32, prefix: "passage: ", count: (s: string) => tokenizer.encode(s).length };
+const made: string[] = [];
+let store: string;
+const opened: Index[] = [];
+const filler = (n: number) => `Unrelated words about harbour ${n}. `.repeat(40);
+const LONG = [
+  "# Contract",
+  ...["notice by letter", "notice by courier", "notice by telegram"].flatMap((how, i) => [
+    `## Part ${i}\n\nThe granite supplier gives ${how}.`,
+    `## Filler ${i}\n\n${filler(i)}`,
+  ]),
+].join("\n\n");
 
-test("every passage fits with prefix, title, headings and special tokens and keeps its page", () => {
-  const first = "# Install\n\n" + "alpha beta gamma. ".repeat(30) + "\n\n";
-  const second = "## macOS\n\n" + "a".repeat(80);
-  assert.equal(model.count("a".repeat(80)), 82);
-  const doc = convert("guide", Buffer.from(first + second), "text/markdown");
-  doc.metadata.title = "Guide";
-  doc.anchors = [
-    { id: "a", page: 1 },
-    { id: "b", page: 2 },
-  ];
-  doc.segments = [
-    { start: 0, end: first.length, anchors: ["a"] },
-    { start: first.length, end: first.length + second.length, anchors: ["b"] },
-  ];
-  const views = viewsOf(doc, {}, "guide", model);
-  const pages = new Set<number>();
-  for (const v of views) {
-    assert.ok(v.text && v.context);
-    const page = v.text.includes("alpha") || v.text.includes("# Install") ? 1 : 2;
-    pages.add(page);
-    assert.deepEqual(v.anchor, { page });
-    assert.equal(v.context, page === 1 ? "Guide › Install" : "Guide › Install › macOS");
-    assert.ok((page === 1 ? first : second).includes(v.text));
-    assert.ok(model.count(passageInput(model, v.context, v.text)) <= model.window);
-  }
-  assert.equal(pages.size, 2);
-  assert.equal(
-    views
-      .filter((v) => v.anchor && "page" in v.anchor && v.anchor.page === 2)
-      .map((v) => v.text)
-      .join("")
-      .replace("## macOS", ""),
-    "a".repeat(80),
+async function folder(files: Record<string, string>, collection = "default") {
+  const dir = await tempDir("passages");
+  const state = await tempDir("passages-state");
+  made.push(dir, state);
+  await mkdir(dir, { recursive: true });
+  for (const [name, text] of Object.entries(files)) await writeFile(join(dir, name), text);
+  const index = await openSurfaceIndex({
+    folder: dir,
+    index: store,
+    embedder: "scripted",
+    collection,
+  });
+  opened.push(index);
+  await indexFolder(index, dir, { state });
+  return { dir, index };
+}
+
+let one: Awaited<ReturnType<typeof folder>>;
+let two: Awaited<ReturnType<typeof folder>>;
+
+before(async () => {
+  store = await tempDir("passages-store");
+  made.push(store);
+  one = await folder({ "long.md": LONG, "short.md": "A granite tower with no more to say." });
+  two = await folder({ "other.md": LONG.replaceAll("supplier", "mason") }, "second");
+});
+
+after(async () => {
+  for (const index of opened) await closeIndex(index);
+  await cleanup(...made);
+});
+
+const letters = (texts: (string | undefined)[]) =>
+  texts.flatMap((text) => /notice by (\w+)/.exec(text ?? "")?.[1] ?? []).toSorted();
+
+it("a hit lists the places that matched, its own first", async () => {
+  const words = "granite notice";
+  const plain = await one.index.find({ words, mode: "keyword" });
+  assert.ok(plain.hits.every((hit) => !("passages" in hit)));
+  const { hits } = await one.index.find({ words, mode: "keyword", passages: 3 });
+  assert.deepEqual(
+    hits.map(({ passages: _, ...hit }) => hit),
+    plain.hits,
+    "asking for passages changes nothing else",
+  );
+  const long = hits.find((hit) => hit.id === "long.md")!;
+  assert.equal(long.passages?.length, 3);
+  assert.deepEqual(letters(long.passages!.map((p) => p.text)), ["courier", "letter", "telegram"]);
+  assert.equal(new Set(long.passages!.map((p) => JSON.stringify(p.anchor))).size, 3);
+  assert.equal(long.passages![0]!.view, long.view);
+  assert.equal(long.passages![0]!.text, long.text);
+  const [, ...rest] = long.passages!.map((p) => p.score);
+  assert.deepEqual(
+    rest,
+    rest.toSorted((a, b) => b - a),
   );
 });
 
-test("prefers paragraphs then sentences and overlaps running prose", () => {
-  const source = "Intro.\n\n" + "one two three four. ".repeat(8);
-  const chunks = passages(model, "Guide", [], source);
-  assert.equal(chunks[0]?.text, "Intro.");
-  assert.equal(chunks[1]?.text, "one two three four. ".repeat(5).trim());
-  assert.equal(chunks[2]?.text, "four. " + "one two three four. ".repeat(3).trim());
-});
-
-test("splits long cues within their time anchor and bounds oversized titles", () => {
-  const vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n" + "word ".repeat(80) + "\n";
-  const doc = convert("talk", Buffer.from(vtt), "text/vtt");
-  doc.metadata.title = "long ".repeat(100);
-  const views = viewsOf(doc, {}, "talk", model);
-  assert.ok(views.length > 1);
-  for (const [i, v] of views.entries()) {
-    assert.equal(v.kind, "transcript");
-    assert.equal(v.view, "t" + i);
-    assert.deepEqual(v.anchor, { startS: 1, endS: 2 });
-    assert.ok(v.context && v.text);
-    assert.ok(model.count(passageInput(model, v.context, v.text)) <= model.window);
+it("the number is a limit, and out of range it is refused", async () => {
+  const { hits } = await one.index.find({ words: "granite notice", passages: 1 });
+  for (const hit of hits) assert.equal(hit.passages?.length, 1);
+  for (const passages of [0, 21, 1.5]) {
+    await assert.rejects(one.index.find({ words: "granite", passages }), { code: "invalid_input" });
   }
 });
 
-test("character splitting keeps canonical titles and heading paths on page anchors", () => {
-  const markdown = "# Setup\n\n## Linux\n\n" + "step ".repeat(500);
-  const doc = convert("manual", Buffer.from(markdown), "text/markdown");
-  doc.metadata.title = "Compass";
-  doc.anchors = [{ id: "a", page: 5 }];
-  doc.segments = [{ start: 0, end: markdown.length, anchors: ["a"] }];
-  const views = viewsOf(doc, {}, "manual");
-  assert.ok(views.length >= 3);
-  for (const [i, v] of views.entries()) {
-    assert.deepEqual(v.anchor, { page: 5 });
-    assert.equal(v.context, i === 0 ? "Compass › Setup" : "Compass › Setup › Linux");
-    assert.ok(v.text && markdown.includes(v.text));
+it("without words or examples a hit lists its own place", async () => {
+  const { hits } = await one.index.find({ passages: 5 });
+  assert.equal(hits.length, 2);
+  for (const hit of hits)
+    assert.deepEqual(
+      hit.passages?.map((p) => p.view),
+      [hit.view],
+    );
+});
+
+it("several indexes answer with passages of the hits returned", async () => {
+  const { hits } = await findAcross([one.index, two.index], {
+    words: "granite notice",
+    passages: 3,
+    limit: 2,
+  });
+  assert.equal(hits.length, 2);
+  for (const hit of hits) {
+    assert.ok(hit.passages!.length >= 1);
+    assert.equal(hit.passages![0]!.view, hit.view);
   }
+  const other = await findAcross([one.index, two.index], { words: "mason notice", passages: 3 });
+  const found = other.hits.find((hit) => hit.id === "other.md")!;
+  assert.deepEqual(letters(found.passages!.map((p) => p.text)), ["courier", "letter", "telegram"]);
 });
 
-test("keeps fitting context and preserves the heading when shortening the title", () => {
-  const title = "A complete title to a manual with instructions for use in the office";
-  const text = "See appendix.";
-  assert.deepEqual(passages(model, title, ["Linux"], text), [
-    { context: title + " › Linux", text },
-  ]);
-  const [chunk] = passages(model, title.repeat(10), ["Linux"], text);
-  assert.ok(chunk);
-  assert.ok(chunk.context.endsWith(" › Linux"));
-  assert.ok(model.count(passageInput(model, chunk.context, text)) <= model.window);
-});
-
-test("overlaps unspaced sentences within the token window", () => {
-  const source = Array.from("一二三四五六七八九十甲乙丙丁戊己庚辛壬癸", (c) => c + "。").join("");
-  const chunks = passages(model, "", [], source);
-  assert.ok(chunks.length > 1);
-  for (const [i, chunk] of chunks.entries()) {
-    assert.ok(model.count(passageInput(model, chunk.context, chunk.text)) <= model.window);
-    if (i) assert.equal(chunk.text.slice(0, 2), chunks[i - 1]?.text.slice(-2));
+it("a server passes passages on and names no path", async () => {
+  const { secret, entry } = createKey({ scope: "read", label: "test" });
+  const server = await startServer({ indexes: [one.index, two.index], keys: [entry], port: 0 });
+  try {
+    const client = (collection: string) =>
+      new GroveIndexClient({ url: server.url, key: secret, collection });
+    const [first, second] = [client("default"), client("second")];
+    const query = { words: "granite notice", passages: 2 };
+    const answers = {
+      find: await first.find(query),
+      together: await findAcross([first, second], query),
+      get: await first.get({ id: "long.md" }),
+      list: await first.list(),
+    };
+    assert.equal(answers.find.hits.find((h) => h.id === "long.md")?.passages?.length, 2);
+    assert.equal(answers.together.hits[0]?.passages?.length, 2);
+    assert.equal(answers.get?.uri, "long.md");
+    for (const [name, answer] of Object.entries(answers)) {
+      const text = JSON.stringify(answer);
+      for (const path of [one.dir, two.dir, "file:"]) assert.ok(!text.includes(path), name);
+    }
+    assert.match((await one.index.get({ id: "long.md" }))!.uri, /^file:/, "the library keeps it");
+  } finally {
+    await server.close();
   }
 });

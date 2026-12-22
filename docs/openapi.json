@@ -1481,6 +1481,116 @@
                   "description": "The matched passage.",
                   "type": "string"
                 },
+                "passages": {
+                  "description": "The document's matching passages: the hit's own first, then best first.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "view": {
+                        "type": "string"
+                      },
+                      "media": {
+                        "type": "string",
+                        "enum": ["image", "audio", "video", "transcript", "text"]
+                      },
+                      "anchor": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "startS": {
+                                "type": "number"
+                              },
+                              "endS": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["startS", "endS"]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "page": {
+                                "type": "number"
+                              },
+                              "bbox": {
+                                "type": "array",
+                                "prefixItems": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "number"
+                                  }
+                                ],
+                                "items": false,
+                                "minItems": 4,
+                                "maxItems": 4
+                              }
+                            },
+                            "required": ["page"]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "section": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["section"]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "sheet": {
+                                "type": "string"
+                              },
+                              "range": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["sheet", "range"]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "slide": {
+                                "type": "number"
+                              }
+                            },
+                            "required": ["slide"]
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "fragment": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["fragment"]
+                          }
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "score": {
+                        "type": "number"
+                      }
+                    },
+                    "required": ["view", "media", "score"]
+                  }
+                },
                 "documentText": {
                   "type": "string"
                 },
@@ -1918,6 +2028,11 @@
               "type": "string",
               "const": "documentText"
             }
+          },
+          "passages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
           },
           "cursor": {
             "type": "string",
@@ -3332,6 +3447,11 @@
               "const": "documentText"
             }
           },
+          "passages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
           "cursor": {
             "type": "string",
             "minLength": 1
@@ -3628,6 +3748,33 @@
                   "type": "string"
                 },
                 "additionalProperties": {}
+              },
+              "text": {
+                "type": "object",
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Where `content` starts in the whole text."
+                  },
+                  "length": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The whole text's length in characters."
+                  },
+                  "nextOffset": {
+                    "description": "Where to go on, when there is more.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["content", "offset", "length"]
               }
             },
             "required": ["id", "uri", "fields"]
@@ -3708,6 +3855,24 @@
           },
           "id": {
             "type": "string"
+          },
+          "text": {
+            "type": "object",
+            "properties": {
+              "view": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200000
+              }
+            }
           }
         },
         "required": ["id"]

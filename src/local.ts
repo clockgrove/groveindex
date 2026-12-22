@@ -5,7 +5,7 @@
  */
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
-import { passage, searchPage, wholeText } from "./search-page.ts";
+import { passage, searchPage, textRows, textSlice, wholeText } from "./search-page.ts";
 import type {
   DocumentSelector,
   PatchResult,
@@ -29,6 +29,7 @@ import type {
 } from "./contract.ts";
 import type {
   IndexHit,
+  Passage,
   DecoderStatus,
   IndexStatus,
   PendingResult,
@@ -77,6 +78,7 @@ import {
   type QueryVectors,
   rankAcross,
   rankedLists,
+  rowsWithin,
   rankingsFor,
   SearchIndex,
   type SearchIndexOptions,
@@ -945,14 +947,19 @@ export class LocalIndex implements Index {
   }
 
   async get(request: GetRequest): Promise<StoredDocument | null> {
-    const { documents } = await this.list({
-      deadlineMs: request.deadlineMs,
-      signal: request.signal,
-      where: request.where,
-      filter: [...(request.filter ?? []), { field: "id", op: "=", value: request.id }],
-      limit: 1,
+    return withDeadline(request, async () => {
+      const { id, where, text } = request;
+      const filter: FilterTerm[] = [...(request.filter ?? []), { field: "id", op: "=", value: id }];
+      const [found] = (await this.readList({ where, filter, limit: 1 })).documents;
+      if (!found || text === undefined) return found ?? null;
+      const terms = await this.storeTerms({ where, filter });
+      checkDeadline();
+      const rows = await textRows(this.store, { tree: this.collection, id }, this.o.fields, terms);
+      checkDeadline();
+      return rows.length > 0
+        ? { ...found, text: textSlice(rows, text, this.passageModel !== undefined) }
+        : found;
     });
-    return documents[0] ?? null;
   }
 
   async list(request: ListRequest = {}): Promise<ListResult> {
@@ -1123,6 +1130,7 @@ export class LocalIndex implements Index {
       }
     }
     const { hits: top, ...continuation } = page.slice(documents);
+    const overlaps = this.passageModel !== undefined;
     checkDeadline();
     const hits = await Promise.all(
       top.map(async (candidate, i): Promise<IndexHit> => {
@@ -1144,8 +1152,26 @@ export class LocalIndex implements Index {
         if (row.anchor !== undefined) hit.anchor = row.anchor;
         const text = passage(row, words);
         if (text !== undefined) hit.text = text;
+        if (q.passages !== undefined) {
+          const within = await rowsWithin(asked[0]!, row.id, rankings, fields, q.passages + 1);
+          const own = within.find((h) => h.row.key === row.key);
+          const rest = within.filter((h) => h !== own);
+          hit.passages = [{ row, score: own?.score ?? rest[0]?.score ?? score }, ...rest]
+            .slice(0, q.passages)
+            .map((h): Passage => {
+              const { view, viewKind: media, anchor } = h.row;
+              const text = passage(h.row, words);
+              return {
+                view,
+                media,
+                ...(anchor !== undefined && { anchor }),
+                ...(text !== undefined && { text }),
+                score: h.score,
+              };
+            });
+        }
         if (q.include?.includes("documentText")) {
-          const documentText = await wholeText(this.store, row);
+          const documentText = await wholeText(this.store, row, fields, overlaps);
           if (documentText !== undefined) hit.documentText = documentText;
         }
         if (row.metadata !== undefined) hit.metadata = row.metadata;
