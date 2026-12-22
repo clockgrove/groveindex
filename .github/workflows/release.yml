@@ -175,13 +175,17 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
-      contents: write # creates the release and, for a release run by hand, its tag
+      contents: write # creates the release
     steps:
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "${TAG#v}" --generate-notes --latest
+        run: |
+          if ! gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "${TAG#v}" --generate-notes --latest; then
+            echo "::error::GitHub refuses this job's token (403) a release at a commit that changes a workflow file. Create it with your own sign-in: gh release create $TAG --repo $GITHUB_REPOSITORY --verify-tag --title ${TAG#v} --generate-notes --latest"
+            exit 1
+          fi
 
   # The two server images, from the tarball npm has. Each is used before it is pushed.
   images:
@@ -290,8 +294,13 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           full="ghcr.io/clockgrove/groveindex:$version@$(cut -d@ -f2 "$DIGESTS/full.txt")"
           slim="ghcr.io/clockgrove/groveindex:$version-slim@$(cut -d@ -f2 "$DIGESTS/slim.txt")"
-          sed -i -E "s#^FROM ghcr\.io/\S+ AS full#FROM $full AS full#; s#^FROM ghcr\.io/\S+ AS slim#FROM $slim AS slim#" deploy/cloudflare/Dockerfile
-          sed -i -E "s#^GROVEINDEX_IMAGE=.*#GROVEINDEX_IMAGE=$full#" deploy/docker/.env.example
+          cloudflare=deploy/cloudflare/Dockerfile
+          docker=deploy/docker/.env.example
+          sed -i -E "s#^FROM ghcr\.io/\S+ AS full#FROM $full AS full#; s#^FROM ghcr\.io/\S+ AS slim#FROM $slim AS slim#" "$cloudflare"
+          sed -i -E "s#^GROVEINDEX_IMAGE=.*#GROVEINDEX_IMAGE=$full#" "$docker"
+          for line in "$cloudflare FROM $full AS full" "$cloudflare FROM $slim AS slim" "$docker GROVEINDEX_IMAGE=$full"; do
+            grep -qxF -- "${line#* }" "${line%% *}" || { echo "::error::${line%% *} does not name the new image"; exit 1; }
+          done
           branch="release/images-$version"
           git switch --create "$branch"
           git config user.name "github-actions[bot]"

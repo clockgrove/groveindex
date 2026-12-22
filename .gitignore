@@ -3,6 +3,7 @@ dist/
 coverage/
 .env
 .env.*
+!.env.example
 deploy/docker/.env
 deploy/cloudflare/.dev.vars
 deploy/cloudflare/.wrangler/
