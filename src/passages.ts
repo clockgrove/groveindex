@@ -75,14 +75,38 @@ export function passages(
         overlap: Math.floor(model.window / 16),
       },
     );
-    return chunks
-      .map((c, i) => ({
+    const pieces: Passage[] = [];
+    /** Pieces with nothing to read, such as link definitions: they stay with a neighbour, so no Markdown is lost. */
+    let mute: { path: string; start: number; text: string } | undefined;
+    for (const [i, c] of chunks.entries()) {
+      const text = markdownOf(document, c, chunks[i + 1]);
+      const plain = c.plain.trim();
+      const path = c.path.join();
+      const before = pieces.at(-1);
+      if (plain === "") {
+        if (before && before.path.join() === path) {
+          before.text = `${before.text.trimEnd()}\n\n${text}`;
+          before.end = c.end;
+        } else {
+          mute = {
+            path,
+            start: mute?.start ?? c.start,
+            text: mute ? `${mute.text.trimEnd()}\n\n${text}` : text,
+          };
+        }
+        continue;
+      }
+      const joined = mute?.path === path ? mute : undefined;
+      mute = undefined;
+      pieces.push({
         ...c,
-        text: markdownOf(document, c, chunks[i + 1]),
-        plain: c.plain.trim(),
+        ...(joined && { start: joined.start }),
+        text: joined ? `${joined.text.trimEnd()}\n\n${text}` : text,
+        plain,
         context: contextOf(c.headings),
-      }))
-      .filter(({ plain }) => plain !== "");
+      });
+    }
+    return pieces;
   } catch (cause) {
     if (!(cause instanceof ConvertError)) throw cause;
     throw new GroveIndexError(

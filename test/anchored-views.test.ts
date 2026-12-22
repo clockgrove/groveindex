@@ -92,6 +92,15 @@ describe("markdown views", () => {
     assert.deepEqual(at("Still moths"), { section: ["Field Notes", "Moths and lamps"] });
   });
 
+  it("keeps Markdown with nothing to read beside the text it stands by", () => {
+    const image = "![](logo.png)";
+    const links = "[a]: https://example.com/a";
+    const views = viewsOf(wrapMarkdown(`${image}\n\n# One\n\nSee [a].\n\n# Two\n\n${links}\n`));
+    const shown = views.map((v) => v.text).join("\n\n");
+    assert.ok(shown.includes(image) && shown.includes(links), shown);
+    assert.ok(views.every((v) => (v.plain ?? v.text)?.trim()));
+  });
+
   it("finds headings in linear time on long runs of spaces and hashes", () => {
     const markdown = `#${" ".repeat(50_000)}x\n${"#".repeat(6)}${" #".repeat(25_000)}!\n`;
     const started = performance.now();
