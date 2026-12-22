@@ -33,6 +33,17 @@ export const VIDEO_EXTENSIONS: ReadonlySet<string> = new Set([
 export const DEFAULT_SCENE_THRESHOLD = 0.4;
 export const DEFAULT_FRAME_EVERY_S = 10;
 
+/** TypeScript modules share these names with MPEG transport streams. */
+export const AMBIGUOUS_VIDEO: ReadonlySet<string> = new Set(["ts", "mts"]);
+/** Enough of a file's start to tell a transport stream. */
+export const TRANSPORT_HEAD = 197;
+
+/** Whether these bytes open an MPEG transport stream: a sync byte on each of its first packets. */
+export function isTransportStream(head: Uint8Array): boolean {
+  const packets = (at: number, size: number) => head[at] === 0x47 && head[at + size] === 0x47;
+  return packets(0, 188) || packets(4, 192);
+}
+
 const STDERR_KEEP = 4096;
 
 export interface VideoOptions {

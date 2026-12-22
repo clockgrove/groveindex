@@ -401,7 +401,7 @@ A `Source` has:
 
 A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, sha256? }`. `kind` defaults to `image`. The [recipes](recipes.md#index-your-own-catalog) show a full source.
 
-`SyncResult` is `{ needed, written, removed, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`. `PendingResult` adds per-space counts (`spaces`), `audioWindows`, `transcribeSeconds` and a `fingerprint`.
+`SyncResult` is `{ needed, written, removed, embeddedImages, embeddedTexts, embeddedAudio, transcribedSeconds }`. `unread`, when present, lists the documents indexed by name and fields because their content could not be read, each as `{ id, code, message }`. `PendingResult` adds per-space counts (`spaces`), `audioWindows`, `transcribeSeconds` and a `fingerprint`.
 
 ## Search across indexes
 

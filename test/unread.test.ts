@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, it } from "node:test";
+import { main } from "../src/cli.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { GroveIndexError } from "../src/errors.ts";
+import { folderSource } from "../src/folder.ts";
+import { LocalIndex, syncSource } from "../src/index.ts";
+import { serverScope } from "../src/sandbox.ts";
+import { isTransportStream } from "../src/video.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { spokenWav } from "./helpers/wav.ts";
+
+const dirs: string[] = [];
+async function dir(name: string): Promise<string> {
+  const d = await tempDir(name);
+  dirs.push(d);
+  return d;
+}
+after(() => cleanup(...dirs));
+
+const stream = (at: number, size: number) => {
+  const bytes = new Uint8Array(at + size * 3);
+  for (let i = at; i < bytes.length; i += size) bytes[i] = 0x47;
+  return bytes;
+};
+
+async function mixedFolder(): Promise<string> {
+  const root = await dir("unread");
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src/lantern.ts"), 'export const lantern: string = "copper";\n');
+  await writeFile(join(root, "src/module.mts"), 'export const kind = "bronze";\n');
+  await writeFile(join(root, "broken.wav"), spokenWav("hello", { leadS: 1 }).subarray(0, 30));
+  await writeFile(join(root, "blob.bin"), Uint8Array.of(0, 1, 2, 3));
+  await writeFile(join(root, "notes.md"), "# Notes\n\nA granite bridge.\n");
+  return root;
+}
+
+it("tells a transport stream from a TypeScript file by its bytes", () => {
+  assert.equal(isTransportStream(stream(0, 188)), true);
+  assert.equal(isTransportStream(stream(4, 192)), true);
+  assert.equal(isTransportStream(Buffer.from("G".padEnd(300, "x"))), false);
+  assert.equal(isTransportStream(new Uint8Array()), false);
+});
+
+it("lists a transport stream as video and TypeScript as text", async () => {
+  const root = await mixedFolder();
+  await writeFile(join(root, "clip.ts"), stream(0, 188));
+  const docs = await folderSource(root, { env: { PATH: "" } }).list();
+  const media = Object.fromEntries(docs.map((d) => [d.id, d.fields?.media]));
+  assert.equal(media["clip.ts"], "video");
+  assert.equal(media["src/lantern.ts"], "text");
+  assert.equal(media["src/module.mts"], "text");
+});
+
+it("indexes every other file, and names the ones it could not read", async () => {
+  const root = await mixedFolder();
+  const index = await LocalIndex.open({
+    dir: await dir("unread-index"),
+    embedder: new ScriptedEmbedder(),
+    fields: { folder: "string", name: "string", ext: "string", size: "number", media: "string" },
+  });
+  try {
+    const source = folderSource(root, { env: { PATH: "" } });
+    const result = await syncSource(index, source);
+    assert.equal(result.written, 5);
+    assert.deepEqual((result.unread ?? []).map(({ id, code }) => [id, code]).sort(), [
+      ["blob.bin", "unsupported_media"],
+      ["broken.wav", "decode_failed"],
+    ]);
+    assert.ok(result.unread?.every(({ message }) => message.length > 0));
+    for (const [words, id] of [
+      ["copper", "src/lantern.ts"],
+      ["bronze", "src/module.mts"],
+      ["granite", "notes.md"],
+      ["broken", "broken.wav"],
+    ] as const) {
+      const { hits } = await index.find({ words, limit: 1 });
+      assert.equal(hits[0]?.id, id, words);
+    }
+  } finally {
+    index.close();
+  }
+});
+
+it("an image the embedder cannot decode leaves the others embedded", async () => {
+  const root = await dir("unread-images");
+  for (const name of ["a.png", "bad.png", "c.png"]) await writeFile(join(root, name), name);
+  class Decoding extends ScriptedEmbedder {
+    override embedImages(images: Uint8Array[]) {
+      const image = images.findIndex((bytes) => Buffer.from(bytes).toString() === "bad.png");
+      if (image >= 0)
+        throw new GroveIndexError("decode_failed", "The image could not be decoded.", {
+          details: { image },
+        });
+      return super.embedImages(images);
+    }
+  }
+  const index = await LocalIndex.open({
+    dir: await dir("unread-images-index"),
+    embedder: new Decoding(),
+    fields: { folder: "string", name: "string", ext: "string", size: "number", media: "string" },
+  });
+  try {
+    const result = await syncSource(index, folderSource(root, { env: { PATH: "" } }));
+    assert.equal(result.written, 3);
+    assert.equal(result.embeddedImages, 2);
+    assert.deepEqual(result.unread, [
+      { id: "bad.png", code: "decode_failed", message: "The image could not be decoded." },
+    ]);
+  } finally {
+    index.close();
+  }
+});
+
+it("gidx index prints the files it could not read", async () => {
+  const root = await mixedFolder();
+  let out = "";
+  const code = await main(["--folder", root, "--embedder", "scripted", "index"], {
+    stdout: (s: string) => (out += s),
+    stderr: (s: string) => (out += s),
+  });
+  assert.equal(code, 0, out);
+  assert.match(out, /2 not read, so indexed by name only:/);
+  assert.match(out, /not read: broken\.wav \(/);
+});
+
+it("a file unread because the sandbox could not start is read by the next run", async () => {
+  const root = await dir("unread-sandbox");
+  const stateDir = await dir("unread-sandbox-state");
+  await writeFile(join(root, "notes.md"), "# Notes\n\nA granite bridge.\n");
+  const index = await LocalIndex.open({
+    dir: await dir("unread-sandbox-index"),
+    embedder: new ScriptedEmbedder(),
+    fields: { folder: "string", name: "string", ext: "string", size: "number", media: "string" },
+  });
+  const getuid = process.getuid;
+  process.getuid = () => 0;
+  try {
+    const first = await serverScope(() => syncSource(index, folderSource(root, { stateDir })));
+    assert.deepEqual(first.unread, [
+      {
+        id: "notes.md",
+        code: "decode_failed",
+        message: "Parser sandbox: requires a non-root Linux user",
+      },
+    ]);
+  } finally {
+    process.getuid = getuid!;
+  }
+  try {
+    const second = await syncSource(index, folderSource(root, { stateDir }));
+    assert.equal(second.unread, undefined);
+    assert.equal(second.written, 1);
+    const { hits } = await index.find({ words: "granite", limit: 1 });
+    assert.equal(hits[0]?.id, "notes.md");
+  } finally {
+    index.close();
+  }
+});

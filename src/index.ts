@@ -31,6 +31,8 @@ export { DEFAULT_BODY_LIMIT, READABLE_MEDIA, readPutFile } from "./push.ts";
 export type {
   Anchor,
   LoadedDocument,
+  ReadProblem,
+  UnreadDocument,
   LoadedView,
   MediaKind,
   Source,

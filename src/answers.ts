@@ -169,6 +169,10 @@ export const ANSWERS = {
   sync: z.object({
     needed: z.array(z.string()).describe("The ids whose content to send."),
     job: z.string().optional().describe("The job that indexes what was sent."),
+    unread: z
+      .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
+      .optional()
+      .describe("Documents indexed by name and fields, since their content could not be read."),
     written: count,
     removed: count,
     ...embedded,

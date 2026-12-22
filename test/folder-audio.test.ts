@@ -170,7 +170,7 @@ describe("audio files in a folder source", () => {
     assert.equal((await load(source, "b.wav")).loaded.views.length, 1);
   });
 
-  it("a failing FFmpeg or a corrupt WAV is decode_failed", async () => {
+  it("a file FFmpeg or the WAV reader refuses loads with no views and says why", async () => {
     const root = await dir("fa-fail");
     const bin = await dir("fa-bin");
     await fakeFfmpeg(bin, { exitCode: 1 });
@@ -178,10 +178,9 @@ describe("audio files in a folder source", () => {
     await writeFile(join(root, "c.wav"), spokenWav("hello", { leadS: 1 }).subarray(0, 30));
     const source = folderSource(root, { env: { PATH: bin } });
     for (const id of ["a.mp3", "c.wav"]) {
-      await assert.rejects(
-        load(source, id),
-        (e: unknown) => (e as { code?: string }).code === "decode_failed",
-      );
+      const { loaded } = await load(source, id);
+      assert.deepEqual(loaded.views, []);
+      assert.equal(loaded.problem?.code, "decode_failed");
     }
   });
 

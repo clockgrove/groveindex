@@ -115,6 +115,7 @@ import {
   type SourceDocument,
   type ViewKind,
   viewKind,
+  type UnreadDocument,
 } from "./source.ts";
 import { filterTerm } from "./wire.ts";
 import {
@@ -464,6 +465,7 @@ export class LocalIndex implements Index {
       if (req.rebuild) await startOver(this.store, this.spaces, this.collection, origin);
       await this.cacheSent(req, docs);
       await this.requireVectors(changes.stale, contents, changes.previous);
+      const unread: UnreadDocument[] = [];
       const stats = await refreshTree({
         store: this.store,
         embedders: this.spaces,
@@ -478,6 +480,7 @@ export class LocalIndex implements Index {
         onProgress: this.o.onProgress,
         changes,
         skip: new Set(needed),
+        unread,
         recordBuiltFrom: needed.length === 0,
       });
       if (needed.length === 0) {
@@ -492,6 +495,7 @@ export class LocalIndex implements Index {
       if (stats.written + stats.removed > 0) await this.store.optimize();
       return {
         needed,
+        ...(unread.length > 0 && { unread }),
         written: stats.written,
         removed: stats.removed,
         embeddedImages: stats.embeddedImages,

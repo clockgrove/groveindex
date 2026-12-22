@@ -27,6 +27,7 @@ import {
   type ViewKind,
   viewKind,
   viewSha256,
+  type UnreadDocument,
 } from "./source.ts";
 import type {
   BuiltFrom,
@@ -168,6 +169,8 @@ export interface SyncResult {
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   needed: string[];
+  /** Documents indexed by name and fields, since their content could not be read. */
+  unread?: UnreadDocument[];
   /** The job that indexes what was sent, when the index queues it; the counts are then zero. */
   job?: string;
   /** The documents a job could not index. */
@@ -936,9 +939,16 @@ async function loadContent(
   doc: SourceDocument,
   includeBytes: boolean,
   leftOut?: ListingOmission[],
+  unread?: Map<string, UnreadDocument>,
 ): Promise<SyncContent | undefined> {
   try {
     const loaded = await source.load(doc, index.passageModel);
+    if (loaded.problem)
+      unread?.set(doc.id, {
+        id: doc.id,
+        code: loaded.problem.code,
+        message: loaded.problem.message,
+      });
     return {
       sha256: loaded.sha256 ?? sha256Hex(loaded.bytes),
       views: loaded.views.map((v) => syncView(v, includeBytes)),
@@ -969,6 +979,7 @@ export async function syncSource(
   const described = await index.describe();
   if (source.staysLocal === true) assertKeepsLocal(described);
   const leftOut: ListingOmission[] = [];
+  const unread = new Map<string, UnreadDocument>();
   const collect = (item: ListingOmission) => leftOut.push(item);
   const docs = await source.list(collect, collect);
   // The first request carries no content, so a gated transcriber's refusal could come only after
@@ -1006,7 +1017,7 @@ export async function syncSource(
           },
         );
       }
-      const loaded = await loadContent(index, source, doc, true, leftOut);
+      const loaded = await loadContent(index, source, doc, true, leftOut, unread);
       if (loaded === undefined) byId.delete(id);
       else content.set(id, loaded);
     }
@@ -1022,6 +1033,7 @@ export async function syncSource(
     if (o.transcriber !== undefined) request.transcriber = o.transcriber;
     result = await index.sync(request);
     if (result.job !== undefined) jobs.push(result.job);
+    for (const item of result.unread ?? []) unread.set(item.id, item);
     total.written += result.written;
     total.removed += result.removed;
     total.embeddedImages += result.embeddedImages;
@@ -1054,6 +1066,7 @@ export async function syncSource(
     }
   }
   if (leftOut.length) total.leftOut = leftOut;
+  if (unread.size) total.unread = [...unread.values()];
   return { ...total, needed: result.needed };
 }
 

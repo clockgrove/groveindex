@@ -301,7 +301,12 @@ export function runFfmpeg(
     child.on("error", (cause) =>
       finish(
         fail(`FFmpeg could not be started: ${cause.message}`, {
-          details: { ffmpeg, exitCode: null, stderr: stderr.slice(-STDERR_KEEP) },
+          details: {
+            ffmpeg,
+            exitCode: null,
+            started: false,
+            stderr: stderr.slice(-STDERR_KEEP),
+          },
           cause,
         }),
       ),

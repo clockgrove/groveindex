@@ -2265,6 +2265,25 @@
             "description": "The job that indexes what was sent.",
             "type": "string"
           },
+          "unread": {
+            "description": "Documents indexed by name and fields, since their content could not be read.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "code", "message"]
+            }
+          },
           "written": {
             "type": "integer",
             "minimum": 0,

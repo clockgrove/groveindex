@@ -126,17 +126,23 @@ function memoryFilter(browser = false) {
   ]);
 }
 
-function failure(reason: string, cause?: unknown) {
+function failure(reason: string, cause?: unknown, started = true) {
   return new GroveIndexError("decode_failed", `Parser sandbox: ${reason}`, {
-    details: { reason },
+    details: { reason, ...(!started && { started }) },
     cause,
   });
 }
 
+/** Whether the decoder or its sandbox never ran, which says nothing about the file. */
+export const neverStarted = (error: unknown): boolean =>
+  error instanceof GroveIndexError &&
+  error.code === "decode_failed" &&
+  error.details.started === false;
+
 /** The parent supplies a trusted binary, input bytes and optionally an empty private frame directory. */
 export async function runSandbox(command: string, args: string[], options: Options = {}) {
   if (process.platform !== "linux" || !process.getuid?.()) {
-    throw failure("requires a non-root Linux user");
+    throw failure("requires a non-root Linux user", undefined, false);
   }
   const filter = memoryFilter(options.browser);
   let dir: string | undefined;
@@ -254,7 +260,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
     }
   } catch (cause) {
     if (cause instanceof GroveIndexError) throw cause;
-    throw failure("could not start", cause);
+    throw failure("could not start", cause, false);
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true });
   }
@@ -294,7 +300,7 @@ function execute(argv: string[], options: Options, filterFd: number) {
     const output = collect(stdout, 512 * MiB);
     const diagnostics = collect(stderr, 16 * MiB);
     child.on("error", (cause) => {
-      stopped ??= failure("could not start", cause);
+      stopped ??= failure("could not start", cause, false);
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
@@ -310,7 +316,7 @@ function execute(argv: string[], options: Options, filterFd: number) {
         return reject(failure(`terminated (${signal ?? code})`, { stderr, stdoutBytes }));
       }
       if (code && /^(prlimit|unshare|bwrap|\/env):/.test(stderr)) {
-        return reject(failure("could not start", stderr));
+        return reject(failure("could not start", stderr, false));
       }
       accept({ code, stdout: Buffer.concat(output), stderr });
     });

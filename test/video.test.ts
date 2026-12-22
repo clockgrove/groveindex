@@ -186,15 +186,14 @@ describe("video files in a folder source", () => {
     );
   });
 
-  it("fails with decode_failed when FFmpeg does not know the file", async () => {
+  it("loads a file FFmpeg does not know with no views, and says why", async () => {
     const { root, source } = await setup({ "clip.mp4": CLIP });
     await writeFile(join(root, "other.mp4"), "x");
     const doc = (await source.list()).find((d) => d.id === "other.mp4");
     assert.ok(doc);
-    await assert.rejects(
-      () => source.load(doc),
-      (e: { code?: string }) => e.code === "decode_failed",
-    );
+    const loaded = await source.load(doc);
+    assert.deepEqual(loaded.views, []);
+    assert.equal(loaded.problem?.code, "decode_failed");
   });
 
   it("loads a video with no views, marked in its version, when no FFmpeg is found", async () => {
