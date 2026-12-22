@@ -14,13 +14,13 @@ export interface StandInFrame {
 export interface StandInVideo {
   /** The duration FFmpeg reports; `N/A` when absent. */
   durationS?: number;
-  /** Whether the probe lists a video stream; frames are written only then. */
+  /** Whether the file has a video stream; frames are written only then. */
   video: boolean;
   /** Text the audio stream says, as a WAV; no audio stream when absent. */
   speech?: string;
   /** Seconds of silence before the speech. */
   leadS?: number;
-  /** Whether the probe also lists cover art, which is not a video stream. */
+  /** Whether the file also has cover art, which is not a video stream. */
   cover?: boolean;
   frames?: StandInFrame[];
 }

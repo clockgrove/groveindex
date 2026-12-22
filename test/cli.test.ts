@@ -593,7 +593,7 @@ describe("gidx serve blob source flags", () => {
       assert.equal(bad.code, 1);
       assert.match(bad.stderr, /invalid_input|Unknown speech model "nope"/);
       const whisper = JSON.parse((await gidx(args)).stdout).baseline.pieces.speech;
-      assert.equal(whisper.title, "Whisper large-v3-turbo speech model");
+      assert.equal(whisper.title, "Whisper large-v3 turbo");
       const parakeet = JSON.parse(
         (await gidx([...args, "--speech", "parakeet-tdt-0.6b-v2"])).stdout,
       ).baseline.pieces.speech;

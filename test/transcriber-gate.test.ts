@@ -19,6 +19,7 @@ import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "..
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
 import type { AudioInput, Transcriber, Transcript } from "@clockgrove/groveconvert/media";
+import { spokenWav } from "./helpers/wav.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { MEDIA_FIELDS, mediaSource } from "./helpers/media.ts";
 
@@ -29,7 +30,7 @@ process.env[KEY_VARIABLE] = TEST_KEY;
 const NOTE: PutDocument = { id: "note", markdown: "a note on the harbour" };
 const TALK: PutDocument = {
   id: "talk",
-  bytes: Buffer.from("the harbour master describes the foghorn").toString("base64"),
+  bytes: Buffer.from(spokenWav("the harbour master describes the foghorn")).toString("base64"),
   mediaType: "audio/wav",
 };
 

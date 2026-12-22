@@ -16,6 +16,7 @@ import { openClient } from "./helpers/client.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Store } from "../src/store.ts";
+import { spokenWav } from "./helpers/wav.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { jsonIndex } from "./helpers/json-index.ts";
 import {
@@ -346,7 +347,7 @@ for (const backend of ["local", "json", "server"] as const) {
           view: "window-0",
           kind: "audio",
           anchor: WINDOWS[0],
-          audio: bytes(WINDOW_LINES[0].join("\n")),
+          audio: spokenWav(WINDOW_LINES[0].join("\n")),
         },
       ]);
       await syncSource(a.index, media.source);

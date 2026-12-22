@@ -93,7 +93,7 @@ export class ScriptedAudioEmbedder implements Embedder {
 
 /**
  * A deterministic transcriber for offline tests: each non-empty line of what the audio says is one
- * segment, `segmentS` seconds after the line before it in the same piece.
+ * segment, from the start of the piece it is first heard in, `segmentS` seconds after the line before it there.
  */
 export class ScriptedTranscriber implements Transcriber {
   readonly id = "scripted-transcriber";
@@ -125,7 +125,7 @@ export class ScriptedTranscriber implements Transcriber {
       open = undefined;
     };
     for await (const { samples, sampleRate, startS = 0 } of piecesOf(audio)) {
-      if (Math.abs(startS - endS) > 1 / sampleRate) close();
+      if (Math.abs(startS - endS) > 1 / sampleRate || open?.text === "") close();
       const [first = "", ...rest] = heardSamples(samples).split("\n");
       const runsOn = open !== undefined && first !== "";
       open ??= { startS, text: "" };

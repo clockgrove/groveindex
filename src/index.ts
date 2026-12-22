@@ -51,7 +51,7 @@ export type {
   Transcript,
   TranscriptSegment,
 } from "./transcriber.ts";
-export { resolveFfmpeg } from "./media.ts";
+export { type FfmpegLookup, resolveFfmpeg } from "./media.ts";
 export { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 export { loadSiglip2 } from "./siglip2.ts";
 export { loadTextModel, loadReranker } from "./text-model.ts";

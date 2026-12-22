@@ -73,6 +73,8 @@ interface Options {
   /** Most bytes the parser may write to `outputDir`. */
   maxOutputBytes?: number;
   signal?: AbortSignal;
+  /** The parser's whole environment. Default none. */
+  env?: Record<string, string>;
   runtime?: { files: [string, string][]; links: [string, string][] };
 }
 
@@ -256,6 +258,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
       "--",
       "/env",
       "-i",
+      ...Object.entries(options.env ?? {}).map(([name, value]) => `${name}=${value}`),
       "/parser",
       ...args,
     ];

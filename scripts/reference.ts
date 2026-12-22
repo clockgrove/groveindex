@@ -5,7 +5,8 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const root = join(import.meta.dirname, "..");
 export const PAGE = join(root, "docs/reference.md");
@@ -28,10 +29,10 @@ const SECTIONS: [title: string, places: string[]][] = [
   ],
   ["Folders and the state folder", ["surface", "paths"]],
   ["Embedders and transcribers", ["embedder", "transcriber", "local-endpoint", "scripted"]],
-  ["Local models", ["siglip2", "text-model", "clap", "whisper", "sherpa", "speech", "device"]],
+  ["Local models", ["siglip2", "text-model", "clap", "speech", "device"]],
   ["Model setup", ["setup", "download", "model-manifest", "baseline"]],
   ["Hosted embedders", ["hosted/"]],
-  ["Audio", ["audio"]],
+  ["Audio and video", ["media"]],
   [
     "Stores and collections",
     ["store", "memory-store", "open-store", "collections", "blob-source", "index-format"],
@@ -89,11 +90,16 @@ export function readExports(): { exports: Declaration[]; declared: Set<string> }
     ]);
     const files = new Map<string, string>();
     const read = (file: string) => {
-      if (!files.has(file)) files.set(file, readFileSync(join(out, `${file}.d.ts`), "utf8"));
+      if (!files.has(file))
+        files.set(file, readFileSync(`${isAbsolute(file) ? file : join(out, file)}.d.ts`, "utf8"));
       return files.get(file)!;
     };
+    // A file of the package by its path in `src`, one of another package by its full path.
     const resolve = (from: string, to: string) =>
-      posix.join(posix.dirname(from), to).replace(/\.[tj]s$/, "");
+      (to.startsWith(".")
+        ? posix.join(posix.dirname(from), to)
+        : fileURLToPath(import.meta.resolve(to)).replaceAll("\\", "/")
+      ).replace(/\.[tj]s$/, "");
     const lookUp = (file: string, name: string): Declaration => {
       const own = declarations(read(file)).get(name);
       if (own) return { name, file, ...own };
@@ -101,7 +107,9 @@ export function readExports(): { exports: Declaration[]; declared: Set<string> }
         /^(?:export|import) (?:type )?\{([^}]*)\} from "(.+)";/gm,
       ))
         if (names!.split(",").some((n) => n.replace("type ", "").trim() === name))
-          return lookUp(resolve(file, from!), name);
+          return isAbsolute(resolve(file, from!)) && !isAbsolute(file)
+            ? { ...lookUp(resolve(file, from!), name), file }
+            : lookUp(resolve(file, from!), name);
       throw new Error(`${file} does not declare ${name}`);
     };
     const exportsOf = (file: string): Declaration[] => {
@@ -118,15 +126,15 @@ export function readExports(): { exports: Declaration[]; declared: Set<string> }
             .split(",")
             .map((n) => n.replace("type ", "").trim())
             .filter(Boolean)
-            .map((n) => lookUp(resolve(file, from!), n)),
+            .map((n) => lookUp(from!.startsWith(".") ? resolve(file, from!) : file, n)),
         ),
         ...stars.flatMap((m) => exportsOf(resolve(file, m[1]!))),
       ];
     };
     const found = new Map(exportsOf("index").map((d) => [d.name, d]));
     const declared = new Set<string>();
-    for (const source of files.values())
-      for (const name of declarations(source).keys()) declared.add(name);
+    for (const [file, source] of files)
+      if (!isAbsolute(file)) for (const name of declarations(source).keys()) declared.add(name);
     return { exports: [...found.values()], declared };
   } finally {
     rmSync(out, { recursive: true, force: true });

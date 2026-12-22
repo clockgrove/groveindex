@@ -1753,21 +1753,21 @@ class ScriptedEmbedder implements Embedder {
 ### ScriptedTranscriber
 
 ```ts
-/** A deterministic transcriber for offline tests: each non-empty line of a clip's UTF-8 text is one segment. */
+/**
+ * A deterministic transcriber for offline tests: each non-empty line of what the audio says is one
+ * segment, from the start of the piece it is first heard in, `segmentS` seconds after the line before it there.
+ */
 class ScriptedTranscriber implements Transcriber {
   readonly id = "scripted-transcriber";
-  readonly revision = "1";
+  readonly revision = "2";
+  readonly paid = false;
+  readonly leavesMachine = false;
   constructor(options?: {
     segmentS?: number;
   });
-  /** The `xx` of a `[lang:xx]` marker in what the clip says; the marker stays in the segment text. */
-  detectLanguage(audio: Uint8Array): Promise<string | undefined>;
-  transcribe(
-    audio: Uint8Array,
-    _options?: {
-      language?: string;
-    },
-  ): Promise<TranscriptSegment[]>;
+  /** The `xx` of a `[lang:xx]` marker in what the audio says; the marker stays in the segment text. */
+  detectLanguage(audio: AudioInput): Promise<string | undefined>;
+  transcribe(audio: AudioInput): Promise<Transcript>;
 }
 ```
 
@@ -1803,6 +1803,25 @@ function localTextEmbedder({
 ```ts
 /** Normalise to unit length in place-safe fashion (zero vectors stay zero). */
 function normalize(v: Float32Array): Float32Array;
+```
+
+### AudioInput
+
+```ts
+/** Whole audio, or pieces in order, at any sample rate: the transcriber resamples. Pieces that touch are joined; a gap stays a gap. */
+type AudioInput = AudioSamples | AsyncIterable<AudioSamples> | Iterable<AudioSamples>;
+```
+
+### AudioSamples
+
+```ts
+/** Mono samples from -1 to 1. */
+interface AudioSamples {
+  samples: Float32Array;
+  sampleRate: number;
+  /** Where the first sample sits in the recording. Default 0. */
+  startS?: number;
+}
 ```
 
 ### Embedder
@@ -1922,55 +1941,68 @@ interface LocalTextOptions {
 }
 ```
 
+### TranscribeOptions
+
+```ts
+interface TranscribeOptions {
+  /** Skips detection. */
+  language?: string;
+  /** Checked at least between the pieces a model processes. */
+  signal?: AbortSignal;
+  /** Called as work advances, with the seconds of audio done so far. */
+  onProgress?: (progress: { audioS: number }) => void;
+}
+```
+
 ### Transcriber
 
 ```ts
-/** A transcriber turns encoded audio into timed text. */
 interface Transcriber {
-  /** Stable name of the model. */
   readonly id: string;
-  /** The pinned revision of the model, or a version for scripted transcribers. */
+  /** Changes whenever the output may change: the model's files, or how audio is cut and joined. */
   readonly revision: string;
-  /** Each call costs money. */
-  readonly paid?: boolean;
-  /** The audio is sent off this machine. */
-  readonly leavesMachine?: boolean;
-  /** Transcribes the clip; `language` is the code spoken in it (e.g. "en"), when known. */
-  transcribe(
-    audio: Uint8Array,
+  readonly paid: boolean;
+  readonly leavesMachine: boolean;
+  readonly retention?: Retention;
+  /** Without `language`, detects it once from the lead when the model can. */
+  transcribe(audio: AudioInput, options?: TranscribeOptions): Promise<Transcript>;
+  detectLanguage?(
+    audio: AudioInput,
     options?: {
-      language?: string;
+      signal?: AbortSignal;
     },
-  ): Promise<TranscriptSegment[]>;
-  /** The language code spoken in the clip (e.g. "en"), or undefined when the model cannot tell. */
-  detectLanguage?(audio: Uint8Array): Promise<string | undefined>;
+  ): Promise<string | undefined>;
+  /** For a service that takes the original file, which is smaller than decoded audio. */
+  transcribeFile?(source: MediaSource, options?: TranscribeOptions): Promise<Transcript>;
+}
+```
+
+### Transcript
+
+```ts
+interface Transcript {
+  segments: TranscriptSegment[];
+  /** The language given or detected, such as "en". */
+  language?: string;
+  /** Seconds of audio transcribed. */
+  audioS: number;
+  warnings: TranscriptWarning[];
 }
 ```
 
 ### TranscriptSegment
 
 ```ts
-/** One stretch of transcribed speech, in seconds from the start of the audio. */
+/** Plain text, never Markdown. Times are on the recording's timeline. */
 interface TranscriptSegment {
   startS: number;
   endS: number;
   text: string;
+  speaker?: string;
 }
 ```
 
 ## Local models
-
-### DEFAULT_SPEECH_MODEL
-
-```ts
-const DEFAULT_SPEECH_MODEL: SpeechModelId;
-```
-
-### SPEECH_MODELS
-
-```ts
-const SPEECH_MODELS: readonly ["whisper-large-v3-turbo", "parakeet-tdt-0.6b-v2"];
-```
 
 ### chooseSpeech
 
@@ -1988,6 +2020,19 @@ function chooseSpeech(modelsDir: string, id: string): Promise<void>;
 function chosenSpeech(modelsDir: string): Promise<SpeechModelId>;
 ```
 
+### installSpeechModel
+
+```ts
+/** Downloads what is missing. The only call here that opens a connection. */
+function installSpeechModel(
+  options: ModelLocation & {
+    /** Called as each file arrives, with its bytes so far and its size. */
+    onProgress?: (p: InstallProgress) => void;
+    signal?: AbortSignal;
+  },
+): Promise<void>;
+```
+
 ### loadClap
 
 ```ts
@@ -2003,23 +2048,6 @@ function loadClap(
     audioDtype?: "fp32" | "q8";
   },
 ): Promise<Embedder>;
-```
-
-### loadParakeet
-
-```ts
-/**
- * Parakeet TDT on sherpa-onnx-node: Silero VAD cuts speech spans, each span is decoded, and every
- * sentence becomes a segment. English only, so `language` is ignored and there is no `detectLanguage`.
- * The native module and models load on the first call.
- */
-function loadParakeet(
-  modelsDir: string,
-  manifest?: ModelManifest,
-  options?: {
-    vad?: ModelManifest;
-  },
-): Promise<Transcriber>;
 ```
 
 ### loadReranker
@@ -2050,17 +2078,7 @@ function loadSiglip2(
 ### loadSpeech
 
 ```ts
-function loadSpeech(
-  id: string,
-  modelsDir: string,
-  options?: {
-    platform?: {
-      platform: string;
-      arch: string;
-    };
-    language?: string;
-  },
-): Promise<Transcriber>;
+function loadSpeech(id: string, modelsDir: string): Promise<Transcriber>;
 ```
 
 ### loadTextModel
@@ -2075,34 +2093,6 @@ function loadTextModel(
     embedQueries(texts: string[]): Promise<Float32Array[]>;
   }
 >;
-```
-
-### loadWhisper
-
-```ts
-/**
- * Whisper on Transformers.js (default dtypes: encoder fp32, decoder int8), remote models off. Loads on the first call.
- * A call transcribes as its `language`, else the loader's `options.language`, else names none and
- * Transformers.js assumes English. `detectLanguage` reads the model's own language token from the first 30 s.
- */
-function loadWhisper(
-  modelsDir: string,
-  manifest?: ModelManifest,
-  options?: {
-    platform?: {
-      platform: string;
-      arch: string;
-    };
-    language?: string;
-  },
-): Promise<Transcriber>;
-```
-
-### speechManifests
-
-```ts
-/** Every manifest the model needs to run. */
-function speechManifests(id: string): ModelManifest[];
 ```
 
 ### withDevice
@@ -2133,12 +2123,6 @@ type Providers = Record<
 >;
 ```
 
-### SpeechModelId
-
-```ts
-type SpeechModelId = (typeof SPEECH_MODELS)[number];
-```
-
 ## Model setup
 
 ### CLAP_MANIFEST
@@ -2153,34 +2137,16 @@ const CLAP_MANIFEST: ModelManifest;
 const MODEL_MANIFEST: ModelManifest;
 ```
 
-### PARAKEET_MANIFEST
-
-```ts
-const PARAKEET_MANIFEST: ModelManifest;
-```
-
 ### RERANKER_MANIFEST
 
 ```ts
 const RERANKER_MANIFEST: ModelManifest;
 ```
 
-### SILERO_VAD_MANIFEST
-
-```ts
-const SILERO_VAD_MANIFEST: ModelManifest;
-```
-
 ### TEXT_MANIFEST
 
 ```ts
 const TEXT_MANIFEST: ModelManifest;
-```
-
-### WHISPER_MANIFEST
-
-```ts
-const WHISPER_MANIFEST: ModelManifest;
 ```
 
 ### modelFolder
@@ -2236,6 +2202,8 @@ interface ModelFile {
   sha256: string;
   /** Size in bytes; pinned with the hash. */
   bytes: number;
+  /** Where it is fetched from, in order; absent for the manifest's own repository and mirror. */
+  urls?: readonly string[];
 }
 ```
 
@@ -2243,13 +2211,15 @@ interface ModelFile {
 
 ```ts
 interface ModelManifest {
+  /** The name of its folder in the models folder. */
   id: string;
-  repo: string;
+  /** The Hugging Face repository; absent when each file names its own `urls`. */
+  repo?: string;
   /** The Hugging Face commit the weights are pinned to; empty while not pinned. */
   revision: string;
   /** Vector size; absent for a model that makes text, not vectors. */
   dimension?: number;
-  primaryBase: string;
+  primaryBase?: string;
   /** The release that mirrors the files; absent when one is over the 2 GiB a release file may have. */
   mirrorBase?: string;
   files: ModelFile[];
@@ -2500,69 +2470,23 @@ interface Units {
 }
 ```
 
-## Audio
-
-### AUDIO_EXTENSIONS
-
-```ts
-const AUDIO_EXTENSIONS: ReadonlySet<string>;
-```
-
-### audioWindows
-
-```ts
-function audioWindows(
-  samples: Float32Array,
-  rate?: number,
-  windowS?: number,
-): {
-  startS: number;
-  endS: number;
-  samples: Float32Array;
-}[];
-```
-
-### decodeAudio
-
-```ts
-function decodeAudio(
-  bytes: Uint8Array,
-  o: {
-    ffmpeg: string | null;
-  },
-): Promise<Float32Array>;
-```
-
-### decodeWav
-
-```ts
-function decodeWav(bytes: Uint8Array): {
-  sampleRate: number;
-  channels: Float32Array[];
-};
-```
-
-### encodeWav
-
-```ts
-function encodeWav(samples: Float32Array, sampleRate?: number): Uint8Array;
-```
-
-### isWav
-
-```ts
-function isWav(bytes: Uint8Array): boolean;
-```
+## Audio and video
 
 ### resolveFfmpeg
 
 ```ts
 /** An FFmpeg: the named one, else the first on PATH, else the build `gidx setup` installed in the models folder. */
-function resolveFfmpeg(o?: {
+function resolveFfmpeg(o?: FfmpegLookup): string | null;
+```
+
+### FfmpegLookup
+
+```ts
+interface FfmpegLookup {
   ffmpeg?: string;
   env?: NodeJS.ProcessEnv;
   modelsDir?: string;
-}): string | null;
+}
 ```
 
 ## Stores and collections

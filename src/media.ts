@@ -26,7 +26,6 @@ import {
   mediaHeadBytes,
   mediaKind,
   parseCaptions,
-  probeMedia,
   mediaRevision,
   videoFrames,
 } from "@clockgrove/groveconvert/media";
@@ -121,6 +120,8 @@ export const sandboxRunner =
       maxOutputBytes,
       timeoutMs,
       ...(signal && { signal }),
+      // The static build setup installs crashes on a transport stream if it loads the host's gconv modules.
+      env: { GCONV_PATH: "/nonexistent" },
     });
     return { code, stderr };
   };
@@ -194,8 +195,7 @@ export async function mediaOf(path: string): Promise<"audio" | "video" | undefin
   try {
     const head = new Uint8Array(mediaHeadBytes);
     const { bytesRead } = await file.read(head);
-    const read = mediaKind(path, head.subarray(0, bytesRead));
-    return read === "unsure" ? undefined : read;
+    return mediaKind(path, head.subarray(0, bytesRead));
   } finally {
     await file.close();
   }
@@ -203,7 +203,14 @@ export async function mediaOf(path: string): Promise<"audio" | "video" | undefin
 
 /** The samples of an audio view, which holds a WAV. */
 export const viewSamples = (wav: Uint8Array): Promise<AudioSamples> =>
-  reading(() => decodeAudio({ bytes: wav }, { sampleRate: AUDIO_RATE }));
+  reading(() => decodeAudio({ bytes: wav }, { sampleRate: AUDIO_RATE })).catch((error) => {
+    if (!(error instanceof GroveIndexError) || error.details.reason !== "ffmpeg_missing")
+      throw error;
+    throw new GroveIndexError("invalid_input", "An audio view must hold a WAV.", {
+      hint: "Index the file through a folder, a feed or `gidx put`, which decode it, or send WAV.",
+      cause: error,
+    });
+  });
 
 /** The sound of an audio or video file, or of its first `maxS` seconds, as an audio view holds it. */
 export const soundOf = (
@@ -247,14 +254,16 @@ async function videoViews(
   options: MediaOptions,
   { sceneThreshold, frameEveryS }: Required<VideoOptions>,
 ): Promise<LoadedView[]> {
-  const { audio, video } = await probeMedia(source, options);
   const views: LoadedView[] = [];
-  if (video) {
-    const frames = videoFrames(source, { ...options, sceneThreshold, everyS: frameEveryS });
-    for await (const { startS, endS, image } of frames)
-      views.push({ view: `f${views.length}`, anchor: { startS, endS }, image });
+  const frames = videoFrames(source, { ...options, sceneThreshold, everyS: frameEveryS });
+  for await (const { startS, endS, image } of frames)
+    views.push({ view: `f${views.length}`, anchor: { startS, endS }, image });
+  try {
+    return [...views, ...(await audioViews(source, options))];
+  } catch (error) {
+    if (error instanceof ConvertError && error.details.reason === "no_audio") return views;
+    throw error;
   }
-  return audio ? [...views, ...(await audioViews(source, options))] : views;
 }
 
 /** What a media document's version says of how it is read, so it is read again when that changes. */

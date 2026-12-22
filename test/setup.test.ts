@@ -559,7 +559,7 @@ describe("setup", () => {
     assert.ok(requested.some((p) => p.startsWith(`${PARAKEET_MANIFEST.id}/`)));
     assert.ok(requested.some((p) => p.startsWith(`${SILERO_VAD_MANIFEST.id}/`)));
     const ready = await baselineReadiness(models, { pins: { ...base.pins, models: models2 } });
-    assert.equal(ready.pieces.speech.title, "Parakeet TDT 0.6B v2 speech model (English)");
+    assert.equal(ready.pieces.speech.title, "Parakeet TDT 0.6B v2");
     assert.equal(ready.pieces.speech.version, PARAKEET_MANIFEST.revision);
     assert.equal(ready.pieces.speech.bytes, 661288526 + 1807522);
     assert.equal(ready.pieces.speech.installed, false);

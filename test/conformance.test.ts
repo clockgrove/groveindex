@@ -34,7 +34,7 @@ describe("package root", () => {
       "ScriptedEmbedder",
       "loadSiglip2",
       "loadClap",
-      "loadWhisper",
+      "loadSpeech",
       "setupModel",
       "pinnedDownload",
       "GroveIndexError",

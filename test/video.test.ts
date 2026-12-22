@@ -78,7 +78,7 @@ describe("video files in a folder source", () => {
     assert.ok(vf.includes("isnan(prev_selected_t)"), vf);
     assert.ok(vf.includes("gte(t-prev_selected_t,10)"), vf);
     assert.ok(vf.includes("showinfo"), vf);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 2);
     for (const a of calls) assert.equal(a[a.indexOf("-i") + 1]?.endsWith("clip.mp4"), true);
   });
 
@@ -167,7 +167,7 @@ describe("video files in a folder source", () => {
   });
 
   it("makes frames only for a video with no audio stream, and audio only without video", async () => {
-    const { source, stand } = await setup({
+    const { source } = await setup({
       "silent.mp4": { ...CLIP, speech: undefined },
       "radio.mkv": { durationS: 3, video: false, cover: true, speech: "on air" },
     });
@@ -176,8 +176,7 @@ describe("video files in a folder source", () => {
       silent.loaded.views.map((v) => v.view),
       ["f0", "f1", "f2"],
     );
-    const calls = await stand.log();
-    assert.equal(calls.filter((a) => a.includes("0:a:0")).length, 0);
+    assert.equal(silent.loaded.problem, undefined);
     const radio = await load(source, "radio.mkv");
     assert.deepEqual(
       radio.loaded.views.map((v) => v.view),
