@@ -317,6 +317,18 @@ The round trip also lists the collections under its prefix with `listCollections
 
 The workflow `.github/workflows/search-remote.yml` runs this round trip by hand (`workflow_dispatch`) against a Cloudflare R2 bucket. It reads the secrets `R2_ACCOUNT_ID` (the endpoint is `https://<account id>.r2.cloudflarestorage.com`, region `auto`), `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`; the key needs object read and write on the bucket. It writes under `groveindex-ci/<run id>-<run attempt>`. Its last step runs whether the round trip passed or failed: it deletes every object left under that prefix and fails if any remains.
 
+## Cloudflare container
+
+`.github/workflows/container-bench.yml` measures the [Cloudflare template](deploy.md#on-cloudflare) on Cloudflare, by hand. It has not been run yet, so there are no numbers here.
+
+- **Collection.** 100,000 documents in R2: 60,000 texts of three passages and 40,000 images, so 180,000 text and 40,000 image vectors. Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. An image's vector lies between those of two of 64 drawn pictures. The rankings mean nothing; the sizes and the work are those of a real collection. `node bench/container/build.ts` builds it once and keeps it for later runs.
+- **Spaces.** The full image loads SigLIP 2, MiniLM and CLAP, and embeds the queries itself. The slim image embeds words through `cloudflare/qwen/qwen3-embedding-0.6b`.
+- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. Each container size runs words, then one image `like`. The ceiling is a p95 of 1,000 ms, and the smallest size within it is the one to use.
+- **Cold starts.** The container sleeps after a minute without requests. Five times it is woken by a search, and five times by `warm`, which is followed by a search once `/readyz` answers.
+- **Commits.** `node scripts/measure-commit.ts` times each commit of one table of 100,000 rows with their vectors. The longest must stay under the writer lease's 60 seconds.
+
+The workflow reads the secrets of [the remote store round trip](#remote-store-round-trip), and three for an account of its own: `BENCH_CLOUDFLARE_API_TOKEN` (Workers Scripts, Containers and R2 edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID`. The bucket must be in that account. The run deletes both Workers when it ends.
+
 ## Hand-run workflows
 
-`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Two hand-run workflows are installed under `.github/workflows/`: `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), and `media-bench.yml` runs the media bench once per CLAP dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Three hand-run workflows are installed under `.github/workflows/`: `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), `container-bench.yml` measures the Cloudflare template (see above), and `media-bench.yml` runs the media bench once per CLAP dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
