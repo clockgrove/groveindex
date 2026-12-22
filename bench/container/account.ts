@@ -1,10 +1,12 @@
 /**
  * Prepares the bench's Cloudflare account: creates its bucket if missing and writes the settings the
  * later steps read to `$GITHUB_ENV`. R2 takes an API token as S3 credentials: the token's id is the
- * access key, and the SHA-256 of its value is the secret key.
+ * access key, and the SHA-256 of its value is the secret key. It also embeds one word through the
+ * AI Gateway, so a token or gateway that cannot do that stops the run here.
  */
 import { createHash } from "node:crypto";
 import { appendFile } from "node:fs/promises";
+import { HOSTED } from "./build.ts";
 
 const API = "https://api.cloudflare.com/client/v4";
 export const BUCKET = "groveindex-bench";
@@ -20,14 +22,22 @@ export async function prepare(
   }
   const token = env.CLOUDFLARE_API_TOKEN as string;
   const account = `/accounts/${env.CLOUDFLARE_ACCOUNT_ID}`;
-  const call = async (path: string, body?: unknown) => {
+  const call = async (path: string, body?: unknown, headers?: Record<string, string>) => {
     const response = await fetcher(API + path, {
       method: body === undefined ? "GET" : "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...headers },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
-    const { result } = (await response.json().catch(() => ({}))) as { result?: { id?: string } };
-    return { status: response.status, id: response.ok ? result?.id : undefined };
+    const { result, errors } = (await response.json().catch(() => ({}))) as {
+      result?: { id?: string };
+      errors?: { code?: number; message?: string }[];
+    };
+    const why = (errors ?? []).map((e) => ` (${e.code}: ${e.message})`).join("");
+    return {
+      status: response.status,
+      id: response.ok ? result?.id : undefined,
+      failure: `${response.status}${why}`,
+    };
   };
 
   // A token belongs to an account or to a user, and only its own endpoint knows it.
@@ -39,9 +49,18 @@ export async function prepare(
   const found = await call(`${account}/r2/buckets/${BUCKET}`);
   if (found.status === 404) {
     const made = await call(`${account}/r2/buckets`, { name: BUCKET });
-    if (made.status !== 200) throw new Error(`Creating the bucket failed with ${made.status}`);
+    if (made.status !== 200) throw new Error(`Creating the bucket failed with ${made.failure}`);
   } else if (found.status !== 200) {
-    throw new Error(`Reading the bucket failed with ${found.status}: the token needs R2 edit`);
+    throw new Error(`Reading the bucket failed with ${found.failure}: the token needs R2 edit`);
+  }
+
+  const model = `@cf/${HOSTED.vendor}/${HOSTED.model}`;
+  const gateway = { "cf-aig-gateway-id": env.CLOUDFLARE_GATEWAY_ID as string };
+  const embedded = await call(`${account}/ai/run/${model}`, { text: ["lantern"] }, gateway);
+  if (embedded.status !== 200) {
+    throw new Error(
+      `Embedding through the AI Gateway failed with ${embedded.failure}: the token needs AI Gateway run, and the gateway must exist`,
+    );
   }
 
   return {

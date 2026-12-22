@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUCKET, prepare } from "../bench/container/account.ts";
 
+const EMBED = "POST /accounts/acct/ai/run/@cf/qwen/qwen3-embedding-0.6b";
 const env = {
   CLOUDFLARE_API_TOKEN: "abc",
   CLOUDFLARE_ACCOUNT_ID: "acct",
@@ -25,6 +26,7 @@ test("the bench creates its bucket once and derives the S3 keys from the token",
     "GET /user/tokens/verify": [200, { id: "token-id" }],
     [`GET /accounts/acct/r2/buckets/${BUCKET}`]: [404],
     "POST /accounts/acct/r2/buckets": [200, {}],
+    [EMBED]: [200, {}],
   });
   assert.deepEqual(await prepare(env, user.fetcher), {
     BENCH_REMOTE_BUCKET: BUCKET,
@@ -38,12 +40,13 @@ test("the bench creates its bucket once and derives the S3 keys from the token",
   const owned = cloudflare({
     "GET /accounts/acct/tokens/verify": [200, { id: "account-token" }],
     [`GET /accounts/acct/r2/buckets/${BUCKET}`]: [200, {}],
+    [EMBED]: [200, {}],
   });
   assert.equal((await prepare(env, owned.fetcher)).AWS_ACCESS_KEY_ID, "account-token");
-  assert.ok(!owned.calls.some((call) => call.startsWith("POST")));
+  assert.ok(!owned.calls.includes("POST /accounts/acct/r2/buckets"));
 });
 
-test("the bench stops at once on a missing secret, a refused token or no access to R2", async () => {
+test("the bench stops at once on a missing secret, a refused token, or no access to R2 or the gateway", async () => {
   const none = cloudflare({});
   await assert.rejects(
     prepare({ ...env, CLOUDFLARE_GATEWAY_ID: "" }, none.fetcher),
@@ -53,4 +56,9 @@ test("the bench stops at once on a missing secret, a refused token or no access 
   await assert.rejects(prepare(env, none.fetcher), /does not accept/);
   const verified = cloudflare({ "GET /user/tokens/verify": [200, { id: "t" }] });
   await assert.rejects(prepare(env, verified.fetcher), /needs R2 edit/);
+  const stored = cloudflare({
+    "GET /user/tokens/verify": [200, { id: "t" }],
+    [`GET /accounts/acct/r2/buckets/${BUCKET}`]: [200, {}],
+  });
+  await assert.rejects(prepare(env, stored.fetcher), /AI Gateway failed with 403/);
 });
