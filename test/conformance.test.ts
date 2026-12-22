@@ -22,7 +22,7 @@ describe("package root", () => {
     for (const name of [
       "openIndex",
       "LocalIndex",
-      "RemoteIndex",
+      "GroveIndexClient",
       "startServer",
       "findAcross",
       "syncSource",

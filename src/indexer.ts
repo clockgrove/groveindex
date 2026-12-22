@@ -122,6 +122,16 @@ export const embedderRecord = (e: Embedder): EmbedderRecord => ({
 });
 
 export { embedderKey } from "./embedder.ts";
+import { modalityOf } from "./portable.ts";
+
+export { modalityOf };
+/** The `view` an input's vector is cached under. Every reader and writer of the vector cache keys by it. */
+export const VECTOR_TAG: Record<EmbedderInput, string> = {
+  image: "",
+  audio: AUDIO_VIEW,
+  video: VIDEO_VIEW,
+  text: TEXT_VIEW,
+};
 
 /**
  * The records to store when the recorded embedders are the current ones (same id@revision set) and
@@ -213,21 +223,6 @@ function memoFor(store: Store, source: Source): Map<string, LoadHashes> {
 const hashKey = (tree: string, item: SourceDocument) => `${tree}\0${item.path}\0${item.version}`;
 
 const vecKey = (sha256: string, view: string) => `${sha256}\0${view}`;
-
-/** The `view` an input's vector is cached under. Every reader and writer of the vector cache keys by it. */
-export const VECTOR_TAG: Record<EmbedderInput, string> = {
-  image: "",
-  audio: AUDIO_VIEW,
-  video: VIDEO_VIEW,
-  text: TEXT_VIEW,
-};
-/** The input a view of this kind is embedded as; a view without a kind is an image. */
-export const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
-  kind === "audio" || kind === "video"
-    ? kind
-    : kind === undefined || kind === "image"
-      ? "image"
-      : "text";
 
 /** One row to write: a view, a transcript segment or the document's text, with what its vectors are made of. */
 interface Piece {

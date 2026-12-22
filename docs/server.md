@@ -1,6 +1,6 @@
 # HTTP server
 
-The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The remote backend (`openIndex({ backend: "remote" })`) and `gidx --remote` talk to it, and any HTTP client can.
+The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The remote backend (`openIndex({ backend: "remote" })`) and `gidx --server` talk to it, and any HTTP client can.
 
 ## Start it
 
@@ -52,9 +52,9 @@ A server without a key fails to start with `invalid_input`. There are no account
 
 ## Audio and hosted spaces
 
-`gidx serve` opens the index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--remote`. The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --remote` does, and embeds hosted spaces itself.
+`gidx serve` opens the index with the audio models installed by `gidx setup` and any hosted text space given with `--space`. `--space` is refused with `--server`. The server embeds audio windows a client sends as base64 48 kHz mono WAV, as `gidx index --server` does, and embeds hosted spaces itself.
 
-A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A caller of the remote sends only the server's API key, no vendor key.
+A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A client sends only the server's API key, no vendor key.
 
 Hosted embedders run only when named. A words or example query reaches a hosted space only with `embedQuery` (`--embed-query`), and `example-vector` takes the same `embedQuery` flag. `pending` returns each space's `pixels` and `seconds` and its `price`, and the total, as a local index does. `status` with `checkDrift` has the server re-embed each hosted space's canary.
 
@@ -69,7 +69,7 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
   -d '{"words": "red lantern", "limit": 5, "deadlineMs": 500}'
 ```
 
-The [library and remote client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`.
+The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`.
 
 The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller. To search several served collections in one request, set `collections` to a list of names in place of the URL's collection.
 
@@ -180,14 +180,14 @@ An error crosses as:
 { "error": { "code": "invalid_input", "message": "...", "hint": "...", "details": {} } }
 ```
 
-The remote backend rethrows it as the same `GroveIndexError`. [Errors](errors.md) lists each code with its HTTP status.
+The GroveIndex client rethrows it as the same `GroveIndexError`. [Errors](errors.md) lists each code with its HTTP status.
 
 ## Sync modes
 
 A client syncs its documents in one of two ways.
 
 - **The server embeds** (default). The client asks `held-views` which media hashes the server already has vectors for, and sends only the other images and audio.
-- **The client embeds.** Open the remote index with an `embedder` (and `spaces`) that match the server's by id and revision. The client then sends vectors by space (`vectors` on each view, `textVectors` for the document's text, and `vectorsBy` naming each space's `{ id, revision }`), with fields and text, never media. The server transcribes nothing in this mode. A mismatch is `embedder_changed`.
+- **The client embeds.** Open the client with an `embedder` (and `spaces`) that match the server's by id and revision. The client then sends vectors by space (`vectors` on each view, `textVectors` for the document's text, and `vectorsBy` naming each space's `{ id, revision }`), with fields and text, never media. The server transcribes nothing in this mode. A mismatch is `embedder_changed`.
 
 In both modes, an unchanged document sends no content.
 
@@ -208,7 +208,7 @@ For example, in a collection with a declared string field `state`, to make all d
 
 ## Put and files
 
-The server never reads a path a request names: a document with `file` is refused. The remote backend reads a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --config server.json --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
+The server never reads a path a request names: a document with `file` is refused. In Node, `openIndex` and the command line read a `file` on the client's side and sends its bytes. Only `/mcp` can read a file, and only under a root given with `gidx serve --config server.json --allow-root <dir>` ([MCP server](mcp.md#tools)); the REST `put` route never does.
 
 ## FFmpeg sandbox
 

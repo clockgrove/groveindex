@@ -1,0 +1,94 @@
+/** Helpers the client shares with the rest of the package. Loads no `node:` module. */
+import type { IngestJobStatus, Index, SyncDocument } from "./contract.ts";
+import type { Embedder, EmbedderInput } from "./embedder.ts";
+import { GroveIndexError } from "./errors.ts";
+import type { SourceDocument, ViewKind } from "./source.ts";
+import type { Fields } from "./store.ts";
+
+export function toBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+export function fromBase64(text: string): Uint8Array {
+  if (typeof Buffer !== "undefined") return new Uint8Array(Buffer.from(text, "base64"));
+  return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+/** The input a view of this kind is embedded as; a view without a kind is an image. */
+export const modalityOf = (kind: ViewKind | undefined): EmbedderInput =>
+  kind === "audio" || kind === "video"
+    ? kind
+    : kind === undefined || kind === "image"
+      ? "image"
+      : "text";
+
+/** The inputs an embedder takes: its `inputs`, else those its methods provide, in the order image, text, audio, video. */
+export function inputsOf(e: Embedder): EmbedderInput[] {
+  if (e.inputs) return [...e.inputs];
+  const out: EmbedderInput[] = [];
+  if (e.embedImages) out.push("image");
+  out.push("text");
+  if (e.embedAudio) out.push("audio");
+  if (e.embedVideo) out.push("video");
+  return out;
+}
+
+/** The text a document is full-text indexed and embedded by. */
+export function documentText(doc: SourceDocument, fields: Fields): string {
+  if (doc.text !== undefined) return doc.text;
+  return Object.entries(fields)
+    .flatMap(([name, type]) => {
+      const v = doc.fields?.[name];
+      return type === "number" || v === undefined ? [] : [v].flat();
+    })
+    .concat(
+      Object.values(doc.sidecar ?? {})
+        .flat()
+        .filter((v): v is string => typeof v === "string"),
+    )
+    .filter((s): s is string => typeof s === "string" && s !== "")
+    .join("\n");
+}
+
+/** The source document a sync entry describes: what both the server and a caller compose its text from. */
+export function sourceDocument(d: SyncDocument): SourceDocument {
+  return {
+    id: d.id,
+    uri: d.uri,
+    path: d.id,
+    version: d.version,
+    ...(d.text !== undefined && { text: d.text }),
+    ...(d.textInViews !== undefined && { textInViews: d.textInViews }),
+    ...(d.passageTitle !== undefined && { passageTitle: d.passageTitle }),
+    ...(d.fields !== undefined && { fields: d.fields }),
+    ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
+    ...(d.provenance !== undefined && { provenance: d.provenance }),
+  };
+}
+
+/** Polls a job until it is no longer running. */
+export async function settled(
+  status: () => Promise<IngestJobStatus>,
+  { signal }: { signal?: AbortSignal } = {},
+): Promise<IngestJobStatus> {
+  for (let ms = 20; ; ms = Math.min(ms * 2, 2000)) {
+    signal?.throwIfAborted();
+    const found = await status();
+    if (found.outcome !== "running") return found;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+  }
+}
+
+/** Waits for a job of an index: it ended, or was paused. */
+export function waitForJob(
+  index: Index,
+  job: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<IngestJobStatus> {
+  if (!index.job) throw new GroveIndexError("invalid_input", "This index has no ingest jobs.");
+  return settled(() => index.job!(job), options);
+}

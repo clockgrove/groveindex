@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { findAcross, type FindQuery, type Index, syncSource } from "../src/contract.ts";
 import { LocalIndex } from "../src/local.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { cleanup, type FixtureFile, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
@@ -55,7 +55,7 @@ describe("findAcross over a local and a shared index", () => {
     const theirs = await open("library", sharedFiles);
     const server = await startServer({ indexes: [theirs], keys: serverKeys, host: "127.0.0.1" });
     servers.push(server);
-    const shared = await RemoteIndex.open({
+    const shared = await openClient({
       url: server.url,
       keyVariable: KEY_VARIABLE,
       collection: "library",

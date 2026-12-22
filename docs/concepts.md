@@ -148,7 +148,7 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 `openIndex` returns an `Index` from one of two backends. Every value it takes and returns is plain JSON, so the two behave the same.
 
 - **`local`** runs in your process. Its `dir` holds the filesystem write lock and, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://` URI with credentials read from named environment variables.
-- **`remote`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
+- **`server`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
 
 Each tenant has one write queue across its collections. A filesystem writer waits up to `lockTimeoutMs` (60 seconds by default) for the lock, then fails with `store_locked`. An S3 writer takes a [lease in the tenant root](recipes.md#one-writer-per-tenant). If another writer holds it, wait `details.retryAfterMs` milliseconds before retrying `store_locked`.
 

@@ -14,7 +14,7 @@ unset credential
 gidx serve --config server.json --folder ~/photos
 ```
 
-The server entry contains `tenantId`, `keyId`, `secretHash` (hex SHA-256 of the secret segment), `scope`, `label` and any collection or filter restrictions. The server compares digests in constant time. The remote client reads `GROVEINDEX_API_KEY` or the variable selected by `--key-env`.
+The server entry contains `tenantId`, `keyId`, `secretHash` (hex SHA-256 of the secret segment), `scope`, `label` and any collection or filter restrictions. The server compares digests in constant time. The command line reads `GROVEINDEX_API_KEY` or the variable selected by `--key-env`.
 
 Deployment scripts can generate the same JSON using the package exports. Store the two secrets separately from the configuration. `gidx signing-keys new` returns the same shape as `createSigningKeyPair()`, with a private Ed25519 PEM and a public entry.
 

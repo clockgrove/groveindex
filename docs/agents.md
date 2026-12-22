@@ -185,7 +185,7 @@ When a tool result is large, the agent may have it saved to a file rather than i
 gidx serve --config server.json --folder ~/photos --allow-root /work/saved
 ```
 
-The REST `put` route never reads a file. Use `--remote` from the command line to send the bytes instead.
+The REST `put` route never reads a file. Use `--server` from the command line to send the bytes instead.
 
 ## Before indexing
 
@@ -200,14 +200,14 @@ If every piece is installed but `baseline.ready` is false, check that the server
 ```sh
 gidx put --format firecrawl crawl.json
 cat retrieve.json | gidx put --format workiq
-gidx --remote http://127.0.0.1:7700 put --format firecrawl crawl.json
+gidx --server http://127.0.0.1:7700 put --format firecrawl crawl.json
 ```
 
 ```text
 put: 12 written, 0 unchanged
 ```
 
-`--id` with `--format` is `invalid_input`: the ids come from the result. With `--remote`, the result is mapped on the caller's side, and the server receives documents.
+`--id` with `--format` is `invalid_input`: the ids come from the result. With `--server`, the result is mapped on the caller's side, and the server receives documents.
 
 ## Remove
 

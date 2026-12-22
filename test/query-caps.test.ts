@@ -8,7 +8,7 @@ import type { FindQuery } from "../src/contract.ts";
 import { it, type TestContext } from "node:test";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import type { ErrorBody } from "../src/wire.ts";
@@ -44,7 +44,7 @@ async function serve(t: TestContext, blobs = false) {
     logs.close();
     await cleanup(dir);
   });
-  const remote = await RemoteIndex.open({ url: server.url, keyVariable, collection: "notes" });
+  const remote = await openClient({ url: server.url, keyVariable, collection: "notes" });
   return { notes, logs, remote, url: server.url };
 }
 

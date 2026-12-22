@@ -354,7 +354,7 @@ describe("gidx against gidx serve", () => {
   });
 
   test("index, find, rank and status work remotely", async () => {
-    const r = ["--remote", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
+    const r = ["--server", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
     const indexed = await json(["index", ...r]);
     assert.equal(indexed.written, 5);
 
@@ -366,7 +366,7 @@ describe("gidx against gidx serve", () => {
 
     const status = await json(["status", ...r]);
     assert.equal(status.documents, 5);
-    assert.equal(status.backend, "remote");
+    assert.equal(status.backend, "server");
 
     const batch = join(folder, "batch.jsonl");
     await writeFile(
@@ -437,7 +437,7 @@ describe("gidx against gidx serve with audio", () => {
   });
 
   test("audio windows are sent as WAV, embedded by the server and found by example", async () => {
-    const r = ["--remote", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
+    const r = ["--server", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
     const indexed = await json(["index", ...r]);
     assert.ok(
       Number((indexed as Record<string, unknown>).embeddedAudio) > 0,
@@ -524,7 +524,7 @@ describe("gidx against a remote index with a hosted space", () => {
     let stdout = "";
     let stderr = "";
     const code = await main(
-      [...args, "--remote", server.url, "--key-env", KEY_VAR, "--collection", "c"],
+      [...args, "--server", server.url, "--key-env", KEY_VAR, "--collection", "c"],
       { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) },
     );
     return { code, stdout, stderr };

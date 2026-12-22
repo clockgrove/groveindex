@@ -6,7 +6,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { LocalIndex } from "../src/local.ts";
 import { createMcpServer, type McpContext } from "../src/mcp.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
+import { GroveIndexClient } from "../src/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { SURFACE_FIELDS } from "../src/surface.ts";
@@ -50,7 +51,7 @@ async function call(client: Client, name: string, args: Record<string, unknown>)
   return data;
 }
 
-async function exercise(open: () => Promise<RemoteIndex | LocalIndex>) {
+async function exercise(open: () => Promise<GroveIndexClient | LocalIndex>) {
   const state = await tempDir("web-mcp-state");
   dirs.push(state);
   const capture = new ScriptedCapture();
@@ -112,7 +113,7 @@ describe("the index tool with urls and sitemap", () => {
     process.env.GIDX_WEB_MCP_KEY = KEY;
     try {
       await exercise(() =>
-        RemoteIndex.open({
+        openClient({
           url: server.url,
           keyVariable: "GIDX_WEB_MCP_KEY",
           collection: "default",

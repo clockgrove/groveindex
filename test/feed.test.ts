@@ -342,7 +342,7 @@ describe("a podcast feed source", () => {
       hosted: {},
     } as unknown as IndexDescription["spaces"][number];
     for (const d of [
-      { ...local, backend: "remote" },
+      { ...local, backend: "server" },
       { ...local, spaces: [hostedSpace] },
     ]) {
       requests.length = 0;

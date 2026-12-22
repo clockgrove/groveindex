@@ -5,6 +5,7 @@
 import { createHash } from "node:crypto";
 import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import { documentText } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";
 import {
   checkFields,
@@ -127,7 +128,7 @@ export interface Source {
   conversionStatus?(): Promise<ConversionStatus>;
   /**
    * Its documents' content stays on this machine: `syncSource` refuses an index that would send it
-   * elsewhere (a remote backend, or a hosted space). A transcriber the caller names still runs.
+   * elsewhere (a server, or a hosted space). A transcriber the caller names still runs.
    */
   staysLocal?: boolean;
 }
@@ -137,28 +138,13 @@ export const originOf = (source: Source): string => source.origin ?? DEFAULT_ORI
 export const sha256Hex = (data: Uint8Array | string): string =>
   createHash("sha256").update(data).digest("hex");
 
+export { documentText };
+
 export const viewKind = (v: LoadedView): ViewKind => v.kind ?? "image";
 
 /** The view's hash: its `sha256`, else that of its image, audio or text (of no bytes when it has none). */
 export const viewSha256 = (v: LoadedView): string =>
   v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.video ?? v.text ?? new Uint8Array());
-
-/** The text a document is full-text indexed and embedded by. */
-export function documentText(doc: SourceDocument, fields: Fields): string {
-  if (doc.text !== undefined) return doc.text;
-  return Object.entries(fields)
-    .flatMap(([name, type]) => {
-      const v = doc.fields?.[name];
-      return type === "number" || v === undefined ? [] : [v].flat();
-    })
-    .concat(
-      Object.values(doc.sidecar ?? {})
-        .flat()
-        .filter((v): v is string => typeof v === "string"),
-    )
-    .filter((s): s is string => typeof s === "string" && s !== "")
-    .join("\n");
-}
 
 /** The sha256 of a document's id, uri, text and field values: what decides whether its rows need rewriting. */
 export function documentMeta(doc: SourceDocument, fields: Fields): string {

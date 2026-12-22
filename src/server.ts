@@ -51,6 +51,8 @@ export interface ServerOptions extends TenantOptions {
   tokenLifetimeCeilingSeconds?: number;
   clockSkewSeconds?: number;
   host?: string;
+  /** False opens no port; the caller passes requests to the server's `fetch`. */
+  listen?: boolean;
   /** 0 picks any free port. */
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
@@ -58,7 +60,10 @@ export interface ServerOptions extends TenantOptions {
 }
 
 export interface GroveIndexServer {
+  /** Where it listens; `http://localhost` when it does not. */
   url: string;
+  /** Answers one request in this process, as a request to `url` is answered. */
+  fetch(request: Request): Promise<Response>;
   close(): Promise<void>;
 }
 
@@ -520,6 +525,9 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     );
   });
 
+  const answer = async (request: Request) => app.fetch(request);
+  if (o.listen === false)
+    return { url: "http://localhost", fetch: answer, close: () => tenant.close() };
   const host = o.host ?? "127.0.0.1";
   let server: Server;
   try {
@@ -536,6 +544,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const shown = address.includes(":") ? `[${address}]` : address;
   return {
     url: `http://${shown}:${port}`,
+    fetch: answer,
     close: () => {
       tenant.stop();
       return new Promise<void>((resolve, reject) => {

@@ -5,7 +5,7 @@ import { listCollections } from "../src/collections.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -54,7 +54,7 @@ describe("listing collections over loopback HTTP", () => {
     await logs.put({ id: "c", markdown: "harbour at dawn" });
 
     const server = await serve(notes);
-    const remote = await RemoteIndex.open({ url: server.url, keyVariable: VARIABLE });
+    const remote = await openClient({ url: server.url, keyVariable: VARIABLE });
     const listed = await remote.collections();
     assert.deepEqual(listed, await listCollections({ dir }));
     assert.deepEqual(listed, await notes.collections());
@@ -79,7 +79,7 @@ describe("listing collections over loopback HTTP", () => {
       keys: keys.map((key) => ({ ...key, collections: ["logs"] })),
     });
     servers.push(server);
-    const remote = await RemoteIndex.open({ url: server.url, keyVariable: VARIABLE });
+    const remote = await openClient({ url: server.url, keyVariable: VARIABLE });
     assert.deepEqual(
       await remote.collections(),
       (await logs.collections()).filter((c) => c.name === "logs"),
@@ -90,7 +90,7 @@ describe("listing collections over loopback HTTP", () => {
     const dir = await tempDir("collections-remote-empty");
     dirs.push(dir);
     const server = await serve(await local(dir, "default"));
-    const remote = await RemoteIndex.open({ url: server.url, keyVariable: VARIABLE });
+    const remote = await openClient({ url: server.url, keyVariable: VARIABLE });
     assert.deepEqual(await remote.collections(), []);
   });
 
@@ -98,7 +98,7 @@ describe("listing collections over loopback HTTP", () => {
     const dir = await tempDir("collections-remote-key");
     dirs.push(dir);
     const server = await serve(await local(dir, "default"));
-    const remote = await RemoteIndex.open({ url: server.url, keyVariable: WRONG });
+    const remote = await openClient({ url: server.url, keyVariable: WRONG });
     await assert.rejects(remote.collections(), (e: unknown) => {
       assert.ok(e instanceof GroveIndexError);
       assert.equal(e.code, "unauthorized");

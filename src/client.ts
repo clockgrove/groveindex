@@ -1,54 +1,55 @@
-/** The remote backend of the index contract: a GroveIndex server reached by URL and API key. */
-import { type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
+/**
+ * The GroveIndex client: the index contract over HTTP. It runs wherever `fetch` does, so nothing it
+ * loads may import a `node:` module; `test/client-bundle.test.ts` checks that.
+ */
+import type { ReadOptions } from "./deadline.ts";
 import type { FieldValue, FilterTerm } from "./store.ts";
 import type { CollectionInfo } from "./collections.ts";
-import {
-  type DocumentSelector,
-  type PatchResult,
-  type GetRequest,
-  type ListRequest,
-  type ListResult,
-  type StoredDocument,
-  type Example,
-  type FindQuery,
-  type FindResult,
-  fromBase64,
-  type HeldViewsRequest,
-  type HeldViewsResult,
-  type Index,
-  type IndexDescription,
-  type IndexStatus,
-  type IngestJobAction,
-  type IngestJobStatus,
-  type IngestRequest,
-  type PendingResult,
-  type PutDocument,
-  type PutOptions,
-  type PutResult,
-  type StatusOptions,
-  type RankRequest,
-  type RankResult,
-  type RemoveResult,
-  type SyncContent,
-  type SyncDocument,
-  type SyncRequest,
-  type SyncView,
-  type SyncResult,
-  sourceDocument,
+import type {
+  DocumentSelector,
+  PatchResult,
+  GetRequest,
+  ListRequest,
+  ListResult,
+  StoredDocument,
+  Example,
+  FindQuery,
+  FindResult,
+  HeldViewsRequest,
+  HeldViewsResult,
+  Index,
+  IndexDescription,
+  IndexStatus,
+  IngestJobAction,
+  IngestJobStatus,
+  IngestRequest,
+  PendingResult,
+  PutDocument,
+  PutOptions,
+  PutResult,
+  StatusOptions,
+  RankRequest,
+  RankResult,
+  RemoveResult,
+  SyncContent,
+  SyncDocument,
+  SyncRequest,
+  SyncView,
+  SyncResult,
+  SourceReference,
 } from "./contract.ts";
-import { type Embedder, inputsOf } from "./embedder.ts";
+import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
-import { modalityOf } from "./indexer.ts";
-import { readPutFile } from "./push.ts";
-import { documentText } from "./source.ts";
-import {
-  COLLECTIONS_PATH,
-  DEFAULT_KEY_VARIABLE,
-  isErrorCode,
-  jobPath,
-  type Operation,
-  operationPath,
-} from "./wire.ts";
+import { documentText, fromBase64, inputsOf, modalityOf, sourceDocument } from "./portable.ts";
+import { COLLECTIONS_PATH, isErrorCode, jobPath, type Operation, operationPath } from "./routes.ts";
+
+export type * from "./contract.ts";
+export type { CollectionInfo } from "./collections.ts";
+export type { ReadOptions } from "./deadline.ts";
+export type { Embedder, EmbedderInput } from "./embedder.ts";
+export { GroveIndexError, type GroveIndexErrorCode } from "./errors.ts";
+export { toBase64, waitForJob } from "./portable.ts";
+export type { FieldValue, FilterOp, FilterTerm, Scalar } from "./store.ts";
 
 function selection(selector: DocumentSelector) {
   return typeof selector === "string" || Array.isArray(selector)
@@ -56,72 +57,173 @@ function selection(selector: DocumentSelector) {
     : selector;
 }
 
-export interface RemoteIndexOptions {
+function sendable(documents: ClientDocument | PutDocument | (ClientDocument | PutDocument)[]) {
+  const all = [documents].flat();
+  for (const doc of all) {
+    if ("file" in doc && doc.file !== undefined)
+      throw new GroveIndexError("invalid_input", `Document "${doc.id}" names a local file.`, {
+        hint: "Send its bytes. In Node, readPutFile reads the file.",
+        details: { id: doc.id },
+      });
+  }
+  return all;
+}
+
+export interface GroveIndexClientOptions {
   /** The server's base URL. */
   url: string;
-  /** The environment variable holding the API key. */
-  keyVariable?: string;
+  /** An API key or a signed token. */
+  key: string;
   /** The served collection; "default" when absent. */
   collection?: string;
+  /** Used for every request in place of the global `fetch`, such as a Workers service binding's. */
+  fetch?: typeof fetch;
+  /** How often a request that is safe to repeat is tried again; 3 when absent. */
+  retries?: number;
   /** When given, this caller embeds and sends vectors, never media; otherwise the server embeds. */
   embedder?: Embedder;
   /** Further spaces after `embedder`; with `embedder`, the caller's spaces must equal the server's. */
   spaces?: Embedder[];
-  fetch?: typeof fetch;
 }
+
+/** A document to put: with its content, or by `url` or `sha256` for the server to read. */
+export type ClientDocument = Omit<PutDocument, "file"> | SourceReference;
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-export class RemoteIndex implements Index {
+const expired = () => new GroveIndexError("deadline_exceeded", "The read deadline expired.");
+const LONGEST_TIMER = 2_147_483_647;
+const FIRST_RETRY_MS = 100;
+/** Codes that say a read may work if sent again. */
+const TRANSIENT: ReadonlySet<string> = new Set([
+  "store_locked",
+  "rate_limited",
+  "quota_exceeded",
+  "unavailable",
+]);
+const GATEWAY_FAILURES: ReadonlySet<unknown> = new Set([502, 503, 504]);
+
+/** A failure to reach the server, or a gateway's answer in its place. */
+class Unreached extends GroveIndexError {}
+
+function retryable(error: unknown, read: boolean): error is GroveIndexError {
+  if (!(error instanceof GroveIndexError)) return false;
+  // The writer refused the request before doing any of it, so a write is safe to send again.
+  if (error.code === "store_locked") return true;
+  return read && (error instanceof Unreached || TRANSIENT.has(error.code));
+}
+
+function retryDelay(error: GroveIndexError, attempt: number): number {
+  const { retryAfterMs } = error.details;
+  const backoff = FIRST_RETRY_MS * 2 ** attempt * (0.5 + Math.random() / 2);
+  return typeof retryAfterMs === "number" ? Math.max(retryAfterMs, backoff) : backoff;
+}
+
+/** Runs a read that ends, whatever it is doing, at its deadline or when its signal aborts. */
+async function bounded<T>(
+  { deadlineMs, signal: given }: ReadOptions,
+  work: (signal: AbortSignal | undefined, left: () => number | undefined) => Promise<T>,
+): Promise<T> {
+  if (deadlineMs !== undefined && (!Number.isSafeInteger(deadlineMs) || deadlineMs < 0))
+    throw new GroveIndexError("invalid_input", "deadlineMs must be a nonnegative integer.");
+  if (given?.aborted || deadlineMs === 0) throw expired();
+  if (given === undefined && deadlineMs === undefined) return work(undefined, () => undefined);
+  const end = performance.now() + (deadlineMs ?? 0);
+  const controller = new AbortController();
+  const stop = () => controller.abort(expired());
+  const timer =
+    deadlineMs === undefined ? undefined : setTimeout(stop, Math.min(deadlineMs, LONGEST_TIMER));
+  given?.addEventListener("abort", stop, { once: true });
+  const { signal } = controller;
+  try {
+    return await Promise.race([
+      work(signal, () =>
+        deadlineMs === undefined ? undefined : Math.max(0, Math.ceil(end - performance.now())),
+      ),
+      new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    given?.removeEventListener("abort", stop);
+  }
+}
+
+export class GroveIndexClient implements Index {
   private readonly url: string;
   private readonly key: string;
   private readonly collection: string;
   private readonly spaces: Embedder[];
   private readonly fetcher: typeof fetch;
+  private readonly retries: number;
   private description: Promise<IndexDescription> | undefined;
 
-  private constructor(o: RemoteIndexOptions, key: string) {
+  constructor(o: GroveIndexClientOptions) {
+    if (!o.key) {
+      throw new GroveIndexError("invalid_input", "The GroveIndex client needs a key.", {
+        hint: "Pass the server's API key or a signed token as `key`.",
+      });
+    }
     let end = o.url.length;
     while (end > 0 && o.url[end - 1] === "/") end--;
     this.url = o.url.slice(0, end);
-    this.key = key;
+    this.key = o.key;
     this.collection = o.collection ?? "default";
     this.spaces = o.embedder === undefined ? [] : [o.embedder, ...(o.spaces ?? [])];
     this.fetcher = o.fetch ?? globalThis.fetch;
-  }
-
-  static async open(o: RemoteIndexOptions): Promise<RemoteIndex> {
-    const variable = o.keyVariable ?? DEFAULT_KEY_VARIABLE;
-    const key = process.env[variable];
-    if (key === undefined || key === "") {
-      throw new GroveIndexError("invalid_input", "No API key for the remote index.", {
-        hint: `Set the environment variable ${variable} to the server's API key.`,
-        details: { keyVariable: variable },
-      });
-    }
-    return new RemoteIndex(o, key);
+    this.retries = o.retries ?? 3;
+    if (!Number.isSafeInteger(this.retries) || this.retries < 0)
+      throw new GroveIndexError("invalid_input", "retries must be a nonnegative integer.");
   }
 
   private call<T>(op: Operation, body: unknown): Promise<T> {
-    return this.request<T>("POST", operationPath(this.collection, op), body);
+    return this.retried(false, undefined, () =>
+      this.request<T>("POST", operationPath(this.collection, op), body),
+    );
   }
 
   private read<T>(op: Operation, options: ReadOptions): Promise<T> {
-    return withDeadline(options, () => {
-      const { signal, deadlineMs } = readOptions();
-      const body = { ...options, signal: undefined, deadlineMs };
-      return this.request<T>("POST", operationPath(this.collection, op), body, signal);
-    });
+    const { signal: _signal, deadlineMs: _deadlineMs, ...body } = options;
+    return this.reading(options, (signal, deadlineMs) =>
+      this.request<T>("POST", operationPath(this.collection, op), { ...body, deadlineMs }, signal),
+    );
+  }
+
+  /** A read: bounded, tried again when that may help, and telling the server the time left. */
+  private reading<T>(
+    options: ReadOptions,
+    send: (signal: AbortSignal | undefined, deadlineMs: number | undefined) => Promise<T>,
+  ): Promise<T> {
+    return bounded(options, (signal, left) =>
+      this.retried(true, signal, () => send(signal, left())),
+    );
+  }
+
+  private async retried<T>(
+    read: boolean,
+    signal: AbortSignal | undefined,
+    send: () => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await send();
+      } catch (error) {
+        if (signal?.aborted) throw expired();
+        if (attempt === this.retries || !retryable(error, read)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, retryDelay(error, attempt)));
+        if (signal?.aborted) throw expired();
+      }
+    }
   }
 
   warm(options: ReadOptions = {}): Promise<Record<string, never>> {
     return this.read("warm", options);
   }
 
-  collections(options?: ReadOptions): Promise<CollectionInfo[]> {
-    return withDeadline(options, async () => {
-      const { signal, deadlineMs } = readOptions();
+  collections(options: ReadOptions = {}): Promise<CollectionInfo[]> {
+    return this.reading(options, async (signal, deadlineMs) => {
       const path = COLLECTIONS_PATH + (deadlineMs === undefined ? "" : `?deadlineMs=${deadlineMs}`);
       return (await this.request<{ collections: CollectionInfo[] }>("GET", path, undefined, signal))
         .collections;
@@ -135,12 +237,14 @@ export class RemoteIndex implements Index {
     signal?: AbortSignal,
   ): Promise<T> {
     const url = this.url + path;
+    // Called as a plain function: some runtimes refuse their `fetch` with another `this`.
+    const send = this.fetcher;
     let response: Response;
     let text: string;
     try {
-      response = await this.fetcher(url, {
+      response = await send(url, {
         method,
-        signal,
+        ...(signal && { signal }),
         headers: {
           authorization: `Bearer ${this.key}`,
           ...(method === "POST" && { "content-type": "application/json" }),
@@ -149,23 +253,22 @@ export class RemoteIndex implements Index {
       });
       text = await response.text();
     } catch (cause) {
-      throw new GroveIndexError(
+      throw new Unreached(
         "remote_failed",
-        `The remote index at ${url} could not be reached.`,
-        {
-          details: { url },
-          cause,
-        },
+        `The GroveIndex server at ${url} could not be reached.`,
+        { details: { url }, cause },
       );
     }
+    const { status } = response;
+    const Failed = GATEWAY_FAILURES.has(status) ? Unreached : GroveIndexError;
     let json: unknown;
     try {
       json = JSON.parse(text);
     } catch (cause) {
-      throw new GroveIndexError(
+      throw new Failed(
         "remote_failed",
-        `The remote index answered ${response.status} with something other than JSON.`,
-        { details: { url, status: response.status }, cause },
+        `The GroveIndex server answered ${status} with something other than JSON.`,
+        { details: { url, status }, cause },
       );
     }
     if (response.ok) return json as T;
@@ -176,10 +279,10 @@ export class RemoteIndex implements Index {
         details: isObject(error.details) ? error.details : {},
       });
     }
-    throw new GroveIndexError(
+    throw new Failed(
       "remote_failed",
-      `The remote index answered ${response.status} without a GroveIndex error.`,
-      { details: { url, status: response.status } },
+      `The GroveIndex server answered ${status} without a GroveIndex error.`,
+      { details: { url, status } },
     );
   }
 
@@ -192,36 +295,45 @@ export class RemoteIndex implements Index {
   }
 
   async describe(options: ReadOptions = {}): Promise<IndexDescription> {
-    return { ...(await this.read<IndexDescription>("describe", options)), backend: "remote" };
+    return { ...(await this.read<IndexDescription>("describe", options)), backend: "server" };
   }
 
   async status(options: StatusOptions = {}): Promise<IndexStatus> {
-    return { ...(await this.read<IndexStatus>("status", options)), backend: "remote" };
+    return { ...(await this.read<IndexStatus>("status", options)), backend: "server" };
   }
 
-  async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutResult> {
-    const read = await Promise.all([documents].flat().map((d) => readPutFile(d)));
+  /**
+   * Indexes documents. A large put, or one with a document given by `url`, answers with only a
+   * `job` to wait for.
+   */
+  async put(
+    documents: ClientDocument | ClientDocument[],
+    options: PutOptions = {},
+  ): Promise<PutResult> {
+    const { client, transcriber } = options;
     return this.call("put", {
-      documents: read,
-      ...(options.client && { client: options.client }),
-      ...(options.transcriber !== undefined && { transcriber: options.transcriber }),
+      documents: sendable(documents),
+      ...(client && { client }),
+      ...(transcriber !== undefined && { transcriber }),
     });
   }
 
   async submit(request: IngestRequest): Promise<IngestJobStatus> {
-    const documents = await Promise.all(
-      [request.documents].flat().map((d) => ("url" in d || "sha256" in d ? d : readPutFile(d))),
-    );
+    const documents = sendable(request.documents);
     const { job } = await this.call<PutResult>("put", { ...request, documents, job: true });
     return this.job(job!);
   }
 
-  job(id: string): Promise<IngestJobStatus> {
-    return this.request("GET", jobPath(this.collection, id));
+  job(id: string, options: ReadOptions = {}): Promise<IngestJobStatus> {
+    return this.reading(options, (signal) =>
+      this.request("GET", jobPath(this.collection, id), undefined, signal),
+    );
   }
 
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus> {
-    return this.request("POST", jobPath(this.collection, id, action), {});
+    return this.retried(false, undefined, () =>
+      this.request("POST", jobPath(this.collection, id, action), {}),
+    );
   }
 
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult> {
@@ -252,7 +364,7 @@ export class RemoteIndex implements Index {
     const result = await this.read<FindResult>("find", query);
     return {
       ...result,
-      indexes: result.indexes.map((i) => ({ ...i, backend: "remote" })),
+      indexes: result.indexes.map((i) => ({ ...i, backend: "server" })),
     };
   }
 
@@ -260,7 +372,7 @@ export class RemoteIndex implements Index {
     const collections: string[] = [];
     for (const index of indexes) {
       if (
-        !(index instanceof RemoteIndex) ||
+        !(index instanceof GroveIndexClient) ||
         index.url !== this.url ||
         index.key !== this.key ||
         index.fetcher !== this.fetcher
@@ -347,11 +459,11 @@ export class RemoteIndex implements Index {
     if (JSON.stringify(label(served.spaces)) !== JSON.stringify(label(spaces))) {
       throw new GroveIndexError(
         "embedder_changed",
-        `The remote index was built by ${label(served.spaces).join(", ")}, not ${label(spaces).join(", ")}.`,
+        `The served index was built by ${label(served.spaces).join(", ")}, not ${label(spaces).join(", ")}.`,
         {
           details: {
-            remote: served.spaces.map(({ id, revision }) => ({ id, revision })),
-            local: spaces.map(({ id, revision }) => ({ id, revision })),
+            server: served.spaces.map(({ id, revision }) => ({ id, revision })),
+            client: spaces.map(({ id, revision }) => ({ id, revision })),
           },
         },
       );
