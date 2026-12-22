@@ -4,7 +4,10 @@ import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { syncSource } from "../src/contract.ts";
+import { folderSource } from "../src/folder.ts";
 import { createKey } from "../src/keys.ts";
+import { closeIndex, openSurfaceIndex } from "../src/surface.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -89,6 +92,40 @@ describe("stale note locally", () => {
     await writeFile(join(dir, "two.md"), "green lantern");
     const found = await gidx(["find", "lantern", ...c]);
     assert.equal(found.code, 0, found.stderr);
+    assert.match(found.stdout, STALE);
+  });
+
+  test("stale note: a folder build that never finished still prints it", async () => {
+    const dir = join(folder, "unfinished");
+    await mkdir(dir);
+    await writeFile(join(dir, "one.md"), "red lantern");
+    await writeFile(join(dir, "two.md"), "green lantern");
+    const index = await openSurfaceIndex({ folder: dir, embedder: "scripted" });
+    try {
+      const { fields } = await index.describe();
+      const files = folderSource(dir, { sidecarFields: fields });
+      let loads = 0;
+      // The run stops while the second file is read, as `gidx index` does when it is killed.
+      const interrupted = {
+        ...files,
+        load: (...a: Parameters<typeof files.load>) => {
+          if (++loads > 1) throw new Error("interrupted");
+          return files.load(...a);
+        },
+      };
+      await assert.rejects(syncSource(index, interrupted, { batch: 1 }), /interrupted/);
+    } finally {
+      await closeIndex(index);
+    }
+    const c = common(dir);
+    const s = await gidx(["status", ...c, "--json"]);
+    assert.equal(s.code, 0, s.stderr);
+    const status = JSON.parse(s.stdout);
+    assert.equal(status.builtFrom, null);
+    assert.equal(status.documents, 1);
+    const found = await gidx(["find", "lantern", ...c]);
+    assert.equal(found.code, 0, found.stderr);
+    assert.match(found.stdout, /^1\. /m);
     assert.match(found.stdout, STALE);
   });
 });
@@ -192,7 +229,11 @@ describe("filtered key through a server", () => {
     const after_ = JSON.parse(await ask(["--json"]));
     const learned = (x: typeof before_) => [
       x.fresh,
-      x.indexes.map((i: { fresh: boolean; builtFrom: unknown }) => [i.fresh, i.builtFrom]),
+      x.indexes.map((i: { fresh: boolean; builtFrom: unknown; fromSource?: boolean }) => [
+        i.fresh,
+        i.builtFrom,
+        i.fromSource,
+      ]),
     ];
     assert.deepEqual(learned(after_), learned(before_));
     assert.ok(after_.hits.every((h: { id: string }) => !h.id.startsWith("secret")));

@@ -670,6 +670,8 @@ interface IndexFreshness {
   backend: string;
   fresh: boolean;
   builtFrom: BuiltFrom | null;
+  /** True when no build finished but the index holds documents a source (a folder, a feed, web pages) wrote. */
+  fromSource?: boolean;
   /** The spaces searched, from a server whose key may not describe the collection. */
   spaces?: {
     id: string;

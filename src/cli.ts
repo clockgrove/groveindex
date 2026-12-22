@@ -1127,7 +1127,8 @@ export function build(io: Io): Command {
             if (context.length > 0) context.push("");
             return [`${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`, ...passages, ...context];
           });
-          if (r.indexes.some((i) => !i.fresh && i.builtFrom !== null))
+          // Only an index a source writes to can be brought up to date by `gidx index`.
+          if (r.indexes.some((i) => !i.fresh && (i.builtFrom !== null || i.fromSource === true)))
             lines.push("note: the index is stale; run `gidx index`.");
           print(g, r, lines.join("\n"));
         } finally {

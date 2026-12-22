@@ -293,7 +293,7 @@ With `--passages`, each hit is followed by one indented line per passage: its ki
 
 A hit whose best view is anchored also shows that view's kind and moment, such as `transcript 0:10.0–0:15.0` for an audio file in an index with a transcriber.
 
-`note: the index is stale; run gidx index.` follows the hits when an index was built from a folder and that folder changed since the last run. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
+`note: the index is stale; run gidx index.` follows the hits when an index was built from a folder and that folder changed since the last run, or when a folder build never finished. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
 
 ### gidx rank
 
