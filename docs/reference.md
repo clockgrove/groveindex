@@ -1875,7 +1875,7 @@ interface Embedder {
   readonly inputs?: readonly EmbedderInput[];
   /** Each image is encoded file bytes (any format the decoder reads). Returns unit vectors. */
   embedImages?(images: Uint8Array[]): Promise<Float32Array[]>;
-  /** Token budget and formatting for local passage inputs. */
+  /** The budget and formatting of passage inputs. */
   readonly passageModel?: PassageModel;
   /** When queries use a different prompt from indexed text. */
   embedQueries?(texts: string[]): Promise<Float32Array[]>;

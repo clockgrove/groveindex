@@ -48,7 +48,7 @@ With the default `siglip2`, the local index uses SigLIP 2 for images and [MiniLM
 
 Use `--text-url` and `--text-model` together on a local index. They cannot be combined with `--server` or a hosted text space. Repeat the options for indexing, searching and `gidx mcp`. Rebuild with `gidx index --rebuild` when switching encoders.
 
-Adding a hosted `--space` that accepts text keeps character-sized passages for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out MiniLM. Any hosted space disables reranking.
+Adding a hosted `--space` that accepts text cuts [passages by characters](documents.md#views), for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out MiniLM. Any hosted space disables reranking.
 
 Each command that opens the local index also adds the CLAP audio space and the chosen speech model as transcriber, each once all of its files are in the models folder (`gidx setup`). `--embedder scripted` adds a scripted audio space and transcriber instead, so audio commands can be tried offline.
 

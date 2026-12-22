@@ -9,6 +9,9 @@ export interface PassageModel {
   prefix?: string;
 }
 
+/** For a model whose tokenizer is not at hand: about 250 tokens of English. */
+export const CHARACTERS: PassageModel = { window: 1000, count: (input) => input.length };
+
 /** A piece of a document and the title and headings it is embedded with. */
 export interface Passage extends Chunk {
   context: string;
