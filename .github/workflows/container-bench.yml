@@ -26,11 +26,6 @@ jobs:
     timeout-minutes: 350
     env:
       DOCUMENTS: ${{ inputs.documents }}
-      BENCH_REMOTE_BUCKET: ${{ secrets.R2_BUCKET }}
-      BENCH_REMOTE_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-      BENCH_REMOTE_REGION: auto
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
@@ -49,6 +44,9 @@ jobs:
 
       - name: Install the locked dependencies
         run: corepack pnpm install --frozen-lockfile
+
+      - name: Prepare the account and its bucket
+        run: node bench/container/account.ts
 
       # The image holds about 5 GB of models, several times over while it is built.
       - name: Make room on the disk
