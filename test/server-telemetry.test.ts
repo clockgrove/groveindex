@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { readdir, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import type { PutResult } from "../src/contract.ts";
@@ -224,7 +224,7 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const file = join(entry.parentPath, entry.name);
-    const Key = `telemetry/${relative(dir, file)}`;
+    const Key = `telemetry/${relative(dir, file).replaceAll(sep, "/")}`;
     await client.send(new PutObjectCommand({ Bucket: s3.bucket, Key, Body: await readFile(file) }));
   }
   client.destroy();
