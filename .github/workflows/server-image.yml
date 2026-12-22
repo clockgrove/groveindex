@@ -60,15 +60,20 @@ jobs:
             echo "GROVEINDEX_CONFIG_JSON='$(jq -c '{keys: [.entry]}' <<< "$key")'"
             echo "GROVEINDEX_EMBEDDER=scripted"
             echo "GROVEINDEX_APPARMOR=$GROVEINDEX_APPARMOR"
+            # GitHub's machines sometimes have 443 in use.
+            echo "GROVEINDEX_HTTP_PORT=8080"
+            echo "GROVEINDEX_HTTPS_PORT=8443"
           } > .env
           docker compose up --detach --wait --wait-timeout 120
           docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt "$RUNNER_TEMP/root.crt"
-          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/root.crt" node ../../scripts/prove-server.ts https://localhost "$(jq -r .secret <<< "$key")"
+          NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/root.crt" node ../../scripts/prove-server.ts https://localhost:8443 "$(jq -r .secret <<< "$key")"
 
       - name: Show the servers' logs
         if: failure()
         working-directory: deploy/docker
-        run: docker compose logs
+        run: |
+          docker compose logs
+          sudo ss --listening --tcp --numeric --processes
 
       - name: Dry-run the Cloudflare deploy on that image
         working-directory: deploy/cloudflare

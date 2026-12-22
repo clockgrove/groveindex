@@ -49,6 +49,8 @@ cp .env.example .env   # then set the domain, the keys and any embedder
 docker compose up --detach --wait
 ```
 
+On a host that already uses port 80 or 443, set `GROVEINDEX_HTTP_PORT` and `GROVEINDEX_HTTPS_PORT` in `.env`. The public ports 80 and 443 must still reach them, or Caddy cannot obtain the certificate.
+
 The index is kept in the `index` volume. To keep it in object storage instead, set `GROVEINDEX_STORE` to an `s3://` root.
 
 The server runs without root and without capabilities. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
