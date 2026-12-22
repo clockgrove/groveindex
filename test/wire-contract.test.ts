@@ -142,8 +142,10 @@ it("speaks only to a version of the same contract", async (t) => {
   const root = join(import.meta.dirname, "..");
   const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
   assert.equal(packageVersion, manifest.version);
-  assert.ok(compatible("1.0.0", "1.0.3") && compatible("0.2.0", "0.2.7"));
-  assert.ok(!compatible("1.0.0", "2.0.0") && !compatible("1.0.0", "1.1.0"));
+  assert.ok(
+    compatible("1.0.0", "1.0.3") && compatible("0.2.0", "0.2.7") && compatible("1.0.0", "1.1.0"),
+  );
+  assert.ok(!compatible("1.0.0", "2.0.0"));
   assert.ok(!compatible("1.0.0", "unknown"));
 
   const { call } = await open(t);
