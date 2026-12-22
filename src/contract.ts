@@ -446,15 +446,39 @@ export interface FindResult {
   indexes: IndexFreshness[];
 }
 
+/** Which part of a document's text to return. */
+export interface TextRequest {
+  /** Center the text on the passage at this view, such as a hit's `view`. */
+  view?: string;
+  /** Start here instead, in characters; a result's `nextOffset` continues it. */
+  offset?: number;
+  /** The most characters, 1 to 200,000; 20,000 when absent. */
+  limit?: number;
+}
+
+export interface StoredText {
+  content: string;
+  /** Where `content` starts in the whole text. */
+  offset: number;
+  /** The whole text's length in characters. */
+  length: number;
+  /** Where to go on, when there is more. */
+  nextOffset?: number;
+}
+
 export interface StoredDocument {
   id: string;
   uri: string;
   fields: Record<string, FieldValue | boolean>;
   metadata?: Record<string, unknown>;
+  /** From `get`, when asked for and the document has text. */
+  text?: StoredText;
 }
 
 export interface GetRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {
   id: string;
+  /** Also return the document's text, or part of it. */
+  text?: TextRequest;
 }
 
 export interface ListRequest extends ReadOptions, Pick<FindQuery, "where" | "filter"> {

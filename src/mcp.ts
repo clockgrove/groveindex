@@ -219,7 +219,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       {
         description:
           "Install and verify GroveIndex's whole local baseline (SigLIP 2, CLAP, the chosen speech model, FFmpeg, the browser) and return each piece's readiness.",
-        inputSchema: {},
+        inputSchema: z.strictObject({}),
         outputSchema: loose,
       },
       () => run(async () => ({ ...(await setup()) })),
@@ -227,6 +227,14 @@ export function createMcpServer(ctx: McpContext): McpServer {
   }
 
   const web = ctx.web;
+  const webInputs = {
+    urls: z
+      .array(z.string())
+      .optional()
+      .describe("page URLs to index, one document each; no link is followed"),
+    sitemap: z.string().optional().describe("a sitemap URL whose pages to index"),
+    ignoreRobots: z.boolean().optional().describe("index pages robots.txt disallows"),
+  };
   server.registerTool(
     "index",
     {
@@ -234,7 +242,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
         web === undefined
           ? "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead."
           : "Index the server's own folder: add, change and remove documents to match it. With feeds or opml, index those podcast feeds instead. With `urls` or `sitemap`, index those web pages instead, one document each; no link is followed.",
-      inputSchema: {
+      inputSchema: z.strictObject({
         rebuild: z
           .boolean()
           .optional()
@@ -248,15 +256,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
           .optional()
           .describe("podcast feed URLs to index instead of the folder"),
         opml: z.string().optional().describe("an OPML file in the server's folder listing feeds"),
-        ...(web !== undefined && {
-          urls: z
-            .array(z.string())
-            .optional()
-            .describe("page URLs to index, one document each; no link is followed"),
-          sitemap: z.string().optional().describe("a sitemap URL whose pages to index"),
-          ignoreRobots: z.boolean().optional().describe("index pages robots.txt disallows"),
-        }),
-      },
+        ...(web === undefined ? ({} as typeof webInputs) : webInputs),
+      }),
       outputSchema: loose,
     },
     (args: {
@@ -322,7 +323,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     "find",
     {
       description: `Find documents by words, by examples, or both. ${SHARED_NOTICE}`,
-      inputSchema: {
+      inputSchema: z.strictObject({
         words: z.string().optional(),
         examples: z
           .array(exampleInput)
@@ -330,16 +331,35 @@ export function createMcpServer(ctx: McpContext): McpServer {
           .describe(
             "documents like these: an indexed document id, a URI, or a file in the server's folder",
           ),
-        where: z.array(z.string()).optional().describe("field filters"),
-        limit: z.number().int().min(0).optional(),
+        where: z.array(z.string()).optional().describe('field filters, such as "ext=pdf"'),
+        filter: z.array(filterTerm).optional().describe("structured field filters"),
+        limit: z.number().int().min(1).optional().describe("the most hits per page"),
+        cursor: z.string().optional().describe("the last answer's nextCursor, for the next page"),
+        mode: z
+          .enum(["hybrid", "keyword", "vector"])
+          .optional()
+          .describe("keyword matches the words, vector their meaning; hybrid, the default, both"),
+        minScore: z.number().optional().describe("leave out hits scoring below this"),
+        passages: z
+          .number()
+          .int()
+          .min(1)
+          .max(20)
+          .optional()
+          .describe("list up to this many matching passages per hit"),
+        include: z
+          .array(z.literal("documentText"))
+          .optional()
+          .describe("also return each document's whole text; prefer the read tool for long ones"),
+        deadlineMs: z.number().int().min(0).optional(),
         embedQuery: z
           .boolean()
           .optional()
           .describe("embed the query with a hosted embedder (sends it to that service)"),
-      },
+      }),
       outputSchema: loose,
     },
-    ({ words, examples, where, limit, embedQuery }) =>
+    ({ words, examples, embedQuery, ...rest }) =>
       run(async () => {
         if (words === undefined && (examples === undefined || examples.length === 0)) {
           throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
@@ -347,8 +367,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
         const target: Index & Partial<ExampleSearch> = await index();
         const query: FindQuery = {
           ...(words !== undefined && { words }),
-          ...(where !== undefined && { where }),
-          ...(limit !== undefined && { limit }),
+          ...rest,
           ...(embedQuery === true && { embedQuery }),
         };
         const r = !examples?.length
@@ -362,6 +381,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
         return {
           notice: SHARED_NOTICE,
           fresh: r.fresh,
+          ...(r.nextCursor !== undefined && { nextCursor: r.nextCursor }),
           hits: r.hits.map((h) => ({
             rank: h.rank,
             score: h.score,
@@ -374,6 +394,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
               id: h.id,
               uri: h.uri,
               ...(h.text !== undefined && { text: h.text }),
+              ...(h.passages !== undefined && { passages: h.passages }),
+              ...(h.documentText !== undefined && { documentText: h.documentText }),
               fields: h.fields,
               provenance: h.provenance,
               ...(h.metadata !== undefined && { metadata: h.metadata }),
@@ -381,6 +403,37 @@ export function createMcpServer(ctx: McpContext): McpServer {
             },
           })),
         };
+      }),
+  );
+
+  server.registerTool(
+    "read",
+    {
+      description: `Read a document's text by id: from the start, from an offset, or around the passage a hit's \`view\` names. \`nextOffset\` says where to go on. ${SHARED_NOTICE}`,
+      inputSchema: z.strictObject({
+        id: z.string(),
+        view: z.string().optional().describe("a hit's or passage's view, to read around it"),
+        offset: z.number().int().min(0).optional().describe("where to start, in characters"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(200_000)
+          .optional()
+          .describe("the most characters to return; 20000 when absent"),
+      }),
+      outputSchema: loose,
+      annotations: { readOnlyHint: true },
+    },
+    ({ id, ...text }) =>
+      run(async () => {
+        const found = await (await index()).get({ id, text });
+        if (found === null) {
+          throw new GroveIndexError("not_found", `No document "${id}".`, { details: { id } });
+        }
+        const { content, ...place } = found.text ?? { content: "", offset: 0, length: 0 };
+        const { uri, fields } = found;
+        return { notice: SHARED_NOTICE, ...place, shared: { id, uri, fields, text: content } };
       }),
   );
 
@@ -393,7 +446,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       "find_public",
       {
         description: `Search public images, sounds and videos by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
-        inputSchema: {
+        inputSchema: z.strictObject({
           words: z.string(),
           media: z.enum(["image", "audio", "video"]).optional(),
           example: z
@@ -411,7 +464,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
             .describe(
               "with a hosted embedder, send it the words, thumbnails or previews and example to rank them",
             ),
-        },
+        }),
         outputSchema: loose,
       },
       ({ words, media, example, providers, licences, limit, dryRun, embedQuery }) =>
@@ -480,7 +533,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       "save_public",
       {
         description: `Save a hit that find_public returned into the server's folder with its licence and attribution, then index it. Providers whose rules keep nothing beyond the query refuse. ${SHARED_NOTICE}`,
-        inputSchema: { provider: z.string(), id: z.string() },
+        inputSchema: z.strictObject({ provider: z.string(), id: z.string() }),
         outputSchema: loose,
       },
       ({ provider, id }) =>
@@ -570,7 +623,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
       }),
   );
 
-  const selection = z.object({
+  const selection = z.strictObject({
     ids: z.union([z.string(), z.array(z.string())]).optional(),
     filter: z.array(filterTerm).optional(),
   });
@@ -585,7 +638,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     {
       description:
         "Set declared fields on documents of any origin, by ids or a filter on declared fields.",
-      inputSchema: { ...selection.shape, fields: wire.fields.unwrap() },
+      inputSchema: z.strictObject({ ...selection.shape, fields: wire.fields.unwrap() }),
       outputSchema: loose,
     },
     (args) => run(async () => ({ ...(await (await index()).patch(selector(args), args.fields)) })),
@@ -595,7 +648,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     "remove",
     {
       description: "Remove documents you put, by ids or a filter on declared fields.",
-      inputSchema: selection.shape,
+      inputSchema: selection,
       outputSchema: loose,
     },
     (args) => run(async () => ({ ...(await (await index()).remove(selector(args))) })),
@@ -605,7 +658,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     "rank",
     {
       description: `Rank documents by distance from the rest, most distant first. ${SHARED_NOTICE}`,
-      inputSchema: { ids: z.array(z.string()) },
+      inputSchema: z.strictObject({ ids: z.array(z.string()) }),
       outputSchema: loose,
     },
     ({ ids }) =>
@@ -623,7 +676,9 @@ export function createMcpServer(ctx: McpContext): McpServer {
     "status",
     {
       description: "Show the index's state, or how far an ingest job is.",
-      inputSchema: { job: z.string().optional().describe("the job a large put returned") },
+      inputSchema: z.strictObject({
+        job: z.string().optional().describe("the job a large put returned"),
+      }),
       outputSchema: loose,
     },
     ({ job }) =>
@@ -653,7 +708,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
     {
       description:
         "List the collections in the index's store: each with its spaces, document count and built-from.",
-      inputSchema: {},
+      inputSchema: z.strictObject({}),
       outputSchema: loose,
       annotations: { readOnlyHint: true },
     },

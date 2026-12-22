@@ -1,7 +1,9 @@
-import type { FindQuery } from "./contract.ts";
+import type { FindQuery, StoredText, TextRequest } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
-import type { Row, Store } from "./store.ts";
+import { documentText } from "./portable.ts";
+import type { Fields, FilterTerm, Row, Store } from "./store.ts";
+import { MAX_CHUNK } from "./views.ts";
 
 export function searchPage(query: FindQuery) {
   const limit = query.limit ?? 20;
@@ -74,17 +76,124 @@ export function passage(row: Row, words: string): string | undefined {
   return text.slice(start, end);
 }
 
-export async function wholeText(store: Store, row: Row): Promise<string | undefined> {
-  if (isDocumentTextRow(row) || (row.viewKind !== "text" && row.viewKind !== "transcript"))
-    return row.text;
-  // A document's own row can sort anywhere among its views, including punctuation names.
-  const rows = await store.query({
+/** The rows of one document that hold its text, in reading order; none when it has only a name and fields. */
+export async function textRows(
+  store: Store,
+  { tree, id }: Pick<Row, "tree" | "id">,
+  fields: Fields,
+  filter: FilterTerm[] = [],
+): Promise<Row[]> {
+  const found = await store.query({
     filter: [
-      { field: "tree", op: "=", value: row.tree },
-      { field: "id", op: "=", value: row.id },
+      ...filter,
+      { field: "tree", op: "=", value: tree },
+      { field: "id", op: "=", value: id },
     ],
-    kinds: ["text"],
+    kinds: ["text", "transcript"],
     limit: Number.MAX_SAFE_INTEGER,
   });
-  return rows.find((h) => isDocumentTextRow(h.row))?.row.text ?? row.text;
+  const inOrder = new Intl.Collator("en", { numeric: true });
+  const startOf = ({ anchor }: Row) => (anchor && "startS" in anchor ? anchor.startS : undefined);
+  return found
+    .map(({ row }) => row)
+    .filter((row) => {
+      if (!row.text) return false;
+      // A document listed without text of its own is searched by its field values.
+      const { path, uri, sidecar } = row;
+      const stand = documentText(
+        { id, path, uri, version: "", fields: row.fields, sidecar },
+        fields,
+      );
+      return !(isDocumentTextRow(row) || row.view === "") || row.text !== stand;
+    })
+    .sort((a, b) => {
+      // The document's own text, then its passages by number, then what was said, by time.
+      const own = Number(isDocumentTextRow(b)) - Number(isDocumentTextRow(a));
+      const kind = Number(a.viewKind === "transcript") - Number(b.viewKind === "transcript");
+      const time = (startOf(a) ?? 0) - (startOf(b) ?? 0);
+      return own || kind || time || inOrder.compare(a.key, b.key);
+    });
+}
+
+/** Longer than the overlap of two passages: a sixteenth of a model's window of 256 tokens. */
+const MAX_OVERLAP = 160;
+
+function overlapOf(before: string, next: string): number {
+  for (let n = Math.min(MAX_OVERLAP, next.length, before.length); n > 3; n--) {
+    if (before.endsWith(next.slice(0, n))) return n;
+  }
+  return 0;
+}
+
+/**
+ * Puts a document's text together from its rows in reading order; `starts` gives where each
+ * begins. With `overlaps`, neighbouring passages may repeat a few words, which are kept once.
+ */
+export function joinText(rows: Row[], overlaps: boolean): { text: string; starts: number[] } {
+  // A document's own text already holds its passages.
+  const own = rows[0] && isDocumentTextRow(rows[0]) ? rows[0].text! : undefined;
+  let text = rows[0]?.text ?? "";
+  let from = 0;
+  const starts = rows.map((row, i) => {
+    if (i === 0) return 0;
+    const next = row.text!;
+    const inside = own === undefined ? -1 : own.indexOf(next, from);
+    if (inside >= 0) {
+      from = inside;
+      return inside;
+    }
+    const before = rows[i - 1]!;
+    const same = JSON.stringify(before.anchor) === JSON.stringify(row.anchor);
+    const repeated = overlaps && same ? overlapOf(before.text!, next) : 0;
+    // A passage cut at the limit goes on in the middle of its line.
+    const cut = repeated > 0 || (!overlaps && same && before.text!.length === MAX_CHUNK);
+    if (!cut) text += "\n\n";
+    const start = text.length - repeated;
+    text += next.slice(repeated);
+    return start;
+  });
+  return { text, starts };
+}
+
+export async function wholeText(store: Store, row: Row, fields: Fields, overlaps: boolean) {
+  const rows = await textRows(store, row, fields);
+  return rows.length > 0 ? joinText(rows, overlaps).text : undefined;
+}
+
+/** The slice of a document's text a request asks for. */
+export function textSlice(rows: Row[], request: TextRequest, overlaps: boolean): StoredText {
+  const { view, offset, limit = 20_000 } = request;
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 200_000 ||
+    (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || view !== undefined))
+  )
+    throw new GroveIndexError(
+      "invalid_input",
+      "Expected a text limit from 1 to 200000, and either a view or a non-negative offset.",
+    );
+  const { text, starts } = joinText(rows, overlaps);
+  let start = offset ?? 0;
+  if (view !== undefined) {
+    const at = rows.findIndex((row) => row.view === view && !isDocumentTextRow(row));
+    if (at < 0) {
+      throw new GroveIndexError("not_found", `The document has no text at view "${view}".`, {
+        details: { view },
+      });
+    }
+    // The passage in the middle, or from its start when it does not fit.
+    const spare = Math.max(0, limit - (rows[at]!.text?.length ?? 0));
+    start = Math.max(0, Math.min(starts[at]! - Math.floor(spare / 2), text.length - limit));
+  }
+  const low = (at: number) => text.charCodeAt(at) >= 0xdc00 && text.charCodeAt(at) <= 0xdfff;
+  if (low(start)) start--;
+  let end = Math.min(text.length, start + limit);
+  if (low(end) && end - 1 > start) end--;
+  return {
+    content: text.slice(start, end),
+    offset: Math.min(start, text.length),
+    length: text.length,
+    ...(end < text.length && { nextOffset: end }),
+  };
 }

@@ -3748,6 +3748,33 @@
                   "type": "string"
                 },
                 "additionalProperties": {}
+              },
+              "text": {
+                "type": "object",
+                "properties": {
+                  "content": {
+                    "type": "string"
+                  },
+                  "offset": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Where `content` starts in the whole text."
+                  },
+                  "length": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The whole text's length in characters."
+                  },
+                  "nextOffset": {
+                    "description": "Where to go on, when there is more.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["content", "offset", "length"]
               }
             },
             "required": ["id", "uri", "fields"]
@@ -3828,6 +3855,24 @@
           },
           "id": {
             "type": "string"
+          },
+          "text": {
+            "type": "object",
+            "properties": {
+              "view": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 200000
+              }
+            }
           }
         },
         "required": ["id"]

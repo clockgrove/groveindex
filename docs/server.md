@@ -140,7 +140,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `put`            | `{ documents, client?, transcriber?, job?, requestId? }` | `PutResult`, with only a `job` when [queued](#ingest-jobs)     |
 | `patch`          | `{ ids, fields }` or `{ filter, fields }`                | `{ patched }`                                                  |
 | `remove`         | `{ ids }` or `{ filter }`                                | `{ removed }`                                                  |
-| `get`            | `{ id, where?, filter? }`                                | Stored document or `null`                                      |
+| `get`            | `{ id, where?, filter?, text? }`                         | Stored document or `null`                                      |
 | `list`           | `{ limit?, offset?, where?, filter? }`                   | `{ documents, nextOffset? }`                                   |
 | `media`          | `{ sha256, filter? }`                                    | Raw bytes from the blob source                                 |
 | `rank`           | `{ ids, filter? }`                                       | `RankResult`                                                   |

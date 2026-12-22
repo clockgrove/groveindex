@@ -185,6 +185,8 @@ const result = await index.find({
 
 A text-only document given as `{ id }` or `{ uri }`, such as a pushed markdown note, is `invalid_input`. All `where` and `filter` terms must hold. `FindResult` is `{ hits, fresh, indexes, nextCursor? }`, where `indexes` gives each index's `collection`, `backend`, `fresh` and `builtFrom`.
 
+`get({ id, text: {} })` returns a document with its text as `text: { content, offset, length, nextOffset? }`. The text is up to `limit` characters, 20,000 when absent and at most 200,000, from `offset` or around the passage at `view`, such as a hit's. Continue at `nextOffset`. A document without text has no `text`, and an unknown view is `not_found`.
+
 Each hit (`IndexHit`) has:
 
 | Key                       | What it is                                                                                 |
