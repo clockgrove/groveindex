@@ -389,7 +389,8 @@ export function feedSource(o: FeedSourceOptions): Source {
   return {
     origin: "feed",
     // Cached enclosures and publisher transcripts go to no service but a named transcriber.
-    staysLocal: true,
+    staysLocal:
+      "Episodes and transcripts belong to their publishers, so GroveIndex sends them to no server or hosted model.",
     async list() {
       let opml: string | undefined;
       if (o.opml !== undefined) {

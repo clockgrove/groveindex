@@ -212,16 +212,21 @@ function suite(
         join(fixtures, "workiq-retrieve.json"),
       ]);
       assert.equal(retrieve.code, 0, retrieve.stderr);
-      const blob = await run([
-        "put",
-        "--format",
-        "workiq",
-        join(fixtures, "workiq-fetch-blob.json"),
-      ]);
+      // A server reads a text blob in its sandbox, which test servers lack: this one is an image.
+      const image = JSON.parse(await readFile(join(fixtures, "workiq-fetch-blob.json"), "utf8"));
+      Object.assign(image.structuredContent, {
+        blobName: "quay.png",
+        contentType: "image/png",
+        base64Content:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      });
+      const blobFile = join(dir, "in", "workiq-fetch-blob.json");
+      await writeFile(blobFile, JSON.stringify(image));
+      const blob = await run(["put", "--format", "workiq", blobFile]);
       assert.equal(blob.code, 0, blob.stderr);
       const budget = (await find("ferry timetable budget extra sailings"))[0];
       assert.ok(budget?.fields?.sensitivityLabel !== undefined, JSON.stringify(budget));
-      assert.ok((await find("harbour inspection notes quay lights")).length > 0);
+      assert.equal((await run(["remove", "quay.png"])).stdout.trim(), "removed: 1");
       const stdin = await run(
         ["put", "--format", "workiq"],
         await readFile(join(fixtures, "workiq-retrieve.json"), "utf8"),

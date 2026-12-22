@@ -163,8 +163,8 @@ describe("a podcast feed source", () => {
 <entry><title>Herons</title><id>urn:b1</id><updated>2024-02-01T00:00:00Z</updated><link rel="alternate" href="${base}/ep/b1"/>
 <link rel="enclosure" href="${base}/b.wav" type="audio/wav" length="${ATOM_AUDIO.length}"/><summary>about herons</summary></entry></feed>`;
 
-  async function open(t: Transcriber) {
-    const dir = await tempDir("feed-index");
+  async function open(t: Transcriber, at?: string) {
+    const dir = at ?? (await tempDir("feed-index"));
     dirs.push(dir);
     const local = await LocalIndex.open({
       dir,
@@ -172,7 +172,7 @@ describe("a podcast feed source", () => {
       spaces: [new ScriptedAudioEmbedder(512)],
       transcriber: t,
       fields: FEED_FIELDS,
-      store: new MemoryStore(FEED_FIELDS),
+      ...(at === undefined && { store: new MemoryStore(FEED_FIELDS) }),
     });
     locals.push(local);
     return local;
@@ -326,6 +326,32 @@ describe("a podcast feed source", () => {
     assert.equal(walrus.hits[0]?.media, "transcript");
   });
 
+  it("hears an episode again from its cached copy when the speech model changes", async () => {
+    const dir = await tempDir("feed-heard");
+    const source = () =>
+      feedSource({ feeds: [feedA, `${base}/r.xml`], cacheDir, env: { PATH: noPath } });
+    await syncSource(await open(new Recording(), dir), source());
+    locals.pop()?.close();
+
+    const other = Object.assign(new Recording(), { id: "another-transcriber" });
+    const local = await open(other, dir);
+    requests.length = 0;
+    const again = await syncSource(local, source());
+    // The kettle and both otters; neither the publisher's transcript nor the film is heard.
+    assert.equal(again.written, 3);
+    assert.equal(other.heard.length, 3);
+    assert.ok(!other.heard.some((h) => h.includes("secret")));
+    const sent = requests.filter((q) => q.path === "/r.wav");
+    assert.deepEqual(
+      sent.map((q) => q.status),
+      [304],
+      "asked whether it changed, and sent nothing",
+    );
+    requests.length = 0;
+    assert.equal((await syncSource(local, source())).written, 0);
+    assert.ok(!requests.some((q) => q.path.endsWith(".wav")));
+  });
+
   it("sends nothing to a remote index or one with a hosted space", async () => {
     const local: IndexDescription = {
       backend: "local",
@@ -349,10 +375,10 @@ describe("a podcast feed source", () => {
     ]) {
       requests.length = 0;
       const index = { describe: async () => d } as unknown as Index;
-      await assert.rejects(
-        syncSource(index, sourceA()),
-        (e: { code?: string }) => e.code === "invalid_input",
-      );
+      await assert.rejects(syncSource(index, sourceA()), {
+        code: "invalid_input",
+        message: /belong to their publishers/,
+      });
       assert.deepEqual(requests, []);
     }
   });

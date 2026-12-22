@@ -995,14 +995,14 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
 }
 
 /** Refuses an index that would send a document's content off this machine: one on a server, or one with a hosted space. */
-function assertKeepsLocal(d: IndexDescription): void {
+function assertKeepsLocal(d: IndexDescription, why: string): void {
   const hosted = d.spaces.filter((s) => s.hosted !== undefined).map((s) => s.id);
   if (d.backend !== "local" || hosted.length > 0) {
     throw new GroveIndexError(
       "invalid_input",
       d.backend !== "local"
-        ? "This source's content stays on this machine; it is not sent to a server."
-        : `This source's content stays on this machine; it is not sent to the hosted space ${hosted.join(", ")}.`,
+        ? `This source cannot be indexed into a server. ${why}`
+        : `This source cannot be indexed with the hosted space ${hosted.join(", ")}. ${why}`,
       {
         hint: "Index it into a local index whose spaces are all local.",
         details: { backend: d.backend, hosted },
@@ -1055,7 +1055,7 @@ export async function syncSource(
     );
   }
   const described = await index.describe();
-  if (source.staysLocal === true) assertKeepsLocal(described);
+  if (source.staysLocal !== undefined) assertKeepsLocal(described, source.staysLocal);
   const leftOut: ListingOmission[] = [];
   const unread = new Map<string, UnreadDocument>();
   const collect = (item: ListingOmission) => leftOut.push(item);
