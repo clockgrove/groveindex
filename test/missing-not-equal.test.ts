@@ -71,7 +71,7 @@ test("a caller's != keeps a document that lacks the field, for every field type"
 });
 
 test("the in-memory store keeps a document that lacks the field for != unless the term is an access term", async () => {
-  const store = new MemoryStore(FIELDS);
+  const store = new MemoryStore();
   const row = (id: string, fields: Row["fields"]): Row => ({
     key: id,
     tree: "t",

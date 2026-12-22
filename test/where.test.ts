@@ -112,7 +112,7 @@ test("compileFilter emits IN for a list, and a term matching nothing for an empt
 });
 
 test("the memory store matches in, and resolveOrdered orders values as versions", async () => {
-  const store = new MemoryStore(FIELDS);
+  const store = new MemoryStore();
   const row = (key: string, source: "pick" | "candidate" | "folder", release: string) => ({
     key,
     tree: "t",
@@ -158,7 +158,7 @@ test("the memory store matches in, and resolveOrdered orders values as versions"
 });
 
 test("measured dimensions parse as numbers and unavailable dimensions never satisfy inequality", async () => {
-  const store = new MemoryStore(FIELDS);
+  const store = new MemoryStore();
   await store.upsert(
     [2, 10, undefined].map((width, i) => ({
       key: String(i),

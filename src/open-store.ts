@@ -146,7 +146,7 @@ export function storeLocation(spec: Exclude<StoreSpec, { memory: true }>): {
 }
 
 export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
-  if ("memory" in spec) return new MemoryStore(o.fields);
+  if ("memory" in spec) return new MemoryStore();
   const { dir, ...place } = storeLocation(spec);
   return LanceStore.open(dir, {
     embedders: [o.embedder, ...(o.spaces ?? [])],

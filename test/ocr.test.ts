@@ -37,7 +37,7 @@ describe("scanned documents are read locally", () => {
       dir: await scratch("idx"),
       embedder: new ScriptedEmbedder(),
       fields: FOLDER_FIELDS,
-      store: new MemoryStore(FOLDER_FIELDS),
+      store: new MemoryStore(),
     });
     await syncSource(index, folderSource(folder, options));
     return index;

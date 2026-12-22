@@ -74,7 +74,7 @@ describe("speech language", () => {
       spaces: [new ScriptedAudioEmbedder(512)],
       transcriber,
       fields: MEDIA_FIELDS,
-      store: new MemoryStore(MEDIA_FIELDS),
+      store: new MemoryStore(),
       ...(language !== undefined && { language }),
     });
     locals.push(local);

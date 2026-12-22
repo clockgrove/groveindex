@@ -47,7 +47,7 @@ async function rowsFor(): Promise<Row[]> {
 }
 
 async function filled() {
-  const store = new MemoryStore(FIELDS);
+  const store = new MemoryStore();
   await store.upsert(await rowsFor());
   return store;
 }
@@ -405,7 +405,7 @@ describe("LanceDB store, spaces whose ids differ only in punctuation", () => {
 });
 
 suite("memory store, declared fields", async () => ({
-  store: new MemoryStore(FIELDS),
+  store: new MemoryStore(),
   close: async () => {},
 }));
 

@@ -486,7 +486,7 @@ for (const backend of ["local", "json", "server"] as const) {
         embedder: new ScriptedEmbedder(16, { paid: true, inputs: ["text", "image"] }),
         spaces: withSpace ? [hostedSpace(route.factory)] : [],
         fields,
-        store: new MemoryStore(fields),
+        store: new MemoryStore(),
       });
       locals.push(local);
       if (backend === "server") {

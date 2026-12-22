@@ -112,7 +112,7 @@ const rrfSum = (hit: IndexHit): number => hit.signals.reduce((n, s) => n + 1 / (
 describe("a hosted text space beside a local image-text space", () => {
   let dir: string;
   let index: LocalIndex;
-  const store = new MemoryStore({});
+  const store = new MemoryStore();
   const vendor = scriptedVendor();
 
   before(async () => {

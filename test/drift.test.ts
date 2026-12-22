@@ -92,7 +92,7 @@ describe("status reports drift only when asked", () => {
       embedder: new ScriptedEmbedder(16, { paid: true, inputs: ["text"] }),
       spaces: hosted ? [space] : [],
       fields,
-      store: new MemoryStore(fields),
+      store: new MemoryStore(),
     });
     locals.push(index);
     await syncSource(index, source);

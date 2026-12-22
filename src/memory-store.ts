@@ -6,7 +6,6 @@ import type {
   CollectionRecord,
   JobRecord,
   EmbedderRecord,
-  Fields,
   FilterTerm,
   Hit,
   Row,
@@ -64,7 +63,6 @@ export class MemoryStore implements Store {
   private vectors = new Map<string, Float32Array>();
   private jobLedger = new Map<string, JobRecord>();
   private records: EmbedderRecord[] = [];
-  constructor(_fields: Fields = {}) {}
 
   async ready(): Promise<boolean> {
     return true;

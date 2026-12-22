@@ -2605,7 +2605,6 @@ interface FfmpegLookup {
 /** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny collections. */
 class MemoryStore implements Store {
   readonly pendingHashes: NonNullable<Store["pendingHashes"]>;
-  constructor(_fields?: Fields);
   ready(): Promise<boolean>;
   format(): Promise<undefined>;
   embedders(): Promise<EmbedderRecord[]>;

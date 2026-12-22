@@ -510,7 +510,7 @@ describe("gidx against a remote index with a hosted space", () => {
       embedder: new ScriptedEmbedder(16, { paid: true, inputs: ["text"] }),
       spaces: [space],
       fields,
-      store: new MemoryStore(fields),
+      store: new MemoryStore(),
     });
     await syncSource(local, source);
     server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });

@@ -34,7 +34,7 @@ for (const name of ["LanceDB", "memory"]) {
     const dir = await tempDir("store");
     const store =
       name === "memory"
-        ? new MemoryStore(fields)
+        ? new MemoryStore()
         : await LanceStore.open(dir, { embedders: [embedder], fields });
     const index = await SearchIndex.open({
       dir,
