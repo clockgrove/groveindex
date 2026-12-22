@@ -297,7 +297,7 @@ describe("conversions are cached by file and converter revision", () => {
     convert: async () => ({ tree: textOf(text), anchors: [], warnings: [], assets: [] }),
   });
 
-  it("re-converts only the files of an upgraded converter, and reports a conversion whose source is gone", async () => {
+  it("re-converts only the files of an upgraded converter", async () => {
     const folder = await writeFolder(documentFolder());
     const stateDir = await scratch("state");
     const index = await openLocal();
@@ -330,13 +330,6 @@ describe("conversions are cached by file and converter revision", () => {
         (await index.find({ words: "cobalt herons wade", limit: 1 })).hits[0]?.id,
         "page.html",
       );
-
-      await rm(join(folder, "page.html"));
-      const gone = (await source("3", "x").conversionStatus?.())?.stale ?? [];
-      const entry = gone.find((s) => s.id === "page.html");
-      assert.equal(entry?.reason, "source_missing");
-      assert.ok(entry?.message);
-      assert.ok((await walkFiles(join(stateDir, "conversions", "documents"))).length > 0);
     } finally {
       await index.close();
     }
@@ -486,7 +479,7 @@ describe("what a folder's conversions report", () => {
     assert.match(stdout, /^warning broken\.pdf: \S+: /m);
   });
 
-  it("prints a conversion by an older converter revision whose source is gone as stale in gidx status", async () => {
+  it("prints a conversion by an older converter revision as stale in gidx status", async () => {
     // The ledger as an older revision of the html converter left it.
     const ledgers = await walkFiles(join(state, "conversions", "folders"));
     assert.equal(ledgers.length, 1);
@@ -495,7 +488,6 @@ describe("what a folder's conversions report", () => {
     assert.equal(ledger.files["page.html"].converter, "html");
     ledger.files["page.html"].revision = "0";
     await writeFile(ledgerFile, JSON.stringify(ledger));
-    await rm(join(folder, "page.html"));
     let stdout = "";
     let stderr = "";
     const code = await main(
@@ -513,40 +505,7 @@ describe("what a folder's conversions report", () => {
       { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) },
     );
     assert.equal(code, 0, stderr);
-    assert.match(stdout, /^stale page\.html: source_missing: .*html@0.*html@\d+/m);
-  });
-
-  it("reports a conversion whose source is gone and whose converter was revised as stale", async () => {
-    const folder = await writeFolder(documentFolder());
-    const state = await scratch("state");
-    const index = await openSurfaceIndex({
-      folder,
-      index: await scratch("index"),
-      state,
-      embedder: "scripted",
-    });
-    const pageHtml = (revision: string): Converter => ({
-      id: "page-html",
-      revision,
-      accepts: ["text/html"],
-      leavesMachine: false,
-      paid: false,
-      deterministic: true,
-      available: async () => true,
-      estimate: async () => ({ mediaType: "text/html", bytes: 1, pages: 1, pagesExact: true }),
-      convert: async () => ({ tree: textOf("tide tables"), anchors: [], warnings: [], assets: [] }),
-    });
-    try {
-      const named = { state, convertWith: ["page-html"] };
-      await indexFolder(index, folder, { ...named, converters: [pageHtml("1")] });
-      await rm(join(folder, "page.html"));
-      const status = await folderStatus(index, folder, { ...named, converters: [pageHtml("2")] });
-      const stale = status.conversion?.stale.find((s) => s.id === "page.html");
-      assert.equal(stale?.reason, "source_missing");
-      assert.ok(stale?.message);
-    } finally {
-      await closeIndex(index);
-    }
+    assert.match(stdout, /^stale page\.html: converter_revised: .*html@0.*html@\d+/m);
   });
 });
 

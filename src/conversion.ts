@@ -7,7 +7,7 @@
  * media type, converter id and revision, warnings, error). Without a state directory both are in
  * memory. A converter that leaves the machine runs only when named.
  */
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import {
   available,
@@ -50,6 +50,11 @@ export interface ConversionOptions {
   /** "zero" (the default) refuses a hosted converter that sends documents under its service's own retention terms; "provider-terms" accepts them. */
   retention?: Retention;
 }
+
+/** How long an unused conversion stays, for another process that has yet to record it. */
+const KEEP_UNUSED_MS = 10 * 60_000;
+/** How long the conversions of a folder that cannot be found stay: its drive may come back. */
+const KEEP_MISSING_FOLDER_MS = 30 * 24 * 60 * 60_000;
 
 interface Problem {
   code: string;
@@ -167,6 +172,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
 
   let ledger: Ledger | undefined;
   let dirty = false;
+  let emptied = false;
 
   async function files(): Promise<Record<string, LedgerEntry>> {
     if (ledger === undefined) {
@@ -230,12 +236,14 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       sha = sha256Hex(bytes);
       const detected = await detect(relPath, bytes);
       ({ mediaType, error } = detected);
+      const same = known?.sha256 === sha && known.mediaType === mediaType && !known.error;
       entries[relPath] = {
+        ...(same && known),
         size: s.size,
         mtimeMs: s.mtimeMs,
         sha256: sha,
         ...(mediaType === undefined ? {} : { mediaType }),
-        warnings: [],
+        warnings: same ? known.warnings : [],
         ...(error ? { error } : {}),
         ...(detected.retry && { retry: true }),
       };
@@ -515,7 +523,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         }
       }
       const revision = revisedTo(e);
-      if (revision === undefined || !e.converter || !e.revision) continue;
+      if (!present || revision === undefined || !e.converter || !e.revision) continue;
       const kept = `${e.converter}@${e.revision}`;
       const current = `${e.converter}@${revision}`;
       stale.push({
@@ -523,10 +531,8 @@ export function folderConversions(root: string, options: ConversionOptions = {})
         converter: e.converter,
         revision: e.revision,
         current,
-        reason: present ? "converter_revised" : "source_missing",
-        message: present
-          ? `Converted by ${kept}; the next index re-converts it with ${current}.`
-          : `The source at ${relPath} is gone, so the conversion by ${kept} is kept, not redone with ${current}.`,
+        reason: "converter_revised",
+        message: `Converted by ${kept}; the next index re-converts it with ${current}.`,
       });
     }
     const terms = new Map<string, Retention>();
@@ -540,16 +546,59 @@ export function folderConversions(root: string, options: ConversionOptions = {})
 
   async function prune(presentPaths: Set<string>): Promise<void> {
     const entries = await files();
-    for (const [relPath, e] of Object.entries(entries)) {
+    // An empty folder may be a drive that is not mounted, and a hosted conversion costs money.
+    emptied = presentPaths.size === 0;
+    for (const relPath of emptied ? [] : Object.keys(entries)) {
       if (presentPaths.has(relPath)) continue;
-      if (revisedTo(e) === undefined) {
-        delete entries[relPath];
-        dirty = true;
-      }
+      delete entries[relPath];
+      dirty = true;
     }
     chosen = new Map();
     await persist();
   }
 
-  return { plan, load, forecast, status, prune, persist };
+  /** Deletes the conversions that no folder's file uses. With `now`, the newest ones too. */
+  async function forget(now: boolean): Promise<void> {
+    if (stateDir === undefined) return;
+    if (emptied && now) {
+      ledger = { root: absRoot, files: record() };
+      dirty = true;
+    }
+    await persist();
+    const used = new Set<string>();
+    const ledgers = join(stateDir, "conversions", "folders");
+    for (const name of await readdir(ledgers).catch(() => [])) {
+      if (!name.endsWith(".json")) continue;
+      const file = join(ledgers, name);
+      let recorded: Ledger;
+      try {
+        recorded = JSON.parse(await readFile(file, "utf8")) as Ledger;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return; // What an unreadable ledger uses is unknown.
+      }
+      const missing = await stat(recorded.root).then(
+        () => false,
+        (e) => e.code === "ENOENT",
+      );
+      if (missing && (await stat(file)).mtimeMs < Date.now() - KEEP_MISSING_FOLDER_MS) {
+        await rm(file, { force: true });
+        continue;
+      }
+      for (const { key } of Object.values(recorded.files)) if (key) used.add(key);
+    }
+    const documents = join(stateDir, "conversions", "documents");
+    for (const name of await readdir(documents).catch(() => [])) {
+      if (used.has(name.split(".")[0]!)) continue;
+      const file = join(documents, name);
+      const written = await stat(file).then(
+        (s) => s.mtimeMs,
+        () => undefined,
+      );
+      if (written !== undefined && (now || written < Date.now() - KEEP_UNUSED_MS))
+        await rm(file, { force: true });
+    }
+  }
+
+  return { plan, load, forecast, status, prune, persist, forget };
 }

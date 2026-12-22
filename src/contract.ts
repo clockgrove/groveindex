@@ -220,13 +220,13 @@ export interface ConversionWarning {
   details?: Record<string, unknown>;
 }
 
-/** A kept conversion made by an older revision of its converter. */
+/** A conversion made by an older revision of its converter. */
 export interface StaleConversion {
   id: string;
   converter: string;
   revision: string;
   current: string;
-  reason: "source_missing" | "converter_revised";
+  reason: "converter_revised";
   message: string;
 }
 
@@ -1124,6 +1124,7 @@ export async function syncSource(
       );
     }
   }
+  await source.forget?.({ rebuild: o.rebuild === true });
   if (o.wait === false && jobs.length) total.jobs = jobs;
   else {
     for (const id of jobs) {

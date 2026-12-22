@@ -163,14 +163,18 @@ const KEEP_VERSIONS_MS = 10 * 60_000;
  * before `KEEP_VERSIONS_MS`. With `lazily`, only once the rows outside the first index pass a
  * quarter of those in it, so many small writes rewrite an amount of data proportional to the table.
  */
-async function compact(t: Lance.Table, lazily = false): Promise<void> {
+async function compact(
+  t: Lance.Table,
+  lazily = false,
+  replacedBefore = Date.now() - KEEP_VERSIONS_MS,
+): Promise<void> {
   if (lazily) {
     const [index] = await t.listIndices();
     const stats = index && (await t.indexStats(index.name));
     if (stats && stats.numUnindexedRows <= Math.max(1000, stats.numIndexedRows / 4)) return;
   }
   await t.optimize({
-    cleanupOlderThan: new Date(Date.now() - KEEP_VERSIONS_MS),
+    cleanupOlderThan: new Date(replacedBefore),
     compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
   });
 }
@@ -1193,6 +1197,72 @@ export class LanceStore implements Store {
       const t = await this.table(name, "read");
       if (t) await compact(t);
     }
+  }
+
+  async erase(o: { removed?: boolean; now?: boolean }): Promise<void> {
+    if (this.remote) return;
+    for (const name of [this.layout.rowsName, this.layout.sourcesName]) {
+      const t = await this.table(name, "read");
+      if (t) await this.eraseFrom(t, name, o);
+    }
+  }
+
+  /** LanceDB leaves a deleted row in its data file until many of that file's rows are deleted. */
+  private async eraseFrom(
+    t: Lance.Table,
+    name: string,
+    o: { removed?: boolean; now?: boolean },
+  ): Promise<void> {
+    const old = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
+    const filesIn = async (part: string) => {
+      const folder = join(this.dir, `${name}.lance`, part);
+      const files = await readdir(folder).catch(() => []);
+      return Promise.all(
+        files.map(async (file) => ({
+          file,
+          at: await stat(join(folder, file)).then(
+            (s) => s.mtimeMs,
+            () => Number.POSITIVE_INFINITY,
+          ),
+        })),
+      );
+    };
+    let stale = o.removed === true || o.now === true;
+    const versions = await filesIn("_versions");
+    if (versions.length > 1 && versions.some(({ at }) => at < old)) {
+      const before = await filesIn("data");
+      await compact(t, false, old);
+      const after = new Set((await filesIn("data")).map(({ file }) => file));
+      if (before.some(({ file }) => !after.has(file))) stale = true;
+    }
+
+    // A deletion file is named after the fragment whose rows it marks as deleted.
+    const marked = await filesIn("_deletions");
+    const due = marked.filter(({ at }) => o.removed || at < old);
+    const fragments = new Set(due.map(({ file }) => file.split("-")[0]!));
+    for (const fragment of fragments) {
+      if (!/^\d+$/.test(fragment)) continue;
+      // The high half of a row id is its fragment. Updating every row writes them to a new file.
+      const [from, to] = [BigInt(fragment) << 32n, (BigInt(fragment) + 1n) << 32n];
+      const where = `_rowid >= ${from} AND _rowid < ${to}`;
+      if ((await t.update({ where, valuesSql: { tree: "tree" } })).rowsUpdated > 0) stale = true;
+    }
+    if (!stale) return;
+    // The indexes hold the deleted words and paths too. A later write indexes an emptied table.
+    const { Index } = this.m.lancedb;
+    if ((await t.countRows()) === 0) {
+      for (const index of await t.listIndices()) await t.dropIndex(index.name);
+      return compact(t, false, o.now ? Date.now() + 1_000 : old);
+    }
+    for (const column of this.scalarColumns(name)) {
+      await t.createIndex(column, { config: Index.btree(), replace: true });
+    }
+    if (name === this.layout.rowsName)
+      await t.createIndex("_searchText", {
+        config: Index.fts({ withPosition: true }),
+        replace: true,
+      });
+    await compact(t, false, o.now ? Date.now() + 1_000 : old);
   }
 
   async reset(o: { keepVectors: boolean }): Promise<void> {

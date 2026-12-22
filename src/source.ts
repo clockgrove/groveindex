@@ -139,6 +139,8 @@ export interface Source {
   forecastConversions?(docs: SourceDocument[]): Promise<ConversionForecast>;
   /** What its conversions report: converters missing here, per-file warnings and stale conversions. */
   conversionStatus?(): Promise<ConversionStatus>;
+  /** Called when a sync has ended, to drop what the source keeps for documents that are gone. */
+  forget?(o: { rebuild: boolean }): Promise<void>;
   /**
    * Its documents' content stays on this machine: `syncSource` refuses an index that would send it
    * elsewhere (a server, or a hosted space). A transcriber the caller names still runs.

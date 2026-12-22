@@ -547,5 +547,6 @@ export function folderSource(
       return conversions.forecast(items);
     },
     conversionStatus: () => conversions.status(),
+    forget: ({ rebuild }) => conversions.forget(rebuild),
   };
 }
