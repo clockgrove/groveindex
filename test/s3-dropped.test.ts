@@ -114,10 +114,9 @@ test("a put succeeds when a lease or checkpoint request drops", async (t) => {
     ["PUT", "checkpoint.json", "before"],
     ["GET", "checkpoint.json", "before"],
   ] as const;
-  for (const [i, [method, key, when]] of cuts.entries()) {
-    s3.drop(method, key, when);
-    const { written } = await index.put({ id: String(i), markdown: "word" });
-    assert.deepEqual(written, [String(i)]);
-  }
-  assert.equal((await index.find({ words: "word", limit: 10 })).hits.length, cuts.length);
+  for (const [method, key, when] of cuts) s3.drop(method, key, when);
+  const { written } = await index.put({ id: "a", markdown: "word" });
+  assert.deepEqual(written, ["a"]);
+  assert.equal(s3.drops(), 0);
+  assert.equal((await index.find({ words: "word", limit: 10 })).hits.length, 1);
 });

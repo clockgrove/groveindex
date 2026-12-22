@@ -28,7 +28,7 @@ export async function startConditionalS3(t: TestContext) {
   const puts: Put[] = [];
   const pending = new Map<string, Promise<void>>();
   let matches: ((key: string) => boolean) | undefined;
-  let cut: Cut | undefined;
+  const cuts: Cut[] = [];
   let waiting: { key: string; release: (paired: boolean) => void } | undefined;
 
   async function pair(key: string) {
@@ -78,8 +78,7 @@ export async function startConditionalS3(t: TestContext) {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const key = decodeURIComponent(req.url!.split("?")[0]!.slice(bucket.length + 2));
-    const dropped =
-      cut && cut.times > 0 && cut.method === req.method && key.endsWith(cut.key) ? cut : undefined;
+    const dropped = cuts.find((c) => c.times > 0 && c.method === req.method && key.endsWith(c.key));
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
     if (req.method !== "PUT") return forward(req, res, !!dropped);
@@ -137,9 +136,11 @@ export async function startConditionalS3(t: TestContext) {
     bucket,
     credentials,
     puts,
+    /** How many of the drops asked for are still to happen. */
+    drops: () => cuts.reduce((sum, c) => sum + c.times, 0),
     /** Drops the connection of the next `times` requests of this method for keys that end in `key`. */
     drop(method: string, key: string, when: Cut["when"], times = 1) {
-      cut = { method, key, when, times };
+      cuts.push({ method, key, when, times });
     },
     collide(predicate: (key: string) => boolean) {
       matches = predicate;
