@@ -11,11 +11,16 @@ import { CountingEmbedder } from "./helpers/source.ts";
 
 const FIELDS = { kind: "string", rank: "number", release: "version" } as const satisfies Fields;
 
-const documents = [
+const sources: Array<{
+  id: string;
+  fields: Record<string, string | number>;
+  sidecar?: Record<string, number>;
+}> = [
   { id: "full", fields: { kind: "a", rank: 1, release: "1" }, sidecar: { tempo: 100 } },
   { id: "other", fields: { kind: "b", rank: 2, release: "2" }, sidecar: { tempo: 90 } },
   { id: "bare", fields: {} },
-].map(({ id, fields, sidecar }) => {
+];
+const documents = sources.map(({ id, fields, sidecar }) => {
   const sha256 = sha256Hex(id);
   return {
     id,
