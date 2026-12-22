@@ -50,7 +50,6 @@ export async function fetchedPage(url: string, response: Response): Promise<Fetc
 
 export interface ProcessedPage {
   page: CapturedPage;
-  extracted: { markdown: string; title: string };
   tiles: Uint8Array[];
 }
 

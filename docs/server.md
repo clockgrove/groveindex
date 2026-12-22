@@ -267,7 +267,7 @@ Only install custom converters you trust. The sandbox handles GroveConvert's med
 
 For HTTP requests, and MCP over stdio on Linux, built-in web capture uses the [Linux sandbox prerequisites](#ffmpeg-sandbox) and the Chromium headless shell installed by `gidx setup`. The server rejects browser channels and remote browser connections. Standalone local capture still supports those choices.
 
-The parent fetches the main document, follows redirects and keeps the cache. For each changed page it passes the response to a separate non-root process with an empty environment, private temporary storage, read-only runtime files and no network access. The sandbox renders the page at its final URL, extracts Markdown and cuts the screenshot into tiles. External scripts, stylesheets, fonts and images cannot load, so the result can differ from a live page.
+The parent fetches the main document, follows redirects and keeps the cache. For each changed page it passes the response to a separate non-root process with an empty environment, private temporary storage, read-only runtime files and no network access. The sandbox renders the page at its final URL and cuts the screenshot into tiles. GroveConvert then reads the article from the rendered page in the [parsing sandbox](#ffmpeg-sandbox). External scripts, stylesheets, fonts and images cannot load, so the result can differ from a live page.
 
 If the sandbox cannot start or the job exceeds its deadline, capture fails with `decode_failed`. The server never retries in an unrestricted browser. Only use capture implementations you trust. An application-supplied capture runs with the parent's privileges and can make its own network requests.
 

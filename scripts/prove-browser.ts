@@ -7,7 +7,8 @@ import { createServer } from "node:http";
 import { test, type TestContext } from "node:test";
 import { serverScope } from "../src/sandbox.ts";
 import { playwrightCapture } from "../src/web/playwright.ts";
-import { DEFAULT_VIEWPORT } from "../src/web/capture.ts";
+import { type Capture, DEFAULT_VIEWPORT, serverCapture } from "../src/web/capture.ts";
+import { serveWeb } from "../test/helpers/web.ts";
 
 test("server renders the main response with Chromium but cannot load a subresource", async (t) => {
   const requests: string[] = [];
@@ -132,4 +133,45 @@ test("server capture decodes Windows-1252 response bytes in Chromium", async (t)
     playwrightCapture().capture(url, { viewport: DEFAULT_VIEWPORT }),
   );
   assert.equal(page.title, "Café");
+});
+
+test("server capture reuses the response it fetched, and reads the page's article in the sandbox", async (t) => {
+  const words = "The ferry leaves the quay at dawn and returns with the evening tide. ".repeat(6);
+  const html = `<title>Ferry</title><nav>Menu Sitemap Login</nav><article><p>${words}</p></article>`;
+  const web = await serveWeb({ "/a": { html, etag: '"v1"', lastmod: "2026-01-01" } });
+  t.after(() => web.close());
+  web.sitemap.on = true;
+  const stateDir = await mkdtemp(join(tmpdir(), "web-proof-"));
+  t.after(() => rm(stateDir, { recursive: true, force: true }));
+  const url = web.url("/a");
+  let renders = 0;
+  const adapter: Capture = {
+    id: "fixture",
+    async capture() {
+      assert.fail("server capture cannot navigate independently");
+    },
+    async [serverCapture](document, _, maxTiles) {
+      renders++;
+      assert.deepEqual([document.url, document.headers.etag, maxTiles], [url, '"v1"', 1]);
+      const image = new Uint8Array();
+      const page = { finalUrl: url, status: 200, headers: {}, title: "Ferry" };
+      return { page: { ...page, html, viewport: image, fullPage: image }, tiles: [] };
+    },
+  };
+  const options = { stateDir, capture: () => adapter, maxTiles: 1 };
+  await serverScope(async () => {
+    const source = webSource({ ...options, urls: [url] });
+    await source.list();
+    await source.list();
+    assert.equal(renders, 1);
+    await webSource({ ...options, sitemap: web.url("/sitemap.xml"), force: true }).list();
+  });
+  assert.equal(renders, 2);
+  assert.deepEqual(
+    web.requests.filter((r) => r.path === "/a").map((r) => r.headers["if-none-match"]),
+    [undefined, '"v1"', undefined],
+  );
+  const text = await readFile(join(webPageDir(stateDir, url), "page.md"), "utf8");
+  assert.ok(text.includes("evening tide"));
+  assert.ok(!text.includes("Sitemap"));
 });

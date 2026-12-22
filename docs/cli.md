@@ -214,7 +214,7 @@ gidx index --sitemap https://example.com/sitemap.xml
 Each page is one document:
 
 - Its id and `uri` are the URL.
-- Its text is the page's main content as markdown, in `text` views anchored by section (`m0`, `m1`, ...).
+- Its text is the page's article as markdown, or the whole page when it has no clear article, in `text` views anchored by section (`m0`, `m1`, ...).
 - Its image views are `viewport` (the first screen) and `tile1` to `tileN` (the full page cut into viewport-height tiles, at most 20), at a viewport of 1280×800, in the image space. A hit's `view` names the tile, and `gidx find` prints it as `image tile2`.
 - Its fields are `title`, `host`, `finalUrl` and `capturedAt`.
 

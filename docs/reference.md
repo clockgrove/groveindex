@@ -3234,10 +3234,6 @@ interface PlaywrightCaptureOptions {
 ```ts
 interface ProcessedPage {
   page: CapturedPage;
-  extracted: {
-    markdown: string;
-    title: string;
-  };
   tiles: Uint8Array[];
 }
 ```

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { type Index, type IndexDescription, type IndexHit, syncSource } from "../src/contract.ts";
-import { FEED_FIELDS, feedSource, plainText } from "../src/feed.ts";
+import { FEED_FIELDS, feedSource } from "../src/feed.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
@@ -381,15 +381,6 @@ describe("a podcast feed source", () => {
       });
       assert.deepEqual(requests, []);
     }
-  });
-
-  it("reads show notes as HTML and keeps a < that opens no tag", () => {
-    assert.equal(plainText("if a < b then c > d"), "if a < b then c > d");
-    assert.equal(plainText("x &lt; y &amp;&amp; z &gt; w"), "x < y && z > w");
-    assert.equal(
-      plainText("<p>One <b>two</b></p><script>evil()</script><style>p{}</style>three<br>four"),
-      "One two\nthree\nfour",
-    );
   });
 
   it("needs feeds or an OPML file", () => {

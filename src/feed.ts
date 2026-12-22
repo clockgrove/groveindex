@@ -11,7 +11,7 @@
 import { checkDeadline, readOptions } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
 import { parseFeed, parseOpml } from "feedsmith";
-import { Parser } from "htmlparser2";
+import { htmlToText } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
 import {
   captionsOf,
@@ -77,24 +77,6 @@ interface EpisodeMeta {
   transcripts: TranscriptRef[];
 }
 
-const BLOCK_TAGS = new Set([
-  "p",
-  "div",
-  "li",
-  "ul",
-  "ol",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "blockquote",
-  "tr",
-  "pre",
-]);
-const SKIPPED_TAGS = new Set(["script", "style"]);
-
 /** Collapses each line's runs of spaces and drops empty runs of lines. */
 function tidy(text: string): string {
   return text
@@ -103,34 +85,6 @@ function tidy(text: string): string {
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-}
-
-/**
- * Plain text of an HTML fragment, read with htmlparser2: scripts and styles dropped, block tags as
- * line breaks, entities decoded, whitespace collapsed. A `<` that opens no tag stays text.
- */
-export function plainText(html: string): string {
-  let out = "";
-  let skipping = 0;
-  const parser = new Parser(
-    {
-      onopentag(name) {
-        if (SKIPPED_TAGS.has(name)) skipping++;
-        else if (name === "br" || BLOCK_TAGS.has(name)) out += "\n";
-      },
-      onclosetag(name) {
-        if (SKIPPED_TAGS.has(name)) skipping = Math.max(0, skipping - 1);
-        else if (BLOCK_TAGS.has(name)) out += "\n";
-      },
-      ontext(text) {
-        if (skipping === 0) out += text;
-      },
-    },
-    { decodeEntities: true },
-  );
-  parser.write(html);
-  parser.end();
-  return tidy(out);
 }
 
 const mimeType = (t: string | undefined): string =>
@@ -198,7 +152,7 @@ function parseJsonCues(body: string, url: string): Cue[] {
   for (const s of segments as Loose[]) {
     const startS = Number(s?.startTime);
     const endS = Number(s?.endTime);
-    const text = typeof s?.body === "string" ? plainText(s.body) : "";
+    const text = typeof s?.body === "string" ? htmlToText(s.body) : "";
     if (Number.isFinite(startS) && Number.isFinite(endS) && text !== "")
       cues.push({ startS, endS, text });
   }
@@ -327,7 +281,7 @@ export function feedSource(o: FeedSourceOptions): Source {
         uri: link ? absolute(link, feedUrl) : encUrl,
         version: `${guid}\n${encUrl}\n${length ?? ""}${media === "audio" || media === "video" ? mediaVersion(media, videoOptions, ffmpeg()) : ""}`,
         passageTitle: title,
-        text: `${title}\n\n${plainText(notes)}`.trim(),
+        text: `${title}\n\n${htmlToText(notes)}`.trim(),
         fields: {
           ...(feedTitle === undefined ? {} : { feed: feedTitle }),
           ...(published === undefined ? {} : { published }),
@@ -379,7 +333,7 @@ export function feedSource(o: FeedSourceOptions): Source {
     const got = await cache.get(plain.url, { maxBytes: MAX_BYTES });
     const raw = Buffer.from(await cache.read(got)).toString("utf8");
     // Only an HTML transcript has markup to read; any other is kept as its text.
-    const text = HTML_TYPES.includes(mimeType(plain.type)) ? plainText(raw) : tidy(raw);
+    const text = HTML_TYPES.includes(mimeType(plain.type)) ? htmlToText(raw) : tidy(raw);
     return {
       hashes: [got.sha256],
       views: text === "" ? [] : [{ view: "transcript", kind: "text" as const, text }],

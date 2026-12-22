@@ -1,7 +1,6 @@
 import { json } from "node:stream/consumers";
 import { chromium } from "playwright-core";
 import { pageTiles } from "./capture.ts";
-import { extractMarkdown } from "./extract.ts";
 
 const { url, body, contentType, viewport, timeout, maxTiles } = (await json(process.stdin)) as {
   url: string;
@@ -32,7 +31,6 @@ try {
   const title = await page.title();
   const shot = await page.screenshot();
   const full = await page.screenshot({ fullPage: true });
-  const extracted = await extractMarkdown(html, url);
   const tiles = maxTiles ? pageTiles(full, viewport.height, maxTiles) : [];
   process.stdout.write(
     JSON.stringify({
@@ -40,7 +38,6 @@ try {
       title,
       shot: shot.toString("base64"),
       full: full.toString("base64"),
-      extracted,
       tiles: tiles.map((t) => Buffer.from(t).toString("base64")),
     }),
   );

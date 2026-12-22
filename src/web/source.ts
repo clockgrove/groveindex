@@ -9,7 +9,9 @@ import { isUtf8 } from "node:buffer";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inServer } from "../sandbox.ts";
+import { articleConverter, ConvertError, markdownToText } from "@clockgrove/groveconvert";
 import { wrapMarkdown } from "../canonical.ts";
+import { convertFile } from "../parser.ts";
 import { GroveIndexError } from "../errors.ts";
 import {
   type LoadedDocument,
@@ -33,7 +35,6 @@ import {
   type ProcessedPage,
   type Viewport,
 } from "./capture.ts";
-import { extractMarkdown } from "./extract.ts";
 import { listWeb } from "./list.ts";
 import { robotsGate, WEB_USER_AGENT } from "./robots.ts";
 
@@ -88,19 +89,19 @@ export function webPageDir(stateDir: string, url: string): string {
   return join(stateDir, "web", "pages", sha256Hex(url));
 }
 
-function textHash(body: Uint8Array): string {
-  // Invalid UTF-8 sequences would otherwise collapse to the same replacement character.
-  return isUtf8(body) ? sha256Hex(visibleText(Buffer.from(body).toString())) : sha256Hex(body);
-}
+const PAGE = "page.html";
 
-/** The text a reader sees: scripts, styles, noscript and comments dropped, tags stripped, whitespace collapsed. */
-function visibleText(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+/** What tells one fetch of a page from another: the text a reader sees, or the bytes when they are not text. */
+async function textHash(body: Uint8Array): Promise<string> {
+  // Invalid UTF-8 sequences would otherwise collapse to the same replacement character.
+  if (!isUtf8(body)) return sha256Hex(body);
+  try {
+    const { document } = await convertFile(body, { name: PAGE });
+    return sha256Hex(markdownToText(document.markdown));
+  } catch (error) {
+    if (error instanceof ConvertError) return sha256Hex(body);
+    throw error;
+  }
 }
 
 function documentOf(meta: PageMeta, markdown: string): SourceDocument {
@@ -222,7 +223,8 @@ export function webSource(o: WebSourceOptions): Source {
                   refused(fetched.status);
                   continue;
                 }
-                unchanged = prev !== undefined && prev.meta.textHash === textHash(fetched.body);
+                unchanged =
+                  prev !== undefined && prev.meta.textHash === (await textHash(fetched.body));
               }
             }
           } else if (lastmod === undefined) {
@@ -276,17 +278,21 @@ export function webSource(o: WebSourceOptions): Source {
             refused(page.status);
             continue;
           }
-          const extracted = processed
-            ? processed.extracted
-            : await extractMarkdown(page.html, page.finalUrl);
+          const { document } = await convertFile(Buffer.from(page.html), {
+            name: PAGE,
+            converter: articleConverter,
+            // The browser gives the page as text, whatever charset its markup declares.
+            hints: { url: page.finalUrl, encoding: "utf-8" },
+          });
+          const markdown = document.markdown.trim();
           checkDeadline();
-          const title = page.title || extracted.title || url;
+          const title = page.title || document.metadata.title || url;
           const tiles = processed
             ? processed.tiles
             : pageTiles(page.fullPage, viewport.height, maxTiles);
           const version = sha256Hex(
             JSON.stringify({
-              markdown: extracted.markdown,
+              markdown,
               title,
               finalUrl: page.finalUrl,
               viewport: sha256Hex(page.viewport),
@@ -295,7 +301,7 @@ export function webSource(o: WebSourceOptions): Source {
           );
           checkDeadline();
           await mkdir(dir, { recursive: true });
-          await writeFile(join(dir, "page.md"), extracted.markdown);
+          await writeFile(join(dir, "page.md"), markdown);
           await writeFile(join(dir, "viewport.png"), page.viewport);
           for (const [i, tile] of tiles.entries()) {
             checkDeadline();
@@ -318,11 +324,11 @@ export function webSource(o: WebSourceOptions): Source {
             ...(etag !== undefined && { etag }),
             ...(lastModified !== undefined && { lastModified }),
             ...(lastmod !== undefined && { lastmod }),
-            ...(fetched !== undefined && { textHash: textHash(fetched.body) }),
+            ...(fetched !== undefined && { textHash: await textHash(fetched.body) }),
             via: started.id,
           };
           await writeFile(join(dir, "page.json"), JSON.stringify(meta, null, 2));
-          docs.push(documentOf(meta, extracted.markdown));
+          docs.push(documentOf(meta, markdown));
         }
       } finally {
         await started?.close?.();
