@@ -95,6 +95,10 @@ export class LanceCommit {
     });
   }
 
+  get holder() {
+    return this.owner?.lease.holder;
+  }
+
   close() {
     this.closed = true;
     this.owner?.journal.destroy();

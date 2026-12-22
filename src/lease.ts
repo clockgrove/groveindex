@@ -8,6 +8,8 @@ import {
 } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { GroveIndexError } from "./errors.ts";
+import { readS3Object } from "./s3-read.ts";
+import { counted } from "./telemetry.ts";
 
 const record = z.object({
   holder: z.uuid(),
@@ -16,6 +18,7 @@ const record = z.object({
 });
 type Stored = z.infer<typeof record> & { etag: string };
 type Held = Stored & { writtenAt: number };
+const LEASE = "_groveindex/lease.json";
 const spacingMs = 1_001;
 const requestMs = 5_000;
 
@@ -53,10 +56,25 @@ export function s3Root(uri: string, options: Record<string, string>) {
     },
     maxAttempts: 1,
   });
+  client.middlewareStack.add(counted as never, { step: "initialize" });
   return {
     client,
     target: (key: string) => ({ Bucket: root.hostname, Key: prefix ? `${prefix}/${key}` : key }),
   };
+}
+
+/** The writer's lease as the bucket records it, for any server on the store. */
+export async function readLease(uri: string, options: Record<string, string>) {
+  const root = s3Root(uri, options);
+  try {
+    const { bytes } = await readS3Object(root, LEASE, 4096);
+    return record.parse(JSON.parse(bytes.toString()));
+  } catch (error) {
+    if (error instanceof S3ServiceException && error.name === "NoSuchKey") return;
+    throw error;
+  } finally {
+    root.client.destroy();
+  }
 }
 
 export class LeaseContention extends GroveIndexError {}
@@ -98,7 +116,7 @@ export class S3Lease {
     this.stepMs = stepMs;
     const root = s3Root(uri, options);
     this.client = root.client;
-    this.target = root.target("_groveindex/lease.json");
+    this.target = root.target(LEASE);
   }
 
   remainingMs(epoch: number) {

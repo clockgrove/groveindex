@@ -5,6 +5,7 @@ import { IngestLedger, type IngestInput } from "../src/ingest-ledger.ts";
 import { IngestObjects } from "../src/ingest-objects.ts";
 import { IngestQueue, type IngestProcessor } from "../src/ingest-queue.ts";
 import { LanceStore } from "../src/lance-store.ts";
+import { operate, Operation } from "../src/telemetry.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -248,6 +249,49 @@ it("pauses mid-shard without charging unstarted work and cancels staged output",
   assert.deepEqual(processed, ["a"]);
   for (const row of await new IngestLedger(store).read(job))
     assert.ok(!Object.hasOwn(row.details as object, "output"));
+});
+
+it("reports takeovers, rate limits, staged bytes and commit lag to the operation of a step", async (t) => {
+  const dir = await tempDir("queue");
+  t.after(() => cleanup(dir));
+  const store = await LanceStore.open(dir, options);
+  t.after(() => store.close());
+  let now = 100;
+  const queue = new IngestQueue(store, { now: () => now, ttlMs: 100 });
+  const job = await queue.submit([input("a")]);
+  let fail: Error | undefined;
+  const processor: IngestProcessor = {
+    price: async () => ({ usd: 0 }),
+    async process() {
+      if (!fail) now += 200;
+      else if (fail.message) throw fail;
+      return Buffer.from("done");
+    },
+    publish: async () => {},
+  };
+  const step = async () => {
+    const op = new Operation();
+    await operate(op, () => queue.step(job, processor));
+    return op;
+  };
+  assert.equal((await step()).takeovers, 0);
+  fail = new GroveIndexError("rate_limited", "Slow down.");
+  const limited = await step();
+  assert.deepEqual([limited.takeovers, limited.pauses, limited.outcome], [1, 1, "rate_limited"]);
+  fail = new Error("");
+  now += 60_000;
+  await step();
+  const { states, stagedBytes, oldest } = await store.ingestBacklog();
+  assert.deepEqual([states, stagedBytes], [{ embedded: 1 }, 4]);
+  assert.ok(oldest);
+  now += 5000;
+  const folded = await step();
+  assert.deepEqual([folded.commitLag, folded.usage], [[5], { documents: 1 }]);
+  assert.deepEqual(await store.ingestBacklog(), {
+    states: { committed: 1 },
+    oldest: undefined,
+    stagedBytes: 0,
+  });
 });
 
 it("isolates repeated expiry from healthy neighbours and discards folded output", async (t) => {

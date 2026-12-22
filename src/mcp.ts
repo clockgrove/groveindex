@@ -10,6 +10,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
 import { GroveIndexError } from "./errors.ts";
+import { operation } from "./telemetry.ts";
 import { serverScope } from "./sandbox.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
@@ -144,6 +145,8 @@ function failure(e: unknown) {
     hint: err?.hint ?? null,
     details: err?.details ?? {},
   };
+  const op = operation();
+  if (op) op.outcome = error.code;
   return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error }) }] };
 }
 

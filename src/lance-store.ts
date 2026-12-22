@@ -15,6 +15,7 @@ import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { LanceCommit } from "./lance-commit.ts";
+import { readLease } from "./lease.ts";
 import type { Retention } from "./hosted/route.ts";
 import {
   applyFormat,
@@ -249,6 +250,8 @@ export class LanceStore implements Store {
         str("state", false),
         num("attempts"),
         num("retryAt"),
+        num("createdAt"),
+        num("stagedBytes"),
         str("error"),
         str("details"),
       ]);
@@ -970,6 +973,33 @@ export class LanceStore implements Store {
               }`
             : "true";
     return this.stagingRead(() => this.select("ingest", where));
+  }
+
+  /** The queue as a whole, without reading what its items hold. */
+  async ingestBacklog() {
+    const states: Record<string, number> = {};
+    let oldest: number | undefined;
+    let stagedBytes = 0;
+    const table = await this.table("ingest", "read");
+    if (table) {
+      const rows = table.query().select(["state", "createdAt", "stagedBytes"]);
+      for await (const batch of rows) {
+        for (const row of batch) {
+          states[row.state] = (states[row.state] ?? 0) + 1;
+          stagedBytes += row.stagedBytes;
+          if (["queued", "converting", "embedded"].includes(row.state))
+            oldest = Math.min(oldest ?? row.createdAt, row.createdAt);
+        }
+      }
+    }
+    return { states, oldest, stagedBytes };
+  }
+
+  /** Who holds the bucket's writer lease, and whether that is this store. */
+  async lease() {
+    if (!this.remote) return;
+    const held = await readLease(this.dir, this.storageOptions ?? {});
+    return held && { ...held, own: held.holder === this.remote.holder };
   }
 
   async lastIngestSequence(): Promise<number> {

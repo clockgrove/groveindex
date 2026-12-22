@@ -14,6 +14,7 @@ import { CheckpointTooLarge } from "./commit-intent.ts";
 import { publishCheckpoint } from "./indexer.ts";
 import type { IngestClaim, IngestObjects } from "./ingest-objects.ts";
 import type { LanceStore } from "./lance-store.ts";
+import { operation } from "./telemetry.ts";
 
 type Input = Omit<IngestInput, "job">;
 type Header = {
@@ -31,6 +32,8 @@ type Details = {
   token?: string;
   output?: string;
   counts?: Counts;
+  /** When its result was ready for the writer. */
+  stagedAt?: number;
 };
 /** What processing a document used, summed over a job by `status`. */
 export type Counts = Record<string, number>;
@@ -63,11 +66,19 @@ const pending = (item: IngestItem) => ["queued", "converting", "embedded"].inclu
 
 function clearOutput(row: IngestItem) {
   delete details(row).output;
+  row.stagedBytes = 0;
 }
 
 function release(row: IngestItem) {
   row.state = "queued";
   row.retryAt = 0;
+}
+
+function stage(row: IngestItem, size: number, now: number) {
+  row.state = "embedded";
+  row.retryAt = 0;
+  row.stagedBytes = size;
+  details(row).stagedAt = now;
 }
 
 function header(items: IngestItem[]) {
@@ -99,6 +110,8 @@ function queued(job: string, input: Input, sequence: number): IngestItem {
     state: "queued",
     attempts: 0,
     retryAt: 0,
+    createdAt: Date.now(),
+    stagedBytes: 0,
     details: { input: input.details },
   };
 }
@@ -370,7 +383,7 @@ export class IngestQueue {
     await publishCheckpoint(0, sequences.length, async (from, end) => {
       const selected = sequences.slice(from, end);
       try {
-        await this.ledger.fold(
+        const folded = await this.ledger.fold(
           selected,
           (items) =>
             processor.publish(
@@ -379,6 +392,12 @@ export class IngestQueue {
           async () => runnable(await this.ledger.read(job)),
           clearOutput,
         );
+        const op = operation();
+        for (const row of folded) {
+          if (row.state !== "committed") continue;
+          op?.add("documents", 1);
+          op?.commitLag.push(Math.max(0, this.now() - (details(row).stagedAt ?? 0)) / 1000);
+        }
       } catch (error) {
         // One document that no commit can hold must not block the rest of its job.
         if (selected.length > 1 || !(error instanceof CheckpointTooLarge)) throw error;
@@ -418,16 +437,13 @@ export class IngestQueue {
     const first = selected[0]!;
     const recovering = first.state === "converting";
     const token = claim?.token ?? randomUUID();
-    const adopted = new Set<number>();
+    const adopted = new Map<number, number>();
     if (recovering && this.objects) {
       for (const row of selected) {
         const { token: held } = details(row);
-        if (
-          row.state === "converting" &&
-          held &&
-          (await this.objects.staged(String(row.sequence), held))
-        )
-          adopted.add(row.sequence);
+        if (row.state !== "converting" || !held) continue;
+        const size = await this.objects.staged(String(row.sequence), held);
+        if (size !== undefined) adopted.set(row.sequence, size);
       }
     }
     // The document that was active when the last worker stopped.
@@ -453,9 +469,9 @@ export class IngestQueue {
         // reservations until the writer records their predecessor.
         if (recovering && row.sequence !== first.sequence && row.sequence <= (active ?? Infinity))
           row.attempts++;
-        if (adopted.has(row.sequence)) {
-          row.state = "embedded";
-          row.retryAt = 0;
+        const size = adopted.get(row.sequence);
+        if (size !== undefined) {
+          stage(row, size, this.now());
         } else if (recovering && row.sequence !== active) release(row);
         else if (row.attempts >= attempts) {
           failure(
@@ -474,6 +490,8 @@ export class IngestQueue {
       }
       return changed;
     });
+    const op = operation();
+    if (op && recovering && batch.length) op.takeovers++;
     if (!batch.some((row) => row.state === "converting")) return;
     const owns = (row: IngestItem) => row.state === "converting" && details(row).token === token;
     const renew = async () => {
@@ -498,7 +516,7 @@ export class IngestQueue {
     const reserved = batch.filter(owns);
     // Results not yet in the ledger. In a bucket each is already an object, and a commit takes
     // seconds, so they are recorded together; a worker that takes over adopts the objects.
-    type Result = { output?: string; counts?: Counts } | { error: unknown };
+    type Result = { size: number; output?: string; counts?: Counts } | { error: unknown };
     const results = new Map<number, Result>();
     let recorded = this.now();
     for (const [i, item] of reserved.entries()) {
@@ -515,10 +533,19 @@ export class IngestQueue {
         if (this.objects) {
           if (!(await this.objects.stage(String(sequence), token, bytes)))
             throw new GroveIndexError("unavailable", "Ingest result already exists.");
-          result = { counts };
-        } else result = { output: Buffer.from(bytes).toString("base64"), counts };
+          result = { size: bytes.byteLength, counts };
+        } else
+          result = {
+            size: bytes.byteLength,
+            output: Buffer.from(bytes).toString("base64"),
+            counts,
+          };
       } catch (error) {
         result = { error };
+        if (op) {
+          op.outcome = error instanceof GroveIndexError ? error.code : "unavailable";
+          if (op.outcome === "rate_limited") op.pauses++;
+        }
       }
       if (this.now() >= expiresAt) return;
       if (claim) await renew();
@@ -537,9 +564,9 @@ export class IngestQueue {
           const result = results.get(row.sequence)!;
           if ("error" in result) failure(row, result.error, now);
           else {
-            row.state = "embedded";
-            row.retryAt = 0;
-            Object.assign(details(row), result);
+            const { size, ...output } = result;
+            stage(row, size, now);
+            Object.assign(details(row), output);
           }
         }
         const rest = held.filter((row) => !results.has(row.sequence));

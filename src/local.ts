@@ -102,6 +102,7 @@ import type { IngestJobs, JobOptions } from "./ingest-jobs.ts";
 import { LanceStore } from "./lance-store.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
+import { embedding } from "./telemetry.ts";
 import {
   DEFAULT_ORIGIN,
   documentText,
@@ -975,7 +976,9 @@ export class LocalIndex implements Index {
       await this.recordQueryTerms(free);
       checkDeadline();
       const embedded = await Promise.all(
-        free.map((e) => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+        free.map((e) =>
+          embedding("text", [{}], async () => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+        ),
       );
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<

@@ -23,12 +23,24 @@ import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
 import { serverScope } from "./sandbox.ts";
+import { carried, type Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
 type Mcp = {
   (request: Request): Promise<Response>;
   forTenant?: (index: Index, state: string) => Mcp;
 };
+
+const used = (documents: number) => operation()?.add("documents", documents);
+
+/** Counts a query and its hits for the operation that asked. */
+async function queried<T extends { hits: unknown[] }>(find: Promise<T>): Promise<T> {
+  const op = operation();
+  op?.add("queries", 1);
+  const result = await find;
+  if (op) op.hits = (op.hits ?? 0) + result.hits.length;
+  return result;
+}
 
 export interface TenantOptions
   extends Pick<
@@ -39,6 +51,8 @@ export interface TenantOptions
   /** How long a job waits for a worker that stopped answering before another takes over, in
    * milliseconds; 60,000 when absent. */
   jobClaimMs?: number;
+  /** Told what each step of an ingest job used, once it ends. */
+  onStep?: (collection: string, job: string, op: Operation) => void;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
@@ -87,6 +101,8 @@ export class Tenant {
   readonly indexes = new Map<string, Index>();
   readonly blobs?: BlobSource;
   mcp?: Mcp;
+  /** Writes that have not started. */
+  waiting = 0;
   private readonly pending: Array<() => Promise<void>> = [];
   private draining?: Promise<void>;
   private stopped = false;
@@ -173,11 +189,13 @@ export class Tenant {
         if (index instanceof LocalIndex && index.leasedStore) tenant.stores.add(index.leasedStore);
       }
       await serverScope(async () => {
-        for (const index of tenant.indexes.values()) {
+        for (const [collection, index] of tenant.indexes) {
           if (!(index instanceof LocalIndex) || !index.durable) continue;
+          recordTableRequests(await import("@lancedb/lancedb"));
           const jobs = await index.jobs({
             ...(tenant.blobs && { blobs: tenant.blobs }),
             ...(o.jobClaimMs !== undefined && { claimMs: o.jobClaimMs }),
+            ...(o.onStep && { onStep: (job, op) => o.onStep!(collection, job, op) }),
             exclusive: (work) => tenant.enqueued(work, index),
           });
           tenant.working.set(index, jobs);
@@ -205,7 +223,10 @@ export class Tenant {
   /** Jobs still record the document in progress while the tenant stops. */
   private async enqueued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
     const { promise, resolve, reject } = Promise.withResolvers<T>();
+    const run = carried(work);
+    this.waiting++;
     this.pending.push(async () => {
+      this.waiting--;
       try {
         // Separately opened collections can have distinct handles to the same S3 root.
         if (index instanceof LocalIndex && index.leasedStore) {
@@ -213,7 +234,7 @@ export class Tenant {
             if (store !== index.leasedStore) await store.releaseLease();
           }
         }
-        resolve(await work());
+        resolve(await run());
       } catch (error) {
         reject(error);
       }
@@ -250,6 +271,14 @@ export class Tenant {
       this.reads--;
       if (this.stopped && !this.reads) this.idle.resolve();
     }
+  }
+
+  /** The store's lease and ingest queue, which every collection shares. */
+  async state() {
+    const [store] = this.stores;
+    const [jobs] = this.working.values();
+    const [lease, backlog] = await Promise.all([store?.lease(), jobs?.backlog()]);
+    return { lease, backlog };
   }
 
   /** The queue a write to this collection goes through; none for a store that keeps no ledger. */
@@ -291,12 +320,12 @@ export class Tenant {
         read(async () => {
           const q = checkedQuery(this.caps, query);
           const like = await resolveExamples(this.caps, examples, resolve);
-          return index.find({ ...q, like });
+          return queried(index.find({ ...q, like }));
         }),
       find: (query) =>
         read(() => {
           const { collections, ...q } = checkedQuery(this.caps, query);
-          if (!collections) return index.find(q);
+          if (!collections) return queried(index.find(q));
           if (new Set(collections).size !== collections.length)
             throw new GroveIndexError("invalid_input", "Duplicate collection.");
           const indexes = collections.map((name) => {
@@ -307,20 +336,31 @@ export class Tenant {
               });
             return selected;
           });
-          return findAcross(indexes, q);
+          return queried(findAcross(indexes, q));
         }),
       exampleVector: (...args) =>
         read(() => {
           checkLike(this.caps, args[0]);
           return index.exampleVector(...args);
         }),
-      rank: (request) => read(() => index.rank(request)),
-      sync: async (request) =>
-        this.jobsOf(index)?.sync(request) ?? this.queued(() => index.sync(request), index),
+      rank: (request) =>
+        read(() => {
+          operation()?.add("queries", 1);
+          return index.rank(request);
+        }),
+      sync: async (request) => {
+        const result = await (this.jobsOf(index)?.sync(request) ??
+          this.queued(() => index.sync(request), index));
+        used(result.written);
+        return result;
+      },
       put: async (documents, options) => {
         const jobs = this.jobsOf(index);
-        if (!jobs || [documents].flat().length < LARGE_PUT)
-          return this.queued(() => index.put(documents, options), index);
+        if (!jobs || [documents].flat().length < LARGE_PUT) {
+          const result = await this.queued(() => index.put(documents, options), index);
+          used(result.written.length);
+          return result;
+        }
         const { job } = await jobs.submit({ documents, ...options });
         return queuedPut(job);
       },
@@ -334,8 +374,16 @@ export class Tenant {
       },
       job: async (id) => known(await this.job(id, collection())),
       controlJob: async (id, action) => known(await this.job(id, collection(), action)),
-      patch: (selector, fields) => this.queued(() => index.patch(selector, fields), index),
-      remove: (selector) => this.queued(() => index.remove(selector), index),
+      patch: async (selector, fields) => {
+        const result = await this.queued(() => index.patch(selector, fields), index);
+        used(result.patched);
+        return result;
+      },
+      remove: async (selector) => {
+        const result = await this.queued(() => index.remove(selector), index);
+        used(result.removed);
+        return result;
+      },
     };
   }
 

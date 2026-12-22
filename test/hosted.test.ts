@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { inspect } from "node:util";
 import { GroveIndexError } from "../src/errors.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
+import { operate, Operation } from "../src/telemetry.ts";
 import {
   HttpStatusError,
   rateLimitedFrom,
@@ -203,6 +204,12 @@ describe("a hosted embedder", () => {
     });
     billed.spent().billedUnits.inputTokens = 0;
     assert.equal(billed.spent().billedUnits.inputTokens, 10);
+
+    const [cost, unknown] = [new Operation(), new Operation()];
+    await operate(cost, () => priced.embedTexts(["a"]));
+    await operate(unknown, () => billed.embedTexts(["a"]));
+    assert.deepEqual(cost.usage.price, { usd: 0.0001 });
+    assert.equal(unknown.usage.price, "unknown");
   });
 
   it("does not count a batch that failed", async () => {

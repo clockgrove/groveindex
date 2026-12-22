@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { readdir, readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { it, type TestContext } from "node:test";
+import type { PutResult } from "../src/contract.ts";
+import { createKey, createMetricsKey, createSigningKeyPair, signToken } from "../src/keys.ts";
+import type { StoreSpec } from "../src/open-store.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { startServer } from "../src/server.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { bearer, keys } from "./helpers/access.ts";
+
+type Line = Record<string, unknown> & {
+  usage: Record<string, number>;
+  storeRequests: Record<string, number>;
+};
+type Samples = Map<string, number>;
+
+/** Reads OpenMetrics text strictly enough to catch a malformed exposition. */
+function parse(text: string): Samples {
+  assert.ok(text.endsWith("# EOF\n"));
+  const types = new Map<string, string>();
+  const samples: Samples = new Map();
+  let family = "";
+  for (const line of text.slice(0, -"# EOF\n".length).trimEnd().split("\n")) {
+    const type = /^# TYPE (\w+) (counter|gauge|histogram|info)$/.exec(line);
+    if (type) {
+      family = type[1]!;
+      assert.ok(!types.has(family), `one block for ${family}`);
+      types.set(family, type[2]!);
+      continue;
+    }
+    if (/^# (UNIT|HELP) /.test(line)) {
+      assert.equal(line.split(" ")[2], family);
+      continue;
+    }
+    const sample =
+      /^(\w+)(\{(?:\w+="(?:[^"\\\n]|\\.)*",?)*\})? (-?\d+(?:\.\d+)?(?:e[+-]\d+)?)$/.exec(line);
+    assert.ok(sample, `a sample: ${line}`);
+    const suffix = sample[1]!.slice(family.length);
+    const allowed = {
+      counter: ["_total"],
+      gauge: [""],
+      histogram: ["_bucket", "_count", "_sum"],
+      info: ["_info"],
+    }[types.get(family) as "counter"];
+    assert.ok(sample[1]!.startsWith(family) && allowed.includes(suffix), line);
+    const key = sample[1]! + (sample[2] ?? "");
+    assert.ok(!samples.has(key), `once: ${key}`);
+    samples.set(key, Number(sample[3]));
+  }
+  return samples;
+}
+
+async function served(t: TestContext, store: StoreSpec) {
+  const reader = createKey({ scope: "read", label: "reader" });
+  const signer = createSigningKeyPair({ maxTokenLifetimeSeconds: 300 });
+  const metrics = createMetricsKey({ label: "scraper" });
+  const now = Math.floor(Date.now() / 1000);
+  const token = await signToken(signer.secret, signer.entry.keyId, {
+    tid: "default",
+    iat: now,
+    exp: now + 300,
+    sub: "user-7",
+    jti: "token-9",
+  });
+  const lines: string[] = [];
+  const server = await startServer({
+    store,
+    collection: "a",
+    embedder: new ScriptedEmbedder(),
+    keys: [...keys, reader.entry],
+    signingKeys: [signer.entry],
+    tokenLifetimeCeilingSeconds: 300,
+    metricsKeys: [metrics.entry],
+    log: (line) => lines.push(line),
+  });
+  // A bucket has to outlive the server, which gives back its lease.
+  const close = () => (closing ??= server.close());
+  let closing: Promise<void> | undefined;
+  t.after(close);
+  const call = (path: string, body?: unknown, key = bearer) =>
+    fetch(server.url + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: key ? { authorization: `Bearer ${key}` } : {},
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+  const logged = () => lines.map((line) => JSON.parse(line) as Line);
+  return { server, close, call, lines, logged, reader, signer, metrics, token };
+}
+
+it("logs one line for each request, naming the caller and its use but none of the content", async (t) => {
+  const dir = await tempDir("telemetry");
+  t.after(() => cleanup(dir));
+  const { call, lines, logged, reader, signer, token, metrics } = await served(t, { dir });
+  const last = () => logged().at(-1)!;
+
+  const put = await call("/v1/indexes/a/put", {
+    documents: [
+      { id: "secret-id-1", markdown: "a quiet cobalt harbour" },
+      { id: "secret-id-2", markdown: "an amber hillside" },
+    ],
+  });
+  assert.equal(put.status, 200);
+  assert.equal(last().operation, "put");
+  assert.equal(last().usage.documents, 2);
+  assert.ok(last().usage.texts! >= 2);
+  assert.equal(last().requestId, put.headers.get("x-request-id"));
+  assert.equal(last().keyId, keys[0]!.keyId);
+
+  await call("/v1/indexes/a/find", { words: "cobalt harbour" }, reader.secret);
+  assert.deepEqual(last().usage, { queries: 1, texts: 1 });
+  assert.equal(last().hits, 2);
+  assert.equal(last().keyId, reader.entry.keyId);
+  assert.equal(last().outcome, "ok");
+  assert.ok((last().latencyMs as number) >= 0);
+
+  await call("/v1/indexes/a/find", { words: "cobalt harbour" }, token);
+  const { kid, sub, jti, keyId, tenant, collection } = last();
+  assert.deepEqual(
+    { kid, sub, jti, keyId, tenant, collection },
+    {
+      kid: signer.entry.keyId,
+      sub: "user-7",
+      jti: "token-9",
+      keyId: undefined,
+      tenant: "default",
+      collection: "a",
+    },
+  );
+
+  for (const [path, body, key, outcome] of [
+    ["/v1/indexes/a/find", { words: "cobalt" }, "gidx_default_nobody_cobalt", "unauthorized"],
+    ["/v1/indexes/a/put", { documents: [] }, reader.secret, "forbidden"],
+    ["/v1/indexes/cobalt/find", { words: "cobalt" }, bearer, "invalid_input"],
+    ["/v1/cobalt/amber", {}, bearer, "invalid_input"],
+    ["/v1/indexes/a/find", { words: "cobalt", limit: "cobalt" }, bearer, "invalid_input"],
+  ] as const) {
+    const before = lines.length;
+    await call(path, body, key);
+    assert.equal(lines.length, before + 1, path);
+    assert.equal(last().outcome, outcome, path);
+  }
+
+  const { job } = (await (
+    await call("/v1/indexes/a/put", {
+      job: true,
+      documents: [{ id: "secret-id-3", markdown: "a cobalt lantern" }],
+    })
+  ).json()) as PutResult;
+  while (!logged().some((line) => line.event === "step" && line.usage.documents))
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  const steps = logged().filter((line) => line.event === "step");
+  assert.ok(steps.every((line) => (line.job as string) === job));
+  assert.equal(
+    steps.reduce((sum, line) => sum + (line.usage.texts ?? 0), 0),
+    1,
+  );
+  assert.ok(steps.some((line) => (line.computeSeconds as number) >= 0));
+
+  const scraped = parse(await (await call("/metrics", undefined, metrics.secret)).text());
+  assert.equal(scraped.get('groveindex_ingest_items{state="committed"}'), 1);
+  assert.equal(scraped.get("groveindex_ingest_staging_bytes"), 0);
+  assert.equal(scraped.get("groveindex_ingest_commit_lag_seconds_count"), 1);
+  assert.ok(scraped.get("groveindex_ingest_commit_lag_seconds_sum")! < 60);
+
+  const all = lines.join("\n");
+  assert.doesNotMatch(all, /cobalt|amber|harbour|hillside|lantern|secret-id/);
+  for (const secret of [bearer, reader.secret, token, metrics.secret, signer.secret])
+    assert.ok(!all.includes(secret));
+});
+
+it("opens /metrics to a metrics credential alone", async (t) => {
+  const dir = await tempDir("telemetry");
+  t.after(() => cleanup(dir));
+  const { call, reader, token, metrics } = await served(t, { dir });
+  for (const key of ["", bearer, reader.secret, token, `${metrics.secret}0`])
+    assert.equal((await call("/metrics", undefined, key)).status, 401);
+  assert.equal((await call("/v1/collections", undefined, metrics.secret)).status, 401);
+
+  await call("/v1/indexes/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
+  await call("/v1/indexes/a/find", { words: "cobalt" });
+  const response = await call("/metrics", undefined, metrics.secret);
+  assert.match(response.headers.get("content-type")!, /^application\/openmetrics-text; version=1/);
+  const text = await response.text();
+  assert.doesNotMatch(text, /cobalt/);
+  const samples = parse(text);
+  for (const [name, value] of [
+    ['groveindex_requests_total{operation="find",outcome="ok"}', 1],
+    ['groveindex_requests_total{operation="collections",outcome="unauthorized"}', 1],
+    ['groveindex_request_duration_seconds_count{operation="put"}', 1],
+    ["groveindex_write_queue_depth", 0],
+    ['groveindex_ingest_items{state="queued"}', 0],
+    ["groveindex_ingest_oldest_item_age_seconds", 0],
+    ["groveindex_ingest_staging_bytes", 0],
+    ["groveindex_ingest_redelivered_claims_total", 0],
+    ["groveindex_ingest_backpressure_pauses_total", 0],
+    ["groveindex_store_up", 1],
+  ] as const)
+    assert.equal(samples.get(name), value, name);
+  assert.ok(samples.get('groveindex_embed_duration_seconds_count{input="text"}')! >= 2);
+});
+
+it("reports a bucket's lease and the requests a find and a job step made", async (t) => {
+  const s3 = await startConditionalS3(t);
+  const dir = await tempDir("telemetry");
+  t.after(() => cleanup(dir));
+  const local = await served(t, { dir });
+  await local.call("/v1/indexes/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
+  await local.close();
+  const { accessKeyId, secretAccessKey } = s3.credentials;
+  const client = new S3Client({
+    endpoint: s3.endpoint,
+    region: s3.region,
+    credentials: s3.credentials,
+    forcePathStyle: true,
+  });
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = join(entry.parentPath, entry.name);
+    const Key = `telemetry/${relative(dir, file)}`;
+    await client.send(new PutObjectCommand({ Bucket: s3.bucket, Key, Body: await readFile(file) }));
+  }
+  client.destroy();
+
+  const { close, call, logged, metrics } = await served(t, {
+    uri: `s3://${s3.bucket}/telemetry`,
+    options: { endpoint: s3.endpoint, region: s3.region },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: accessKeyId, SECRET: secretAccessKey },
+  });
+  const scrape = async () =>
+    parse(await (await call("/metrics", undefined, metrics.secret)).text());
+  const found = await call("/v1/indexes/a/find", { words: "cobalt" });
+  assert.equal(((await found.json()) as { hits: unknown[] }).hits.length, 1);
+  const idle = await scrape();
+  assert.ok(idle.get('groveindex_find_store_requests_sum{kind="get"}')! >= 1);
+  assert.ok(!idle.has("groveindex_lease_epoch"));
+
+  await call("/v1/indexes/a/put", { job: true, documents: { id: "two", markdown: "amber" } });
+  const busy = await scrape();
+  assert.equal(busy.get("groveindex_lease_held"), 1);
+  assert.equal(busy.get("groveindex_lease_epoch"), 1);
+  assert.ok([...busy.keys()].some((name) => /^groveindex_lease_holder_info\{holder="/.test(name)));
+  for (const client of ["tables", "control"])
+    assert.ok(
+      busy.get(
+        `groveindex_store_request_duration_seconds_count{operation="put",client="${client}"}`,
+      )! > 0,
+      client,
+    );
+  await close();
+  const step = logged().find((line) => line.event === "step")!;
+  assert.ok(step.storeRequests.put! > 0 && step.storeRequests.get! > 0);
+});

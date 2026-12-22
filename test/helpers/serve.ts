@@ -45,7 +45,7 @@ export async function serveProcess(t: TestContext, flags: string[], env: NodeJS.
     30000,
   );
   try {
-    const { url } = JSON.parse(await address.promise) as { url: string };
+    const { url } = JSON.parse((await address.promise).split("\n", 1)[0]!) as { url: string };
     return { url, child, closed };
   } finally {
     clearTimeout(timer);
