@@ -102,7 +102,7 @@ describe("a shared remote store (a local folder URI)", () => {
     LanceStore.prototype.recordEmbedders = async function (this: LanceStore, records) {
       const lock = locks[this.dir];
       const text = lock ? await readFile(lock, "utf8").catch(() => "") : "";
-      seen.push({ dir: this.dir, held: text.trim() === String(process.pid) });
+      seen.push({ dir: this.dir, held: Number.parseInt(text, 10) === process.pid });
       return original.call(this, records);
     };
     try {
