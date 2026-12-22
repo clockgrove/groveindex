@@ -1,6 +1,6 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
 import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
-import { controlRequests, type Operation, tableMetric } from "./telemetry.ts";
+import { controlRequests, type Operation, tableMetric, tableRequests } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
 
 const seconds = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
@@ -38,7 +38,9 @@ export class ServerMetrics {
     this.latency.observe({ operation }, op.ms / 1000);
     this.embedded(op);
     if (operation !== "find" || !op.alone || op.outcome !== "ok") return;
-    for (const [kind, n] of Object.entries(op.store)) this.findRequests.observe({ kind }, n);
+    // A find answered without a request of some kind counts as zero, or the average would be high.
+    for (const kind of new Set([...Object.keys(tableRequests()), ...Object.keys(op.store)]))
+      this.findRequests.observe({ kind }, op.store[kind] ?? 0);
   }
 
   step(op: Operation) {

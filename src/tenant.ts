@@ -12,6 +12,8 @@ import {
 } from "./query-caps.ts";
 import {
   findAcross,
+  type FindQuery,
+  type FindResult,
   type Index,
   type IngestJobAction,
   type IngestJobStatus,
@@ -298,6 +300,18 @@ export class Tenant {
     if (jobs) return action ? jobs.control(id, action) : jobs.status(id);
   }
 
+  /** One find over several served collections, each named once. */
+  findCollections(names: string[], query: FindQuery): Promise<FindResult> {
+    return this.read(async () => {
+      const q = checkedQuery(this.caps, query, names.length);
+      if (new Set(names).size !== names.length)
+        throw new GroveIndexError("invalid_input", "Duplicate collection.");
+      const indexes = names.map((name) => this.indexes.get(name)!);
+      await indexes[0]!.format?.();
+      return queried(findAcross(indexes, q));
+    });
+  }
+
   served(index: Index, beforeRead?: () => Promise<unknown>): Index & ExampleSearch {
     const collection = () => [...this.indexes].find(([, held]) => held === index)?.[0] ?? "";
     const read = <T>(work: () => Promise<T>) =>
@@ -324,19 +338,7 @@ export class Tenant {
         }),
       find: (query) =>
         read(() => {
-          const { collections, ...q } = checkedQuery(this.caps, query);
-          if (!collections) return queried(index.find(q));
-          if (new Set(collections).size !== collections.length)
-            throw new GroveIndexError("invalid_input", "Duplicate collection.");
-          const indexes = collections.map((name) => {
-            const selected = this.indexes.get(name);
-            if (!selected)
-              throw new GroveIndexError("invalid_input", "Unknown collection.", {
-                details: { collection: name },
-              });
-            return selected;
-          });
-          return queried(findAcross(indexes, q));
+          return queried(index.find(checkedQuery(this.caps, query)));
         }),
       exampleVector: (...args) =>
         read(() => {

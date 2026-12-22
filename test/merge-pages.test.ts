@@ -42,7 +42,7 @@ it("pages unranked collections beyond the ranked pool over HTTP", async (t) => {
   const seen: string[] = [];
   let cursor: string | undefined;
   for (const count of [20, 20, 20, 20, 20, 4]) {
-    const page = await index.find({ collections, cursor, limit: 20 });
+    const page = await index.findCollections(collections, { cursor, limit: 20 });
     assert.equal(page.hits.length, count);
     for (const hit of page.hits) {
       seen.push(hit.id);
@@ -83,7 +83,9 @@ it("holds tenant admission until siblings of a rejected search settle", async (t
   });
   const fail = logs.find.bind(logs);
   t.mock.method(logs, "find", () => fail({ where: "unknown=field" }).finally(rejected.resolve));
-  const pending = assert.rejects(index.find({ collections }), { code: "invalid_input" });
+  const pending = assert.rejects(tenant.findCollections(collections, {}), {
+    code: "invalid_input",
+  });
   await rejected.promise;
   await setImmediate();
   try {

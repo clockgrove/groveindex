@@ -224,6 +224,26 @@ test("a timed-out manifest lands once and the next epoch restores and replays it
   assert.deepEqual((await f.read()).versions, state.versions);
 });
 
+test("a lease lost between two tables is not reported as a refusal", {
+  timeout: 15_000,
+}, async (t) => {
+  const f = await setup(t);
+  const lease = f.lease();
+  const renew = lease.renew.bind(lease);
+  lease.renew = async (epoch) => {
+    await f.steal(0);
+    await renew(epoch);
+  };
+  let applied = 0;
+  const db = await f.open();
+  const writer = f.journal(db, lease, async (step, guard) => {
+    applied++;
+    return merge(db, step, guard);
+  });
+  await assert.rejects(writer.commit(steps), { code: "unavailable" });
+  assert.equal(applied, 1);
+});
+
 test("renewal failure after intent publication leaves nothing to replay", {
   timeout: 15_000,
 }, async (t) => {

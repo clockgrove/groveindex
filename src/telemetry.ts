@@ -20,6 +20,8 @@ const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
 export class Operation {
   readonly startedAt = performance.now();
   hits?: number;
+  /** The collections of a find that names several. */
+  collections?: string[];
   outcome = "ok";
   /** Whether nothing else used a store in this process meanwhile, which store counts need. */
   alone = false;
@@ -175,7 +177,8 @@ export function tableMetric(name: string) {
   return points;
 }
 
-function tableRequests() {
+/** Every object-store request this process made for tables, by kind. */
+export function tableRequests() {
   const counts: Record<string, number> = {};
   for (const { value, attributes } of tableMetric("lance_object_store_requests_total")) {
     const kind = attributes.operation ?? "other";

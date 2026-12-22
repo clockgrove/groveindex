@@ -8,6 +8,7 @@ import { it, type TestContext } from "node:test";
 import { build } from "esbuild";
 import * as groveindex from "../src/index.ts";
 import { GroveIndexClient } from "../src/client.ts";
+import { createSigningKeyPair } from "../src/keys.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type ServerOptions, startServer } from "../src/server.ts";
@@ -148,6 +149,37 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
   });
 });
 
+it("mints a token inside workerd that the server accepts", async (t) => {
+  const signer = createSigningKeyPair({ maxTokenLifetimeSeconds: 120 });
+  const server = await serve(t, {
+    signingKeys: [signer.entry],
+    tokenLifetimeCeilingSeconds: 120,
+  });
+  await new GroveIndexClient({ url: server.url, key: bearer }).put({ id: "a", markdown: NOTE });
+  const { outputFiles } = await bundle({
+    stdin: `
+      import { GroveIndexClient, mintToken } from "../src/client.ts";
+      export default {
+        async fetch(request) {
+          const { url, privateKey, keyId } = await request.json();
+          const expiresAt = Math.floor(Date.now() / 1000) + 60;
+          const key = await mintToken({ privateKey, keyId, expiresAt, collections: ["default"] });
+          const { hits } = await new GroveIndexClient({ url, key }).find({ words: "lantern" });
+          return Response.json(hits.map((h) => h.id));
+        },
+      };`,
+  });
+  const response = await fetch(await runWorker(t, outputFiles[0]!.text), {
+    method: "POST",
+    body: JSON.stringify({
+      url: server.url,
+      privateKey: signer.secret,
+      keyId: signer.entry.keyId,
+    }),
+  });
+  assert.equal(await response.text(), '["a"]');
+});
+
 it("reaches a server through a given fetch, with no port open", async (t) => {
   const server = await serve(t, { listen: false });
   const client = new GroveIndexClient({
@@ -217,7 +249,11 @@ it("ends a read at its deadline or signal, here or on the server, with one error
   assert.equal(late.calls.length, 1);
 
   const waiting = stub([refusal(409, "store_locked", { retryAfterMs: 60000 })]);
+  const timers = () => process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
+  const before = timers();
   await assert.rejects(waiting.client.warm({ deadlineMs: 50 }), expired);
+  await new Promise(setImmediate);
+  assert.equal(timers(), before, "the wait to retry ends with the read");
 
   const controller = new AbortController();
   const aborted = stub([never]).client.status({ signal: controller.signal });

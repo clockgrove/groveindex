@@ -29,8 +29,16 @@ export const CAPABILITIES_PATH = "/v1/capabilities";
 /** GET; answers `{ collections: CollectionInfo[] }`, the collections of every served store, sorted by name. */
 export const COLLECTIONS_PATH = "/v1/collections";
 
+/** POST; a find over the collections its body names. */
+export const FIND_PATH = "/v1/find";
+
+/** GET; the OpenAPI document of these paths. */
+export const OPENAPI_PATH = "/v1/openapi.json";
+
 /** What a server can do beyond the contract's operations. */
 export interface Capabilities {
+  /** The server's package version. */
+  version: string;
   /** True when the server reads a view sent as `sha256` and `mediaType` alone from its blob source. */
   resolvesHashes: boolean;
 }
@@ -63,6 +71,7 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   source_unclean: 400,
   index_format_unsupported: 409,
   store_locked: 409,
+  version_unsupported: 409,
   embedder_changed: 409,
   deadline_exceeded: 504,
   model_missing: 500,

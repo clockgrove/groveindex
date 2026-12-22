@@ -268,8 +268,6 @@ export interface FindQuery extends ReadOptions {
   minScore?: number;
   cursor?: string;
   include?: "documentText"[];
-  /** On a server, search these collections in place of the route collection. */
-  collections?: string[];
   /** findAcross requests extra results while retaining the caller's limit and example grouping. */
   merge?: { limit?: number; examples: number[] };
   words?: string;
@@ -416,6 +414,8 @@ export interface IndexFreshness {
   backend: string;
   fresh: boolean;
   builtFrom: BuiltFrom | null;
+  /** The spaces searched, from a server whose key may not describe the collection. */
+  spaces?: { id: string; revision: string }[];
 }
 
 export interface FindResult {
@@ -552,7 +552,7 @@ export interface Index {
   list(request?: ListRequest): Promise<ListResult>;
   hasMedia?(request: ReadOptions & { sha256: string; filter?: FilterTerm[] }): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
-  /** Delegate a joint query when only the server can inspect the collections' spaces. */
+  /** Runs a query over several indexes at once, when one request can reach them all. */
   findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
   exampleVector(
@@ -630,7 +630,11 @@ const SIGNAL_ORDER: Record<SignalName, number> = {
   example: 4,
 };
 
-const spaceLabels = (d: IndexDescription): string[] =>
+type Searchable = Pick<IndexDescription, "backend"> & {
+  spaces: { id: string; revision: string }[];
+};
+
+const spaceLabels = (d: Searchable): string[] =>
   d.spaces.map((x) => `${x.id}@${x.revision}`).sort();
 
 // A tenant read slot covers the entire fan-out, including siblings of a failed request.
@@ -640,6 +644,21 @@ async function settleReads<T>(reads: Promise<T>[]): Promise<T[]> {
     if (result.status === "rejected") throw result.reason;
     return result.value;
   });
+}
+
+const isForbidden = (error: unknown) =>
+  error instanceof GroveIndexError && error.code === "forbidden";
+
+/** What an index searches in. A key that may not describe it learns this from a find. */
+async function searchable(index: Index): Promise<Searchable> {
+  try {
+    return await index.describe(readOptions());
+  } catch (error) {
+    if (!isForbidden(error)) throw error;
+    const [found] = (await index.find({ limit: 1, ...readOptions() })).indexes;
+    if (!found?.spaces) throw error;
+    return { backend: found.backend, spaces: found.spaces };
+  }
 }
 
 /** One query across several indexes, each any implementation; rankings fuse per input, then across inputs with equal weight, ties keeping index order. */
@@ -653,18 +672,11 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   if (first === undefined) return { hits: [], fresh: true, indexes: [] };
   if (indexes.length === 1) return first.find({ ...query, ...readOptions() });
 
-  let described: IndexDescription[];
-  try {
-    described = await settleReads(indexes.map(async (i) => i.describe(readOptions())));
-  } catch (error) {
-    if (error instanceof GroveIndexError && error.code === "forbidden") {
-      const delegated = first.findTogether?.(indexes, { ...query, ...readOptions() });
-      if (delegated) return delegated;
-    }
-    throw error;
-  }
+  const together = first.findTogether?.(indexes, { ...query, ...readOptions() });
+  if (together) return together;
+  const described = await settleReads(indexes.map(searchable));
   const access = query.filter?.filter((term) => term.access);
-  const base = described[0] as IndexDescription;
+  const base = described[0]!;
   for (const d of described) {
     if (JSON.stringify(spaceLabels(d)) !== JSON.stringify(spaceLabels(base))) {
       if (access?.length) {
@@ -688,13 +700,21 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
       continue;
     }
     let found = false;
+    let refused: unknown;
     for (const space of base.spaces) {
       for (const index of indexes) {
-        const vector = await index.exampleVector(example, space.id, {
-          ...readOptions(),
-          ...(query.embedQuery === true && { embedQuery: true }),
-          ...(access?.length && { filter: access }),
-        });
+        const vector = await index
+          .exampleVector(example, space.id, {
+            ...readOptions(),
+            ...(query.embedQuery === true && { embedQuery: true }),
+            ...(access?.length && { filter: access }),
+          })
+          .catch((error) => {
+            // Another index may hold the example.
+            if (!isForbidden(error)) throw error;
+            refused = error;
+            return null;
+          });
         if (vector === null) continue;
         resolved.push({ vector, space: space.id });
         callerOf.push(position);
@@ -703,6 +723,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
       }
     }
     if (!found) {
+      if (refused) throw refused;
       throw new GroveIndexError(
         "invalid_input",
         `No indexed media for ${JSON.stringify(example)}.`,

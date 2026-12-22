@@ -349,6 +349,23 @@ const { hits } = await index.find({ words: "red lantern", limit: 2 });
 
 In a Worker, pass a secret binding as `key`. See [the GroveIndex client](docs/library.md#the-groveindex-client).
 
+To let a user search only what they may see, mint a short-lived token on your backend and use it as the key:
+
+```ts
+import { mintToken } from "@clockgrove/groveindex/client";
+
+const token = await mintToken({
+  privateKey, // the secret from `gidx signing-keys new`
+  keyId,
+  expiresAt: Math.floor(Date.now() / 1000) + 120,
+  filter: [{ field: "groupId", op: "=", value: "g7" }],
+});
+```
+
+`findAcross([mine, team], query)` searches a local index and a server's together. Both must have the same spaces, meaning the same embedders at the same revisions.
+
+For another language, generate a client from the server's OpenAPI document at `/v1/openapi.json`, or from [the copy in this repository](docs/openapi.json).
+
 An agent reaches the server through `gidx mcp --server <url>`, or with an unrestricted write key over Streamable HTTP at `<url>/mcp` with `Authorization: Bearer <key>`. The server has no TLS: put your own terminator in front of it before it leaves the machine, and use `--host` to listen beyond loopback. See [HTTP server](docs/server.md).
 
 ### Keep the index in object storage

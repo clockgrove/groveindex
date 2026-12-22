@@ -119,7 +119,6 @@ const findQuery = z.object({
   where: z.union([z.string(), z.array(z.string())]).optional(),
   filter: z.array(filterTerm).optional(),
   limit: z.number().int().positive().optional(),
-  collections: z.array(z.string().min(1)).min(1).optional(),
   mode: z.enum(["hybrid", "keyword", "vector"]).optional(),
   minScore: z.number().optional(),
   include: z.array(z.literal("documentText")).optional(),
@@ -219,6 +218,12 @@ export interface RequestBodies {
   patch: z.infer<typeof patch>;
   remove: z.infer<typeof remove>;
 }
+
+/** A find over several collections. */
+export const FIND_SCHEMA: z.ZodType<FindQuery & { collections: string[] }> = findQuery.extend({
+  ...budget,
+  collections: z.array(z.string().min(1)).min(1),
+});
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
   warm: z.object(budget),

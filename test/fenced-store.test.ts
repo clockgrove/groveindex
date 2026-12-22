@@ -99,7 +99,7 @@ test("a new remote writer completes the interrupted reset before staging more wo
       await next.reset({ keepVectors: true });
       await f.invalidate(3);
     }),
-    { code: "store_locked" },
+    { code: "unavailable" },
   );
   const partial = await f.checkpoint();
   assert.deepEqual(partial.pending.tables, [f.name, "embedders"]);
@@ -225,7 +225,7 @@ test("takeover replays a single document larger than the checkpoint", {
       await next.upsert([{ ...row("large"), metadata: { value } }]);
       await f.invalidate(3);
     }),
-    { code: "store_locked" },
+    { code: "unavailable" },
   );
   const partial = await f.checkpoint();
   assert.equal(partial.pending.next, 1);

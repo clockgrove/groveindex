@@ -58,7 +58,6 @@ it("rejects query caps over HTTP before resolving examples, fields or collection
     ["maxLikeBytes", { like: { image: Buffer.alloc(5).toString("base64") } }],
     ["maxLikeBytes", { like: { sha256: "a".repeat(64) } }],
     ["maxLikeBytes", { like: { vector: [1, 2] } }],
-    ["maxCollections", { collections: ["notes", "logs", "other"] }],
     ["maxFilterTerms", { where: "id=a", filter: [{ field: "id", op: "=", value: "a" }] }],
   ];
   for (const [cap, query] of cases) {
@@ -67,6 +66,10 @@ it("rejects query caps over HTTP before resolving examples, fields or collection
       details: { cap, maximum: queryCaps[cap] },
     });
   }
+  await assert.rejects(remote.findCollections(["notes", "logs", "notes"], {}), {
+    code: "invalid_input",
+    details: { cap: "maxCollections", maximum: queryCaps.maxCollections },
+  });
   await assert.rejects(remote.exampleVector({ audio: Buffer.alloc(5).toString("base64") }), {
     code: "invalid_input",
     details: { cap: "maxLikeBytes", maximum: 4 },
@@ -98,7 +101,7 @@ it("pages every hit once through the remote client at the tenant maximum", async
     [...new Set(hits.flatMap((h) => h.signals.map((s) => s.signal)))],
     ["words-fulltext"],
   );
-  const across = await remote.find({ ...query, collections: ["logs", "notes"] });
+  const across = await remote.findCollections(["logs", "notes"], query);
   assert.deepEqual(
     across.indexes.map((i) => i.collection),
     ["logs", "notes"],

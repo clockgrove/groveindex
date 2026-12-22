@@ -326,7 +326,7 @@ it("recovers an interrupted reset through a supplied collection with different f
     });
     await assert.rejects(
       tenant.queued(() => writer.reset({ keepVectors: true }), first),
-      { code: "store_locked" },
+      { code: "unavailable" },
     );
     await replacement;
     assert.equal(puts.filter((p) => p.key.includes("/commits/built_")).length, 2);

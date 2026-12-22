@@ -88,7 +88,7 @@ test("renewal separates populated format creation from the first data table and 
       await writer.recordBuiltFrom("tree", build);
       await f.invalidate();
     }),
-    { code: "store_locked" },
+    { code: "unavailable" },
   );
   assert.equal(f.puts.filter((p) => p.key.endsWith("lease.json")).at(-1)?.status, 412);
   assert.deepEqual(await f.db.tableNames(), [FORMAT_TABLE]);

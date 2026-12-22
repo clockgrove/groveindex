@@ -29,23 +29,24 @@ A line never holds query text, a document's id or content, a file name, or a cre
 }
 ```
 
-| Field               | On      | What it is                                                                                                        |
-| ------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `event`             | both    | `request` or `step`.                                                                                              |
-| `requestId`         | request | A new id, also returned in the `X-Request-Id` response header.                                                    |
-| `tenant`            | both    | Always `default`.                                                                                                 |
-| `keyId`             | request | The API key's id.                                                                                                 |
-| `kid`, `sub`, `jti` | request | A [signed token](access.md#signed-tokens)'s signing key and claims.                                               |
-| `job`               | step    | The job's id.                                                                                                     |
-| `operation`         | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `mcp`, `capabilities`, `collections` or `unknown`. |
-| `collection`        | both    | The collection, when the path names one.                                                                          |
-| `hits`              | request | Hits returned, for a find.                                                                                        |
-| `latencyMs`         | both    | Time taken.                                                                                                       |
-| `computeSeconds`    | step    | Time spent converting, transcribing and embedding.                                                                |
-| `status`            | request | The HTTP status.                                                                                                  |
-| `outcome`           | both    | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                          |
-| `usage`             | both    | The units used, below.                                                                                            |
-| `storeRequests`     | step    | Object-store requests by kind. Empty for a store in a folder.                                                     |
+| Field               | On      | What it is                                                                                                                   |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `event`             | both    | `request` or `step`.                                                                                                         |
+| `requestId`         | request | A new id, also returned in the `X-Request-Id` response header.                                                               |
+| `tenant`            | both    | Always `default`.                                                                                                            |
+| `keyId`             | request | The API key's id.                                                                                                            |
+| `kid`, `sub`, `jti` | request | A [signed token](access.md#signed-tokens)'s signing key and claims.                                                          |
+| `job`               | step    | The job's id.                                                                                                                |
+| `operation`         | request | The operation, `job`, `job-pause`, `job-resume`, `job-cancel`, `mcp`, `capabilities`, `collections`, `openapi` or `unknown`. |
+| `collection`        | both    | The collection, when the path names one.                                                                                     |
+| `collections`       | request | The collections a find over several named.                                                                                   |
+| `hits`              | request | Hits returned, for a find.                                                                                                   |
+| `latencyMs`         | both    | Time taken.                                                                                                                  |
+| `computeSeconds`    | step    | Time spent converting, transcribing and embedding.                                                                           |
+| `status`            | request | The HTTP status.                                                                                                             |
+| `outcome`           | both    | `ok`, or an [error code](errors.md). A step reports the last document that failed in it.                                     |
+| `usage`             | both    | The units used, below.                                                                                                       |
+| `storeRequests`     | step    | Object-store requests by kind. Empty for a store in a folder.                                                                |
 
 A field with no value is left out. `storeRequestsShared: true` marks a step that overlapped other work. The table library counts requests for the whole process, so the counts of such a step include the other work's.
 

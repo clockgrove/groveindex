@@ -12,6 +12,7 @@ export type GroveIndexErrorCode =
   | "platform_unsupported"
   | "index_format_unsupported"
   | "store_locked"
+  | "version_unsupported"
   | "embedder_changed"
   | "source_unclean"
   | "unauthorized"
