@@ -127,24 +127,24 @@ Each matching `*-queries.json` pairs written questions with the file and locatio
 
 Every question searches the entire index. Recall@10 averages the fraction of relevant documents in the first ten distinct documents. MRR averages the reciprocal rank of the first relevant document across the full ranking, with zero for a miss. Anchor accuracy counts questions whose first hit has both the right document and the answering page, section path or slide, or an overlapping cell range on the right sheet. A missing anchor misses. Format groups use the answer's format and keep the global ranking.
 
-The baseline below used the default local setup on Linux with Node 26.15.0 and GroveIndex 0.4.0. MiniLM embeds each passage with its title and heading path. The cross-encoder reranks the first ten fused results when they include a text or transcript hit. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
+The baseline below used the default local setup on Linux with Node 26.15.0 and GroveConvert 1.6.0. MiniLM embeds each passage with its title and heading path. The cross-encoder reranks the first ten fused results when they include a text or transcript hit. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
 
 | Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
 | ---------- | --------: | --------: | -----: | --------------: |
-| Overall    |       200 |    0.9700 | 0.7925 |          0.6150 |
-| literal    |       101 |    1.0000 | 0.9612 |          0.8911 |
-| paraphrase |        99 |    0.9394 | 0.6204 |          0.3333 |
+| Overall    |       200 |    0.9700 | 0.8046 |          0.6300 |
+| literal    |       101 |    1.0000 | 0.9670 |          0.9010 |
+| paraphrase |        99 |    0.9394 | 0.6389 |          0.3535 |
 | docx       |        24 |    1.0000 | 0.7113 |          0.5000 |
-| pptx       |        15 |    1.0000 | 0.6351 |          0.4000 |
-| xlsx       |        31 |    0.8065 | 0.7683 |          0.6774 |
-| scan       |        14 |    1.0000 | 0.8810 |          0.7857 |
-| pdf        |        36 |    1.0000 | 0.8651 |          0.5833 |
-| md         |        60 |    1.0000 | 0.7942 |          0.6333 |
+| pptx       |        15 |    1.0000 | 0.6358 |          0.4000 |
+| xlsx       |        31 |    0.8065 | 0.7900 |          0.6774 |
+| scan       |        14 |    1.0000 | 0.9167 |          0.8571 |
+| pdf        |        36 |    1.0000 | 0.8924 |          0.6389 |
+| md         |        60 |    1.0000 | 0.7983 |          0.6333 |
 | html       |        20 |    1.0000 | 0.8479 |          0.7000 |
 
 The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
 
-The same run measured 12,122 ms per MB of input during sync, including conversion and indexing, and 4,289 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
+The same run measured 11,633 ms per MB of input during sync, including conversion and indexing, and 4,306 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
 ### Text returned with a hit
 
@@ -158,16 +158,16 @@ The questions are split in two by the answer's document. The limit was chosen on
 
 | Returned text    | Choosing: first hit | First three | Characters | Checking: first hit | First three | Characters |
 | ---------------- | ------------------: | ----------: | ---------: | ------------------: | ----------: | ---------: |
-| Passage          |               47.6% |       53.4% |        716 |               47.4% |       53.6% |        622 |
-| Context of 2,000 |               56.3% |       68.9% |      1,586 |               58.8% |       70.1% |      1,518 |
-| Context of 4,000 |               68.0% |       81.6% |      3,309 |               64.9% |       78.4% |      3,125 |
-| Context of 8,000 |               68.9% |       84.5% |      5,610 |               66.0% |       81.4% |      5,479 |
+| Passage          |               49.5% |       53.4% |        719 |               47.4% |       53.6% |        629 |
+| Context of 2,000 |               58.3% |       68.9% |      1,607 |               59.8% |       70.1% |      1,490 |
+| Context of 4,000 |               70.9% |       82.5% |      3,312 |               66.0% |       79.4% |      3,093 |
+| Context of 8,000 |               71.8% |       85.4% |      5,548 |               68.0% |       82.5% |      5,444 |
 
 An MCP `find` returns up to 8,000 characters, which puts answers first. 4,000 comes close at under 60% of the text.
 
-Context is drawn from five passages because that beats widening one. The best passage alone, widened to its page or section within 8,000 characters, answered 64.1% and 57.7% with the first hit, in about 3,000 characters.
+Context is drawn from five passages because that beats widening one. With GroveConvert 1.5.0, the best passage alone, widened to its page or section within 8,000 characters, answered 64.1% and 57.7% with the first hit, in about 3,000 characters.
 
-Longer passages did not help. With `nomic-embed-text-v1.5`, whose window is 8,192 tokens, and a context of 8,000 characters:
+Longer passages did not help. With GroveConvert 1.5.0, `nomic-embed-text-v1.5`, whose window is 8,192 tokens, and a context of 8,000 characters:
 
 | Passages embedded                               | Choosing: first hit | First three | Checking: first hit | First three |
 | ----------------------------------------------- | ------------------: | ----------: | ------------------: | ----------: |
@@ -186,11 +186,11 @@ After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP
 
 | Text encoder            |       Bytes | Sync ms/MB | Recall@10 |    MRR | Anchor accuracy | Reranked MRR | Reranked anchor accuracy |
 | ----------------------- | ----------: | ---------: | --------: | -----: | --------------: | -----------: | -----------------------: |
-| `bge-small-en-v1.5`     |  34,726,871 |     14,560 |    0.9650 | 0.6502 |          0.4000 |       0.7758 |                   0.6250 |
-| `multilingual-e5-small` | 135,392,016 |     14,920 |    0.9500 | 0.6311 |          0.4000 |       0.7796 |                   0.6200 |
-| `all-MiniLM-L6-v2`      |  23,685,047 |     10,190 |    0.9700 | 0.7051 |          0.4500 |       0.7925 |                   0.6150 |
+| `bge-small-en-v1.5`     |  34,726,871 |     14,560 |    0.9650 | 0.6556 |          0.4100 |       0.7820 |                   0.6300 |
+| `multilingual-e5-small` | 135,392,016 |     14,920 |    0.9600 | 0.6262 |          0.3900 |       0.7965 |                   0.6500 |
+| `all-MiniLM-L6-v2`      |  23,685,047 |     10,190 |    0.9700 | 0.7065 |          0.4600 |       0.8046 |                   0.6300 |
 
-Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9394) and MRR (0.5825 before reranking, 0.6204 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and the fastest sync. After reranking, anchor accuracy differs by at most two questions of 200.
+Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9394) and MRR (0.5832 before reranking, 0.6389 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and the fastest sync. After reranking, anchor accuracy differs by at most four questions of 200. The sync times are from a run with GroveConvert 1.5.0.
 
 ### Compare a local text endpoint on the fixture
 

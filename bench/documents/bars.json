@@ -2,21 +2,21 @@
   "overall": {
     "count": 200,
     "recallAt10": 0.97,
-    "mrr": 0.792499549062049,
-    "anchorAccuracy": 0.615
+    "mrr": 0.804575147075147,
+    "anchorAccuracy": 0.63
   },
   "byKind": {
     "literal": {
       "count": 101,
       "recallAt10": 1,
-      "mrr": 0.9612211221122112,
-      "anchorAccuracy": 0.8910891089108911
+      "mrr": 0.9669966996699669,
+      "anchorAccuracy": 0.900990099009901
     },
     "paraphrase": {
       "count": 99,
       "recallAt10": 0.9393939393939394,
-      "mrr": 0.620369459384611,
-      "anchorAccuracy": 0.3333333333333333
+      "mrr": 0.6388723509935631,
+      "anchorAccuracy": 0.35353535353535354
     }
   },
   "byFormat": {
@@ -29,31 +29,31 @@
     "pptx": {
       "count": 15,
       "recallAt10": 1,
-      "mrr": 0.6350793650793651,
+      "mrr": 0.6358201058201058,
       "anchorAccuracy": 0.4
     },
     "xlsx": {
       "count": 31,
       "recallAt10": 0.8064516129032258,
-      "mrr": 0.7683406647116324,
+      "mrr": 0.790013749691169,
       "anchorAccuracy": 0.6774193548387096
     },
     "scan": {
       "count": 14,
       "recallAt10": 1,
-      "mrr": 0.880952380952381,
-      "anchorAccuracy": 0.7857142857142857
+      "mrr": 0.9166666666666667,
+      "anchorAccuracy": 0.8571428571428571
     },
     "pdf": {
       "count": 36,
       "recallAt10": 1,
-      "mrr": 0.8650793650793651,
-      "anchorAccuracy": 0.5833333333333334
+      "mrr": 0.8923611111111112,
+      "anchorAccuracy": 0.6388888888888888
     },
     "md": {
       "count": 60,
       "recallAt10": 1,
-      "mrr": 0.7941666666666667,
+      "mrr": 0.7983333333333333,
       "anchorAccuracy": 0.6333333333333333
     },
     "html": {
