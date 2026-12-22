@@ -297,8 +297,8 @@ jobs:
           cloudflare=deploy/cloudflare/Dockerfile
           docker=deploy/docker/.env.example
           sed -i -E "s#^FROM ghcr\.io/\S+ AS full#FROM $full AS full#; s#^FROM ghcr\.io/\S+ AS slim#FROM $slim AS slim#" "$cloudflare"
-          sed -i -E "s#^GROVEINDEX_IMAGE=.*#GROVEINDEX_IMAGE=$full#" "$docker"
-          for line in "$cloudflare FROM $full AS full" "$cloudflare FROM $slim AS slim" "$docker GROVEINDEX_IMAGE=$full"; do
+          sed -i -E "s|^GROVEINDEX_IMAGE=.*|GROVEINDEX_IMAGE=$full|; s|^#GROVEINDEX_IMAGE=.*|#GROVEINDEX_IMAGE=$slim|" "$docker"
+          for line in "$cloudflare FROM $full AS full" "$cloudflare FROM $slim AS slim" "$docker GROVEINDEX_IMAGE=$full" "$docker #GROVEINDEX_IMAGE=$slim"; do
             grep -qxF -- "${line#* }" "${line%% *}" || { echo "::error::${line%% *} does not name the new image"; exit 1; }
           done
           branch="release/images-$version"
