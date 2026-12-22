@@ -39,6 +39,10 @@ const indexFreshness = z.object({
   backend: z.string(),
   fresh: z.boolean(),
   builtFrom,
+  fromSource: z
+    .boolean()
+    .optional()
+    .describe("True when no build finished but the index holds documents a source wrote."),
   spaces: z
     .array(revision)
     .optional()

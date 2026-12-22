@@ -1778,6 +1778,10 @@
                     }
                   ]
                 },
+                "fromSource": {
+                  "description": "True when no build finished but the index holds documents a source wrote.",
+                  "type": "boolean"
+                },
                 "spaces": {
                   "description": "The spaces searched, for a credential that may not describe the collection.",
                   "type": "array",
