@@ -440,19 +440,27 @@ export class GroveIndexClient implements Index {
   /**
    * Upstream restricts an example's lookup by access terms, but only once they carry `access`,
    * which the wire no longer accepts. So the lookup is made here, with only the access terms.
+   * Only a lookup of stored documents depends on them: media that upstream embeds afresh is not
+   * looked up, so it is not checked, and the check itself never embeds.
    */
-  private async checkExamples(query: FindQuery): Promise<void> {
+  private async checkExamples(query: FindQuery, budget: ReadOptions): Promise<void> {
     const access = query.filter?.filter((term) => term.access);
     if (!access?.length || query.like === undefined) return;
     const { spaces } = await this.describeServer();
     for (const example of [query.like].flat()) {
       if ("vector" in example) continue;
+      let looked = spaces;
+      if ("image" in example || "audio" in example) {
+        if (query.embedQuery === true) continue;
+        const kind = "image" in example ? "image" : "audio";
+        const taking = spaces.filter((space) => space.inputs.includes(kind));
+        // A space that embeds for free embeds the media whatever the filter.
+        if (taking.some((space) => !space.paid)) continue;
+        looked = taking;
+      }
       let found = false;
-      for (const space of spaces) {
-        const vector = await this.exampleVector(example, space.id, {
-          filter: access,
-          ...(query.embedQuery === true && { embedQuery: true }),
-        });
+      for (const space of looked) {
+        const vector = await this.exampleVector(example, space.id, { ...budget, filter: access });
         if (vector !== null) found = true;
       }
       if (!found)
@@ -468,8 +476,15 @@ export class GroveIndexClient implements Index {
     query: FindQuery & { collections?: string[] },
     path?: string,
   ): Promise<FindResult> {
-    await this.checkExamples(query);
-    const result = await this.read<FindResult>("find", query, path);
+    // The example check and the find share one budget.
+    const result = await bounded(query, async (signal, left) => {
+      const budget = (): ReadOptions => {
+        const deadlineMs = left();
+        return { ...(signal && { signal }), ...(deadlineMs !== undefined && { deadlineMs }) };
+      };
+      await this.checkExamples(query, budget());
+      return this.read<FindResult>("find", { ...query, ...budget() }, path);
+    });
     return {
       ...result,
       indexes: result.indexes.map((i) => ({ ...i, backend: "server" })),
