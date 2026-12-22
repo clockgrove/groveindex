@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join, posix } from "node:path";
 
 const root = join(import.meta.dirname, "..");
 export const PAGE = join(root, "docs/reference.md");
@@ -92,7 +92,8 @@ export function readExports(): { exports: Declaration[]; declared: Set<string> }
       if (!files.has(file)) files.set(file, readFileSync(join(out, `${file}.d.ts`), "utf8"));
       return files.get(file)!;
     };
-    const resolve = (from: string, to: string) => join(dirname(from), to).replace(/\.[tj]s$/, "");
+    const resolve = (from: string, to: string) =>
+      posix.join(posix.dirname(from), to).replace(/\.[tj]s$/, "");
     const lookUp = (file: string, name: string): Declaration => {
       const own = declarations(read(file)).get(name);
       if (own) return { name, file, ...own };
