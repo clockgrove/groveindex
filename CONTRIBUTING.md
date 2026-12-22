@@ -18,7 +18,7 @@ Search the existing issues first. Each issue has a native type (`Feature`, `Task
 
 ## Releases
 
-Versions follow [semantic versioning](https://semver.org) for [what 1.x keeps stable](docs/concepts.md#what-1x-keeps-stable). To release, bump the version in `package.json` in a pull request, then push the tag `v<version>`. The Release workflow packs one tarball, attests it, verifies it on Linux, macOS and Windows, and publishes it only after the owner approves in the `npm-release` environment, through npm trusted publishing (no npm token). A manual run of the workflow packs, attests and verifies without publishing.
+Versions follow [semantic versioning](docs/concepts.md#versions). To release, bump the version in `package.json` in a pull request, then push the tag `v<version>`. The Release workflow packs one tarball, attests it, verifies it on Linux, macOS and Windows, and publishes it only after the owner approves in the `npm-release` environment, through npm trusted publishing (no npm token). A manual run of the workflow packs, attests and verifies without publishing.
 
 ## Security
 

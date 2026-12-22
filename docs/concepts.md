@@ -194,16 +194,8 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409).
 
-## What 1.x keeps stable
+## Versions
 
-GroveIndex follows [semantic versioning](https://semver.org). Within 1.x, a program that uses these keeps working:
+GroveIndex follows [semantic versioning](https://semver.org) and is before 1.0. A minor release, such as 0.4.0, can change any part of it. A patch release, such as 0.3.1, keeps a program that uses the exports in the [reference](reference.md), the [command line](cli.md) or the [MCP tools](mcp.md#tools) working. The range `^0.3.0` takes patch releases only.
 
-- **The library.** Every export in the [reference](reference.md), except those under "Server and access". A release may add exports, optional inputs and result fields.
-- **The command line.** The commands, options, exit codes and `--json` output of [`gidx`](cli.md), except `gidx serve`, `keys`, `signing-keys`, `metrics-keys`, `token` and `--server`. The text printed without `--json` can change.
-- **The MCP tools.** Their names, inputs and results, as [listed](mcp.md#tools). Their descriptions can change.
-- **Error codes**, as [listed](errors.md). A release may add one.
-- **The local index.** Every 1.x release reads an index written by an earlier one, or stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
-
-These are a preview, and can change in any minor release: `gidx serve`, its HTTP API and its client, keys and tokens, tenants, the container images and deploy templates, and indexes in object storage.
-
-The models, the prices of hosted ones, scores and the exact order of hits are not part of this.
+A release that cannot read an index written by an earlier one stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
