@@ -19,6 +19,7 @@ import {
 import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
 import { VIDEO_EXTENSIONS } from "./video.ts";
 import { GroveIndexError } from "./errors.ts";
+import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
 import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderSource } from "./folder.ts";
@@ -67,9 +68,9 @@ export interface SurfaceOptions {
   index?: string;
   /** The collection's name; "default" when absent, whatever the paths. */
   collection?: string;
-  /** A remote GroveIndex's URL; the index is local when absent. */
-  remote?: string;
-  /** The environment variable holding the remote's API key. */
+  /** A GroveIndex server's URL; the index is local when absent. */
+  server?: string;
+  /** The environment variable holding the server's API key. */
   keyEnv?: string;
   models?: string;
   /** GroveIndex's state directory: the feed cache, web captures and the browser choice; see `defaultStateDir`. */
@@ -199,6 +200,16 @@ export function publicSurface(
   };
 }
 
+/** The server's key, from the environment variable named or `GROVEINDEX_API_KEY`. */
+export function serverKey(variable: string = DEFAULT_KEY_VARIABLE): string {
+  const key = process.env[variable];
+  if (key) return key;
+  throw new GroveIndexError("invalid_input", "No API key for the GroveIndex server.", {
+    hint: `Set the environment variable ${variable} to the server's API key.`,
+    details: { keyVariable: variable },
+  });
+}
+
 export async function openSurfaceIndex(
   o: SurfaceOptions,
   {
@@ -208,11 +219,11 @@ export async function openSurfaceIndex(
   }: { readOnly?: boolean; store?: StoreSpec; load?: typeof loadEmbedder } = {},
 ): Promise<Index> {
   const collection = o.collection ?? "default";
-  if (o.remote !== undefined) {
+  if (o.server !== undefined) {
     return openIndex({
-      backend: "remote",
-      url: o.remote,
-      ...(o.keyEnv !== undefined && { keyVariable: o.keyEnv }),
+      backend: "server",
+      url: o.server,
+      key: serverKey(o.keyEnv),
       collection,
     });
   }
@@ -325,14 +336,20 @@ export function mcpSetup(
     );
 }
 
+type SyncChoices = { rebuild?: boolean | undefined; wait?: boolean | undefined };
+const syncChoices = ({ rebuild, wait }: SyncChoices) => ({
+  ...(rebuild !== undefined && { rebuild }),
+  ...(wait !== undefined && { wait }),
+});
+
 /** Indexes the folder; documents convert with the converters the call and the collection's settings name. */
 export async function indexFolder(
   index: Index,
   folder: string,
-  { rebuild, ...o }: { rebuild?: boolean } & FolderOptions = {},
+  { rebuild, wait, ...o }: SyncChoices & FolderOptions = {},
 ): Promise<SyncResult> {
   const source = await folderSourceFor(index, folder, o);
-  return syncSource(index, source, rebuild === undefined ? {} : { rebuild });
+  return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 
 /**
@@ -363,9 +380,11 @@ export function indexFeeds(
     models,
     publicOnly,
     rebuild,
+    wait,
     sceneThreshold,
     frameEveryS,
   }: {
+    wait?: boolean;
     sceneThreshold?: number;
     frameEveryS?: number;
     feeds?: string[];
@@ -387,7 +406,7 @@ export function indexFeeds(
     ...(sceneThreshold !== undefined && { sceneThreshold }),
     ...(frameEveryS !== undefined && { frameEveryS }),
   });
-  return syncSource(index, source, rebuild === true ? { rebuild } : {});
+  return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
 
 export interface WebIndexOptions {
@@ -397,6 +416,8 @@ export interface WebIndexOptions {
   sitemap?: string;
   /** Capture every page again. */
   rebuild?: boolean;
+  /** False returns the jobs of an index that queues, instead of waiting for them. */
+  wait?: boolean;
   /** Index pages robots.txt disallows. */
   ignoreRobots?: boolean;
   state?: string;
@@ -433,7 +454,7 @@ export async function indexWeb(
         });
       }),
   });
-  const result = await syncSource(index, source, o.rebuild === true ? { rebuild: true } : {});
+  const result = await syncSource(index, source, syncChoices(o));
   return { ...result, skipped };
 }
 
@@ -446,7 +467,7 @@ export function surfaceCapture(
 
 /**
  * The index's status, with the audio decoders of the folder source `indexFolder` decodes with:
- * here, on this machine, also when the index is remote.
+ * here, on this machine, also when the index is on a server.
  */
 export async function folderStatus(
   index: Index,

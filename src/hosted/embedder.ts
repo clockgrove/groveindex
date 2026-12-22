@@ -7,6 +7,7 @@ import {
 } from "../embedder.ts";
 import { checkDeadline, readFetch } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
+import { operation } from "../telemetry.ts";
 import {
   catalogModel,
   defaultBaseURL,
@@ -333,7 +334,11 @@ class Hosted implements HostedEmbedder {
         inputs: jobInputs,
         pollIntervalMs,
         timeoutMs,
-        submit: (kind, media) => this.#job((jobs) => jobs.submit(kind, media)),
+        submit: async (kind, media) => {
+          const job = await this.#job((jobs) => jobs.submit(kind, media));
+          operation()?.addHosted();
+          return job;
+        },
         poll: async (job): Promise<JobStatus> => {
           const r = await this.#job((jobs) => jobs.poll(job));
           if (r.status !== "ready") return r;
@@ -398,6 +403,7 @@ class Hosted implements HostedEmbedder {
     if (typeof cost.usd === "number" && Number.isFinite(cost.usd)) {
       this.#usd += cost.usd;
       this.#usdRecords++;
+      operation()?.addHosted(cost.usd);
     }
     for (const [k, n] of Object.entries(cost.billedUnits ?? {})) {
       if (Number.isFinite(n)) this.#units[k] = (this.#units[k] ?? 0) + n;
@@ -503,6 +509,7 @@ class Hosted implements HostedEmbedder {
     checkDeadline();
     const res = await client.embed(kind, batch);
     this.#requests++;
+    operation()?.addHosted();
     const raw = Array.isArray(res) ? res : res.vectors;
     if (raw.length !== batch.length) {
       throw new GroveIndexError(

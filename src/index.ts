@@ -1,14 +1,22 @@
-export { createKey, createSigningKeyPair, type KeyEntry, type SigningKeyEntry } from "./keys.ts";
+export {
+  createKey,
+  createMetricsKey,
+  createSigningKeyPair,
+  type KeyEntry,
+  type MetricsKeyEntry,
+  type SigningKeyEntry,
+} from "./keys.ts";
 export * from "./contract.ts";
 export type { ReadOptions } from "./deadline.ts";
 export { withDevice, type Device, type Provider, type Providers } from "./device.ts";
 export { CANARY_TEXT } from "./canary.ts";
 export { LocalIndex } from "./local.ts";
 export type { LocalIndexOptions } from "./local.ts";
+export type { IngestJobs } from "./ingest-jobs.ts";
 export { openIndex } from "./open-index.ts";
 export type { OpenIndexOptions } from "./open-index.ts";
-export { RemoteIndex } from "./remote-index.ts";
-export type { RemoteIndexOptions } from "./remote-index.ts";
+export { GroveIndexClient } from "./client.ts";
+export type { ClientDocument, GroveIndexClientOptions } from "./client.ts";
 export type { QueryCaps } from "./query-caps.ts";
 export { startServer } from "./server.ts";
 export type { GroveIndexServer, ServerOptions } from "./server.ts";
@@ -100,7 +108,7 @@ export type { CollectionInfo } from "./collections.ts";
 export type {
   CredentialsEnv,
   OpenStoreOptions,
-  RemoteStoreSettings,
+  ObjectStoreSettings,
   StoreSpec,
 } from "./open-store.ts";
 

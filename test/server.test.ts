@@ -6,7 +6,7 @@ import { Tenant } from "../src/tenant.ts";
 import { findAcross, type Index, type SyncRequest, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { type Source, type SourceDocument, sha256Hex } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir } from "./helpers/fixture.ts";
@@ -35,7 +35,7 @@ function recordingFetch() {
   const fetcher: typeof fetch = (input, init) => {
     requests.push({
       op: String(input).split("/").pop() as string,
-      body: JSON.parse(String(init?.body)),
+      body: JSON.parse(String(init?.body ?? "null")),
     });
     return globalThis.fetch(input, init);
   };
@@ -188,7 +188,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     assert.equal(accepted.status, 200);
     assert.deepEqual(calls, ["describe"]);
 
-    const remote = await RemoteIndex.open({
+    const remote = await openClient({
       url,
       keyVariable: WRONG_KEY_VARIABLE,
       collection: "project",
@@ -214,7 +214,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     const inner = await local("project", embedder);
     await syncSource(inner, await project());
     const { url } = await serve(inner);
-    const remote = await RemoteIndex.open({
+    const remote = await openClient({
       url,
       keyVariable: KEY_VARIABLE,
       collection: "project",
@@ -265,7 +265,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     const inner = await local("project");
     const { url } = await serve(inner);
     const { requests, fetcher } = recordingFetch();
-    const remote = await RemoteIndex.open({
+    const remote = await openClient({
       url,
       keyVariable: KEY_VARIABLE,
       collection: "project",
@@ -292,7 +292,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     const inner = await local("project", serverEmbedder);
     const { url } = await serve(inner);
     const { requests, fetcher } = recordingFetch();
-    const remote = await RemoteIndex.open({
+    const remote = await openClient({
       url,
       keyVariable: KEY_VARIABLE,
       collection: "project",
@@ -362,7 +362,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     const inner = await local("project", serverEmbedder);
     const { url } = await serve(inner);
     const { requests, fetcher } = recordingFetch();
-    const remote = await RemoteIndex.open({
+    const remote = await openClient({
       url,
       keyVariable: KEY_VARIABLE,
       collection: "project",
@@ -419,7 +419,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
   it("lets two callers sync at once: both succeed and no document is lost", async () => {
     const inner = await local("project", new CountingEmbedder(), 0);
     const { url } = await serve(inner);
-    const open = () => RemoteIndex.open({ url, keyVariable: KEY_VARIABLE, collection: "project" });
+    const open = () => openClient({ url, keyVariable: KEY_VARIABLE, collection: "project" });
     const [a, b] = await Promise.all([open(), open()]);
     const [sourceA, sourceB] = [await project(), await project()];
 
@@ -450,7 +450,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     });
     servers.push(server);
     const remote = (collection: string) =>
-      RemoteIndex.open({ url: server.url, keyVariable: KEY_VARIABLE, collection });
+      openClient({ url: server.url, keyVariable: KEY_VARIABLE, collection });
     const [a, b] = await Promise.all([remote("a"), remote("b")]);
 
     await Promise.all([syncSource(a, await project()), syncSource(b, await project())]);
@@ -462,7 +462,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     const a = await local("a");
     const b = await local("b");
     const { url } = await serve(b);
-    const remote = await RemoteIndex.open({ url, keyVariable: KEY_VARIABLE, collection: "b" });
+    const remote = await openClient({ url, keyVariable: KEY_VARIABLE, collection: "b" });
     await syncSource(a, await project());
     await syncSource(remote, await project());
 
@@ -470,7 +470,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     assert.deepEqual([...new Set(found.hits.map((h) => h.collection))].sort(), ["a", "b"]);
     assert.deepEqual(found.indexes.map((i) => [i.collection, i.backend]).sort(), [
       ["a", "local"],
-      ["b", "remote"],
+      ["b", "server"],
     ]);
 
     const byExample = await findAcross([a, remote], { like: { id: "pick/lantern" } });

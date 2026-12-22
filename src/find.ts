@@ -31,6 +31,7 @@ import {
 import { gated, type Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
 import { readForWrite, writeBatch } from "./store.ts";
+import { embedding } from "./telemetry.ts";
 import type {
   BuiltFrom,
   EmbedderRecord,
@@ -840,7 +841,9 @@ export class SearchIndex {
           });
         }
         await this.recordQueryTerms([this.embedder]);
-        return (await this.embedder.embedImages([like.image]))[0] as Float32Array;
+        const embedImages = this.embedder.embedImages.bind(this.embedder);
+        const [vector] = await embedding("image", [{}], () => embedImages([like.image]));
+        return vector as Float32Array;
       }
       const stored = await storedImageVector(indexes, like.image, { allTrees });
       if (stored) return stored;
@@ -898,7 +901,9 @@ export class SearchIndex {
       const free = this.embedders.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
       const embedded = await Promise.all(
-        free.map((e) => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+        free.map((e) =>
+          embedding("text", [{}], async () => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+        ),
       );
       if (free.length > 0) {
         vectors.words = Object.fromEntries(free.map((e, i) => [e.id, embedded[i]?.[0]])) as Record<

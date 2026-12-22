@@ -11,12 +11,13 @@ import {
   pendingSource,
   syncSource,
   toBase64,
+  waitForJob,
 } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { MemoryStore } from "../src/memory-store.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
 import { cleanup, PROJECT, projectRoot, tempDir, writeFixture } from "./helpers/fixture.ts";
@@ -43,7 +44,7 @@ const KEY_VARIABLE = "GROVEINDEX_CONTRACT_TEST_KEY";
 process.env[KEY_VARIABLE] = TEST_KEY;
 const LANTERN = "red lantern glowing on a wooden porch";
 
-for (const backend of ["local", "json", "remote"] as const) {
+for (const backend of ["local", "json", "server"] as const) {
   describe(`the index contract over the ${backend} backend`, () => {
     const dirs: string[] = [];
     const locals: LocalIndex[] = [];
@@ -60,10 +61,10 @@ for (const backend of ["local", "json", "remote"] as const) {
         fields: FIELDS,
       });
       locals.push(local);
-      if (backend === "remote") {
+      if (backend === "server") {
         const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
-        const remote = await RemoteIndex.open({
+        const remote = await openClient({
           url: server.url,
           keyVariable: KEY_VARIABLE,
           ...(collection !== undefined && { collection }),
@@ -102,7 +103,7 @@ for (const backend of ["local", "json", "remote"] as const) {
 
     it("describes its backend, collection, embedder and fields", async () => {
       const d = await index.describe();
-      assert.equal(d.backend, backend === "remote" ? "remote" : "local");
+      assert.equal(d.backend, backend === "server" ? "server" : "local");
       assert.equal(d.collection, "project");
       assert.deepEqual(d.embedder, {
         id: embedder.id,
@@ -204,14 +205,18 @@ for (const backend of ["local", "json", "remote"] as const) {
       ];
       const a = await open();
       const b = await open();
+      const write = async (documents: SyncDocument[]) => {
+        const { job, written } = await b.index.sync({ documents });
+        return job === undefined ? written : (await waitForJob(b.index, job)).committed;
+      };
       await a.index.pending({ documents: raw("content-a", 1) });
-      assert.equal((await b.index.sync({ documents: raw("content-b", 1) })).written, 1);
+      assert.equal(await write(raw("content-b", 1)), 1);
       // B holds content-b, so content-a under a new stat is a change it must write.
-      assert.equal((await b.index.sync({ documents: raw("content-a", 2) })).written, 1);
+      assert.equal(await write(raw("content-a", 2)), 1);
       // On one index, a sync's own hash wins over the one its preceding pending took.
       await b.index.pending({ documents: raw("content-c", 3) });
-      assert.equal((await b.index.sync({ documents: raw("content-d", 3) })).written, 1);
-      assert.equal((await b.index.sync({ documents: raw("content-c", 4) })).written, 1);
+      assert.equal(await write(raw("content-d", 3)), 1);
+      assert.equal(await write(raw("content-c", 4)), 1);
     });
 
     it("rebuilds a synced collection from scratch through sync and pending", async () => {
@@ -458,7 +463,7 @@ for (const backend of ["local", "json", "remote"] as const) {
   });
 }
 
-for (const backend of ["local", "json", "remote"] as const) {
+for (const backend of ["local", "json", "server"] as const) {
   describe(`the index contract with a scripted hosted space over the ${backend} backend`, () => {
     const dirs: string[] = [];
     const locals: LocalIndex[] = [];
@@ -484,10 +489,10 @@ for (const backend of ["local", "json", "remote"] as const) {
         store: new MemoryStore(fields),
       });
       locals.push(local);
-      if (backend === "remote") {
+      if (backend === "server") {
         const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
-        const remote = await RemoteIndex.open({
+        const remote = await openClient({
           url: server.url,
           keyVariable: KEY_VARIABLE,
           collection,
@@ -517,7 +522,7 @@ for (const backend of ["local", "json", "remote"] as const) {
       assert.ok(route.keys.every((k) => k === HOSTED_KEY));
       assert.ok(!JSON.stringify(d).includes(HOSTED_KEY));
       assert.ok(!JSON.stringify(await index.status()).includes(HOSTED_KEY));
-      if (backend === "remote") {
+      if (backend === "server") {
         assert.ok(bodies.length > 0);
         assert.ok(bodies.every((b) => !b.includes(HOSTED_KEY)));
       }
@@ -663,8 +668,7 @@ describe("filtered findAcross on one server", () => {
     for (const local of locals) local.close();
     await cleanup(dir);
   });
-  const remote = (collection: string) =>
-    RemoteIndex.open({ url: server.url, collection, keyVariable });
+  const remote = (collection: string) => openClient({ url: server.url, collection, keyVariable });
 
   it("resolves a visible example once across permitted collections", async () => {
     const indexes = await Promise.all([remote("first"), remote("second")]);

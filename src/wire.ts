@@ -13,46 +13,12 @@ import type {
   StatusOptions,
   SyncRequest,
 } from "./contract.ts";
-import type { GroveIndexErrorCode } from "./errors.ts";
+import type { Operation } from "./routes.ts";
 import type { FilterTerm } from "./store.ts";
 
-export const OPERATIONS = [
-  "warm",
-  "describe",
-  "status",
-  "sync",
-  "pending",
-  "held-views",
-  "find",
-  "example-vector",
-  "rank",
-  "get",
-  "list",
-  "media",
-  "put",
-  "patch",
-  "remove",
-] as const;
-export type Operation = (typeof OPERATIONS)[number];
-
-export const isOperation = (s: string): s is Operation =>
-  (OPERATIONS as readonly string[]).includes(s);
+export * from "./routes.ts";
 
 export const DEFAULT_KEY_VARIABLE = "GROVEINDEX_API_KEY";
-
-export const CAPABILITIES_PATH = "/v1/capabilities";
-
-/** GET; answers `{ collections: CollectionInfo[] }`, the collections of every served store, sorted by name. */
-export const COLLECTIONS_PATH = "/v1/collections";
-
-/** What a server can do beyond the contract's operations. */
-export interface Capabilities {
-  /** True when the server reads a view sent as `sha256` and `mediaType` alone from its blob source. */
-  resolvesHashes: boolean;
-}
-
-export const operationPath = (collection: string, op: Operation): string =>
-  `/v1/indexes/${encodeURIComponent(collection)}/${op}`;
 
 const vector = z.array(z.number());
 const fieldValue = z.union([z.string(), z.number(), z.array(z.string())]);
@@ -201,16 +167,21 @@ export const putDocument = z
 const hashDocument = putDocument
   .omit({ markdown: true, bytes: true, document: true, assetBytes: true, screenshot: true })
   .extend({
-    view: z.literal(""),
+    view: z.literal("").optional(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     mediaType: z.string(),
   });
-const httpDocument = z.union([putDocument, hashDocument]);
-type HttpDocument = PutDocument | z.infer<typeof hashDocument>;
+const urlDocument = hashDocument
+  .omit({ view: true, sha256: true })
+  .extend({ url: z.url({ protocol: /^https$/ }) });
+const httpDocument = z.union([putDocument, hashDocument, urlDocument]);
+type HttpDocument = PutDocument | z.infer<typeof hashDocument> | z.infer<typeof urlDocument>;
 const put = z.object({
   documents: z.union([httpDocument, z.array(httpDocument)]),
   client: z.object({ name: z.string(), version: z.string() }).optional(),
   transcriber: z.string().optional(),
+  job: z.boolean().optional(),
+  requestId: z.string().optional(),
 });
 const byIds = z.strictObject({ ids: z.union([z.string(), z.array(z.string())]) });
 const byFilter = z.strictObject({ filter: z.array(filterTerm).min(1) });
@@ -238,7 +209,13 @@ export interface RequestBodies {
   get: GetRequest;
   list: ListRequest;
   media: Budget & { sha256: string; filter?: FilterTerm[] };
-  put: { documents: HttpDocument | HttpDocument[] } & PutOptions;
+  put: {
+    documents: HttpDocument | HttpDocument[];
+    /** Index them in a job, whatever their number. */
+    job?: boolean;
+    /** Distinguishes a deliberate second job from a resend. */
+    requestId?: string;
+  } & PutOptions;
   patch: z.infer<typeof patch>;
   remove: z.infer<typeof remove>;
 }
@@ -263,46 +240,3 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   patch,
   remove,
 };
-
-export interface ErrorBody {
-  error: {
-    code: GroveIndexErrorCode;
-    message: string;
-    hint?: string;
-    details: Record<string, unknown>;
-  };
-}
-
-const STATUS: Record<GroveIndexErrorCode, number> = {
-  unauthorized: 401,
-  token_expired: 401,
-  forbidden: 403,
-  invalid_input: 400,
-  payload_too_large: 413,
-  store_settings_invalid: 400,
-  source_unclean: 400,
-  index_format_unsupported: 409,
-  store_locked: 409,
-  embedder_changed: 409,
-  deadline_exceeded: 504,
-  model_missing: 500,
-  browser_missing: 500,
-  model_unpinned: 500,
-  download_failed: 500,
-  hash_mismatch: 500,
-  decode_failed: 422,
-  hash_unresolvable: 422,
-  platform_unsupported: 500,
-  remote_failed: 500,
-  unavailable: 503,
-  credential_missing: 500,
-  dependency_missing: 500,
-  rate_limited: 429,
-  quota_exceeded: 429,
-  unsupported_media: 415,
-};
-
-export const statusFor = (code: GroveIndexErrorCode): number => STATUS[code];
-
-export const isErrorCode = (code: unknown): code is GroveIndexErrorCode =>
-  typeof code === "string" && Object.hasOwn(STATUS, code);

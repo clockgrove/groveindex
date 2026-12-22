@@ -1,6 +1,6 @@
 # Access
 
-Every HTTP request needs `Authorization: Bearer <credential>`. Use an API key or a [signed token](#signed-tokens). An API key looks like `gidx_<tenantId>_<keyId>_<secret>`. The server selects the tenant from the key. The tenant is `default`, and its id is public. An unknown tenant, an unknown key id and an incorrect secret all return the same 401 `unauthorized`. A valid key outside its permissions gets 403 `forbidden`.
+Every HTTP request needs `Authorization: Bearer <credential>`. Use an API key or a [signed token](#signed-tokens). An API key looks like `gidx_<tenantId>_<keyId>_<secret>`. The server selects the tenant from the key. The tenant is `default`, and its id is public. An unknown tenant, an unknown key id and an incorrect secret all return the same 401 `unauthorized`. A valid key outside its permissions gets 403 `forbidden`. `/metrics` takes [its own credential](operations.md#metrics) and no other.
 
 ## Configure keys
 
@@ -14,7 +14,7 @@ unset credential
 gidx serve --config server.json --folder ~/photos
 ```
 
-The server entry contains `tenantId`, `keyId`, `secretHash` (hex SHA-256 of the secret segment), `scope`, `label` and any collection or filter restrictions. The server compares digests in constant time. The remote client reads `GROVEINDEX_API_KEY` or the variable selected by `--key-env`.
+The server entry contains `tenantId`, `keyId`, `secretHash` (hex SHA-256 of the secret segment), `scope`, `label` and any collection or filter restrictions. The server compares digests in constant time. The command line reads `GROVEINDEX_API_KEY` or the variable selected by `--key-env`.
 
 Deployment scripts can generate the same JSON using the package exports. Store the two secrets separately from the configuration. `gidx signing-keys new` returns the same shape as `createSigningKeyPair()`, with a private Ed25519 PEM and a public entry.
 
@@ -75,7 +75,7 @@ The compact JWS has three base64url segments separated by dots. The protected he
 - `iat` and `exp` are required integer Unix seconds. The CLI sets `iat` at mint time. The operator's `clockSkewSeconds` (default zero) allows a future `iat` only within that tolerance. The lifetime `exp - iat` must be positive and within both limits. The token cannot expire after its signing key.
 - Optional `col` (`--collections`, comma-separated) is an array naming a subset of the signer's collections. Omit it to inherit the signer's collection access.
 - Optional `flt` (`--filter`) is an array of structured `find` filter terms. A `where` string fails verification.
-- Optional `sub` (`--sub`) is an opaque user id logged by the server. It has no effect on access. Optional `jti` (`--jti`) identifies the token.
+- Optional `sub` (`--sub`) is an opaque user id and optional `jti` (`--jti`) identifies the token. The server [logs](operations.md#logs) both. They have no effect on access.
 
 As with [base filters](#base-filters), the server infers each field's type from the filter terms unless the signer's `fieldTypes` specifies it. For example, set `--field-types '{"revision":"version"}'` when generating the signing key to compare revisions as versions even if only the token filters on `revision`. Every collection queried with the token must declare each access field with the same type across requests. A missing or mismatched declaration returns 401 `unauthorized`.
 

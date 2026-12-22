@@ -6,11 +6,21 @@ import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import { currentDevice, type Device, withDevice } from "./device.ts";
-import type { BaselinePiece, Example, FindQuery, Index, PutDocument } from "./contract.ts";
+import {
+  type BaselinePiece,
+  type Example,
+  type FindQuery,
+  type Index,
+  type IngestJobStatus,
+  type PutDocument,
+  type SyncResult,
+  waitForJob,
+} from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
 import type { StoreSpec } from "./open-store.ts";
-import { RemoteIndex } from "./remote-index.ts";
+import { LocalIndex } from "./local.ts";
+import { GroveIndexClient } from "./client.ts";
 import { GroveIndexError } from "./errors.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
@@ -22,9 +32,11 @@ import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
 import {
   createKey,
+  createMetricsKey,
   createSigningKeyPair,
   signToken,
   type KeyEntry,
+  type MetricsKeyEntry,
   type SigningKeyEntry,
 } from "./keys.ts";
 import { startServer } from "./server.ts";
@@ -44,6 +56,7 @@ import {
   parsePutBody,
   publicSurface,
   readStdin,
+  serverKey,
   type SurfaceOptions,
   mcpSetup,
   setup,
@@ -81,6 +94,34 @@ const collect = (value: string, previous: string[] = []): string[] => [...previo
 
 const invalid = (message: string, hint?: string): GroveIndexError =>
   new GroveIndexError("invalid_input", message, hint === undefined ? {} : { hint });
+
+const failedLine = ({ id, error }: IngestJobStatus["errors"][number]) =>
+  `failed: ${id} (${error.message})`;
+
+const queuedLines = (r: SyncResult): string[] => [
+  ...(r.failed ?? []).map(failedLine),
+  ...(r.jobs ?? []).map((job) => `job: ${job}`),
+];
+
+function jobLines(s: IngestJobStatus): string[] {
+  const price = typeof s.price === "object" && s.price.usd > 0 ? `, $${s.price.usd}` : "";
+  return [
+    `job: ${s.job}`,
+    `${s.outcome}: ${s.committed} of ${s.total} indexed, ${s.failed} failed${price}`,
+    ...(s.blocked ? [`waiting: ${s.blocked.message}`] : []),
+    ...s.errors.map(failedLine),
+  ];
+}
+
+/** The other documents are indexed and printed; the command still fails. */
+function refuseFailed(failed: IngestJobStatus["errors"] = []): void {
+  const first = failed[0];
+  if (!first) return;
+  throw new GroveIndexError(first.error.code, `${failed.length} documents were not indexed.`, {
+    hint: "Correct them and index again.",
+    details: { ids: failed.map(({ id }) => id) },
+  });
+}
 
 function parseCount(name: string, text: string): number {
   const n = Number(text);
@@ -210,8 +251,8 @@ interface ServeFlags extends BlobFlags, StoreFlags {
  * The MCP endpoint is served at /mcp over the same index, behind the same key.
  */
 export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<void> {
-  if (o.remote !== undefined) {
-    throw invalid("serve opens a store directly.", "Drop --remote.");
+  if (o.server !== undefined) {
+    throw invalid("serve opens a store directly.", "Drop --server.");
   }
   const blobSource = blobSourceOptions(o);
   const allowedRoots = (o.allowRoot ?? []).map((dir) => {
@@ -224,6 +265,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   let config: {
     keys: KeyEntry[];
     signingKeys?: SigningKeyEntry[];
+    metricsKeys?: MetricsKeyEntry[];
     tokenLifetimeCeilingSeconds?: number;
     clockSkewSeconds?: number;
   };
@@ -233,7 +275,10 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   } catch {
     throw invalid("Pass --config a readable JSON file with a keys array.");
   }
+  // The address is the first line printed, before a resumed job's.
+  let early: string[] | undefined = [];
   const server = await startServer({
+    log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
     store: storeSpecOptions(o) ?? { dir: o.index ?? join(o.folder, ".gidx") },
     collection: o.collection,
     embedder: o.embedder,
@@ -244,6 +289,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     convertWith: o.convertWith,
     keys: config.keys,
     signingKeys: config.signingKeys,
+    metricsKeys: config.metricsKeys,
     tokenLifetimeCeilingSeconds: config.tokenLifetimeCeilingSeconds,
     clockSkewSeconds: config.clockSkewSeconds,
     host: o.host === true ? "0.0.0.0" : o.host,
@@ -262,6 +308,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   io.stdout(
     o.json ? `${JSON.stringify({ url: server.url })}\n` : `GroveIndex server at ${server.url}\n`,
   );
+  for (const line of early) io.stdout(`${line}\n`);
+  early = undefined;
   await new Promise<void>((resolve) => {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);
@@ -323,7 +371,7 @@ function build(io: Io): Command {
     .option("--folder <dir>", "the folder to index", process.cwd())
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
     .option("--collection <name>", 'the collection\'s name (default "default")')
-    .option("--remote <url>", "use the GroveIndex at this URL")
+    .option("--server <url>", "use the GroveIndex server at this URL")
     .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
     .option("--models <dir>", "where the model is kept")
     .addOption(
@@ -455,7 +503,7 @@ function build(io: Io): Command {
     ) {
       if (!g.textUrl || !g.textModel) throw invalid("Give both --text-url and --text-model.");
       if (
-        g.remote !== undefined ||
+        g.server !== undefined ||
         g.space !== undefined ||
         (g.embedder !== "siglip2" && g.embedder !== "scripted")
       ) {
@@ -487,7 +535,7 @@ function build(io: Io): Command {
     }
     const space: unknown = g.space;
     if (typeof space === "string") {
-      if (g.remote !== undefined) throw invalid("--space applies to a local index.");
+      if (g.server !== undefined) throw invalid("--space applies to a local index.");
       g.spaces = [
         hosted(
           space,
@@ -502,6 +550,11 @@ function build(io: Io): Command {
       ];
     }
     return g.frameEvery === undefined ? g : { ...g, frameEveryS: g.frameEvery };
+  };
+  const reportJob = async (g: Globals, index: Index, id: string, wait: boolean) => {
+    const status = await (wait ? waitForJob(index, id) : index.job!(id));
+    print(g, status, jobLines(status).join("\n"));
+    if (wait) refuseFailed(status.errors);
   };
   const print = (g: Globals, data: unknown, readable: string): void =>
     io.stdout(g.json ? `${JSON.stringify(data)}\n` : `${readable}\n`);
@@ -537,6 +590,16 @@ function build(io: Io): Command {
     .action((o: Restrictions & { scope: "read" | "write"; label: string }) => {
       const generated = createKey({ scope: o.scope, label: o.label, ...restrictions(o) });
       io.stdout(`${JSON.stringify(generated)}\n`);
+    });
+
+  sub("metrics-keys")
+    .description("manage metrics credentials")
+    .command("new")
+    .exitOverride()
+    .description("print a credential for /metrics and its server entry as JSON")
+    .option("--label <text>", "configuration label", "")
+    .action((o: { label: string }) => {
+      io.stdout(`${JSON.stringify(createMetricsKey(o))}\n`);
     });
 
   newKey("signing-keys", "manage signing keys")
@@ -630,10 +693,12 @@ function build(io: Io): Command {
       "a converter to convert documents with; the only way one that leaves this machine runs (repeatable)",
       collect,
     )
+    .option("--no-wait", "return the jobs a server queued instead of waiting for them")
     .action(
       async (
         folder: string | undefined,
         o: {
+          wait: boolean;
           rebuild?: boolean;
           feed?: string[];
           opml?: string;
@@ -670,6 +735,7 @@ function build(io: Io): Command {
               ...(o.urls !== undefined && { urlFile: o.urls }),
               ...(o.sitemap !== undefined && { sitemap: o.sitemap }),
               ...(o.rebuild && { rebuild: true }),
+              ...(!o.wait && { wait: false }),
               ...(o.ignoreRobots && { ignoreRobots: true }),
               ...(g.state !== undefined && { state: g.state }),
               ...(g.models !== undefined && { models: g.models }),
@@ -681,13 +747,16 @@ function build(io: Io): Command {
               [
                 `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images and ${r.embeddedTexts} texts embedded`,
                 ...r.skipped.map((s) => `skipped: ${s.url} (${s.reason})`),
+                ...queuedLines(r),
               ].join("\n"),
             );
+            refuseFailed(r.failed);
             return;
           }
           const r = feeds
             ? await indexFeeds(index, {
                 ...(o.rebuild && { rebuild: true }),
+                ...(!o.wait && { wait: false }),
                 ...folderOptions(g),
                 ...(o.feed !== undefined && { feeds: o.feed }),
                 ...(o.opml !== undefined && { opml: o.opml }),
@@ -695,6 +764,7 @@ function build(io: Io): Command {
               })
             : await indexFolder(index, g.folder, {
                 ...(o.rebuild && { rebuild: true }),
+                ...(!o.wait && { wait: false }),
                 ...folderOptions(g),
                 ...(o.convertWith !== undefined && { convertWith: o.convertWith }),
                 converters: [
@@ -719,8 +789,10 @@ function build(io: Io): Command {
                 const { id, field, reason } = item;
                 return `left out: ${id}${field === undefined ? "" : " (" + field + ")"}: ${reason}`;
               }),
+              ...queuedLines(r),
             ].join("\n"),
           );
+          refuseFailed(r.failed);
         } finally {
           await closeIndex(index);
         }
@@ -733,13 +805,38 @@ function build(io: Io): Command {
     .option("--id <id>", "the id of a markdown document")
     .option("--format <name>", `map a tool result: ${PUT_FORMATS.join(", ")}`)
     .option("--transcriber <id>", "a paid or off-machine transcriber allowed to run on the audio")
+    .option("--url <url>", "have the index fetch the document from this https URL (needs --id)")
+    .option("--media-type <type>", "the media type of the document at --url")
+    .option("--no-wait", "return the job instead of waiting for it")
     .action(
       async (
         file: string | undefined,
-        o: { id?: string; format?: string; transcriber?: string },
+        o: {
+          id?: string;
+          format?: string;
+          transcriber?: string;
+          url?: string;
+          mediaType?: string;
+          wait: boolean;
+        },
         cmd: Command,
       ) => {
         const g = globals(cmd);
+        const options = o.transcriber === undefined ? {} : { transcriber: o.transcriber };
+        if (o.url !== undefined || o.mediaType !== undefined) {
+          const { id, url, mediaType } = o;
+          if (file !== undefined || o.format !== undefined || !url || !id || !mediaType)
+            throw invalid("Give --url with --id and --media-type, and no file or --format.");
+          const index = await openSurfaceIndex(g);
+          try {
+            if (!index.submit) throw invalid("This index has no ingest jobs.");
+            const { job } = await index.submit({ documents: { id, url, mediaType }, ...options });
+            await reportJob(g, index, job, o.wait);
+          } finally {
+            await closeIndex(index);
+          }
+          return;
+        }
         if (o.format !== undefined) {
           if (!(PUT_FORMATS as readonly string[]).includes(o.format)) {
             throw invalid(
@@ -773,11 +870,37 @@ function build(io: Io): Command {
         }
         const index = await openSurfaceIndex(g);
         try {
-          const r = await index.put(
-            documents,
-            o.transcriber === undefined ? {} : { transcriber: o.transcriber },
-          );
+          const r = await index.put(documents, options);
+          if (r.job !== undefined) return await reportJob(g, index, r.job, o.wait);
           print(g, r, `put: ${r.written.length} written, ${r.unchanged.length} unchanged`);
+        } finally {
+          await closeIndex(index);
+        }
+      },
+    );
+
+  sub("job")
+    .description("show an ingest job, or pause, resume or cancel it")
+    .argument("<id>")
+    .option("--pause", "stop after the documents in progress")
+    .option("--resume", "continue a paused job")
+    .option("--cancel", "end it; documents already indexed stay")
+    .option("--wait", "wait until it ends, continuing a local index's unfinished jobs")
+    .action(
+      async (
+        id: string,
+        o: { pause?: boolean; resume?: boolean; cancel?: boolean; wait?: boolean },
+        cmd: Command,
+      ) => {
+        const actions = (["pause", "resume", "cancel"] as const).filter((action) => o[action]);
+        if (actions.length > 1) throw invalid("Give one of --pause, --resume and --cancel.");
+        const g = globals(cmd);
+        const index = await openSurfaceIndex(g);
+        try {
+          if (!index.job || !index.controlJob) throw invalid("This index has no ingest jobs.");
+          if (actions[0]) await index.controlJob(id, actions[0]);
+          if (o.wait && index instanceof LocalIndex) await index.jobs();
+          await reportJob(g, index, id, o.wait === true);
         } finally {
           await closeIndex(index);
         }
@@ -938,8 +1061,8 @@ function build(io: Io): Command {
         cmd: Command,
       ) => {
         const g = globals(cmd);
-        if (g.remote !== undefined) {
-          throw invalid("public search runs on this machine.", "Drop --remote.");
+        if (g.server !== undefined) {
+          throw invalid("public search runs on this machine.", "Drop --server.");
         }
         if (o.media !== "image" && o.media !== "audio" && o.media !== "video") {
           throw invalid(`--media is ${o.media}.`, "Use image, audio or video.");
@@ -994,8 +1117,8 @@ function build(io: Io): Command {
     )
     .action(async (file: string, _o, cmd: Command) => {
       const g = globals(cmd);
-      if (g.remote !== undefined) {
-        throw invalid("save copies into this machine's folder.", "Drop --remote.");
+      if (g.server !== undefined) {
+        throw invalid("save copies into this machine's folder.", "Drop --server.");
       }
       const hit = await hitFromFile(file);
       const { saved, indexed } = await publicSurface(g).save(hit);
@@ -1123,22 +1246,15 @@ function build(io: Io): Command {
     async (o: StoreFlags, cmd: Command) => {
       const g = globals(cmd);
       const spec = storeSpecOptions(o);
-      if (spec !== undefined && g.remote !== undefined) {
-        throw invalid("--store lists a store directly.", "Drop --remote or --store.");
+      if (spec !== undefined && g.server !== undefined) {
+        throw invalid("--store lists a store directly.", "Drop --server or --store.");
       }
       let collections: CollectionInfo[];
       if (spec !== undefined) {
         collections = await listCollections(spec);
-      } else if (g.remote !== undefined) {
-        const remote = await RemoteIndex.open({
-          url: g.remote,
-          ...(g.keyEnv !== undefined && { keyVariable: g.keyEnv }),
-        });
-        try {
-          collections = await remote.collections();
-        } finally {
-          await closeIndex(remote);
-        }
+      } else if (g.server !== undefined) {
+        const client = new GroveIndexClient({ url: g.server, key: serverKey(g.keyEnv) });
+        collections = await client.collections();
       } else {
         collections = await listCollections({ dir: g.index ?? join(g.folder, ".gidx") });
       }
@@ -1210,7 +1326,7 @@ function build(io: Io): Command {
         index: openShared,
         ...folderOptions(g),
         ...(g.state !== undefined && { state: g.state }),
-        ...(g.remote === undefined && { setup: mcpSetup(g) }),
+        ...(g.server === undefined && { setup: mcpSetup(g) }),
         ...(g.models !== undefined && { models: g.models }),
         web: {
           ...(g.state !== undefined && { state: g.state }),

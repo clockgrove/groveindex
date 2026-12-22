@@ -15,6 +15,7 @@ import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { LanceCommit } from "./lance-commit.ts";
+import { readLease } from "./lease.ts";
 import type { Retention } from "./hosted/route.ts";
 import {
   applyFormat,
@@ -84,6 +85,9 @@ const vectorColumn = (id: string): string =>
 
 type TableKey = { id: string; revision: string };
 
+/** LanceDB takes 128 characters: the longest prefix and the hash leave this much for the model. */
+const NAME_LIMIT = 128 - "sources_".length - 13;
+
 const tableSuffix = (embedders: TableKey[], fields: Fields): string => {
   const hash = sha256Hex(
     JSON.stringify({
@@ -93,7 +97,8 @@ const tableSuffix = (embedders: TableKey[], fields: Fields): string => {
     }),
   );
   const first = embedders[0];
-  return `${safe(first?.id ?? "")}_${safe(first?.revision ?? "")}_${hash.slice(0, 12)}`;
+  const name = `${safe(first?.id ?? "")}_${safe(first?.revision ?? "")}`;
+  return `${name.slice(0, NAME_LIMIT)}_${hash.slice(0, 12)}`;
 };
 
 /** `rows_<id>_<revision>_<hash of every space, the fields and the layout>`, safe for a table name. */
@@ -245,6 +250,8 @@ export class LanceStore implements Store {
         str("state", false),
         num("attempts"),
         num("retryAt"),
+        num("createdAt"),
+        num("stagedBytes"),
         str("error"),
         str("details"),
       ]);
@@ -397,6 +404,11 @@ export class LanceStore implements Store {
   async batch(work: (recovered?: boolean) => Promise<void>): Promise<void> {
     if (this.remote) return this.remote.batch(() => work(true));
     await work();
+  }
+
+  /** Where the bucket's other objects live, when the store is one. */
+  get bucket() {
+    return this.remote && { uri: this.dir, options: this.storageOptions ?? {} };
   }
 
   get usesLease(): boolean {
@@ -945,15 +957,49 @@ export class LanceStore implements Store {
     );
   }
 
-  async ingestRows(filter?: string | number[]) {
+  /** Ledger rows of a job, of these sequences, or of one collection in any of the states. */
+  async ingestRows(
+    filter?: string | number[] | { collection: string; states: string[]; ids?: string[] },
+  ) {
     if (Array.isArray(filter) && !filter.length) return [];
     const where =
       typeof filter === "string"
         ? `job = ${sqlString(filter)}`
-        : filter
+        : Array.isArray(filter)
           ? `sequence IN (${filter.join(", ")})`
-          : "true";
+          : filter
+            ? `collection = ${sqlString(filter.collection)} AND state IN (${sqlList(filter.states)})${
+                filter.ids ? ` AND id IN (${sqlList(filter.ids)})` : ""
+              }`
+            : "true";
     return this.stagingRead(() => this.select("ingest", where));
+  }
+
+  /** The queue as a whole, without reading what its items hold. */
+  async ingestBacklog() {
+    const states: Record<string, number> = {};
+    let oldest: number | undefined;
+    let stagedBytes = 0;
+    const table = await this.table("ingest", "read");
+    if (table) {
+      const rows = table.query().select(["state", "createdAt", "stagedBytes"]);
+      for await (const batch of rows) {
+        for (const row of batch) {
+          states[row.state] = (states[row.state] ?? 0) + 1;
+          stagedBytes += row.stagedBytes;
+          if (["queued", "converting", "embedded"].includes(row.state))
+            oldest = Math.min(oldest ?? row.createdAt, row.createdAt);
+        }
+      }
+    }
+    return { states, oldest, stagedBytes };
+  }
+
+  /** Who holds the bucket's writer lease, and whether that is this store. */
+  async lease() {
+    if (!this.remote) return;
+    const held = await readLease(this.dir, this.storageOptions ?? {});
+    return held && { ...held, own: held.holder === this.remote.holder };
   }
 
   async lastIngestSequence(): Promise<number> {
@@ -979,7 +1025,7 @@ export class LanceStore implements Store {
       const where = items
         .map(
           ({ collection, id, sequence }) =>
-            `(collection = ${sqlString(collection)} AND id = ${sqlString(id)} AND sequence > ${sequence})`,
+            `(collection = ${sqlString(collection)} AND id = ${sqlString(id)} AND sequence > ${sequence} AND state != 'cancelled')`,
         )
         .join(" OR ");
       for await (const batch of table

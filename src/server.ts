@@ -5,26 +5,35 @@ import {
   checkAccessFields,
   type Access,
   type KeyEntry,
+  metricsCredentials,
+  type MetricsKeyEntry,
   type SigningKeyEntry,
 } from "./keys.ts";
+import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { Tenant, type TenantOptions } from "./tenant.ts";
+import { LocalIndex } from "./local.ts";
+import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
 import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import {
   type Index,
+  type IngestJobAction,
   type PutDocument,
+  type SourceReference,
   type SyncRequest,
   type SyncView,
   toBase64,
 } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
+import { OPENMETRICS } from "./metrics.ts";
 import { serverScope } from "./sandbox.ts";
+import { ServerMetrics } from "./server-metrics.ts";
+import { operate, Operation as Usage, operation } from "./telemetry.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { checkTerms, parseWhere } from "./where.ts";
@@ -36,17 +45,24 @@ import {
   type Operation,
   type ErrorBody,
   isOperation,
+  JOB_ACTIONS,
   REQUEST_SCHEMAS,
   type RequestBodies,
   statusFor,
 } from "./wire.ts";
 
-export interface ServerOptions extends TenantOptions {
+export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   keys: KeyEntry[];
   signingKeys?: SigningKeyEntry[];
+  /** Credentials for `/metrics`, which no other credential opens. */
+  metricsKeys?: MetricsKeyEntry[];
   tokenLifetimeCeilingSeconds?: number;
   clockSkewSeconds?: number;
   host?: string;
+  /** False opens no port; the caller passes requests to the server's `fetch`. */
+  listen?: boolean;
+  /** Takes each log line, one JSON object without a line break; stdout when absent. */
+  log?: (line: string) => unknown;
   /** 0 picks any free port. */
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
@@ -54,7 +70,10 @@ export interface ServerOptions extends TenantOptions {
 }
 
 export interface GroveIndexServer {
+  /** Where it listens; `http://localhost` when it does not. */
   url: string;
+  /** Answers one request in this process, as a request to `url` is answered. */
+  fetch(request: Request): Promise<Response>;
   close(): Promise<void>;
 }
 
@@ -107,22 +126,22 @@ async function readView(
 }
 
 async function resolvePut(
-  documents: RequestBodies["put"]["documents"],
+  documents: (PutDocument | SourceReference)[],
   source: BlobSource | undefined,
-): Promise<PutDocument | PutDocument[]> {
+): Promise<PutDocument[]> {
   const resolved: PutDocument[] = [];
-  for (const doc of Array.isArray(documents) ? documents : [documents]) {
+  for (const doc of documents) {
     if (!("sha256" in doc)) {
-      resolved.push(doc);
+      resolved.push(doc as PutDocument);
       continue;
     }
     if (!source) {
       throw new GroveIndexError("invalid_input", "Putting media by hash requires a blob source.");
     }
-    const { view, sha256, ...rest } = doc;
-    resolved.push({ ...rest, bytes: await readView(source, { id: doc.id, view, sha256 }) });
+    const { sha256, ...rest } = doc;
+    resolved.push({ ...rest, bytes: await readView(source, { id: doc.id, view: "", sha256 }) });
   }
-  return Array.isArray(documents) ? resolved : resolved[0]!;
+  return resolved;
 }
 
 /** The request with each byte-less view's bytes read from the source and checked against its hash. */
@@ -174,6 +193,38 @@ async function resolveViews(
   };
 }
 
+/** What a request asks for, as logged: a path outside the API is never repeated. */
+function asked(path: string) {
+  if (path === CAPABILITIES_PATH) return { operation: "capabilities" };
+  if (path === COLLECTIONS_PATH) return { operation: "collections" };
+  if (path === "/mcp") return { operation: "mcp" };
+  const [, name, rest = ""] = /^\/v1\/(?:indexes\/([^/]+)\/)?(.+)$/.exec(path) ?? [];
+  const [op = "", , action] = rest.split("/");
+  const collection = name === undefined ? undefined : decoded(name);
+  if (op === "jobs")
+    return {
+      operation: (JOB_ACTIONS as readonly string[]).includes(action ?? "")
+        ? `job-${action}`
+        : "job",
+      collection,
+    };
+  return { operation: name !== undefined && isOperation(op) ? op : "unknown", collection };
+}
+
+function decoded(name: string) {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return;
+  }
+}
+
+function errorBody(e: GroveIndexError): ErrorBody {
+  const op = operation();
+  if (op) op.outcome = e.code;
+  return bodyOf(e);
+}
+
 const bodyOf = (e: GroveIndexError): ErrorBody => ({
   error: {
     code: e.code,
@@ -182,6 +233,8 @@ const bodyOf = (e: GroveIndexError): ErrorBody => ({
     details: e.details,
   },
 });
+
+const bearer = (header = "") => /^Bearer (.+)$/i.exec(header)?.[1] ?? "";
 
 export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const authenticate = credentials(
@@ -197,31 +250,85 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       `bodyLimit must be an integer from 1 to ${DEFAULT_BODY_LIMIT} bytes.`,
     );
   }
-  const tenant = await Tenant.open(o);
+  const scraper = metricsCredentials(o.metricsKeys);
+  const metrics = new ServerMetrics();
+  const print = o.log ?? ((line: string) => void process.stdout.write(`${line}\n`));
+  const log = (entry: Record<string, unknown>) =>
+    print(JSON.stringify({ time: new Date().toISOString(), ...entry }));
+  const tenant = await Tenant.open({
+    ...o,
+    onStep: (collection, job, op) => {
+      metrics.step(op);
+      log({
+        event: "step",
+        tenant: "default",
+        job,
+        collection,
+        latencyMs: Math.round(op.ms),
+        computeSeconds: Math.round(op.computeMs) / 1000,
+        outcome: op.outcome,
+        usage: op.usage,
+        storeRequests: op.store,
+        ...(!op.alone && { storeRequestsShared: true }),
+      });
+    },
+  });
   const forbidden = () => fail("forbidden", "The key does not permit this request.", 403);
   const fail = (code: GroveIndexError["code"], message: string, status: number, details = {}) =>
-    Response.json(bodyOf(new GroveIndexError(code, message, { details })), { status });
+    Response.json(errorBody(new GroveIndexError(code, message, { details })), { status });
 
   const app = new Hono<{ Variables: { tenant: Tenant; key: Access } }>();
   app.get("/healthz", (c) => c.body(null, 200));
+  app.get("/metrics", async (c) => {
+    if (!scraper(bearer(c.req.header("authorization"))))
+      return fail("unauthorized", "The metrics credential is missing or wrong.", 401);
+    const text = await operate(new Usage(), () => metrics.text(tenant));
+    return c.body(text, 200, { "Content-Type": OPENMETRICS });
+  });
   app.get("/readyz", async (c) => {
     if (tenant.indexes.size === 0) return c.body(null, 503);
     try {
-      for (const index of tenant.indexes.values()) {
-        if (!(await index.ready?.())) return c.body(null, 503);
-      }
-      return c.body(null, 200);
+      const ready = await operate(new Usage(), async () => {
+        for (const index of tenant.indexes.values()) if (!(await index.ready?.())) return false;
+        return true;
+      });
+      return c.body(null, ready ? 200 : 503);
     } catch {
       return c.body(null, 503);
     }
   });
   app.use("*", async (c, next) => {
-    const given = /^Bearer (.+)$/i.exec(c.req.header("authorization") ?? "")?.[1] ?? "";
-    const key = await authenticate(given);
+    const op = new Usage();
+    const requestId = randomUUID();
+    await operate(op, next);
+    const { operation: name, collection } = asked(c.req.path);
+    const key = c.var.key as Access | undefined;
+    metrics.request(name, op);
+    c.res.headers.set("X-Request-Id", requestId);
+    log({
+      event: "request",
+      requestId,
+      tenant: "default",
+      keyId: key?.keyId,
+      kid: key?.kid,
+      sub: key?.sub,
+      jti: key?.jti,
+      operation: name,
+      // A collection the server does not have is the caller's own text.
+      collection: collection && tenant.indexes.has(collection) ? collection : undefined,
+      hits: op.hits,
+      latencyMs: Math.round(op.ms),
+      status: c.res.status,
+      outcome: op.outcome,
+      usage: op.usage,
+    });
+  });
+  app.use("*", async (c, next) => {
+    const key = await authenticate(bearer(c.req.header("authorization")));
     if (key === "token_expired") return fail(key, "The token has expired.", 401);
     if (!key) {
       return c.json(
-        bodyOf(
+        errorBody(
           new GroveIndexError("unauthorized", "The API key is missing or wrong.", {
             hint: "Send the key as `Authorization: Bearer <key>`.",
           }),
@@ -229,7 +336,6 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         401,
       );
     }
-    if (key.sub !== undefined) console.error(JSON.stringify({ sub: key.sub }));
     c.set("key", key);
     c.set("tenant", tenant);
     await serverScope(next);
@@ -296,6 +402,27 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       });
     });
   });
+  const jobs = async (
+    c: { var: { tenant: Tenant } },
+    id: string,
+    collection?: string,
+    action = "",
+  ) => {
+    const known = (JOB_ACTIONS as readonly string[]).includes(action);
+    if (action && !known) return fail("invalid_input", "No such route.", 404);
+    const found = await c.var.tenant.job(
+      id,
+      collection,
+      action ? (action as IngestJobAction) : undefined,
+    );
+    return found ? Response.json(found) : fail("invalid_input", "No such job.", 404, { job: id });
+  };
+  for (const root of ["/v1/jobs/:id", "/v1/indexes/:collection/jobs/:id"] as const) {
+    app.get(root, (c) => jobs(c, c.req.param("id"), c.req.param("collection" as never)));
+    app.post(`${root}/:action`, (c) =>
+      jobs(c, c.req.param("id")!, c.req.param("collection" as never), c.req.param("action")!),
+    );
+  }
   app.post("/v1/indexes/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
@@ -353,12 +480,26 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         return c.json(await index.sync(request));
       }
       case "put": {
-        const { documents, client, transcriber } = body as RequestBodies["put"];
+        const { documents, client, transcriber, job, requestId } = body as RequestBodies["put"];
         const options = {
           ...(client && { client }),
           ...(transcriber !== undefined && { transcriber }),
         };
-        const resolved = await resolvePut(documents, tenant.blobs);
+        const given = [documents].flat().map((d) => {
+          if (!("sha256" in d)) return d;
+          const { view: _view, ...rest } = d;
+          return rest;
+        });
+        const large = given.length >= LARGE_PUT && raw instanceof LocalIndex && raw.durable;
+        if (job || requestId !== undefined || large || given.some((d) => "url" in d)) {
+          const { job } = await index.submit!({
+            documents: given,
+            ...options,
+            ...(requestId !== undefined && { requestId }),
+          });
+          return c.json(queuedPut(job));
+        }
+        const resolved = await resolvePut(given, tenant.blobs);
         return c.json(await index.put(resolved, options));
       }
       case "patch": {
@@ -473,14 +614,17 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   app.notFound(() => fail("invalid_input", "No such route.", 404));
   app.onError((e, c) => {
     if (e instanceof GroveIndexError) {
-      return c.json(bodyOf(e), statusFor(e.code) as ContentfulStatusCode);
+      return c.json(errorBody(e), statusFor(e.code) as ContentfulStatusCode);
     }
     return c.json(
-      bodyOf(new GroveIndexError("remote_failed", "The server failed to handle the request.")),
+      errorBody(new GroveIndexError("remote_failed", "The server failed to handle the request.")),
       500,
     );
   });
 
+  const answer = async (request: Request) => app.fetch(request);
+  if (o.listen === false)
+    return { url: "http://localhost", fetch: answer, close: () => tenant.close() };
   const host = o.host ?? "127.0.0.1";
   let server: Server;
   try {
@@ -497,6 +641,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const shown = address.includes(":") ? `[${address}]` : address;
   return {
     url: `http://${shown}:${port}`,
+    fetch: answer,
     close: () => {
       tenant.stop();
       return new Promise<void>((resolve, reject) => {

@@ -6,7 +6,7 @@ import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./de
 import type { Providers } from "./device.ts";
 import type { CollectionInfo } from "./collections.ts";
 import { searchPage } from "./search-page.ts";
-import { GroveIndexError } from "./errors.ts";
+import { GroveIndexError, type GroveIndexErrorCode } from "./errors.ts";
 import type { IndexFormat } from "./index-format.ts";
 import type { PassageModel } from "./passages.ts";
 import type { EmbedderInput, LocalEndpoint } from "./embedder.ts";
@@ -38,6 +38,8 @@ import type {
 } from "./store.ts";
 
 export type { Provenance } from "./store.ts";
+import { toBase64, waitForJob } from "./portable.ts";
+export { fromBase64, settled, sourceDocument, toBase64, waitForJob } from "./portable.ts";
 import { transcriberNotNamed } from "./transcriber.ts";
 
 /** Which embedder built the vectors. */
@@ -166,6 +168,12 @@ export interface SyncResult {
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   needed: string[];
+  /** The job that indexes what was sent, when the index queues it; the counts are then zero. */
+  job?: string;
+  /** The documents a job could not index. */
+  failed?: IngestJobStatus["errors"];
+  /** The jobs still to finish, when the caller did not wait for them. */
+  jobs?: string[];
   written: number;
   removed: number;
   embeddedImages: number;
@@ -317,6 +325,8 @@ export interface PutOptions {
 }
 
 export interface PutResult {
+  /** The job that indexes the documents, when the index queues them; the rest is then empty. */
+  job?: string;
   written: string[];
   unchanged: string[];
   embeddedImages: number;
@@ -324,6 +334,51 @@ export interface PutResult {
   embeddedAudio: number;
   transcribedSeconds: number;
 }
+
+/**
+ * A document a job fetches when it runs: from a public `https` URL, or by content hash from the
+ * index's blob source. Everything but the body is as in `PutDocument`.
+ */
+export type SourceReference = Omit<
+  PutDocument,
+  "markdown" | "bytes" | "file" | "document" | "assetBytes" | "screenshot" | "mediaType"
+> & { mediaType: string } & ({ url: string } | { sha256: string });
+
+export interface IngestRequest extends PutOptions {
+  documents: PutDocument | SourceReference | (PutDocument | SourceReference)[];
+  /** Distinguishes a deliberate second run from a resend. The same request gives the same job. */
+  requestId?: string;
+}
+
+/** An ingest job: its documents counted by the state each one is in. */
+export interface IngestJobStatus {
+  job: string;
+  collection: string;
+  /** `failed` when the job ended with at least one failed document; the others are committed. */
+  outcome: "running" | "paused" | "cancelled" | "committed" | "failed";
+  total: number;
+  /** Processed, and waiting for the writer to publish them. */
+  embedded: number;
+  /** Published. `removed` of them were removals. */
+  committed: number;
+  removed: number;
+  failed: number;
+  /** Replaced by a later write of the same document before they were committed. */
+  superseded: number;
+  cancelled: number;
+  /** What the hosted spaces' work costs, once counted; always before any of it is spent. */
+  price?: Price;
+  embeddedImages: number;
+  embeddedTexts: number;
+  embeddedAudio: number;
+  embeddedVideo: number;
+  transcribedSeconds: number;
+  errors: { id: string; error: { code: GroveIndexErrorCode; message: string; hint?: string } }[];
+  /** Why no document can be processed right now. The job goes on when this passes. */
+  blocked?: { code: GroveIndexErrorCode; message: string; hint?: string };
+}
+
+export type IngestJobAction = "pause" | "resume" | "cancel";
 
 /** Document ids, or a nonempty conjunction of declared field filters. */
 export type DocumentSelector = string | string[] | { filter: FilterTerm[] };
@@ -474,7 +529,7 @@ export interface IndexStatus {
 export interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
-  /** Local source preparation only. Never sent to a remote index. */
+  /** Local source preparation only. Never sent to a server. */
   readonly passageModel?: PassageModel | undefined;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
@@ -504,15 +559,16 @@ export interface Index {
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
+  /** Records a durable job for documents given inline, by URL or by hash. Absent without a queue. */
+  submit?(request: IngestRequest): Promise<IngestJobStatus>;
+  /** A job's state, or an `invalid_input` error for an unknown one. */
+  job?(id: string): Promise<IngestJobStatus>;
+  controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
   /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
   remove(selector: DocumentSelector): Promise<RemoveResult>;
 }
-
-export const toBase64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
-
-export const fromBase64 = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "base64"));
 
 const signalKey = (s: Signal): string => `${s.signal}:${s.space ?? ""}:${s.example ?? ""}`;
 
@@ -651,7 +707,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
 
   const { limit } = page;
   const pool = poolFor(limit);
-  // Each remote request respects the page limit. Apply the score floor only after fusion.
+  // Each request to a server respects the page limit. Apply the score floor only after fusion.
   const unranked = !query.words?.trim() && !resolved.length;
   const results = await settleReads(
     indexes.map(async (index, at) => {
@@ -802,22 +858,6 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   return { ...page.slice(ranked(fused)), fresh, indexes: freshness };
 }
 
-/** The source document a sync entry describes: what both the server and a caller compose its text from. */
-export function sourceDocument(d: SyncDocument): SourceDocument {
-  return {
-    id: d.id,
-    uri: d.uri,
-    path: d.id,
-    version: d.version,
-    ...(d.text !== undefined && { text: d.text }),
-    ...(d.textInViews !== undefined && { textInViews: d.textInViews }),
-    ...(d.passageTitle !== undefined && { passageTitle: d.passageTitle }),
-    ...(d.fields !== undefined && { fields: d.fields }),
-    ...(d.sidecar !== undefined && { sidecar: d.sidecar }),
-    ...(d.provenance !== undefined && { provenance: d.provenance }),
-  };
-}
-
 function listing(docs: SourceDocument[]): SyncDocument[] {
   return docs.map((d) => {
     const entry: SyncDocument = { id: d.id, uri: d.uri, version: d.version };
@@ -852,14 +892,14 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   return out;
 }
 
-/** Refuses an index that would send a document's content off this machine: a remote one, or one with a hosted space. */
+/** Refuses an index that would send a document's content off this machine: one on a server, or one with a hosted space. */
 function assertKeepsLocal(d: IndexDescription): void {
   const hosted = d.spaces.filter((s) => s.hosted !== undefined).map((s) => s.id);
   if (d.backend !== "local" || hosted.length > 0) {
     throw new GroveIndexError(
       "invalid_input",
       d.backend !== "local"
-        ? "This source's content stays on this machine; it is not sent to a remote index."
+        ? "This source's content stays on this machine; it is not sent to a server."
         : `This source's content stays on this machine; it is not sent to the hosted space ${hosted.join(", ")}.`,
       {
         hint: "Index it into a local index whose spaces are all local.",
@@ -889,11 +929,14 @@ async function loadContent(
   }
 }
 
-/** Syncs a source: lists it, then loads and sends only the documents the backend asks for. */
+/**
+ * Syncs a source: lists it, then loads and sends only the documents the backend asks for. A backend
+ * that queues them is waited for, unless `wait` is false; then `jobs` names what is left to finish.
+ */
 export async function syncSource(
   index: Index,
   source: Source,
-  o: { rebuild?: boolean; batch?: number; transcriber?: string } = {},
+  o: { rebuild?: boolean; batch?: number; transcriber?: string; wait?: boolean } = {},
 ): Promise<SyncResult> {
   if ((await source.clean?.()) === false) {
     throw new GroveIndexError(
@@ -925,7 +968,8 @@ export async function syncSource(
   if (source.origin !== undefined) first.origin = source.origin;
   if (o.transcriber !== undefined) first.transcriber = o.transcriber;
   let result = await index.sync(first);
-  const total: SyncResult = { ...result };
+  const { job, ...total }: SyncResult = { ...result };
+  const jobs = job === undefined ? [] : [job];
 
   while (result.needed.length > 0) {
     const ids = result.needed.slice(0, batch);
@@ -956,6 +1000,7 @@ export async function syncSource(
     if (source.origin !== undefined) request.origin = source.origin;
     if (o.transcriber !== undefined) request.transcriber = o.transcriber;
     result = await index.sync(request);
+    if (result.job !== undefined) jobs.push(result.job);
     total.written += result.written;
     total.removed += result.removed;
     total.embeddedImages += result.embeddedImages;
@@ -971,6 +1016,20 @@ export async function syncSource(
           details: { ids },
         },
       );
+    }
+  }
+  if (o.wait === false && jobs.length) total.jobs = jobs;
+  else {
+    for (const id of jobs) {
+      const done = await waitForJob(index, id);
+      total.written += done.committed - done.removed;
+      total.removed += done.removed;
+      total.embeddedImages += done.embeddedImages;
+      total.embeddedTexts += done.embeddedTexts;
+      total.embeddedAudio += done.embeddedAudio;
+      total.embeddedVideo += done.embeddedVideo;
+      total.transcribedSeconds += done.transcribedSeconds;
+      if (done.failed) total.failed = [...(total.failed ?? []), ...done.errors];
     }
   }
   if (leftOut.length) total.leftOut = leftOut;

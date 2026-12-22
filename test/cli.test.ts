@@ -354,7 +354,7 @@ describe("gidx against gidx serve", () => {
   });
 
   test("index, find, rank and status work remotely", async () => {
-    const r = ["--remote", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
+    const r = ["--server", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
     const indexed = await json(["index", ...r]);
     assert.equal(indexed.written, 5);
 
@@ -366,12 +366,47 @@ describe("gidx against gidx serve", () => {
 
     const status = await json(["status", ...r]);
     assert.equal(status.documents, 5);
-    assert.equal(status.backend, "remote");
+    assert.equal(status.backend, "server");
+
+    const batch = join(folder, "batch.jsonl");
+    await writeFile(
+      batch,
+      Array.from({ length: 64 }, (_, i) =>
+        JSON.stringify({ id: `note-${i}`, markdown: `note ${i}` }),
+      ).join("\n"),
+    );
+    const put = JSON.parse((await gidx(["put", batch, ...r, "--json"])).stdout);
+    assert.deepEqual([put.outcome, put.committed], ["committed", 64]);
+    const private_ = ["put", "--url", "https://127.0.0.1/a", "--id", "a", "--media-type"];
+    const failed = await gidx([...private_, "text/plain", ...r]);
+    assert.equal(failed.code, 1);
+    assert.match(failed.stdout, /^failed: 0 of 1 indexed, 1 failed\nfailed: a \(/m);
+    const id = /^job: (\w+)$/m.exec(failed.stdout)?.[1] ?? "";
+    const shown = await gidx(["job", id, ...r, "--json"]);
+    assert.equal(shown.code, 0, shown.stderr);
+    assert.equal(JSON.parse(shown.stdout).errors[0].id, "a");
 
     const wrong = await gidx(["status", ...r, "--json"], { [KEY_VAR]: "wrong" });
     assert.equal(wrong.code, 1);
     assert.equal(JSON.parse(wrong.stderr).error.code, "unauthorized");
   });
+});
+
+test("a job a command left unfinished continues with gidx job --wait", async () => {
+  const folder = await tempDir("cli-job");
+  try {
+    const local = ["--folder", folder, "--embedder", "scripted"];
+    const url = ["--url", "https://127.0.0.1/a", "--id", "a", "--media-type", "text/plain"];
+    const { stdout } = await gidx(["put", ...url, "--no-wait", ...local, "--json"]);
+    const { job } = JSON.parse(stdout);
+    const done = await gidx(["job", job, "--wait", ...local, "--json"]);
+    assert.equal(done.code, 1);
+    assert.equal(JSON.parse(done.stdout).outcome, "failed");
+    const both = await gidx(["job", job, "--pause", "--cancel", ...local]);
+    assert.match(both.stderr, /Give one of --pause, --resume and --cancel/);
+  } finally {
+    await cleanup(folder);
+  }
 });
 
 describe("gidx against gidx serve with audio", () => {
@@ -402,7 +437,7 @@ describe("gidx against gidx serve with audio", () => {
   });
 
   test("audio windows are sent as WAV, embedded by the server and found by example", async () => {
-    const r = ["--remote", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
+    const r = ["--server", url, "--key-env", KEY_VAR, "--folder", folder, "--embedder", "scripted"];
     const indexed = await json(["index", ...r]);
     assert.ok(
       Number((indexed as Record<string, unknown>).embeddedAudio) > 0,
@@ -489,7 +524,7 @@ describe("gidx against a remote index with a hosted space", () => {
     let stdout = "";
     let stderr = "";
     const code = await main(
-      [...args, "--remote", server.url, "--key-env", KEY_VAR, "--collection", "c"],
+      [...args, "--server", server.url, "--key-env", KEY_VAR, "--collection", "c"],
       { stdout: (t) => (stdout += t), stderr: (t) => (stderr += t) },
     );
     return { code, stdout, stderr };

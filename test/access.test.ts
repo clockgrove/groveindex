@@ -1,5 +1,5 @@
 import { findAcross } from "../src/contract.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import assert from "node:assert/strict";
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -331,8 +331,7 @@ test("a filtered remote search checks the declaration in every collection", asyn
   }
   const server = await startServer({ indexes, keys: [key.entry] });
   try {
-    const remote = (collection: string) =>
-      RemoteIndex.open({ url: server.url, keyVariable, collection });
+    const remote = (collection: string) => openClient({ url: server.url, keyVariable, collection });
     const [a, b, c] = await Promise.all([remote("a"), remote("b"), remote("c")]);
     const shown = { id: "avisible", uri: "urn:avisible", fields: { kind: "visible" } };
     assert.deepEqual(await a.get({ id: "avisible" }), shown);

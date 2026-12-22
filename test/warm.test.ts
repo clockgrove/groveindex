@@ -5,7 +5,7 @@ import { main } from "../src/cli.ts";
 import { lazyEmbedder, lazySpeech } from "../src/lazy-model.ts";
 import { LocalIndex } from "../src/local.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer as key, keys } from "./helpers/access.ts";
@@ -33,7 +33,7 @@ async function serve(t: TestContext) {
     index.close();
     await cleanup(dir, dir + "-moved");
   });
-  const remote = await RemoteIndex.open({ url: server.url, keyVariable });
+  const remote = await openClient({ url: server.url, keyVariable });
   return { dir, index, load, speech, remote, url: server.url };
 }
 
@@ -50,7 +50,7 @@ test("authenticated CLI and remote warm load both spaces once and public probes 
   assert.equal(load.mock.callCount(), 0);
   let output = "";
   assert.equal(
-    await main(["--remote", url, "--key-env", keyVariable, "warm", "--json"], {
+    await main(["--server", url, "--key-env", keyVariable, "warm", "--json"], {
       stdout: (s) => {
         output += s;
       },

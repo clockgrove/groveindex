@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createKey, startServer } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { sha256Hex } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS } from "./helpers/source.ts";
@@ -46,7 +46,7 @@ test("a forwarding server preserves access terms for examples and missing values
   });
   const origin = await startServer({ indexes: [index], keys: [upstream.entry] });
   try {
-    const remote = await RemoteIndex.open({ url: origin.url, keyVariable, collection });
+    const remote = await openClient({ url: origin.url, keyVariable, collection });
     const proxy = await startServer({ indexes: [remote], keys: [filtered.entry] });
     try {
       const clientVariable = "GIDX_TEST_FORWARD_CLIENT";
@@ -54,7 +54,7 @@ test("a forwarding server preserves access terms for examples and missing values
       t.after(() => {
         delete process.env[clientVariable];
       });
-      const client = await RemoteIndex.open({
+      const client = await openClient({
         url: proxy.url,
         keyVariable: clientVariable,
         collection,

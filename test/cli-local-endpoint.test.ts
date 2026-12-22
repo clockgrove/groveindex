@@ -25,7 +25,7 @@ test("local text flags require a model, local media and explicit consent for pub
     ["--text-key-env", "KEY"],
     endpoint,
     [...endpoint, "--allow-public-text", "--space", "other"],
-    [...endpoint, "--allow-public-text", "--remote", "http://localhost"],
+    [...endpoint, "--allow-public-text", "--server", "http://localhost"],
   ]) {
     const result = await gidx(["status", "--json", ...flags]);
     assert.equal(result.code, 1);

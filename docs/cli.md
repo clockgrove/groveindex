@@ -11,7 +11,7 @@ Every command takes these. Put them before or after the command name.
 | `--folder <dir>`            | the current folder                                 | The folder to index. The local index goes in it.                                                                                                                                                                                                                                                     |
 | `--index <dir>`             | `<folder>/.gidx`                                   | Where the local index is kept.                                                                                                                                                                                                                                                                       |
 | `--collection <name>`       | `default`                                          | The collection to use.                                                                                                                                                                                                                                                                               |
-| `--remote <url>`            | none                                               | Use a GroveIndex server instead of the local index.                                                                                                                                                                                                                                                  |
+| `--server <url>`            | none                                               | Use a GroveIndex server instead of the local index.                                                                                                                                                                                                                                                  |
 | `--key-env <name>`          | `GROVEINDEX_API_KEY`                               | The environment variable that holds the server's API key.                                                                                                                                                                                                                                            |
 | `--models <dir>`            | see below                                          | Where the models are kept.                                                                                                                                                                                                                                                                           |
 | `--device <mode>`           | `GIDX_DEVICE` or `auto`                            | Local inference device (`auto` or `cpu`).                                                                                                                                                                                                                                                            |
@@ -46,7 +46,7 @@ The state directory is the first of: `--state`, `$GIDX_STATE`, `$XDG_CACHE_HOME/
 
 With the default `siglip2`, the local index uses SigLIP 2 for images and [MiniLM](models.md) for document and transcript passages. A MiniLM cross-encoder [reranks](concepts.md#how-a-search-ranks) the first ten fused hits before applying the limit on local words searches. Run `gidx setup` and rebuild indexes created without the text space.
 
-Use `--text-url` and `--text-model` together on a local index. They cannot be combined with `--remote` or a hosted text space. Repeat the options for indexing, searching and `gidx mcp`. Rebuild with `gidx index --rebuild` when switching encoders.
+Use `--text-url` and `--text-model` together on a local index. They cannot be combined with `--server` or a hosted text space. Repeat the options for indexing, searching and `gidx mcp`. Rebuild with `gidx index --rebuild` when switching encoders.
 
 Adding a hosted `--space` that accepts text keeps character-sized passages for both cost estimates and indexing. In that configuration, SigLIP 2 continues to embed text alongside the hosted space and the CLI leaves out MiniLM. Any hosted space disables reranking.
 
@@ -70,6 +70,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
 | `gidx keys new`          | Create a bearer key and server entry                                |
 | `gidx signing-keys new`  | Create an Ed25519 pair                                              |
+| `gidx metrics-keys new`  | Create a credential for a server's [metrics](operations.md#metrics) |
 | `gidx token`             | Mint a [signed read token](access.md#signed-tokens) offline         |
 | `gidx get <id>`          | Read one stored document                                            |
 | `gidx list`              | Page through stored documents                                       |
@@ -151,7 +152,7 @@ gidx index ~/photos
 gidx index ~/photos --rebuild    # embed everything again
 ```
 
-The folder argument does the same as `--folder`. GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists these files in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again to index them.
+The folder argument does the same as `--folder`. With `--server`, the command waits for the [jobs](server.md#ingest-jobs) the server queued, prints each document that failed and then exits 1; `--no-wait` prints the job ids instead. GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists these files in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again to index them.
 
 Each remaining non-hidden file in the folder and its subfolders is a document:
 
@@ -210,11 +211,11 @@ Each page is one document:
 - Its image views are `viewport` (the first screen) and `tile1` to `tileN` (the full page cut into viewport-height tiles, at most 20), at a viewport of 1280×800, in the image space. A hit's `view` names the tile, and `gidx find` prints it as `image tile2`.
 - Its fields are `title`, `host`, `finalUrl` and `capturedAt`.
 
-The pages have origin `web`. Indexing another list replaces the web pages of the index, as indexing a folder replaces its files; documents put by agents are untouched. With `--remote`, pages are captured on this machine and sent to the remote index.
+The pages have origin `web`. Indexing another list replaces the web pages of the index, as indexing a folder replaces its files; documents put by agents are untouched. With `--server`, pages are captured on this machine and sent to the server.
 
 A page with a stored `ETag` or `Last-Modified` gets a conditional request, and a `304` skips its capture. Otherwise the sitemap `lastmod`, else a hash of the page's visible text, decides. The browser starts only when some page needs capture. `--embedder scripted` also captures with a scripted capture, with no browser, so offline runs need nothing installed.
 
-Captures are kept in `<state>/web/pages/<sha256 of the URL>/`: `page.md`, `page.json`, `viewport.png` and `tileN.png`. Screenshots go nowhere else, except to a hosted embedder you pass and, with `--remote`, to your server like any media.
+Captures are kept in `<state>/web/pages/<sha256 of the URL>/`: `page.md`, `page.json`, `viewport.png` and `tileN.png`. Screenshots go nowhere else, except to a hosted embedder you pass and, with `--server`, to your server like any media.
 
 A page that is not indexed or not captured this run is printed as `skipped: <url> (<reason>)`, with reason `robots.txt` or `HTTP <status>`. When the host fails (robots.txt answers `5xx` or cannot be reached, or the page answers `5xx`), the reason is `robots.txt unavailable` or `HTTP <5xx>`, and a page captured before stays indexed from its stored capture, with `, stored capture kept` added:
 
@@ -244,7 +245,7 @@ Only the feeds are fetched to list the episodes. An episode's enclosure download
 
 A publisher's timed `podcast:transcript` (VTT, SRT, Podcast Index JSON, or one marked `rel="captions"`) becomes the episode's `transcript` views, anchored by its cues, and the transcriber does not run on that episode. An untimed transcript (plain text or HTML) joins the episode's text, and the transcriber still runs.
 
-Cached enclosures and publisher transcripts stay in the state directory. They go to no service except a transcriber you name: indexing feeds into a remote index (`--remote`), or into one with a hosted embedder or space, is refused with `invalid_input`. You must hold the rights to the episodes and transcripts to send them there.
+Cached enclosures and publisher transcripts stay in the state directory. They go to no service except a transcriber you name: indexing feeds into a server (`--server`), or into one with a hosted embedder or space, is refused with `invalid_input`. You must hold the rights to the episodes and transcripts to send them there.
 
 ### gidx find
 
@@ -292,10 +293,10 @@ Only documents with an image or audio view count. An id that is not indexed, or 
 
 ```sh
 gidx warm --index ./my-index
-GROVEINDEX_API_KEY=change-me gidx --remote http://127.0.0.1:7700 warm
+GROVEINDEX_API_KEY=change-me gidx --server http://127.0.0.1:7700 warm
 ```
 
-Opens existing tables and loads the query models for the selected collection. Use `--remote` to warm the running server before sending traffic. Local handles and models last only for the CLI process. See [warm-up and health](server.md#warm-up-and-health) for readiness checks.
+Opens existing tables and loads the query models for the selected collection. Use `--server` to warm the running server before sending traffic. Local handles and models last only for the CLI process. See [warm-up and health](server.md#warm-up-and-health) for readiness checks.
 
 ### gidx status
 
@@ -328,7 +329,7 @@ For an index built with `--text-url`, `gidx status --json` and the MCP `status` 
 
 `gidx status --check-drift` embeds the canary text again in each hosted space and prints `drift <space>: cosine <n>`, or `drift <space>: no canary stored yet` (nothing is sent then). `--json` carries `drift`.
 
-It also lists the decoders on this machine, also under `--remote`: `decoder wav: built in`, and `decoder ffmpeg:` with its path, or `missing` with the formats that are then indexed by text and fields (video and every audio format but WAV).
+It also lists the decoders on this machine, also under `--server`: `decoder wav: built in`, and `decoder ffmpeg:` with its path, or `missing` with the formats that are then indexed by text and fields (video and every audio format but WAV).
 
 A folder index's status also lists its conversions, each only when there is one:
 
@@ -342,7 +343,7 @@ A folder index's status also lists its conversions, each only when there is one:
 gidx collections [--store <url>]
 ```
 
-Lists the collections in a store, loading no model. Without `--store` it lists the store of the local index (`--index`, default `<folder>/.gidx`), or with `--remote` the server's store.
+Lists the collections in a store, loading no model. Without `--store` it lists the store of the local index (`--index`, default `<folder>/.gidx`), or with `--server` the server's store.
 
 | Option                                | What it does                                                                                                                        |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
@@ -351,7 +352,7 @@ Lists the collections in a store, loading no model. Without `--store` it lists t
 | `--store-region <region>`             | The `s3://` store's region                                                                                                          |
 | `--store-credential <field=VARIABLE>` | Repeatable. `field` is `accessKeyId`, `secretAccessKey` or `sessionToken`; `VARIABLE` names an environment variable, never a value. |
 
-`--store` with `--remote`, or a `--store-*` option without `--store` or with a folder, is `invalid_input`. Each line is `<name>  <documents> documents  spaces <id>@<revision>[, ...]  builtFrom <{"head","at"} as JSON>|none`, or `no collections`. `--json` prints `{"collections":[...]}`, each entry `{ name, spaces, documents, builtFrom }`.
+`--store` with `--server`, or a `--store-*` option without `--store` or with a folder, is `invalid_input`. Each line is `<name>  <documents> documents  spaces <id>@<revision>[, ...]  builtFrom <{"head","at"} as JSON>|none`, or `no collections`. `--json` prints `{"collections":[...]}`, each entry `{ name, spaces, documents, builtFrom }`.
 
 ### gidx put
 
@@ -375,9 +376,32 @@ A JSON document's keys are those of [`PutDocument`](library.md#put-and-remove). 
 put: 2 written, 0 unchanged
 ```
 
-`--format firecrawl|workiq` reads the file, or standard input, as a tool result's JSON and maps it to documents, one per page or item ([Agent push](agents.md)). `--id` with `--format` is `invalid_input`. With `--remote`, the result is mapped on this machine.
+`--format firecrawl|workiq` reads the file, or standard input, as a tool result's JSON and maps it to documents, one per page or item ([Agent push](agents.md)). `--id` with `--format` is `invalid_input`. With `--server`, the result is mapped on this machine.
 
 Putting an unchanged document again writes nothing. A changed one is replaced.
+
+`--url` has the index fetch the document itself, from a public `https` address, in an [ingest job](library.md#ingest-jobs):
+
+```sh
+gidx put --url https://example.com/talk.wav --id talk --media-type audio/wav
+```
+
+The command waits for the job and prints it. It also does this when a server queues a large put. `--no-wait` prints the job at once. A server continues it. In a local index, it continues with `gidx job <id> --wait`.
+
+```text
+job: 6f0c...
+committed: 1 of 1 indexed, 0 failed
+```
+
+### gidx job
+
+```sh
+gidx job <id>             # how far it is, and an error for each document that failed
+gidx job <id> --wait      # wait until it ends
+gidx job <id> --pause     # or --resume, or --cancel
+```
+
+Works on a local index and with `--server`. With `--wait`, the command exits 1 if a document failed. Cancelling keeps the documents already indexed.
 
 ### gidx patch
 
@@ -437,7 +461,7 @@ Each hit prints its provider, title, licence and version, duration in seconds wh
    made using Openverse
 ```
 
-A provider call that failed adds a `note:` line. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx public` runs only on this machine, so `--remote` is refused.
+A provider call that failed adds a `note:` line. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx public` runs only on this machine, so `--server` is refused.
 
 `--dry-run` still checks that each named provider's key is set. It prints one line per provider, then the total. Each provider is asked for up to 20 candidates, so up to 20 thumbnails, or with `--media audio` up to 20 previews and no thumbnails:
 
@@ -471,16 +495,16 @@ licence: unsplash
 indexed: 1 written, 0 removed
 ```
 
-A keyed provider whose key is not set is refused with `credential_missing`. `gidx save` writes into this machine's folder, so `--remote` is refused.
+A keyed provider whose key is not set is refused with `credential_missing`. `gidx save` writes into this machine's folder, so `--server` is refused.
 
 ### gidx serve
 
 ```sh
 gidx serve --config server.json --folder ~/photos --port 7700
-gidx --remote http://127.0.0.1:7700 find red lantern
+gidx --server http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `warm`, `status`, `put`, `patch`, `remove` and `mcp` work against it with `--remote`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `warm`, `status`, `put`, `job`, `patch`, `remove` and `mcp` work against it with `--server`. The server embeds.
 
 | Option                                | Default     | What it does                                                                                                                                                           |
 | ------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -521,7 +545,7 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 | Variable                                                                                             | Read by                          | What it holds                                              |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------- | ---------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                 | `--remote`                       | The server's API key (rename with `--key-env`)             |
+| `GROVEINDEX_API_KEY`                                                                                 | `--server`                       | The server's API key (rename with `--key-env`)             |
 | `GIDX_MODELS`                                                                                        | every command                    | The model folder, when `--models` is not given             |
 | `GIDX_DEVICE`                                                                                        | local inference                  | Device mode when `--device` is absent (`auto` or `cpu`)    |
 | `GIDX_STATE`                                                                                         | every command                    | The state directory, when `--state` is not given           |

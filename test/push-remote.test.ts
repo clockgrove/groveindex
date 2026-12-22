@@ -7,7 +7,7 @@ import { syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -49,7 +49,7 @@ describe("put and remove over loopback HTTP", () => {
       ...(bodyLimit !== undefined && { bodyLimit }),
     });
     servers.push(server);
-    const remote = await RemoteIndex.open({ url: server.url, keyVariable: VARIABLE });
+    const remote = await openIndex({ backend: "server", url: server.url, key: KEY });
     return { remote, server };
   }
 

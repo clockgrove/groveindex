@@ -1,6 +1,9 @@
+import { inputsOf } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST } from "./model-manifest.ts";
 import type { HostedDescriptor } from "./hosted/embedder.ts";
+
+export { inputsOf };
 
 /** What an embedder takes in. */
 export type EmbedderInput = "image" | "text" | "audio" | "video";
@@ -69,17 +72,6 @@ export interface Embedder {
   embedVideo?(clips: Uint8Array[]): Promise<Float32Array[]>;
   /** Inputs embedded as asynchronous jobs, when the embedder has any; a sync records each job before it waits. */
   readonly jobs?: JobEmbedding;
-}
-
-/** The inputs an embedder takes: its `inputs`, else those its methods provide, in the order image, text, audio, video. */
-export function inputsOf(e: Embedder): EmbedderInput[] {
-  if (e.inputs) return [...e.inputs];
-  const out: EmbedderInput[] = [];
-  if (e.embedImages) out.push("image");
-  out.push("text");
-  if (e.embedAudio) out.push("audio");
-  if (e.embedVideo) out.push("video");
-  return out;
 }
 
 /** The media towers still encode words for media retrieval alongside the passage encoder. */

@@ -148,7 +148,7 @@ Hits carry their `provenance`: `origin`, and for pushed documents `via`, `source
 `openIndex` returns an `Index` from one of two backends. Every value it takes and returns is plain JSON, so the two behave the same.
 
 - **`local`** runs in your process. Its `dir` holds the filesystem write lock and, by default, a LanceDB store. `store` can point elsewhere: `{ memory: true }`, `{ dir }`, or an `s3://` URI with credentials read from named environment variables.
-- **`remote`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
+- **`server`** talks to a GroveIndex server over HTTP. See [HTTP server](server.md).
 
 Each tenant has one write queue across its collections. A filesystem writer waits up to `lockTimeoutMs` (60 seconds by default) for the lock, then fails with `store_locked`. An S3 writer takes a [lease in the tenant root](recipes.md#one-writer-per-tenant). If another writer holds it, wait `details.retryAfterMs` milliseconds before retrying `store_locked`.
 
@@ -163,6 +163,10 @@ The first write to each table builds a B-tree on each of these columns.
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. LanceDB updates the cache indexes as entries are written. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.
+
+### The ingest ledger
+
+The `ingest` table holds one row per document of each [ingest job](library.md#ingest-jobs), with its state and its place in the order of writes. It is the queue itself, shared by the collections of the store. Workers claim documents through files under `ingest/` in the store root, so only the writer that holds the store changes tables.
 
 ### Index format
 

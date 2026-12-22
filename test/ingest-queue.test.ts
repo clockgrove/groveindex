@@ -5,6 +5,7 @@ import { IngestLedger, type IngestInput } from "../src/ingest-ledger.ts";
 import { IngestObjects } from "../src/ingest-objects.ts";
 import { IngestQueue, type IngestProcessor } from "../src/ingest-queue.ts";
 import { LanceStore } from "../src/lance-store.ts";
+import { operate, Operation } from "../src/telemetry.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -250,6 +251,49 @@ it("pauses mid-shard without charging unstarted work and cancels staged output",
     assert.ok(!Object.hasOwn(row.details as object, "output"));
 });
 
+it("reports takeovers, rate limits, staged bytes and commit lag to the operation of a step", async (t) => {
+  const dir = await tempDir("queue");
+  t.after(() => cleanup(dir));
+  const store = await LanceStore.open(dir, options);
+  t.after(() => store.close());
+  let now = 100;
+  const queue = new IngestQueue(store, { now: () => now, ttlMs: 100 });
+  const job = await queue.submit([input("a")]);
+  let fail: Error | undefined;
+  const processor: IngestProcessor = {
+    price: async () => ({ usd: 0 }),
+    async process() {
+      if (!fail) now += 200;
+      else if (fail.message) throw fail;
+      return Buffer.from("done");
+    },
+    publish: async () => {},
+  };
+  const step = async () => {
+    const op = new Operation();
+    await operate(op, () => queue.step(job, processor));
+    return op;
+  };
+  assert.equal((await step()).takeovers, 0);
+  fail = new GroveIndexError("rate_limited", "Slow down.");
+  const limited = await step();
+  assert.deepEqual([limited.takeovers, limited.pauses, limited.outcome], [1, 1, "rate_limited"]);
+  fail = new Error("");
+  now += 60_000;
+  await step();
+  const { states, stagedBytes, oldest } = await store.ingestBacklog();
+  assert.deepEqual([states, stagedBytes], [{ embedded: 1 }, 4]);
+  assert.ok(oldest);
+  now += 5000;
+  const folded = await step();
+  assert.deepEqual([folded.commitLag, folded.usage], [[5], { documents: 1 }]);
+  assert.deepEqual(await store.ingestBacklog(), {
+    states: { committed: 1 },
+    oldest: undefined,
+    stagedBytes: 0,
+  });
+});
+
 it("isolates repeated expiry from healthy neighbours and discards folded output", async (t) => {
   const dir = await tempDir("queue");
   t.after(async () => {
@@ -429,4 +473,44 @@ it("fences staged S3 output when the claim expires waiting for the writer", {
   assert.equal(acquired, true);
   assert.equal((await first.status(job)).embedded, 0);
   await next.queue.step(job, processor);
+});
+
+it("records a bucket's results together and adopts those a lost worker finished", {
+  timeout: 90000,
+}, async (t) => {
+  const { store, clock, first, next } = await remoteQueues(t);
+  const job = await first.submit(["a", "b", "c", "d"].map(input));
+  const puts: string[] = [];
+  const published: string[] = [];
+  const processor = (stall?: string): IngestProcessor => ({
+    async price() {
+      return "unknown";
+    },
+    async process(item) {
+      puts.push(`${item.id}${item.attempts}`);
+      if (item.id === stall) {
+        clock.now += 1100;
+        throw new Error("stopped");
+      }
+      return Buffer.from(item.id);
+    },
+    async publish(results) {
+      published.push(...results.map(({ bytes }) => bytes.toString()));
+    },
+  });
+  // The claim is lost during c, before anything but the claim itself was recorded.
+  assert.equal((await first.step(job, processor("c"))).embedded, 0);
+  assert.equal((await next.queue.step(job, processor())).embedded, 3);
+  while ((await next.queue.step(job, processor())).outcome === "running");
+  assert.deepEqual(puts, ["a1", "b1", "c1", "c2", "d1"]);
+  assert.deepEqual(published.sort(), ["a", "b", "c", "d"]);
+  assert.deepEqual(
+    (await new IngestLedger(store).read(job)).map((row) => [row.state, row.attempts]),
+    [
+      ["committed", 1],
+      ["committed", 1],
+      ["committed", 2],
+      ["committed", 1],
+    ],
+  );
 });

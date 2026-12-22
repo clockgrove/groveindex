@@ -12,7 +12,7 @@ import {
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Store } from "../src/store.ts";
@@ -35,7 +35,7 @@ const IMAGE_SPACE = "scripted";
 const AUDIO_SPACE = "scripted-audio";
 const bytes = (caption: string): Uint8Array => new Uint8Array(Buffer.from(caption));
 
-for (const backend of ["local", "json", "remote"] as const) {
+for (const backend of ["local", "json", "server"] as const) {
   describe(`two vector spaces and timed views over the ${backend} backend`, () => {
     const dirs: string[] = [];
     const locals: LocalIndex[] = [];
@@ -69,10 +69,10 @@ for (const backend of ["local", "json", "remote"] as const) {
         transcriber.calls = 0;
       };
       const work = () => embedder.total + audioSpace.total + transcriber.calls;
-      if (backend === "remote") {
+      if (backend === "server") {
         const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
-        const index = await RemoteIndex.open({
+        const index = await openClient({
           url: server.url,
           keyVariable: KEY_VARIABLE,
           collection,
@@ -366,10 +366,10 @@ for (const backend of ["local", "json", "remote"] as const) {
       assert.deepEqual(new Set(spaces), new Set([IMAGE_SPACE, AUDIO_SPACE]));
     });
 
-    if (backend === "remote") {
+    if (backend === "server") {
       it("takes vectors from a caller that embeds both spaces, and the server embeds nothing", async () => {
         const { local, server, reset, work } = await open("caller");
-        const remote = await RemoteIndex.open({
+        const remote = await openClient({
           url: (server as GroveIndexServer).url,
           keyVariable: KEY_VARIABLE,
           collection: "caller",
@@ -401,7 +401,7 @@ for (const backend of ["local", "json", "remote"] as const) {
 
       it("refuses a caller whose spaces differ from the server's", async () => {
         const { server } = await open("mismatch");
-        const remote = await RemoteIndex.open({
+        const remote = await openClient({
           url: (server as GroveIndexServer).url,
           keyVariable: KEY_VARIABLE,
           collection: "mismatch",

@@ -13,7 +13,7 @@ export interface CredentialsEnv {
   sessionToken?: string;
 }
 
-export interface RemoteStoreSettings {
+export interface ObjectStoreSettings {
   uri: string;
   options?: { endpoint?: string; region?: string };
   credentialsEnv?: CredentialsEnv;
@@ -86,7 +86,7 @@ export function credentialValues(
  * The storage options LanceDB is given: the endpoint and region, and the credentials the settings
  * name (credentialValues), under the keys the URI's scheme reads.
  */
-export function storageOptions(settings: RemoteStoreSettings, env: Env): Record<string, string> {
+export function storageOptions(settings: ObjectStoreSettings, env: Env): Record<string, string> {
   const out: Record<string, string> = {};
   if (settings.options?.endpoint !== undefined) out.endpoint = settings.options.endpoint;
   if (settings.options?.region !== undefined) out.region = settings.options.region;
@@ -99,7 +99,7 @@ export function storageOptions(settings: RemoteStoreSettings, env: Env): Record<
   return out;
 }
 
-export type StoreSpec = { memory: true } | { dir: string } | (RemoteStoreSettings & { env?: Env });
+export type StoreSpec = { memory: true } | { dir: string } | (ObjectStoreSettings & { env?: Env });
 
 const serverHttp = Symbol("serverHttp");
 

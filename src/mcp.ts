@@ -10,6 +10,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { Converter } from "@clockgrove/groveconvert";
 import type { Retention } from "./hosted/route.ts";
 import { GroveIndexError } from "./errors.ts";
+import { operation } from "./telemetry.ts";
 import { serverScope } from "./sandbox.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
@@ -144,6 +145,8 @@ function failure(e: unknown) {
     hint: err?.hint ?? null,
     details: err?.details ?? {},
   };
+  const op = operation();
+  if (op) op.outcome = error.code;
   return { isError: true, content: [{ type: "text" as const, text: JSON.stringify({ error }) }] };
 }
 
@@ -618,19 +621,31 @@ export function createMcpServer(ctx: McpContext): McpServer {
 
   server.registerTool(
     "status",
-    { description: "Show the index's state.", inputSchema: {}, outputSchema: loose },
-    () =>
-      run(async () => ({
-        ...(await folderStatus(await index(), ctx.folder, {
-          ...(ctx.state !== undefined && { state: ctx.state }),
-          ...(ctx.models !== undefined && { models: ctx.models }),
-          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
-          ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
-          ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
-          ...(ctx.converters !== undefined && { converters: ctx.converters }),
-          ...(ctx.retention !== undefined && { retention: ctx.retention }),
-        })),
-      })),
+    {
+      description: "Show the index's state, or how far an ingest job is.",
+      inputSchema: { job: z.string().optional().describe("the job a large put returned") },
+      outputSchema: loose,
+    },
+    ({ job }) =>
+      run(async () => {
+        if (job !== undefined) {
+          const opened = await index();
+          if (!opened.job)
+            throw new GroveIndexError("invalid_input", "This index has no ingest jobs.");
+          return { ...(await opened.job(job)) };
+        }
+        return {
+          ...(await folderStatus(await index(), ctx.folder, {
+            ...(ctx.state !== undefined && { state: ctx.state }),
+            ...(ctx.models !== undefined && { models: ctx.models }),
+            ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+            ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
+            ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
+            ...(ctx.converters !== undefined && { converters: ctx.converters }),
+            ...(ctx.retention !== undefined && { retention: ctx.retention }),
+          })),
+        };
+      }),
   );
 
   server.registerTool(

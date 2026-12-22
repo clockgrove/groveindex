@@ -14,7 +14,7 @@ import { GroveIndexError } from "../src/errors.ts";
 import { folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
-import { RemoteIndex } from "../src/remote-index.ts";
+import { openClient } from "./helpers/client.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
@@ -136,7 +136,7 @@ describe("a gated transcriber", () => {
         const { local } = await open(t);
         const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
         servers.push(server);
-        const remote = (await RemoteIndex.open({
+        const remote = (await openClient({
           url: server.url,
           keyVariable: KEY_VARIABLE,
           collection: "default",
@@ -177,7 +177,7 @@ describe("a gated transcriber", () => {
           host: "127.0.0.1",
         });
         servers.push(server);
-        const remote = (await RemoteIndex.open({
+        const remote = (await openClient({
           url: server.url,
           keyVariable: KEY_VARIABLE,
           collection: "default",
