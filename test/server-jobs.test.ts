@@ -71,7 +71,7 @@ it("answers a large put with its job, and shows and controls jobs only to a perm
   assert.equal((await remote.status()).documents, 64);
 
   const other = await openClient({ url, collection: "b" });
-  await assert.rejects(other.job(job), { code: "invalid_input" });
+  await assert.rejects(other.job(job), { code: "not_found" });
 
   const cancelled = await remote.submit({ documents: { id: "late", markdown: "never" } });
   await remote.controlJob(cancelled.job, "pause");

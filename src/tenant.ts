@@ -88,7 +88,7 @@ export const queuedPut = (job: string): PutResult => ({
 });
 
 function known(status: IngestJobStatus | undefined): IngestJobStatus {
-  if (!status) throw new GroveIndexError("invalid_input", "Unknown job.");
+  if (!status) throw new GroveIndexError("not_found", "Unknown job.");
   return status;
 }
 

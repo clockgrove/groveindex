@@ -255,6 +255,8 @@ export interface Store {
    * other trees and the embedder record stay. The caller holds the write lock.
    */
   resetTree(tree: string, o: { keepVectors: boolean }): Promise<void>;
+  /** Drops what is damaged beyond reading, before a rebuild. The caller holds the write lock. */
+  dropDamaged?(): Promise<void>;
   /** As resetTree, preserving paths held by other origins. */
   resetOrigin?(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void>;
   /** Cached vectors of one embedder (`<id>@<revision>`), by `sha256` and `view`. */

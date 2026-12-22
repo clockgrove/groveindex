@@ -98,7 +98,7 @@ it("put recovers rows and sources before another origin can claim the path", {
         load: async () => ({ bytes: Uint8Array.of(1), views: [] }),
       },
     }),
-    { code: "invalid_input", details: { id: "a", origin: PUSH_ORIGIN, by: "other" } },
+    { code: "conflict", details: { id: "a", origin: PUSH_ORIGIN, by: "other" } },
   );
   const repaired = await f.checkpoint();
   assert.equal(repaired.pending, undefined);

@@ -734,6 +734,14 @@ export class SearchIndex {
     }
     const lock = await this.acquireWriter();
     const { rebuild, before } = options;
+    if (rebuild) {
+      try {
+        await this.store.dropDamaged?.();
+      } catch (error) {
+        await lock.release();
+        throw error;
+      }
+    }
     return this.refreshUnder(
       lock,
       async (store) => {

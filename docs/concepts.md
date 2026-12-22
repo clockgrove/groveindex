@@ -145,7 +145,7 @@ Each document records where it came from:
 | your own string | a `Source` with an `origin`                         |
 | `"source"`      | a `Source` without one                              |
 
-A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `invalid_input`. A rebuild keeps other origins' documents unless the embedders changed. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). Hosted capture services are not built in; their markdown and screenshots arrive through `put`.
+A sync of one origin never removes another origin's documents. An id that another origin holds is refused with `conflict`. A rebuild keeps other origins' documents unless the embedders changed or the tables that hold them are damaged. A web page is one document: its markdown in `text` views anchored by section, and its screenshot tiles as image views ([web pages](cli.md#index-web-pages)). Hosted capture services are not built in; their markdown and screenshots arrive through `put`.
 
 Hits carry their `provenance`: `origin`, and for pushed documents `via`, `sourceUri`, `retrievedAt`, `pushedAt` and the MCP `client`.
 

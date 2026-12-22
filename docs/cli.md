@@ -150,7 +150,7 @@ Once installed, the audio models are used by every command that opens the local 
 
 ```sh
 gidx index ~/photos
-gidx index ~/photos --rebuild    # embed everything again
+gidx index ~/photos --rebuild    # embed everything again, or recover a damaged index
 ```
 
 The folder argument does the same as `--folder`. With `--server`, the command waits for the [jobs](server.md#ingest-jobs) the server queued, prints each document that failed and then exits 1; `--no-wait` prints the job ids instead. GroveIndex skips Git LFS v1 pointer files and prints a line such as `left out: lamps/lantern.png (lfs_pointer)`. With `--json`, the result lists these files in `leftOut`, each with its relative `path` and `reason` of `"lfs_pointer"`. GroveIndex does not fetch LFS content. Once the real files replace the pointers, run `gidx index` again to index them.
@@ -422,7 +422,7 @@ gidx remove notes/1 notes/2
 gidx remove --where sensitivityLabel=expired
 ```
 
-Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `invalid_input`. Prints `removed: <n>`.
+Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `conflict`. Prints `removed: <n>`.
 
 ### gidx public
 

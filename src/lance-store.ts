@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/prom
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
+import { isDamage } from "./errors.ts";
 import { queryText } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { LanceCommit } from "./lance-commit.ts";
@@ -1201,6 +1202,51 @@ export class LanceStore implements Store {
     }
   }
 
+  /**
+   * Drops the local tables with a file that is missing or unreadable, so that a rebuild can write
+   * them again, and every table when that is the format record. The rows, the source versions and
+   * the build record describe each other and go together. The caller holds the write lock.
+   */
+  async dropDamaged(): Promise<void> {
+    if (this.remote) return;
+    const present = (await readdir(this.dir).catch(() => []))
+      .filter((name) => name.endsWith(".lance"))
+      .map((name) => name.slice(0, -6));
+    const { rowsName, sourcesName, builtName } = this.layout;
+    const together = [rowsName, sourcesName, builtName];
+    const drop = new Set<string>();
+    for (const name of [FORMAT_TABLE, ...together, EMBEDDER_TABLE, "vectors", "jobs", "ingest"]) {
+      if (!present.includes(name) || drop.has(name) || !(await this.isDamaged(name))) continue;
+      if (name === FORMAT_TABLE) for (const every of present) drop.add(every);
+      else if (together.includes(name)) for (const one of together) drop.add(one);
+      else drop.add(name);
+    }
+    if (drop.size === 0) return;
+    for (const name of drop) {
+      this.tables.get(name)?.close();
+      this.tables.delete(name);
+      await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
+    }
+    this.db = undefined;
+  }
+
+  /** Reads all of a table and its indexes. */
+  private async isDamaged(name: string): Promise<boolean> {
+    try {
+      const t = await (await this.connection()).openTable(name);
+      try {
+        for await (const _batch of t.query());
+        for (const { name: index } of await t.listIndices()) await t.prewarmIndex(index);
+      } finally {
+        t.close();
+      }
+      return false;
+    } catch (error) {
+      if (isDamage(error)) return true;
+      throw error;
+    }
+  }
+
   async resetOrigin(tree: string, origin: string, o: { keepVectors: boolean }): Promise<void> {
     const scope = `tree = ${sqlString(tree)}`;
     return this.batch(() =>
@@ -1245,7 +1291,13 @@ export class LanceStore implements Store {
     this.remote?.close();
     for (const t of this.tables.values()) t.close();
     this.tables.clear();
-    this.db?.close();
+    try {
+      this.db?.close();
+    } catch (error) {
+      // A read that failed can leave another opening a table, and LanceDB then refuses to close.
+      // That error would hide the first; the process's end closes the connection.
+      if (!/while another borrow is active/.test(String(error))) throw error;
+    }
     this.db = undefined;
   }
 }

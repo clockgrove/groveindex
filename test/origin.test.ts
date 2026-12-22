@@ -72,7 +72,7 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
         ]) {
           await assert.rejects(run, (e: unknown) => {
             assert.ok(e instanceof GroveIndexError);
-            assert.equal(e.code, "invalid_input");
+            assert.equal(e.code, "conflict");
             assert.deepEqual(e.details, { id: "x", origin: "a", by: "b" });
             return true;
           });

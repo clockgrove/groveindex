@@ -84,7 +84,7 @@ function stage(row: IngestItem, size: number, now: number) {
 function header(items: IngestItem[]) {
   const meta = items[0] && details(items[0])?.header;
   if (!meta)
-    throw new GroveIndexError("invalid_input", "Unknown job.", {
+    throw new GroveIndexError("not_found", "Unknown job.", {
       hint: "Use an id that submit, sync or a large put returned.",
     });
   return meta;

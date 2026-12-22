@@ -537,11 +537,9 @@ export interface Changes {
 
 export function checkOwner(id: string, row: SourceRow | undefined, origin: string) {
   if (row && row.origin !== origin) {
-    throw new GroveIndexError(
-      "invalid_input",
-      `Document "${id}" is held by origin "${row.origin}".`,
-      { details: { id, origin: row.origin, by: origin } },
-    );
+    throw new GroveIndexError("conflict", `Document "${id}" is held by origin "${row.origin}".`, {
+      details: { id, origin: row.origin, by: origin },
+    });
   }
 }
 

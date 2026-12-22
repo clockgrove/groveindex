@@ -61,7 +61,7 @@ import {
   inputsOf,
   passageModelOf,
 } from "./embedder.ts";
-import { GroveIndexError } from "./errors.ts";
+import { damaged, GroveIndexError } from "./errors.ts";
 import { unsupportedFormat } from "./index-format.ts";
 import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
@@ -176,6 +176,45 @@ const isStore = (s: StoreSpec | Store): s is Store =>
 const invalid = (message: string, details?: Record<string, unknown>): GroveIndexError =>
   new GroveIndexError("invalid_input", message, details === undefined ? {} : { details });
 
+/** Makes the index's methods report a damaged file as `store_corrupt`. */
+function reportsDamage(index: LocalIndex): LocalIndex {
+  const methods = [
+    "describe",
+    "collections",
+    "sync",
+    "heldViews",
+    "pending",
+    "exampleVector",
+    "get",
+    "list",
+    "hasMedia",
+    "find",
+    "put",
+    "patch",
+    "remove",
+    "rank",
+    "status",
+    "warm",
+    "localPaths",
+    "jobs",
+    "submit",
+    "job",
+    "controlJob",
+  ] as const;
+  for (const name of methods) {
+    const method = index[name] as (...args: unknown[]) => Promise<unknown>;
+    const reporting = async (...args: unknown[]) => {
+      try {
+        return await method.apply(index, args);
+      } catch (error) {
+        throw damaged(error);
+      }
+    };
+    Object.defineProperty(index, name, { value: reporting, configurable: true, writable: true });
+  }
+  return index;
+}
+
 export class LocalIndex implements Index {
   readonly backend = "local";
   readonly collection: string;
@@ -278,7 +317,7 @@ export class LocalIndex implements Index {
       onProgress: o.onProgress,
       readOnly: o.readOnly,
     });
-    return index;
+    return reportsDamage(index);
   }
 
   private identity(e: Embedder = this.o.embedder): EmbedderIdentity {
@@ -462,6 +501,7 @@ export class LocalIndex implements Index {
     this.checkVectors(req);
     const lock = await this.engine.acquireWriter();
     try {
+      if (req.rebuild) await this.store.dropDamaged?.();
       const { contents, changes, needed } = await readForWrite(this.store, async () => {
         if (!req.rebuild) await this.engine.assertSameEmbedder();
         return this.checkListing(req, docs, origin);
@@ -1254,10 +1294,11 @@ export class LocalIndex implements Index {
         if (!row) continue;
         if (remove && row.origin !== PUSH_ORIGIN) {
           if (!byId) continue;
-          throw invalid(`Document "${id}" is held by origin "${row.origin}".`, {
-            id,
-            origin: row.origin,
-          });
+          throw new GroveIndexError(
+            "conflict",
+            `Document "${id}" is held by origin "${row.origin}".`,
+            { details: { id, origin: row.origin } },
+          );
         }
         selected.push(row);
       }
