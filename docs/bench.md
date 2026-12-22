@@ -148,15 +148,15 @@ The same run measured 12,122 ms per MB of input during sync, including conversio
 
 ### Compare text models
 
-After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP2 and CLAP models and downloads any missing [pinned candidates and cross-encoder](../bench/documents/candidates.json). Each candidate gets a fresh index of the same files. The comparison reports the quality of the fused results and the same results after reranking with `ms-marco-MiniLM-L-6-v2`.
+After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP2 and CLAP models and downloads any missing [pinned candidates and cross-encoder](../bench/documents/candidates.json). Each candidate gets a fresh index of the same files. The comparison reports the quality of a search without reranking and with `ms-marco-MiniLM-L-6-v2`.
 
-| Text encoder            |       Bytes | Sync ms/MB | Recall@10 |    MRR | Anchor accuracy | Reranked MRR | Reranked anchor accuracy | Mean added ms/query |
-| ----------------------- | ----------: | ---------: | --------: | -----: | --------------: | -----------: | -----------------------: | ------------------: |
-| `bge-small-en-v1.5`     |  34,726,871 |     13,025 |    0.9550 | 0.6949 |          0.4350 |       0.7735 |                   0.6200 |                 526 |
-| `multilingual-e5-small` | 135,392,016 |     25,385 |    0.9550 | 0.6912 |          0.4250 |       0.7414 |                   0.5800 |                 480 |
-| `all-MiniLM-L6-v2`      |  23,685,047 |      7,682 |    0.9750 | 0.7343 |          0.4700 |       0.8001 |                   0.6350 |                 137 |
+| Text encoder            |       Bytes | Sync ms/MB | Recall@10 |    MRR | Anchor accuracy | Reranked MRR | Reranked anchor accuracy |
+| ----------------------- | ----------: | ---------: | --------: | -----: | --------------: | -----------: | -----------------------: |
+| `bge-small-en-v1.5`     |  34,726,871 |     14,560 |    0.9650 | 0.6502 |          0.4000 |       0.7758 |                   0.6250 |
+| `multilingual-e5-small` | 135,392,016 |     14,920 |    0.9500 | 0.6311 |          0.4000 |       0.7796 |                   0.6200 |
+| `all-MiniLM-L6-v2`      |  23,685,047 |     10,190 |    0.9700 | 0.7051 |          0.4500 |       0.7925 |                   0.6150 |
 
-Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9495) and MRR (0.6281 before reranking, 0.6354 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and anchor accuracy.
+Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9394) and MRR (0.5825 before reranking, 0.6204 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and the fastest sync. After reranking, anchor accuracy differs by at most two questions of 200.
 
 ### Compare a local text endpoint on the fixture
 

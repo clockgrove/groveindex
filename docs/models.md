@@ -18,7 +18,7 @@ MiniLM converts words and passages to 384-dimensional unit vectors. Each [passag
 
 ## Reranking
 
-The default local reranker is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes). It scores the query and each candidate passage together, after the document, media and full-text rankings have been combined. [Reranking the first ten hits](concepts.md#how-a-search-ranks) raised mean reciprocal rank on the [document bench](bench.md#document-bars) from 0.7343 to 0.8001. It added an average of 137 ms per query on the test CPU. The reranker runs at query time and stores no vectors.
+The default local reranker is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes). It scores the query and each candidate passage together, after the document, media and full-text rankings have been combined. [Reranking the first ten hits](concepts.md#how-a-search-ranks) raised mean reciprocal rank on the [document bench](bench.md#document-bars) from 0.7051 to 0.7925. It added an average of 218 ms per query on the test CPU. The reranker runs at query time and stores no vectors.
 
 ## Images, sound and speech
 
