@@ -177,7 +177,8 @@ export function tableMetric(name: string) {
   return points;
 }
 
-function tableRequests() {
+/** Every object-store request this process made for tables, by kind. */
+export function tableRequests() {
   const counts: Record<string, number> = {};
   for (const { value, attributes } of tableMetric("lance_object_store_requests_total")) {
     const kind = attributes.operation ?? "other";

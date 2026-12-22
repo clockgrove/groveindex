@@ -3,11 +3,14 @@ import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { it, type TestContext } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 import type { PutResult } from "../src/contract.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
 import type { StoreSpec } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { ServerMetrics } from "../src/server-metrics.ts";
 import { startServer } from "../src/server.ts";
+import { Operation } from "../src/telemetry.ts";
 import { mintToken } from "../src/token.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -255,4 +258,10 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   await close();
   const step = logged().find((line) => line.event === "step")!;
   assert.ok(step.storeRequests.put! > 0 && step.storeRequests.get! > 0);
+
+  // A find puts nothing, which counts as zero once the process has put anything.
+  const measured = new ServerMetrics();
+  measured.request("find", Object.assign(new Operation(), { alone: true, store: { get: 2 } }));
+  const samples = JSON.stringify(measured["findRequests"].samples());
+  assert.match(samples, /"kind":"put"/);
 });
