@@ -53,7 +53,7 @@ A collection declares its fields up front, each with a type:
 
 A field name starts with a letter and holds only letters, digits and `_`. It cannot start with `vec_` or reuse a fixed column (`key`, `tree`, `id`, `uri`, `path`, `sha256`, `view`, `viewKind`, `viewAnchor`, `text`, `fields`, `provenance`, `metadata`). Besides your fields, a filter can name `id`, `uri`, `path` and `view`. The `in` operator exists only in structured terms, not in `where` expressions.
 
-A document with an undeclared field, or a value of the wrong type, is refused with `invalid_input`. Changing the declaration starts a fresh, empty index. The next sync fills it from the source.
+A document with an undeclared field, or a value of the wrong type, is refused with `invalid_input`. A collection keeps the declaration it was indexed with. Opened with another, it refuses reads and writes with [`index_format_unsupported`](errors.md). To change the declaration, open the index with the new one and rebuild it from its source: `sync({ …, rebuild: true })`. Documents added with `put` are not carried over, so put them again.
 
 ## Collections
 
@@ -208,4 +208,6 @@ GroveIndex follows [semantic versioning](https://semver.org) and is before 1.0. 
 
 A client and a server of the same major version work together whatever their minor versions, from 1.0 on. Before 1.0 they need the same minor version. See [the v1 contract](server.md#the-v1-contract).
 
-A release that cannot read an index written by an earlier one stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
+A release never shows an index it cannot read as empty. It stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
+
+From 1.0, a release opens every index written by an earlier release of the same major version. When a release changes how an index is stored, it raises the format version, so an earlier release refuses the index, even in a server that is already running. Update every GroveIndex that shares a store together.
