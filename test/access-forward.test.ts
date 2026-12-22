@@ -73,3 +73,69 @@ test("a forwarding server preserves access terms for examples and missing values
     await origin.close();
   }
 });
+
+test("a forwarding server hides a document missing a number field from a != base filter", async (t) => {
+  const dir = await tempDir("access-forward-number");
+  const collection = "one";
+  const index = await LocalIndex.open({
+    dir,
+    collection,
+    fields: { ...FIELDS, rank: "number" },
+    embedder: new CountingEmbedder(),
+  });
+  const upstream = createKey({ scope: "read", label: "upstream" });
+  const filtered = createKey({
+    scope: "read",
+    label: "filtered",
+    baseFilter: [{ field: "rank", op: "!=", value: 1 }],
+  });
+  const keyVariable = "GIDX_TEST_FORWARD_NUMBER";
+  const clientVariable = "GIDX_TEST_FORWARD_NUMBER_CLIENT";
+  process.env[keyVariable] = upstream.secret;
+  process.env[clientVariable] = filtered.secret;
+  t.after(async () => {
+    delete process.env[keyVariable];
+    delete process.env[clientVariable];
+    index.close();
+    await cleanup(dir);
+  });
+  await index.sync({
+    documents: ["shown", "missing"].map((id) => {
+      const sha256 = sha256Hex(id);
+      return {
+        id,
+        uri: "urn:" + id,
+        version: "1",
+        ...(id === "shown" && { fields: { rank: 2 } }),
+        content: {
+          sha256,
+          views: [{ view: "v", sha256, image: Buffer.from(id).toString("base64") }],
+        },
+      };
+    }),
+  });
+  const origin = await startServer({ indexes: [index], keys: [upstream.entry] });
+  try {
+    const remote = await openClient({ url: origin.url, keyVariable, collection });
+    const proxy = await startServer({ indexes: [remote], keys: [filtered.entry] });
+    try {
+      const client = await openClient({ url: proxy.url, keyVariable: clientVariable, collection });
+      const found = await client.find({ like: { id: "shown" } });
+      assert.deepEqual(
+        found.hits.map((hit) => hit.id),
+        ["shown"],
+      );
+      const listed = await client.list({});
+      assert.deepEqual(
+        listed.documents.map((d) => d.id),
+        ["shown"],
+      );
+      assert.equal(await client.get({ id: "missing" }), null);
+      assert.equal((await client.get({ id: "shown" }))?.id, "shown");
+    } finally {
+      await proxy.close();
+    }
+  } finally {
+    await origin.close();
+  }
+});

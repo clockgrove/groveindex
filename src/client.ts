@@ -219,9 +219,35 @@ export class GroveIndexClient implements Index {
     path = operationPath(this.collection, op),
   ): Promise<T> {
     const { signal: _signal, deadlineMs: _deadlineMs, ...body } = options;
-    return this.reading(options, (signal, deadlineMs) =>
-      this.request<T>("POST", path, { ...body, deadlineMs }, signal),
+    return this.reading(options, async (signal, deadlineMs) =>
+      this.request<T>("POST", path, { ...(await this.wireFilter(body)), deadlineMs }, signal),
     );
+  }
+
+  /**
+   * A forwarding server passes its key's base-filter terms (`access: true`) here, but the wire
+   * refuses `access`. Upstream, a missing value matches `!=` for a caller's term while an access
+   * term must fail it, so each access `!=` gets a guard term that only a present value passes.
+   */
+  private async wireFilter<B extends object>(body: B): Promise<B> {
+    const filter = (body as { filter?: unknown }).filter;
+    if (!Array.isArray(filter) || !filter.some((t) => t?.access)) return body;
+    const { fields } = await this.describeServer();
+    const terms: Record<string, unknown>[] = [];
+    for (const term of filter as Record<string, unknown>[]) {
+      if (!term.access) {
+        terms.push(term);
+        continue;
+      }
+      const { access: _access, ...plain } = term;
+      terms.push(plain);
+      if (term.op !== "!=") continue;
+      const type = (fields as Record<string, string>)[String(term.field)];
+      if (type === "number") terms.push({ field: term.field, op: ">=", value: -Number.MAX_VALUE });
+      else if (type === "string" || type === "version")
+        terms.push({ field: term.field, op: ">", value: "" });
+    }
+    return { ...body, filter: terms };
   }
 
   /** A read: bounded, tried again when that may help, and telling the server the time left. */
@@ -413,10 +439,38 @@ export class GroveIndexClient implements Index {
     return this.found({ ...query, collections }, FIND_PATH);
   }
 
+  /**
+   * Upstream restricts an example's lookup by access terms, but only once they carry `access`,
+   * which the wire no longer accepts. So the lookup is made here, with only the access terms.
+   */
+  private async checkExamples(query: FindQuery): Promise<void> {
+    const access = query.filter?.filter((term) => term.access);
+    if (!access?.length || query.like === undefined) return;
+    const { spaces } = await this.describeServer();
+    for (const example of [query.like].flat()) {
+      if ("vector" in example) continue;
+      let found = false;
+      for (const space of spaces) {
+        const vector = await this.exampleVector(example, space.id, {
+          filter: access,
+          ...(query.embedQuery === true && { embedQuery: true }),
+        });
+        if (vector !== null) found = true;
+      }
+      if (!found)
+        throw new GroveIndexError(
+          "invalid_input",
+          `No indexed media for ${JSON.stringify(example)}.`,
+          { details: { example } },
+        );
+    }
+  }
+
   private async found(
     query: FindQuery & { collections?: string[] },
     path?: string,
   ): Promise<FindResult> {
+    await this.checkExamples(query);
     const result = await this.read<FindResult>("find", query, path);
     return {
       ...result,
