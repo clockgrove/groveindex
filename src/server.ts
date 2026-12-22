@@ -67,10 +67,11 @@ function unrecognized(issues: Issue[]): { path: PropertyKey[]; key: string } | u
   for (const issue of issues) {
     if (issue.code === "unrecognized_keys" && issue.keys?.length)
       return { path: issue.path, key: issue.keys[0] as string };
-    for (const branch of issue.errors ?? []) {
-      const found = unrecognized(branch);
-      if (found) return found;
-    }
+    const closest = issue.errors?.reduce((best, branch) =>
+      branch.length < best.length ? branch : best,
+    );
+    const found = closest && unrecognized(closest);
+    if (found) return found;
   }
   return undefined;
 }

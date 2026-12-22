@@ -3,10 +3,15 @@ import { test } from "node:test";
 import { createKey, startServer } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
 import { type SyncDocument, waitForJob } from "../src/contract.ts";
+import { CHARACTERS } from "../src/passages.ts";
 import { sha256Hex } from "../src/source.ts";
 import { openClient } from "./helpers/client.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS } from "./helpers/source.ts";
+
+class PassageEmbedder extends CountingEmbedder {
+  readonly passageModel = CHARACTERS;
+}
 
 const documents: SyncDocument[] = [
   {
@@ -45,7 +50,7 @@ test("sync through a server keeps passageTitle and textInViews", async (t) => {
   const direct = await tempDir("sync-wire-direct");
   const remote = await tempDir("sync-wire-remote");
   const open = (dir: string) =>
-    LocalIndex.open({ dir, collection: "one", fields: FIELDS, embedder: new CountingEmbedder() });
+    LocalIndex.open({ dir, collection: "one", fields: FIELDS, embedder: new PassageEmbedder() });
   const local = await open(direct);
   const behind = await open(remote);
   const key = createKey({ scope: "write", label: "writer" });

@@ -85,6 +85,12 @@ test("a server names unknown keys nested in a request", async (t) => {
       "extra",
     ],
     ["/v1/indexes/one/find", { like: { id: "x", extra: 1 } }, "extra"],
+    ["/v1/indexes/one/find", { like: { id: "x", bogus: 1 } }, "bogus"],
+    [
+      "/v1/indexes/one/find",
+      { filter: [{ field: "kind", op: "=", value: "a", access: true }] },
+      "access",
+    ],
     ["/v1/indexes/one/find", { like: [{ sha256: sha, extra: 1 }] }, "extra"],
     [
       "/v1/indexes/one/sync",
