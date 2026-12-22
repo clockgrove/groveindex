@@ -1,4 +1,4 @@
-import { AUDIO_RATE, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "../audio.ts";
+import { soundOf } from "../media.ts";
 import type { IndexHit } from "../contract.ts";
 import { cosine, type Embedder } from "../embedder.ts";
 import { GroveIndexError } from "../errors.ts";
@@ -212,19 +212,9 @@ export async function searchPublic(
   const clipPurpose = audio ? "preview" : "thumbnail";
   const clipUrl = (c: Candidate) => (audio ? c.candidate.preview : c.candidate.thumbnail);
 
-  let ffmpeg: string | null | undefined;
-  // a preview is cut to its first PREVIEW_MAX_SECONDS; the caller's own example is kept whole
-  const clipWav = async (bytes: Uint8Array, maxSeconds?: number): Promise<Uint8Array> => {
-    const wav = isWav(bytes);
-    if (!wav)
-      ffmpeg ??= resolveFfmpeg({
-        ...(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg }),
-        ...(o.modelsDir === undefined ? {} : { modelsDir: o.modelsDir }),
-      });
-    const samples = await decodeAudio(bytes, { ffmpeg: ffmpeg ?? null });
-    const max = maxSeconds === undefined ? Infinity : maxSeconds * AUDIO_RATE;
-    if (samples.length > max) return encodeWav(samples.subarray(0, max));
-    return wav ? bytes : encodeWav(samples);
+  const lookup = {
+    ...(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg }),
+    ...(o.modelsDir === undefined ? {} : { modelsDir: o.modelsDir }),
   };
 
   const doFetch = o.fetch ?? globalThis.fetch;
@@ -309,7 +299,11 @@ export async function searchPublic(
               return;
             }
             try {
-              c.bytes = await clipWav(raw.subarray(0, PREVIEW_MAX_BYTES), PREVIEW_MAX_SECONDS);
+              c.bytes = await soundOf(
+                raw.subarray(0, PREVIEW_MAX_BYTES),
+                lookup,
+                PREVIEW_MAX_SECONDS,
+              );
             } catch (e) {
               // a clip that cannot be decoded is ranked by the provider's order only
               recordFailure(p.id, "preview", url, e);
@@ -357,7 +351,7 @@ export async function searchPublic(
   if (example) {
     if ("vector" in example) exampleVector = Float32Array.from(example.vector);
     else if ("audio" in example) {
-      const wav = await clipWav(new Uint8Array(Buffer.from(example.audio, "base64")));
+      const wav = await soundOf(new Uint8Array(Buffer.from(example.audio, "base64")), lookup);
       [exampleVector] = await embedClips([wav]);
     } else {
       [exampleVector] = await embedClips([Buffer.from(example.image, "base64")]);

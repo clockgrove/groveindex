@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { encodeWav } from "../src/audio.ts";
+import { encodeWav } from "@clockgrove/groveconvert/media";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { fixture, type PublicServer, startPublicServer } from "./helpers/public-server.ts";
 
@@ -34,7 +34,10 @@ const videoThumb = (pageid: number): string => {
 
 /** A WAV that the scripted audio embedder hears as `text`. */
 const clipSaying = (text: string): Uint8Array =>
-  encodeWav(Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)), 48000);
+  encodeWav({
+    samples: Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)),
+    sampleRate: 48000,
+  });
 
 const THUMBS: Record<string, string> = {
   "/v1/images/55676eed-1763-4acc-abdc-522801083658/thumb/": "Their view hotwinterlight",

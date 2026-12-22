@@ -56,6 +56,10 @@ async function record(dir: string, key: ModelKey, value: Provider, eager: boolea
   }
 }
 
+/** Records the provider a model that another package runs was last seen on. */
+export const recordProvider = (dir: string, key: ModelKey, value: Provider): Promise<void> =>
+  record(dir, key, value, false);
+
 export async function readProviders(modelsDir: string): Promise<Providers> {
   const result = Object.fromEntries(models.map((key) => [key, null])) as Providers;
   await Promise.all(

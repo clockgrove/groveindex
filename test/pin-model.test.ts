@@ -2,22 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import { pin } from "../scripts/pin-model.ts";
-import {
-  CLAP_MANIFEST,
-  MODEL_MANIFEST,
-  PARAKEET_MANIFEST,
-  SILERO_VAD_MANIFEST,
-  WHISPER_MANIFEST,
-  type ModelManifest,
-} from "../src/model-manifest.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "../src/model-manifest.ts";
 
 describe("pin-model", () => {
   for (const [name, manifest] of [
     ["siglip2", MODEL_MANIFEST],
     ["clap", CLAP_MANIFEST],
-    ["whisper", WHISPER_MANIFEST],
-    ["parakeet", PARAKEET_MANIFEST],
-    ["silero-vad", SILERO_VAD_MANIFEST],
   ] as [string, ModelManifest][]) {
     it(`${name}: resolves the new revision and records each file's sha256 and byte length`, async () => {
       const sha = "b".repeat(40);

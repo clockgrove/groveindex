@@ -62,7 +62,6 @@
     "@huggingface/transformers": "4.3.2",
     "@lancedb/lancedb": "0.42.1",
     "@modelcontextprotocol/sdk": "1.32.3",
-    "@plussub/srt-vtt-parser": "2.0.5",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "apache-arrow": "21.2.0",

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeWav } from "../src/audio.ts";
+import { encodeWav } from "@clockgrove/groveconvert/media";
 import { openverseProvider } from "../src/public/openverse.ts";
 import { searchPublic } from "../src/public/search.ts";
 import { ScriptedAudioEmbedder } from "../src/scripted.ts";
@@ -192,7 +192,10 @@ const AUDIO_IDS = [
   "0e7b84d2-3f19-4a6c-b5d8-c41a96e2f730",
 ];
 const heard = (text: string) =>
-  encodeWav(Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)), 48000);
+  encodeWav({
+    samples: Float32Array.from([...text].map((c) => c.charCodeAt(0) / 256)),
+    sampleRate: 48000,
+  });
 const CLIPS = ["creek over stones", "tape hiss", "rain on tin"];
 
 async function withAudioServer(run: (server: PublicServer) => Promise<void>) {

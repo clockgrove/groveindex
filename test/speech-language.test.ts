@@ -6,10 +6,15 @@ import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import type { Source } from "../src/source.ts";
-import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
+import type {
+  AudioInput,
+  TranscribeOptions,
+  Transcriber,
+  Transcript,
+} from "@clockgrove/groveconvert/media";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { MEDIA_FIELDS } from "./helpers/media.ts";
-import { spokenWav } from "./helpers/wav.ts";
+import { spoken, spokenWav } from "./helpers/wav.ts";
 
 const TALKS: Record<string, string[]> = {
   "talk/one": ["[lang:de] guten tag", "wie geht es dir"],
@@ -36,23 +41,19 @@ function talks(): Source {
 class Recording implements Transcriber {
   readonly id = "recording-transcriber";
   readonly revision = "1";
-  readonly paid?: boolean;
-  readonly detectLanguage?: (audio: Uint8Array) => Promise<string | undefined>;
-  readonly options: ({ language?: string } | undefined)[] = [];
-  detections = 0;
+  readonly paid: boolean;
+  readonly leavesMachine = false;
+  readonly languages: (string | undefined)[] = [];
+  readonly heard: string[][] = [];
   private readonly inner = new ScriptedTranscriber();
-  constructor(o: { detects?: boolean; paid?: boolean } = {}) {
-    if (o.paid) this.paid = true;
-    if (o.detects !== false) {
-      this.detectLanguage = async (audio) => {
-        this.detections++;
-        return this.inner.detectLanguage(audio);
-      };
-    }
+  constructor(paid = false) {
+    this.paid = paid;
   }
-  transcribe(audio: Uint8Array, options?: { language?: string }): Promise<TranscriptSegment[]> {
-    this.options.push(options);
-    return this.inner.transcribe(audio, options);
+  async transcribe(audio: AudioInput, options: TranscribeOptions = {}): Promise<Transcript> {
+    this.languages.push(options.language);
+    const transcript = await this.inner.transcribe(audio);
+    this.heard.push(transcript.segments.map((s) => s.text));
+    return transcript;
   }
 }
 
@@ -80,45 +81,31 @@ describe("speech language", () => {
     return local;
   }
 
-  it("transcribes every window in the collection's language and never detects", async () => {
+  it("transcribes each document whole, in the collection's language", async () => {
     const t = new Recording();
     const local = await open(t, "de");
     await syncSource(local, talks());
-    assert.deepEqual(t.options, Array(4).fill({ language: "de" }));
-    assert.equal(t.detections, 0);
+    assert.deepEqual(t.languages, ["de", "de"]);
+    assert.deepEqual(t.heard, Object.values(TALKS));
     assert.equal((await local.describe()).transcriber?.language, "de");
   });
 
-  it("detects once per document and gives each document its own language", async () => {
+  it("leaves the language to the transcriber when the collection names none", async () => {
     const t = new Recording();
     const local = await open(t);
     await syncSource(local, talks());
-    assert.equal(t.detections, 2);
-    assert.deepEqual(t.options, [
-      { language: "de" },
-      { language: "de" },
-      { language: "fr" },
-      { language: "fr" },
-    ]);
+    assert.deepEqual(t.languages, [undefined, undefined]);
     assert.equal((await local.describe()).transcriber?.language, undefined);
   });
 
-  it("names no language for a transcriber that cannot detect", async () => {
-    const t = new Recording({ detects: false });
-    const local = await open(t);
-    await syncSource(local, talks());
-    assert.deepEqual(t.options, Array(4).fill({}));
-  });
-
-  it("refuses an unnamed gated transcriber before detecting", async () => {
-    const t = new Recording({ paid: true });
+  it("refuses an unnamed gated transcriber before it hears anything", async () => {
+    const t = new Recording(true);
     const local = await open(t);
     await assert.rejects(
       () => syncSource(local, talks()),
       (e) => e instanceof GroveIndexError && e.code === "invalid_input",
     );
-    assert.equal(t.detections, 0);
-    assert.equal(t.options.length, 0);
+    assert.equal(t.languages.length, 0);
   });
 
   it("passes the language on a put", async () => {
@@ -129,8 +116,7 @@ describe("speech language", () => {
       bytes: Buffer.from(spokenWav("hola")).toString("base64"),
       mediaType: "audio/wav",
     });
-    assert.deepEqual(t.options, [{ language: "es" }]);
-    assert.equal(t.detections, 0);
+    assert.deepEqual(t.languages, ["es"]);
   });
 
   it("refuses a blank language at open", async () => {
@@ -144,8 +130,8 @@ describe("speech language", () => {
 describe("ScriptedTranscriber.detectLanguage", () => {
   it("reads the marker, and scans many unclosed markers in linear time", async () => {
     const t = new ScriptedTranscriber();
-    assert.equal(await t.detectLanguage(Buffer.from("x [lang:de] guten tag")), "de");
-    const bad = Buffer.from(`${"[lang:!".repeat(50_000)} [lang:fr]`);
+    assert.equal(await t.detectLanguage(spoken("x [lang:de] guten tag")), "de");
+    const bad = spoken(`${"[lang:!".repeat(50_000)} [lang:fr]`);
     const started = performance.now();
     assert.equal(await t.detectLanguage(bad), "fr");
     assert.ok(performance.now() - started < 1000, "took over a second");

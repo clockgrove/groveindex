@@ -14,8 +14,7 @@ import {
   ScriptedEmbedder,
   ScriptedTranscriber,
 } from "../../src/scripted.ts";
-import { SPEECH_MODELS } from "../../src/speech.ts";
-import type { Transcriber } from "../../src/transcriber.ts";
+import { speechModels, type Transcriber } from "@clockgrove/groveconvert/media";
 import { DOCS_URL, readSlots } from "../bars.ts";
 import { formatMediaReport, missedMediaBars, runMediaBench } from "./bench.ts";
 import { CLAP_DTYPES, CLAP_VARIANTS, type ClapDtype, type ClapVariant } from "./clap.ts";
@@ -55,7 +54,7 @@ const oneOf = (name: string, value: string, allowed: readonly string[]): void =>
 oneOf("embedder", values.embedder as string, ["scripted", "siglip2"]);
 oneOf("clap", values.clap as string, Object.keys(CLAP_VARIANTS));
 oneOf("clap-dtype", values["clap-dtype"] as string, CLAP_DTYPES);
-oneOf("speech", values.speech as string, SPEECH_MODELS);
+oneOf("speech", values.speech as string, Object.keys(speechModels));
 const sceneThreshold =
   values["scene-threshold"] === undefined ? undefined : Number(values["scene-threshold"]);
 if (sceneThreshold !== undefined && !Number.isFinite(sceneThreshold))

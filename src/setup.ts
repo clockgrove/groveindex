@@ -5,13 +5,7 @@ import { join } from "node:path";
 import { type Download, type PinnedDownload, pinnedDownload } from "./download.ts";
 import { GroveIndexError } from "./errors.ts";
 import { assertSupportedPlatform } from "./platform.ts";
-import {
-  MODEL_MANIFEST,
-  isPinned,
-  mirrorUrl,
-  primaryUrl,
-  type ModelManifest,
-} from "./model-manifest.ts";
+import { MODEL_MANIFEST, fileUrls, isPinned, type ModelManifest } from "./model-manifest.ts";
 
 export type { Download, PinnedDownload };
 
@@ -77,10 +71,7 @@ export async function setupModel(options: SetupOptions): Promise<{ dir: string }
     if ((await sha256File(join(final, file.path))) === file.sha256) continue;
     say(file.path);
     await download({
-      urls: [
-        primaryUrl(manifest, manifest.primaryBase, file),
-        ...(manifest.mirrorBase === undefined ? [] : [mirrorUrl(manifest.mirrorBase, file)]),
-      ],
+      urls: fileUrls(manifest, file),
       version: manifest.revision,
       sha256: file.sha256,
       path: `${manifest.id}/${file.path}`,

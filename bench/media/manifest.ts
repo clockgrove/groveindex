@@ -1,7 +1,6 @@
 /** The media bench's manifest: format, reading, checking and the attribution text. */
 import { readFile } from "node:fs/promises";
-import { AUDIO_EXTENSIONS } from "../../src/audio.ts";
-import { VIDEO_EXTENSIONS } from "../../src/video.ts";
+import { mediaKind } from "@clockgrove/groveconvert/media";
 
 export const MEDIA_FORMAT = "groveindex-media-bench/1";
 export const MEDIA_KINDS = ["sound", "speech", "video"] as const;
@@ -81,7 +80,7 @@ export function checkMediaManifest(m: unknown): string[] {
       const ext = raw.file.slice(dot + 1);
       if (dot < 1 || raw.file.slice(0, dot) !== id || ext !== ext.toLowerCase())
         problems.push(`${at}: file must be ${id}.<lowercase extension>, not ${raw.file}`);
-      else if (kind === "video" ? !VIDEO_EXTENSIONS.has(ext) : !AUDIO_EXTENSIONS.has(ext))
+      else if (mediaKind(`clip.${ext}`) !== (kind === "video" ? "video" : "audio"))
         problems.push(
           `${at}: extension ${ext} is not ${kind === "video" ? "a video" : "an audio"} type`,
         );

@@ -18,7 +18,7 @@ import { openClient } from "./helpers/client.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { type GroveIndexServer, startServer } from "../src/server.ts";
 import type { Source } from "../src/source.ts";
-import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
+import type { AudioInput, Transcriber, Transcript } from "@clockgrove/groveconvert/media";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { MEDIA_FIELDS, mediaSource } from "./helpers/media.ts";
 
@@ -36,15 +36,15 @@ const TALK: PutDocument = {
 class Marked implements Transcriber {
   readonly id = "marked-transcriber";
   readonly revision = "1";
-  readonly paid?: boolean;
-  readonly leavesMachine?: boolean;
+  readonly paid: boolean;
+  readonly leavesMachine: boolean;
   calls = 0;
   private readonly inner = new ScriptedTranscriber();
   constructor(marks: { paid?: boolean; leavesMachine?: boolean }) {
-    if (marks.paid !== undefined) this.paid = marks.paid;
-    if (marks.leavesMachine !== undefined) this.leavesMachine = marks.leavesMachine;
+    this.paid = marks.paid ?? false;
+    this.leavesMachine = marks.leavesMachine ?? false;
   }
-  transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
+  transcribe(audio: AudioInput): Promise<Transcript> {
     this.calls++;
     return this.inner.transcribe(audio);
   }

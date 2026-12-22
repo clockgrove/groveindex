@@ -16,8 +16,8 @@ import {
   syncSource,
   toBase64,
 } from "./contract.ts";
-import { AUDIO_EXTENSIONS, decodeAudio, encodeWav, isWav, resolveFfmpeg } from "./audio.ts";
-import { VIDEO_EXTENSIONS } from "./video.ts";
+import type { Transcriber } from "./transcriber.ts";
+import { mediaOf, soundOf } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";
 import { DEFAULT_KEY_VARIABLE } from "./wire.ts";
 import { type Embedder, hostedOf, inputsOf } from "./embedder.ts";
@@ -36,14 +36,7 @@ import { parse as parseYaml } from "yaml";
 import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { readProviders } from "./device.ts";
 import { loadClap } from "./clap.ts";
-import {
-  chooseSpeech,
-  chosenSpeech,
-  loadSpeech,
-  speechManifest,
-  speechManifests,
-} from "./speech.ts";
-import type { Transcriber } from "./transcriber.ts";
+import { chooseSpeech, chosenSpeech, loadSpeech, speechModel, speechManifests } from "./speech.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { lazyEmbedder, lazySpeech } from "./lazy-model.ts";
@@ -301,7 +294,7 @@ export async function installedAudioModels(
   for (const m of speechManifests(chosen)) if (!(await present(m))) speechReady = false;
   const speech = speechReady
     ? ((await loaders.speech?.(chosen, modelsDir)) ??
-      lazySpeech(speechManifest(chosen), () => loadSpeech(chosen, modelsDir)))
+      lazySpeech(speechModel(chosen), () => loadSpeech(chosen, modelsDir)))
     : undefined;
   return {
     ...(clap !== undefined && { spaces: [clap] }),
@@ -543,18 +536,12 @@ export async function exampleFromFile(
       cause: e,
     });
   }
-  const ext = extname(path).slice(1).toLowerCase();
-  if (!AUDIO_EXTENSIONS.has(ext) && !VIDEO_EXTENSIONS.has(ext)) {
-    return { image: bytes.toString("base64") };
-  }
-  const data = new Uint8Array(bytes);
-  const found = isWav(data)
-    ? null
-    : resolveFfmpeg({
-        ...(ffmpeg === undefined ? {} : { ffmpeg }),
-        modelsDir: models ?? defaultModelsDir(),
-      });
-  return { audio: toBase64(encodeWav(await decodeAudio(data, { ffmpeg: found }))) };
+  if ((await mediaOf(path)) === undefined) return { image: bytes.toString("base64") };
+  const sound = await soundOf(new Uint8Array(bytes), {
+    ...(ffmpeg === undefined ? {} : { ffmpeg }),
+    modelsDir: models ?? defaultModelsDir(),
+  });
+  return { audio: toBase64(sound) };
 }
 
 export async function closeIndex(index: Index): Promise<void> {

@@ -1,6 +1,6 @@
 import { modelSession } from "./device.ts";
 import { resolve } from "node:path";
-import { decodeWav, isWav, toMono48k } from "./audio.ts";
+import { viewSamples } from "./media.ts";
 import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -62,12 +62,7 @@ export async function loadClap(
     async embedAudio(clips) {
       const out: Float32Array[] = [];
       for (const bytes of clips) {
-        if (!isWav(bytes)) {
-          throw new GroveIndexError("invalid_input", "CLAP embeds WAV audio only.", {
-            hint: "Decode the clip to WAV first.",
-          });
-        }
-        const samples = toMono48k(decodeWav(bytes));
+        const { samples } = await viewSamples(bytes);
         const inputs = await processor(samples);
         const res = await session.run(({ audioModel }) => audioModel(inputs));
         out.push(...rows(res.audio_embeds));

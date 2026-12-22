@@ -13,7 +13,6 @@ import { LocalIndex } from "../src/local.ts";
 import { createMcpServer, sandboxesStdio } from "../src/mcp.ts";
 import { openSurfaceIndex } from "../src/surface.ts";
 import { serverScope } from "../src/sandbox.ts";
-import { isTransportStream } from "../src/video.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
@@ -41,13 +40,6 @@ async function mixedFolder(): Promise<string> {
   await writeFile(join(root, "notes.md"), "# Notes\n\nA granite bridge.\n");
   return root;
 }
-
-it("tells a transport stream from a TypeScript file by its bytes", () => {
-  assert.equal(isTransportStream(stream(0, 188)), true);
-  assert.equal(isTransportStream(stream(4, 192)), true);
-  assert.equal(isTransportStream(Buffer.from("G".padEnd(300, "x"))), false);
-  assert.equal(isTransportStream(new Uint8Array()), false);
-});
 
 it("lists a transport stream as video and TypeScript as text", async () => {
   const root = await mixedFolder();

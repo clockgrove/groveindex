@@ -9,7 +9,7 @@ import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import type { Source } from "../src/source.ts";
-import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
+import type { AudioInput, Transcriber, Transcript } from "@clockgrove/groveconvert/media";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { type StandInVideo, videoStandIn } from "./helpers/video.ts";
 
@@ -28,9 +28,10 @@ class Counting implements Transcriber {
   readonly id = "paid-scripted";
   readonly revision = "1";
   readonly paid = true;
+  readonly leavesMachine = false;
   calls = 0;
   private readonly inner = new ScriptedTranscriber({ segmentS: 2 });
-  transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
+  transcribe(audio: AudioInput): Promise<Transcript> {
     this.calls++;
     return this.inner.transcribe(audio);
   }

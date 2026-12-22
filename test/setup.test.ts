@@ -27,12 +27,7 @@ import type { BaselineReadiness } from "../src/contract.ts";
 import { serverScope } from "../src/sandbox.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import { installedAudioModels, mcpSetup, setup } from "../src/surface.ts";
-import {
-  CLAP_MANIFEST,
-  PARAKEET_MANIFEST,
-  SILERO_VAD_MANIFEST,
-  WHISPER_MANIFEST,
-} from "../src/model-manifest.ts";
+import { CLAP_MANIFEST } from "../src/model-manifest.ts";
 
 const REV = "a".repeat(40);
 const contents: Record<string, string> = {
@@ -284,6 +279,12 @@ describe("offline loading", () => {
     await rm(dir, { recursive: true });
   });
 });
+
+const [WHISPER_MANIFEST] = speechManifests("whisper-large-v3-turbo") as [ModelManifest];
+const [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST] = speechManifests("parakeet-tdt-0.6b-v2") as [
+  ModelManifest,
+  ModelManifest,
+];
 
 describe("audio setup", () => {
   it("requests exactly the CLAP and Whisper manifests' files", async () => {

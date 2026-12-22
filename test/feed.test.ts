@@ -10,7 +10,7 @@ import { FEED_FIELDS, feedSource, plainText } from "../src/feed.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
-import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
+import type { AudioInput, Transcriber, Transcript } from "@clockgrove/groveconvert/media";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { videoStandIn } from "./helpers/video.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -40,12 +40,14 @@ NOTE ignored
 class Recording implements Transcriber {
   readonly id = "recording-transcriber";
   readonly revision = "1";
+  readonly paid = false;
+  readonly leavesMachine = false;
   heard: string[] = [];
   private readonly inner = new ScriptedTranscriber();
-  async transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
-    const segments = await this.inner.transcribe(audio);
-    this.heard.push(segments.map((s) => s.text).join(" "));
-    return segments;
+  async transcribe(audio: AudioInput): Promise<Transcript> {
+    const transcript = await this.inner.transcribe(audio);
+    this.heard.push(transcript.segments.map((s) => s.text).join(" "));
+    return transcript;
   }
 }
 

@@ -1,8 +1,9 @@
+import type { speechModel } from "./speech.ts";
+import type { Transcriber } from "./transcriber.ts";
 import { checkDeadline } from "./deadline.ts";
 import type { Embedder } from "./embedder.ts";
 import type { ModelManifest } from "./model-manifest.ts";
 import { requireDimension } from "./siglip2.ts";
-import type { Transcriber } from "./transcriber.ts";
 
 function deferred<T>(load: () => Promise<T>) {
   let pending: Promise<T> | undefined;
@@ -48,14 +49,16 @@ export function lazyEmbedder(
   };
 }
 
-export function lazySpeech(manifest: ModelManifest, load: () => Promise<Transcriber>): Transcriber {
-  const model = deferred(load);
+export function lazySpeech(
+  model: Pick<ReturnType<typeof speechModel>, "id" | "revision">,
+  load: () => Promise<Transcriber>,
+): Transcriber {
+  const loaded = deferred(load);
   return {
-    id: manifest.id,
-    revision: manifest.revision,
-    transcribe: async (audio, options) => (await model.get()).transcribe(audio, options),
-    ...(manifest.id !== "parakeet-tdt-0.6b-v2" && {
-      detectLanguage: async (audio: Uint8Array) => (await model.get()).detectLanguage?.(audio),
-    }),
+    id: model.id,
+    revision: model.revision,
+    paid: false,
+    leavesMachine: false,
+    transcribe: async (audio, options) => (await loaded.get()).transcribe(audio, options),
   };
 }

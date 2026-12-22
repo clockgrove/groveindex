@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { encodeWav } from "../src/audio.ts";
-import { audioDocument, folderSource } from "../src/folder.ts";
+import { encodeWav } from "@clockgrove/groveconvert/media";
+import { folderSource } from "../src/folder.ts";
+import { checkVideoOptions, mediaDocument } from "../src/media.ts";
 import { ingestSpans } from "../src/ingest-spans.ts";
 import { sha256Hex } from "../src/source.ts";
 import { pdf } from "./helpers/documents.ts";
@@ -13,7 +14,11 @@ import { videoStandIn } from "./helpers/video.ts";
 const versions = { format: "1", embedder: "media@2" };
 
 test("audio spans share one decoded window and preserve the final partial window", async () => {
-  const doc = await audioDocument(encodeWav(new Float32Array(71 * 8000), 8000));
+  const doc = await mediaDocument(
+    "audio",
+    { bytes: encodeWav({ samples: new Float32Array(71 * 8000), sampleRate: 8000 }) },
+    checkVideoOptions({}),
+  );
   const spans = ingestSpans(doc, versions);
   assert.deepEqual(
     spans.map((s) => s.span),

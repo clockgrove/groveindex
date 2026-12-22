@@ -2,13 +2,12 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { audioDecoders, decodeWav, resolveFfmpeg } from "../src/audio.ts";
+import { audioDecoders, resolveFfmpeg } from "../src/media.ts";
 import { folderSource } from "../src/folder.ts";
 import type { Source } from "../src/source.ts";
-import { parseProbe, parseShowinfo, selectFilter } from "../src/video.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { type StandInVideo, videoStandIn } from "./helpers/video.ts";
-import { spokenWav } from "./helpers/wav.ts";
+import { spokenWav, wavSamples } from "./helpers/wav.ts";
 
 const dirs: string[] = [];
 async function dir(name: string): Promise<string> {
@@ -67,7 +66,7 @@ describe("video files in a folder source", () => {
         ["talk.wav", "audio"],
       ],
     );
-    assert.match(docs[0]?.version ?? "", /^\d+:[\d.]+:scene=0.4:every=10$/);
+    assert.match(docs[0]?.version ?? "", /^\d+:[\d.]+:media=[^:]+:scene=0.4:every=10$/);
   });
 
   it("sets the scene threshold within 0.3 to 0.5 by default, with a floor", async () => {
@@ -160,7 +159,7 @@ describe("video files in a folder source", () => {
         ["w1", 10, (12 * 48000 + 5) / 48000],
       ],
     );
-    assert.equal(decodeWav(audio[0]?.audio ?? new Uint8Array()).sampleRate, 48000);
+    assert.equal(wavSamples(audio[0]?.audio ?? new Uint8Array()).sampleRate, 48000);
     assert.deepEqual(
       loaded.views.map((v) => v.view),
       ["f0", "f1", "f2", "w0", "w1"],
@@ -218,42 +217,5 @@ describe("video files in a folder source", () => {
     );
     await mkdir(join(stand.dir, "d.mjs"));
     assert.equal(resolveFfmpeg({ ffmpeg: join(stand.dir, "d.mjs") }), null);
-  });
-});
-
-describe("FFmpeg output parsing", () => {
-  it("reads each frame time from showinfo lines", () => {
-    const stderr = [
-      "Input #0, mov,mp4, from 'a.mp4':",
-      "[Parsed_showinfo_1 @ 0x5581] config in time_base: 1/12800, frame_rate: 25/1",
-      "[Parsed_showinfo_1 @ 0x5581] n:   0 pts:      0 pts_time:0       duration:    512 duration_time:0.04    fmt:yuv420p",
-      "[Parsed_showinfo_1 @ 0x5581] n:   1 pts:  57600 pts_time:4.5     duration:    512 duration_time:0.04    fmt:yuv420p",
-      "[Parsed_showinfo_1 @ 0x5581] n:  12 pts: 1.2e+06 pts_time:1.25e+02 duration:1 fmt:yuv420p",
-      "frame=    3 fps=0.0 q=-0.0 Lsize=N/A time=00:00:14.50",
-    ].join("\n");
-    assert.deepEqual(parseShowinfo(stderr), [0, 4.5, 125]);
-  });
-
-  it("builds the select expression", () => {
-    assert.equal(
-      selectFilter(0.4, 10),
-      "select='gt(scene,0.4)+isnan(prev_selected_t)+gte(t-prev_selected_t,10)',showinfo,scale='min(512,iw)':-2",
-    );
-  });
-
-  it("reads the duration and streams, ignoring cover art", () => {
-    assert.deepEqual(
-      parseProbe(
-        "Input #0, x\n  Duration: 01:02:03.50, start: 0\n  Stream #0:0: Audio: mp3\n  Stream #0:1: Video: mjpeg (attached pic)\n",
-      ),
-      { durationS: 3723.5, video: false, audio: true },
-    );
-    assert.deepEqual(
-      parseProbe("Input #0, x\n  Duration: N/A\n  Stream #0:0[0x1](und): Video: h264"),
-      {
-        video: true,
-        audio: false,
-      },
-    );
   });
 });

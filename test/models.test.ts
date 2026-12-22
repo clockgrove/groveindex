@@ -11,12 +11,10 @@ import {
   RERANKER_MANIFEST,
   isPinned,
   type ModelManifest,
-  PARAKEET_MANIFEST,
-  SILERO_VAD_MANIFEST,
-  WHISPER_MANIFEST,
 } from "../src/model-manifest.ts";
 import { loadTextModel, loadReranker } from "../src/text-model.ts";
-import { loadWhisper } from "../src/whisper.ts";
+import { defaultSpeechModel } from "@clockgrove/groveconvert/media";
+import { loadSpeech } from "../src/speech.ts";
 
 async function rejection(p: Promise<unknown>): Promise<GroveIndexError> {
   try {
@@ -33,9 +31,6 @@ describe("embedder and transcriber manifests", () => {
     ["text", TEXT_MANIFEST],
     ["reranker", RERANKER_MANIFEST],
     ["clap", CLAP_MANIFEST],
-    ["whisper", WHISPER_MANIFEST],
-    ["parakeet", PARAKEET_MANIFEST],
-    ["silero-vad", SILERO_VAD_MANIFEST],
   ] as const) {
     it(`pins ${name}: repository, revision, mirror, sha256 and bytes per file`, () => {
       assert.ok(m.repo);
@@ -65,9 +60,9 @@ describe("embedder and transcriber manifests", () => {
       const clap = await rejection(loadClap(dir));
       assert.equal(clap.code, "model_missing");
       for (const f of CLAP_MANIFEST.files) assert.ok(clap.message.includes(f.path), f.path);
-      const whisper = await rejection(loadWhisper(dir));
+      const whisper = await rejection(loadSpeech(defaultSpeechModel, dir));
       assert.equal(whisper.code, "model_missing");
-      for (const f of WHISPER_MANIFEST.files) assert.ok(whisper.message.includes(f.path), f.path);
+      assert.equal(whisper.details?.piece, "speech");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

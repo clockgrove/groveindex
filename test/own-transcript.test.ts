@@ -5,7 +5,7 @@ import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import type { LoadedView, Source } from "../src/source.ts";
-import type { Transcriber, TranscriptSegment } from "../src/transcriber.ts";
+import type { AudioInput, Transcriber, Transcript } from "@clockgrove/groveconvert/media";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { MEDIA_FIELDS } from "./helpers/media.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -13,13 +13,14 @@ import { spokenWav } from "./helpers/wav.ts";
 class Recording implements Transcriber {
   readonly id = "recording-transcriber";
   readonly revision = "1";
-  readonly paid?: boolean;
+  readonly paid: boolean;
+  readonly leavesMachine = false;
   calls = 0;
   private readonly inner = new ScriptedTranscriber();
-  constructor(paid?: boolean) {
-    if (paid !== undefined) this.paid = paid;
+  constructor(paid = false) {
+    this.paid = paid;
   }
-  transcribe(audio: Uint8Array): Promise<TranscriptSegment[]> {
+  transcribe(audio: AudioInput): Promise<Transcript> {
     this.calls++;
     return this.inner.transcribe(audio);
   }

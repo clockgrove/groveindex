@@ -1,63 +1,61 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { GroveIndexError } from "./errors.ts";
 import {
-  type ModelManifest,
-  PARAKEET_MANIFEST,
-  SILERO_VAD_MANIFEST,
-  WHISPER_MANIFEST,
-} from "./model-manifest.ts";
-import { loadParakeet } from "./sherpa.ts";
+  defaultSpeechModel,
+  loadTranscriber,
+  type SpeechModel,
+  type SpeechModelId,
+  speechModels,
+} from "@clockgrove/groveconvert/media";
+import { currentDevice, recordProvider } from "./device.ts";
+import { GroveIndexError } from "./errors.ts";
+import { mediaError } from "./media.ts";
+import type { ModelManifest } from "./model-manifest.ts";
 import type { Transcriber } from "./transcriber.ts";
-import { loadWhisper } from "./whisper.ts";
 
-export const SPEECH_MODELS = ["whisper-large-v3-turbo", "parakeet-tdt-0.6b-v2"] as const;
-export type SpeechModelId = (typeof SPEECH_MODELS)[number];
-export const DEFAULT_SPEECH_MODEL: SpeechModelId = "whisper-large-v3-turbo";
+export const speechModelIds = Object.keys(speechModels) as SpeechModelId[];
 
-const MANIFESTS: Record<SpeechModelId, ModelManifest> = {
-  "whisper-large-v3-turbo": WHISPER_MANIFEST,
-  "parakeet-tdt-0.6b-v2": PARAKEET_MANIFEST,
-};
-
-export const SPEECH_TITLES: Record<SpeechModelId, string> = {
-  "whisper-large-v3-turbo": "Whisper large-v3-turbo speech model",
-  "parakeet-tdt-0.6b-v2": "Parakeet TDT 0.6B v2 speech model (English)",
-};
+export { defaultSpeechModel, installSpeechModel } from "@clockgrove/groveconvert/media";
 
 export function isSpeechModel(x: unknown): x is SpeechModelId {
-  return typeof x === "string" && (SPEECH_MODELS as readonly string[]).includes(x);
+  return typeof x === "string" && Object.hasOwn(speechModels, x);
 }
 
 function assertSpeechModel(id: string): asserts id is SpeechModelId {
   if (!isSpeechModel(id)) {
     throw new GroveIndexError("invalid_input", `Unknown speech model "${id}".`, {
-      hint: `Choose one of: ${SPEECH_MODELS.join(", ")}.`,
+      hint: `Choose one of: ${speechModelIds.join(", ")}.`,
     });
   }
 }
 
-export function speechManifest(id: string): ModelManifest {
+export function speechModel(id: string): SpeechModel {
   assertSpeechModel(id);
-  return MANIFESTS[id];
+  return speechModels[id];
 }
 
-/** Every manifest the model needs to run. */
+/** The model's pinned files as manifests, one for each folder of the models folder. */
 export function speechManifests(id: string): ModelManifest[] {
-  assertSpeechModel(id);
-  return id === "parakeet-tdt-0.6b-v2" ? [PARAKEET_MANIFEST, SILERO_VAD_MANIFEST] : [MANIFESTS[id]];
+  const { revision, files } = speechModel(id);
+  return [...Map.groupBy(files, (f) => f.folder)].map(([folder, held]) => ({
+    id: folder,
+    revision,
+    files: held.map(({ path, sha256, bytes, urls }) => ({ path, sha256, bytes, urls })),
+  }));
 }
 
-export async function loadSpeech(
-  id: string,
-  modelsDir: string,
-  options: { platform?: { platform: string; arch: string }; language?: string } = {},
-): Promise<Transcriber> {
+export async function loadSpeech(id: string, modelsDir: string): Promise<Transcriber> {
   assertSpeechModel(id);
-  if (id === "parakeet-tdt-0.6b-v2") {
-    return loadParakeet(modelsDir, PARAKEET_MANIFEST, { platform: options.platform });
+  try {
+    return await loadTranscriber({
+      model: id,
+      modelsDir,
+      device: currentDevice(),
+      onDevice: ({ component, provider }) => void recordProvider(modelsDir, component, provider),
+    });
+  } catch (error) {
+    throw mediaError(error);
   }
-  return loadWhisper(modelsDir, MANIFESTS[id], options);
 }
 
 const CHOICE_FILE = "speech.json";
@@ -78,7 +76,7 @@ export async function chosenSpeech(modelsDir: string): Promise<SpeechModelId> {
   try {
     text = await readFile(file, "utf8");
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return DEFAULT_SPEECH_MODEL;
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return defaultSpeechModel;
     throw unusableChoice(file, (e as NodeJS.ErrnoException).code ?? String(e), e);
   }
   let model: unknown;

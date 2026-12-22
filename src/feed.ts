@@ -10,12 +10,17 @@
  */
 import { checkDeadline, readOptions } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
-import { parse as parseSubtitles } from "@plussub/srt-vtt-parser";
 import { parseFeed, parseOpml } from "feedsmith";
 import { Parser } from "htmlparser2";
-import { resolveFfmpeg } from "./audio.ts";
 import { GroveIndexError } from "./errors.ts";
-import { audioDocument, readable, videoDocument } from "./folder.ts";
+import {
+  captionsOf,
+  checkVideoOptions,
+  mediaDocument,
+  mediaVersion,
+  resolveFfmpeg,
+} from "./media.ts";
+import type { TranscriptSegment } from "./transcriber.ts";
 import {
   type LoadedDocument,
   type LoadedView,
@@ -25,7 +30,6 @@ import {
 } from "./source.ts";
 import type { Fields } from "./store.ts";
 import { urlCache } from "./feed-fetch.ts";
-import { checkVideoOptions } from "./video.ts";
 
 export const FEED_FIELDS: Fields = {
   feed: "string",
@@ -55,7 +59,6 @@ export interface FeedSourceOptions {
 }
 
 const MAX_BYTES = 32 * 1024 * 1024;
-const WAV_TYPES = new Set(["audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave"]);
 const VTT_TYPES = ["text/vtt"];
 const SRT_TYPES = ["application/x-subrip", "application/srt", "text/srt"];
 const JSON_TYPES = ["application/json"];
@@ -171,31 +174,15 @@ function bad(what: string, details: Record<string, unknown>): GroveIndexError {
   });
 }
 
-interface Cue {
-  startS: number;
-  endS: number;
-  text: string;
-}
+type Cue = Pick<TranscriptSegment, "startS" | "endS" | "text">;
 
-/**
- * The cues of a WebVTT or SubRip body, read with @plussub/srt-vtt-parser; a cue's markup (voice,
- * class and timestamp tags) is read as HTML for its text, and empty cues are skipped.
- */
-function parseCues(body: string, url: string): Cue[] {
-  let entries: { from: number; to: number; text: string }[];
+/** The cues of a WebVTT or SubRip body, read by GroveConvert as plain text. */
+async function parseCues(body: string, url: string, type?: "vtt" | "srt"): Promise<Cue[]> {
   try {
-    entries = parseSubtitles(body.replace(/^\uFEFF/, "")).entries;
+    return await captionsOf(body, type);
   } catch (cause) {
     throw bad(`The transcript ${url} is not WebVTT or SubRip.`, { url, error: String(cause) });
   }
-  const cues: Cue[] = [];
-  for (const e of entries) {
-    // A WebVTT timestamp tag (`<00:00:01.000>`) does not open an HTML tag: drop it first.
-    const text = plainText(e.text.replace(/<\d[\d:.]*>/g, ""));
-    if (text !== "" && Number.isFinite(e.from) && Number.isFinite(e.to))
-      cues.push({ startS: e.from / 1000, endS: e.to / 1000, text });
-  }
-  return cues;
 }
 
 function parseJsonCues(body: string, url: string): Cue[] {
@@ -261,8 +248,7 @@ export function feedSource(o: FeedSourceOptions): Source {
     o.cacheDir,
     o.publicOnly === undefined ? {} : { publicOnly: o.publicOnly },
   );
-  const { sceneThreshold, frameEveryS } = checkVideoOptions(o);
-  const videoStamp = `:scene=${sceneThreshold}:every=${frameEveryS}`;
+  const videoOptions = checkVideoOptions(o);
   const decodeOptions = {
     ...(o.ffmpeg === undefined ? {} : { ffmpeg: o.ffmpeg }),
     ...(o.env === undefined ? {} : { env: o.env }),
@@ -321,10 +307,6 @@ export function feedSource(o: FeedSourceOptions): Source {
       const duration = seconds(item.itunes?.duration);
       const published = isoTime(atom ? (item.published ?? item.updated) : item.pubDate);
       const media = mediaOf(type);
-      // An enclosure FFmpeg would decode, while no FFmpeg is found, loads with no views: its
-      // version records that, so the episode is stale, and decoded, once FFmpeg appears.
-      const undecoded =
-        ((media === "audio" && !WAV_TYPES.has(type)) || media === "video") && ffmpeg() === null;
       const transcripts: TranscriptRef[] = ((item.podcast?.transcripts ?? []) as Loose[])
         .filter((t) => typeof t.url === "string" && t.url !== "")
         .map((t) => ({
@@ -343,7 +325,7 @@ export function feedSource(o: FeedSourceOptions): Source {
         id,
         path: id,
         uri: link ? absolute(link, feedUrl) : encUrl,
-        version: `${guid}\n${encUrl}\n${length ?? ""}${media === "video" ? videoStamp : ""}${undecoded ? ":no-ffmpeg" : ""}`,
+        version: `${guid}\n${encUrl}\n${length ?? ""}${media === "audio" || media === "video" ? mediaVersion(media, videoOptions, ffmpeg()) : ""}`,
         passageTitle: title,
         text: `${title}\n\n${plainText(notes)}`.trim(),
         fields: {
@@ -376,16 +358,12 @@ export function feedSource(o: FeedSourceOptions): Source {
     if (pick) {
       const got = await cache.get(pick.t.url, { maxBytes: MAX_BYTES });
       const text = Buffer.from(await cache.read(got)).toString("utf8");
-      const sniffed =
-        pick.t.rel === "captions" && rank(pick) === 3
-          ? text.trimStart().startsWith("WEBVTT")
-            ? "vtt"
-            : text.trimStart().startsWith("{")
-              ? "json"
-              : "srt"
-          : pick.kind;
-      const cues =
-        sniffed === "json" ? parseJsonCues(text, pick.t.url) : parseCues(text, pick.t.url);
+      // Some feeds mark a transcript as captions without saying which kind.
+      const unnamed = pick.t.rel === "captions" && rank(pick) === 3;
+      const json = unnamed ? text.trimStart().startsWith("{") : pick.kind === "json";
+      const cues = json
+        ? parseJsonCues(text, pick.t.url)
+        : await parseCues(text, pick.t.url, unnamed ? undefined : (pick.kind as "vtt" | "srt"));
       return {
         hashes: [got.sha256],
         views: cues.map((c, i) => ({
@@ -442,22 +420,13 @@ export function feedSource(o: FeedSourceOptions): Source {
       const meta = doc.metadata as unknown as EpisodeMeta;
       let base: LoadedDocument = { bytes: new Uint8Array(), views: [] };
       let enclosureSha = "";
-      if (meta.enclosure.type.startsWith("audio/")) {
+      const kind = mediaOf(meta.enclosure.type);
+      // With no FFmpeg a video is never fetched: its text, fields and transcript index it.
+      if (kind === "audio" || (kind === "video" && resolveFfmpeg(decodeOptions) !== null)) {
         const got = await cache.get(meta.enclosure.url);
-        const bytes = await cache.read(got);
-        base = await readable(bytes, () => audioDocument(bytes, decodeOptions));
+        const file = { bytes: await cache.read(got), path: got.path };
+        base = await mediaDocument(kind, file, { ...decodeOptions, ...videoOptions });
         enclosureSha = base.sha256 ?? got.sha256;
-      } else if (meta.enclosure.type.startsWith("video/")) {
-        // With no FFmpeg the video is never fetched: its text, fields and transcript index it.
-        const ffmpeg = resolveFfmpeg(decodeOptions);
-        if (ffmpeg !== null) {
-          const got = await cache.get(meta.enclosure.url);
-          const bytes = await cache.read(got);
-          base = await readable(bytes, () =>
-            videoDocument(ffmpeg, got.path, bytes, { sceneThreshold, frameEveryS }),
-          );
-          enclosureSha = base.sha256 ?? got.sha256;
-        }
       }
       const transcript = await transcriptViews(meta.transcripts);
       return {

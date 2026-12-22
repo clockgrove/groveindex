@@ -192,9 +192,6 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.3
         version: 1.32.3(supports-color@7.2.0)(zod@4.6.7)
-      '@plussub/srt-vtt-parser':
-        specifier: 2.0.5
-        version: 2.0.5
       ajv:
         specifier: 8.20.0
         version: 8.20.0
@@ -1159,9 +1156,6 @@ packages:
   '@opentelemetry/semantic-conventions@1.45.0':
     resolution: {integrity: sha512-aOP45mbcOKbQVvFWfQmgoOPT8R2iwbbbgl83k4CujGV9BrJhFr3qG55MFpwFs4YLabpuW3HhzUY9eQxPlDqaZw==}
     engines: {node: '>=14'}
-
-  '@plussub/srt-vtt-parser@2.0.5':
-    resolution: {integrity: sha512-cOedEgu7gyea9k+ixkPCQGf8ABBctFWWsBYnVCzzmuoHz45awc9vKtveHzn7VugR36fzFqgkXaLEn2HdZnzFdQ==}
 
   '@protobufjs/aspromise@1.1.2':
     resolution: {integrity: sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ==}
@@ -3516,8 +3510,6 @@ snapshots:
   '@opentelemetry/api@1.10.0': {}
 
   '@opentelemetry/semantic-conventions@1.45.0': {}
-
-  '@plussub/srt-vtt-parser@2.0.5': {}
 
   '@protobufjs/aspromise@1.1.2': {}
 

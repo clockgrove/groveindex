@@ -1,3 +1,5 @@
+import type { AudioInput } from "@clockgrove/groveconvert/media";
+import { spokenWav } from "./helpers/wav.ts";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { appendFile, readFile, rm, unlink, utimes, writeFile } from "node:fs/promises";
@@ -502,7 +504,9 @@ describe("two spaces and a transcriber", () => {
   const transcribing = {
     id: transcriber.id,
     revision: transcriber.revision,
-    transcribe: (audio: Uint8Array) => (calls.transcribe++, transcriber.transcribe(audio)),
+    paid: false,
+    leavesMachine: false,
+    transcribe: (audio: AudioInput) => (calls.transcribe++, transcriber.transcribe(audio)),
   };
   const source: Source = {
     list: async () => [
@@ -515,13 +519,13 @@ describe("two spaces and a transcriber", () => {
           view: "a0",
           kind: "audio",
           anchor: { startS: 10, endS: 20 },
-          audio: bytes("red lantern\nstone bridge"),
+          audio: spokenWav("red lantern\nstone bridge"),
         },
         {
           view: "a1",
           kind: "audio",
           anchor: { startS: 20, endS: 30 },
-          audio: bytes("wooden door"),
+          audio: spokenWav("wooden door"),
         },
         { view: "t0", kind: "text", anchor: { section: ["Intro"] }, text: "A welcome" },
       ],
@@ -556,7 +560,7 @@ describe("two spaces and a transcriber", () => {
     assert.equal(stats.embeddedImages, 0);
     assert.equal(stats.embeddedTexts, 10, "five texts in each of the two spaces");
     assert.equal(stats.transcribedS, 20);
-    assert.equal(calls.transcribe, 2);
+    assert.equal(calls.transcribe, 1, "one recording");
 
     // By the view part of each row's key; the document's own text is keyed "#text".
     const rows = new Map(
@@ -565,18 +569,10 @@ describe("two spaces and a transcriber", () => {
         h.row,
       ]),
     );
-    assert.deepEqual([...rows.keys()].sort(), [
-      "#text",
-      "a0",
-      "a0#t0",
-      "a0#t1",
-      "a1",
-      "a1#t0",
-      "t0",
-    ]);
+    assert.deepEqual([...rows.keys()].sort(), ["#t0", "#t1", "#t2", "#text", "a0", "a1", "t0"]);
     const spacesOf = (view: string) => Object.keys(rows.get(view)?.vectors ?? {}).sort();
     assert.deepEqual(spacesOf("a0"), ["scripted-audio"]);
-    assert.deepEqual(spacesOf("a0#t1"), ["scripted", "scripted-audio"]);
+    assert.deepEqual(spacesOf("#t1"), ["scripted", "scripted-audio"]);
     assert.deepEqual(spacesOf("#text"), ["scripted", "scripted-audio"]);
     assert.equal(
       rows.get("#text")?.view,
@@ -588,11 +584,11 @@ describe("two spaces and a transcriber", () => {
     assert.equal(rows.get("a0")?.text, "interview");
     assert.deepEqual(rows.get("t0")?.anchor, { section: ["Intro"] });
     assert.equal(rows.get("t0")?.viewKind, "text");
-    assert.equal(rows.get("a0#t0")?.viewKind, "transcript");
-    assert.deepEqual(rows.get("a0#t0")?.anchor, { startS: 10, endS: 15 });
-    assert.deepEqual(rows.get("a0#t1")?.anchor, { startS: 15, endS: 20 });
-    assert.deepEqual(rows.get("a1#t0")?.anchor, { startS: 20, endS: 25 });
-    assert.equal(rows.get("a1#t0")?.text, "wooden door");
+    assert.equal(rows.get("#t0")?.viewKind, "transcript");
+    assert.deepEqual(rows.get("#t0")?.anchor, { startS: 10, endS: 15 });
+    assert.deepEqual(rows.get("#t1")?.anchor, { startS: 15, endS: 20 });
+    assert.deepEqual(rows.get("#t2")?.anchor, { startS: 20, endS: 25 });
+    assert.equal(rows.get("#t2")?.text, "wooden door");
 
     calls.embed = calls.transcribe = 0;
     const again = await refreshTree(o);
@@ -611,9 +607,9 @@ describe("two spaces and a transcriber", () => {
       load: async () => ({
         bytes: bytes("book"),
         views: [
-          { view: "a0", kind: "audio", anchor: { startS: 0, endS: 10 }, audio: bytes("red") },
+          { view: "a0", kind: "audio", anchor: { startS: 0, endS: 10 }, audio: spokenWav("red") },
           { view: "#text", kind: "text", anchor: { section: ["One"] }, text: "chapter one" },
-          { view: "a0#t0", kind: "text", anchor: { section: ["Two"] }, text: "chapter two" },
+          { view: "#t0", kind: "text", anchor: { section: ["Two"] }, text: "chapter two" },
         ],
       }),
     };
@@ -631,8 +627,8 @@ describe("two spaces and a transcriber", () => {
       (r) => r.view === "#text" && r.viewKind === "text" && r.text !== "summary",
     );
     assert.deepEqual([one?.text, one?.anchor], ["chapter one", { section: ["One"] }]);
-    const two = rows.find((r) => r.view === "a0#t0" && r.viewKind === "text");
+    const two = rows.find((r) => r.view === "#t0" && r.viewKind === "text");
     assert.deepEqual([two?.text, two?.anchor], ["chapter two", { section: ["Two"] }]);
-    assert.ok(rows.some((r) => r.view === "a0#t0" && r.viewKind === "transcript"));
+    assert.ok(rows.some((r) => r.view === "t0" && r.viewKind === "transcript"));
   });
 });

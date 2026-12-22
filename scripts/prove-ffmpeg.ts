@@ -1,23 +1,38 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
-  audioDecoders,
-  decodeWithFfmpeg,
-  encodeWav,
-  resolveFfmpeg,
-  runFfmpeg,
-} from "../src/audio.ts";
+  decodeAudio,
+  type FfmpegResult,
+  ffmpegRunner,
+  type VideoFrame,
+  videoFrames,
+} from "@clockgrove/groveconvert/media";
 import { GroveIndexError } from "../src/errors.ts";
+import { audioDecoders, resolveFfmpeg, sandboxRunner } from "../src/media.ts";
 import { ffmpegPathFor } from "../src/pieces.ts";
-import { serverScope } from "../src/sandbox.ts";
-import { decodeVideo } from "../src/video.ts";
+import { runSandbox, serverScope } from "../src/sandbox.ts";
 
 const ffmpeg = resolveFfmpeg();
 assert.ok(ffmpeg, "Install FFmpeg to run the Linux sandbox proof");
+
+/** Runs FFmpeg on the host, to make a test's input. */
+const make = (dir: string, args: readonly string[]): Promise<FfmpegResult> =>
+  ffmpegRunner(ffmpeg)({
+    input: { bytes: new Uint8Array() },
+    args: () => args,
+    outputDir: dir,
+    maxOutputBytes: 1 << 26,
+    timeoutMs: 30_000,
+  });
+const framesOf = async (path: string): Promise<VideoFrame[]> => {
+  const frames: VideoFrame[] = [];
+  for await (const f of videoFrames({ path }, { ffmpeg: sandboxRunner(ffmpeg) })) frames.push(f);
+  return frames;
+};
 const playlists = {
   HLS: (url: string) => `#EXTM3U
 #EXT-X-VERSION:3
@@ -42,8 +57,8 @@ test("server discovery runs a static installation in the sandbox and prefers FFm
 #include <string.h>
 #include <sys/mman.h>
 int main(int argc, char **argv, char **envp) {
-  if (*envp || argc < 3 || strcmp(argv[1], "-protocol_whitelist") || strcmp(argv[2], "file,pipe")) return 1;
-  if (argc == 4 && !strcmp(argv[3], "exhaust")) {
+  if (*envp) return 1;
+  if (argc == 2 && !strcmp(argv[1], "exhaust")) {
     for (int i = 0; i < 32; ++i) {
       if (mmap(NULL, 96 * 1024 * 1024, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == MAP_FAILED) {
         if (i == 0 || errno != ENOMEM) return 2;
@@ -68,11 +83,11 @@ int main(int argc, char **argv, char **envp) {
     assert.equal(resolveFfmpeg(options), installed);
     assert.equal(resolveFfmpeg({ modelsDir, env: { PATH: bin } }), installed);
     assert.equal(audioDecoders(options)[1]?.path, installed);
-    const result = await runFfmpeg(installed, []);
+    const result = await runSandbox(installed, []);
     assert.equal(result.code, 0);
     assert.equal(Buffer.from(result.stdout).toString(), "static\n");
     await assert.rejects(
-      runFfmpeg(installed, ["exhaust"], { timeoutMs: 5000 }),
+      runSandbox(installed, ["exhaust"], { timeoutMs: 5000 }),
       (e) =>
         e instanceof GroveIndexError &&
         e.code === "decode_failed" &&
@@ -88,7 +103,7 @@ test("an MP4 titled Out of Memory decodes in server scope", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "gi-title-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "titled.mp4");
-  const made = await runFfmpeg(ffmpeg, [
+  const made = await make(dir, [
     "-v",
     "error",
     "-f",
@@ -104,9 +119,9 @@ test("an MP4 titled Out of Memory decodes in server scope", async (t) => {
     path,
   ]);
   assert.equal(made.code, 0, made.stderr);
-  const video = await serverScope(() => decodeVideo(ffmpeg, path));
-  assert.equal(video.frames.length, 1);
-  assert.deepEqual([...video.frames[0]!.image.slice(0, 4)], [137, 80, 78, 71]);
+  const frames = await serverScope(() => framesOf(path));
+  assert.equal(frames.length, 1);
+  assert.deepEqual([...frames[0]!.image.slice(0, 4)], [137, 80, 78, 71]);
 });
 
 test("file,pipe permits nested local reads in HLS and concat, but the server hides host files", async (t) => {
@@ -114,7 +129,7 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, "input.mp4");
   const segment = join(dir, "segment.ts");
-  const made = await runFfmpeg(ffmpeg, [
+  const made = await make(dir, [
     "-v",
     "error",
     "-f",
@@ -130,17 +145,19 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
     segment,
   ]);
   assert.equal(made.code, 0, made.stderr);
-  const video = await serverScope(() => decodeVideo(ffmpeg, segment));
-  assert.equal(video.frames.length, 1);
-  assert.deepEqual([...video.frames[0]!.image.slice(0, 4)], [137, 80, 78, 71]);
-  const frames = await mkdtemp(join(dir, "frames-"));
+  const frames = await serverScope(() => framesOf(segment));
+  assert.equal(frames.length, 1);
+  assert.deepEqual([...frames[0]!.image.slice(0, 4)], [137, 80, 78, 71]);
+  const outputDir = await mkdtemp(join(dir, "frames-"));
   const invalid = Buffer.from("not media");
-  await writeFile(join(frames, "invalid.ts"), invalid);
+  await writeFile(join(outputDir, "invalid.ts"), invalid);
   for (const [name, playlist] of Object.entries(playlists)) {
     await writeFile(path, playlist("segment.ts"));
     // Some versions refuse to auto-detect HLS under an mp4 extension.
     // Force each demuxer to test the protocol policy independently.
     const args = (source: string) => [
+      "-protocol_whitelist",
+      "file,pipe",
       "-v",
       "debug",
       "-f",
@@ -153,14 +170,15 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
       "mpegts",
       "pipe:1",
     ];
-    const read = await runFfmpeg(ffmpeg, args(path));
+    const copy = join(dir, `${name}.ts`);
+    const read = await make(dir, [...args(path).slice(0, -1), copy]);
     assert.equal(read.code, 0, name + read.stderr);
-    assert.ok(read.stdout.length > 0);
+    assert.ok((await stat(copy)).size > 0);
     const bytesRead = async (input: Buffer): Promise<number[]> => {
       let stderr: string;
       try {
         const result = await serverScope(() =>
-          runFfmpeg(ffmpeg, args("/input.mp4"), { input, outputDir: frames }),
+          runSandbox(ffmpeg, args("/input.mp4"), { input, outputDir }),
         );
         assert.notEqual(result.code, 0);
         assert.equal(result.stdout.length, 0);
@@ -187,7 +205,7 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
       await writeFile(path, input);
       assert.deepEqual(await bytesRead(input), [input.length], name + " " + reference);
       await assert.rejects(
-        serverScope(() => decodeVideo(ffmpeg, path)),
+        serverScope(() => framesOf(path)),
         { code: "decode_failed" },
         name + " " + reference,
       );
@@ -195,9 +213,18 @@ test("file,pipe permits nested local reads in HLS and concat, but the server hid
   }
 });
 
-test("server audio passes only bytes through FFmpeg pipes", async () => {
-  const audio = await serverScope(() =>
-    decodeWithFfmpeg(ffmpeg, encodeWav(new Float32Array(4800))),
+test("the server reads compressed audio in the sandbox", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "gi-audio-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, "tone.flac");
+  const made = await make(dir, ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", path]);
+  assert.equal(made.code, 0, made.stderr);
+  const { samples } = await serverScope(async () =>
+    decodeAudio(
+      { bytes: await readFile(path) },
+      { ffmpeg: sandboxRunner(ffmpeg), sampleRate: 48_000 },
+    ),
   );
-  assert.equal(Buffer.from(audio.slice(0, 4)).toString(), "RIFF");
+  assert.equal(samples.length, 48_000);
+  assert.ok(samples.some((v) => Math.abs(v) > 0.05));
 });

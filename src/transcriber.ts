@@ -1,30 +1,17 @@
+import type { Transcriber } from "@clockgrove/groveconvert/media";
 import { GroveIndexError } from "./errors.ts";
 
-/** One stretch of transcribed speech, in seconds from the start of the audio. */
-export interface TranscriptSegment {
-  startS: number;
-  endS: number;
-  text: string;
-}
-
-/** A transcriber turns encoded audio into timed text. */
-export interface Transcriber {
-  /** Stable name of the model. */
-  readonly id: string;
-  /** The pinned revision of the model, or a version for scripted transcribers. */
-  readonly revision: string;
-  /** Each call costs money. */
-  readonly paid?: boolean;
-  /** The audio is sent off this machine. */
-  readonly leavesMachine?: boolean;
-  /** Transcribes the clip; `language` is the code spoken in it (e.g. "en"), when known. */
-  transcribe(audio: Uint8Array, options?: { language?: string }): Promise<TranscriptSegment[]>;
-  /** The language code spoken in the clip (e.g. "en"), or undefined when the model cannot tell. */
-  detectLanguage?(audio: Uint8Array): Promise<string | undefined>;
-}
+export type {
+  AudioInput,
+  AudioSamples,
+  TranscribeOptions,
+  Transcriber,
+  Transcript,
+  TranscriptSegment,
+} from "@clockgrove/groveconvert/media";
 
 /** Whether the transcriber runs only when the caller names it. */
-export const gated = (t: Transcriber): boolean => t.paid === true || t.leavesMachine === true;
+export const gated = (t: Transcriber): boolean => t.paid || t.leavesMachine;
 
 /** The refusal of a sync or put that would run a gated transcriber it did not name. */
 export function transcriberNotNamed(

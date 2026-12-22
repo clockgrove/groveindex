@@ -7,7 +7,7 @@ import type { Embedder } from "../../src/embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "../../src/folder.ts";
 import { openIndex } from "../../src/open-index.ts";
 import { type Source, sha256Hex } from "../../src/source.ts";
-import type { Transcriber } from "../../src/transcriber.ts";
+import { type AudioInput, encodeWav, type Transcriber } from "@clockgrove/groveconvert/media";
 import { type Bar, passes } from "../bars.ts";
 import { MEDIA_KINDS, type MediaKind, type MediaManifest } from "./manifest.ts";
 
@@ -106,24 +106,31 @@ export async function runMediaBench(o: MediaBenchOptions): Promise<MediaReport> 
     number
   >;
   let transcribeMs = 0;
-  const { detectLanguage } = o.transcriber;
+  /** The pieces as they come, noting whose recording they are by the first. */
+  async function* heard(audio: AudioInput, found: (kind: MediaKind | undefined) => void) {
+    let first = true;
+    for await (const piece of "samples" in audio ? [audio] : audio) {
+      if (first) found(owner.get(sha256Hex(encodeWav(piece))));
+      first = false;
+      yield piece;
+    }
+  }
+  const { id, revision, paid, leavesMachine } = o.transcriber;
   const transcriber: Transcriber = {
-    id: o.transcriber.id,
-    revision: o.transcriber.revision,
-    ...(o.transcriber.paid !== undefined && { paid: o.transcriber.paid }),
-    ...(o.transcriber.leavesMachine !== undefined && {
-      leavesMachine: o.transcriber.leavesMachine,
-    }),
-    ...(detectLanguage !== undefined && {
-      detectLanguage: (audio: Uint8Array) => detectLanguage.call(o.transcriber, audio),
-    }),
+    id,
+    revision,
+    paid,
+    leavesMachine,
     async transcribe(audio, options) {
-      const kind = owner.get(sha256Hex(audio));
+      let kind: MediaKind | undefined;
       const t0 = performance.now();
       try {
-        const segments = await o.transcriber.transcribe(audio, options);
-        if (kind !== undefined) segmentsByKind[kind] += segments.length;
-        return segments;
+        const pieces = heard(audio, (k) => {
+          kind = k;
+        });
+        const transcript = await o.transcriber.transcribe(pieces, options);
+        if (kind !== undefined) segmentsByKind[kind] += transcript.segments.length;
+        return transcript;
       } finally {
         transcribeMs += performance.now() - t0;
       }

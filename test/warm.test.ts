@@ -4,8 +4,10 @@ import { test, type TestContext } from "node:test";
 import { main } from "../src/cli.ts";
 import { lazyEmbedder, lazySpeech } from "../src/lazy-model.ts";
 import { LocalIndex } from "../src/local.ts";
-import { CLAP_MANIFEST, MODEL_MANIFEST, WHISPER_MANIFEST } from "../src/model-manifest.ts";
+import { CLAP_MANIFEST, MODEL_MANIFEST } from "../src/model-manifest.ts";
 import { openClient } from "./helpers/client.ts";
+import { defaultSpeechModel } from "@clockgrove/groveconvert/media";
+import { speechModel } from "../src/speech.ts";
 import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
 import { bearer as key, keys } from "./helpers/access.ts";
@@ -25,7 +27,7 @@ async function serve(t: TestContext) {
     fields: {},
     embedder: lazyEmbedder(MODEL_MANIFEST, "image", load),
     spaces: [lazyEmbedder(CLAP_MANIFEST, "audio", load)],
-    transcriber: lazySpeech(WHISPER_MANIFEST, speech),
+    transcriber: lazySpeech(speechModel(defaultSpeechModel), speech),
   });
   const server = await startServer({ indexes: [index], keys });
   t.after(async () => {

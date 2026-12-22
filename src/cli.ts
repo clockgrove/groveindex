@@ -41,7 +41,7 @@ import {
 } from "./keys.ts";
 import { readSettings } from "./serve-settings.ts";
 import { startServer } from "./server.ts";
-import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
+import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
 import { parseWhere } from "./where.ts";
@@ -419,7 +419,7 @@ export function build(io: Io): Command {
     )
     .option(
       "--speech <id>",
-      `the speech model: ${SPEECH_MODELS.join(" or ")} (default ${DEFAULT_SPEECH_MODEL}); gidx setup records it`,
+      `the speech model: ${speechModelIds.join(" or ")} (default ${defaultSpeechModel}); gidx setup records it`,
     )
     .option(
       "--state <dir>",
@@ -529,7 +529,7 @@ export function build(io: Io): Command {
     if (g.speech !== undefined && !isSpeechModel(g.speech)) {
       throw invalid(
         `Unknown speech model "${g.speech}".`,
-        `Choose one of: ${SPEECH_MODELS.join(", ")}.`,
+        `Choose one of: ${speechModelIds.join(", ")}.`,
       );
     }
     if (

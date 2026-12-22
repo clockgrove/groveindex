@@ -4,7 +4,7 @@
  * documents that are gone. The caller holds the write lock.
  */
 import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
-import { AUDIO_RATE, decodeWav, encodeWav, isWav, toMono48k } from "./audio.ts";
+import { reading, viewSamples } from "./media.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
 import {
@@ -45,7 +45,7 @@ import type {
   LoadHashes,
   Store,
 } from "./store.ts";
-import { gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
+import { type AudioSamples, gated, type Transcriber, transcriberNotNamed } from "./transcriber.ts";
 
 /** The `view` under which a text's vector is cached, and the key suffix of a document's own text row. */
 export const TEXT_VIEW = "#text";
@@ -813,24 +813,42 @@ export async function pendingWork(o: {
   };
 }
 
-const LEAD_S = 30;
+/** Audio views that are pieces of one recording, in time order. */
+interface Recording {
+  /** The view the recording is, when it is one view with no time of its own. */
+  view?: string;
+  pieces: LoadedView[];
+}
 
-/** The document's audio views in order as one 48 kHz mono WAV of up to 30 s; the first view's bytes when none is a WAV. */
-function leadAudio(views: LoadedView[]): Uint8Array {
-  const clips = views
-    .filter((v) => viewKind(v) === "audio" && v.audio?.length)
-    .map((v) => v.audio as Uint8Array);
-  const wavs = clips.filter(isWav);
-  if (wavs.length === 0) return clips[0] as Uint8Array;
-  const lead = new Float32Array(LEAD_S * AUDIO_RATE);
-  let at = 0;
-  for (const wav of wavs) {
-    if (at >= lead.length) break;
-    const samples = toMono48k(decodeWav(wav)).subarray(0, lead.length - at);
-    lead.set(samples, at);
-    at += samples.length;
+/** The document's recordings: every view with a time is a piece of one; each other view is its own. */
+function recordingsOf(views: LoadedView[]): Recording[] {
+  const audio = views.filter((v) => viewKind(v) === "audio" && v.audio?.length);
+  const timed = audio.filter((v) => secondsOf(v.anchor) !== undefined);
+  timed.sort((a, b) => startOf(a.anchor) - startOf(b.anchor));
+  return [
+    ...(timed.length > 0 ? [{ pieces: timed }] : []),
+    ...audio
+      .filter((v) => secondsOf(v.anchor) === undefined)
+      .map((v) => ({ view: v.view, pieces: [v] })),
+  ];
+}
+
+/** The recording's samples, one piece at a time. What a piece repeats of the one before is dropped. */
+async function* samplesOf({ pieces }: Recording): AsyncIterable<AudioSamples> {
+  let heardS = 0;
+  for (const piece of pieces) {
+    checkDeadline();
+    const { samples, sampleRate } = await viewSamples(piece.audio as Uint8Array);
+    const startS = startOf(piece.anchor);
+    const repeated = Math.max(0, Math.round((heardS - startS) * sampleRate));
+    if (repeated >= samples.length) continue;
+    yield {
+      samples: samples.subarray(repeated),
+      sampleRate,
+      startS: startS + repeated / sampleRate,
+    };
+    heardS = startS + samples.length / sampleRate;
   }
-  return encodeWav(lead.subarray(0, at), AUDIO_RATE);
 }
 
 function passageContext(item: SourceDocument, piece: Piece): string {
@@ -921,36 +939,34 @@ async function refreshBatch(
     if (identical(sha256, meta)) continue;
     const pieces = piecesOf(loaded.views, item, fields, model);
     if (o.transcriber && !ownsTranscript(loaded.views)) {
-      let language = o.language;
-      let detected = language !== undefined;
-      for (const v of loaded.views) {
-        if (viewKind(v) !== "audio" || !v.audio?.length) continue;
-        if (gate && gated(gate) && !o.transcriberNamed) {
-          throw transcriberNotNamed(gate);
-        }
-        if (!detected) {
-          detected = true;
-          language = await o.transcriber.detectLanguage?.(leadAudio(loaded.views));
-        }
+      for (const recording of recordingsOf(loaded.views)) {
+        if (gate && gated(gate) && !o.transcriberNamed) throw transcriberNotNamed(gate);
         checkDeadline();
-        const segments = await o.transcriber.transcribe(
-          v.audio,
-          language === undefined ? {} : { language },
+        const { signal } = readOptions();
+        const { segments, audioS } = await reading(() =>
+          (o.transcriber as Transcriber).transcribe(samplesOf(recording), {
+            ...(o.language !== undefined && { language: o.language }),
+            ...(signal && { signal }),
+          }),
         );
-        const base = startOf(v.anchor);
-        segments.forEach((seg, i) => {
+        const { view } = recording;
+        segments.forEach(({ startS, endS, text }, i) => {
           pieces.push({
-            view: `${v.view}#t${i}`,
-            keyView: `${keyPart(v.view)}#t${i}`,
+            view: view === undefined ? `t${i}` : `${view}#t${i}`,
+            keyView: view === undefined ? `#t${i}` : `${keyPart(view)}#t${i}`,
             kind: "transcript",
-            anchor: { startS: base + seg.startS, endS: base + seg.endS },
+            anchor: { startS, endS },
             modality: "text",
-            sha256: sha256Hex(seg.text),
-            content: seg.text,
-            text: seg.text,
+            sha256: sha256Hex(text),
+            content: text,
+            text,
           });
         });
-        const seconds = secondsOf(v.anchor) ?? segments[segments.length - 1]?.endS ?? 0;
+        // The seconds `pending()` counted, so what was asked for is what is reported.
+        const seconds =
+          view === undefined
+            ? recording.pieces.reduce((sum, v) => sum + (secondsOf(v.anchor) ?? 0), 0)
+            : audioS;
         stats.transcribedS += seconds;
         operation()?.add("transcribedS", seconds);
       }

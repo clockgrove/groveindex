@@ -175,14 +175,14 @@ for (const backend of ["local", "json", "server"] as const) {
       media.change("talk/interview", "v2");
       const same = await syncSource(index, media.source);
       assert.equal(same.written, 1);
-      assert.equal(transcriber.calls, 2);
+      assert.equal(transcriber.calls, 1);
       assert.equal(audioSpace.count.audio, 0);
     });
 
     it("transcribes, and reports it, when an audio document is first synced", async () => {
       const { index, transcriber } = await open();
       const result = await syncSource(index, mediaSource().source);
-      assert.equal(transcriber.calls, 2);
+      assert.equal(transcriber.calls, 1);
       assert.equal(result.embeddedAudio, 2);
       assert.equal(result.transcribedS, 20);
     });
