@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { type HostedRerankerName, hostedReranker } from "../src/hosted/reranker.ts";
 import { LocalIndex } from "../src/local.ts";
 import type { Reranker } from "../src/rerank.ts";
@@ -144,4 +145,28 @@ it("ranks as without a reranker when the service fails, however deep it reads", 
   const ranked = async (index: LocalIndex) =>
     (await index.find(query)).hits.map(({ provenance: _, ...hit }) => hit);
   assert.deepEqual(await ranked(failing), await ranked(plain));
+});
+
+it("stops the gateway request when the search is cancelled", async (t) => {
+  const search = new AbortController();
+  let requests = 0;
+  let stopped = false;
+  const fetch = ((_: string, init: RequestInit) => {
+    requests++;
+    return new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        stopped = true;
+        reject(init.signal?.reason);
+      });
+      search.abort();
+    });
+  }) as typeof globalThis.fetch;
+  const index = await openWith(t, hostedReranker("jev", { env, fetch }));
+  await index.put({ id: "a", markdown: "garden plant" });
+  await assert.rejects(index.find({ words: "garden", signal: search.signal }), {
+    code: "deadline_exceeded",
+  });
+  await setImmediate();
+  assert.equal(stopped, true);
+  assert.equal(requests, 1);
 });

@@ -1,4 +1,5 @@
 import type * as Ai from "ai";
+import { readFetch } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import type { Reranker } from "../rerank.ts";
 import { loadPeer } from "./peer.ts";
@@ -64,7 +65,8 @@ export function hostedReranker(
       apiKey,
       // The SDK's own default otherwise: the embeddings route's older address has no decision models.
       ...(options.baseUrl !== undefined && { baseURL: options.baseUrl }),
-      ...(options.fetch && { fetch: options.fetch }),
+      // A cancelled search stops its request, which would be billed.
+      fetch: readFetch(options.fetch),
     });
     const shared = {
       maxRetries: 1,
