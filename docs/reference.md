@@ -1690,6 +1690,8 @@ interface SurfaceOptions {
   language?: string;
   /** Whether the local text models rerank; "bundled" when absent. */
   reranker?: "bundled" | "none";
+  /** What reranks in place of the bundled model. */
+  rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
   convertWith?: string[];
 }

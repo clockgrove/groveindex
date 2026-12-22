@@ -48,6 +48,7 @@ import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
 import { lazyEmbedder, lazySpeech } from "./lazy-model.ts";
 import { loadReranker, loadTextModel } from "./text-model.ts";
+import type { Reranker } from "./rerank.ts";
 import { loadSiglip2 } from "./siglip2.ts";
 import type { Capture } from "./web/capture.ts";
 import { playwrightCapture } from "./web/playwright.ts";
@@ -93,6 +94,8 @@ export interface SurfaceOptions {
   language?: string;
   /** Whether the local text models rerank; "bundled" when absent. */
   reranker?: "bundled" | "none";
+  /** What reranks in place of the bundled model. */
+  rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
   convertWith?: string[];
 }
@@ -258,9 +261,11 @@ export async function openSurfaceIndex(
     ...(o.embedder === "scripted" && { transcriber: new ScriptedTranscriber() }),
     ...audioRest,
     ...(spaces.length > 0 && { spaces }),
-    ...(defaults &&
-      o.reranker !== "none" &&
-      !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
+    ...(o.rerankWith
+      ? { reranker: o.rerankWith }
+      : defaults &&
+        o.reranker !== "none" &&
+        !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields: SURFACE_FIELDS,

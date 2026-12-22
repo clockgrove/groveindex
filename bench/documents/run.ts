@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { syncSource } from "../../src/contract.ts";
 import type { Embedder } from "../../src/embedder.ts";
-import { rerank, type Reranker } from "../../src/rerank.ts";
+import type { Reranker } from "../../src/rerank.ts";
 import { localTextEmbedder, type LocalTextOptions } from "../../src/local-endpoint.ts";
 import { folderSource } from "../../src/folder.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
@@ -100,8 +100,6 @@ export async function prepare(folder: string, fixture: boolean) {
   return { documents, queries, bytes };
 }
 
-export { rerank };
-
 export async function run(
   root: string,
   folder: string,
@@ -115,7 +113,20 @@ export async function run(
   } = {},
 ) {
   const { documents, queries, bytes } = prepared;
+  const { reranker } = options;
+  let reranking = false;
+  let rerankMs = 0;
   const index = await openSurfaceIndex({
+    // The search itself calls it, so what is measured is what a search does. Off, it keeps the order.
+    ...(reranker && {
+      rerankWith: async (query: string, texts: string[]) => {
+        if (!reranking) return texts.map((_, i) => -i);
+        const start = performance.now();
+        const scores = await reranker(query, texts);
+        rerankMs += performance.now() - start;
+        return scores;
+      },
+    }),
     folder,
     index: join(root, "index"),
     embedder: options.embedder,
@@ -137,24 +148,15 @@ export async function run(
     const indexMsPerMB = ((performance.now() - start) * 1_000_000) / bytes;
     for (const { id } of documents)
       if (!converted.has(id)) throw new Error(`${id} was not converted`);
-    const reordered: Hit[][] = [];
     let queryMs = 0;
-    let rerankMs = 0;
     async function measure(mode: "hybrid" | "keyword" | "vector") {
       const rankings: Hit[][] = [];
       const signals = new Set<string>();
       for (const { query } of queries) {
         const before = performance.now();
         const { hits } = await index.find({ words: query, limit: documents.length, mode });
-        if (mode === "hybrid" && options.reranker) queryMs += performance.now() - before;
+        if (mode === "hybrid" && !reranking) queryMs += performance.now() - before;
         options.onRanking?.(hits);
-        if (mode === "hybrid" && options.reranker) {
-          const start = performance.now();
-          const ranked = await rerank(query, hits, options.reranker);
-          reordered.push(ranked);
-          options.onRanking?.(ranked);
-          rerankMs += performance.now() - start;
-        }
         for (const hit of hits) for (const { signal } of hit.signals) signals.add(signal);
         rankings.push(hits.map(({ id, anchor }) => ({ id, anchor })));
       }
@@ -165,6 +167,8 @@ export async function run(
       keyword: await measure("keyword"),
       vector: await measure("vector"),
     };
+    reranking = true;
+    const reranked = reranker && (await measure("hybrid"));
     return {
       ...((options.textEndpoint ||
         (typeof options.embedder === "object" && options.embedder.localEndpoint)) && {
@@ -172,9 +176,9 @@ export async function run(
       }),
       quality: byMode.hybrid.quality,
       byMode,
-      ...(options.reranker && {
+      ...(reranked && {
         meanQueryMs: queryMs / queries.length,
-        rerankedQuality: score(queries, reordered, documents),
+        rerankedQuality: reranked.quality,
         meanAddedMs: rerankMs / queries.length,
       }),
       indexMsPerMB,
