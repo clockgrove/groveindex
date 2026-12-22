@@ -54,7 +54,7 @@ export const operationPath = (collection: string, op: Operation): string =>
 
 export interface ErrorBody {
   error: {
-    code: GroveIndexErrorCode;
+    code: GroveIndexErrorCode | (string & {});
     message: string;
     hint?: string;
     details: Record<string, unknown>;
@@ -95,7 +95,8 @@ const STATUS: Record<GroveIndexErrorCode, number> = {
   internal: 500,
 };
 
-export const statusFor = (code: GroveIndexErrorCode): number => STATUS[code];
+export const statusFor = (code: GroveIndexErrorCode | (string & {})): number =>
+  isErrorCode(code) ? STATUS[code] : 500;
 
 export const isErrorCode = (code: unknown): code is GroveIndexErrorCode =>
   typeof code === "string" && Object.hasOwn(STATUS, code);

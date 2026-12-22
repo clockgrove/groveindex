@@ -4,9 +4,10 @@ export const packageVersion = "0.5.0";
 /** Carries the sender's package version, on each request a client makes and each answer to it. */
 export const VERSION_HEADER = "groveindex-version";
 
-/** Whether two versions share a wire contract, which a minor release can change while the server is a preview. */
+/** Whether two versions share a wire contract: their majors match, and before 1.0 their minors match too. */
 export function compatible(a: string, b: string): boolean {
   const [one, other] = [a, b].map((v) => /^(\d+)\.(\d+)\.\d/.exec(v));
   if (!one || !other) return false;
-  return one[1] === other[1] && one[2] === other[2];
+  if (one[1] !== other[1]) return false;
+  return one[1] !== "0" || one[2] === other[2];
 }

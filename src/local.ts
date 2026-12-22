@@ -1252,6 +1252,11 @@ export class LocalIndex implements Index {
       }),
     );
     const fresh = await freshness;
+    // A build that never finished still holds what a source wrote; `put` alone writes none.
+    const fromSource =
+      !fresh &&
+      builtFrom === null &&
+      (await this.store.sources(this.collection)).some((s) => s.origin !== PUSH_ORIGIN);
     return {
       ...continuation,
       ...(q.merge && {
@@ -1263,7 +1268,15 @@ export class LocalIndex implements Index {
       hits,
       ...(reranked && { reranked }),
       fresh,
-      indexes: [{ collection: this.collection, backend: "local", fresh, builtFrom }],
+      indexes: [
+        {
+          collection: this.collection,
+          backend: "local",
+          fresh,
+          builtFrom,
+          ...(fromSource && { fromSource }),
+        },
+      ],
     };
   }
 

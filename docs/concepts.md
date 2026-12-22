@@ -143,7 +143,7 @@ An index without a source is fresh once any sync has run, unless it is given an 
 
 `gidx` and its MCP server over stdio check the indexed folder. The index is stale when a file was added, removed or renamed since the last sync, or has another size, modification time or [public sidecar](cli.md#gidx-index). The check reads no other file contents and re-indexes nothing. It covers the folder only: not feeds, not web pages, not a changed setting such as `--convert-with`. A server is never compared with a folder.
 
-`gidx find` prints `note: the index is stale; run gidx index.` when the result is not fresh.
+`gidx find` prints `note: the index is stale; run gidx index.` when an index is not fresh and was built from a folder (it has a build head), or holds documents a folder, feed or web run wrote before that run finished (`fromSource` in `find`'s `indexes`). An index filled only by `put`, and the answer to a filtered key or token, get no note.
 
 ## Origins
 
@@ -205,5 +205,7 @@ An empty store has no record until its first write. An existing index with a mis
 ## Versions
 
 GroveIndex follows [semantic versioning](https://semver.org) and is before 1.0. A minor release, such as 0.6.0, can change any part of it. A patch release, such as 0.5.1, keeps a program that uses the exports in the [reference](reference.md), the [command line](cli.md) or the [MCP tools](mcp.md#tools) working. The range `^0.5.0` takes patch releases only.
+
+A client and a server of the same major version work together whatever their minor versions, from 1.0 on. Before 1.0 they need the same minor version. See [the v1 contract](server.md#the-v1-contract).
 
 A release that cannot read an index written by an earlier one stops with `index_format_unsupported`. Then delete the index, `<folder>/.gidx`, and run `gidx index` again.
