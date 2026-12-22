@@ -94,7 +94,7 @@ describe("the search index", () => {
       const refused = (e: unknown) =>
         e instanceof GroveIndexError &&
         e.code === "embedder_changed" &&
-        e.hint === "Rebuild the index: index({ rebuild: true }).";
+        e.hint === "Rebuild the index: `gidx index --rebuild`, or index({ rebuild: true }).";
       await assert.rejects(changed.find({ words: "lantern" }, { also: [index] }), refused);
       await assert.rejects(changed.pending(), refused);
       await assert.rejects(changed.index(), refused);

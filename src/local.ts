@@ -956,7 +956,11 @@ export class LocalIndex implements Index {
   }
 
   async find(q: FindQuery): Promise<FindResult> {
-    return withDeadline(q, () => this.readFind(q));
+    return withDeadline(q, async () => {
+      const result = await this.readFind(q);
+      if (result.hits.length === 0) await this.engine.assertNotElsewhere();
+      return result;
+    });
   }
 
   private async readFind(q: FindQuery): Promise<FindResult> {

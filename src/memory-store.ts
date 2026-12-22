@@ -1,3 +1,4 @@
+import { queryText } from "./portable.ts";
 import { cosine } from "./embedder.ts";
 import type {
   BuiltFrom,
@@ -112,7 +113,9 @@ export class MemoryStore implements Store {
   }
 
   async query(q: StoreQuery): Promise<Hit[]> {
-    const terms = q.text === undefined ? undefined : words(q.text);
+    const text = q.text === undefined ? undefined : queryText(q.text);
+    const terms = text && words([...text.phrases, text.words].join(" "));
+    const phrases = text?.phrases.map((p) => ` ${words(p).join(" ")} `) ?? [];
     const hits: Hit[] = [];
     const trim = () => {
       hits.sort((a, b) => {
@@ -130,6 +133,7 @@ export class MemoryStore implements Store {
         score = cosine(v, q.vector.value);
       } else if (terms) {
         const have = words(row.searchText ?? row.text ?? "");
+        if (!phrases.every((p) => ` ${have.join(" ")} `.includes(p))) continue;
         score = terms.filter((t) => have.includes(t)).length / (terms.length || 1);
         if (!score) continue;
       }

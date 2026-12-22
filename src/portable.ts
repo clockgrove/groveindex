@@ -5,6 +5,20 @@ import { GroveIndexError } from "./errors.ts";
 import type { SourceDocument, ViewKind } from "./source.ts";
 import type { Fields } from "./store.ts";
 
+/** A text query's quoted phrases, and its other words. Neither holds a run without a letter or digit. */
+export function queryText(text: string): { phrases: string[]; words: string } {
+  const hasWord = (s: string) => /[\p{L}\p{N}]/u.test(s);
+  const phrases: string[] = [];
+  const rest = text
+    .replace(/[“”„‟«»]/g, '"')
+    .replace(/"([^"]*)"/g, (_, phrase: string) => {
+      if (hasWord(phrase)) phrases.push(phrase);
+      return " ";
+    })
+    .replaceAll('"', " ");
+  return { phrases, words: hasWord(rest) ? rest : "" };
+}
+
 export function toBase64(bytes: Uint8Array): string {
   if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("base64");
   let text = "";

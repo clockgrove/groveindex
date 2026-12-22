@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/prom
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
+import { queryText } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { LanceCommit } from "./lance-commit.ts";
 import { readLease } from "./lease.ts";
@@ -131,6 +132,24 @@ function tableLayout({ embedders, fields }: CommitLayout) {
     fields: checkFields(fields),
     spaces: embedders.map(({ id, dimension }) => ({ id, dimension, column: vectorColumn(id) })),
   };
+}
+
+/**
+ * A search for these words. Each quoted run is a phrase every match must hold, and the other
+ * words raise its score. Undefined when there is no word to look for.
+ */
+function fullText(text: string, lancedb: typeof Lance): Lance.FullTextQuery | undefined {
+  const { phrases, words: rest } = queryText(text);
+  const { BooleanQuery, MatchQuery, Occur, PhraseQuery } = lancedb;
+  const words = rest ? new MatchQuery(rest, "_searchText") : undefined;
+  if (phrases.length === 0) return words;
+  return new BooleanQuery([
+    ...phrases.map((p): [Lance.Occur, Lance.FullTextQuery] => [
+      Occur.Must,
+      new PhraseQuery(p, "_searchText"),
+    ]),
+    ...(words ? ([[Occur.Should, words]] as [Lance.Occur, Lance.FullTextQuery][]) : []),
+  ]);
 }
 
 export class LanceStore implements Store {
@@ -485,7 +504,7 @@ export class LanceStore implements Store {
           throw new Error("Unknown Lance index");
         if (!(await t.countRows())) return false;
         const { Index } = this.m.lancedb;
-        const config = fts ? Index.fts() : Index.btree();
+        const config = fts ? Index.fts({ withPosition: true }) : Index.btree();
         guard();
         await t.createIndex(payload, { config, replace: true });
       } else throw new Error("Invalid Lance commit operation");
@@ -705,12 +724,10 @@ export class LanceStore implements Store {
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
-      if (q.text.trim() === "" || !(await this.hasIndex(t, "_searchText"))) return [];
+      const search = fullText(q.text, this.m.lancedb);
+      if (search === undefined || !(await this.hasIndex(t, "_searchText"))) return [];
       checkDeadline();
-      let fq = t
-        .query()
-        .fullTextSearch(q.text, { columns: ["_searchText"] })
-        .limit(q.limit);
+      let fq = t.query().fullTextSearch(search).limit(q.limit);
       if (where) fq = fq.where(where);
       const found = (await fq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: o._score as number }));
@@ -772,6 +789,25 @@ export class LanceStore implements Store {
     await t.delete("id IS NOT NULL");
     if (rows.length === 0) return;
     await t.add(this.m.lancedb.makeArrowTable(rows, { schema: this.schemas(EMBEDDER_TABLE) }));
+  }
+
+  /** Whether this collection has documents, and only in tables made for other embedders or fields. */
+  async heldByAnotherLayout(tree: string): Promise<boolean> {
+    if (!(await this.format())) return false;
+    checkDeadline();
+    const names = (await (await this.connection()).tableNames()).filter((n) =>
+      n.startsWith("sources_"),
+    );
+    const holds = async (name: string) => {
+      checkDeadline();
+      const table = await this.table(name, "read");
+      return ((await table?.countRows(`tree = ${sqlString(tree)}`)) ?? 0) > 0;
+    };
+    if (names.includes(this.layout.sourcesName) && (await holds(this.layout.sourcesName)))
+      return false;
+    for (const name of names)
+      if (name !== this.layout.sourcesName && (await holds(name))) return true;
+    return false;
   }
 
   async collections(): Promise<CollectionRecord[]> {
@@ -1121,7 +1157,8 @@ export class LanceStore implements Store {
     if (rows && (await rows.countRows()) > 0) {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
       const { Index } = this.m.lancedb;
-      if (!have.has("_searchText")) await rows.createIndex("_searchText", { config: Index.fts() });
+      if (!have.has("_searchText"))
+        await rows.createIndex("_searchText", { config: Index.fts({ withPosition: true }) });
     }
     for (const name of [
       this.layout.rowsName,
