@@ -39,6 +39,12 @@ export type {
 
 export type { Measure, PassageModel } from "./passages.ts";
 export type { Reranker } from "./rerank.ts";
+export {
+  HOSTED_RERANKERS,
+  type HostedRerankerName,
+  type HostedRerankerOptions,
+  hostedReranker,
+} from "./hosted/reranker.ts";
 export type { IndexFormat } from "./index-format.ts";
 export { cosine, normalize } from "./embedder.ts";
 export { inputsOf } from "./portable.ts";

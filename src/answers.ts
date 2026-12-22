@@ -99,6 +99,7 @@ const hit = z.object({
 const find: z.ZodType<FindResult> = z.object({
   hits: z.array(hit),
   nextCursor: z.string().optional(),
+  reranked: z.object({ by: z.string(), error: z.string().optional() }).optional(),
   fresh: z.boolean(),
   indexes: z.array(indexFreshness),
   merge: z

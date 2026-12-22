@@ -186,7 +186,18 @@ type OpenIndexOptions =
 ### Reranker
 
 ```ts
-type Reranker = (query: string, texts: string[]) => Promise<number[]>;
+/** Scores each text against the query; a higher score ranks first. */
+interface Reranker {
+  (query: string, texts: string[]): Promise<number[]>;
+  /** How many of the leading documents it reorders; 10 when absent. */
+  readonly documents?: number;
+  /** How many passages of each document it reads; 1 when absent. The best one becomes the hit. */
+  readonly passages?: number;
+  /** The service the query and passages are sent to; absent for a local model. */
+  readonly hosted?: {
+    readonly id: string;
+  };
+}
 ```
 
 ## Search, read and write
@@ -491,6 +502,11 @@ interface FindResult {
   };
   nextCursor?: string;
   hits: IndexHit[];
+  /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
+  reranked?: {
+    by: string;
+    error?: string;
+  };
   fresh: boolean;
   indexes: IndexFreshness[];
 }
@@ -2321,11 +2337,36 @@ interface SetupOptions {
 
 ## Hosted embedders
 
+### HOSTED_RERANKERS
+
+```ts
+/** The rerankers served through Vercel AI Gateway, by the name a setting gives. */
+const HOSTED_RERANKERS: {
+    readonly jev: {
+        readonly model: "typesafe-ai/jev-1.16.0";
+        readonly kind: "decision";
+        readonly zeroRetention: true;
+    };
+    readonly voyage: {
+        readonly model: "voyage/rerank-3";
+        readonly kind: "reranking";
+        readonly zeroRetention: false;
+    };
+};
+```
+
 ### hostedEmbedder
 
 ```ts
 /** A hosted embedder: its key comes from the named environment variable, its client is built on first use. */
 function hostedEmbedder(options: HostedOptions): HostedEmbedder;
+```
+
+### hostedReranker
+
+```ts
+/** A reranker on Vercel AI Gateway: each words search sends it the query and the leading documents' passages. */
+function hostedReranker(name: HostedRerankerName, options?: HostedRerankerOptions): Reranker;
 ```
 
 ### HostedDescriptor
@@ -2415,6 +2456,30 @@ interface HostedOptions {
   retention?: Retention;
   /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
   onUsage?: (usage: HostedUsage) => void;
+}
+```
+
+### HostedRerankerName
+
+```ts
+type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
+```
+
+### HostedRerankerOptions
+
+```ts
+interface HostedRerankerOptions {
+  /** The environment variable holding the Vercel AI Gateway key; `AI_GATEWAY_API_KEY` when absent. */
+  keyEnv?: string;
+  /** `"zero"` (default) asks for zero data retention. Voyage offers none there and needs `"provider-terms"`. */
+  retention?: Retention;
+  /** How long to wait for the scores, in milliseconds; 5,000 when absent. */
+  timeoutMs?: number;
+  env?: Record<string, string | undefined>;
+  fetch?: typeof fetch;
+  baseUrl?: string;
+  /** Called after each request with the dollars the gateway reported, if it did. */
+  onUsage?: (usage: { model: string; count: number; usd?: number }) => void;
 }
 ```
 
@@ -3984,6 +4049,7 @@ interface TenantOptions
     | "language"
     | "convertWith"
     | "reranker"
+    | "rerankWith"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in

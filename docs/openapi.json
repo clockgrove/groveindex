@@ -1730,6 +1730,18 @@
           "nextCursor": {
             "type": "string"
           },
+          "reranked": {
+            "type": "object",
+            "properties": {
+              "by": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": ["by"]
+          },
           "fresh": {
             "type": "boolean"
           },
