@@ -6,7 +6,7 @@
 import { checkDeadline, publishChanges, readOptions } from "./deadline.ts";
 import { reading, viewSamples } from "./media.ts";
 import { unknownLanguage } from "./speech.ts";
-import { plainDocument } from "./canonical.ts";
+import { plainDocument, wrapMarkdown } from "./canonical.ts";
 import { GroveIndexError } from "./errors.ts";
 import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from "./canary.ts";
 import {
@@ -267,6 +267,8 @@ interface Piece {
   passage?: { sha256: string; content: string };
   /** Original passage text. */
   text: string;
+  /** Whether `text` is Markdown, whose plain text is `content`. */
+  markdown?: true;
   /** An image's width times height, as the view says. */
   pixels?: number;
   /** An audio or video view's length in seconds, as the view says. */
@@ -297,10 +299,11 @@ function piecesOf(
       sha256: viewSha256(v),
       content:
         modality === "text"
-          ? (v.text ?? "")
+          ? (v.plain ?? v.text ?? "")
           : ((modality === "image" ? v.image : modality === "audio" ? v.audio : v.video) ??
             (counting ? new Uint8Array() : undefined)),
       text: modality === "text" ? (v.text ?? "") : text,
+      ...(modality === "text" && v.plain !== undefined && { markdown: true }),
       ...(v.pixels !== undefined && { pixels: v.pixels }),
       ...(v.seconds !== undefined && { seconds: v.seconds }),
     };
@@ -909,25 +912,24 @@ function preparePassages(
   return pieces.flatMap((piece): Piece[] => {
     if (piece.modality !== "text") return [piece];
     const label = passageContext(item, piece);
-    const input = passageInput(model, label, piece.text);
+    const input = passageInput(model, label, piece.content as string);
     if (model.count(input) <= model.window) {
       return [{ ...piece, context: label, passage: { content: input, sha256: sha256Hex(input) } }];
     }
     const [title = "", ...path] = label.split(" › ");
-    return passages(plainDocument(piece.text), [title, ...path], model).map(
-      ({ plain: text, context }, i) => {
-        const content = passageInput(model, context, text);
-        return {
-          ...piece,
-          keyView: i === 0 ? piece.keyView : `${piece.keyView}#p${i}`,
-          text,
-          context,
-          content: text,
-          sha256: sha256Hex(text),
-          passage: { content, sha256: sha256Hex(content) },
-        };
-      },
-    );
+    const document = (piece.markdown ? wrapMarkdown : plainDocument)(piece.text);
+    return passages(document, [title, ...path], model).map(({ plain, text, context }, i) => {
+      const content = passageInput(model, context, plain);
+      return {
+        ...piece,
+        keyView: i === 0 ? piece.keyView : `${piece.keyView}#p${i}`,
+        text: piece.markdown ? text : plain,
+        context,
+        content: plain,
+        sha256: sha256Hex(plain),
+        passage: { content, sha256: sha256Hex(content) },
+      };
+    });
   });
 }
 

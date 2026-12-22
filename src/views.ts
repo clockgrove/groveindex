@@ -53,9 +53,16 @@ export function viewsOf(
   const places = cut.map((p) => ({ ...p, anchor: passageAnchor(p) }));
   let cells = 0;
   let texts = 0;
-  for (const { plain, context, anchor } of places) {
+  for (const { text, plain, context, anchor } of places) {
     const view = anchor && "sheet" in anchor ? `r${cells++}` : `m${texts++}`;
-    views.push({ view, kind: "text", text: plain, context, ...(anchor && { anchor }) });
+    views.push({
+      view,
+      kind: "text",
+      text,
+      ...(plain !== text && { plain }),
+      context,
+      ...(anchor && { anchor }),
+    });
   }
 
   let m = 0;

@@ -1193,6 +1193,8 @@ interface SyncView {
   audio?: string;
   video?: string;
   text?: string;
+  /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
+  plain?: string;
   vectors?: Record<string, number[]>;
 }
 ```
@@ -1427,6 +1429,8 @@ interface LoadedView {
   audio?: Uint8Array;
   video?: Uint8Array;
   text?: string;
+  /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
+  plain?: string;
   /** Title and headings that fit alongside this passage. Empty suppresses inferred context. */
   context?: string;
   /** An image's width times height when the caller already read it; otherwise read from `image`'s header. */

@@ -2700,6 +2700,12 @@
                           "text": {
                             "type": "string"
                           },
+                          "plain": {
+                            "type": "string"
+                          },
+                          "context": {
+                            "type": "string"
+                          },
                           "vectors": {
                             "type": "object",
                             "propertyNames": {
@@ -3123,6 +3129,12 @@
                             "type": "string"
                           },
                           "text": {
+                            "type": "string"
+                          },
+                          "plain": {
+                            "type": "string"
+                          },
+                          "context": {
                             "type": "string"
                           },
                           "vectors": {

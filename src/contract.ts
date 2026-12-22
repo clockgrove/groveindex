@@ -112,6 +112,8 @@ export interface SyncView {
   audio?: string;
   video?: string;
   text?: string;
+  /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
+  plain?: string;
   vectors?: Record<string, number[]>;
 }
 
@@ -992,6 +994,7 @@ function syncView(v: LoadedView, withMedia: boolean): SyncView {
   if (withMedia && v.audio !== undefined) out.audio = toBase64(v.audio);
   if (withMedia && v.video !== undefined) out.video = toBase64(v.video);
   if (v.text !== undefined) out.text = v.text;
+  if (v.plain !== undefined) out.plain = v.plain;
   if (v.context !== undefined) out.context = v.context;
   return out;
 }

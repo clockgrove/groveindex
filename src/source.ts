@@ -62,6 +62,8 @@ export interface LoadedView {
   audio?: Uint8Array;
   video?: Uint8Array;
   text?: string;
+  /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
+  plain?: string;
   /** Title and headings that fit alongside this passage. Empty suppresses inferred context. */
   context?: string;
   /** An image's width times height when the caller already read it; otherwise read from `image`'s header. */
@@ -156,7 +158,7 @@ export const viewKind = (v: LoadedView): ViewKind => v.kind ?? "image";
 
 /** The view's hash: its `sha256`, else that of its image, audio or text (of no bytes when it has none). */
 export const viewSha256 = (v: LoadedView): string =>
-  v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.video ?? v.text ?? new Uint8Array());
+  v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.video ?? v.plain ?? v.text ?? new Uint8Array());
 
 /** The sha256 of a document's id, uri, text and field values: what decides whether its rows need rewriting. */
 export function documentMeta(doc: SourceDocument, fields: Fields): string {

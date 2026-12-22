@@ -130,33 +130,16 @@ function bad(what: string, details: Record<string, unknown>): GroveIndexError {
 
 type Cue = Pick<TranscriptSegment, "startS" | "endS" | "text">;
 
-/** The cues of a WebVTT or SubRip body, read by GroveConvert as plain text. */
+/** A timed transcript's cues, read by GroveConvert as plain text. */
 async function parseCues(body: string, url: string, type?: "vtt" | "srt"): Promise<Cue[]> {
   try {
     return await captionsOf(body, type);
   } catch (cause) {
-    throw bad(`The transcript ${url} is not WebVTT or SubRip.`, { url, error: String(cause) });
+    throw bad(`The transcript ${url} is not WebVTT, SubRip or podcast JSON.`, {
+      url,
+      error: String(cause),
+    });
   }
-}
-
-function parseJsonCues(body: string, url: string): Cue[] {
-  let parsed: Loose;
-  try {
-    parsed = JSON.parse(body);
-  } catch (cause) {
-    throw bad(`The transcript ${url} is not valid JSON.`, { url, error: String(cause) });
-  }
-  const segments: unknown = parsed?.segments;
-  if (!Array.isArray(segments)) throw bad(`The transcript ${url} has no segments.`, { url });
-  const cues: Cue[] = [];
-  for (const s of segments as Loose[]) {
-    const startS = Number(s?.startTime);
-    const endS = Number(s?.endTime);
-    const text = typeof s?.body === "string" ? htmlToText(s.body) : "";
-    if (Number.isFinite(startS) && Number.isFinite(endS) && text !== "")
-      cues.push({ startS, endS, text });
-  }
-  return cues;
 }
 
 /** How a transcript is read: `vtt`, `srt` and `json` are timed, anything else is plain text. */
@@ -312,12 +295,14 @@ export function feedSource(o: FeedSourceOptions): Source {
     if (pick) {
       const got = await cache.get(pick.t.url, { maxBytes: MAX_BYTES });
       const text = Buffer.from(await cache.read(got)).toString("utf8");
-      // Some feeds mark a transcript as captions without saying which kind.
-      const unnamed = pick.t.rel === "captions" && rank(pick) === 3;
-      const json = unnamed ? text.trimStart().startsWith("{") : pick.kind === "json";
-      const cues = json
-        ? parseJsonCues(text, pick.t.url)
-        : await parseCues(text, pick.t.url, unnamed ? undefined : (pick.kind as "vtt" | "srt"));
+      // GroveConvert tells JSON by its shape, and so captions whose kind the feed does not say.
+      const named =
+        VTT_TYPES.includes(mimeType(pick.t.type)) || SRT_TYPES.includes(mimeType(pick.t.type));
+      const cues = await parseCues(
+        text,
+        pick.t.url,
+        named ? (pick.kind as "vtt" | "srt") : undefined,
+      );
       return {
         hashes: [got.sha256],
         views: cues.map((c, i) => ({

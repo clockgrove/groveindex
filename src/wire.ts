@@ -71,6 +71,8 @@ const syncDocument = z.object({
           audio: z.string().optional(),
           video: z.string().optional(),
           text: z.string().optional(),
+          plain: z.string().optional(),
+          context: z.string().optional(),
           vectors: vectorsBySpace.optional(),
         }),
       ),

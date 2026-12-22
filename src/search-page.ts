@@ -1,4 +1,3 @@
-import { markdownToText } from "@clockgrove/groveconvert";
 import type { FindQuery, StoredText, TextRequest } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
@@ -133,31 +132,27 @@ function overlapOf(before: string, next: string): number {
  * begins. With `overlaps`, neighbouring passages may repeat a few words, which are kept once.
  */
 export function joinText(rows: Row[], overlaps: boolean): { text: string; starts: number[] } {
-  // A document's own text already holds its passages, which are plain where that text is Markdown.
+  // A document's own text already holds its passages.
   const own = rows[0] && isDocumentTextRow(rows[0]) ? rows[0].text! : undefined;
-  const plain = own === undefined || rows.length === 1 ? undefined : markdownToText(own);
   let text = rows[0]?.text ?? "";
   let from = 0;
-  let fromPlain = 0;
   const starts = rows.map((row, i) => {
     if (i === 0) return 0;
     const next = row.text!;
-    const inside = own === undefined ? -1 : own.indexOf(next, from);
-    if (inside >= 0) {
-      from = inside;
-      return inside;
-    }
-    const at = plain?.indexOf(next, fromPlain) ?? -1;
-    if (own !== undefined && at >= 0) {
-      fromPlain = at;
-      const [word = ""] = /[\p{L}\p{N}]+/u.exec(next) ?? [];
-      from = Math.max(from, own.indexOf(word, from));
-      return from;
+    if (own !== undefined) {
+      let at = own.indexOf(next, from);
+      // A passage that continues a table starts with the table's header, which stands further up.
+      if (at < 0) at = own.indexOf(next.split("\n").slice(2).join("\n") || next, from);
+      if (at >= 0) {
+        from = at;
+        return at;
+      }
     }
     const before = rows[i - 1]!;
     const same = JSON.stringify(before.anchor) === JSON.stringify(row.anchor);
     const repeated = overlaps && same ? overlapOf(before.text!, next) : 0;
-    if (repeated === 0) text += "\n\n";
+    // A passage that the next one continues ends with the space or line break between them.
+    if (repeated === 0 && !/\s$/.test(before.text!)) text += "\n\n";
     const start = text.length - repeated;
     text += next.slice(repeated);
     return start;

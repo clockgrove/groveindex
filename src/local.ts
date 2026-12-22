@@ -472,8 +472,10 @@ export class LocalIndex implements Index {
           const seconds = mediaSeconds(fromBase64(v[kind]));
           if (seconds !== undefined) view.seconds = seconds;
         }
-        if (kind === "text") view.text = v.text ?? "";
-        else {
+        if (kind === "text") {
+          view.text = v.text ?? "";
+          if (v.plain !== undefined) view.plain = v.plain;
+        } else {
           const bytes =
             withImages && v[kind] !== undefined ? fromBase64(v[kind]) : new Uint8Array();
           view[kind] = bytes;

@@ -31,6 +31,23 @@ function labelOf(labels: string[], model?: PassageModel): string {
 }
 
 /**
+ * A piece's Markdown, with the header its table began with. Where the next piece goes on in the same
+ * paragraph, list or code, the space or line break between them is kept, so the two join as they were.
+ */
+function markdownOf(document: CanonicalDocument, piece: Chunk, next: Chunk | undefined): string {
+  const { header, start } = piece;
+  const text = piece.text.trimEnd();
+  if (header !== undefined) {
+    return `${header}\n${header.replace(/(?:\\.|[^\\|])+/g, " --- ")}\n${text}`;
+  }
+  if (!next || piece.path.length > 0 || next.path.length > 0 || next.header !== undefined) {
+    return text;
+  }
+  const between = document.markdown.slice(start, next.start).slice(text.length);
+  return /^(?:[ \t]+|[ \t]*\r?\n)$/.test(between) ? text + between : text;
+}
+
+/**
  * A document's pieces, cut by GroveConvert to fit the model's window with their title and headings, or
  * at its usual length without a model. `titles` go before the headings.
  */
@@ -59,8 +76,13 @@ export function passages(
       },
     );
     return chunks
-      .filter(({ plain }) => plain.trim() !== "")
-      .map((c) => ({ ...c, context: contextOf(c.headings) }));
+      .map((c, i) => ({
+        ...c,
+        text: markdownOf(document, c, chunks[i + 1]),
+        plain: c.plain.trim(),
+        context: contextOf(c.headings),
+      }))
+      .filter(({ plain }) => plain !== "");
   } catch (cause) {
     if (!(cause instanceof ConvertError)) throw cause;
     throw new GroveIndexError(
