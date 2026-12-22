@@ -1127,7 +1127,8 @@ export function build(io: Io): Command {
             if (context.length > 0) context.push("");
             return [`${h.rank}. ${h.id}  ${h.score.toFixed(4)}${where}`, ...passages, ...context];
           });
-          if (!r.fresh) lines.push("note: the index is stale; run `gidx index`.");
+          if (r.indexes.some((i) => !i.fresh && i.builtFrom !== null))
+            lines.push("note: the index is stale; run `gidx index`.");
           print(g, r, lines.join("\n"));
         } finally {
           await closeIndex(index);
