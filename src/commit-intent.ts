@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { PutObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
+import { S3ServiceException } from "@aws-sdk/client-s3";
 import type { Connection, Table } from "@lancedb/lancedb";
 import { z } from "zod";
 import {
@@ -12,7 +12,7 @@ import {
 } from "./index-format.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type S3Lease, s3Root } from "./lease.ts";
-import { readS3Object } from "./s3-read.ts";
+import { putS3Object, readS3Object } from "./s3-request.ts";
 
 const maxBytes = 64 * 1024 * 1024;
 const head = "_groveindex/checkpoint.json";
@@ -241,16 +241,12 @@ export class CommitJournal {
     const Body = Buffer.isBuffer(value) ? value : JSON.stringify(value);
     if (Buffer.byteLength(Body) > maxBytes) throw new Error("S3 checkpoint exceeds 64 MiB");
     await this.lease.beforeStep(this.epoch);
-    const { client, target } = this.root;
-    const { ETag } = await client.send(
-      new PutObjectCommand({
-        ...target(key),
-        Body,
-        ...(etag ? { IfMatch: etag } : { IfNoneMatch: "*" }),
-      }),
-      { abortSignal: AbortSignal.timeout(5_000) },
-    );
-    if (!ETag || !this.lease.remainingMs(this.epoch)) throw new Error("Unconfirmed S3 commit");
+    const confirm = () => {
+      if (!this.lease.remainingMs(this.epoch)) throw new Error("Unconfirmed S3 commit");
+    };
+    const ETag = await putS3Object(this.root, key, Body, { match: etag, check: confirm });
+    confirm();
+    if (!ETag) throw new Error("Unconfirmed S3 commit");
     return ETag;
   }
 
