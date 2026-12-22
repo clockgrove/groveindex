@@ -7,7 +7,7 @@ Every failure is a `GroveIndexError` with a stable `code`, a `message`, a `hint`
 - **HTTP:** the status below and `{ "error": { "code", "message", "hint", "details" } }`. The GroveIndex client rethrows it unchanged.
 - **MCP:** a tool result with `isError: true` and the same `error` object.
 
-A server of a later version can send a code not in this table. The client passes it on unchanged with its message, hint and details. Treat it by its HTTP status.
+A server of a later version can send a code not in this table. Over HTTP, treat it by its status. The client passes it on unchanged with its message, hint and details but not the status, so a client user goes by its message and hint.
 
 An unexpected failure that is not a `GroveIndexError` shows as code `internal` on the command line, in MCP and over HTTP. From the library it arrives as the error it is.
 
