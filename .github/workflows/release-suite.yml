@@ -22,11 +22,12 @@ env:
 
 jobs:
   platforms:
-    name: check and test (${{ matrix.os }})
+    name: check and test (${{ matrix.os }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04, macos-26, windows-2025]
+        part: [1/3, 2/3, 3/3]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -52,7 +53,7 @@ jobs:
         run: corepack pnpm check
 
       - name: Test
-        run: corepack pnpm test
+        run: corepack pnpm test:part ${{ matrix.part }} "test/**/*.test.ts"
 
   newest-sdks:
     name: newest hosted SDKs
