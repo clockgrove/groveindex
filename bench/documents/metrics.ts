@@ -4,7 +4,8 @@ import { mean, reciprocalRank } from "../metrics.ts";
 export interface Query {
   kind: string;
   query: string;
-  answers: { id: string; anchor: Anchor }[];
+  /** `quotes` are the words of the document that answer it: a text answers it when it holds them all. */
+  answers: { id: string; anchor: Anchor; quotes?: string[] }[];
 }
 
 export interface Hit {

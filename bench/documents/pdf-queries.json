@@ -7,7 +7,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["be assigned to one of 16 MIDI channels"]
       }
     ]
   },
@@ -19,7 +20,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["holds over 110,000 notes"]
       }
     ]
   },
@@ -31,7 +33,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["automatically repeats any held notes at a pre-selected rhythmic value"]
       }
     ]
   },
@@ -43,7 +46,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["only all timing errors corrected"]
       }
     ]
   },
@@ -55,7 +59,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["simply press RECORD and PLAY"]
       }
     ]
   },
@@ -67,7 +72,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["simply hold ERASE and press"]
       }
     ]
   },
@@ -79,7 +85,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["copy all the parts into a new sequence"]
       }
     ]
   },
@@ -91,7 +98,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["One or all tracks may be TRANSPOSED at the touch of a key"]
       }
     ]
   },
@@ -103,7 +111,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["existing notes are not erased while recording"]
       }
     ]
   },
@@ -115,7 +124,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["Optional SMPTE time code synchronization"]
       }
     ]
   },
@@ -127,7 +137,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["velocity, aftertouch,", "sustain pedal"]
       }
     ]
   },
@@ -139,7 +150,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["insert a copy of the"]
       }
     ]
   },
@@ -151,7 +163,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["up to 999 bars"]
       }
     ]
   },
@@ -163,7 +176,8 @@
         "id": "linn.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["set the last few bars to repeat infinitely"]
       }
     ]
   },
@@ -175,7 +189,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["use with desc() to order from high to low"]
       }
     ]
   },
@@ -187,7 +202,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["Randomly select rows"]
       }
     ]
   },
@@ -199,7 +215,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["starts_with(match)"]
       }
     ]
   },
@@ -211,7 +228,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["pull("]
       }
     ]
   },
@@ -223,7 +241,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["Move columns to new position"]
       }
     ]
   },
@@ -235,7 +254,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["Remove rows with", "duplicate values"]
       }
     ]
   },
@@ -247,7 +267,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["that have a match in y", "that do not have a match in y"]
       }
     ]
   },
@@ -259,7 +280,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["Retain all c v 3 NA values, all rows"]
       }
     ]
   },
@@ -271,7 +293,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["rownames_to_column(var = \"C\")"]
       }
     ]
   },
@@ -283,7 +306,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["lag() - offset elements by 1"]
       }
     ]
   },
@@ -295,7 +319,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["coalesce() - first non-NA values by"]
       }
     ]
   },
@@ -307,7 +332,8 @@
         "id": "data-transformation.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["Returns tables one on top of the other as a single table"]
       }
     ]
   },
@@ -319,7 +345,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["Saves last plot as 5' x 5' file named"]
       }
     ]
   },
@@ -331,7 +358,10 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": [
+          "geom_violin(scale = \"area\") x, y, alpha, color, fill, group, linetype, size, weight"
+        ]
       }
     ]
   },
@@ -343,7 +373,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["geom_hline(aes(yintercept = lat))"]
       }
     ]
   },
@@ -355,7 +386,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["geom_hex("]
       }
     ]
   },
@@ -367,7 +399,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["geom_ribbon(aes(ymin = unemploy - 900, ymax = unemploy + 900))"]
       }
     ]
   },
@@ -379,7 +412,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["geom_label(aes(label = cty))"]
       }
     ]
   },
@@ -391,7 +425,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["Facet into rows based on year"]
       }
     ]
   },
@@ -403,7 +438,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["scale_fill_brewer(palette = \"Blues\")"]
       }
     ]
   },
@@ -415,7 +451,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["New x axis label"]
       }
     ]
   },
@@ -427,7 +464,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["Flip cartesian coordinates by switching x and y aesthetic mappings"]
       }
     ]
   },
@@ -439,7 +477,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["Add random noise to X and Y position of each element to avoid overplotting"]
       }
     ]
   },
@@ -451,7 +490,8 @@
         "id": "data-visualization.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["Polar coordinates"]
       }
     ]
   },
@@ -463,7 +503,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["dmy(\"4th of July '99\")"]
       }
     ]
   },
@@ -475,7 +516,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["Is it a leap year?"]
       }
     ]
   },
@@ -487,7 +529,11 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": [
+          "Get the same date-time in a new time zone",
+          "Get the same clock time in a new time zone"
+        ]
       }
     ]
   },
@@ -499,7 +545,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["Is it daylight savings?"]
       }
     ]
   },
@@ -511,7 +558,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["Is it in the am?"]
       }
     ]
   },
@@ -523,7 +571,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 1
-        }
+        },
+        "quotes": ["ISO 8601 week"]
       }
     ]
   },
@@ -535,7 +584,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["add_with_rollback(jan31, months(1), roll_to_first = TRUE)"]
       }
     ]
   },
@@ -547,7 +597,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["track changes in clock times", "track the passage of"]
       }
     ]
   },
@@ -559,7 +610,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["period_to_seconds(x) Convert a period to"]
       }
     ]
   },
@@ -571,7 +623,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["Do two intervals share a boundary?"]
       }
     ]
   },
@@ -583,7 +636,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["Reverse the direction of an"]
       }
     ]
   },
@@ -595,7 +649,8 @@
         "id": "lubridate.pdf",
         "anchor": {
           "page": 2
-        }
+        },
+        "quotes": ["int_shift(i, days(-1))"]
       }
     ]
   }
