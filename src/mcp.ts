@@ -195,7 +195,14 @@ const putDocument = wirePutDocument
   })
   .strict();
 
-export function createMcpServer(ctx: McpContext): McpServer {
+/**
+ * Whether a server over stdio parses files in the sandbox, which only Linux has. Elsewhere it reads
+ * its user's own folder as `gidx index` does: in the user's own process, with the user's access.
+ */
+export const sandboxesStdio = (platform: NodeJS.Platform = process.platform): boolean =>
+  platform === "linux";
+
+export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpServer {
   const server = new McpServer({ name: "GroveIndex", version: packageVersion });
   let opened: Promise<Index> | undefined;
   const index = () => {
@@ -206,7 +213,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
   const device = currentDevice();
   const run = async (f: () => Promise<Record<string, unknown>>) => {
     try {
-      return ok(await serverScope(() => withDevice(device, f)));
+      const call = () => withDevice(device, f);
+      return ok(await (sandbox ? serverScope(call) : call()));
     } catch (e) {
       return failure(e);
     }
@@ -719,7 +727,8 @@ export function createMcpServer(ctx: McpContext): McpServer {
 }
 
 export async function serveMcpStdio(ctx: McpContext): Promise<void> {
-  await createMcpServer(ctx).connect(new StdioServerTransport());
+  const server = createMcpServer(ctx, { sandbox: sandboxesStdio() });
+  await server.connect(new StdioServerTransport());
 }
 
 /** A stateless Streamable HTTP handler: each request gets its own server and transport. */

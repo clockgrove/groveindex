@@ -50,6 +50,8 @@ All [catalogued Workers AI models](hosted.md#cloudflare-workers-ai) list zero da
 
 ## Media parsing
 
+This section covers HTTP requests on every platform, and MCP over stdio on Linux. On macOS and Windows, which lack this sandbox, `gidx mcp` over stdio parses files as `gidx index` does: in processes with your own user's access. Index only folders and pages you would open yourself.
+
 When an HTTP request or an MCP tool needs FFmpeg, the server reads the media and keeps storage credentials and signing keys in the parent process. FFmpeg runs as a non-root user with an empty environment, private temporary files and no network access. The kernel limits each process to 2 GiB of address space, including when the server uses the static Linux build from setup. See [the server requirements](server.md#ffmpeg-sandbox).
 
 Every FFmpeg invocation allows only the `file` and `pipe` protocols. A playlist can still refer to local files. The server sandbox limits which files FFmpeg can see. Standalone local commands run FFmpeg with an empty environment and the same protocol list, but can read files accessible to the local user.
@@ -62,4 +64,4 @@ The parent decodes UTF-8 and adds metadata to pushed plain text and Markdown and
 
 For [built-in web capture](server.md#web-capture), the server fetches the main document, following redirects. The browser runs in a separate non-root sandbox with an empty environment, private temporary storage and no network access. A page cannot cause the browser to contact another host or request more resources from the original host. Application-supplied capture implementations run with the parent's access.
 
-Standalone local conversion and browser capture run outside this sandbox. During standalone capture a web page can load additional resources.
+Standalone local conversion and browser capture, and MCP over stdio on macOS and Windows, run outside this sandbox. During standalone capture a web page can load additional resources.

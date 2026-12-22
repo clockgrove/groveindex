@@ -8,6 +8,8 @@ Every [global option](cli.md#global-options) works with `gidx mcp`. `--public` a
 
 ### Local
 
+On macOS and Windows, `gidx mcp` reads files as `gidx index` does. On Linux it parses them in a [sandbox](server.md#ffmpeg-sandbox), which needs Bubblewrap and a user other than root. A file the sandbox could not start for is listed in the `unread` of the `index` result.
+
 `gidx mcp --folder <dir>` serves the folder over stdio. Claude Desktop (`claude_desktop_config.json`), Cursor (`.cursor/mcp.json`), Windsurf and most other clients take this `mcpServers` form:
 
 ```json
