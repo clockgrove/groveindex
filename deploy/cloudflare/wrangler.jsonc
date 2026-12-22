@@ -42,7 +42,7 @@
     // A second, text space from a hosted embedder.
     "GROVEINDEX_SPACE": "",
     "GROVEINDEX_SPACE_DIMENSION": "",
-    // bundled or none.
+    // bundled, none, jev or voyage.
     "GROVEINDEX_RERANKER": "",
     // whisper-large-v3-turbo for recordings in a language other than the European ones.
     "GROVEINDEX_SPEECH": "",

@@ -28,6 +28,7 @@ import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { localTextEmbedder } from "./local-endpoint.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
+import { HOSTED_RERANKERS, type HostedRerankerName, hostedReranker } from "./hosted/reranker.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
@@ -90,6 +91,7 @@ interface Globals extends SurfaceOptions {
   spaceKeyEnv?: string;
   spaceDimension?: string;
   spaceRegion?: string;
+  rerankerKeyEnv?: string;
   allowRetention?: boolean;
 }
 
@@ -278,7 +280,6 @@ interface SetupFlags {
 interface ServeFlags extends BlobFlags, StoreFlags {
   config?: string;
   configJson?: string;
-  reranker?: "bundled" | "none";
   host?: string | true;
   port?: string;
   allowRoot?: string[];
@@ -332,6 +333,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     language: o.language,
     convertWith: o.convertWith,
     reranker: o.reranker,
+    rerankWith: o.rerankWith,
     keys: config.keys,
     signingKeys: config.signingKeys,
     metricsKeys: config.metricsKeys,
@@ -454,6 +456,18 @@ export function build(io: Io): Command {
     .option("--space-key-env <name>", "environment variable holding the hosted space's key")
     .option("--space-dimension <n>", "the hosted space's vector dimension")
     .option("--space-region <region>", "the hosted space's region")
+    .addOption(
+      new Option(
+        "--reranker <name>",
+        "what reorders the best hits of a words search; jev and voyage send the query and passages to Vercel AI Gateway",
+      )
+        .choices(["bundled", "none", ...Object.keys(HOSTED_RERANKERS)])
+        .default("bundled"),
+    )
+    .option(
+      "--reranker-key-env <name>",
+      "environment variable holding the Vercel AI Gateway key (default AI_GATEWAY_API_KEY)",
+    )
     .option("--text-url <url>", "OpenAI-compatible local embeddings base URL, including /v1")
     .option("--text-model <name>", "model served at --text-url instead of MiniLM")
     .option("--text-key-env <name>", "environment variable holding the text server's key")
@@ -572,6 +586,24 @@ export function build(io: Io): Command {
             : parseCount("--text-dimension", g.textDimension),
         allowPublic: g.allowPublicText,
       };
+    }
+    const reranker = g.reranker as string | undefined;
+    if (reranker !== undefined && Object.hasOwn(HOSTED_RERANKERS, reranker)) {
+      if (g.server !== undefined) throw invalid(`--reranker ${reranker} applies to a local index.`);
+      try {
+        g.rerankWith = hostedReranker(reranker as HostedRerankerName, {
+          ...(g.rerankerKeyEnv !== undefined && { keyEnv: g.rerankerKeyEnv }),
+          retention: g.allowRetention === true ? "provider-terms" : "zero",
+        });
+      } catch (e) {
+        if (e instanceof GroveIndexError && e.details.option === "retention") {
+          throw invalid(
+            `The reranker ${reranker} keeps data under its service's own retention terms; pass --allow-retention.`,
+            "--allow-retention accepts the service's retention terms in place of zero data retention.",
+          );
+        }
+        throw e;
+      }
     }
     const name: unknown = g.embedder;
     if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
@@ -1359,11 +1391,6 @@ export function build(io: Io): Command {
   )
     .option("--config <file>", "server JSON with keys and optional signingKeys")
     .option("--config-json <json>", "the same JSON itself, to pass as a secret in the environment")
-    .addOption(
-      new Option("--reranker <name>", "reorders the best text hits of the local models")
-        .choices(["bundled", "none"])
-        .default("bundled"),
-    )
     .option(
       "--host [host]",
       "listen on this address (default 127.0.0.1), or all interfaces with bare --host",

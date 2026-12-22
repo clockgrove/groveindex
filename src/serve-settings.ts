@@ -7,11 +7,12 @@ import { packageVersion } from "./version.ts";
 const NOT_SETTINGS = new Set(["--help", "--json", "--key-env", "--server", "--version"]);
 const REPEATABLE = new Set(["--allow-root", "--blob-credential", "--store-credential"]);
 
-/** Where a hosted space's key is read when no `--*-key-env` names a variable. */
+/** Where a hosted service's key is read when no `--*-key-env` names a variable. */
 const KEYS = {
   embedderKeyEnv: "GROVEINDEX_EMBEDDER_KEY",
   spaceKeyEnv: "GROVEINDEX_SPACE_KEY",
   textKeyEnv: "GROVEINDEX_TEXT_KEY",
+  rerankerKeyEnv: "GROVEINDEX_RERANKER_KEY",
 } as const;
 
 /** The image a slim one names when it lacks a model. */

@@ -20,6 +20,25 @@ MiniLM converts words and passages to 384-dimensional unit vectors. Each [passag
 
 The default local reranker is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes). It scores the query and each candidate passage together, after the document, media and full-text rankings have been combined. [Reranking the first ten hits](concepts.md#how-a-search-ranks) raised mean reciprocal rank on the [document bench](bench.md#document-bars) from 0.7051 to 0.7925. It added an average of 218 ms per query on the test CPU. The reranker runs at query time and stores no vectors.
 
+### Hosted rerankers
+
+A hosted reranker on [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) replaces the local one when you name it:
+
+| Name     | Model                    | Data retention                            |
+| -------- | ------------------------ | ----------------------------------------- |
+| `jev`    | `typesafe-ai/jev-1.16.0` | Zero by default                           |
+| `voyage` | `voyage/rerank-3`        | The provider's own terms; must be allowed |
+
+```sh
+export AI_GATEWAY_API_KEY=...
+gidx find "when does the lease end" --reranker jev
+gidx find "when does the lease end" --reranker voyage --allow-retention
+```
+
+Each words search sends the query and up to 80 passages to the gateway and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`; it needs the `ai` and `@ai-sdk/gateway` packages.
+
+A result names the service in `reranked.by`. When it fails or takes more than five seconds, `reranked.error` says so and the hits keep the order they had without it.
+
 ## Images, sound and speech
 
 SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for MiniLM. A words query can search all these spaces in one request.

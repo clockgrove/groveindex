@@ -1142,26 +1142,52 @@ export class LocalIndex implements Index {
       });
     }
     checkDeadline();
+    const chosen = this.o.reranker;
     const classify =
-      words && !examples.length && !q.merge && !this.spaces.some(hostedOf)
-        ? this.o.reranker
+      words &&
+      !examples.length &&
+      !q.merge &&
+      (chosen?.hosted !== undefined || !this.spaces.some(hostedOf))
+        ? chosen
         : undefined;
     const documents = bestViewPerDocument(ranked);
     // Rerank the same leading window before slicing any page.
     const resolved = new Map<Hit, Hit["row"]>();
+    let reranked: FindResult["reranked"];
     if (classify) {
-      const candidates = await Promise.all(
-        documents.slice(0, RERANK_LIMIT).map(async (hit) => {
+      const perDocument = classify.passages ?? 1;
+      const groups = await Promise.all(
+        documents.slice(0, classify.documents ?? RERANK_LIMIT).map(async (hit) => {
           const row = await hitRow([this.store], hit.row);
-          resolved.set(hit, row);
-          return { hit, media: row.viewKind, text: row.text };
+          const more =
+            perDocument > 1
+              ? (await rowsWithin(asked[0]!, row.id, rankings, fields, perDocument))
+                  .filter((h) => h.row.key !== row.key && h.row.text !== undefined)
+                  .slice(0, perDocument - 1)
+                  .map((h) => h.row)
+              : [];
+          return [row, ...more].map((row, i) => {
+            const own = i === 0 ? hit : { ...hit, row };
+            resolved.set(own, row);
+            return { hit: own, media: row.viewKind, text: row.text };
+          });
         }),
       );
       checkDeadline();
-      if (candidates.some((h) => h.media === "text" || h.media === "transcript")) {
-        const reordered = await rerank(words, candidates, classify);
+      if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
+        try {
+          const reordered = await rerank(words, groups, classify);
+          documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
+          if (classify.hosted) reranked = { by: classify.hosted.id };
+        } catch (err) {
+          // A service that is down must not take search with it: the fused order stands.
+          if (!classify.hosted) throw err;
+          reranked = {
+            by: classify.hosted.id,
+            error: err instanceof GroveIndexError ? err.code : "rerank_failed",
+          };
+        }
         checkDeadline();
-        documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
       }
     }
     const { hits: top, ...continuation } = page.slice(documents);
@@ -1231,6 +1257,7 @@ export class LocalIndex implements Index {
         },
       }),
       hits,
+      ...(reranked && { reranked }),
       fresh,
       indexes: [{ collection: this.collection, backend: "local", fresh, builtFrom }],
     };

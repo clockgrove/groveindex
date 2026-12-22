@@ -131,19 +131,20 @@ test("credited corpus covers seven formats with distinct questions and typed ans
   assert.deepEqual(labelled, new Set(formats.keys()));
 });
 
-test("the document comparison reranks only the ten leading passages, preserving ties and anchors", async () => {
+test("reranking keeps ties in order and each document's best passage", async () => {
   const hits = Array.from({ length: 12 }, (_, i) => ({
     id: String(i),
     text: "answer " + i,
     anchor: { page: i + 1 },
   }));
-  const result = await rerank("question", hits, async (query, texts) => {
+  const groups = [hits.slice(0, 2), ...hits.slice(2).map((h) => [h])];
+  const result = await rerank("question", groups, async (query, texts) => {
     assert.equal(query, "question");
     assert.deepEqual(
       texts,
-      hits.slice(0, 10).map((h) => h.text),
+      hits.map((h) => h.text),
     );
-    return [0, 1, 1, 1, 1, 1, 1, 1, 1, 2];
+    return [0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 0, 0];
   });
-  assert.deepEqual(result, [hits[9], ...hits.slice(1, 9), hits[0], ...hits.slice(10)]);
+  assert.deepEqual(result, [hits[9], ...hits.slice(1, 9), ...hits.slice(10)]);
 });
