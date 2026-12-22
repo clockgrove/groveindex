@@ -63,7 +63,7 @@ describe("what an index keeps of a pushed file", () => {
     assert.equal(hit.provenance.size, csv.length);
     assert.equal(hit.provenance.mediaType, "text/csv");
     assert.deepEqual(hit.provenance.converter, {
-      id: "@clockgrove/groveconvert/csv@2",
+      id: "@clockgrove/groveconvert/csv@3",
       revision: groveConvert.version,
     });
 

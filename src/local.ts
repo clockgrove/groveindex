@@ -108,7 +108,7 @@ import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
 import { embedding } from "./telemetry.ts";
 import {
   DEFAULT_ORIGIN,
-  documentText,
+  documentInput,
   matchesFieldType,
   type LoadedDocument,
   type LoadedView,
@@ -662,7 +662,7 @@ export class LocalIndex implements Index {
         }
       }
       for (const [space, vec] of Object.entries(d.content.textVectors ?? {})) {
-        add(space, sha256Hex(documentText(doc, this.o.fields)), TEXT_VIEW, vec);
+        add(space, sha256Hex(documentInput(doc, this.o.fields, d.content.views)), TEXT_VIEW, vec);
       }
     }
     for (const [key, vectors] of rows) await store.cacheVectors(key, vectors);

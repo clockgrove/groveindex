@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
-import { documentText } from "./portable.ts";
+import { documentInput, documentText, viewInput } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";
 import {
   checkFields,
@@ -152,7 +152,7 @@ export const originOf = (source: Source): string => source.origin ?? DEFAULT_ORI
 export const sha256Hex = (data: Uint8Array | string): string =>
   createHash("sha256").update(data).digest("hex");
 
-export { documentText };
+export { documentInput, documentText, viewInput };
 
 export const viewKind = (v: LoadedView): ViewKind => v.kind ?? "image";
 

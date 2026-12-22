@@ -24,7 +24,9 @@ import {
   type Anchor,
   checkDocument,
   documentMeta,
+  documentInput,
   documentText,
+  viewInput,
   type LoadedView,
   originOf,
   sha256Hex,
@@ -299,7 +301,7 @@ function piecesOf(
       sha256: viewSha256(v),
       content:
         modality === "text"
-          ? (v.plain ?? v.text ?? "")
+          ? (viewInput(v) ?? "")
           : ((modality === "image" ? v.image : modality === "audio" ? v.audio : v.video) ??
             (counting ? new Uint8Array() : undefined)),
       text: modality === "text" ? (v.text ?? "") : text,
@@ -309,6 +311,7 @@ function piecesOf(
     };
   });
   if (anchored) return pieces;
+  const input = documentInput(item, fields, views);
   pieces.push({
     view: views[0]?.view ?? "",
     // A document without views has only this row, keyed by the empty view.
@@ -316,8 +319,8 @@ function piecesOf(
     context: "",
     kind: "text",
     modality: "text",
-    sha256: sha256Hex(text),
-    content: text,
+    sha256: sha256Hex(input),
+    content: input,
     text,
   });
   return pieces;

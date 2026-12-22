@@ -49,7 +49,8 @@ function markdownOf(document: CanonicalDocument, piece: Chunk, next: Chunk | und
 
 /**
  * A document's pieces, cut by GroveConvert to fit the model's window with their title and headings, or
- * at its usual length without a model. `titles` go before the headings.
+ * at its usual length without a model. `titles` go before the headings, and a
+ * heading that repeats the label before it is left out.
  */
 export function passages(
   document: CanonicalDocument,
@@ -61,7 +62,10 @@ export function passages(
     const key = JSON.stringify(headings);
     let label = labels.get(key);
     if (label === undefined) {
-      label = labelOf([...titles, ...headings].filter(Boolean), model);
+      label = labelOf(
+        [...titles, ...headings].filter((s, i, all) => s && s !== all[i - 1]),
+        model,
+      );
       labels.set(key, label);
     }
     return label;
