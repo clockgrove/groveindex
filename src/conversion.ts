@@ -364,6 +364,14 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     else delete entry.retention;
     entry.key = key;
     entry.warnings = (document.warnings ?? []).map((w) => ({ code: w.code, message: w.message }));
+    // Its text and names are searched, but not the documents attached to it.
+    const attached = document.children?.length ?? 0;
+    if (attached > 0) {
+      entry.warnings.push({
+        code: "attachments_not_indexed",
+        message: `The text of ${attached === 1 ? "1 attachment" : `${attached} attachments`} is not indexed.`,
+      });
+    }
     delete entry.error;
     dirty = true;
     return { document, assets, key, plan: p };

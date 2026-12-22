@@ -433,6 +433,24 @@ describe("what a folder's conversions report", () => {
     folder = await writeFolder({
       ...documentFolder(),
       "broken.pdf": "%PDF-1.4\nnot really",
+      "attached.eml": [
+        "From: a@example.com",
+        "Subject: Kiln schedule",
+        "MIME-Version: 1.0",
+        'Content-Type: multipart/mixed; boundary="b"',
+        "",
+        "--b",
+        "Content-Type: text/plain",
+        "",
+        "Fire the kiln on Tuesday.",
+        "--b",
+        'Content-Type: text/markdown; name="glaze.md"',
+        'Content-Disposition: attachment; filename="glaze.md"',
+        "",
+        "# Glaze",
+        "--b--",
+        "",
+      ].join("\r\n"),
     });
     indexDir = await scratch("index");
     state = await scratch("state");
@@ -477,6 +495,10 @@ describe("what a folder's conversions report", () => {
     assert.equal(code, 0, stderr);
     assert.doesNotMatch(stdout, /^converter liteparse-wasm: missing/m);
     assert.match(stdout, /^warning broken\.pdf: \S+: /m);
+    assert.match(
+      stdout,
+      /^warning attached\.eml: attachments_not_indexed: The text of 1 attachment is not indexed\.$/m,
+    );
   });
 
   it("prints a conversion by an older converter revision as stale in gidx status", async () => {
