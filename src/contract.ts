@@ -566,6 +566,8 @@ export interface IndexStatus {
   baseline?: BaselineReadiness;
   /** Last provider recorded for each local model in this folder surface's models directory. */
   providers?: Providers;
+  /** Files and folders of this folder left out because their names start with a dot, when there are any. */
+  hidden?: { files: number; folders: number };
   /** The source's conversions, when it converts. */
   conversion?: ConversionStatus;
   /** The retention terms each hosted embedder and converter this index used worked under; absent when none is hosted. */

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { type Converter, defaultRegistry } from "@clockgrove/groveconvert";
@@ -433,6 +433,8 @@ describe("what a folder's conversions report", () => {
     folder = await writeFolder({
       ...documentFolder(),
       "broken.pdf": "%PDF-1.4\nnot really",
+      ".notes.md": "Left out.",
+      ".broken.pdf.public.json": "{}",
       "attached.eml": [
         "From: a@example.com",
         "Subject: Kiln schedule",
@@ -452,6 +454,8 @@ describe("what a folder's conversions report", () => {
         "",
       ].join("\r\n"),
     });
+    await mkdir(join(folder, ".drafts"));
+    await writeFile(join(folder, ".drafts", "plan.md"), "Left out.");
     indexDir = await scratch("index");
     state = await scratch("state");
     const index = await openSurfaceIndex({ folder, index: indexDir, state, embedder: "scripted" });
@@ -494,6 +498,7 @@ describe("what a folder's conversions report", () => {
     );
     assert.equal(code, 0, stderr);
     assert.doesNotMatch(stdout, /^converter liteparse-wasm: missing/m);
+    assert.match(stdout, /^left out: 1 files and 1 folders whose names start with a dot$/m);
     assert.match(stdout, /^warning broken\.pdf: \S+: /m);
     assert.match(
       stdout,

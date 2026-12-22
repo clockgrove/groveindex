@@ -1250,6 +1250,11 @@ export function build(io: Io): Command {
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
             `fresh: ${s.fresh}`,
+            ...(s.hidden
+              ? [
+                  `left out: ${s.hidden.files} files and ${s.hidden.folders} folders whose names start with a dot`,
+                ]
+              : []),
             ...(s.heardOtherwise ? heardLines(s.heardOtherwise) : []),
             `builtFrom: ${s.builtFrom === null ? "none" : JSON.stringify(s.builtFrom)}`,
             ...(s.retention ?? []).map((r) => `retention ${r.kind} ${r.id}: ${r.retention}`),

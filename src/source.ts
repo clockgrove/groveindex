@@ -137,6 +137,8 @@ export interface Source {
   decoders?(): DecoderStatus[];
   /** Forecasts the conversions loading these documents would run, converting nothing. */
   forecastConversions?(docs: SourceDocument[]): Promise<ConversionForecast>;
+  /** The files and folders it passes over because their names start with a dot. */
+  hidden?(): Promise<{ files: number; folders: number }>;
   /** What its conversions report: converters missing here, per-file warnings and stale conversions. */
   conversionStatus?(): Promise<ConversionStatus>;
   /** Called when a sync has ended, to drop what the source keeps for documents that are gone. */

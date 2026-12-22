@@ -426,6 +426,28 @@ export function folderSource(
       checkDeadline();
       return conversions.forecast(items);
     },
+    async hidden() {
+      const count = { files: 0, folders: 0 };
+      const look = async (dir: string): Promise<void> => {
+        checkDeadline();
+        const entries = await readdir(dir, { withFileTypes: true }).catch((e) => {
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+          throw e;
+        });
+        const names = new Set(entries.map((e) => e.name));
+        for (const e of entries) {
+          if (!e.name.startsWith(".")) {
+            if (e.isDirectory()) await look(join(dir, e.name));
+          } else if (e.isDirectory()) count.folders++;
+          // A sidecar is read with the file it describes.
+          else if (e.isFile() && !names.has(/^\.(.+)\.public\.json$/.exec(e.name)?.[1] ?? "")) {
+            count.files++;
+          }
+        }
+      };
+      await look(root);
+      return count;
+    },
     conversionStatus: () => conversions.status(),
     forget: ({ rebuild }) => conversions.forget(rebuild),
   };

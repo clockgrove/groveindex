@@ -708,6 +708,11 @@ interface IndexStatus {
   baseline?: BaselineReadiness;
   /** Last provider recorded for each local model in this folder surface's models directory. */
   providers?: Providers;
+  /** Files and folders of this folder left out because their names start with a dot, when there are any. */
+  hidden?: {
+    files: number;
+    folders: number;
+  };
   /** The source's conversions, when it converts. */
   conversion?: ConversionStatus;
   /** The retention terms each hosted embedder and converter this index used worked under; absent when none is hosted. */
@@ -1503,6 +1508,11 @@ interface Source {
   decoders?(): DecoderStatus[];
   /** Forecasts the conversions loading these documents would run, converting nothing. */
   forecastConversions?(docs: SourceDocument[]): Promise<ConversionForecast>;
+  /** The files and folders it passes over because their names start with a dot. */
+  hidden?(): Promise<{
+    files: number;
+    folders: number;
+  }>;
   /** What its conversions report: converters missing here, per-file warnings and stale conversions. */
   conversionStatus?(): Promise<ConversionStatus>;
   /** Called when a sync has ended, to drop what the source keeps for documents that are gone. */

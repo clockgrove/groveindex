@@ -508,6 +508,8 @@ export async function folderStatus(
     checkDeadline();
     const conversion = await source.conversionStatus?.();
     checkDeadline();
+    const hidden = await source.hidden?.();
+    checkDeadline();
     const retention = [
       ...(theirRetention ?? []).filter((r) => r.kind === "embedder"),
       ...(conversion?.retention ?? []).map((r) => ({
@@ -519,6 +521,7 @@ export async function folderStatus(
     return {
       ...status,
       ...(decoders !== undefined && { decoders }),
+      ...(hidden && hidden.files + hidden.folders > 0 && { hidden }),
       ...(conversion !== undefined && { conversion }),
       ...(retention.length > 0 && { retention }),
       providers: await readProviders(o.models ?? defaultModelsDir()),
