@@ -37,7 +37,7 @@ export type {
   ViewKind,
 } from "./source.ts";
 
-export type { PassageModel } from "./passages.ts";
+export type { Measure, PassageModel } from "./passages.ts";
 export type { Reranker } from "./rerank.ts";
 export {
   HOSTED_RERANKERS,

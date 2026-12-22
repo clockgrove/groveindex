@@ -1482,6 +1482,18 @@ interface LoadedView {
 }
 ```
 
+### Measure
+
+```ts
+/** What a passage model counts, said so that another process can count the same: characters (UTF-16 units), UTF-8 bytes, or tokens of the tokenizer in a folder holding `tokenizer.json` and `tokenizer_config.json`. */
+type Measure =
+  | "characters"
+  | "bytes"
+  | {
+      tokenizer: string;
+    };
+```
+
 ### MediaKind
 
 ```ts
@@ -1497,6 +1509,8 @@ interface PassageModel {
   /** Includes the tokenizer's special tokens. */
   count: (input: string) => number;
   prefix?: string;
+  /** Absent, the model can only be used in its own process. */
+  measure?: Measure;
 }
 ```
 
@@ -4044,6 +4058,9 @@ interface TenantOptions
   /** How long a job waits for a worker that stopped answering before another takes over, in
    * milliseconds; 60,000 when absent. */
   jobClaimMs?: number;
+  /** How long the sandbox may take to read one file or pushed document and cut it into passages, in
+   * milliseconds; 600,000 when absent. */
+  documentTimeoutMs?: number;
   /** Already-open collections, closed by their owner. Supply either indexes or store. */
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */

@@ -34,23 +34,24 @@ console.log(server.url); // http://127.0.0.1:7700
 // later: await server.close();
 ```
 
-| Option                  | Default                    | What it is                                                                                               |
-| ----------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                              |
-| `collection`            | `default`                  | The collection to serve from `store`.                                                                    |
-| `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root. |
-| `keys`                  | required                   | API key entries. May be empty with signing keys.                                                         |
-| `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                   |
-| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                  |
-| `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                      |
-| `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                            |
-| `clockSkewS`            | 0                          | Tolerance for a token issued in the future, in seconds.                                                  |
-| `host`                  | `127.0.0.1`                | The address to listen on.                                                                                |
-| `port`                  | `0` (any free port)        | The port.                                                                                                |
-| `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                     |
-| `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                |
-| `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                     |
-| `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                  |
+| Option                  | Default                    | What it is                                                                                                   |
+| ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                                  |
+| `collection`            | `default`                  | The collection to serve from `store`.                                                                        |
+| `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root.     |
+| `keys`                  | required                   | API key entries. May be empty with signing keys.                                                             |
+| `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                       |
+| `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                      |
+| `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                          |
+| `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                                |
+| `clockSkewS`            | 0                          | Tolerance for a token issued in the future, in seconds.                                                      |
+| `host`                  | `127.0.0.1`                | The address to listen on.                                                                                    |
+| `port`                  | `0` (any free port)        | The port.                                                                                                    |
+| `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                         |
+| `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages. |
+| `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                    |
+| `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                         |
+| `mcpForIndex`           | none                       | Builds a handler from one queued index and its private state directory.                                      |
 
 The server rejects mixed or unverifiable store roots with `invalid_input`. Index-backed MCP uses the same write queue as HTTP. MCP folder conversions and feed caches use a private temporary directory removed on shutdown.
 
@@ -255,11 +256,11 @@ FFmpeg may open only files, and only as one of a fixed list of media containers,
 
 HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates and built-in GroveConvert conversions, for the files of a folder and for pushed files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
-A file sent as bytes is converted in the sandbox, even plain text. Text sent as `markdown` is not: GroveConvert's Markdown converter reads it in a worker thread of the parent, with time and memory limits, and refuses it if it is really a PDF, an archive or another kind of file. The parent splits that same text into passages itself, so a sandbox would add no protection, and a server on macOS or Windows, or one running as root, could then take no notes at all. Markdown already extracted from a web page is not converted again.
+Everything done with a pushed document's content up to its passages runs in this sandbox, in one process under the same limits. A file's bytes are converted by GroveConvert and the result cut into passages there. Text sent as `markdown` is read by GroveConvert's Markdown converter and cut there, and a canonical document sent as `document` is checked against the schema and cut there. The sandbox cuts with the index's passage model as the measure: for a local text model it binds the model's folder read-only and loads its tokenizer, hosted embedders count characters and a local endpoint counts bytes, so the passages are the same as those cut in the server's process. An application's own embedder whose passage model does not say what it counts is cut in the server's process. Markdown already extracted from a web page is not converted again. Folder, feed and web sources are still cut in the server's process.
 
-Each job has a ten-minute deadline. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
+Each job has a ten-minute deadline, for reading and cutting together (`documentTimeoutMs` changes it). A document over the limit fails the put with `decode_failed`, as a file does, and the server keeps answering other requests. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
 
-The parent reads the source, manages cached results and records conversion errors. If the sandbox cannot start, the job fails with `decode_failed`. The server never retries the parse outside the sandbox. A sandbox failure while estimating pages stops the forecast with `decode_failed`, even if media detection succeeded.
+The parent reads the source, manages cached results and records conversion errors. If the sandbox cannot start, the job fails with `decode_failed`, except that on a host where it cannot start at all (macOS, Windows, a server running as root, a host that refuses user namespaces) Markdown and canonical documents are still read and cut in the server's process, without that limit, so such a server can still take notes. Files stay refused. A sandbox that started and then hit a limit is never retried outside it. A sandbox failure while estimating pages stops the forecast with `decode_failed`, even if media detection succeeded.
 
 Only install custom converters you trust. The sandbox handles GroveConvert's media detection and ZIP checks before a custom callback runs. It also counts PDF pages for built-in hosted OCR estimates. The parent passes the bytes and prepared input details to custom estimate and conversion callbacks. These callbacks run with the parent's privileges. The parent makes the calls to hosted services. GroveConvert Vision cannot convert PDFs in server mode because its vendor callback renders PDF pages in the parent process.
 

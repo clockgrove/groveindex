@@ -61,7 +61,7 @@ For HTTP and MCP requests, the server also isolates built-in media type detectio
 
 The parent keeps storage credentials and signing keys, reads and writes the cache and contacts vendors. Custom conversion and estimate callbacks receive the input bytes and run with the parent's access.
 
-Text pushed as `markdown` and saved web Markdown need no parser, so the parent takes them as they are. If a required sandbox cannot start, the server fails the parse without retrying it in the parent. A sandbox failure during estimation stops the forecast with `decode_failed`.
+Text pushed as `markdown` and canonical documents pushed as `document` are read and cut into passages in the same sandbox; where it cannot start at all, they are read and cut in the parent. Saved web Markdown is already extracted, so the parent takes it as it is. If a required sandbox cannot start, the server fails the parse without retrying it in the parent. A sandbox failure during estimation stops the forecast with `decode_failed`.
 
 For [built-in web capture](server.md#web-capture), the server fetches the main document, following redirects. The browser runs in a separate non-root sandbox with an empty environment, private temporary storage and no network access. A page cannot cause the browser to contact another host or request more resources from the original host. Application-supplied capture implementations run with the parent's access.
 
