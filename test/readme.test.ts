@@ -143,8 +143,8 @@ describe("README checked blocks", () => {
     await mkdir(join(dir, "models"));
     env = {
       ...(process.env as Record<string, string>),
-      GIDX_STATE: join(dir, "state"),
-      GIDX_MODELS: join(dir, "models"),
+      GROVEINDEX_STATE: join(dir, "state"),
+      GROVEINDEX_MODELS: join(dir, "models"),
       GIDX_CLI: CLI,
     };
   });

@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join, resolve } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 
 const requests = new AsyncLocalStorage<boolean>();
@@ -30,7 +30,9 @@ export function nodeRuntime(sources: string[], dependencies: string[]) {
     files.push([join(import.meta.dirname, name + ext), "/app/src/" + name + ext]);
   }
   const packages = new Map<string, string>();
-  function mount(from: string, parent: string, name: string) {
+  const nested = new Set<string>();
+  // `top` is the mounted package that holds `from`, and `parent` its private directory.
+  function mount(from: string, parent: string, name: string, top?: string) {
     const paths = createRequire(join(from, "package.json")).resolve.paths(name) ?? [];
     const location = paths
       .filter((p) => p.endsWith("/node_modules"))
@@ -38,17 +40,24 @@ export function nodeRuntime(sources: string[], dependencies: string[]) {
       .find((p) => existsSync(join(p, "package.json")));
     if (!location) return;
     const root = realpathSync(location);
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const needs = Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies });
+    // npm nests a package inside another to keep two versions apart. The mount of the outer one
+    // already holds it, so Node looks up what it needs from there.
+    if (top && root.startsWith(top + sep)) {
+      if (nested.has(root)) return;
+      nested.add(root);
+      for (const dep of needs) mount(root, parent, dep, top);
+      return;
+    }
     const dest = join(parent, "node_modules", name);
     const known = packages.get(root);
     const dir = known ?? "/deps/" + packages.size;
-    links.push([dir + "/pkg", dest]);
+    if (!links.some(([, at]) => at === dest)) links.push([dir + "/pkg", dest]);
     if (known) return;
     packages.set(root, dir);
     files.push([root, dir + "/pkg"]);
-    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-    for (const dep of Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies })) {
-      mount(root, dir, dep);
-    }
+    for (const dep of needs) mount(root, dir, dep, root);
   }
   for (const name of dependencies) mount(import.meta.dirname, "/app", name);
   return { files, links };

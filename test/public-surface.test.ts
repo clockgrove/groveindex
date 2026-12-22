@@ -103,11 +103,11 @@ before(async () => {
   ]);
   childEnv = {
     ...baseEnv,
-    GIDX_OPENVERSE_URL: server.base,
-    GIDX_COMMONS_URL: `${server.base}/w/api.php`,
-    GIDX_UNSPLASH_URL: server.base,
-    GIDX_PEXELS_URL: server.base,
-    GIDX_PIXABAY_URL: server.base,
+    GROVEINDEX_OPENVERSE_URL: server.base,
+    GROVEINDEX_COMMONS_URL: `${server.base}/w/api.php`,
+    GROVEINDEX_UNSPLASH_URL: server.base,
+    GROVEINDEX_PEXELS_URL: server.base,
+    GROVEINDEX_PIXABAY_URL: server.base,
   };
 });
 after(() => server.close());
@@ -226,7 +226,7 @@ describe("gidx public", () => {
       { path: "/w/api.php", body: fixture("commons/error-busy.json") },
     ]);
     try {
-      const env = { ...childEnv, GIDX_COMMONS_URL: `${lagged.base}/w/api.php` };
+      const env = { ...childEnv, GROVEINDEX_COMMONS_URL: `${lagged.base}/w/api.php` };
       const args = ["public", "stone", "bridge", "--embedder", "scripted", "--folder", dir];
       const r = await gidx(args, env);
       assert.equal(r.code, 0, r.stderr);
@@ -321,7 +321,7 @@ describe("gidx public --media", () => {
     try {
       const r = await gidx(["public", "rain", "--media", "audio", "--json", "--folder", dir], {
         ...childEnv,
-        GIDX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
+        GROVEINDEX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
       });
       assert.equal(r.code, 1);
       assert.match(r.stderr, /gidx setup/);
@@ -397,7 +397,7 @@ describe("keyed providers from the command line", () => {
     // no model is loaded: the models folder is empty and the default embedder is asked for
     const text = await gidx(["public", "coffee", "--provider", "pexels", "--dry-run"], {
       ...env,
-      GIDX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
+      GROVEINDEX_MODELS: join(ROOT, "test", "fixtures", "no-models-here"),
     });
     assert.equal(text.code, 0, text.stderr);
     assert.match(text.stdout, /^planned calls: \d+$/m);

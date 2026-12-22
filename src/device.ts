@@ -17,8 +17,9 @@ export function withDevice<T>(device: Device, fn: () => T): T {
 }
 
 export function currentDevice(): Device {
-  const device = scope.getStore() ?? process.env.GIDX_DEVICE ?? "auto";
-  if (device !== "cpu" && device !== "auto") throw new Error("GIDX_DEVICE must be cpu or auto");
+  const device = scope.getStore() ?? process.env.GROVEINDEX_DEVICE ?? "auto";
+  if (device !== "cpu" && device !== "auto")
+    throw new Error("GROVEINDEX_DEVICE must be cpu or auto");
   return device;
 }
 

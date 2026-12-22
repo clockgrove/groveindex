@@ -471,7 +471,7 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 
 `gidx setup` installs and verifies the local baseline in one step. Every piece is pinned by version and sha256, and checked on install.
 
-Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere and warn before retrying on CPU if acceleration fails. Use `gidx --device cpu index` for one run or set `GIDX_DEVICE=cpu`. Check `gidx status` for each model's [execution provider](docs/models.md#hardware-acceleration).
+Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere and warn before retrying on CPU if acceleration fails. Use `gidx --device cpu index` for one run or set `GROVEINDEX_DEVICE=cpu`. Check `gidx status` for each model's [execution provider](docs/models.md#hardware-acceleration).
 
 | Model                  | For                         | Size                | Licence    |
 | ---------------------- | --------------------------- | ------------------- | ---------- |

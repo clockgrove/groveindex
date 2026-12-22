@@ -13,12 +13,12 @@ test("CLI and MCP status show recorded providers and honor scoped device choices
   const folder = await tempDir("device-status");
   const models = await tempDir("device-models");
   t.after(() => cleanup(folder, models));
-  const original = process.env.GIDX_DEVICE;
+  const original = process.env.GROVEINDEX_DEVICE;
   t.after(() => {
-    if (original === undefined) delete process.env.GIDX_DEVICE;
-    else process.env.GIDX_DEVICE = original;
+    if (original === undefined) delete process.env.GROVEINDEX_DEVICE;
+    else process.env.GROVEINDEX_DEVICE = original;
   });
-  process.env.GIDX_DEVICE = "auto";
+  process.env.GROVEINDEX_DEVICE = "auto";
   const args = [
     "--folder",
     folder,
@@ -64,7 +64,7 @@ test("CLI and MCP status show recorded providers and honor scoped device choices
     parakeet: "coreml (requested, unverified)",
     silero: "coreml (requested, unverified)",
   };
-  process.env.GIDX_DEVICE = "cpu";
+  process.env.GROVEINDEX_DEVICE = "cpu";
   assert.equal(await invoke("status", "--device", "auto", "--json"), 0, output);
   assert.equal(device, "auto");
   assert.deepEqual(JSON.parse(output).providers, providers);

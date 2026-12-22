@@ -15,7 +15,7 @@ import {
 export interface OpenverseOptions {
   /** default process.env */
   env?: NodeJS.ProcessEnv;
-  /** default env.GIDX_OPENVERSE_URL ?? "https://api.openverse.org" */
+  /** default env.GROVEINDEX_OPENVERSE_URL ?? "https://api.openverse.org" */
   baseUrl?: string;
 }
 
@@ -97,7 +97,7 @@ function toCandidate(item: OpenverseItem, media: "image" | "audio"): PublicCandi
 /** Openverse, anonymous by default; OPENVERSE_CLIENT_ID and OPENVERSE_CLIENT_SECRET raise its limits. */
 export function openverseProvider(o: OpenverseOptions = {}): PublicProvider {
   const env = o.env ?? process.env;
-  let base = o.baseUrl ?? env.GIDX_OPENVERSE_URL ?? "https://api.openverse.org";
+  let base = o.baseUrl ?? env.GROVEINDEX_OPENVERSE_URL ?? "https://api.openverse.org";
   while (base.endsWith("/")) base = base.slice(0, -1);
   const clientId = env.OPENVERSE_CLIENT_ID;
   const clientSecret = env.OPENVERSE_CLIENT_SECRET;

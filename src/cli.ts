@@ -38,6 +38,7 @@ import {
   type MetricsKeyEntry,
   type SigningKeyEntry,
 } from "./keys.ts";
+import { readSettings } from "./serve-settings.ts";
 import { startServer } from "./server.ts";
 import { DEFAULT_SPEECH_MODEL, isSpeechModel, SPEECH_MODELS } from "./speech.ts";
 import { mintToken } from "./token.ts";
@@ -238,8 +239,17 @@ export function blobSourceOptions(o: BlobFlags): BlobSourceSettings | undefined 
   };
 }
 
+interface SetupFlags {
+  channel?: string;
+  connect?: string;
+  cdp?: string;
+  localModels: boolean;
+}
+
 interface ServeFlags extends BlobFlags, StoreFlags {
-  config: string;
+  config?: string;
+  configJson?: string;
+  reranker?: "bundled" | "none";
   host?: string | true;
   port?: string;
   allowRoot?: string[];
@@ -269,11 +279,16 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     tokenLifetimeCeilingSeconds?: number;
     clockSkewSeconds?: number;
   };
+  if ((o.config === undefined) === (o.configJson === undefined))
+    throw invalid(
+      "Pass --config <file> or --config-json <json>.",
+      "In the environment, set GROVEINDEX_CONFIG or GROVEINDEX_CONFIG_JSON.",
+    );
   try {
-    config = JSON.parse(await readFile(o.config, "utf8"));
+    config = JSON.parse(o.configJson ?? (await readFile(o.config!, "utf8")));
     if (!config || !Array.isArray(config.keys)) throw invalid("Missing keys.");
   } catch {
-    throw invalid("Pass --config a readable JSON file with a keys array.");
+    throw invalid("The server's configuration must be readable JSON with a keys array.");
   }
   // The address is the first line printed, before a resumed job's.
   let early: string[] | undefined = [];
@@ -287,6 +302,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     speech: o.speech,
     language: o.language,
     convertWith: o.convertWith,
+    reranker: o.reranker,
     keys: config.keys,
     signingKeys: config.signingKeys,
     metricsKeys: config.metricsKeys,
@@ -310,6 +326,10 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   );
   for (const line of early) io.stdout(`${line}\n`);
   early = undefined;
+  // Until then /readyz answers 503.
+  server
+    .warm()
+    .catch((error: Error) => io.stderr(`The query models did not load: ${error.message}\n`));
   await new Promise<void>((resolve) => {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);
@@ -377,7 +397,7 @@ function build(io: Io): Command {
     .addOption(
       new Option("--device <mode>", "local inference device (default auto)")
         .choices(["auto", "cpu"])
-        .env("GIDX_DEVICE"),
+        .env("GROVEINDEX_DEVICE"),
     )
     .option(
       "--speech <id>",
@@ -385,7 +405,7 @@ function build(io: Io): Command {
     )
     .option(
       "--state <dir>",
-      "GroveIndex's state directory: the feed cache, web captures and the browser choice (default GIDX_STATE, then the user cache folder)",
+      "GroveIndex's state directory: the feed cache, web captures and the browser choice (default GROVEINDEX_STATE, then the user cache folder)",
     )
     .option(
       "--embedder <name>",
@@ -658,7 +678,8 @@ function build(io: Io): Command {
     .option("--channel <name>", "capture web pages with an installed browser channel, e.g. chrome")
     .option("--connect <ws-endpoint>", "capture web pages with a remote Playwright browser server")
     .option("--cdp <url>", "capture web pages with a browser at this DevTools endpoint")
-    .action(async (o: { channel?: string; connect?: string; cdp?: string }, cmd: Command) => {
+    .option("--no-local-models", "install FFmpeg and the browser alone")
+    .action(async (o: SetupFlags, cmd: Command) => {
       const g = globals(cmd);
       const choice = {
         ...(o.channel !== undefined && { channel: o.channel }),
@@ -666,7 +687,7 @@ function build(io: Io): Command {
         ...(o.cdp !== undefined && { connectOverCDP: o.cdp }),
       };
       const progress = g.json ? undefined : (m: string) => io.stderr(`${m}\n`);
-      const done = await setup(g, progress, choice);
+      const done = await setup(g, progress, choice, { localModels: o.localModels });
       print(
         g,
         done,
@@ -1274,7 +1295,13 @@ function build(io: Io): Command {
   );
 
   withStore(sub("serve").description("serve a folder or object store over HTTP"))
-    .requiredOption("--config <file>", "server JSON with keys and optional signingKeys")
+    .option("--config <file>", "server JSON with keys and optional signingKeys")
+    .option("--config-json <json>", "the same JSON itself, to pass as a secret in the environment")
+    .addOption(
+      new Option("--reranker <name>", "reorders the best text hits of the local models")
+        .choices(["bundled", "none"])
+        .default("bundled"),
+    )
     .option(
       "--host [host]",
       "listen on this address (default 127.0.0.1), or all interfaces with bare --host",
@@ -1304,7 +1331,10 @@ function build(io: Io): Command {
       (v: string, all: string[]) => [...all, v],
       [] as string[],
     )
-    .action((o: ServeFlags, cmd: Command) => serveCommand({ ...globals(cmd), ...o }, io));
+    .action((_: ServeFlags, cmd: Command) => {
+      readSettings(cmd);
+      return serveCommand({ ...globals(cmd), ...cmd.opts<ServeFlags>() }, io);
+    });
 
   sub("mcp")
     .description("run the MCP server over stdio")

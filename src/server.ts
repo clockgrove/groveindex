@@ -79,6 +79,8 @@ export interface GroveIndexServer {
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
   fetch(request: Request): Promise<Response>;
+  /** Opens the stores and loads the query models, after which `/readyz` answers 200. */
+  warm(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -683,8 +685,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   });
 
   const answer = async (request: Request) => app.fetch(request);
+  const warm = () =>
+    operate(new Usage(), async () => {
+      for (const index of tenant.indexes.values()) await index.warm();
+    });
   if (o.listen === false)
-    return { url: "http://localhost", fetch: answer, close: () => tenant.close() };
+    return { url: "http://localhost", fetch: answer, warm, close: () => tenant.close() };
   const host = o.host ?? "127.0.0.1";
   let server: Server;
   try {
@@ -702,6 +708,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   return {
     url: `http://${shown}:${port}`,
     fetch: answer,
+    warm,
     close: () => {
       tenant.stop();
       return new Promise<void>((resolve, reject) => {

@@ -10,7 +10,7 @@ import {
 export interface PexelsOptions {
   /** default process.env */
   env?: NodeJS.ProcessEnv;
-  /** default env.GIDX_PEXELS_URL ?? "https://api.pexels.com" */
+  /** default env.GROVEINDEX_PEXELS_URL ?? "https://api.pexels.com" */
   baseUrl?: string;
 }
 
@@ -52,7 +52,7 @@ function toCandidate(p: PexelsPhoto): PublicCandidate | undefined {
 /** Pexels, keyed by PEXELS_API_KEY. All its photos share the Pexels licence, so a request that excludes "pexels" is answered with no hits and no request. */
 export function pexelsProvider(o: PexelsOptions = {}): PublicProvider {
   const env = o.env ?? process.env;
-  let base = o.baseUrl ?? env.GIDX_PEXELS_URL ?? "https://api.pexels.com";
+  let base = o.baseUrl ?? env.GROVEINDEX_PEXELS_URL ?? "https://api.pexels.com";
   while (base.endsWith("/")) base = base.slice(0, -1);
   const variable = "PEXELS_API_KEY";
   const key = env[variable] || undefined;

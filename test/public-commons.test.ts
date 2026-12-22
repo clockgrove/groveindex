@@ -33,7 +33,7 @@ const start = () =>
     })),
   ]);
 const providerFor = (base: string) =>
-  commonsProvider({ env: { GIDX_COMMONS_URL: `${base}/w/api.php` } });
+  commonsProvider({ env: { GROVEINDEX_COMMONS_URL: `${base}/w/api.php` } });
 
 test("search returns candidates in index order with licence and attribution", async () => {
   const server = await start();

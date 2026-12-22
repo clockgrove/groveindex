@@ -8,22 +8,21 @@ export async function serveCli(t: TestContext, flags: string[], env: NodeJS.Proc
 }
 
 export async function serveProcess(t: TestContext, flags: string[], env: NodeJS.ProcessEnv) {
-  const child = spawn(
-    process.execPath,
-    [
-      "src/cli.ts",
-      "serve",
-      "--config",
-      await configFile(),
-      "--port",
-      "0",
-      "--embedder",
-      "scripted",
-      "--json",
-      ...flags,
-    ],
-    { env: { ...process.env, ...env } },
+  const config = await configFile();
+  return start(
+    t,
+    ["--config", config, "--port", "0", "--embedder", "scripted", "--json", ...flags],
+    env,
   );
+}
+
+/** Serves with no setting on the command line. */
+export const serveEnv = (t: TestContext, env: NodeJS.ProcessEnv) => start(t, ["--json"], env);
+
+async function start(t: TestContext, flags: string[], env: NodeJS.ProcessEnv) {
+  const child = spawn(process.execPath, ["src/cli.ts", "serve", ...flags], {
+    env: { ...process.env, ...env },
+  });
   const closed = once(child, "close");
   t.after(async () => {
     child.kill();

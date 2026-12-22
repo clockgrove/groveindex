@@ -143,7 +143,7 @@ function offlineModels(dir: string) {
 }
 
 async function snapshot(device: "auto" | "cpu", models: string, scripted: boolean) {
-  process.env.GIDX_DEVICE = device;
+  process.env.GROVEINDEX_DEVICE = device;
   const root = await mkdtemp(join(tmpdir(), "groveindex-device-"));
   const dir = join(root, "media");
   const rankings: Hit[][] = [];

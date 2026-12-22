@@ -91,6 +91,8 @@ export interface SurfaceOptions {
   speech?: string;
   /** The collection's speech language; detected per document when absent. */
   language?: string;
+  /** Whether the local text models rerank; "bundled" when absent. */
+  reranker?: "bundled" | "none";
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
   convertWith?: string[];
 }
@@ -257,6 +259,7 @@ export async function openSurfaceIndex(
     ...audioRest,
     ...(spaces.length > 0 && { spaces }),
     ...(defaults &&
+      o.reranker !== "none" &&
       !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
@@ -302,7 +305,10 @@ export async function setup(
   o: Pick<SurfaceOptions, "models" | "state" | "speech" | "ffmpeg">,
   onProgress?: (message: string) => void,
   browser: BrowserChoice = {},
-  seams: Pick<SetupBaselineOptions, "download" | "installBrowser" | "pins" | "platform"> = {},
+  seams: Pick<
+    SetupBaselineOptions,
+    "download" | "installBrowser" | "localModels" | "pins" | "platform"
+  > = {},
 ): Promise<BaselineReadiness> {
   if (Object.keys(browser).length > 0) {
     await recordBrowserChoice(o.state ?? defaultStateDir(), browser);

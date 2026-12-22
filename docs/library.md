@@ -382,7 +382,7 @@ await syncSource(
 | `pageTiles(png, height)`      | A full-page PNG cut into viewport-height tiles, at most 20                                                                                                                                                                           |
 | `setupWeb(options)`           | Installs the Chromium headless shell, or records a `channel`, `connect` or `connectOverCDP` choice, in `<stateDir>/web/browser.json`                                                                                                 |
 | `readBrowserChoice(stateDir)` | The recorded choice, `{}` when none                                                                                                                                                                                                  |
-| `defaultStateDir()`           | The state folder: `GIDX_STATE`, then `$XDG_CACHE_HOME/groveindex`, then `%LOCALAPPDATA%\groveindex` on Windows, then `~/.cache/groveindex`                                                                                           |
+| `defaultStateDir()`           | The state folder: `GROVEINDEX_STATE`, then `$XDG_CACHE_HOME/groveindex`, then `%LOCALAPPDATA%\groveindex` on Windows, then `~/.cache/groveindex`                                                                                     |
 | `WEB_USER_AGENT`              | The User-Agent of the page requests                                                                                                                                                                                                  |
 
 Hosted capture services are not built in. Their output reaches GroveIndex through `put` (hand over the `markdown` and a `screenshot`) or by piping a tool's JSON into `gidx put`.
@@ -442,7 +442,7 @@ const index = await openIndex({
 
 Optional `keyEnv` names the environment variable containing the bearer key. Set `dimension` to the expected vector length or let the embedder probe once with fixed text. Set `allowPublic: true` only if you intend to send text to [another address](privacy.md). The embedder budgets passages by UTF-8 byte length. The server handles tokenization. After indexing, `(await index.status()).localEndpoint` reports the recorded host, model, dimension and whether the address is local.
 
-Local loaders automatically try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64. Other machines use CPU. An acceleration failure triggers a warning and a retry on CPU. Set `GIDX_DEVICE=cpu` for the process or wrap model creation in `withDevice` to force CPU for specific models.
+Local loaders automatically try CUDA on Linux x64, DirectML on Windows x64 or CoreML on macOS arm64. Other machines use CPU. An acceleration failure triggers a warning and a retry on CPU. Set `GROVEINDEX_DEVICE=cpu` for the process or wrap model creation in `withDevice` to force CPU for specific models.
 
 ```ts
 import { loadTextModel, withDevice } from "@clockgrove/groveindex";

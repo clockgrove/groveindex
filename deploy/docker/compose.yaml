@@ -1,0 +1,37 @@
+# A GroveIndex server behind Caddy, which obtains and renews the TLS certificate.
+# Settings come from .env, a copy of .env.example.
+services:
+  groveindex:
+    image: ${GROVEINDEX_IMAGE:?Set GROVEINDEX_IMAGE in .env}
+    env_file: .env
+    volumes:
+      - index:/data
+    tmpfs:
+      - /tmp
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    # Files are parsed in a sandbox of the server's own, made of user namespaces, which Docker's
+    # default profiles forbid. The server itself runs without root and without capabilities.
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=unconfined
+      - apparmor=unconfined
+      - systempaths=unconfined
+
+  proxy:
+    image: caddy:2.11.4-alpine
+    command: caddy reverse-proxy --from ${GROVEINDEX_DOMAIN:?Set GROVEINDEX_DOMAIN in .env} --to groveindex:7700
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certificates:/data
+    depends_on:
+      groveindex:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  index:
+  certificates:
