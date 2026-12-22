@@ -127,7 +127,7 @@ Each matching `*-queries.json` pairs written questions with the file and locatio
 
 Every question searches the entire index. Recall@10 averages the fraction of relevant documents in the first ten distinct documents. MRR averages the reciprocal rank of the first relevant document across the full ranking, with zero for a miss. Anchor accuracy counts questions whose first hit has both the right document and the answering page, section path or slide, or an overlapping cell range on the right sheet. A missing anchor misses. Format groups use the answer's format and keep the global ranking.
 
-The baseline below used the default local setup on Linux with Node 26.15.0 at `8152824`. MiniLM embeds each passage with its title and heading path. The cross-encoder reranks the first ten fused results when they include a text or transcript hit. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
+The baseline below used the default local setup on Linux with Node 26.15.0 and GroveIndex 0.4.0. MiniLM embeds each passage with its title and heading path. The cross-encoder reranks the first ten fused results when they include a text or transcript hit. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
 
 | Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
 | ---------- | --------: | --------: | -----: | --------------: |
@@ -144,7 +144,7 @@ The baseline below used the default local setup on Linux with Node 26.15.0 at `8
 
 The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
 
-The same run measured 6,837 ms per MB of input during sync, including conversion and indexing, and 3,405 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
+The same run measured 12,122 ms per MB of input during sync, including conversion and indexing, and 4,289 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
 ### Compare text models
 

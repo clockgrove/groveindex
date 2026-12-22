@@ -164,6 +164,34 @@ it("speech in a language the model does not know is left out and reported, not i
   }
 });
 
+it("speech that may be missing some words is indexed and reported", async () => {
+  const root = await dir("unread-missing");
+  await writeFile(join(root, "talk.wav"), spokenWav("copper lantern"));
+  class Lossy extends ScriptedTranscriber {
+    override async transcribe(audio: AudioInput) {
+      const heard = await super.transcribe(audio);
+      const warnings = [{ code: "speech_may_be_missing" as const, message: "Some may be missing" }];
+      return { ...heard, warnings };
+    }
+  }
+  const index = await LocalIndex.open({
+    dir: await dir("unread-missing-index"),
+    embedder: new ScriptedEmbedder(),
+    transcriber: new Lossy(),
+    fields: { folder: "string", name: "string", ext: "string", size: "number", media: "string" },
+  });
+  try {
+    const result = await syncSource(index, folderSource(root));
+    assert.deepEqual(result.unread, [
+      { id: "talk.wav", code: "decode_failed", message: "Some may be missing." },
+    ]);
+    const [hit] = (await index.find({ words: "copper lantern", limit: 1 })).hits;
+    assert.equal(hit?.media, "transcript");
+  } finally {
+    index.close();
+  }
+});
+
 it("gidx index prints the files it could not read", async () => {
   const root = await mixedFolder();
   let out = "";

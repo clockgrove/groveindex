@@ -1001,6 +1001,12 @@ async function refreshBatch(
           if (o.unread === undefined) throw error;
           o.unread.push({ id: item.id, code: error.code, message: error.message });
         }
+        // What was heard is right, though some of it may be missing: it is indexed and reported.
+        for (const { code, message } of warnings) {
+          if (code !== "language_unsupported") {
+            o.unread?.push({ id: item.id, code: "decode_failed", message: `${message}.` });
+          }
+        }
         (unknown ? [] : segments).forEach(({ startS, endS, text }, i) => {
           pieces.push({
             view: view === undefined ? `t${i}` : `${view}#t${i}`,
