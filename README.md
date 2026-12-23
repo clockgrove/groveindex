@@ -60,7 +60,7 @@ indexed: 0 written, 0 removed, 0 images, 0 audio windows and 0 texts embedded, 0
 put: 1 written, 0 unchanged
 put: 1 written, 0 unchanged
 1. notes/bridge  0.0492  text Stone bridge
-2. notes/lantern  0.0484  text Red lantern
+2. notes/lantern  0.0323  text Red lantern
 ```
 
 The index lives in `media/.gidx/`. The first write also prints a few `WARN` lines from LanceDB on stderr.
@@ -241,7 +241,7 @@ gidx find when do the boats leave --folder media --embedder scripted
 ```text
 put: 1 written, 0 unchanged
 1. https://example.com/harbour  0.0492  text Harbour at dawn
-2. notes/lantern  0.0484  text Red lantern
+2. notes/lantern  0.0323  text Red lantern
 3. notes/bridge  0.0317  text Stone bridge
 ```
 

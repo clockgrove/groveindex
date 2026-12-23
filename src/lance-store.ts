@@ -219,14 +219,34 @@ async function fullTextIndex(t: Lance.Table, lancedb: typeof Lance): Promise<Lan
   return lancedb.Index.fts(saved ? JSON.parse(saved) : LEGACY_FULL_TEXT);
 }
 
+// Stop words are indexed so a query made only of them is found. In a query with other words, the
+// words the earlier English filter dropped are ignored, as they were, so they do not raise
+// documents that share only them.
+async function withoutStopWords(words: string, lancedb: typeof Lance): Promise<string> {
+  const { withPosition: _, ...legacy } = LEGACY_FULL_TEXT;
+  const tokens = words.split(/\s+/).filter(Boolean);
+  const isStop = await Promise.all(
+    tokens.map(async (t) =>
+      /[\p{L}\p{N}]/u.test(t) ? (await lancedb.tokenize(t, legacy)).length === 0 : false,
+    ),
+  );
+  const hasOther = tokens.some((t, i) => /[\p{L}\p{N}]/u.test(t) && !isStop[i]);
+  return hasOther ? tokens.filter((_, i) => !isStop[i]).join(" ") : words;
+}
+
 /**
  * A search for these words. Each quoted run is a phrase every match must hold, and the other
  * words raise its score. Undefined when there is no word to look for.
  */
-function fullText(text: string, lancedb: typeof Lance): Lance.FullTextQuery | undefined {
+async function fullText(
+  text: string,
+  lancedb: typeof Lance,
+): Promise<Lance.FullTextQuery | undefined> {
   const { phrases, words: rest } = queryText(text);
   const { BooleanQuery, MatchQuery, Occur, PhraseQuery } = lancedb;
-  const words = rest ? new MatchQuery(rest, "_searchText") : undefined;
+  const words = rest
+    ? new MatchQuery(await withoutStopWords(rest, lancedb), "_searchText")
+    : undefined;
   if (phrases.length === 0) return words;
   return new BooleanQuery([
     ...phrases.map((p): [Lance.Occur, Lance.FullTextQuery] => [
@@ -996,7 +1016,7 @@ export class LanceStore implements Store {
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
-      const search = fullText(q.text, this.m.lancedb);
+      const search = await fullText(q.text, this.m.lancedb);
       if (search === undefined) return [];
       checkDeadline();
       let fq = t
