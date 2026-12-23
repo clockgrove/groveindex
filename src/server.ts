@@ -35,7 +35,7 @@ import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
-import { operate, Operation as Usage, operation } from "./telemetry.ts";
+import { failureOf, operate, Operation as Usage, operation } from "./telemetry.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openApi } from "./openapi.ts";
@@ -343,6 +343,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         latencyMs: Math.round(op.ms),
         computeS: Math.round(op.computeMs) / 1000,
         outcome: op.outcome,
+        failure: op.failure,
         usage: op.usage,
         storeRequests: op.store,
         ...(!op.alone && { storeRequestsShared: true }),
@@ -414,6 +415,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       latencyMs: Math.round(op.ms),
       status: c.res.status,
       outcome: op.outcome,
+      failure: op.failure,
       usage: op.usage,
     });
   });
@@ -817,6 +819,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         typeof wait === "number" ? { "Retry-After": String(Math.ceil(wait / 1000)) } : {},
       );
     }
+    const op = operation();
+    if (op) op.failure = failureOf(e);
     return c.json(
       errorBody(new GroveIndexError("internal", "The server failed to handle the request.")),
       500,

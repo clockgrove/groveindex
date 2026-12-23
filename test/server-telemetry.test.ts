@@ -10,7 +10,8 @@ import type { StoreSpec } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { ServerMetrics } from "../src/server-metrics.ts";
 import { startServer } from "../src/server.ts";
-import { Operation } from "../src/telemetry.ts";
+import { type Failure, Operation } from "../src/telemetry.ts";
+import { LocalIndex } from "../src/local.ts";
 import { mintToken } from "../src/token.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -273,4 +274,22 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   measured.request("find", Object.assign(new Operation(), { alone: true, store: { get: 2 } }));
   const samples = JSON.stringify(measured["findRequests"].samples());
   assert.match(samples, /"kind":"put"/);
+});
+
+it("logs where an unexpected error was thrown, without its message", async (t) => {
+  const dir = await tempDir("telemetry-failure");
+  t.after(() => cleanup(dir));
+  t.mock.method(LocalIndex.prototype, "rank", async () => {
+    throw new TypeError("lantern\n    at lantern (/lantern.ts:1:1)", {
+      cause: new Error("lance error: LanceError(IO): lantern"),
+    });
+  });
+  const { call, lines, logged } = await served(t, { dir });
+  const response = await call("/v1/indexes/a/rank", { ids: ["lantern"] });
+  assert.equal(response.status, 500);
+  const { failure } = logged().at(-1)! as unknown as { failure: Failure };
+  assert.equal(failure.error, "TypeError");
+  assert.equal(failure.cause!.kind, "IO");
+  assert.match(failure.at[0]!, /server-telemetry\.test\.ts:\d+:\d+/);
+  assert.ok(!lines.at(-1)!.includes("lantern"));
 });
