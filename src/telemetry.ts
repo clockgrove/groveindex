@@ -26,6 +26,8 @@ export class Operation {
   /** Where a find spent its time. Stages overlap where the work does. */
   readonly stages: { stage: Stage; seconds: number }[] = [];
   computeMs = 0;
+  /** Requests to an embedding service sent again. */
+  retries = 0;
   takeovers = 0;
   pauses = 0;
   /** Seconds each committed document waited for the writer. */

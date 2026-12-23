@@ -19,6 +19,7 @@ export class ServerMetrics {
   private readonly requests = new Counter();
   private readonly latency = new Histogram(seconds);
   private readonly embed = new Histogram(seconds);
+  private readonly retries = new Counter();
   private readonly stages = new Histogram(seconds);
   private readonly findRequests = new Histogram([0, 1, 2, 5, 10, 20, 50, 100, 200, 500]);
   private readonly steps = new Counter();
@@ -27,12 +28,14 @@ export class ServerMetrics {
   private readonly pauses = new Counter();
 
   constructor() {
+    this.retries.add({}, 0);
     this.takeovers.add({}, 0);
     this.pauses.add({}, 0);
   }
 
   private embedded(op: Operation) {
     for (const { input, seconds } of op.embedding) this.embed.observe({ input }, seconds);
+    this.retries.add({}, op.retries);
   }
 
   request(operation: string, op: Operation) {
@@ -86,6 +89,12 @@ export class ServerMetrics {
         type: "histogram",
         help: "Time of an embedder call, by input.",
         samples: this.embed.samples(),
+      },
+      {
+        name: "groveindex_embed_retries",
+        type: "counter",
+        help: "Requests sent again after Cloudflare's embedding service refused or failed one.",
+        samples: this.retries.samples(),
       },
       {
         name: "groveindex_find_stage_duration_seconds",
