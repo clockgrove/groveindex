@@ -10,7 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
-import { checkDeadline, readStart } from "./deadline.ts";
+import { checkDeadline, publishChanges, readStart } from "./deadline.ts";
 import { fingerprint, type Removal, type RemovalStatus, removalStatus } from "./removal.ts";
 import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -105,11 +105,21 @@ export function setCacheLimit(bytes: number | undefined): void {
 /** The limit in force now. */
 export const cacheLimit = (): number => limitSetting ?? defaultCacheLimit();
 
+/** The part of the cache limit that is for indexes. */
+const indexCacheLimit = (limit = cacheLimit()): number => Math.floor((limit * 3) / 4);
+
+/** What LanceDB's caches may hold, and hold now. */
+export const cacheUse = () => ({
+  index: indexCacheLimit(),
+  metadata: cacheLimit() - indexCacheLimit(),
+  used: Number(shared?.session.sizeBytes() ?? 0),
+});
+
 /** One session for the process: three quarters of the limit for the index cache, the rest for metadata. */
 function sharedSession(lancedb: typeof Lance): Lance.Session {
   const limit = cacheLimit();
   if (shared?.limit !== limit || shared.lancedb !== lancedb) {
-    const index = Math.floor((limit * 3) / 4);
+    const index = indexCacheLimit(limit);
     shared = {
       limit,
       lancedb,
@@ -498,6 +508,64 @@ export class LanceStore implements Store {
       signal?.throwIfAborted();
       await this.table(name, "read");
     }
+    this.warmed = true;
+    await this.prewarm();
+  }
+
+  /** Whether this store was asked to be fast before its first search, as a server's is. */
+  private warmed = false;
+  private prewarming?: Promise<void>;
+  private prewarmAgain = false;
+  /** The files of the indexes a search ranks with, when they were last loaded. */
+  indexBytes?: { text: number; vectors: number };
+
+  /**
+   * Loads the indexes a search ranks with into LanceDB's cache, the text's first. One that does not
+   * fit beside those before it is left out, as loading it would push them out again.
+   */
+  private async prewarm(): Promise<void> {
+    const name = this.layout.rowsName;
+    if (!(await this.tableNames()).includes(name)) return;
+    // Its own handle: a write moves or closes the shared one.
+    const t = await (await this.connection()).openTable(name);
+    try {
+      const vectors = this.layout.spaces.map((s) => s.column);
+      const indices = (await t.listIndices()).filter(
+        ({ columns: [column] }) => column === "_searchText" || vectors.includes(column!),
+      );
+      const text = ({ columns }: Lance.IndexConfig) => columns[0] === "_searchText";
+      const bytes = (of: Lance.IndexConfig[]) => of.reduce((n, i) => n + (i.sizeBytes ?? 0), 0);
+      this.indexBytes = {
+        text: bytes(indices.filter(text)),
+        vectors: bytes(indices.filter((i) => !text(i))),
+      };
+      let left = indexCacheLimit();
+      for (const index of indices.sort((a, b) => Number(text(b)) - Number(text(a)))) {
+        const size = index.sizeBytes ?? 0;
+        if (size > left) continue;
+        left -= size;
+        checkDeadline();
+        await t.prewarmIndex(index.name);
+      }
+    } finally {
+      t.close();
+    }
+  }
+
+  /** Loads changed indexes beside the reads and writes. Without it the next search reads them itself. */
+  private prewarmSoon(): void {
+    if (!this.remote || !this.warmed) return;
+    this.prewarmAgain = true;
+    this.prewarming ??= (async () => {
+      while (this.prewarmAgain && this.warmed) {
+        this.prewarmAgain = false;
+        try {
+          // A caller that stops waiting does not stop this.
+          await publishChanges(() => this.prewarm());
+        } catch {}
+      }
+      this.prewarming = undefined;
+    })();
   }
 
   private async connection(): Promise<Lance.Connection> {
@@ -785,8 +853,11 @@ export class LanceStore implements Store {
         if (prune !== undefined) {
           guard();
           await pruneTable(t, prune);
-        } else if (Object.keys(step).length) await this.rework(t, step as Rework, guard);
-        else await this.maintain(t, name, guard, layout);
+        } else if (Object.keys(step).length) {
+          await this.rework(t, step as Rework, guard);
+          if ("index" in step && name === this.layout.rowsName) this.prewarmSoon();
+        } else if (await this.maintain(t, name, guard, layout))
+          if (name === this.layout.rowsName) this.prewarmSoon();
       } else throw new Error("Invalid Lance commit operation");
       return await t.version();
     } finally {
@@ -819,19 +890,21 @@ export class LanceStore implements Store {
   /**
    * Makes the indexes a table lacks, and brings the others up to date and merges its small files
    * once enough of either has gathered. In a bucket it never deletes a version: a write that was
-   * interrupted goes back to the one before it.
+   * interrupted goes back to the one before it. Answers whether it changed an index or a file.
    */
   private async maintain(
     t: Lance.Table,
     name: string,
     guard: () => void,
     layout = this.layout,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const count = await t.countRows();
-    if (!count) return;
+    if (!count) return false;
+    let made = false;
     const { Index } = this.m.lancedb;
     const make: Lance.Table["createIndex"] = (...args) => {
       guard();
+      made = true;
       return t.createIndex(...args);
     };
     const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
@@ -849,9 +922,10 @@ export class LanceStore implements Store {
       const stats = await t.indexStats(index);
       due ||= stats !== undefined && behind(stats);
     }
-    if (!due) return;
+    if (!due) return made;
     guard();
     await compact(t, false, this.remote ? 0 : undefined);
+    return true;
   }
 
   private mergeColumns(name: string, layout = this.layout): string | string[] {
@@ -896,7 +970,10 @@ export class LanceStore implements Store {
     const schema = rows ? await t.schema() : this.schemas(name);
     const data = this.m.lancedb.makeArrowTable(records, { schema });
     await merge(t, on, replaces).execute(data);
-    if (name === "ingest") return this.maintain(t, name, () => {});
+    if (name === "ingest") {
+      await this.maintain(t, name, () => {});
+      return;
+    }
     // Train on the first write. A cache write can outlive an interrupted indexing batch.
     const columns = this.scalarColumns(name);
     if (columns.length === 0) return;
@@ -2228,6 +2305,7 @@ export class LanceStore implements Store {
 
   /** Closes the open tables and the connection. */
   close(): void {
+    this.warmed = false;
     this.remote?.close();
     for (const opened of [...this.tables.values(), this.db]) {
       try {

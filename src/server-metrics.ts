@@ -1,5 +1,6 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
 import { readFile } from "node:fs/promises";
+import { cacheUse } from "./lance-store.ts";
 import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
 import { controlRequests, type Operation, tableMetric, tableRequests } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
@@ -56,6 +57,9 @@ export class ServerMetrics {
   }
 
   async text(tenant: Tenant): Promise<string> {
+    const { used, ...limits } = cacheUse();
+    const labelled = (values: object, label: string): Family["samples"] =>
+      Object.entries(values).map(([key, value]) => ["", { [label]: key }, value]);
     const families: Family[] = [
       {
         name: "process_resident_memory_bytes",
@@ -68,6 +72,24 @@ export class ServerMetrics {
         type: "gauge",
         help: "What the process's memory is. Kinds can overlap.",
         samples: Object.entries(await memoryKinds()).map(([kind, bytes]) => ["", { kind }, bytes]),
+      },
+      {
+        name: "groveindex_index_bytes",
+        type: "gauge",
+        help: "Files of the indexes searches rank with, when they were last loaded.",
+        samples: labelled(tenant.indexBytes(), "index"),
+      },
+      {
+        name: "groveindex_cache_limit_bytes",
+        type: "gauge",
+        help: "What each of LanceDB's caches may hold.",
+        samples: labelled(limits, "cache"),
+      },
+      {
+        name: "groveindex_cache_bytes",
+        type: "gauge",
+        help: "What LanceDB's caches hold together.",
+        samples: [["", {}, used]],
       },
       {
         name: "groveindex_requests",

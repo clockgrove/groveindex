@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { connect, Index } from "@lancedb/lancedb";
 import { LanceStore, rowsTableName } from "../src/lance-store.ts";
 import type { FilterTerm, Row } from "../src/store.ts";
@@ -49,8 +50,10 @@ async function setUp(t: TestContext, place: string) {
   let dir = await tempDir("vector-index");
   const folder = dir;
   let storageOptions: Record<string, string> | undefined;
+  let requests: string[] = [];
   if (place === "a bucket") {
-    const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+    const { bucket, endpoint, region, credentials, ...s3 } = await startConditionalS3(t);
+    requests = s3.requests;
     dir = `s3://${bucket}/index`;
     storageOptions = {
       endpoint,
@@ -100,7 +103,7 @@ async function setUp(t: TestContext, place: string) {
     (await store.query({ vector: { space: SPACE, value: vector(n) }, limit, filter })).map(
       ({ row }) => row,
     );
-  return { store, covered, parts, rebuild, nearest };
+  return { store, requests, covered, parts, rebuild, nearest };
 }
 
 /** The numbers of the rows nearest one of them, comparing every one. */
@@ -168,6 +171,41 @@ test("a filter that few rows match finds the nearest of them past a vector index
     }
     assert.ok(found >= 0.95 * wanted, `${field}: ${found} of ${wanted}`);
   }
+});
+
+test("a warm store loads a bucket's indexes, and loads them again once a write changes them", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, requests, nearest } = await setUp(t, "a bucket");
+  const write = (from: number, to: number) =>
+    store.batch(async () => {
+      await store.upsert(rows(from, to));
+      await store.optimize();
+    });
+  /** The requests a search makes for the files of indexes. */
+  const reads = async (search: () => Promise<unknown[]>) => {
+    const before = requests.length;
+    assert.ok((await search()).length);
+    return requests.slice(before).filter((r) => r.includes("/_indices/")).length;
+  };
+  const words = () => store.query({ text: "note 4321", limit: 5 });
+  await write(0, 10_500);
+  const cold = await reads(words);
+  assert.ok(cold > 0);
+  assert.equal(store.indexBytes, undefined, "only a store asked to be warm loads them");
+
+  await store.warm();
+  const first = store.indexBytes!;
+  assert.ok(first.text > 0 && first.vectors > 10_500 * 16 * 4);
+  assert.equal(await reads(words), 0);
+  assert.ok((await reads(() => nearest(4_321, 5))) < 5);
+
+  await write(10_500, 14_500);
+  for (let n = 0; store.indexBytes === first && n < 200; n++) await setTimeout(50);
+  assert.ok(store.indexBytes!.vectors > first.vectors);
+  // The sizes are known just before the indexes are loaded.
+  await store.warm();
+  assert.equal(await reads(words), 0);
 });
 
 for (const place of ["a folder", "a bucket"]) {
