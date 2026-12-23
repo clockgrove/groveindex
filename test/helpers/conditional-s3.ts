@@ -29,7 +29,7 @@ export async function startConditionalS3(t: TestContext) {
   const requests: string[] = [];
   const pending = new Map<string, Promise<void>>();
   let matches: ((key: string) => boolean) | undefined;
-  let putting: ((key: string) => void) | undefined;
+  let putting: ((key: string) => unknown) | undefined;
   const cuts: Cut[] = [];
   let waiting: { key: string; release: (paired: boolean) => void } | undefined;
 
@@ -85,7 +85,7 @@ export async function startConditionalS3(t: TestContext) {
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
     if (req.method !== "PUT") return forward(req, res, !!dropped);
-    putting?.(`/${key}`);
+    await putting?.(`/${key}`);
     const ifNoneMatch = req.headers["if-none-match"];
     const ifMatch = req.headers["if-match"];
     res.once("finish", () => puts.push({ key, ifNoneMatch, ifMatch, status: res.statusCode }));
