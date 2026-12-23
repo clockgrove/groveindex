@@ -18,6 +18,7 @@ import { publishCheckpoint } from "./indexer.ts";
 import { type IngestResults, localResults } from "./ingest-files.ts";
 import type { IngestClaim, IngestObjects } from "./ingest-objects.ts";
 import type { LanceStore } from "./lance-store.ts";
+import { several } from "./several.ts";
 import { operation } from "./telemetry.ts";
 
 type Input = Omit<IngestInput, "job">;
@@ -196,6 +197,7 @@ export class IngestQueue {
   private readonly results: IngestResults;
   private readonly now: () => number;
   private readonly ttl: number;
+  private readonly beatMs?: number;
   private readonly signal?: AbortSignal;
 
   constructor(
@@ -204,6 +206,8 @@ export class IngestQueue {
       objects?: IngestObjects;
       now?: () => number;
       ttlMs?: number;
+      /** How often a claim is extended while its worker is busy. Without it only the worker extends it. */
+      beatMs?: number;
       exclusive?: Exclusive;
       /** Stops a step after its current item and returns the rest to the queue. */
       signal?: AbortSignal;
@@ -217,6 +221,7 @@ export class IngestQueue {
     this.results = options.objects ?? localResults(store.dir);
     this.now = options.now ?? Date.now;
     this.ttl = options.ttlMs ?? 60_000;
+    this.beatMs = options.beatMs;
     if (!Number.isSafeInteger(this.ttl) || this.ttl <= 0)
       throw new RangeError("Invalid claim duration");
   }
@@ -319,10 +324,10 @@ export class IngestQueue {
 
   /** Deletes the results made for these items, published or not. */
   private async discard(items: IngestItem[]) {
-    for (const item of items) {
+    await several(items, async (item) => {
       const { token } = details(item);
       if (token) await this.results.discard(String(item.sequence), token);
-    }
+    });
   }
 
   /** One step of a job. It reads the records it works on, and of the others only their state. */
@@ -415,16 +420,20 @@ export class IngestQueue {
   }
 
   private async publish(job: string, staged: IngestItem[], processor: IngestProcessor) {
-    const results = new Map<number, Uint8Array>();
+    // What is read together fits in memory; one that is too large goes alone.
     let size = 0;
-    for (const row of staged) {
+    const over = staged.findIndex((row, i) => {
+      size += row.stagedBytes;
+      return i > 0 && size > foldBytes;
+    });
+    const fitting = over < 0 ? staged : staged.slice(0, over);
+    const results = new Map<number, Uint8Array>();
+    await several(fitting, async (row) => {
       const bytes = await this.results.result(String(row.sequence), details(row).token!);
       if (!bytes) throw new GroveIndexError("unavailable", "Missing staged ingest result.");
-      if (results.size && size + bytes.byteLength > foldBytes) break;
       results.set(row.sequence, bytes);
-      size += bytes.byteLength;
-    }
-    const sequences = [...results.keys()];
+    });
+    const sequences = fitting.map(({ sequence }) => sequence);
     await publishCheckpoint(0, sequences.length, async (from, end) => {
       const selected = sequences.slice(from, end);
       try {
@@ -513,52 +522,8 @@ export class IngestQueue {
     const active = selected.find((row) => !adopted.has(row.sequence))?.sequence;
     let expiresAt = claim?.expiresAt ?? this.now() + this.ttl;
     const sequences = [head, ...selected.map(({ sequence }) => sequence)];
-    const batch = await this.ledger.coordinate(job, sequences, (current) => {
-      const { control, price } = header(current);
-      if (control || price === undefined || this.now() >= expiresAt) return [];
-      const changed: IngestItem[] = [];
-      for (const row of current) {
-        const before = selected.find((item) => item.sequence === row.sequence);
-        if (
-          !before ||
-          before.state !== row.state ||
-          before.attempts !== row.attempts ||
-          details(before).token !== details(row).token ||
-          row.retryAt > this.now()
-        ) {
-          if (row.sequence === active) return [];
-          continue;
-        }
-        // Only the first converting row is charged. Its successors are uncharged
-        // reservations until the writer records their predecessor.
-        if (recovering && row.sequence !== first.sequence && row.sequence <= (active ?? Infinity))
-          row.attempts++;
-        const size = adopted.get(row.sequence);
-        if (size !== undefined) {
-          stage(row, size, this.now());
-        } else if (recovering && row.sequence !== active) release(row);
-        else if (row.attempts >= attempts) {
-          failure(
-            row,
-            new GroveIndexError("deadline_exceeded", "Ingest claim expired."),
-            this.now(),
-          );
-        } else {
-          if (row.sequence === active) row.attempts++;
-          row.state = "converting";
-          row.retryAt = expiresAt;
-          row.error = undefined;
-          Object.assign(details(row), { shard, token });
-        }
-        changed.push(row);
-      }
-      return changed;
-    });
-    const op = operation();
-    if (op && recovering && batch.length) op.takeovers++;
-    if (!batch.some((row) => row.state === "converting")) return;
     const owns = (row: IngestItem) => row.state === "converting" && details(row).token === token;
-    const renew = async () => {
+    const extend = async () => {
       const expired = new GroveIndexError("deadline_exceeded", "Ingest claim expired.");
       if (this.now() >= expiresAt) throw expired;
       if (claim) {
@@ -577,68 +542,133 @@ export class IngestQueue {
         if (!extended.length) throw expired;
       }
     };
-    const reserved = batch.filter(owns);
-    // Results not yet in the ledger. Each is already stored, and a commit takes much longer than
-    // storing one, so they are recorded together; a worker that takes over adopts them.
-    type Result = { size: number; counts?: Counts; unread?: UnreadDocument[] } | { error: unknown };
-    const results = new Map<number, Result>();
-    let recorded = this.now();
-    for (const [i, item] of reserved.entries()) {
-      if (this.now() >= expiresAt) return;
-      const { sequence } = item;
-      let result: Result;
-      try {
-        // Every document but the first is charged as its turn begins.
-        const turn = { ...original(item), attempts: item.attempts + (i ? 1 : 0) };
-        const made = await processor.process(turn, renew);
-        const { bytes, counts, unread } =
-          "bytes" in made ? made : { bytes: made, counts: undefined, unread: undefined };
-        if (bytes.byteLength > 64 * 1024 * 1024)
-          throw new GroveIndexError("payload_too_large", "Ingest result too large.");
-        if (!(await this.results.stage(String(sequence), token, bytes)))
-          throw new GroveIndexError("unavailable", "Ingest result already exists.");
-        result = { size: bytes.byteLength, counts, unread };
-      } catch (error) {
-        result = { error };
-        if (op) {
-          op.outcome = error instanceof GroveIndexError ? error.code : "unavailable";
-          if (op.outcome === "rate_limited") op.pauses++;
+    let extending: Promise<unknown> = Promise.resolve();
+    /** One at a time: each needs what the one before it wrote. */
+    const renew = () => {
+      const next = extending.then(extend);
+      extending = next.catch(() => {});
+      return next;
+    };
+    // The claim lasts while a document or the writer keeps this worker busy.
+    const beat =
+      this.beatMs === undefined
+        ? undefined
+        : setInterval(() => renew().catch(() => {}), this.beatMs);
+    try {
+      const batch = await this.ledger.coordinate(job, sequences, (current) => {
+        const { control, price } = header(current);
+        if (control || price === undefined || this.now() >= expiresAt) return [];
+        const changed: IngestItem[] = [];
+        for (const row of current) {
+          const before = selected.find((item) => item.sequence === row.sequence);
+          if (
+            !before ||
+            before.state !== row.state ||
+            before.attempts !== row.attempts ||
+            details(before).token !== details(row).token ||
+            row.retryAt > this.now()
+          ) {
+            if (row.sequence === active) return [];
+            continue;
+          }
+          // Only the first converting row is charged. Its successors are uncharged
+          // reservations until the writer records their predecessor.
+          if (recovering && row.sequence !== first.sequence && row.sequence <= (active ?? Infinity))
+            row.attempts++;
+          const size = adopted.get(row.sequence);
+          if (size !== undefined) {
+            stage(row, size, this.now());
+          } else if (recovering && row.sequence !== active) release(row);
+          else if (row.attempts >= attempts) {
+            failure(
+              row,
+              new GroveIndexError("deadline_exceeded", "Ingest claim expired."),
+              this.now(),
+            );
+          } else {
+            if (row.sequence === active) row.attempts++;
+            row.state = "converting";
+            row.retryAt = expiresAt;
+            row.error = undefined;
+            Object.assign(details(row), { shard, token });
+          }
+          changed.push(row);
         }
-      }
-      if (this.now() >= expiresAt) return;
-      if (claim) await renew();
-      results.set(sequence, result);
-      const more =
-        i + 1 < reserved.length && !this.signal?.aborted && this.now() + this.ttl / 2 < expiresAt;
-      if (more && this.now() - recorded < recordMs) continue;
-      const changed = await this.ledger.coordinate(job, sequences, (current) => {
-        const held = current.filter(owns);
-        const now = this.now();
-        if (!held.some((row) => results.has(row.sequence)) || now >= expiresAt) return [];
-        const ended = held.filter((row) => results.has(row.sequence));
-        for (const [n, row] of ended.entries()) {
-          // Only the first was charged when its turn began.
-          if (n) row.attempts++;
-          const result = results.get(row.sequence)!;
-          if ("error" in result) failure(row, result.error, now);
-          else {
-            const { size, ...output } = result;
-            stage(row, size, now);
-            Object.assign(details(row), output);
+        return changed;
+      });
+      const op = operation();
+      if (op && recovering && batch.length) op.takeovers++;
+      if (!batch.some((row) => row.state === "converting")) return;
+      const reserved = batch.filter(owns);
+      // Results not yet in the ledger. Each is already stored, and a commit takes much longer than
+      // storing one, so they are recorded together; a worker that takes over adopts them.
+      type Result =
+        { size: number; counts?: Counts; unread?: UnreadDocument[] } | { error: unknown };
+      const results = new Map<number, Result>();
+      let recorded = this.now();
+      for (const [i, item] of reserved.entries()) {
+        if (this.now() >= expiresAt) return;
+        const { sequence } = item;
+        let result: Result;
+        try {
+          // Every document but the first is charged as its turn begins.
+          const turn = { ...original(item), attempts: item.attempts + (i ? 1 : 0) };
+          const made = await processor.process(turn, renew);
+          const { bytes, counts, unread } =
+            "bytes" in made ? made : { bytes: made, counts: undefined, unread: undefined };
+          if (bytes.byteLength > 64 * 1024 * 1024)
+            throw new GroveIndexError("payload_too_large", "Ingest result too large.");
+          if (!(await this.results.stage(String(sequence), token, bytes)))
+            throw new GroveIndexError("unavailable", "Ingest result already exists.");
+          result = { size: bytes.byteLength, counts, unread };
+        } catch (error) {
+          result = { error };
+          if (op) {
+            op.outcome = error instanceof GroveIndexError ? error.code : "unavailable";
+            if (op.outcome === "rate_limited") op.pauses++;
           }
         }
-        const rest = held.filter((row) => !results.has(row.sequence));
-        const next = rest[0];
-        if (more && next && !header(current).control) {
-          next.attempts++;
-          return [...ended, next];
-        }
-        for (const row of rest) release(row);
-        return [...ended, ...rest];
-      });
-      if (!changed.some(owns)) return;
-      results.clear();
-      recorded = this.now();
+        if (this.now() >= expiresAt) return;
+        // After a pause of the process the beat may be late.
+        if (claim && expiresAt - this.now() < this.ttl / 2) await renew();
+        results.set(sequence, result);
+        const more =
+          i + 1 < reserved.length && !this.signal?.aborted && this.now() + this.ttl / 2 < expiresAt;
+        if (more && this.now() - recorded < recordMs) continue;
+        // The writer can keep this waiting, and refuses it once the claim has run out.
+        if (claim) await renew();
+        const changed = await this.ledger.coordinate(job, sequences, (current) => {
+          const held = current.filter(owns);
+          const now = this.now();
+          if (!held.some((row) => results.has(row.sequence)) || now >= expiresAt) return [];
+          const ended = held.filter((row) => results.has(row.sequence));
+          for (const [n, row] of ended.entries()) {
+            // Only the first was charged when its turn began.
+            if (n) row.attempts++;
+            const result = results.get(row.sequence)!;
+            if ("error" in result) failure(row, result.error, now);
+            else {
+              const { size, ...output } = result;
+              stage(row, size, now);
+              Object.assign(details(row), output);
+            }
+          }
+          const rest = held.filter((row) => !results.has(row.sequence));
+          const next = rest[0];
+          if (more && next && !header(current).control) {
+            next.attempts++;
+            return [...ended, next];
+          }
+          for (const row of rest) release(row);
+          return [...ended, ...rest];
+        });
+        if (!changed.some(owns)) return;
+        results.clear();
+        recorded = this.now();
+      }
+    } finally {
+      clearInterval(beat);
+      await extending;
     }
   }
 }
