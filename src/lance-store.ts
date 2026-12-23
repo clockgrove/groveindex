@@ -525,7 +525,7 @@ export class LanceStore implements Store {
    */
   private async prewarm(): Promise<void> {
     const name = this.layout.rowsName;
-    if (!(await this.tableNames()).includes(name)) return;
+    if (!(await this.table(name, "read"))) return;
     // Its own handle: a write moves or closes the shared one.
     const t = await (await this.connection()).openTable(name);
     try {

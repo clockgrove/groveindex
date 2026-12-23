@@ -3213,6 +3213,11 @@ interface SourceRow {
 
 ```ts
 interface Store {
+  /** The bytes of the index files searches rank with, when they were last loaded. */
+  readonly indexBytes?: {
+    text: number;
+    vectors: number;
+  };
   /** Open existing tables without creating any. */
   warm?(signal?: AbortSignal): Promise<void>;
   /** Probe the store root on each call. */
