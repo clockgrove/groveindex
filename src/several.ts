@@ -1,12 +1,7 @@
-<<<<<<< HEAD
 import type { Admit } from "./s3-request.ts";
 
 /** How many requests to a store a job makes at once, and how many documents it converts at once. */
 export const AT_ONCE = 8;
-=======
-/** How many requests to a store a job makes at once. */
-const AT_ONCE = 8;
->>>>>>> origin/main
 
 /**
  * Does `work` for each item, some at a time, and answers in their order. After a failure nothing new
@@ -34,7 +29,6 @@ export async function several<T, R>(
   if (failed) throw failed.error;
   return done;
 }
-<<<<<<< HEAD
 
 /**
  * Runs work that takes room, `limit` bytes in all. Each piece says once in `admit` how much it takes,
@@ -67,5 +61,3 @@ export function roomFor(limit: number) {
     }
   };
 }
-=======
->>>>>>> origin/main

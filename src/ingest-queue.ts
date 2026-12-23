@@ -18,11 +18,7 @@ import { publishCheckpoint } from "./indexer.ts";
 import { type IngestResults, localResults } from "./ingest-files.ts";
 import type { IngestClaim, IngestObjects } from "./ingest-objects.ts";
 import type { LanceStore } from "./lance-store.ts";
-<<<<<<< HEAD
 import { AT_ONCE, several } from "./several.ts";
-=======
-import { several } from "./several.ts";
->>>>>>> origin/main
 import { operation } from "./telemetry.ts";
 
 type Input = Omit<IngestInput, "job">;
@@ -590,16 +586,11 @@ export class IngestQueue {
           const size = adopted.get(row.sequence);
           if (size !== undefined) {
             stage(row, size, this.now());
-<<<<<<< HEAD
           } else if (recovering && row.sequence !== active) {
             release(row);
             // Any of them may have stopped that worker. An item with an error is tried by itself.
             row.error = typed(new GroveIndexError("deadline_exceeded", "Ingest claim expired."));
           } else if (row.attempts >= attempts) {
-=======
-          } else if (recovering && row.sequence !== active) release(row);
-          else if (row.attempts >= attempts) {
->>>>>>> origin/main
             failure(
               row,
               new GroveIndexError("deadline_exceeded", "Ingest claim expired."),
@@ -626,12 +617,7 @@ export class IngestQueue {
         { size: number; counts?: Counts; unread?: UnreadDocument[] } | { error: unknown };
       const results = new Map<number, Result>();
       let recorded = this.now();
-<<<<<<< HEAD
       const convert = async (item: IngestItem, i: number) => {
-=======
-      for (const [i, item] of reserved.entries()) {
-        if (this.now() >= expiresAt) return;
->>>>>>> origin/main
         const { sequence } = item;
         let result: Result;
         try {
@@ -652,7 +638,6 @@ export class IngestQueue {
             if (op.outcome === "rate_limited") op.pauses++;
           }
         }
-<<<<<<< HEAD
         results.set(sequence, result);
       };
       const size = together ? AT_ONCE : 1;
@@ -667,14 +652,6 @@ export class IngestQueue {
           from + size < reserved.length &&
           !this.signal?.aborted &&
           this.now() + this.ttl / 2 < expiresAt;
-=======
-        if (this.now() >= expiresAt) return;
-        // After a pause of the process the beat may be late.
-        if (claim && expiresAt - this.now() < this.ttl / 2) await renew();
-        results.set(sequence, result);
-        const more =
-          i + 1 < reserved.length && !this.signal?.aborted && this.now() + this.ttl / 2 < expiresAt;
->>>>>>> origin/main
         if (more && this.now() - recorded < recordMs) continue;
         // The writer can keep this waiting, and refuses it once the claim has run out.
         if (claim) await renew();
