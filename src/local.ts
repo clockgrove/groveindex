@@ -76,6 +76,7 @@ import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
   bestViewPerDocument,
+  deepRankedLists,
   documentOf,
   fuseInputs,
   hitRow,
@@ -88,7 +89,6 @@ import {
   poolFor,
   type QueryVectors,
   rankAcross,
-  rankedLists,
   bestWithin,
   rowsWithin,
   rankingsFor,
@@ -1155,10 +1155,34 @@ export class LocalIndex implements Index {
       if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
-      lists = await rankedLists(asked, rankings, fields);
+      // The first pool's order stands as it always was. Documents only deeper reads find follow
+      // it, each level appending after the shallower ones, so a page's order does not depend
+      // on how deep it reads. A reranker reorders the leading `reads` documents, so with one
+      // every page builds the order at least that far and reranks the same window.
+      const step = candidateLimit + 1;
+      const needed = Math.max(page.offset + candidateLimit + 1, classify ? reads : 0);
+      const canonical: Hit[] = [];
+      const seen = new Set<string>();
+      let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });
+      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
+        seen.add(documentOf(hit));
+        canonical.push(hit);
+      }
+      for (let target = step; canonical.length < needed && !deep.done; target *= 2) {
+        deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
+        const finished = (): boolean => canonical.length >= needed || deep.done;
+        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
+          const doc = documentOf(hit);
+          if (seen.has(doc)) continue;
+          if (canonical.length >= target && !finished()) break;
+          seen.add(doc);
+          canonical.push(hit);
+        }
+      }
+      lists = deep.lists;
       // The deeper rows only give a reranker passages: the ranking is the same with or without one.
-      const leading = lists.map((list) => list.slice(0, pool));
-      ranked = fuseInputs(leading, rankings);
+      const leading = deep.leading;
+      ranked = canonical;
       leading.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {
