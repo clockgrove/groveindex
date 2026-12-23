@@ -44,7 +44,23 @@ export function readFetch(adapter?: typeof fetch): typeof fetch {
   };
 }
 
-export async function withDeadline<T>(
+const views = new AsyncLocalStorage<number>();
+
+/**
+ * When the running read began, by `performance.now()`. What it has learnt of a store since then it
+ * need not ask again: it sees every write committed before it began.
+ */
+export const readStart = (): number | undefined => views.getStore();
+
+/** Runs one read, whose deadline and view of the store are those of the read around it, if any. */
+export function withDeadline<T>(
+  options: ReadOptions | undefined,
+  work: (signal?: AbortSignal) => Promise<T>,
+): Promise<T> {
+  return views.run(readStart() ?? performance.now(), () => deadlined(options, work));
+}
+
+async function deadlined<T>(
   options: ReadOptions | undefined,
   work: (signal?: AbortSignal) => Promise<T>,
 ): Promise<T> {

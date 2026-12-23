@@ -11,7 +11,7 @@ const embedders = [
   { id: SPACE, revision: "1", dimension: 16 },
   { id: "unused", revision: "1", dimension: 4 },
 ];
-const fields = { group: "string" } as const;
+const fields = { group: "string", hundred: "string", ten: "string", two: "string" } as const;
 
 /** A direction of its own for each number, near those of its cluster. */
 function vector(n: number): Float32Array {
@@ -34,7 +34,13 @@ const row = (n: number): Row => ({
   viewKind: "text",
   text: `note ${n}`,
   vectors: { [SPACE]: vector(n) },
-  fields: { group: String(n % 100) },
+  // Neighbours in number are in different clusters, so these filters match vectors all over the space.
+  fields: {
+    group: String(n % 100),
+    hundred: String(n % 101),
+    ten: String(n % 1009),
+    two: String(n % 10007),
+  },
 });
 const rows = (from: number, to: number) =>
   Array.from({ length: to - from }, (_, i) => row(from + i));
@@ -129,6 +135,39 @@ test("documents without a vector are added beside a vector index", {
   }
   assert.ok((await parts(SPACE)) <= 34, "small writes do not pile up in the index");
   assert.equal((await store.query({ text: "20503", limit: 5 }))[0]?.row.key, "k20503");
+});
+
+test("a filter that few rows match finds the nearest of them past a vector index", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered, nearest } = await setUp(t, "a folder");
+  const all = Array.from({ length: 20_000 }, (_, n) => n);
+  await store.batch(async () => {
+    await store.upsert(rows(0, all.length));
+    await store.optimize();
+  });
+  assert.equal(await covered(SPACE), all.length);
+  // About 1%, 0.1% and 0.01% of the rows.
+  for (const [field, of] of [
+    ["hundred", 101],
+    ["ten", 1009],
+    ["two", 10007],
+  ] as const) {
+    let [found, wanted] = [0, 0];
+    for (let k = 0; k < 40; k++) {
+      const value = (k * 37) % of;
+      const exact = expected(
+        k * 451,
+        10,
+        all.filter((n) => n % of === value),
+      );
+      const got = await nearest(k * 451, 10, [{ field, op: "=", value: String(value) }]);
+      const keys = new Set(got.map(({ key }) => key));
+      wanted += exact.length;
+      found += exact.filter((key) => keys.has(key)).length;
+    }
+    assert.ok(found >= 0.95 * wanted, `${field}: ${found} of ${wanted}`);
+  }
 });
 
 for (const place of ["a folder", "a bucket"]) {

@@ -169,7 +169,11 @@ async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
   }
 }
 
-type Apply = (step: CommitStep, guard: () => number, layout?: CommitLayout) => Promise<boolean>;
+type Apply = (
+  step: CommitStep,
+  guard: () => number,
+  layout?: CommitLayout,
+) => Promise<boolean | number>;
 
 /** The error when the lease goes after some of a write is saved: unlike `store_locked`, not safe to send again unseen. */
 export const savedInPart = (then: string, cause: GroveIndexError) =>
@@ -185,8 +189,8 @@ export const savedInPart = (then: string, cause: GroveIndexError) =>
  *
  * The checkpoint is saved with the intent and at the end. In between, a crash leaves tables ahead of
  * it. The next writer restores those and replays the steps.
- * Call guard immediately before native dispatch, after any awaits. Return true
- * for a committed version and false for a no-op.
+ * Call guard immediately before native dispatch, after any awaits. Return the version the step
+ * committed, true to have the journal look it up, or false for a no-op.
  * Abandon the instance on failure: an uncancellable native commit may still land.
  */
 export class CommitJournal {
@@ -195,10 +199,13 @@ export class CommitJournal {
   private readonly db: Connection;
   private readonly apply: Apply;
   private readonly readFormat?: () => Promise<IndexFormat | undefined>;
+  private readonly restored?: (name: string) => void;
   private etag?: string;
   private writtenAt = 0;
   private active = false;
   private epoch = 0;
+  /** The record as the last call left it, while every table is known to be as it says. */
+  private settled?: Checkpoint;
 
   constructor(
     uri: string,
@@ -207,12 +214,14 @@ export class CommitJournal {
     db: Connection,
     apply: Apply,
     readFormat?: () => Promise<IndexFormat | undefined>,
+    restored?: (name: string) => void,
   ) {
     this.root = s3Root(uri, options);
     this.lease = lease;
     this.db = db;
     this.apply = apply;
     this.readFormat = readFormat;
+    this.restored = restored;
   }
 
   destroy() {
@@ -329,8 +338,9 @@ export class CommitJournal {
         if (remaining <= 0 || !this.lease.remainingMs(this.epoch)) throw deadlineExceeded();
         return remaining;
       };
+      let left: boolean | number = true;
       try {
-        await capped(this.lease.upkeepMs, () => this.apply(operation, guard));
+        left = await capped(this.lease.upkeepMs, () => this.apply(operation, guard));
       } catch (cause) {
         failure = { cause };
         break;
@@ -338,7 +348,7 @@ export class CommitJournal {
         clearInterval(beat);
         await renewing;
       }
-      const after = await this.current(name);
+      const after = typeof left === "number" ? left : await this.current(name);
       if (after === known.version) continue;
       state.versions[name] = { version: after, epoch: this.epoch, batchId: randomUUID() };
       changed = true;
@@ -361,8 +371,19 @@ export class CommitJournal {
   }
 
   private async reconcile(state: Checkpoint) {
-    for (const [name, known] of Object.entries(state.versions)) {
-      const actual = await this.current(name);
+    const names = Object.entries(state.versions);
+    const versions = await Promise.all(
+      names.map(([name, { version }]) =>
+        // A table that has a version is there, so it is opened without looking for it first.
+        version
+          ? this.inspect(name, (t) => capped(this.lease.stepMs, () => t.version())).catch(() =>
+              this.current(name),
+            )
+          : this.current(name),
+      ),
+    );
+    for (const [i, [name, known]] of names.entries()) {
+      const actual = versions[i]!;
       if (actual === known.version) continue;
       if (actual < known.version) throw new Error("Missing committed Lance version");
       // A crash can leave a table the intent created. Its first version is the empty one.
@@ -386,6 +407,7 @@ export class CommitJournal {
           return table.restore();
         });
       });
+      this.restored?.(name);
       const restored = await this.current(name);
       if (restored !== actual + 1) throw new Error("Unexpected Lance restore version");
       state.versions[name] = { version: restored, epoch: this.epoch, batchId: randomUUID() };
@@ -464,13 +486,11 @@ export class CommitJournal {
       const operation = await this.materialize(pending);
       const name = operation.table;
       const before = state.versions[name]!.version;
-      const current = await this.current(name);
-      if (current !== before) throw new Error("Lance version changed before commit");
       const committed = await this.mutate((guard) => this.apply(operation, guard, pending.layout));
       // A writer that lost the lease leaves the rest to the one that took it.
       await this.lease.confirm(this.epoch);
-      const after = await this.current(name);
-      if (after !== before + Number(committed) || (!after && operation.kind === "create"))
+      const after = typeof committed === "number" ? committed : await this.current(name);
+      if (after !== before + Number(committed !== false) || (!after && operation.kind === "create"))
         throw new Error("Unexpected Lance commit version");
       pending.next++;
       if (after !== before)
@@ -511,13 +531,29 @@ export class CommitJournal {
     return files;
   }
 
-  /** Loads the record, and first finishes what an interrupted writer left. */
-  private async ready(): Promise<Checkpoint> {
-    await this.lease.confirm(this.epoch);
+  /**
+   * Loads the record, and first finishes what an interrupted writer left. `again` is for a call that
+   * follows another under the same lease: nobody else can have written since, so what that one left
+   * holds as long as the lease does.
+   */
+  private async ready(again = false): Promise<Checkpoint> {
     await this.lease.beforeStep(this.epoch);
+    const { settled } = this;
+    this.settled = undefined;
+    if (again && settled?.epoch === this.epoch) {
+      await this.lease.confirm(this.epoch);
+      return settled;
+    }
+    const reads = [
+      this.lease.confirm(this.epoch),
+      this.readFormat && capped(this.lease.stepMs, this.readFormat),
+      this.load(),
+    ] as const;
+    await Promise.allSettled(reads);
+    await reads[0];
     // Recovery can itself restore or replay tables. Refuse incompatible roots first.
-    if (this.readFormat) await this.stagingRead(this.readFormat);
-    const state = await this.load();
+    await reads[1];
+    const state = await reads[2];
     if (state.epoch !== this.epoch) {
       state.epoch = this.epoch;
       await this.save(state);
@@ -532,7 +568,9 @@ export class CommitJournal {
     if (this.active) throw new Error("Concurrent journal access");
     this.active = true;
     try {
-      await this.upkeep(await this.ready(), z.array(step).parse(steps));
+      const state = await this.ready(true);
+      await this.upkeep(state, z.array(step).parse(steps));
+      this.settled = state;
     } catch (error) {
       this.destroy();
       throw error;
@@ -550,8 +588,16 @@ export class CommitJournal {
         z.array(step).parse(steps.filter(({ kind }) => (kind === "upkeep") === later)),
       );
       if (mode === "acquire") this.epoch = await this.lease.acquire();
-      const state = await this.ready();
-      if (!work.length) return await this.upkeep(state, upkeep).catch(() => {});
+      const state = await this.ready(mode === "held");
+      // Upkeep that fails can leave a table ahead of the record, so the next call looks again.
+      const settle = () =>
+        this.upkeep(state, upkeep).then(
+          () => {
+            this.settled = state;
+          },
+          () => {},
+        );
+      if (!work.length) return await settle();
       if (this.readFormat) {
         const format = formatStep(await this.stagingRead(this.readFormat));
         if (format) work.unshift(format);
@@ -576,7 +622,7 @@ export class CommitJournal {
       own = state.pending;
       await this.replay(state);
       own = undefined;
-      await this.upkeep(state, upkeep).catch(() => {});
+      await settle();
     } catch (error) {
       if (!(error instanceof CheckpointTooLarge)) this.destroy();
       if (own && error instanceof GroveIndexError && error.code === "store_locked")

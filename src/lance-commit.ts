@@ -32,6 +32,7 @@ export class LanceCommit {
     apply: ConstructorParameters<typeof CommitJournal>[4],
     readFormat: () => Promise<IndexFormat | undefined>,
     layout: CommitLayout,
+    restored: (name: string) => void,
   ) {
     this.layout = layout;
     this.create = async () => {
@@ -39,7 +40,10 @@ export class LanceCommit {
       const db = await connection();
       if (this.closed) throw new Error("Closed Lance store");
       const lease = new S3Lease(uri, options);
-      return { lease, journal: new CommitJournal(uri, options, lease, db, apply, readFormat) };
+      return {
+        lease,
+        journal: new CommitJournal(uri, options, lease, db, apply, readFormat, restored),
+      };
     };
   }
 
@@ -129,6 +133,10 @@ export class LanceCommit {
         this.owner = undefined;
       }
     });
+  }
+
+  get heldSince() {
+    return this.owner?.lease.heldSince;
   }
 
   get holder() {
