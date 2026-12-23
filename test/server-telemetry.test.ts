@@ -255,6 +255,11 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   assert.equal(busy.get("groveindex_lease_epoch"), 1);
   const memory = (kind: string) => busy.get(`groveindex_memory_bytes{kind="${kind}"}`) ?? 0;
   assert.ok(memory("heap_used") > 0 && memory("heap") >= memory("heap_used"));
+  const [cached, limit] = [
+    busy.get("groveindex_cache_bytes")!,
+    busy.get("groveindex_cache_limit_bytes")!,
+  ];
+  assert.ok(cached > 0 && cached <= limit);
   if (process.platform === "linux") assert.ok(memory("native") > 0 && memory("files") > 0);
   assert.ok([...busy.keys()].some((name) => /^groveindex_lease_holder_info\{holder="/.test(name)));
   for (const client of ["tables", "control"])

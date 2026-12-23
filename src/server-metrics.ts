@@ -1,5 +1,6 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
 import { readFile } from "node:fs/promises";
+import { cacheHeld, cacheLimit } from "./lance-store.ts";
 import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
 import { controlRequests, type Operation, tableMetric, tableRequests } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
@@ -71,6 +72,18 @@ export class ServerMetrics {
         type: "gauge",
         help: "What the process's memory is. Kinds can overlap.",
         samples: Object.entries(await memoryKinds()).map(([kind, bytes]) => ["", { kind }, bytes]),
+      },
+      {
+        name: "groveindex_cache_bytes",
+        type: "gauge",
+        help: "What the LanceDB caches hold, which is part of the native memory.",
+        samples: [["", {}, cacheHeld()]],
+      },
+      {
+        name: "groveindex_cache_limit_bytes",
+        type: "gauge",
+        help: "What the LanceDB caches may hold.",
+        samples: [["", {}, cacheLimit()]],
       },
       {
         name: "groveindex_requests",

@@ -119,6 +119,9 @@ function sharedSession(lancedb: typeof Lance): Lance.Session {
   return shared.session;
 }
 
+/** The bytes LanceDB's caches hold in this process. */
+export const cacheHeld = (): number => Number(shared?.session.sizeBytes() ?? 0);
+
 const sessionOption = (lancedb: typeof Lance): { session: Lance.Session } => ({
   session: sharedSession(lancedb),
 });
