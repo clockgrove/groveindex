@@ -3357,6 +3357,8 @@ interface StoreQuery {
    * (`RowName`). A ranking reads many more rows than a search answers with.
    */
   names?: boolean;
+  /** The declared fields that `names` returns too. */
+  fields?: string[];
   limit: number;
 }
 ```
