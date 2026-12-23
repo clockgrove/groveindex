@@ -150,7 +150,7 @@ export async function loaded(o: Deployed, documents = 100): Promise<string> {
   return `Load: ${documents} notes, submitted after ${submitted}, all committed after ${(whole / 1000).toFixed(1)} s, ${Math.round(whole / documents)} ms for each.`;
 }
 
-/** Kills the server in an index build, in writes at chance moments and in a removal. Its index must be new. */
+/** Kills the server in an index build, in a merge of files, in writes at chance moments and in a removal. Its index must be new. */
 export async function killed(o: Deployed, kills = 5): Promise<string> {
   const { client, log = console.log } = o;
   const expected = new Expected();
@@ -221,16 +221,24 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     log(`Killed in ${what}: nothing lost, and it wrote again after ${took.toFixed(1)} s.`);
     return true;
   };
-  const until = async (work: (attempt: number) => Promise<boolean>, what: string) => {
-    for (let attempt = 0; attempt < 10; attempt++) if (await work(attempt)) return;
+  const until = async (
+    work: (attempt: number) => Promise<boolean>,
+    what: string,
+    attempts = 10,
+  ) => {
+    for (let attempt = 0; attempt < attempts; attempt++) if (await work(attempt)) return;
     throw new Error(`No kill fell in ${what}.`);
   };
-  /** Resolves when a new object appears whose name holds `part`, or the write is over. */
-  const appears = async (part: string) => {
+  /** Resolves when the rows have `times` new objects whose names hold `part`, or the write is over. */
+  const appears = async (part: string, times = 1) => {
     const before = new Set(await o.names());
+    const fresh = (name: string) =>
+      /(^|\/)rows_/.test(name) && name.includes(part) && !before.has(name);
     return async (over: () => boolean) => {
-      while (!over())
-        if ((await o.names()).some((name) => name.includes(part) && !before.has(name))) return;
+      while (!over()) {
+        const found = (await o.names()).filter(fresh);
+        if (found.length >= times) return log(`New: ${found.join(" ")}`);
+      }
     };
   };
   // The first write builds the indexes. Later ones do it only once more than 1,000 rows wait.
@@ -245,6 +253,26 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
       await sleep(10_000);
     });
   }, "an index build");
+  // A write adds one file to the rows and is then answered. A second new one comes from a merge, which
+  // goes on to write the indexes. The server is killed once at each of the two steps.
+  for (const [what, part, times] of [
+    ["a merge of files", "/data/", 2],
+    ["a merge's indexes", "/_indices/", 1],
+  ] as const)
+    await until(
+      async () => {
+        const seen = await appears(part, times);
+        const next = ++version;
+        return once(what, seen, async () => {
+          // A note of its own each time: a file whose rows are all replaced goes without a merge.
+          const own = [`note-${next + 100}`];
+          await expected.write(own, next, () => put(own, next));
+          await sleep(5_000);
+        });
+      },
+      what,
+      40,
+    );
   for (let kill = 0; kill < kills; kill++)
     await until((attempt) => {
       const next = ++version;
@@ -265,7 +293,7 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     );
   }, "a removal");
   const longest = Math.max(...back);
-  return `Kills: ${moments.length} (${kills} in a write, one in an index build, one in a removal). No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
+  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a removal). No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
 }
 
 /**
