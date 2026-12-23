@@ -393,11 +393,21 @@ it("answers a put in a bucket before its upkeep, and lets a waiting one through"
   waits = false;
   assert.equal(await tenant.queued(() => first.tend({ pause }), first), false);
 
-  // A server that stops starts no upkeep, and gives the lease back.
-  const before = runs;
+  // A server that stops starts no upkeep that still waits, and gives the lease back.
   await index.put([{ id: "d", markdown: "white fences" }]);
-  await tenant.close();
-  assert.ok(runs - before <= 1);
+  const begun = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const busy = tenant.queued(() => {
+    begun.resolve();
+    return gate.promise;
+  });
+  await begun.promise;
+  const before = runs;
+  first.afterWrite!();
+  const closed = tenant.close();
+  gate.resolve();
+  await Promise.all([busy, closed]);
+  assert.equal(runs, before);
   // Written directly again, the index does its own upkeep.
   const direct = runs;
   await first.put([{ id: "f", markdown: "purple doors" }]);

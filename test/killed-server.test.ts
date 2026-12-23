@@ -30,8 +30,9 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
     return { ...server, remote };
   };
   /**
-   * Kills the server when a write makes a file under `folder`, so that the write gets no answer. A
-   * system can report a file only once the write is answered, and a server can make it after that. Then the next write gets its turn.
+   * Kills the server when a write makes a file under `folder`. The write can be answered by then: a
+   * bucket's upkeep follows the answer, and a system can report a file late. When no file came, the
+   * next write gets its turn.
    */
   const during = async (
     folder: string,
