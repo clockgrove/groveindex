@@ -1,8 +1,9 @@
 /** Which local reranker, reading how much, puts the right document and passage first. */
-import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { markdownToText } from "@clockgrove/groveconvert";
 import { syncSource } from "../../src/contract.ts";
 import type { IndexHit } from "../../src/contract.ts";
 import { folderSource } from "../../src/folder.ts";
@@ -34,7 +35,8 @@ interface Question {
 
 /** Whether a passage holds a part of an answer: 50 letters of it in a row, or all of a shorter one. */
 export function touches(text: string, answers: string[]): boolean {
-  const read = letters(text);
+  // A passage keeps its Markdown, whose links stand between the words of an answer.
+  const read = letters(markdownToText(text));
   return answers.some((answer) => {
     const wanted = letters(answer);
     if (wanted.length <= 50) return wanted !== "" && read.includes(wanted);
@@ -140,6 +142,7 @@ const { values } = parseArgs({
     read: { type: "string", default: "10x1,10x2,10x3,20x1,20x2,20x4" },
     questions: { type: "string" },
     details: { type: "string" },
+    plain: { type: "boolean", default: false },
     time: { type: "boolean", default: false },
     "index-only": { type: "boolean", default: false },
   },
@@ -164,6 +167,7 @@ try {
     );
   } else {
     folder = join(values.index ?? root, "documents");
+    if (values.index !== undefined) await mkdir(values.index, { recursive: true });
     if (!(await stat(folder).catch(() => undefined))) await prepare(folder, false);
     questions = documents((await corpus()).queries);
   }
@@ -217,6 +221,7 @@ try {
       console.log(
         JSON.stringify({
           reranker: name,
+          plain: values.plain,
           documents: reads,
           passages,
           processors: availableParallelism(),
@@ -266,6 +271,7 @@ try {
           library: values.wikipedia === undefined ? "documents" : "wikipedia",
           text: values.text,
           reranker: name,
+          plain: values.plain,
           documents: reads,
           passages,
           all: of(rows),
@@ -281,10 +287,17 @@ try {
       if (!manifest) throw new Error(`There is no candidate ${id}.`);
       await setupModel({ modelsDir: values.models, manifest });
       const load = id === RERANKER_MANIFEST.id ? loadReranker : loadCandidate;
-      const model = batched(await load(values.models, manifest));
+      const loaded = batched(await load(values.models, manifest));
+      // Without its Markdown a passage is shorter, and a link's address is not read as words.
+      const model: Reranker = values.plain
+        ? (query, texts) => loaded(query, texts.map(markdownToText))
+        : loaded;
       score = values.time
         ? model
-        : await remembering(model, join(values.scores ?? root, `${id}.jsonl`));
+        : await remembering(
+            model,
+            join(values.scores ?? root, `${id}${values.plain ? "-plain" : ""}.jsonl`),
+          );
       for (const [documents = RERANK_LIMIT, perDocument = 1] of settings) {
         reads = documents;
         passages = perDocument;

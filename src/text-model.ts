@@ -131,11 +131,21 @@ export async function loadReranker(modelsDir: string, manifest: ModelManifest = 
   );
   await session.ready();
   return async (query: string, texts: string[]): Promise<number[]> => {
-    if (texts.length === 0) return [];
-    if (texts.length > 10)
-      throw new GroveIndexError("invalid_input", "Reranking accepts at most ten hits.");
-    const inputs = await rerankerInputs(tokenizer, query, texts);
-    const { logits } = await session.run((model) => model(inputs));
-    return Array.from(logits.data as Float32Array);
+    const scores = new Array<number>(texts.length);
+    // Passages of like length go together, so a short one is not padded to the longest.
+    const order = [...texts.keys()].sort((a, b) => texts[a]!.length - texts[b]!.length);
+    for (let start = 0; start < order.length; start += 10) {
+      const batch = order.slice(start, start + 10);
+      const inputs = await rerankerInputs(
+        tokenizer,
+        query,
+        batch.map((i) => texts[i]!),
+      );
+      const { logits } = await session.run((model) => model(inputs));
+      batch.forEach((i, row) => {
+        scores[i] = (logits.data as Float32Array)[row]!;
+      });
+    }
+    return scores;
   };
 }

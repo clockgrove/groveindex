@@ -55,6 +55,10 @@ jobs:
         model:
           - name: L6
             args: --reranker ms-marco-MiniLM-L-6-v2 --read 5x1,5x3,10x1,10x2,10x3,10x4,20x1,20x2,20x3,20x4
+          - name: L6-plain
+            args: --plain --reranker ms-marco-MiniLM-L-6-v2 --read 5x1,5x3,10x1,10x2,10x3,10x4,20x1,20x3
+          - name: small-plain
+            args: --plain --reranker ms-marco-TinyBERT-L-2-v2 --reranker ms-marco-MiniLM-L-2-v2 --reranker ms-marco-MiniLM-L-4-v2 --reranker ms-marco-MiniLM-L-12-v2 --read 5x3,10x1,10x3,20x3
           - name: small
             args: --reranker ms-marco-TinyBERT-L-2-v2 --reranker ms-marco-MiniLM-L-2-v2 --reranker ms-marco-MiniLM-L-4-v2 --reranker ms-marco-MiniLM-L-12-v2 --reranker jina-reranker-v1-tiny-en --read 5x3,10x1,10x3,20x3
           - name: xsmall
@@ -94,7 +98,7 @@ jobs:
           path: /tmp/out
           retention-days: 5
   time:
-    name: times on ${{ matrix.processors }} processors
+    name: times on ${{ matrix.processors }} processors ${{ matrix.plain }}
     needs: index
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
@@ -103,6 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         processors: [1, 2, 4]
+        plain: ["", "--plain"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,7 +123,7 @@ jobs:
           path: /tmp
       - run: tar -C /tmp -xzf /tmp/run.tgz && lscpu | grep -E 'Model name|^CPU'
       - run: >-
-          taskset -c 0-$((${{ matrix.processors }} - 1)) node bench/documents/rerankers.ts --time --questions 40 --index /tmp/run/index --wikipedia /tmp/run/wiki
+          taskset -c 0-$((${{ matrix.processors }} - 1)) node bench/documents/rerankers.ts ${{ matrix.plain }} --time --questions 40 --index /tmp/run/index --wikipedia /tmp/run/wiki
           --reranker ms-marco-MiniLM-L-6-v2 --reranker ms-marco-TinyBERT-L-2-v2 --reranker ms-marco-MiniLM-L-2-v2 --reranker ms-marco-MiniLM-L-4-v2
           --reranker ms-marco-MiniLM-L-12-v2 --reranker jina-reranker-v1-tiny-en --reranker mxbai-rerank-xsmall-v1 --reranker mxbai-rerank-base-v1
           --reranker gte-reranker-modernbert-base --reranker bge-reranker-v2-m3 --read 5x1,5x3,10x1,10x3,20x3
