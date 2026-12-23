@@ -5,6 +5,7 @@ import type { IngestJobStatus, Price } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   ACTIVE,
+  heldBack,
   INGEST_BATCH_SIZE,
   type IngestInput,
   type Exclusive,
@@ -90,13 +91,14 @@ function header(items: IngestItem[]) {
 const unsettled = (meta: Header, items: Pick<IngestItem, "state">[]) =>
   items.some(pending) || meta.finish !== undefined;
 
-/** Where a job stands, from the state of its items. */
-function tally(meta: Header, rows: IngestState[]) {
+/** Where a job stands, from the state of its items. Those in `held` wait for another job's item. */
+function tally(meta: Header, rows: IngestState[], held?: Set<number>) {
   const count = (state: IngestItem["state"]) => rows.filter((row) => row.state === state).length;
   const failed = count("failed");
   const outcome: IngestJobStatus["outcome"] =
     meta.control ?? (unsettled(meta, rows) ? "running" : failed ? "failed" : "committed");
-  const next = rows.filter(pending).map((row) => row.retryAt);
+  const open = rows.filter(pending);
+  const next = open.filter((row) => !held?.has(row.sequence)).map((row) => row.retryAt);
   return {
     outcome,
     total: meta.total,
@@ -107,6 +109,8 @@ function tally(meta: Header, rows: IngestState[]) {
     cancelled: count("cancelled"),
     failed,
     nextAt: outcome === "running" ? next.reduce((a, b) => Math.min(a, b), next[0] ?? 0) : undefined,
+    /** Whether nothing is left to do here until a later write of the same documents has ended. */
+    waits: outcome === "running" && open.length > 0 && next.length === 0,
   };
 }
 
@@ -287,8 +291,8 @@ export class IngestQueue {
     };
   }
 
-  private async progress(job: string) {
-    return tally(header([await this.head(job)]), await this.ledger.states(job));
+  private async progress(job: string, held?: Set<number>) {
+    return tally(header([await this.head(job)]), await this.ledger.states(job), held);
   }
 
   async control(job: string, action: "pause" | "resume" | "cancel") {
@@ -352,19 +356,36 @@ export class IngestQueue {
         return current;
       });
     }
-    const staged = rows.filter((row) => row.state === "embedded").slice(0, INGEST_BATCH_SIZE);
+    const { staged, held } = await this.publishable(head.collection, rows);
     if (staged.length) {
       const selected = await this.ledger.read(staged.map(({ sequence }) => sequence));
       await this.publish(job, selected, processor);
       return this.progress(job);
     }
-    const retryAt = await this.convert(job, head.sequence, rows, processor);
-    const progress = await this.progress(job);
+    const rest = rows.filter((row) => !held.has(row.sequence));
+    if (!rest.some(pending)) return tally(meta, rows, held);
+    const retryAt = await this.convert(job, head.sequence, rest, processor);
+    const progress = await this.progress(job, held);
     // A live remote renewal need not touch Lance. Back off if the recorded deadline
     // already passed but the shard is still owned.
     if (retryAt !== undefined && progress.nextAt !== undefined && progress.nextAt <= this.now())
       progress.nextAt = retryAt;
     return progress;
+  }
+
+  /** The next staged results to commit, and every one that waits for a later write of its document. */
+  private async publishable(collection: string, rows: IngestState[]) {
+    const embedded = rows.filter((row) => row.state === "embedded");
+    const staged: IngestState[] = [];
+    const held = new Set<number>();
+    for (let i = 0; i < embedded.length && !staged.length; i += INGEST_BATCH_SIZE) {
+      const batch = embedded.slice(i, i + INGEST_BATCH_SIZE);
+      const later = await this.ledger.later(batch.map((row) => ({ ...row, collection })));
+      for (const row of batch)
+        if (heldBack(row, later)) held.add(row.sequence);
+        else staged.push(row);
+    }
+    return { staged, held };
   }
 
   /** Requeue output staged by another version, uncharged. */

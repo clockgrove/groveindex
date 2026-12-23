@@ -41,6 +41,15 @@ export const isOpen = (state: unknown, details: unknown) =>
   active(state) ||
   (details as { header?: { finish?: unknown } } | undefined)?.header?.finish !== undefined;
 
+/**
+ * Whether an item is held back for a later one of its document that is still open. A removal is
+ * not: whatever becomes of the later write, the version before it was to go.
+ */
+export const heldBack = (
+  { sequence, operation }: Pick<IngestItem, "sequence" | "operation">,
+  later: Map<number, "replaced" | "waits">,
+) => operation === "put" && later.get(sequence) === "waits";
+
 /** What a job's progress is told from, without what its items hold. */
 export type IngestState = Pick<
   IngestItem,
@@ -117,6 +126,12 @@ export class IngestLedger {
   }
 
   /** Items of one collection that have not settled, with the failed ones when asked. */
+  /** Whether a removal of this item's document, sent before it, has yet to be committed. */
+  async removedBefore({ collection, id, sequence }: IngestItem) {
+    const rows = await this.store.ingestRows({ collection, ids: [id], states: [...ACTIVE] });
+    return rows.map(decode).some((row) => row.operation === "remove" && row.sequence < sequence);
+  }
+
   async open(collection: string, failed = false) {
     const states = failed ? [...ACTIVE, "failed"] : [...ACTIVE];
     return (await this.store.ingestRows({ collection, states }))
@@ -124,9 +139,9 @@ export class IngestLedger {
       .sort((a, b) => a.sequence - b.sequence);
   }
 
-  /** The items a later one for the same document replaces. */
-  superseded(items: IngestItem[]) {
-    return this.store.supersededIngest(items);
+  /** Of these items, those a later one for the same document replaced, and those that wait for one. */
+  later(items: Pick<IngestItem, "collection" | "id" | "sequence">[]) {
+    return this.store.laterIngest(items);
   }
 
   /** A direct write under the caller's writer comes after every item already in the ledger. */
@@ -265,7 +280,11 @@ export class IngestLedger {
     });
   }
 
-  /** Publish index mutations first so even a local retry can replay an interrupted fold. */
+  /**
+   * Publish index mutations first so even a local retry can replay an interrupted fold. A put
+   * stays as it is while a later item for its document is open: that one may be a correction of
+   * it, and only when it fails is this one the last good write.
+   */
   fold(
     selection: number[],
     publish: (items: IngestItem[]) => Promise<Map<number, IngestItem["error"]> | void>,
@@ -275,15 +294,19 @@ export class IngestLedger {
     const sequences = [...selection];
     return this.write(sequences.length, async () => {
       if (eligible && !(await eligible())) return [];
-      const items = (await this.read(sequences)).filter((item) => item.state === "embedded");
-      const stale = await this.store.supersededIngest(items);
-      const current = items.filter((item) => !stale.has(item.sequence));
+      const staged = (await this.read(sequences)).filter((item) => item.state === "embedded");
+      const later = await this.later(staged);
+      const items = staged.filter((item) => !heldBack(item, later));
+      const current = items.filter((item) => later.get(item.sequence) !== "replaced");
       const failed = current.length ? await publish(current) : undefined;
       if (cleanup) for (const item of items) cleanup(item);
       return items.map<IngestItem>((item) => {
         const error = failed?.get(item.sequence);
         if (error) return { ...item, state: "failed", error };
-        return { ...item, state: stale.has(item.sequence) ? "superseded" : "committed" };
+        return {
+          ...item,
+          state: later.get(item.sequence) === "replaced" ? "superseded" : "committed",
+        };
       });
     });
   }

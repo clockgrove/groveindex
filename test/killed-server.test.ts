@@ -13,6 +13,7 @@ import { bearer } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
+import { until } from "./helpers/until.ts";
 
 const IDS = 8;
 /** Calls back at each new file of the store whose path holds one of the watched names. */
@@ -218,4 +219,60 @@ for (const place of ["folder", "bucket"] as const)
     }
     await writes;
     assert.ok(searches > 5);
+  });
+
+for (const place of ["folder", "bucket"] as const)
+  test(`a server on a ${place} killed with a version held back never commits it`, {
+    timeout: 300_000,
+  }, async (t) => {
+    const dir = await tempDir("killed-held");
+    t.after(() => cleanup(dir));
+    const s3 = place === "bucket" ? await startConditionalS3(t) : undefined;
+    const [flags, env] = s3 ? bucketServer(s3) : [["--store", dir], {}];
+    const start = async () => {
+      const server = await serveProcess(t, [...flags, "--collection", "a"], env);
+      const remote = new GroveIndexClient({ url: server.url, collection: "a", key: bearer });
+      return { ...server, remote };
+    };
+    const submitted = async (remote: GroveIndexClient, text: string) => {
+      const documents = { id: "doc", markdown: `lantern ${text}` };
+      const { job } = await untilUnlocked(() => remote.submit({ documents }));
+      assert.equal((await untilUnlocked(() => remote.controlJob(job, "pause"))).committed, 0);
+      return job;
+    };
+    const first = await start();
+    const earlier = await submitted(first.remote, "public");
+    const later = await submitted(first.remote, "private");
+    const waits = (remote: GroveIndexClient) =>
+      until(async () => (await remote.job(earlier)).blocked?.code === "conflict", 120_000);
+    // In a bucket the server dies with the result stored, before the queue's record says so.
+    let staged = 0;
+    s3?.onPut((path) => {
+      if (path.includes("/ingest/staging/")) staged++;
+      else if (staged && path.includes("/ingest.lance/")) first.child.kill("SIGKILL");
+    });
+    await untilUnlocked(() => first.remote.controlJob(earlier, "resume")).catch((error) => {
+      if (!staged) throw error;
+    });
+    if (!s3) {
+      await waits(first.remote);
+      first.child.kill("SIGKILL");
+    }
+    await first.closed;
+    const before = staged;
+
+    const { remote } = await start();
+    await waits(remote);
+    assert.equal(staged, before, "the next server takes over the stored result");
+    assert.equal((await remote.status()).documents, 0);
+    await untilUnlocked(() => remote.controlJob(later, "resume"));
+    for (const job of [later, earlier])
+      await until(async () => (await remote.job(job)).outcome !== "running", 120_000);
+    const { committed, superseded } = await remote.job(earlier);
+    assert.deepEqual([committed, superseded], [0, 1]);
+    const { hits } = await remote.find({ words: "lantern", mode: "keyword" });
+    assert.deepEqual(
+      hits.map(({ text }) => text?.trim()),
+      ["lantern private"],
+    );
   });
