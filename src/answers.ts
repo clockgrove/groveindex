@@ -129,6 +129,13 @@ const embedded = { embeddedImages: count, embeddedTexts: count, embeddedAudio: c
 const transcribedS = z.number().nonnegative();
 const work = { images: count, texts: count, audio: count, video: count };
 
+const unread = z
+  .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
+  .optional()
+  .describe(
+    "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
+  );
+
 const job: z.ZodType<IngestJobStatus> = z.object({
   job: z.string(),
   collection: z.string(),
@@ -146,6 +153,7 @@ const job: z.ZodType<IngestJobStatus> = z.object({
   ...embedded,
   embeddedVideo: count,
   transcribedS,
+  unread,
   errors: itemErrors,
   blocked: problem.optional().describe("Why no document can be processed right now."),
 });
@@ -163,15 +171,11 @@ const putWritten = z.object({
   unchangedIds: z.array(z.string()),
   ...embedded,
   transcribedS,
+  unread,
 });
 const syncWritten = z.object({
   needed: z.array(z.string()).describe("The ids whose content to send."),
-  unread: z
-    .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
-    .optional()
-    .describe(
-      "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
-    ),
+  unread,
   failed: count.optional().describe("How many documents a job could not index."),
   errors: itemErrors.optional().describe("The documents a job could not index."),
   written: count,

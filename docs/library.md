@@ -268,7 +268,7 @@ Optional keys: `uri` (defaults to `sourceUri`, then `id`), `fields` (declared on
 
 A PNG, JPEG, WebP or GIF image and any `audio/…` recording are indexed as themselves. [GroveConvert](https://github.com/clockgrove/groveconvert) converts every other file, whatever [formats](https://github.com/clockgrove/groveconvert/blob/main/docs/formats.md) it reads, to a canonical document whose markdown is split into anchored views, so a hit names its page, section, moment or sheet range ([Documents](documents.md)). GroveIndex keeps no copy of a pushed file. A file GroveConvert does not read is `unsupported_media`. A body over `bodyLimit` is `payload_too_large`, naming the limit. `readPutFile(doc, limit?)` turns a `file` document into a `bytes` one, with the media type GroveConvert detects unless the document gives one.
 
-`put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is one of two shapes. A written put answers `{ writtenIds, unchangedIds, embeddedImages, embeddedTexts, embeddedAudio, transcribedS }`, with the ids as lists. A put that queued a job answers `{ job }` (`Queued`). Tell them apart with `"job" in result`. Re-sending unchanged content writes nothing. Provenance does not count as content.
+`put(documents, { transcriber, client })`: `transcriber` allows a paid or off-machine transcriber to run on the audio; `client` is the MCP client's `{ name, version }`. `PutResult` is one of two shapes. A written put answers `{ writtenIds, unchangedIds, embeddedImages, embeddedTexts, embeddedAudio, transcribedS }`, with the ids as lists. A put that queued a job answers `{ job }` (`Queued`). Tell them apart with `"job" in result`. A written put also answers `unread?: [{ id, code, message }]`, present only when nonempty: each GroveConvert warning of a pushed document and its attachments, written or unchanged, and the transcriber's `decode_failed` warning that speech may be missing. Re-sending unchanged content writes nothing. Provenance does not count as content.
 
 ### Ingest jobs
 
@@ -287,14 +287,14 @@ const { outcome, committed, failed, errors } = await jobs.wait(job);
 
 `index.jobs({ blobs?, claimMs? })` opens the index's jobs once and continues any an earlier process left unfinished. `submit` returns as soon as every document is recorded.
 
-| Method                                                 | What it does                                                                                                   |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `submit({ documents, runId?, client?, transcriber? })` | Records a job for documents as `put` takes them, or by `url` or `sha256`, and returns its status               |
-| `sync(request)`                                        | As `Index.sync`, but queues what was sent and what to remove, and names the `job`                              |
-| `status(job)`                                          | The `IngestJobStatus`: its `outcome`, its price, documents counted by state, and an error for each that failed |
-| `control(job, "pause" \| "resume" \| "cancel")`        | Pauses, resumes or cancels it. Documents already committed stay                                                |
-| `wait(job)`                                            | Resolves once it is `committed`, `failed`, `cancelled` or `paused`                                             |
-| `stop()`                                               | Stops after the document in progress. `index.close()` does this too, so await it when you use jobs             |
+| Method                                                 | What it does                                                                                                                                                     |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `submit({ documents, runId?, client?, transcriber? })` | Records a job for documents as `put` takes them, or by `url` or `sha256`, and returns its status                                                                 |
+| `sync(request)`                                        | As `Index.sync`, but queues what was sent and what to remove, and names the `job`                                                                                |
+| `status(job)`                                          | The `IngestJobStatus`: its `outcome`, its price, documents counted by state, an error for each that failed, and `unread?`, the same list a written `put` answers |
+| `control(job, "pause" \| "resume" \| "cancel")`        | Pauses, resumes or cancels it. Documents already committed stay                                                                                                  |
+| `wait(job)`                                            | Resolves once it is `committed`, `failed`, `cancelled` or `paused`                                                                                               |
+| `stop()`                                               | Stops after the document in progress. `index.close()` does this too, so await it when you use jobs                                                               |
 
 The same jobs are reached through `index.submit`, `index.job` and `index.controlJob`, which also work through a client. A client's `put` of 64 documents or more returns the queued `PutResult`, which holds only the `job`:
 

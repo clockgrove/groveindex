@@ -50,10 +50,19 @@ function without(doc: CanonicalDocument, spoken: Uint8Array, segments: Segment[]
   return { ...doc, markdown: rest, segments };
 }
 
-export function cutDocument(doc: CanonicalDocument, id = "", model?: PassageModel): Cut {
+/** Where an attachment's own anchor stands inside the email: its names, then its place, an empty section if it has none. */
+const inAttachment = (anchor: Anchor | undefined, attachment: string[]): Anchor =>
+  anchor ? { ...anchor, attachment } : { section: [], attachment };
+
+const attachmentName = (parent: CanonicalDocument, child: CanonicalDocument, i: number) =>
+  parent.assets.find((a) => a.id === child.asset)?.name ||
+  child.metadata.title?.trim() ||
+  `attachment ${i + 1}`;
+
+/** The text and transcript views of one document, with the places of its text passages. */
+function cutOne(doc: CanonicalDocument, titles: string[], model?: PassageModel) {
   const { markdown } = doc;
   const anchorById = new Map(doc.anchors.map((a) => [a.id, a]));
-  const title = doc.metadata.title?.trim() || id;
   const views: LoadedView[] = [];
 
   // What was said is found at its moment, so each timed segment is a view of its own.
@@ -68,7 +77,7 @@ export function cutDocument(doc: CanonicalDocument, id = "", model?: PassageMode
     }
     spoken.fill(1, start, end);
     const said = plainDocument(markdownToText(markdown.slice(start, end)));
-    for (const { plain, context } of passages(said, [title], model)) {
+    for (const { plain, context } of passages(said, titles, model)) {
       const view = `t${views.length}`;
       views.push({ view, kind: "transcript", text: plain, context, anchor: viewAnchor(time) });
     }
@@ -76,7 +85,7 @@ export function cutDocument(doc: CanonicalDocument, id = "", model?: PassageMode
 
   // The text around it is cut as any other text.
   const around = views.length > 0 ? without(doc, spoken, untimed) : doc;
-  const cutPassages = passages(around, [title], model).filter((p) => !p.path.length);
+  const cutPassages = passages(around, titles, model).filter((p) => !p.path.length);
   const places = cutPassages.map((p) => ({ ...p, anchor: passageAnchor(p) }));
   let cells = 0;
   let texts = 0;
@@ -92,6 +101,42 @@ export function cutDocument(doc: CanonicalDocument, id = "", model?: PassageMode
       ...(anchor && { anchor }),
     });
   }
+  return { views, places, anchorById };
+}
+
+/** An archive is indexed by the names of its files, not their contents. */
+const isArchive = (doc: CanonicalDocument) => doc.producer?.converter?.split("@")[0] === "archive";
+
+/** The views of each attachment, depth first, named by the attachment's path. */
+function cutChildren(
+  doc: CanonicalDocument,
+  titles: string[],
+  names: string[],
+  path: number[],
+  model: PassageModel | undefined,
+  out: LoadedView[],
+) {
+  if (isArchive(doc)) return;
+  (doc.children ?? []).forEach((child, i) => {
+    const here = [...path, i];
+    const attachment = [...names, attachmentName(doc, child, i)];
+    const inner = [...titles, attachment[attachment.length - 1]!];
+    for (const view of cutOne(child, inner, model).views) {
+      out.push({
+        ...view,
+        view: `a${here.join(".")}/${view.view}`,
+        anchor: inAttachment(view.anchor, attachment),
+      });
+    }
+    cutChildren(child, inner, attachment, here, model, out);
+  });
+}
+
+export function cutDocument(doc: CanonicalDocument, id = "", model?: PassageModel): Cut {
+  const { markdown } = doc;
+  const title = doc.metadata.title?.trim() || id;
+  const { views, places, anchorById } = cutOne(doc, [title], model);
+  cutChildren(doc, [title], [], [], model, views);
 
   const pictures: (Anchor | undefined)[] = [];
   for (const asset of doc.assets) {
@@ -104,4 +149,21 @@ export function cutDocument(doc: CanonicalDocument, id = "", model?: PassageMode
   }
 
   return { views, pictures };
+}
+
+/** The warnings of a document and of its attachments, each of an attachment's naming where it came from. */
+export function documentWarnings(doc: CanonicalDocument): { code: string; message: string }[] {
+  const out = (doc.warnings ?? []).map(({ code, message }) => ({ code, message }));
+  const walk = (parent: CanonicalDocument, names: string[]) => {
+    if (isArchive(parent)) return;
+    (parent.children ?? []).forEach((child, i) => {
+      const path = [...names, attachmentName(parent, child, i)];
+      for (const { code, message } of child.warnings ?? []) {
+        out.push({ code, message: `In attachment "${path.join(" › ")}": ${message}` });
+      }
+      walk(child, path);
+    });
+  };
+  walk(doc, []);
+  return out;
 }

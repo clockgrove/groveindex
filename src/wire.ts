@@ -26,17 +26,21 @@ const scalar = z.union([z.string(), z.number(), z.boolean()]);
 
 const vectorsBySpace = z.record(z.string(), vector);
 
+/** The attachments, outermost first, a passage of an email lies in. */
+const attachment = { attachment: z.array(z.string()).min(1).optional() };
+
 /** An anchor: where a passage lies in its document. */
 export const anchor = z.union([
-  z.strictObject({ startS: z.number(), endS: z.number() }),
+  z.strictObject({ startS: z.number(), endS: z.number(), ...attachment }),
   z.strictObject({
     page: z.number(),
     bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+    ...attachment,
   }),
-  z.strictObject({ section: z.array(z.string()) }),
-  z.strictObject({ sheet: z.string(), range: z.string() }),
-  z.strictObject({ slide: z.number() }),
-  z.strictObject({ fragment: z.string() }),
+  z.strictObject({ section: z.array(z.string()), ...attachment }),
+  z.strictObject({ sheet: z.string(), range: z.string(), ...attachment }),
+  z.strictObject({ slide: z.number(), ...attachment }),
+  z.strictObject({ fragment: z.string(), ...attachment }),
 ]);
 
 const syncDocument = z.strictObject({

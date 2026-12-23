@@ -705,10 +705,15 @@ function clock(seconds: number): string {
 /** Where in its document a hit lies, as a person reads it: a time span, a page, a slide, a sheet range, a section or a fragment. */
 export function momentOf(anchor?: Anchor): string | undefined {
   if (anchor === undefined) return undefined;
+  if (anchor.attachment) {
+    const { attachment, ...place } = anchor;
+    const at = momentOf(place as Anchor);
+    return `in ${attachment.join(" › ")}${at ? `, ${at}` : ""}`;
+  }
   if ("startS" in anchor) return `${clock(anchor.startS)}–${clock(anchor.endS)}`;
   if ("page" in anchor) return `page ${anchor.page}`;
   if ("slide" in anchor) return `slide ${anchor.slide}`;
   if ("sheet" in anchor) return `${anchor.sheet}!${anchor.range}`;
   if ("section" in anchor) return anchor.section.join(" > ");
-  return `#${anchor.fragment}`;
+  return "fragment" in anchor ? `#${anchor.fragment}` : undefined;
 }

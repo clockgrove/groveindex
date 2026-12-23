@@ -68,7 +68,7 @@ export function ingestSpans(doc: LoadedDocument, { format, embedder }: Versions)
         throw new GroveIndexError("invalid_input", "Too many overlapping ingest windows.");
       }
       for (let i = first; i <= last; i++) append(times, i * STRIDE, view);
-    } else if (a && "page" in a) {
+    } else if (a && "page" in a && !a.attachment) {
       if (!Number.isSafeInteger(a.page) || a.page < 1 || a.page > Number.MAX_SAFE_INTEGER - PAGES) {
         throw new GroveIndexError("invalid_input", "Invalid ingest page.");
       }

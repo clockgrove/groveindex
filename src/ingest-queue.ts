@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { sortedJson } from "./conversion.ts";
-import { sha256Hex } from "./source.ts";
+import { sha256Hex, type UnreadDocument } from "./source.ts";
 import type { IngestJobStatus, Price } from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -32,6 +32,7 @@ type Details = {
   token?: string;
   output?: string;
   counts?: Counts;
+  unread?: UnreadDocument[];
   /** When its result was ready for the writer. */
   stagedAt?: number;
 };
@@ -51,7 +52,7 @@ export interface IngestProcessor {
   process(
     item: IngestItem,
     renew: () => Promise<void>,
-  ): Promise<Uint8Array | { bytes: Uint8Array; counts: Counts }>;
+  ): Promise<Uint8Array | { bytes: Uint8Array; counts: Counts; unread?: UnreadDocument[] }>;
   /** Called inside the ledger batch. Only stage replay-safe store mutations here.
    * Returns the items that can no longer be published, by sequence. */
   publish(results: { item: IngestItem; bytes: Uint8Array }[]): Promise<IngestFailures | void>;
@@ -266,6 +267,9 @@ export class IngestQueue {
     for (const row of rows)
       for (const [name, n] of Object.entries(details(row).counts ?? {}))
         counts[name] = (counts[name] ?? 0) + n;
+    const unread = rows.flatMap((row) =>
+      (details(row).unread ?? []).map(({ code, message }) => ({ id: row.id, code, message })),
+    );
     const next = rows.filter(pending).map((row) => row.retryAt);
     return {
       job,
@@ -274,6 +278,7 @@ export class IngestQueue {
       total: meta.total,
       price: meta.price,
       counts,
+      unread,
       embedded: count("embedded"),
       committed: count("committed"),
       removed: rows.filter((row) => row.state === "committed" && row.operation === "remove").length,
@@ -516,7 +521,9 @@ export class IngestQueue {
     const reserved = batch.filter(owns);
     // Results not yet in the ledger. In a bucket each is already an object, and a commit takes
     // seconds, so they are recorded together; a worker that takes over adopts the objects.
-    type Result = { size: number; output?: string; counts?: Counts } | { error: unknown };
+    type Result =
+      | { size: number; output?: string; counts?: Counts; unread?: UnreadDocument[] }
+      | { error: unknown };
     const results = new Map<number, Result>();
     let recorded = this.now();
     for (const [i, item] of reserved.entries()) {
@@ -527,18 +534,20 @@ export class IngestQueue {
         // Every document but the first is charged as its turn begins.
         const turn = { ...original(item), attempts: item.attempts + (i ? 1 : 0) };
         const made = await processor.process(turn, renew);
-        const { bytes, counts } = "bytes" in made ? made : { bytes: made, counts: undefined };
+        const { bytes, counts, unread } =
+          "bytes" in made ? made : { bytes: made, counts: undefined, unread: undefined };
         if (bytes.byteLength > 64 * 1024 * 1024)
           throw new GroveIndexError("payload_too_large", "Ingest result too large.");
         if (this.objects) {
           if (!(await this.objects.stage(String(sequence), token, bytes)))
             throw new GroveIndexError("unavailable", "Ingest result already exists.");
-          result = { size: bytes.byteLength, counts };
+          result = { size: bytes.byteLength, counts, unread };
         } else
           result = {
             size: bytes.byteLength,
             output: Buffer.from(bytes).toString("base64"),
             counts,
+            unread,
           };
       } catch (error) {
         result = { error };

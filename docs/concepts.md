@@ -40,6 +40,8 @@ A view can carry an anchor that says where in the document it lies. The hit retu
 | `{ slide }`             | A slide number             |
 | `{ fragment }`          | A fragment id, as in a URL |
 
+Inside an email's attachment, any of these also carries `attachment: string[]`, the attachment names, outermost first. An attachment's text with no place of its own is `{ section: [], attachment }`.
+
 ## Fields
 
 A collection declares its fields up front, each with a type:

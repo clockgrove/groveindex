@@ -796,6 +796,8 @@ interface IngestJobStatus {
   embeddedAudio: number;
   embeddedVideo: number;
   transcribedS: number;
+  /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
+  unread?: UnreadDocument[];
   errors: {
     id: string;
     error: {
@@ -978,6 +980,8 @@ interface PutWritten {
   embeddedTexts: number;
   embeddedAudio: number;
   transcribedS: number;
+  /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
+  unread?: UnreadDocument[];
 }
 ```
 
@@ -1399,29 +1403,41 @@ const sha256Hex: (data: Uint8Array | string) => string;
 ### Anchor
 
 ```ts
-/** Where in its document a view lies. */
+/** Where in its document a view lies; inside an email's attachment, also the names of the attachments. */
 type Anchor =
-  | {
+  | ({
       startS: number;
       endS: number;
-    }
-  | {
+    } & {
+      attachment?: string[];
+    })
+  | ({
       page: number;
       bbox?: [number, number, number, number];
-    }
-  | {
+    } & {
+      attachment?: string[];
+    })
+  | ({
       section: string[];
-    }
-  | {
+    } & {
+      attachment?: string[];
+    })
+  | ({
       sheet: string;
       range: string;
-    }
-  | {
+    } & {
+      attachment?: string[];
+    })
+  | ({
       slide: number;
-    }
-  | {
+    } & {
+      attachment?: string[];
+    })
+  | ({
       fragment: string;
-    };
+    } & {
+      attachment?: string[];
+    });
 ```
 
 ### ConversionOptions

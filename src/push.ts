@@ -8,7 +8,7 @@ import { basename } from "node:path";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { ConvertError } from "@clockgrove/groveconvert";
 import type { PutDocument, PutOptions } from "./contract.ts";
-import type { Cut } from "./cut.ts";
+import { type Cut, documentWarnings } from "./cut.ts";
 import { GroveIndexError } from "./errors.ts";
 import { detectFile, readDocument } from "./parser.ts";
 import { neverStarted } from "./sandbox.ts";
@@ -16,6 +16,7 @@ import {
   checkDocument,
   type LoadedDocument,
   type LoadedView,
+  type ReadProblem,
   sha256Hex,
   type SourceDocument,
 } from "./source.ts";
@@ -253,7 +254,7 @@ function finish(
   }: ReturnType<typeof prepare>,
   canonical?: CanonicalDocument,
   cut?: Cut,
-): { source: SourceDocument; loaded: LoadedDocument } {
+): { source: SourceDocument; loaded: LoadedDocument; warnings: ReadProblem[] } {
   if (doc.assetBytes !== undefined) {
     const known = new Set((canonical?.assets ?? []).map((a) => a.id));
     const stray = Object.keys(assets).filter((k) => !known.has(k));
@@ -281,6 +282,7 @@ function finish(
         mediaType: bare(mediaType),
         body: canonical === undefined ? sha(body) : undefined,
         canonical,
+        attachments: canonical?.children?.length || undefined,
         assets:
           doc.assetBytes === undefined
             ? undefined
@@ -321,5 +323,6 @@ function finish(
   };
   checkDocument(source, fields);
   // The version covers the body and everything around it, so a change to any of them rewrites the rows.
-  return { source, loaded: { bytes: body, sha256: version, views } };
+  const warnings = canonical === undefined ? [] : documentWarnings(canonical);
+  return { source, loaded: { bytes: body, sha256: version, views }, warnings };
 }
