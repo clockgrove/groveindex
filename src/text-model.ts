@@ -124,28 +124,34 @@ export async function rerankerInputs(
   };
 }
 
+/** Scores ten passages at a time, those of like length together, so a short one is not padded to the longest. */
+export function inBatches(score: (query: string, texts: string[]) => Promise<number[]>) {
+  return async (query: string, texts: string[]): Promise<number[]> => {
+    const scores = new Array<number>(texts.length);
+    const order = [...texts.keys()].sort((a, b) => texts[a]!.length - texts[b]!.length);
+    for (let start = 0; start < order.length; start += 10) {
+      const batch = order.slice(start, start + 10);
+      const found = await score(
+        query,
+        batch.map((i) => texts[i]!),
+      );
+      batch.forEach((i, row) => {
+        scores[i] = found[row]!;
+      });
+    }
+    return scores;
+  };
+}
+
 export async function loadReranker(modelsDir: string, manifest: ModelManifest = RERANKER_MANIFEST) {
   const { dir, tokenizer, tjs } = await localModel(modelsDir, manifest, "reranker");
   const session = modelSession(modelsDir, "reranker", (device) =>
     tjs.AutoModelForSequenceClassification.from_pretrained(dir, { ...options, device }),
   );
   await session.ready();
-  return async (query: string, texts: string[]): Promise<number[]> => {
-    const scores = new Array<number>(texts.length);
-    // Passages of like length go together, so a short one is not padded to the longest.
-    const order = [...texts.keys()].sort((a, b) => texts[a]!.length - texts[b]!.length);
-    for (let start = 0; start < order.length; start += 10) {
-      const batch = order.slice(start, start + 10);
-      const inputs = await rerankerInputs(
-        tokenizer,
-        query,
-        batch.map((i) => texts[i]!),
-      );
-      const { logits } = await session.run((model) => model(inputs));
-      batch.forEach((i, row) => {
-        scores[i] = (logits.data as Float32Array)[row]!;
-      });
-    }
-    return scores;
-  };
+  return inBatches(async (query, texts) => {
+    const inputs = await rerankerInputs(tokenizer, query, texts);
+    const { logits } = await session.run((model) => model(inputs));
+    return Array.from(logits.data as Float32Array);
+  });
 }

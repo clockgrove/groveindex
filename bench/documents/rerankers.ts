@@ -25,7 +25,7 @@ import { type Reranker, RERANK_LIMIT } from "../../src/rerank.ts";
 import { setupModel } from "../../src/setup.ts";
 import { sha256Hex } from "../../src/source.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
-import { loadReranker, loadTextModel } from "../../src/text-model.ts";
+import { inBatches, loadReranker, loadTextModel } from "../../src/text-model.ts";
 import { mean, percentile, reciprocalRank } from "../metrics.ts";
 import { holds, letters, matches, type Query } from "./metrics.ts";
 import candidates from "./rerankers.json" with { type: "json" };
@@ -96,23 +96,6 @@ async function loadCandidate(modelsDir: string, manifest: ModelManifest): Promis
     return Array.from(logits.data as Float32Array);
   };
 }
-
-/** Scores passages of like length together, ten at a time. */
-const batched =
-  (score: Reranker): Reranker =>
-  async (query, texts) => {
-    const order = [...texts.keys()].sort((a, b) => texts[a]!.length - texts[b]!.length);
-    const scores = new Array<number>(texts.length);
-    for (let at = 0; at < order.length; at += 10) {
-      const batch = order.slice(at, at + 10);
-      const found = await score(
-        query,
-        batch.map((i) => texts[i]!),
-      );
-      batch.forEach((i, n) => (scores[i] = found[n]!));
-    }
-    return scores;
-  };
 
 /** The model's scores, each pair scored once and kept in `file`. */
 async function remembering(score: Reranker, file: string): Promise<Reranker> {
@@ -300,8 +283,10 @@ try {
           id === RERANKER_MANIFEST.id ? RERANKER_MANIFEST : candidates.find((c) => c.id === id);
         if (!manifest) throw new Error(`There is no candidate ${id}.`);
         await setupModel({ modelsDir: values.models, manifest });
-        const load = id === RERANKER_MANIFEST.id ? loadReranker : loadCandidate;
-        loaded = batched(await load(values.models, manifest));
+        loaded =
+          id === RERANKER_MANIFEST.id
+            ? await loadReranker(values.models)
+            : inBatches(await loadCandidate(values.models, manifest));
       }
       // Without its Markdown a passage is shorter, and a link's address is not read as words.
       const model: Reranker = values.plain
