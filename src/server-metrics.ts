@@ -1,4 +1,5 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
+import { readFile } from "node:fs/promises";
 import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
 import { controlRequests, type Operation, tableMetric, tableRequests } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
@@ -61,6 +62,12 @@ export class ServerMetrics {
         type: "gauge",
         help: "Memory the server's process holds.",
         samples: [["", {}, process.memoryUsage.rss()]],
+      },
+      {
+        name: "groveindex_memory_bytes",
+        type: "gauge",
+        help: "What the process's memory is. Kinds can overlap.",
+        samples: Object.entries(await memoryKinds()).map(([kind, bytes]) => ["", { kind }, bytes]),
       },
       {
         name: "groveindex_requests",
@@ -189,6 +196,19 @@ export class ServerMetrics {
     });
     return openMetrics(families);
   }
+}
+
+/** `native` is what the process allocated outside JavaScript, `files` the pages of files it mapped. */
+async function memoryKinds(): Promise<Record<string, number>> {
+  const { heapTotal, heapUsed, external, arrayBuffers } = process.memoryUsage();
+  const kinds = { heap: heapTotal, heap_used: heapUsed, external, array_buffers: arrayBuffers };
+  // Only Linux tells the two apart.
+  const status = await readFile("/proc/self/status", "utf8").catch(() => "");
+  const held = (name: string) =>
+    Number(new RegExp(`^${name}:\\s+(\\d+) kB$`, "m").exec(status)?.[1]);
+  const [anonymous, files] = [held("RssAnon") * 1024, held("RssFile") * 1024];
+  if (Number.isNaN(anonymous) || Number.isNaN(files)) return kinds;
+  return { ...kinds, native: Math.max(0, anonymous - heapTotal - external), files };
 }
 
 const tableDurations = () =>

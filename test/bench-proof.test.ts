@@ -84,6 +84,7 @@ describe("proved through a server", { concurrency: true, timeout: 900_000, skip 
 
 const sample = (minute: number, memory: number): Sample => ({
   ...{ minute, memory, objects: 10, bytes: 10, versions: 10, find: 10, write: 10, errors: 0 },
+  parts: { heap_used: 1, array_buffers: 1, native: 1, files: 1 },
 });
 
 test("a long run names what keeps growing", () => {
@@ -111,7 +112,8 @@ test("a long run keeps the number of documents and samples the server", {
   const { client } = await deployed(t);
   const samples = await soak({
     client,
-    metrics: async () => "process_resident_memory_bytes 5\n",
+    metrics: async () =>
+      'process_resident_memory_bytes 5\ngroveindex_memory_bytes{kind="native"} 3\n',
     stored: async () => ({ objects: 1, bytes: 1, versions: 1 }),
     minutes: 0.2,
     documents: 20,
@@ -119,7 +121,7 @@ test("a long run keeps the number of documents and samples the server", {
     log: () => {},
   });
   assert.ok(samples.length >= 2);
-  assert.ok(samples.every((s) => s.memory === 5 && s.errors === 0));
+  assert.ok(samples.every((s) => s.memory === 5 && s.parts.native === 3 && s.errors === 0));
   const { documents } = await client.list({ limit: 1000 });
   assert.equal(documents.length, 20);
 });

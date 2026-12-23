@@ -42,8 +42,8 @@ on:
         default: any
 
 concurrency:
-  # The storage check deploys nothing, so it can run beside a bench.
-  group: ${{ inputs.storage_only && 'storage-check' || 'container-bench' }}
+  # The storage check deploys nothing, and the others deploy under names of their own.
+  group: ${{ inputs.storage_only && 'storage-check' || inputs.soak_minutes != '0' && 'container-soak' || inputs.proof && 'container-proof' || 'container-bench' }}
   cancel-in-progress: false
 
 permissions:
@@ -58,6 +58,7 @@ jobs:
     timeout-minutes: 350
     env:
       DOCUMENTS: ${{ inputs.documents }}
+      BENCH_NAME: ${{ inputs.soak_minutes != '0' && 'groveindex-soak' || inputs.proof && 'groveindex-proof' || 'groveindex-bench' }}
       REGION: ${{ inputs.region != 'any' && inputs.region || '' }}
       # The full image needs no gateway.
       IMAGES: ${{ inputs.storage_only && 'full' || inputs.images }}
