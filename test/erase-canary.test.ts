@@ -42,7 +42,8 @@ async function place(t: TestContext, kind: string) {
   let everything: Everything = async () => {
     const found = [];
     for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile()) continue;
+      // The job queue takes and drops the lock meanwhile. It holds the number of a process.
+      if (!entry.isFile() || entry.name === "write.lock") continue;
       const name = join(entry.parentPath, entry.name);
       found.push({ name, bytes: await readFile(name) });
     }
