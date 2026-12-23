@@ -500,10 +500,7 @@ describe("what a folder's conversions report", () => {
     assert.doesNotMatch(stdout, /^converter liteparse-wasm: missing/m);
     assert.match(stdout, /^left out: 1 files and 1 folders whose names start with a dot$/m);
     assert.match(stdout, /^warning broken\.pdf: \S+: /m);
-    assert.match(
-      stdout,
-      /^warning attached\.eml: attachments_not_indexed: The text of 1 attachment is not indexed\.$/m,
-    );
+    assert.doesNotMatch(stdout, /attachments_not_indexed/);
   });
 
   it("prints a conversion by an older converter revision as stale in gidx status", async () => {

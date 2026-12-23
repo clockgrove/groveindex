@@ -302,7 +302,7 @@ export function folderSource(
           id: relPath,
           path: relPath,
           uri: pathToFileURL(abs).href,
-          version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${producer ? `:groveconvert@${producer}` : ""}${conversion?.ocr ? ":ocr" : ""}${media ? mediaVersion(media, videoOptions, ffmpeg()) : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
+          version: `${s.size}:${s.mtimeMs}${plan ? (plan.error ? `:unconverted:${plan.error.code}` : `:${plan.converter?.id}@${plan.converter?.revision}`) : ""}${producer ? `:groveconvert@${producer}` : ""}${conversion?.ocr ? ":ocr" : ""}${plan?.attachments ? ":attachments" : ""}${media ? mediaVersion(media, videoOptions, ffmpeg()) : ""}${sidecar ? `+${sidecar.stamp}` : ""}`,
           fields: {
             ...sidecar?.fields,
             folder: rel,

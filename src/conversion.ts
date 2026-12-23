@@ -21,6 +21,7 @@ import {
 } from "@clockgrove/groveconvert";
 import groveConvertPackage from "@clockgrove/groveconvert/package.json" with { type: "json" };
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
+import { documentWarnings } from "./cut.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { Retention } from "./hosted/route.ts";
 import type { ConversionForecast, ConversionStatus, Price } from "./contract.ts";
@@ -65,6 +66,8 @@ interface LedgerEntry {
   error?: Problem;
   /** The sandbox never ran, so the error says nothing about the file and is not written down. */
   retry?: true;
+  /** Recorded while an email's attachments were not indexed: its listed version says so until its content changes. */
+  reindex?: true;
 }
 
 interface Ledger {
@@ -88,6 +91,8 @@ export interface FilePlan {
   key?: string;
   /** True when the converter OCRs this file: `liteparse`, which reads English on this machine. */
   ocr?: boolean;
+  /** True when the file was recorded before its attachments were indexed, so it is listed under a new version. */
+  attachments?: true;
   error?: Problem;
 }
 
@@ -227,6 +232,14 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       dirty = true;
     }
     const result: FilePlan = { sha256: sha, size: s.size };
+    const now = entries[relPath];
+    if (now && recordedUnindexed(now)) {
+      result.attachments = true;
+      if (!now.reindex) {
+        now.reindex = true;
+        dirty = true;
+      }
+    }
     if (mediaType === undefined) {
       result.error = error ?? { code: "unsupported_media", message: "Unsupported media type" };
       return result;
@@ -260,6 +273,10 @@ export function folderConversions(root: string, options: ConversionOptions = {})
       result.error = entry.error;
     }
     return result;
+  }
+
+  function recordedUnindexed(e: LedgerEntry): boolean {
+    return e.reindex === true || e.warnings.some((w) => w.code === "attachments_not_indexed");
   }
 
   async function detect(
@@ -363,15 +380,7 @@ export function folderConversions(root: string, options: ConversionOptions = {})
     if (converter.retention) entry.retention = converter.retention;
     else delete entry.retention;
     entry.key = key;
-    entry.warnings = (document.warnings ?? []).map((w) => ({ code: w.code, message: w.message }));
-    // Its text and names are searched, but not the documents attached to it.
-    const attached = document.children?.length ?? 0;
-    if (attached > 0) {
-      entry.warnings.push({
-        code: "attachments_not_indexed",
-        message: `The text of ${attached === 1 ? "1 attachment" : `${attached} attachments`} is not indexed.`,
-      });
-    }
+    entry.warnings = documentWarnings(document);
     delete entry.error;
     dirty = true;
     return { document, assets, key, plan: p };
