@@ -6,10 +6,10 @@ const DEFAULT_WAIT_MS = 1_000;
 export type Sleep = (ms: number) => Promise<void>;
 export const realSleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** How long to wait before retrying a 429, from its `retry-after` header in seconds. */
-export function waitMs(headers: Headers | undefined): number {
+/** How long to wait before retrying, from the `retry-after` header in seconds. */
+export function waitMs(headers: Headers | undefined, otherwise = DEFAULT_WAIT_MS): number {
   const raw = headers?.get("retry-after") ?? null;
   const s = Number(raw);
-  if (raw === null || !Number.isFinite(s) || s < 0) return DEFAULT_WAIT_MS;
+  if (raw === null || !Number.isFinite(s) || s < 0) return otherwise;
   return Math.min(Math.round(s * 1000), MAX_WAIT_MS);
 }
