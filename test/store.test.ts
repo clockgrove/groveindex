@@ -526,13 +526,13 @@ describe("LanceDB store tables", () => {
     const index = (await rows.listIndices()).find((i) => i.columns.includes("_searchText"));
     assert.deepEqual(index?.indexDetails, {
       lance_tokenizer: "text",
-      base_tokenizer: "simple",
+      base_tokenizer: "icu/split",
       language: "English",
       with_position: true,
       max_token_length: 40,
       lower_case: true,
       stem: true,
-      remove_stop_words: true,
+      remove_stop_words: false,
       custom_stop_words: null,
       ascii_folding: true,
       min_ngram_length: 3,
