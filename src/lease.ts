@@ -87,13 +87,21 @@ function locked(expiry = Date.now() + spacingMs, cause?: unknown, ErrorType = Gr
 export class S3Lease {
   readonly holder = randomUUID();
   readonly stepMs: number;
+  /** How long merging small files and extending indexes may take. The lease is renewed meanwhile. */
+  readonly upkeepMs: number;
   private readonly durationMs: number;
   private readonly root: ReturnType<typeof s3Root>;
   private held?: Held;
   private busy = false;
   private readonly closed = new AbortController();
 
-  constructor(uri: string, options: Record<string, string>, durationMs = 60_000, stepMs = 30_000) {
+  constructor(
+    uri: string,
+    options: Record<string, string>,
+    durationMs = 60_000,
+    stepMs = 30_000,
+    upkeepMs = 10 * 60_000,
+  ) {
     if (
       !Number.isSafeInteger(stepMs) ||
       stepMs <= 0 ||
@@ -103,6 +111,7 @@ export class S3Lease {
       throw new RangeError("Invalid lease or step duration");
     this.durationMs = durationMs;
     this.stepMs = stepMs;
+    this.upkeepMs = upkeepMs;
     this.root = s3Root(uri, options);
   }
 
@@ -198,6 +207,16 @@ export class S3Lease {
 
   async beforeStep(epoch: number) {
     if (this.remainingMs(epoch) <= this.stepMs) await this.renew(epoch);
+  }
+
+  /** Reads the lease, to refuse a step after another writer took it. */
+  async confirm(epoch: number) {
+    const current = this.held;
+    if (!current || current.epoch !== epoch) throw locked();
+    const stored = await this.read();
+    if (stored?.etag === current.etag || this.held?.etag !== current.etag) return;
+    this.held = undefined;
+    throw locked(stored?.expiresAt);
   }
 
   renew(epoch: number) {
