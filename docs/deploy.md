@@ -2,12 +2,12 @@
 
 Each release publishes the [GroveIndex server](server.md) as a container image. Run it [on a Docker host](#on-a-docker-host) or [on Cloudflare](#on-cloudflare). Both read the same settings, and neither needs a file edited or an image rebuilt to choose an embedder, a store or a key.
 
-| Image                                          | Local models                                               | Without a configured embedder         |
-| ---------------------------------------------- | ---------------------------------------------------------- | ------------------------------------- |
-| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet | Uses the local models                 |
-| `ghcr.io/clockgrove/groveindex:<version>-slim` | None                                                       | Refuses to start, naming the settings |
+| Image                                          | Local models                                                                  | Without a configured embedder         |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
+| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet                    | Uses the local models                 |
+| `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
 
-Neither image calls a paid provider unless you name one. The slim image refuses a local model with `model_missing`, naming the full image. Images are for x64 Linux.
+Neither image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
 
 ## Make a key
 

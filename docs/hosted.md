@@ -99,7 +99,7 @@ The English BGE models are read at their first token (`"pooling": "cls"`), as th
 
 With `cloudflare/baai/bge-base-en-v1.5`, Cloudflare embeds the documents and the server embeds the words of a search itself, with its own copy of the same model. A search then waits for no other service, and its words go nowhere and cost nothing, so `embedQuery: false` and `--no-embed-words` do not concern them. `describe` shows it as `localQueries: true`. The stored vectors are the same with and without the copy.
 
-Both server images hold the copy, 111 MB, and load it only for this embedder. Elsewhere it is used when its files are in the models folder.
+The server images hold the copy, 111 MB, and load it only for this embedder. Without the image, the words go to Cloudflare like the documents.
 
 **This model is for English only.** It reads at most 512 tokens of a passage. For other languages, choose `cloudflare/qwen/qwen3-embedding-0.6b` before you load documents: changing the embedder means a rebuild. It embeds the words of each search at Cloudflare, which adds a call to the search. [Full text](concepts.md) is set up for English too, and does not divide Chinese, Japanese or Thai into words, so there a search relies on the embedder. For recordings, also set [the speech model](models.md#the-language-of-recordings).
 

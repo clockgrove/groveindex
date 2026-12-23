@@ -1,6 +1,6 @@
 # The GroveIndex server. Two targets from one build:
 #   full  every default local model
-#   slim  no local model; its spaces use hosted embedders
+#   slim  its spaces use hosted embedders; one local model embeds the words of searches
 # Build with `node scripts/image.ts`, which packs GroveIndex and names its optional packages.
 
 FROM ubuntu:26.04 AS base
