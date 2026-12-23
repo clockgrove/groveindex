@@ -176,6 +176,19 @@ const EMBEDDER_TABLE = "embedders";
 
 type Mode = "read" | "modify" | "write";
 
+/** How the text index splits and matches words. Written out in full so an upgrade of LanceDB keeps it. */
+const FULL_TEXT = {
+  withPosition: true,
+  baseTokenizer: "simple",
+  language: "English",
+  maxTokenLength: 40,
+  lowercase: true,
+  stem: true,
+  removeStopWords: true,
+  asciiFolding: true,
+  blockSize: 128,
+} satisfies Partial<Lance.FtsOptions>;
+
 function tableLayout({ embedders, fields }: CommitLayout) {
   return {
     rowsName: rowsTableName(embedders),
@@ -836,7 +849,7 @@ export class LanceStore implements Store {
     };
     const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
     if (name === layout.rowsName && !have.has("_searchText"))
-      await make("_searchText", { config: Index.fts({ withPosition: true }) });
+      await make("_searchText", { config: Index.fts(FULL_TEXT) });
     if (count >= SCALAR_INDEX_ROWS)
       for (const column of this.scalarColumns(name, layout))
         if (!have.has(column)) await make(column, { config: Index.btree() });
@@ -1707,7 +1720,7 @@ export class LanceStore implements Store {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
       const { Index } = this.m.lancedb;
       if (!have.has("_searchText"))
-        await rows.createIndex("_searchText", { config: Index.fts({ withPosition: true }) });
+        await rows.createIndex("_searchText", { config: Index.fts(FULL_TEXT) });
       for (const column of await this.vectorsDue(rows))
         await rows.createIndex(column, { config: this.vectorIndex(), replace: true });
     }
@@ -2074,7 +2087,7 @@ export class LanceStore implements Store {
 
   private indexOf(column: string): Lance.Index {
     const { Index } = this.m.lancedb;
-    if (column === "_searchText") return Index.fts({ withPosition: true });
+    if (column === "_searchText") return Index.fts(FULL_TEXT);
     return column.startsWith("vec_") ? this.vectorIndex() : Index.btree();
   }
 
