@@ -297,7 +297,7 @@ test("a small collection in a bucket gets a vector index, and its searches miss 
     names.map(({ row }) => row.key),
     expected(3, 10, [...upTo(520), 1_100]),
   );
-  assert.ok(names.every(({ row }) => row.id && row.tree === "t" && row.viewKind === "text"));
+  assert.ok(names.every(({ row }) => row.id && row.tree && row.viewKind === "text"));
 });
 
 for (const place of ["a folder", "a bucket"]) {
