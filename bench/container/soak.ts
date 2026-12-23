@@ -38,6 +38,12 @@ export interface Sample extends Stored {
   memory: number;
   /** The parts of it the server names, in bytes. */
   parts: Record<(typeof PARTS)[number], number>;
+  /** What the LanceDB caches hold, in bytes. */
+  cache: number;
+  /** Processor time since the sample before, in percent of one processor. */
+  cpu: number;
+  /** Milliseconds an embedder call took on average since the sample before. */
+  embed: number;
   /** p95 since the sample before. */
   find: number;
   write: number;
@@ -83,6 +89,48 @@ export function counted(files: Iterable<{ path: string; bytes: number }>): Store
   }
   return { objects, bytes, versions: Math.max(0, ...versions.values()) };
 }
+
+/** A search or a write that takes longer is logged with where its time went. */
+const SLOW = { search: 2_000, write: 60_000 };
+
+/**
+ * A `fetch` for the client of a long run. It logs every attempt that fails or is slow: what it was,
+ * when, how long, the status, the start of what a failure answered, and the server's own times.
+ */
+export function watched(inner: typeof fetch, log: (line: string) => void = console.log) {
+  const watching: typeof fetch = async (input, init) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+    const kind = path.endsWith("/find") ? "search" : "write";
+    const [at, start] = [new Date().toISOString(), performance.now()];
+    const note = (rest: object) =>
+      log(
+        `REQUEST ${JSON.stringify({ kind, operation: path.split("/").at(-1), at, ms: Math.round(performance.now() - start), ...rest })}`,
+      );
+    let response: Response;
+    try {
+      response = await inner(input, init);
+    } catch (error) {
+      note({ error: String(error).slice(0, 200) });
+      throw error;
+    }
+    const server = {
+      status: response.status,
+      requestId: response.headers.get("x-request-id"),
+      timing: response.headers.get("server-timing"),
+    };
+    if (!response.ok) note({ ...server, body: (await response.clone().text()).slice(0, 200) });
+    else if (performance.now() - start > SLOW[kind]) note(server);
+    return response;
+  };
+  return watching;
+}
+
+/** The sum over its labels of a counter in the text of `/metrics`. */
+const total = (text: string, name: string) =>
+  [...text.matchAll(new RegExp(`^${name}(?:\\{[^}]*\\})? (\\S+)$`, "gm"))].reduce(
+    (sum, [, value]) => sum + Number(value),
+    0,
+  );
 
 export async function soak(o: Soak): Promise<Sample[]> {
   const { client, minutes, documents, every = 60, pause = 500, log = console.log } = o;
@@ -154,12 +202,15 @@ export async function soak(o: Soak): Promise<Sample[]> {
     }
   };
   const samples: Sample[] = [];
+  let last = { cpu: Number.NaN, embed: Number.NaN, embeds: Number.NaN };
   const sampler = async () => {
     log("");
     log(
-      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Objects | MB stored | Versions | Search p95 | Write p95 | Errors |",
+      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Caches | Processor | Embed | Objects | MB stored | Versions | Search p95 | Write p95 | Errors |",
     );
-    log("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    log(
+      "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    );
     while (Date.now() < until) {
       await sleep(Math.min(every * 1_000, Math.max(0, until - Date.now())));
       const [text, stored] = await Promise.all([o.metrics(), o.stored()]);
@@ -173,10 +224,23 @@ export async function soak(o: Soak): Promise<Sample[]> {
         ]),
       ) as Sample["parts"];
       const minute = (Date.now() - began) / 60_000;
+      const now = {
+        cpu: total(text, "process_cpu_seconds_total"),
+        embed: total(text, "groveindex_embed_duration_seconds_sum"),
+        embeds: total(text, "groveindex_embed_duration_seconds_count"),
+      };
+      const seconds = (minute - (samples.at(-1)?.minute ?? 0)) * 60;
+      const means = {
+        cpu: ((now.cpu - last.cpu) / seconds) * 100,
+        embed: ((now.embed - last.embed) / (now.embeds - last.embeds)) * 1000,
+        cache: total(text, "groveindex_cache_bytes"),
+      };
+      last = now;
       const sample = {
         minute,
         memory,
         parts,
+        ...means,
         ...stored,
         find: p95(finds),
         write: p95(writes),
@@ -196,7 +260,7 @@ export async function soak(o: Soak): Promise<Sample[]> {
 }
 
 const row = (s: Sample) =>
-  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.errors} |`;
+  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${(s.cache / 1e6).toFixed(0)} | ${s.cpu.toFixed(0)} % | ${s.embed.toFixed(0)} ms | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.errors} |`;
 
 /** How much a measure may differ from its own first hour before it counts as growth. */
 const LEVEL = 1.25;
@@ -329,7 +393,7 @@ async function main() {
       });
     });
     const samples = await soak({
-      client: new GroveIndexClient({ url, key: writer.secret }),
+      client: new GroveIndexClient({ url, key: writer.secret, fetch: watched(fetch) }),
       metrics: async () =>
         (
           await fetch(`${url}/metrics`, { headers: { authorization: `Bearer ${metrics.secret}` } })

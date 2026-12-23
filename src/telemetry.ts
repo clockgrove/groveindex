@@ -95,6 +95,18 @@ export async function operate<T>(op: Operation, work: () => Promise<T>): Promise
   }
 }
 
+/** The `Server-Timing` header of an operation: its stages, its embedder calls and all of it, in milliseconds. */
+export function serverTiming(op: Operation, ms: number): string {
+  const times = new Map<string, number>();
+  const add = (name: string, seconds: number) =>
+    times.set(name, (times.get(name) ?? 0) + seconds * 1000);
+  for (const { stage, seconds } of op.stages) add(stage, seconds);
+  // A find's embedder calls are its embed stage.
+  if (!times.has("embed")) for (const { seconds } of op.embedding) add("embed", seconds);
+  times.set("total", ms);
+  return [...times].map(([name, dur]) => `${name};dur=${dur.toFixed(1)}`).join(", ");
+}
+
 /** Runs one stage of a find, recording its time. */
 export async function staged<T>(stage: Stage, run: () => Promise<T>): Promise<T> {
   const op = operation();
