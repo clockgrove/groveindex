@@ -6,7 +6,14 @@ import { pathToFileURL } from "node:url";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { build, restore } from "../bench/container/build.ts";
 import { blended, collection, queries, sentences } from "../bench/container/collection.ts";
-import { percentile, perSearch, remove, serverConfig, smallest } from "../bench/container/run.ts";
+import {
+  bucketRead,
+  percentile,
+  perSearch,
+  remove,
+  serverConfig,
+  smallest,
+} from "../bench/container/run.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
 import { cosine } from "../src/embedder.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
@@ -223,4 +230,16 @@ it("restores a collection built in a folder into a bucket, where it is searched 
     hits.map(({ id }) => id),
     ["after"],
   );
+});
+
+it("the median bucket read is taken from the server's histogram", () => {
+  const line = (client: string, le: string, n: number, operation = "get") =>
+    `groveindex_store_request_duration_seconds_bucket{operation="${operation}",client="${client}",le="${le}"} ${n}`;
+  const metrics = [
+    ...[line("tables", "0.05", 20), line("tables", "0.1", 80), line("tables", "+Inf", 80)],
+    line("control", "0.05", 900),
+    line("tables", "0.05", 900, "put"),
+  ].join("\n");
+  assert.equal(bucketRead(metrics), 67);
+  assert.equal(bucketRead(""), undefined);
 });

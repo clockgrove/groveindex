@@ -1730,34 +1730,41 @@ export class LanceStore implements Store {
     });
   }
 
-  async supersededIngest(items: { collection: string; id: string; sequence: number }[]) {
+  /**
+   * What became of the later items for the same documents. One that was committed, or replaced by a
+   * still later write, has replaced the item. While one is open and none has, the item waits. One
+   * that failed or was cancelled counts for nothing.
+   */
+  async laterIngest(items: { collection: string; id: string; sequence: number }[]) {
     return this.stagingRead(async () => {
-      const stale = new Set<number>();
-      if (!items.length) return stale;
+      const later = new Map<number, "replaced" | "waits">();
+      if (!items.length) return later;
       const table = await this.table("ingest", "read");
-      if (!table) return stale;
+      if (!table) return later;
       const where = items
         .map(
           ({ collection, id, sequence }) =>
-            `(collection = ${sqlString(collection)} AND id = ${sqlString(id)} AND sequence > ${sequence} AND state != 'cancelled')`,
+            `(collection = ${sqlString(collection)} AND id = ${sqlString(id)} AND sequence > ${sequence} AND state NOT IN ('failed', 'cancelled'))`,
         )
         .join(" OR ");
       for await (const batch of table
         .query()
         .where(where)
-        .select(["collection", "id", "sequence"])) {
+        .select(["collection", "id", "sequence", "state"])) {
         for (const row of batch) {
+          const settled = row.state === "committed" || row.state === "superseded";
           for (const item of items) {
             if (
               item.collection === row.collection &&
               item.id === row.id &&
               item.sequence < row.sequence
             )
-              stale.add(item.sequence);
+              if (settled || !later.has(item.sequence))
+                later.set(item.sequence, settled ? "replaced" : "waits");
           }
         }
       }
-      return stale;
+      return later;
     });
   }
 

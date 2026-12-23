@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { GroveIndexError } from "../src/errors.ts";
 import { localIngestFiles } from "../src/ingest-files.ts";
 import { IngestLedger, type IngestInput } from "../src/ingest-ledger.ts";
 import { IngestObjects } from "../src/ingest-objects.ts";
 import { IngestQueue, type IngestProcessor } from "../src/ingest-queue.ts";
+import { sweepIngest } from "../src/ingest-sweep.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { operate, Operation } from "../src/telemetry.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
@@ -338,7 +340,7 @@ it("isolates repeated expiry from healthy neighbours and discards folded output"
   let now = 100;
   const queue = new IngestQueue(store, { now: () => now, ttlMs: 100 });
   const job = await queue.submit([input("stuck"), input("healthy"), input("old")]);
-  await queue.submit([input("old")], "newer");
+  const newer = await queue.submit([input("old")], "newer");
   const published: string[] = [];
   const processed: string[] = [];
   const processor: IngestProcessor = {
@@ -360,6 +362,11 @@ it("isolates repeated expiry from healthy neighbours and discards folded output"
   for (let i = 0; i < 6; i++) await queue.step(job, processor);
   assert.deepEqual(processed, ["stuck", "stuck", "stuck", "healthy", "old"]);
   assert.deepEqual(published, ["healthy"]);
+  // It waits for the newer one to end, and is then replaced.
+  assert.equal((await queue.step(job, processor)).waits, true);
+  while ((await queue.step(newer, processor)).outcome === "running");
+  assert.equal((await queue.step(job, processor)).outcome, "failed");
+  assert.deepEqual(published, ["healthy", "old"]);
   const rows = await new IngestLedger(store).read(job);
   assert.deepEqual(
     rows.map((r) => [r.state, r.attempts]),
@@ -579,6 +586,67 @@ it("fences staged S3 output when the claim expires waiting for the writer", {
   await next.queue.step(job, processor);
 });
 
+it("keeps its claim while the writer is slow, and charges no document for the wait", {
+  timeout: 90000,
+}, async (t) => {
+  const { store, uri, storageOptions } = await remoteStore(t);
+  const objects = new IngestObjects(uri, storageOptions);
+  t.after(() => objects.destroy());
+  const queue = new IngestQueue(store, { objects, ttlMs: 2000, beatMs: 200 });
+  const job = await queue.submit([input("a"), input("b")]);
+  const slot = store.writerSlot.bind(store);
+  const processor: IngestProcessor = {
+    price: async () => "unknown",
+    async process(item) {
+      if (item.id === "b")
+        store.writerSlot = async () => {
+          store.writerSlot = slot;
+          await setTimeout(3500);
+          return slot();
+        };
+      return Buffer.from(item.id);
+    },
+    publish: async () => {},
+  };
+  assert.equal((await queue.step(job, processor)).embedded, 2);
+  assert.deepEqual(
+    (await new IngestLedger(store).read(job)).map((row) => row.attempts),
+    [1, 1],
+  );
+});
+
+it("sweeps the results a worker left when it stopped right after publishing them", async (t) => {
+  const store = await localStore(t);
+  const files = localIngestFiles(store.dir);
+  let stopped = false;
+  const processor: IngestProcessor = {
+    price: async () => "unknown",
+    process: async (item) => Buffer.from(item.id),
+    publish: async () => {},
+  };
+  const queue = new IngestQueue(store);
+  const { results } = queue as unknown as { results: { discard(): Promise<void> } };
+  results.discard = async () => {
+    stopped = true;
+    throw new Error("stopped");
+  };
+  const job = await queue.submit([input("a"), input("b")]);
+  await queue.step(job, processor);
+  await assert.rejects(queue.step(job, processor), { message: "stopped" });
+  assert.ok(stopped);
+  const next = new IngestQueue(store);
+  while ((await next.step(job, processor)).outcome === "running");
+  assert.equal((await next.status(job)).committed, 2);
+  const waiting = async () => {
+    let count = 0;
+    for await (const _ of files.list()) count++;
+    return count;
+  };
+  assert.equal(await waiting(), 2);
+  assert.ok(await sweepIngest(store, files, Date.now() + 1000, Date.now()));
+  assert.equal(await waiting(), 0);
+});
+
 it("records a bucket's results together and adopts those a lost worker finished", {
   timeout: 90000,
 }, async (t) => {
@@ -617,4 +685,40 @@ it("records a bucket's results together and adopts those a lost worker finished"
       ["committed", 1],
     ],
   );
+});
+
+it("keeps a result whose document is sent again between the look and the commit", async (t) => {
+  const dir = await tempDir("queue");
+  t.after(() => cleanup(dir));
+  const store = await LanceStore.open(dir, options);
+  t.after(() => store.close());
+  const queue = new IngestQueue(store);
+  const published: string[] = [];
+  const processor: IngestProcessor = {
+    price: async () => ({ usd: 0 }),
+    process: async (item) => {
+      if (item.job !== earlier) throw new GroveIndexError("rate_limited", "Busy.");
+      return Buffer.from("staged");
+    },
+    async publish(results) {
+      published.push(...results.map(({ bytes }) => bytes.toString()));
+    },
+  };
+  const earlier = await queue.submit([input("a")]);
+  assert.equal((await queue.step(earlier, processor)).embedded, 1);
+  let later = "";
+  const look = store.laterIngest.bind(store);
+  store.laterIngest = async (items) => {
+    const seen = await look(items);
+    later ||= await queue.submit([input("a")], "later");
+    return seen;
+  };
+  const held = await queue.step(earlier, processor);
+  assert.deepEqual([held.outcome, held.embedded, held.committed], ["running", 1, 0]);
+  assert.equal((await queue.step(earlier, processor)).waits, true);
+  assert.equal((await queue.step(later, processor)).outcome, "running");
+  assert.deepEqual(published, []);
+  await queue.control(later, "cancel");
+  assert.equal((await queue.step(earlier, processor)).committed, 1);
+  assert.deepEqual(published, ["staged"]);
 });

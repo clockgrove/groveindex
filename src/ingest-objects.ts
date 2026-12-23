@@ -91,6 +91,10 @@ export class IngestObjects implements IngestResults {
     return (await this.read(`ingest/${name}`, resultLimit))?.bytes;
   }
 
+  async has(name: string) {
+    return (await this.size(`ingest/${name}`)) !== undefined;
+  }
+
   async drop(name: string) {
     await dropS3Object(this.root, `ingest/${name}`);
   }
@@ -105,10 +109,14 @@ export class IngestObjects implements IngestResults {
     return !!(await this.write(resultKey(item, token), bytes));
   }
 
-  async staged(item: string, token: string) {
+  staged(item: string, token: string) {
+    return this.size(resultKey(item, token));
+  }
+
+  private async size(key: string) {
     const { client, target } = this.root;
     try {
-      const command = new HeadObjectCommand(target(resultKey(item, token)));
+      const command = new HeadObjectCommand(target(key));
       const { ContentLength } = await repeatable((abortSignal) =>
         client.send(command, { abortSignal }),
       );
