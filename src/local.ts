@@ -85,6 +85,7 @@ import {
   documentOf,
   fuseInputs,
   hitRows,
+  readRows,
   leading,
   named,
   namesOf,
@@ -1276,19 +1277,32 @@ export class LocalIndex implements Index {
     let reranked: FindResult["reranked"];
     if (classify) {
       const groups = await staged("rows", async () => {
-        const read = documents.slice(0, reads);
-        const rows = await hitRows(
-          [this.store],
-          read.map((hit) => hit.row),
-        );
-        return read.map((hit, i) => {
-          const row = rows[i]!;
+        const ranked = documents.slice(0, reads);
+        const others = ranked.map((hit) => {
           const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
-          const more = bestWithin(own, perDocument)
+          return bestWithin(own, perDocument)
             .map((h) => h.row)
-            .filter((r) => r.key !== row.key && r.text !== undefined)
-            .slice(0, perDocument - 1);
-          return [row, ...more].map((row, i) => {
+            .filter((row) => row.key !== hit.row.key);
+        });
+        const [rows, passages] = await Promise.all([
+          hitRows(
+            asked,
+            ranked.map((hit) => hit.row),
+            fields,
+          ),
+          readRows(asked, others.flat(), fields),
+        ]);
+        const byKey = new Map(passages.flatMap((row) => (row ? [[row.key, row]] : [])));
+        const read = ranked.flatMap((hit, i) => {
+          const row = rows[i];
+          const more = others[i]!.flatMap((name) => byKey.get(name.key) ?? []);
+          return row ? [{ hit, row, more }] : [];
+        });
+        // A document that is gone since it was ranked gives its place to the next.
+        documents.splice(0, ranked.length, ...read.map(({ hit }) => hit));
+        return read.map(({ hit, row, more }) => {
+          const texts = more.filter((r) => r.text !== undefined).slice(0, perDocument - 1);
+          return [row, ...texts].map((row, i) => {
             const own = i === 0 ? hit : { ...hit, row };
             resolved.set(own, row);
             return { hit: own, media: row.viewKind, text: row.text };
@@ -1320,12 +1334,16 @@ export class LocalIndex implements Index {
     const hits = await staged("rows", async () => {
       const unread = top.filter((hit) => !resolved.has(hit));
       const rows = await hitRows(
-        [this.store],
+        asked,
         unread.map((hit) => hit.row),
+        fields,
       );
-      unread.forEach((hit, i) => resolved.set(hit, rows[i]!));
+      unread.forEach((hit, i) => {
+        if (rows[i]) resolved.set(hit, rows[i]);
+      });
+      const there = top.filter((hit) => resolved.has(hit));
       return Promise.all(
-        top.map(async (candidate, i): Promise<IndexHit> => {
+        there.map(async (candidate, i): Promise<IndexHit> => {
           const { score } = candidate;
           const row = resolved.get(candidate)!;
           checkDeadline();
@@ -1615,12 +1633,19 @@ export class LocalIndex implements Index {
   /** Set by a server that calls `tend` after each write to a bucket, so that the write is answered first. */
   afterWrite?: () => void;
 
+  /** Whether a server does the upkeep after the answer. It is told that there is some when `changed`. */
+  private tendsLater(changed: boolean): boolean {
+    if (!this.afterWrite || !this.leasedStore) return false;
+    if (changed) {
+      this.leasedStore.tendSoon();
+      this.afterWrite();
+    }
+    return true;
+  }
+
   /** Called with the writer held. */
   private async upkeep(changed: boolean, o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
-    if (this.afterWrite && this.leasedStore) {
-      if (changed) this.afterWrite();
-      return;
-    }
+    if (this.tendsLater(changed)) return;
     if (changed) await this.store.optimize();
     await this.tidyAfterWrite(o);
   }
@@ -1635,9 +1660,9 @@ export class LocalIndex implements Index {
     if (!(store instanceof LanceStore) || !(o.written || (await store.eraseDue()))) return false;
     const lock = await this.engine.acquireWriter();
     try {
-      if (o.written) await store.optimize();
-      else await this.tidy({ pause: o.pause });
-      return !o.written && store.pruningLeft;
+      if (o.written) return await store.upkeep(o.pause);
+      await this.tidy({ pause: o.pause });
+      return store.pruningLeft;
     } finally {
       await lock.release();
     }
@@ -1913,6 +1938,9 @@ export class LocalIndex implements Index {
         },
         assertSameEmbedder: () => this.engine.assertSameEmbedder(),
         startOver: (origin) => startOver(store, this.spaces, this.collection, origin),
+        upkeep: async (done) => {
+          if (!this.tendsLater(true) && done) await store.optimize();
+        },
         originOf: (request) => this.originOf(request),
         checkSync: (request) => {
           this.documents(request);

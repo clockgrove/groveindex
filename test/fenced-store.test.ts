@@ -256,7 +256,7 @@ test("a bucket gets its text index at once, and the others and later rows as the
   assert.deepEqual(await covered(), { _searchText: 1 });
   await write(1, 1000);
   assert.ok(await finds(999), "found before an index covers it");
-  const scalar = ["tree", "key", "id", "uri", "path", "sha256"];
+  const scalar = ["tree", "key", "id", "uri", "path", "sha256", "viewKind"];
   assert.deepEqual(Object.keys(await covered()).sort(), ["_searchText", ...scalar].sort());
   await write(1000, 2100);
   assert.deepEqual(

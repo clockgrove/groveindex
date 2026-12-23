@@ -546,6 +546,31 @@ describe("LanceDB store tables", () => {
     });
   });
 
+  it("finds rows of a kind through an index, and reads a row's search words only to write it again", async (t) => {
+    const dir = await tempDir("kinds");
+    t.after(() => cleanup(dir));
+    const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    const [first, ...rest] = await rowsFor();
+    await s.upsert([{ ...first!, searchText: "a harbour at night" }, ...rest]);
+    await s.optimize();
+    const [table] = (await readdir(dir)).filter((name) => name.startsWith("rows_"));
+    const db = await connect(dir);
+    t.after(() => db.close());
+    const rows = await db.openTable(table!.replace(/\.lance$/, ""));
+    const plan = await rows.query().where("viewKind IN ('image', 'text')").explainPlan(true);
+    assert.match(plan, /ScalarIndexQuery.*viewKind/);
+    assert.equal((await s.query({ limit: 9, kinds: ["image"] })).length, 3);
+
+    const query = { text: "harbour", limit: 1 };
+    const [found] = await s.query(query);
+    assert.equal(found?.row.key, first!.key);
+    assert.equal(found?.row.searchText, undefined);
+    const [whole] = await s.query({ ...query, vectors: true });
+    assert.equal(whole?.row.searchText, "a harbour at night");
+    await s.upsert([whole!.row as Row]);
+    assert.equal((await s.query(query))[0]?.row.key, first!.key);
+  });
+
   it("keeps recorded jobs when the store is reopened", async () => {
     const dir = await tempDir("lance");
     const job = { sha256: "a", view: "#video", job: "j", segments: [{ startS: 1 }] };
