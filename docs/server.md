@@ -64,6 +64,9 @@ console.log(server.url); // http://127.0.0.1:7700
 | `host`                  | `127.0.0.1`                | The address to listen on.                                                                                    |
 | `port`                  | `0` (any free port)        | The port.                                                                                                    |
 | `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                         |
+| `cacheLimit`            | a quarter of memory        | Bytes for the LanceDB caches, shared by every store in the process. [Memory](operations.md#memory).          |
+| `bodyBudget`            | an eighth of memory        | Bytes of request bodies held at once. Past it: 429 `quota_exceeded`. [Memory](operations.md#memory).         |
+| `stopTimeoutMs`         | 20000                      | Milliseconds requests in progress may finish once `close()` or a signal stops the server (0 to 600000).      |
 | `documentTimeoutMs`     | 600000                     | The most time, in milliseconds, the parser sandbox gets to read a file or document and cut it into passages. |
 | `blobSource`            | none                       | A content-addressed source of media bytes ([below](#read-media-by-hash)).                                    |
 | `mcp`                   | none                       | A web-standard request handler served at `/mcp` behind the same key.                                         |
@@ -177,7 +180,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 `GET /v1/capabilities` answers `{ "version": string, "resolvesHashes": boolean }`: the server's GroveIndex version, and whether it has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
-An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit.
+An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit. A body that would take the server past its [body budget](operations.md#memory) is 429 with `quota_exceeded`, `details.retryAfterMs` and a `Retry-After` header.
 
 Writes (`sync`, `put`, `patch`, `remove` and the commits of a job) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
 
