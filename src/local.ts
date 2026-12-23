@@ -1303,9 +1303,10 @@ export class LocalIndex implements Index {
     }
     const canonical = new Map<string, LoadedDocument>();
     const docs: SourceDocument[] = [];
+    const unread: UnreadDocument[] = [];
     for (const d of given) {
       const read = await readPut(d, limit);
-      const { source, loaded } = await canonicalizePut(
+      const { source, loaded, warnings } = await canonicalizePut(
         read.doc,
         this.o.fields,
         options,
@@ -1315,6 +1316,7 @@ export class LocalIndex implements Index {
       );
       docs.push(source);
       canonical.set(source.id, loaded);
+      for (const { code, message } of warnings) unread.push({ id: source.id, code, message });
     }
     const lock = await this.engine.acquireWriter();
     try {
@@ -1363,6 +1365,7 @@ export class LocalIndex implements Index {
         changes,
         partial: true,
         recordBuiltFrom: false,
+        partly: unread,
       });
       await this.supersede(docs.map((d) => d.id));
       if (stats.written > 0) await this.store.optimize();
@@ -1374,6 +1377,7 @@ export class LocalIndex implements Index {
         embeddedTexts: stats.embeddedTexts,
         embeddedAudio: stats.embeddedAudio,
         transcribedS: stats.transcribedS,
+        ...(unread.length > 0 && { unread }),
       };
     } finally {
       await lock.release();

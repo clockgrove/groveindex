@@ -362,6 +362,8 @@ export interface PutWritten {
   embeddedTexts: number;
   embeddedAudio: number;
   transcribedS: number;
+  /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
+  unread?: UnreadDocument[];
 }
 
 /** What a put answers: what it wrote, or the job that will write it. */
@@ -405,6 +407,8 @@ export interface IngestJobStatus {
   embeddedAudio: number;
   embeddedVideo: number;
   transcribedS: number;
+  /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
+  unread?: UnreadDocument[];
   errors: {
     id: string;
     error: { code: GroveIndexErrorCode | (string & {}); message: string; hint?: string };

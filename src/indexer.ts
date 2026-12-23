@@ -121,6 +121,8 @@ export interface RefreshOptions {
   partial?: boolean;
   /** Collects documents holding an image or speech that cannot be read; without it, one stops the refresh. */
   unread?: UnreadDocument[];
+  /** Where what was read only in part goes when `unread` is absent. */
+  partly?: UnreadDocument[];
   /** Whether to record built-from (default true). */
   recordBuiltFrom?: boolean;
 }
@@ -1004,7 +1006,11 @@ async function refreshBatch(
         // What was heard is right, though some of it may be missing: it is indexed and reported.
         for (const { code, message } of warnings) {
           if (code !== "language_unsupported") {
-            o.unread?.push({ id: item.id, code: "decode_failed", message: `${message}.` });
+            (o.unread ?? o.partly)?.push({
+              id: item.id,
+              code: "decode_failed",
+              message: `${message}.`,
+            });
           }
         }
         (unknown ? [] : segments).forEach(({ startS, endS, text }, i) => {

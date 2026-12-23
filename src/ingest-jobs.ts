@@ -43,8 +43,10 @@ import {
   documentMeta,
   type LoadedDocument,
   PUSH_ORIGIN,
+  type ReadProblem,
   sha256Hex,
   type SourceDocument,
+  type UnreadDocument,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, Fields, Row, SourceRow, Store } from "./store.ts";
@@ -86,7 +88,12 @@ interface Finish {
   head?: string;
 }
 
-type Prepared = { doc: SourceDocument; loaded: LoadedDocument; seed?: SyncRequest };
+type Prepared = {
+  doc: SourceDocument;
+  loaded: LoadedDocument;
+  seed?: SyncRequest;
+  warnings?: ReadProblem[];
+};
 
 /** The parts of an index the jobs work with. */
 export interface JobHost {
@@ -274,11 +281,12 @@ export class IngestJobs {
   }
 
   async status(job: string): Promise<IngestJobStatus> {
-    const { nextAt: _nextAt, price, counts, ...status } = await this.queue.status(job);
+    const { nextAt: _nextAt, price, counts, unread, ...status } = await this.queue.status(job);
     const blocked = status.outcome === "running" ? this.blocked.get(job) : undefined;
     return {
       ...status,
       ...(price !== undefined && { price }),
+      ...(unread.length > 0 && { unread }),
       ...(Object.fromEntries(COUNTED.map((name) => [name, counts[name] ?? 0])) as Pick<
         IngestJobStatus,
         (typeof COUNTED)[number]
@@ -604,7 +612,7 @@ export class IngestJobs {
     { client, sourcePath }: PutOptions & { sourcePath?: string },
   ): Promise<Prepared> {
     const { host } = this;
-    const { source, loaded } = await canonicalizePut(
+    const { source, loaded, warnings } = await canonicalizePut(
       doc,
       host.fields,
       client ? { client } : {},
@@ -612,7 +620,7 @@ export class IngestJobs {
       sourcePath,
       host.spaces.find((space) => space.passageModel)?.passageModel,
     );
-    return { doc: source, loaded };
+    return { doc: source, loaded, warnings };
   }
 
   private async price(items: IngestItem[]): Promise<Price> {
@@ -660,7 +668,8 @@ export class IngestJobs {
   private async embed(work: Exclude<Work, { kind: "remove" }>) {
     const { host } = this;
     const { store: base, collection: tree, fields } = host;
-    const { doc, loaded, seed } = await this.read(work);
+    const { doc, loaded, seed, warnings = [] } = await this.read(work);
+    const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
     const [held] = await base.sourcesByPaths(tree, [doc.path]);
     checkOwner(doc.id, held, work.origin);
     if (
@@ -668,7 +677,7 @@ export class IngestJobs {
       held.meta.split(":", 1)[0] === documentMeta(doc, fields) &&
       !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language))
     )
-      return Buffer.alloc(0);
+      return { bytes: Buffer.alloc(0), counts: {}, unread };
 
     const { store, staged } = stagedStore(base, (write) => this.exclusive(() => base.batch(write)));
     for (const [embedder, vectors] of this.canaries)
@@ -696,6 +705,7 @@ export class IngestJobs {
         partial: true,
         span: !whole,
         recordBuiltFrom: false,
+        ...(whole && { partly: unread }),
       });
       for (const name of COUNTED) counts[name] = (counts[name] ?? 0) + stats[name];
     };
@@ -734,7 +744,7 @@ export class IngestJobs {
       })),
       vectors: packVectors(staged.vectors),
     } satisfies Output);
-    return { bytes, counts };
+    return { bytes, counts, unread };
   }
 
   /** The canary is embedded once, not once for each document staged before the first commit. */

@@ -123,6 +123,7 @@ function jobLines(s: IngestJobStatus): string[] {
     `${s.outcome}: ${s.committed} of ${s.total} indexed, ${s.failed} failed${price}`,
     ...(s.blocked ? [`waiting: ${s.blocked.message}`] : []),
     ...s.errors.map(failedLine),
+    ...unreadLines(s.unread),
   ];
 }
 
@@ -967,7 +968,14 @@ export function build(io: Io): Command {
         try {
           const r = await index.put(documents, options);
           if ("job" in r) return await reportJob(g, index, r.job, o.wait);
-          print(g, r, `put: ${r.writtenIds.length} written, ${r.unchangedIds.length} unchanged`);
+          print(
+            g,
+            r,
+            [
+              `put: ${r.writtenIds.length} written, ${r.unchangedIds.length} unchanged`,
+              ...unreadLines(r.unread),
+            ].join("\n"),
+          );
         } finally {
           await closeIndex(index);
         }
