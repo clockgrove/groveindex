@@ -54,6 +54,21 @@ test("texts share a sandbox, and one that fails fails alone", { skip }, async (t
   assert.equal(used(), before + 1, "the texts it held up share a new process");
 });
 
+test("a long text that starts the sandbox holds no other up", { skip }, async (t) => {
+  const asked = t.mock.method(OpenSandbox.prototype, "ask");
+  // Ends the process an earlier test left open.
+  await assert.rejects(read("word ".repeat(500_000), "ended", 1), { code: "decode_failed" });
+  asked.mock.resetCalls();
+  const ended: string[] = [];
+  const long = ["first", "second"].map((id) =>
+    read("word ".repeat(1_000_000), id).then(() => ended.push(id)),
+  );
+  const short = read("short").then(() => ended.push("short"));
+  await Promise.all([...long, short]);
+  assert.equal(ended[0], "short");
+  assert.equal(new Set(asked.mock.calls.map((call) => call.this)).size, 3);
+});
+
 test("an answer never reaches another text", { skip }, async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "stray-"));
   t.after(() => rm(dir, { recursive: true }));

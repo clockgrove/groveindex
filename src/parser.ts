@@ -96,7 +96,7 @@ class TextSandboxes {
   private quick = 0;
   /** Each is given a free sandbox, or nothing when it is to open one. */
   private readonly waiting: ((sandbox?: OpenSandbox) => void)[] = [];
-  /** What it took to open the last one and read its first text. */
+  /** What it took to start the last one. */
   private startMs = 0;
   private readonly tokenizer: string | undefined;
 
@@ -146,20 +146,28 @@ class TextSandboxes {
     return true;
   }
 
-  private async put(sandbox: OpenSandbox, question: unknown, until: number) {
-    const started = performance.now();
-    const starting = !sandbox.answered;
+  private async put(
+    sandbox: OpenSandbox,
+    question: { request: Request; text: string },
+    until: number,
+  ) {
     let quick = true;
     const slow = () => {
       quick = false;
       if (!--this.quick) this.wake();
     };
-    const timer = starting ? undefined : setTimeout(slow, this.startMs);
+    let timer: NodeJS.Timeout | undefined;
     try {
+      if (!sandbox.answered) {
+        // Without a text, so that this is the time of a start alone.
+        const began = performance.now();
+        await sandbox.ask({ ...question, text: "" }, until - Date.now());
+        this.startMs = performance.now() - began;
+      }
+      timer = setTimeout(slow, this.startMs);
       return await sandbox.ask(question, until - Date.now());
     } finally {
       clearTimeout(timer);
-      if (starting && sandbox.answered) this.startMs = performance.now() - started;
       if (quick) this.quick--;
       this.release(sandbox);
     }
