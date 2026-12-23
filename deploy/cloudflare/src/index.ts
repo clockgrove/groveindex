@@ -1,4 +1,5 @@
 import { Container } from "@cloudflare/containers";
+import { answered } from "./answer.ts";
 import { known } from "./gate.ts";
 
 type Env = Record<string, unknown> & {
@@ -44,6 +45,6 @@ export default {
         },
         { status: 401 },
       );
-    return env.SERVER.getByName("server").fetch(request);
+    return answered(await env.SERVER.getByName("server").fetch(request));
   },
 } satisfies ExportedHandler<Env>;
