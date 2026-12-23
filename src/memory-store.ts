@@ -15,6 +15,7 @@ import type {
   StoreQuery,
 } from "./store.ts";
 import { FIXED_COLUMNS, resetOriginPaths } from "./store.ts";
+import { meetsTerm } from "./where.ts";
 
 const FIXED = FIXED_COLUMNS.filter(
   (c) =>
@@ -31,26 +32,7 @@ function valueOf(row: Row, field: string): unknown {
     : row.fields[field];
 }
 
-function matches(row: Row, t: FilterTerm): boolean {
-  const v = valueOf(row, t.field);
-  if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
-  if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
-  if (t.access && v === undefined) return false;
-  switch (t.op) {
-    case "=":
-      return v === t.value;
-    case "!=":
-      return v !== t.value;
-    case "<":
-      return v !== undefined && (v as string | number) < t.value;
-    case "<=":
-      return v !== undefined && (v as string | number) <= t.value;
-    case ">=":
-      return v !== undefined && (v as string | number) >= t.value;
-    case ">":
-      return v !== undefined && (v as string | number) > t.value;
-  }
-}
+const matches = (row: Row, t: FilterTerm): boolean => meetsTerm(valueOf(row, t.field), t);
 
 const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 

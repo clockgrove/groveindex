@@ -16,6 +16,7 @@ import type {
   SyncResult,
 } from "./contract.ts";
 import { CANARY_VIEW } from "./canary.ts";
+import { patchIndexed } from "./edits.ts";
 import { type Embedder, embedderKey } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -28,7 +29,12 @@ import {
 } from "./indexer.ts";
 import type { IngestFiles } from "./ingest-files.ts";
 import { inputName } from "./ingest-sweep.ts";
-import { type Exclusive, type IngestItem, IngestLedger } from "./ingest-ledger.ts";
+import {
+  type Exclusive,
+  type IngestItem,
+  IngestLedger,
+  type QueuedFields,
+} from "./ingest-ledger.ts";
 import { type IngestObjects, resultLimit } from "./ingest-objects.ts";
 import {
   type Counts,
@@ -50,10 +56,10 @@ import {
   type UnreadDocument,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
-import type { CachedVector, Fields, Row, SourceRow, Store } from "./store.ts";
 import { several } from "./several.ts";
+import type { CachedVector, FieldValue, Fields, Row, SourceRow, Store } from "./store.ts";
 import { operate, Operation, operation } from "./telemetry.ts";
-import { heardOtherwise, hearing, type Transcriber } from "./transcriber.ts";
+import { heardOtherwise, hearing, markOf, type Transcriber } from "./transcriber.ts";
 
 /** Bumped when a staged result's layout or the conversion of a document changes. */
 const FORMAT = "2";
@@ -75,13 +81,14 @@ const later = ({ failures }: Turn): Turn => ({
 
 type Named = { transcriber?: string };
 type Work =
-  | ({ kind: "sync"; origin: string; payload: string; version: string; meta: string } & Pick<
+  | ({ kind: "sync"; payload: string; version: string; meta: string } & Pick<
       SyncRequest,
       "vectorsBy"
     > &
-      Named)
-  | ({ kind: "put"; origin: string; payload: string; sourcePath?: string } & PutOptions)
-  | ({ kind: "fetch"; origin: string; document: SourceReference } & PutOptions)
+      Named &
+      QueuedFields)
+  | ({ kind: "put"; payload: string; sourcePath?: string } & PutOptions & QueuedFields)
+  | ({ kind: "fetch"; document: SourceReference } & PutOptions & QueuedFields)
   | { kind: "remove"; origin: string };
 
 /** What a job does last: record what the collection was built from, when a sync completes it. */
@@ -189,7 +196,8 @@ function pendingView(store: Store, open: IngestItem[]): Store {
       const work = item.details as Work;
       if (work.kind === "remove") held.delete(path);
       else {
-        const { version, meta } = work.kind === "sync" ? work : { version: "", meta: "" };
+        const { version, meta } =
+          work.kind === "sync" && !work.patch ? work : { version: "", meta: "" };
         held.set(path, { tree, path, origin: work.origin, version, meta, sha256: "" });
       }
     }
@@ -365,7 +373,13 @@ export class IngestJobs {
         this.host.checkPut(doc.mediaType, options);
         works.push({
           id: doc.id,
-          work: { kind: "fetch", origin: PUSH_ORIGIN, document: doc, ...options },
+          work: {
+            kind: "fetch",
+            origin: PUSH_ORIGIN,
+            document: doc,
+            fields: doc.fields ?? {},
+            ...options,
+          },
         });
         continue;
       }
@@ -377,6 +391,7 @@ export class IngestJobs {
           kind: "put",
           origin: PUSH_ORIGIN,
           payload: this.payload(payloads, doc.id, read.doc),
+          fields: read.doc.fields ?? {},
           ...(read.sourcePath !== undefined && { sourcePath: read.sourcePath }),
           ...options,
         },
@@ -420,6 +435,7 @@ export class IngestJobs {
           payload: this.payload(payloads, doc.id, whole),
           version: doc.version,
           meta: documentMeta(doc, host.fields),
+          fields: doc.fields ?? {},
           ...(request.vectorsBy && { vectorsBy: request.vectorsBy }),
           ...(request.transcriber !== undefined && { transcriber: request.transcriber }),
         },
@@ -443,7 +459,7 @@ export class IngestJobs {
   }
 
   /** A direct write, made under the caller's writer, is later than every open item for its documents. */
-  supersede(ids: string[]): Promise<void> {
+  supersede(ids: string[]): Promise<number> {
     return this.ledger.supersede(this.host.collection, ids);
   }
 
@@ -507,14 +523,19 @@ export class IngestJobs {
   private async stands(rows: IngestItem[]): Promise<boolean> {
     if (rows.some((row) => ["failed", "cancelled", "superseded"].includes(row.state))) return false;
     if ((await this.later(rows)).size) return false;
+    if (rows.some((row) => (input(row).details as { patch?: unknown } | undefined)?.patch))
+      return false;
     const settled = rows.filter((row) => row.state === "committed");
-    const held = new Set<string>();
+    const held = new Map<string, SourceRow>();
     for (let i = 0; i < settled.length; i += 256) {
       const paths = settled.slice(i, i + 256).map((row) => row.id);
       for (const row of await this.host.store.sourcesByPaths(this.host.collection, paths))
-        held.add(row.path);
+        held.set(row.path, row);
     }
-    return settled.every((row) => held.has(row.id) === (row.operation === "put"));
+    // A patch wipes the digest: what was sent then is no longer what is there.
+    return settled.every((row) =>
+      row.operation === "put" ? held.get(row.id)?.meta.split(":", 1)[0] : !held.has(row.id),
+    );
   }
 
   private async later(rows: IngestItem[]) {
@@ -802,6 +823,7 @@ export class IngestJobs {
     const paths: string[] = [];
     const gone: string[] = [];
     const outputs: Output[] = [];
+    const patched: [SourceRow, Record<string, FieldValue>][] = [];
     for (const { item, bytes } of results) {
       try {
         checkOwner(item.id, held.get(item.id), (item.details as Work).origin);
@@ -811,13 +833,22 @@ export class IngestJobs {
       }
       if (item.operation === "remove") {
         if (held.has(item.id)) gone.push(item.id);
-      } else if (bytes.byteLength) {
+        continue;
+      }
+      const { patch } = item.details as Exclude<Work, { kind: "remove" }>;
+      if (bytes.byteLength) {
         const output = decode<Output>(bytes);
+        if (patch) {
+          output.source.meta = markOf(output.source.meta);
+          for (const row of output.rows) row.fields = { ...row.fields, ...patch };
+        }
         for (const name of output.spans) this.spent.add(name);
         outputs.push(output);
         paths.push(item.id);
-      }
+      } else if (patch && held.has(item.id)) patched.push([held.get(item.id)!, patch]);
     }
+    for (const [source, patch] of patched)
+      await patchIndexed(store, tree, [source], patch, this.host.fields);
     if (!paths.length && !gone.length) return failures;
     await store.clearBuiltFrom(tree);
     // One write for them all. Documents that hold the same picture or passage share its vector.
@@ -878,7 +909,7 @@ export class IngestJobs {
   private async recordBuilt({ origin, head }: Finish, before: number, own: IngestItem[] = []) {
     if (head === undefined) return;
     if (own.some(({ state }) => state === "failed" || state === "superseded")) return;
-    const earlier = (await this.ledger.open(this.host.collection, true)).filter(
+    const earlier = (await this.ledger.open(this.host.collection, { failed: true })).filter(
       (item) => item.sequence < before && (input(item).details as Work).origin === origin,
     );
     const later = await this.later(earlier);
