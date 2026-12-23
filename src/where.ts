@@ -235,6 +235,16 @@ export function compareVersions(a: string, b: string): number {
   return a.localeCompare(b, "en", { numeric: true });
 }
 
+/** Whether a row meets these terms on ordered versions, which no store can compare. */
+export const meetsOrder = (values: SidecarFields, terms: FilterTerm[]): boolean =>
+  terms.every(({ field, op, value }) => {
+    const v = values[field];
+    return (
+      typeof v === "string" &&
+      Math.sign(compareVersions(v, String(value))) === (op === "<" ? -1 : 1)
+    );
+  });
+
 export const versionOrder = (t: FilterTerm, fields: Fields): boolean =>
   (t.op === "<" || t.op === ">") && fields[t.field] === "version";
 

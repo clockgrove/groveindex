@@ -47,7 +47,7 @@ import type {
   Store,
   StoreQuery,
 } from "./store.ts";
-import { checkTerms, compareVersions, parseWhere, versionOrder } from "./where.ts";
+import { checkTerms, meetsOrder, parseWhere, versionOrder } from "./where.ts";
 
 /** Reciprocal Rank Fusion's constant. */
 export const RRF_K = 60;
@@ -371,15 +371,7 @@ export async function* pages(
   const plain = filter.filter((t) => !versionOrder(t, fields));
   for await (const page of scan(store, plain, o)) {
     checkDeadline();
-    yield page.filter(({ row }) =>
-      ordered.every((t) => {
-        const v = row.fields[t.field];
-        return (
-          typeof v === "string" &&
-          Math.sign(compareVersions(v, String(t.value))) === (t.op === "<" ? -1 : 1)
-        );
-      }),
-    );
+    yield page.filter(({ row }) => meetsOrder(row.fields, ordered));
   }
 }
 
@@ -399,14 +391,20 @@ async function rankStore(
   }
   // Rank only matching keys so rejected versions never consume the ranking's pool.
   const lists = rankings.map((): Hit[] => []);
+  // A row can change between the two reads, so the second one checks the terms again.
+  const ordered = s.filter.filter((t) => versionOrder(t, fields));
+  const plain = s.filter.filter((t) => !versionOrder(t, fields));
   for await (const page of pages(s, fields)) {
     if (!page.length) continue;
-    const filter: FilterTerm[] = [{ field: "key", op: "in", value: page.map((h) => h.row.key) }];
+    const filter: FilterTerm[] = [
+      ...plain,
+      { field: "key", op: "in", value: page.map((h) => h.row.key) },
+    ];
     await Promise.all(
       rankings.map(async ({ query }, i) => {
         const hits = await ranked(s.store, { ...query, filter, limit: page.length });
         const list = lists[i] as Hit[];
-        list.push(...hits);
+        list.push(...hits.filter(({ row }) => meetsOrder(row.fields, ordered)));
         observePool?.(list.length);
         list.sort(
           (a, b) =>

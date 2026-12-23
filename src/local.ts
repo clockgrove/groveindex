@@ -144,6 +144,7 @@ import {
   type SourceRow,
   type Fields,
   type FilterTerm,
+  type Scalar,
   type Hit,
   type Row,
   type Store,
@@ -1004,15 +1005,23 @@ export class LocalIndex implements Index {
     ];
   }
 
+  /**
+   * The terms as a store can compare them: a term on an ordered version names the values it allows
+   * among the matching rows. The store still checks each row's own value as it reads it.
+   */
   private async storeTerms(q: Pick<FindQuery, "filter" | "where">): Promise<FilterTerm[]> {
     const filter = await this.terms(q);
     const fields = this.o.fields;
-    if (!filter.some((term) => versionOrder(term, fields))) return filter;
-    const keys: string[] = [];
-    for await (const page of namesOf({ store: this.store, filter }, fields)) {
-      for (const { key } of page) keys.push(key);
-    }
-    return [{ field: "key", op: "in", value: keys }];
+    const allowed = new Map<FilterTerm, Set<Scalar>>();
+    for (const term of filter) if (versionOrder(term, fields)) allowed.set(term, new Set());
+    if (allowed.size === 0) return filter;
+    for await (const page of pages({ store: this.store, filter }, fields))
+      for (const { row } of page)
+        for (const [{ field }, values] of allowed) values.add(row.fields[field] as Scalar);
+    return filter.map((term) => {
+      const values = allowed.get(term);
+      return values ? { ...term, op: "in" as const, value: [...values] } : term;
+    });
   }
 
   async get(request: GetRequest): Promise<StoredDocument | null> {
@@ -1021,7 +1030,7 @@ export class LocalIndex implements Index {
       const filter: FilterTerm[] = [...(request.filter ?? []), { field: "id", op: "=", value: id }];
       const [found] = (await this.readList({ where, filter, limit: 1 })).documents;
       if (!found || text === undefined) return found ?? null;
-      const terms = await this.storeTerms({ where, filter });
+      const terms = await this.terms({ where, filter });
       checkDeadline();
       const rows = await textRows(this.store, { tree: this.collection, id }, this.o.fields, terms);
       checkDeadline();
@@ -1046,7 +1055,7 @@ export class LocalIndex implements Index {
     ) {
       throw invalid("Expected a non-negative offset and a limit from 1 to 1000.");
     }
-    const filter = await this.storeTerms(request);
+    const filter = await this.terms(request);
     checkDeadline();
     const asked = { store: this.store, filter };
     const found = await leading(asked, this.o.fields);
@@ -1285,6 +1294,8 @@ export class LocalIndex implements Index {
     }
     const { hits: top, ...continuation } = page.slice(documents);
     const overlaps = this.passageModel !== undefined;
+    // The whole text of a hit is wider than its view, but never than what the caller may read.
+    const readable = terms.filter((term) => term.access || term.field !== "view");
     checkDeadline();
     const hits = await staged("rows", async () => {
       const unread = top.filter((hit) => !resolved.has(hit));
@@ -1333,14 +1344,14 @@ export class LocalIndex implements Index {
               });
             }
             if (q.context) {
-              const rows = await textRows(this.store, row, fields);
+              const rows = await textRows(this.store, row, fields, readable);
               const best = matched.slice(0, CONTEXT_PASSAGES).map((h) => h.row);
               const context = contextOf(rows, best, words, q.context, overlaps);
               if (context.length > 0) hit.context = context;
             }
           }
           if (q.include?.includes("documentText")) {
-            const documentText = await wholeText(this.store, row, fields, overlaps);
+            const documentText = await wholeText(this.store, row, fields, readable, overlaps);
             if (documentText !== undefined) hit.documentText = documentText;
           }
           if (row.metadata !== undefined) hit.metadata = row.metadata;

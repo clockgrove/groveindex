@@ -46,6 +46,7 @@ import {
   CAPABILITIES_PATH,
   COLLECTIONS_PATH,
   FIND_PATH,
+  checkBody,
   FIND_SCHEMA,
   OPENAPI_PATH,
   type Capabilities,
@@ -57,6 +58,9 @@ import {
   type RequestBodies,
   statusFor,
 } from "./wire.ts";
+
+/** How long a request body may pause before the request is refused. */
+const BODY_STALL_MS = 30_000;
 
 interface Issue {
   code: string;
@@ -462,6 +466,10 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     });
   }
   let held = 0;
+  const bodyStalled = () =>
+    new GroveIndexError("invalid_input", "The request body stopped arriving.", {
+      details: { waitedMs: BODY_STALL_MS },
+    });
   const overBudget = () =>
     new GroveIndexError(
       "quota_exceeded",
@@ -471,22 +479,18 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   app.use("*", async (c, next) => {
     const raw = c.req.raw;
     if (!raw.body) return next();
-    const length = raw.headers.get("content-length");
-    if (length !== null && !raw.headers.has("transfer-encoding")) {
-      const n = Number.parseInt(length, 10);
-      if (!(n > 0) || n > budget) return next();
-      if (held + n > budget) throw overBudget();
-      held += n;
-      try {
-        await next();
-      } finally {
-        held -= n;
-      }
-      return;
-    }
+    // Bytes count as they arrive, so that a request holds what it sent and not what it declared.
     let counted = 0;
+    let stalled: NodeJS.Timeout | undefined;
     const counter = new TransformStream<Uint8Array, Uint8Array>({
+      start(controller) {
+        stalled = setTimeout(() => controller.error(bodyStalled()), BODY_STALL_MS).unref();
+      },
+      flush() {
+        clearTimeout(stalled);
+      },
       transform(chunk, controller) {
+        stalled?.refresh();
         if (counted + chunk.length > budget) return controller.enqueue(chunk);
         if (held + chunk.length > budget) {
           controller.error(overBudget());
@@ -504,6 +508,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     try {
       await next();
     } finally {
+      clearTimeout(stalled);
       held -= counted;
     }
   });
@@ -688,16 +693,17 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       };
     }
   };
+  const invalidBody = (issues: Issue[]) =>
+    fail("invalid_input", invalidBodyMessage(issues), 400, { issues });
   const unknownCollection = (collection: string) =>
     fail("not_found", `No collection "${collection}" is served here.`, 404, { collection });
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);
     if ("refused" in read) return read.refused;
-    const { success, data, error } = FIND_SCHEMA.safeParse(read.json);
-    if (!success)
-      return fail("invalid_input", invalidBodyMessage(error.issues), 400, { issues: error.issues });
-    const { collections, ...query } = data;
+    const checked = checkBody(FIND_SCHEMA, read.json);
+    if (checked.issues) return invalidBody(checked.issues);
+    const { collections, ...query } = checked.data;
     if (collections.some((name) => !permits(c.var.key, "find", name))) return forbidden();
     const unknown = collections.find((name) => !c.var.tenant.indexes.has(name));
     if (unknown !== undefined) return unknownCollection(unknown);
@@ -734,12 +740,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         }
       }
     }
-    const checked = REQUEST_SCHEMAS[op].safeParse(json);
-    if (!checked.success) {
-      return fail("invalid_input", invalidBodyMessage(checked.error.issues), 400, {
-        issues: checked.error.issues,
-      });
-    }
+    const checked = checkBody<RequestBodies[typeof op]>(REQUEST_SCHEMAS[op], json);
+    if (checked.issues) return invalidBody(checked.issues);
     // Even configuration-only reads must check the root, inside the tenant's read slot.
     const format = raw.format?.bind(raw);
     if (format && (op === "sync" || op === "put" || op === "patch" || op === "remove")) {

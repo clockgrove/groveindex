@@ -3,6 +3,7 @@ import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
 import { documentText } from "./portable.ts";
 import type { Fields, FilterTerm, StoredRow, Store } from "./store.ts";
+import { meetsOrder, versionOrder } from "./where.ts";
 
 /** The hits on a page that does not say: fewer when each brings its context. */
 export const pageLimit = ({ limit, context }: FindQuery): number => limit ?? (context ? 10 : 20);
@@ -91,11 +92,13 @@ export async function textRows(
   store: Store,
   { tree, id }: Pick<StoredRow, "tree" | "id">,
   fields: Fields,
-  filter: FilterTerm[] = [],
+  /** What the caller may read: the document can have changed since it was found. */
+  filter: FilterTerm[],
 ): Promise<StoredRow[]> {
+  const ordered = filter.filter((term) => versionOrder(term, fields));
   const found = await store.query({
     filter: [
-      ...filter,
+      ...filter.filter((term) => !ordered.includes(term)),
       { field: "tree", op: "=", value: tree },
       { field: "id", op: "=", value: id },
     ],
@@ -108,7 +111,7 @@ export async function textRows(
   return found
     .map(({ row }) => row)
     .filter((row) => {
-      if (!row.text) return false;
+      if (!row.text || !meetsOrder(row.fields, ordered)) return false;
       // A document listed without text of its own is searched by its field values.
       const { path, uri, sidecar } = row;
       const stand = documentText(
@@ -172,8 +175,14 @@ export function joinText(rows: StoredRow[], overlaps: boolean): { text: string; 
   return { text, starts };
 }
 
-export async function wholeText(store: Store, row: StoredRow, fields: Fields, overlaps: boolean) {
-  const rows = await textRows(store, row, fields);
+export async function wholeText(
+  store: Store,
+  row: StoredRow,
+  fields: Fields,
+  filter: FilterTerm[],
+  overlaps: boolean,
+) {
+  const rows = await textRows(store, row, fields, filter);
   return rows.length > 0 ? joinText(rows, overlaps).text : undefined;
 }
 

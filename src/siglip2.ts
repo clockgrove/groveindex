@@ -4,6 +4,8 @@ import type { Embedder } from "./embedder.ts";
 import { normalize } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { assertSupportedPlatform } from "./platform.ts";
+import { imagePixels } from "./hosted/media.ts";
+import { inServer } from "./sandbox.ts";
 import { flattenRgba, type RgbImage } from "./flatten.ts";
 import { MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
 import { missingPiece } from "./pieces.ts";
@@ -51,6 +53,31 @@ type Tjs = Record<string, any>;
 
 function toTensorImage(img: RgbImage, tjs: Tjs) {
   return new tjs.RawImage(new Uint8ClampedArray(img.data), img.width, img.height, 3);
+}
+
+/** The largest picture that is decoded here. Decoded, it takes up to four bytes a pixel. */
+export const MAX_PIXELS = 100_000_000;
+
+let decoding: Promise<unknown> = Promise.resolve();
+/** Runs one after the other in this process, so that only one decoded picture is held at a time. */
+export function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const next = decoding.then(work);
+  decoding = next.catch(() => {});
+  return next;
+}
+
+/** Refuses a picture by its header, before it is decoded, when it is too large or does not say. */
+export function checkPixels(bytes: Uint8Array, image: number): void {
+  const pixels = imagePixels(bytes);
+  // A server also refuses one that does not say how large it is.
+  if (pixels === undefined ? !inServer() : pixels <= MAX_PIXELS) return;
+  throw new GroveIndexError(
+    "decode_failed",
+    pixels === undefined
+      ? "The image's header does not say how large it is."
+      : `The image has ${pixels} pixels, more than the ${MAX_PIXELS} that are decoded.`,
+    { details: { image, ...(pixels !== undefined && { pixels, maximum: MAX_PIXELS }) } },
+  );
 }
 
 /** SigLIP2 base patch16-224: image part fp32, text part int8, remote models off. */
@@ -116,23 +143,29 @@ export async function loadSiglip2(
       return rows(out.pooler_output ?? out.text_embeds);
     },
     async embedImages(images) {
+      // Each picture is decoded and scaled down before the next: decoded, it is many times its size.
       const prepared = [];
       for (const [image, bytes] of images.entries()) {
-        // Every format decodes the same way; anything with an alpha channel is flattened onto the
-        // fixed background (Transformers.js's own rgb() would drop alpha without compositing).
-        const raw = await tjs.RawImage.fromBlob(new Blob([bytes])).catch((cause: unknown) => {
-          throw new GroveIndexError("decode_failed", "The image could not be decoded.", {
-            details: { image },
-            cause,
+        checkPixels(bytes, image);
+        const scaled = await oneAtATime(async () => {
+          // Every format decodes the same way; anything with an alpha channel is flattened onto the
+          // fixed background (Transformers.js's own rgb() would drop alpha without compositing).
+          const raw = await tjs.RawImage.fromBlob(new Blob([bytes])).catch((cause: unknown) => {
+            throw new GroveIndexError("decode_failed", "The image could not be decoded.", {
+              details: { image },
+              cause,
+            });
           });
+          const { pixel_values } = await processor(
+            raw.channels === 4
+              ? toTensorImage(flattenRgba(raw.width, raw.height, raw.data), tjs)
+              : raw.rgb(),
+          );
+          return pixel_values;
         });
-        prepared.push(
-          raw.channels === 4
-            ? toTensorImage(flattenRgba(raw.width, raw.height, raw.data), tjs)
-            : raw.rgb(),
-        );
+        prepared.push(scaled);
       }
-      const inputs = await processor(prepared);
+      const inputs = { pixel_values: tjs.cat(prepared, 0) };
       const out = await session.run(({ visionModel }) => visionModel(inputs));
       return rows(out.pooler_output ?? out.image_embeds);
     },
