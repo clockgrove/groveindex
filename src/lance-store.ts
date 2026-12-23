@@ -185,6 +185,40 @@ function tableLayout({ embedders, fields }: CommitLayout) {
   };
 }
 
+/** The field metadata key that records how a rows table's full-text index is built. */
+const FULL_TEXT_KEY = "groveindex:fulltext";
+
+/** The full-text index of new rows tables: ICU finds CJK and Thai words, and stop words stay so "the who" matches. */
+const FULL_TEXT: Partial<Lance.FtsOptions> = {
+  withPosition: true,
+  baseTokenizer: "icu",
+  language: "English",
+  maxTokenLength: 40,
+  lowercase: true,
+  stem: true,
+  removeStopWords: false,
+  asciiFolding: true,
+};
+
+/** What LanceDB 0.42 built by default for a rows table with no record, spelled out so a later default cannot change it. */
+const LEGACY_FULL_TEXT: Partial<Lance.FtsOptions> = {
+  withPosition: true,
+  baseTokenizer: "simple",
+  language: "English",
+  maxTokenLength: 40,
+  lowercase: true,
+  stem: true,
+  removeStopWords: true,
+  asciiFolding: true,
+};
+
+/** The full-text index the table was made with, so a rebuild never changes its tokenizer. */
+async function fullTextIndex(t: Lance.Table, lancedb: typeof Lance): Promise<Lance.Index> {
+  const field = (await t.schema()).fields.find((f) => f.name === "_searchText");
+  const saved = field?.metadata.get(FULL_TEXT_KEY);
+  return lancedb.Index.fts(saved ? JSON.parse(saved) : LEGACY_FULL_TEXT);
+}
+
 /**
  * A search for these words. Each quoted run is a phrase every match must hold, and the other
  * words raise its score. Undefined when there is no word to look for.
@@ -359,7 +393,12 @@ export class LanceStore implements Store {
         str("viewKind", false),
         str("viewAnchor"),
         str("text"),
-        str("_searchText"),
+        new Field(
+          "_searchText",
+          new Utf8(),
+          true,
+          new Map([[FULL_TEXT_KEY, JSON.stringify(FULL_TEXT)]]),
+        ),
         str("provenance"),
         str("metadata"),
         ...Object.entries(layout.fields).map(([n, type]) =>
@@ -697,7 +736,7 @@ export class LanceStore implements Store {
     };
     const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
     if (name === layout.rowsName && !have.has("_searchText"))
-      await make("_searchText", { config: Index.fts({ withPosition: true }) });
+      await make("_searchText", { config: await fullTextIndex(t, this.m.lancedb) });
     if (count >= SCALAR_INDEX_ROWS)
       for (const column of this.scalarColumns(name, layout))
         if (!have.has(column)) await make(column, { config: Index.btree() });
@@ -1421,9 +1460,10 @@ export class LanceStore implements Store {
     const rows = await this.table(this.layout.rowsName, "read");
     if (rows && (await rows.countRows()) > 0) {
       const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
-      const { Index } = this.m.lancedb;
       if (!have.has("_searchText"))
-        await rows.createIndex("_searchText", { config: Index.fts({ withPosition: true }) });
+        await rows.createIndex("_searchText", {
+          config: await fullTextIndex(rows, this.m.lancedb),
+        });
       for (const column of await this.vectorsDue(rows))
         await rows.createIndex(column, { config: this.vectorIndex(), replace: true });
     }
@@ -1490,6 +1530,15 @@ export class LanceStore implements Store {
     if (!stale) return;
     // The indexes hold the deleted words and paths too. A later write indexes an emptied table.
     const { Index } = this.m.lancedb;
+    // A rebuild adopts the current full-text settings: the index is built from the table's record.
+    if (o.now && name === this.layout.rowsName) {
+      const field = (await t.schema()).fields.find((f) => f.name === "_searchText");
+      const record = JSON.stringify(FULL_TEXT);
+      if (field?.metadata.get(FULL_TEXT_KEY) !== record)
+        await t.updateFieldMetadata([
+          { path: "_searchText", metadata: { [FULL_TEXT_KEY]: record } },
+        ]);
+    }
     if ((await t.countRows()) === 0) {
       for (const index of await t.listIndices()) await t.dropIndex(index.name);
       return compact(t, false, o.now ? Date.now() + 1_000 : old);
@@ -1499,7 +1548,7 @@ export class LanceStore implements Store {
     }
     if (name === this.layout.rowsName) {
       await t.createIndex("_searchText", {
-        config: Index.fts({ withPosition: true }),
+        config: await fullTextIndex(t, this.m.lancedb),
         replace: true,
       });
       for (const { column } of this.layout.spaces)
