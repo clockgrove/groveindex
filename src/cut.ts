@@ -52,11 +52,7 @@ function without(doc: CanonicalDocument, spoken: Uint8Array, segments: Segment[]
 
 /** Where an attachment's own anchor stands inside the email: its names, then its place, an empty section if it has none. */
 const inAttachment = (anchor: Anchor | undefined, attachment: string[]): Anchor =>
-  attachment.length === 0
-    ? (anchor as Anchor)
-    : anchor
-      ? { ...anchor, attachment }
-      : { section: [], attachment };
+  anchor ? { ...anchor, attachment } : { section: [], attachment };
 
 const attachmentName = (parent: CanonicalDocument, child: CanonicalDocument, i: number) =>
   parent.assets.find((a) => a.id === child.asset)?.name ||
