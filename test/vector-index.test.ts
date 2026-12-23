@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { connect } from "@lancedb/lancedb";
+import { connect, Index } from "@lancedb/lancedb";
 import { LanceStore, rowsTableName } from "../src/lance-store.ts";
 import type { FilterTerm, Row } from "../src/store.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
@@ -63,25 +63,38 @@ async function setUp(t: TestContext, place: string) {
     store.close();
     await cleanup(folder);
   });
-  /** How many rows the index of a space covers, or undefined with none. */
-  const covered = async (space: string) => {
+  /** What the index of a space holds, or undefined with none. */
+  const stats = async (space: string) => {
     const db = await connect(dir, { ...(storageOptions && { storageOptions }) });
     const table = await db.openTable(rowsTableName(embedders, fields));
     try {
       const index = (await table.listIndices()).find((i) =>
         i.columns.some((c) => c.startsWith(`vec_${space}`)),
       );
-      return index && (await table.indexStats(index.name))?.numIndexedRows;
+      return index && (await table.indexStats(index.name));
     } finally {
       table.close();
       db.close();
     }
   };
+  const covered = async (space: string) => (await stats(space))?.numIndexedRows;
+  const parts = async (space: string) => (await stats(space))?.numIndices ?? 0;
+  const rebuild = async (space: string) => {
+    const db = await connect(dir);
+    const table = await db.openTable(rowsTableName(embedders, fields));
+    const { columns } = (await table.listIndices()).find((i) =>
+      i.columns.some((c) => c.startsWith(`vec_${space}`)),
+    )!;
+    const config = Index.ivfFlat({ distanceType: "cosine" });
+    await table.createIndex(columns[0]!, { config, replace: true });
+    table.close();
+    db.close();
+  };
   const nearest = async (n: number, limit: number, filter?: FilterTerm[]) =>
     (await store.query({ vector: { space: SPACE, value: vector(n) }, limit, filter })).map(
       ({ row }) => row,
     );
-  return { store, covered, nearest };
+  return { store, covered, parts, rebuild, nearest };
 }
 
 /** The numbers of the rows nearest one of them, comparing every one. */
@@ -97,6 +110,26 @@ function expected(n: number, limit: number, among: number[]): string[] {
     .slice(0, limit)
     .map(({ k }) => `k${k}`);
 }
+
+test("documents without a vector are added beside a vector index", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered, parts, rebuild } = await setUp(t, "a folder");
+  const plain = (n: number): Row => ({ ...row(n), vectors: {} });
+  // Many copies of one picture leave a group of the index empty, and LanceDB alone then fails each time.
+  const copy = (n: number): Row => ({ ...row(n), vectors: { [SPACE]: vector(1) } });
+  await store.upsert(Array.from({ length: 20_500 }, (_, n) => (n % 2 ? copy(n) : plain(n))));
+  await store.optimize();
+  assert.ok(await covered(SPACE));
+  // As a run leaves it that stops right after building the index.
+  await rebuild(SPACE);
+  for (let n = 20_500; n < 20_540; n++) {
+    await store.upsert([plain(n)]);
+    await store.optimize();
+  }
+  assert.ok((await parts(SPACE)) <= 34, "small writes do not pile up in the index");
+  assert.equal((await store.query({ text: "20503", limit: 5 }))[0]?.row.key, "k20503");
+});
 
 for (const place of ["a folder", "a bucket"]) {
   test(`a large collection in ${place} gets a vector index, and searches miss no new or filtered row`, {

@@ -179,6 +179,9 @@ const VECTOR_INDEX_ROWS = 10_000;
  */
 const SEARCH_EFFORT = 0.9;
 
+/** Each write to a folder adds a part to a vector index. A search reads them all, so past this many it is built again. */
+const INDEX_PARTS = 32;
+
 /**
  * Whether an index has fallen behind: the rows outside it pass a quarter of those in it. Searches
  * compare those rows one by one, so they are found all the same.
@@ -207,10 +210,38 @@ async function compact(
     const stats = index && (await t.indexStats(index.name));
     if (stats && !behind(stats)) return;
   }
-  await t.optimize({
-    cleanupOlderThan: new Date(replacedBefore),
-    compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
-  });
+  const optimize = () =>
+    t.optimize({
+      cleanupOlderThan: new Date(replacedBefore),
+      compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
+    });
+  try {
+    await optimize();
+  } catch (error) {
+    if (!foundNoVectors(error)) throw error;
+    for (const { columns, indexType } of await t.listIndices())
+      if (indexType === "IvfFlat") await touchVector(t, columns[0]!);
+    await optimize();
+  }
+}
+
+/**
+ * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
+ * temporary file it did not write.
+ */
+const foundNoVectors = (error: unknown) =>
+  error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
+
+/** Writes one row again that has a vector, so the rows the index has yet to cover include one. */
+async function touchVector(t: Lance.Table, column: string): Promise<void> {
+  const [row] = await t
+    .query()
+    .where(`${column} IS NOT NULL`)
+    .withRowId()
+    .select(["key"])
+    .limit(1)
+    .toArray();
+  if (row) await t.update({ where: `_rowid = ${row._rowid}`, valuesSql: { key: "key" } });
 }
 
 export class LanceStore implements Store {
@@ -608,7 +639,8 @@ export class LanceStore implements Store {
       const stats = index && (await t?.indexStats(index.name));
       if (
         stats
-          ? behind({ ...stats, numUnindexedRows: stats.numUnindexedRows + staged.length })
+          ? (stats.numIndices ?? 1) > INDEX_PARTS ||
+            behind({ ...stats, numUnindexedRows: stats.numUnindexedRows + staged.length })
           : added + ((await t?.countRows(`${column} IS NOT NULL`)) ?? 0) >= VECTOR_INDEX_ROWS
       )
         due.push(column);
