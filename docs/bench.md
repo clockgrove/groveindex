@@ -331,6 +331,19 @@ Pool after writing the card texts. The first command unions the top ten Qwen res
 
 The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 0.42.1 with its `apache-arrow` peer pinned exactly (see `package.json`). It is the store callers get from `openIndex` by default. Nothing in the bench uses another store.
 
+### Vector index
+
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which reads the groups of vectors nearest the query and not every vector. Measured on 2026-12-23 against comparing every vector, with 102,887 passages embedded by the default text model and 400 questions: the bench's 200 document questions over its own passages, and 200 that come with the other passages, which are two public data sets of finance and medical questions. The machine has 4 vCPUs.
+
+|                                 | Every vector | Vector index |
+| ------------------------------- | -----------: | -----------: |
+| Same 10 nearest passages        |         100% |         100% |
+| Same 100 nearest passages       |         100% |       99.99% |
+| Median time, document questions |        57 ms |        14 ms |
+| Median time, the others         |        74 ms |        13 ms |
+
+With a filter that keeps 10% or 1% of the passages, the index still found the same 10, and filled every list. Building it took 1.4 seconds and 250 MB of memory. During the build, the slowest 5% of vector searches took 50 ms and more, against 21 ms otherwise.
+
 ## Remote store round trip
 
 ```sh

@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { type TestContext, test } from "node:test";
+import { connect } from "@lancedb/lancedb";
+import { LanceStore, rowsTableName } from "../src/lance-store.ts";
+import type { FilterTerm, Row } from "../src/store.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
+
+const SPACE = "words";
+const embedders = [
+  { id: SPACE, revision: "1", dimension: 16 },
+  { id: "unused", revision: "1", dimension: 4 },
+];
+const fields = { group: "string" } as const;
+
+/** A direction of its own for each number, near those of its cluster. */
+function vector(n: number): Float32Array {
+  const near = (seed: number, i: number) => Math.sin(seed * 12.9898 + i * 78.233) * 43758.5453;
+  const part = (x: number) => x - Math.floor(x) - 0.5;
+  return Float32Array.from(
+    { length: 16 },
+    (_, i) => part(near((n % 50) + 1, i)) + 0.3 * part(near(n + 1000, i)),
+  );
+}
+
+const row = (n: number): Row => ({
+  key: `k${n}`,
+  tree: "t",
+  id: `d${n}`,
+  uri: `doc://${n}`,
+  path: `${n}.md`,
+  sha256: `h${n}`,
+  view: "",
+  viewKind: "text",
+  text: `note ${n}`,
+  vectors: { [SPACE]: vector(n) },
+  fields: { group: String(n % 100) },
+});
+const rows = (from: number, to: number) =>
+  Array.from({ length: to - from }, (_, i) => row(from + i));
+
+async function setUp(t: TestContext, place: string) {
+  let dir = await tempDir("vector-index");
+  const folder = dir;
+  let storageOptions: Record<string, string> | undefined;
+  if (place === "a bucket") {
+    const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+    dir = `s3://${bucket}/index`;
+    storageOptions = {
+      endpoint,
+      region,
+      allow_http: "true",
+      aws_access_key_id: credentials.accessKeyId,
+      aws_secret_access_key: credentials.secretAccessKey,
+    };
+  }
+  const store = await LanceStore.open(dir, {
+    embedders,
+    fields,
+    ...(storageOptions && { remote: true, storageOptions }),
+  });
+  t.after(async () => {
+    store.close();
+    await cleanup(folder);
+  });
+  /** How many rows the index of a space covers, or undefined with none. */
+  const covered = async (space: string) => {
+    const db = await connect(dir, { ...(storageOptions && { storageOptions }) });
+    const table = await db.openTable(rowsTableName(embedders, fields));
+    try {
+      const index = (await table.listIndices()).find((i) =>
+        i.columns.some((c) => c.startsWith(`vec_${space}`)),
+      );
+      return index && (await table.indexStats(index.name))?.numIndexedRows;
+    } finally {
+      table.close();
+      db.close();
+    }
+  };
+  const nearest = async (n: number, limit: number, filter?: FilterTerm[]) =>
+    (await store.query({ vector: { space: SPACE, value: vector(n) }, limit, filter })).map(
+      ({ row }) => row,
+    );
+  return { store, covered, nearest };
+}
+
+/** The numbers of the rows nearest one of them, comparing every one. */
+function expected(n: number, limit: number, among: number[]): string[] {
+  const asked = vector(n);
+  const cosine = (v: Float32Array) => {
+    const dot = v.reduce((sum, x, i) => sum + x * (asked[i] as number), 0);
+    return dot / Math.hypot(...v) / Math.hypot(...asked);
+  };
+  return among
+    .map((k) => ({ k, score: cosine(vector(k)) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ k }) => `k${k}`);
+}
+
+for (const place of ["a folder", "a bucket"]) {
+  test(`a large collection in ${place} gets a vector index, and searches miss no new or filtered row`, {
+    timeout: 120_000,
+  }, async (t) => {
+    const { store, covered, nearest } = await setUp(t, place);
+    await store.upsert(rows(0, 5_000));
+    await store.optimize();
+    assert.equal(await covered(SPACE), undefined, "a small collection has none");
+
+    // Written and indexed in one batch, as a bucket's writes are.
+    await store.batch(async () => {
+      await store.upsert(rows(5_000, 11_000));
+      await store.optimize();
+    });
+    assert.equal(await covered(SPACE), 11_000);
+    assert.equal(await covered("unused"), undefined, "a space with no vectors has none");
+    const all = Array.from({ length: 11_000 }, (_, i) => i);
+    for (const n of [7, 4_321, 10_999])
+      assert.deepEqual(
+        (await nearest(n, 10)).map(({ key }) => key),
+        expected(n, 10, all),
+      );
+
+    const inGroup = await nearest(42, 100, [{ field: "group", op: "=", value: "77" }]);
+    assert.equal(inGroup.length, 100, "a narrow filter still fills the limit");
+    assert.ok(inGroup.every((r) => r.fields.group === "77"));
+    assert.deepEqual(
+      (await nearest(42, 5, [{ field: "id", op: "=", value: "d900" }])).map(({ key }) => key),
+      ["k900"],
+    );
+
+    await store.upsert(rows(11_000, 11_001));
+    assert.equal((await nearest(11_000, 1))[0]?.key, "k11000", "found before the index covers it");
+    await store.remove(["k7"]);
+    assert.ok(!(await nearest(7, 10)).some(({ key }) => key === "k7"));
+
+    const building = store.batch(async () => {
+      await store.upsert(rows(11_001, 15_000));
+      await store.optimize();
+    });
+    let done = false;
+    const finished = building.finally(() => {
+      done = true;
+    });
+    do assert.equal((await nearest(4_321, 1))[0]?.key, "k4321");
+    while (!done);
+    await finished;
+    assert.equal(await covered(SPACE), 14_999, "the index caught up");
+    assert.equal((await nearest(14_000, 1))[0]?.key, "k14000");
+  });
+}
