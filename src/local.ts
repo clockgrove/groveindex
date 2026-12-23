@@ -570,7 +570,7 @@ export class LocalIndex implements Index {
       );
       if (stats.written + stats.removed > 0) await this.store.optimize();
       // The vectors a paid rebuild needs again are kept until every document is back.
-      await this.tidy({
+      await this.tidyAfterWrite({
         removed: stats.removed > 0,
         now: req.rebuild === true && !this.spaces.some((e) => e.paid === true),
         built: needed.length === 0,
@@ -1415,7 +1415,7 @@ export class LocalIndex implements Index {
       });
       await this.supersede(docs.map((d) => d.id));
       if (stats.written > 0) await this.store.optimize();
-      await this.tidy();
+      await this.tidyAfterWrite();
       return {
         writtenIds: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
         unchangedIds: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
@@ -1539,6 +1539,14 @@ export class LocalIndex implements Index {
     return (await this.store.removal?.()) ?? { complete: true };
   }
 
+  /**
+   * The write before it stands, so what goes wrong here does not fail it: `status().removal` still
+   * says that copies are left, and the next look or `finishRemoval` goes on.
+   */
+  private async tidyAfterWrite(o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
+    await this.tidy(o).catch(() => {});
+  }
+
   /** Called with the writer held. */
   private async tidy(
     o: { removed?: boolean; now?: boolean; built?: boolean } = {},
@@ -1617,7 +1625,7 @@ export class LocalIndex implements Index {
       if (!fields && isAll(selector)) await this.supersedeAll();
       else if (!fields && !isFilter(selector)) await this.supersede([selector as string[]].flat());
       if (changed) await this.store.optimize();
-      await this.tidy({ removed: !fields && changed > 0 });
+      await this.tidyAfterWrite({ removed: !fields && changed > 0 });
       return changed;
     } finally {
       await lock.release();

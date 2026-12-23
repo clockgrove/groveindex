@@ -214,6 +214,10 @@ const KEEP_VERSIONS_MS = 2 * 60_000;
 /** How many batches a bucket takes before its replaced versions are deleted. */
 const PRUNE_WRITES = 25;
 const FORGET_BATCH = 256;
+/** The files with removed rows that one step of a removal writes again. */
+const REWRITE_FILES = 32;
+/** One step of taking removed rows out of a table's files. */
+type Rework = { files: string[] } | { index: string; column: string } | { settle: true };
 /** How long the vectors a rebuild needs again are kept for one that never ends. */
 const REBUILD_MS = 24 * 60 * 60_000;
 const REMOVALS_TABLE = "removals";
@@ -683,12 +687,12 @@ export class LanceStore implements Store {
         // Lance commits a version even when no rows match.
         await t.delete(payload);
       } else if (kind === "upkeep") {
-        const { rewrite, prune } = (payload ?? {}) as { rewrite?: string[]; prune?: number };
-        if (rewrite) await this.rework(t, rewrite, guard);
-        else if (prune !== undefined) {
+        const { prune, ...step } = (payload ?? {}) as { prune?: number };
+        if (prune !== undefined) {
           guard();
           await pruneTable(t, prune);
-        } else await this.maintain(t, name, guard, layout);
+        } else if (Object.keys(step).length) await this.rework(t, step as Rework, guard);
+        else await this.maintain(t, name, guard, layout);
       } else throw new Error("Invalid Lance commit operation");
       return true;
     } finally {
@@ -1776,50 +1780,52 @@ export class LanceStore implements Store {
     return [...new Set(files.map((file) => file.split("-")[0]!))].filter((f) => /^\d+$/.test(f));
   }
 
-  /** Takes what was deleted out of every table's files. The replaced files stay until `prune`. */
+  /**
+   * Takes what was deleted out of every table's files: writes the rows left in files with deleted
+   * ones to new files, and builds the indexes again, which hold the words, vectors and names of
+   * deleted rows too. The replaced files stay until `prune`. In a bucket each step is saved, so one
+   * that is interrupted goes on from there.
+   */
   private async rewrite(): Promise<void> {
     for (const table of await this.tablesHeld()) {
       if (table === EMBEDDER_TABLE || table === REMOVALS_TABLE) continue;
-      const rewrite = await this.marked(table);
+      const files = await this.marked(table);
+      const steps: Rework[] = [];
+      for (let i = 0; i < files.length; i += REWRITE_FILES)
+        steps.push({ files: files.slice(i, i + REWRITE_FILES) });
+      const t = (await this.table(table, "read"))!;
+      for (const { name, columns } of await t.listIndices())
+        steps.push({ index: name, column: columns[0]! });
+      steps.push({ settle: true });
       if (this.remote)
         await this.remote.errand((journal) =>
-          journal.finish([{ table, kind: "upkeep", payload: { rewrite } }]),
+          journal.finish(steps.map((payload) => ({ table, kind: "upkeep", payload }))),
         );
-      else await this.rework((await this.table(table, "read"))!, rewrite);
+      else for (const step of steps) await this.rework(t, step);
     }
   }
 
-  /**
-   * Writes the rows left in files with deleted ones to new files, and builds the indexes again,
-   * which hold the words, vectors and names of deleted rows too.
-   */
-  private async rework(
-    t: Lance.Table,
-    fragments: string[],
-    guard: () => void = () => {},
-  ): Promise<void> {
-    for (const fragment of fragments) {
+  private async rework(t: Lance.Table, step: Rework, guard: () => void = () => {}): Promise<void> {
+    if ("files" in step) {
+      // The high half of a row id is its file. Updating every row writes them to a new one.
+      const where = step.files
+        .map(BigInt)
+        .map((file) => `(_rowid >= ${file << 32n} AND _rowid < ${(file + 1n) << 32n})`)
+        .join(" OR ");
+      const column = (await t.schema()).fields[0]!.name;
+      if (!(await t.countRows(where))) return;
       guard();
-      await this.rewriteFragment(t, fragment);
-    }
-    const empty = (await t.countRows()) === 0;
-    for (const { name, columns } of await t.listIndices()) {
+      await t.update({ where, valuesSql: { [column]: column } });
+    } else if ("index" in step) {
+      const empty = (await t.countRows()) === 0;
       guard();
-      if (empty) await t.dropIndex(name);
-      else await t.createIndex(columns[0]!, { config: this.indexOf(columns[0]!), replace: true });
+      if (empty) await t.dropIndex(step.index);
+      else await t.createIndex(step.column, { config: this.indexOf(step.column), replace: true });
+    } else {
+      // A version records the change that made it, and a deletion's names what it deleted.
+      guard();
+      await t.delete("false");
     }
-    // A version records the change that made it, and a deletion's names what it deleted.
-    guard();
-    await t.delete("false");
-  }
-
-  private async rewriteFragment(t: Lance.Table, fragment: string): Promise<void> {
-    // The high half of a row id is its fragment. Updating every row writes them to a new file.
-    const [from, to] = [BigInt(fragment) << 32n, (BigInt(fragment) + 1n) << 32n];
-    const where = `_rowid >= ${from} AND _rowid < ${to}`;
-    const column = (await t.schema()).fields[0]!.name;
-    if (!(await t.countRows(where))) return;
-    await t.update({ where, valuesSql: { [column]: column } });
   }
 
   private indexOf(column: string): Lance.Index {

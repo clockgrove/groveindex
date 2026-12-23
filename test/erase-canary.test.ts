@@ -4,8 +4,10 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import type { Table } from "@lancedb/lancedb";
 import { targetFromEnv } from "../bench/remote.ts";
 import { normalize } from "../src/embedder.ts";
+import { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex, LocalIndexOptions } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { withServerHttp } from "../src/open-store.ts";
@@ -209,5 +211,31 @@ for (const kind of ["a folder", "a bucket"]) {
     assert.deepEqual([documents, rest.removal], [0, { complete: true }]);
     await index.put({ id: "new", markdown: "a new bridge" });
     assert.equal((await index.find({ words: "bridge" })).hits[0]?.id, "new");
+  });
+}
+
+for (const kind of ["a folder", "a bucket"]) {
+  test(`a removal in ${kind} that fails part way leaves the write done, and goes on later`, {
+    timeout,
+  }, async (t) => {
+    const { index, everything } = await place(t, kind);
+    await index.put([...ordinary, { id: "gone", markdown: WORD }]);
+    // Fails once the files are written again, and before the indexes are.
+    const store = LanceStore.prototype as unknown as { rework(t: Table, step: object): unknown };
+    const rework = store.rework;
+    const failing = t.mock.method(store, "rework", function (this: unknown, table, step, ...rest) {
+      if ("index" in step) throw new Error("interrupted");
+      return Reflect.apply(rework, this, [table, step, ...rest]);
+    } as typeof rework);
+    assert.equal((await index.remove("gone")).removed, 1);
+    await assert.rejects(index.finishRemoval({ now: true }), /interrupted/);
+    assert.equal((await index.status()).removal?.complete, false);
+    assert.equal((await index.status()).documents, 30);
+    failing.mock.restore();
+    // A writer whose step failed gives its lease up only by letting it run out.
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 61_000 });
+    assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+    assert.deepEqual(await holding(everything, [WORD], []), []);
+    assert.equal((await index.find({ words: "bridges" })).hits.length, 20);
   });
 }
