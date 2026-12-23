@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { sourceDocument } from "../src/portable.ts";
-import { documentMeta } from "../src/source.ts";
+import { documentMeta, sha256Hex } from "../src/source.ts";
 import { isDocumentTextRow } from "../src/indexer.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import type { Row } from "../src/store.ts";
@@ -75,7 +75,7 @@ it("sync checks freshness and ownership before reading the next source batch", a
         version: "1",
         content: {
           sha256: "a",
-          views: [{ kind: "text", view: "main", sha256: "a", text: "word" }],
+          views: [{ kind: "text", view: "main", sha256: sha256Hex("word"), text: "word" }],
         },
       },
     ],

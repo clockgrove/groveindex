@@ -182,8 +182,8 @@ type Output = {
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value));
 const decode = <T>(bytes: Uint8Array) => JSON.parse(Buffer.from(bytes).toString()) as T;
 
-const spanName = (key: string, versions: object) =>
-  `spans/${sha256Hex(JSON.stringify([key, versions]))}`;
+const spanName = (collection: string, key: string, versions: object) =>
+  `spans/${sha256Hex(JSON.stringify([collection, key, versions]))}`;
 
 /** The sources as they stand once every open item commits, so a resend is compared with its last state. */
 function pendingView(store: Store, open: IngestItem[]): Store {
@@ -770,7 +770,7 @@ export class IngestJobs {
     );
     if (spans.length > 1) {
       for (const { key, views } of spans) {
-        const name = spanName(key, this.versions);
+        const name = spanName(tree, key, this.versions);
         kept.push(name);
         const done = await this.o.files.load(name);
         if (done) {

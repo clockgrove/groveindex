@@ -66,6 +66,7 @@ import {
   fromBase64,
 } from "./contract.ts";
 import {
+  cacheKey,
   type Embedder,
   type EmbedderInput,
   hostedOf,
@@ -104,7 +105,6 @@ import {
 import {
   sourceBatches,
   sourceChanges,
-  embedderKey,
   modalityOf,
   type Changes,
   heardBy,
@@ -322,6 +322,11 @@ export class LocalIndex implements Index {
         spaces: encoders.map((space) => space.id),
       });
     }
+    if (o.collection !== undefined && !o.collection.isWellFormed())
+      throw invalid("The collection name is not well-formed text.", {});
+    // A cached vector's key begins with "/" and its collection.
+    const rooted = [o.embedder, ...(o.spaces ?? [])].find(({ id }) => id.startsWith("/"));
+    if (rooted) throw invalid('An embedder id must not begin with "/".', { id: rooted.id });
     const spec = o.store ?? { dir: o.dir };
     const store = isStore(spec)
       ? spec
@@ -496,6 +501,18 @@ export class LocalIndex implements Index {
           const seconds = mediaSeconds(fromBase64(v[kind]));
           if (seconds !== undefined) view.seconds = seconds;
         }
+        // What is cached under a hash is what has that hash.
+        const sent =
+          kind === "text"
+            ? (v.plain ?? v.text ?? "")
+            : withImages && v[kind] !== undefined
+              ? fromBase64(v[kind])
+              : undefined;
+        if (sent !== undefined && sha256Hex(sent) !== v.sha256)
+          throw invalid(`View "${v.view}" of "${id}" does not match its sha256.`, {
+            id,
+            view: v.view,
+          });
         if (kind === "text") {
           view.text = v.text ?? "";
           if (v.plain !== undefined) view.plain = v.plain;
@@ -679,7 +696,7 @@ export class LocalIndex implements Index {
     const add = (space: string, sha256: string, view: string, vec: number[]) => {
       const e = this.spaces.find((x) => x.id === space);
       if (e === undefined) return;
-      const key = embedderKey(e);
+      const key = cacheKey(this.collection, e);
       rows.set(key, [...(rows.get(key) ?? []), { sha256, view, vec: Float32Array.from(vec) }]);
     };
     for (const d of req.documents) {
@@ -721,7 +738,7 @@ export class LocalIndex implements Index {
     for (const space of taking) {
       checkDeadline();
       const hits = await this.store.cachedVectors(
-        embedderKey(space),
+        cacheKey(this.collection, space),
         hashes.map((sha256) => ({ sha256, view: VECTOR_TAG[kind] })),
       );
       const here = new Set(hits.map((h) => h.sha256));
@@ -745,7 +762,7 @@ export class LocalIndex implements Index {
         const modality = modalityOf(v.kind);
         if (modality === "text" || v[modality] !== undefined) continue;
         for (const space of this.spaces.filter((e) => inputsOf(e).includes(modality))) {
-          const [hit] = await store.cachedVectors(embedderKey(space), [
+          const [hit] = await store.cachedVectors(cacheKey(this.collection, space), [
             { sha256: v.sha256, view: VECTOR_TAG[modality] },
           ]);
           if (!hit) {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { LanceStore, rowsTableName, sourcesTableName } from "../src/lance-store.ts";
+import { sha256Hex } from "../src/source.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -82,7 +83,9 @@ test("version-only sync keeps all source B-trees current", async (t) => {
     uri: "doc:a",
     content: {
       sha256: "same",
-      views: [{ kind: "text" as const, view: "main", text: "unchanged", sha256: "same" }],
+      views: [
+        { kind: "text" as const, view: "main", text: "unchanged", sha256: sha256Hex("unchanged") },
+      ],
     },
   };
   assert.equal((await index.sync({ documents: [{ ...doc, version: "1" }] })).written, 1);

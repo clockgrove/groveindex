@@ -16,6 +16,8 @@ export interface Removal {
   media: string[];
   /** Whether to drop every cached vector and vendor job that no document uses. */
   unused: boolean;
+  /** The collections `unused` is about; every one when absent. */
+  unusedIn?: string[];
   /** The collection being rebuilt from the cached vectors. They are kept until it is built. */
   rebuilding?: string;
 }
