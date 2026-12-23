@@ -373,6 +373,16 @@ export class Tenant {
     return { lease, backlog };
   }
 
+  /** The files of the indexes searches rank with, over every collection. */
+  indexBytes() {
+    const sum = { text: 0, vectors: 0 };
+    for (const { indexBytes } of this.stores) {
+      sum.text += indexBytes?.text ?? 0;
+      sum.vectors += indexBytes?.vectors ?? 0;
+    }
+    return sum;
+  }
+
   /** The queue a write to this collection goes through; none for a store that keeps no ledger. */
   private jobsOf(index: Index) {
     this.admit();

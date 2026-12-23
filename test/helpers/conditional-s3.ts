@@ -67,6 +67,10 @@ export async function startConditionalS3(t: TestContext) {
       headers: { ...req.headers, connection: "close" },
     });
     const response = once(upstream, "response");
+    // A client that dies in the middle of a request leaves no half of it waiting here.
+    req.once("close", () => {
+      if (!req.complete) upstream.destroy(new Error("The client is gone"));
+    });
     req.pipe(upstream);
     const [reply] = await response;
     if (dropped) {

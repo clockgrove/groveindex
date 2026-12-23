@@ -20,8 +20,17 @@ const daily = !process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_
 /** Calls back at each new file of the store whose path holds one of the watched names. */
 type Watch = (seen: (path: string) => void) => () => void;
 
-/** Kills a server at its first file of an index, and another at its first file of a deletion. */
-async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, watch: Watch) {
+/**
+ * Kills a server at its first file of an index, and another at its first file of a deletion. With
+ * `before` documents there already, that index is the first of their vectors.
+ */
+async function killedAt(
+  t: TestContext,
+  flags: string[],
+  env: NodeJS.ProcessEnv,
+  watch: Watch,
+  before = 0,
+) {
   const expected = new Expected();
   const start = async () => {
     const server = await serveProcess(t, [...flags, "--collection", "a"], env);
@@ -67,6 +76,9 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
     );
   };
   const first = await start();
+  const there = Array.from({ length: before }, (_, i) => `there-${i}`);
+  if (before)
+    await expected.write(there, 1, () => first.remote.put(there.map((id) => note(id, 1))));
   // A bucket's server answers before it builds.
   await during("/_indices/", first, () => put(first.remote), undefined, 10_000);
   const second = await start();
@@ -180,11 +192,15 @@ test("a server on a folder killed in an index build or a removal recovers", {
 test("a server on a bucket killed in an index build or a removal recovers", {
   timeout: 600_000,
 }, async (t) => {
-  const s3 = await startConditionalS3(t);
-  await killedAt(t, ...bucketServer(s3), (seen) => {
-    s3.onPut(seen);
-    return () => s3.onPut(undefined);
-  });
+  // A note makes four rows, so the two after these 62 reach the 256 that get a vector index.
+  for (const before of [0, 62]) {
+    const s3 = await startConditionalS3(t);
+    const watch: Watch = (seen) => {
+      s3.onPut(seen);
+      return () => s3.onPut(undefined);
+    };
+    await killedAt(t, ...bucketServer(s3), watch, before);
+  }
 });
 
 for (const place of ["folder", "bucket"] as const)

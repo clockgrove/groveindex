@@ -19,6 +19,8 @@ Both take a positive integer of bytes. Anything else stops the start with `inval
 
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 
+A server loads the text and vector indexes into the index cache when it starts, and for a bucket again each time a write changes them. A search then does not wait for them. An index that does not fit is not loaded, and searches read it from the store. Compare `groveindex_index_bytes` with `groveindex_cache_limit_bytes{cache="index"}`. A text index takes several times its files' size in memory, so leave room.
+
 A body counts against the budget as its bytes arrive, until its response is ready. A request whose body stops arriving for 30 seconds is refused. A request past the budget gets 429 `quota_exceeded` with `details.retryAfterMs` (1000), `details.budget` and a `Retry-After` header in seconds. Every error with `details.retryAfterMs` carries that header, the [concurrent read cap](server.md#query-caps) included. A body larger than the whole budget is 413 `payload_too_large`: the limit of one request is the lower of `bodyLimit` and the budget.
 
 ## Stopping
@@ -139,6 +141,9 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_ingest_backpressure_pauses_total` | counter   |                        | Times a job paused because the store could not be written or an embedder limited its rate.                                                                                                                             |
 | `process_resident_memory_bytes`               | gauge     |                        | Memory the server's process holds. Processes it starts to convert files are not counted.                                                                                                                               |
 | `groveindex_memory_bytes`                     | gauge     | `kind`                 | What that memory is: `heap` and `heap_used` of JavaScript, `external` and the `array_buffers` in it, and on Linux `native` memory and mapped `files`.                                                                  |
+| `groveindex_index_bytes`                      | gauge     | `index`                | Files of the `text` indexes and the `vectors` indexes of every collection, when the server last loaded them.                                                                                                           |
+| `groveindex_cache_limit_bytes`                | gauge     | `cache`                | What the `index` cache and the `metadata` cache may hold.                                                                                                                                                              |
+| `groveindex_cache_bytes`                      | gauge     |                        | What both caches hold now.                                                                                                                                                                                             |
 | `groveindex_store_up`                         | gauge     |                        | 0 when the store did not answer this scrape. The lease and ledger metrics are then missing.                                                                                                                            |
 
 The ledger metrics cover every collection in the store and are read from it on each scrape.
@@ -148,4 +153,5 @@ What to watch:
 - `groveindex_store_up` at 0: the store is unreachable or its credentials no longer work.
 - `groveindex_ingest_oldest_item_age_seconds` rising while `groveindex_ingest_steps_total` stands still: jobs are stuck, or paused by a caller.
 - `groveindex_ingest_redelivered_claims_total` rising: workers stop partway, often for lack of memory.
+- `groveindex_index_bytes` near `groveindex_cache_limit_bytes{cache="index"}`: searches start to read indexes from the store. Raise `--cache-limit` or take a larger container.
 - `groveindex_write_queue_depth` staying above zero: writes arrive faster than the store commits them.

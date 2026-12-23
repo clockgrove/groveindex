@@ -3221,6 +3221,11 @@ interface SourceRow {
 
 ```ts
 interface Store {
+  /** The bytes of the index files searches rank with, when they were last loaded. */
+  readonly indexBytes?: {
+    text: number;
+    vectors: number;
+  };
   /** Open existing tables without creating any. */
   warm?(signal?: AbortSignal): Promise<void>;
   /** Probe the store root on each call. */
@@ -3355,6 +3360,13 @@ interface StoreQuery {
   filter?: FilterTerm[];
   /** Read the rows' vectors too. Without it, a row may come back with none. */
   vectors?: boolean;
+  /**
+   * Rank without reading what the rows hold: a store may then return only what names each row
+   * (`RowName`). A ranking reads many more rows than a search answers with.
+   */
+  names?: boolean;
+  /** The declared fields that `names` returns too. */
+  fields?: string[];
   limit: number;
 }
 ```

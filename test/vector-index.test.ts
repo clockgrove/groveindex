@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { setTimeout } from "node:timers/promises";
 import { connect, Index } from "@lancedb/lancedb";
+import { rankedLists } from "../src/find.ts";
 import { LanceStore, rowsTableName } from "../src/lance-store.ts";
 import type { FilterTerm, Row } from "../src/store.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
@@ -11,7 +13,13 @@ const embedders = [
   { id: SPACE, revision: "1", dimension: 16 },
   { id: "unused", revision: "1", dimension: 4 },
 ];
-const fields = { group: "string", hundred: "string", ten: "string", two: "string" } as const;
+const fields = {
+  group: "string",
+  hundred: "string",
+  ten: "string",
+  two: "string",
+  release: "version",
+} as const;
 
 /** A direction of its own for each number, near those of its cluster. */
 function vector(n: number): Float32Array {
@@ -40,6 +48,7 @@ const row = (n: number): Row => ({
     hundred: String(n % 101),
     ten: String(n % 1009),
     two: String(n % 10007),
+    release: String(n % 12),
   },
 });
 const rows = (from: number, to: number) =>
@@ -49,8 +58,10 @@ async function setUp(t: TestContext, place: string) {
   let dir = await tempDir("vector-index");
   const folder = dir;
   let storageOptions: Record<string, string> | undefined;
+  let requests: string[] = [];
   if (place === "a bucket") {
-    const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+    const { bucket, endpoint, region, credentials, ...s3 } = await startConditionalS3(t);
+    requests = s3.requests;
     dir = `s3://${bucket}/index`;
     storageOptions = {
       endpoint,
@@ -100,7 +111,7 @@ async function setUp(t: TestContext, place: string) {
     (await store.query({ vector: { space: SPACE, value: vector(n) }, limit, filter })).map(
       ({ row }) => row,
     );
-  return { store, covered, parts, rebuild, nearest };
+  return { store, requests, covered, parts, rebuild, nearest };
 }
 
 /** The numbers of the rows nearest one of them, comparing every one. */
@@ -170,6 +181,87 @@ test("a filter that few rows match finds the nearest of them past a vector index
   }
 });
 
+test("a warm store loads a bucket's indexes, and loads them again once a write changes them", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, requests, nearest } = await setUp(t, "a bucket");
+  const write = (from: number, to: number) =>
+    store.batch(async () => {
+      await store.upsert(rows(from, to));
+      await store.optimize();
+    });
+  /** The requests a search makes for the files of indexes. */
+  const reads = async (search: () => Promise<unknown[]>) => {
+    const before = requests.length;
+    assert.ok((await search()).length);
+    return requests.slice(before).filter((r) => r.includes("/_indices/")).length;
+  };
+  const words = () => store.query({ text: "note 4321", limit: 5 });
+  await write(0, 10_500);
+  const cold = await reads(words);
+  assert.ok(cold > 0);
+  assert.equal(store.indexBytes, undefined, "only a store asked to be warm loads them");
+
+  await store.warm();
+  const first = store.indexBytes!;
+  assert.ok(first.text > 0 && first.vectors > 10_500 * 16 * 4);
+  assert.equal(await reads(words), 0);
+  assert.ok((await reads(() => nearest(4_321, 5))) < 5);
+
+  await write(10_500, 14_500);
+  for (let n = 0; store.indexBytes === first && n < 200; n++) await setTimeout(50);
+  assert.ok(store.indexBytes!.vectors > first.vectors);
+  // The sizes are known just before the indexes are loaded.
+  await store.warm();
+  assert.equal(await reads(words), 0);
+});
+
+test("a small collection in a bucket gets a vector index, and its searches miss nothing", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered, nearest } = await setUp(t, "a bucket");
+  const write = (some: Row[]) =>
+    store.batch(async () => {
+      await store.upsert(some);
+      await store.optimize();
+    });
+  const exact = async (numbers: number[]) => {
+    for (const n of [3, 77, 211])
+      assert.deepEqual(
+        (await nearest(n, 10)).map(({ key }) => key),
+        expected(n, 10, numbers),
+      );
+  };
+  const upTo = (length: number) => Array.from({ length }, (_, i) => i);
+  await write(rows(0, 255));
+  assert.equal(await covered(SPACE), undefined);
+  await write(rows(255, 256));
+  assert.equal(await covered(SPACE), 256);
+  await exact(upTo(256));
+  // Up to 256 rows wait, and are found.
+  await write(rows(256, 500));
+  assert.equal(await covered(SPACE), 256);
+  await exact(upTo(500));
+  await write(rows(500, 520));
+  assert.equal(await covered(SPACE), 520);
+  // Rows without a vector alone do not stop a write, or the index.
+  await write(rows(520, 1_100).map((r) => ({ ...r, vectors: {} })));
+  await write(rows(1_100, 1_101));
+  await exact([...upTo(520), 1_100]);
+  assert.equal((await store.query({ text: "777", limit: 1 }))[0]?.row.key, "k777");
+  // A ranking by name alone gives the same rows.
+  const names = await store.query({
+    vector: { space: SPACE, value: vector(3) },
+    limit: 10,
+    names: true,
+  });
+  assert.deepEqual(
+    names.map(({ row }) => row.key),
+    expected(3, 10, [...upTo(520), 1_100]),
+  );
+  assert.ok(names.every(({ row }) => row.id && row.tree === "t" && row.viewKind === "text"));
+});
+
 for (const place of ["a folder", "a bucket"]) {
   test(`a large collection in ${place} gets a vector index, and searches miss no new or filtered row`, {
     timeout: 120_000,
@@ -177,7 +269,8 @@ for (const place of ["a folder", "a bucket"]) {
     const { store, covered, nearest } = await setUp(t, place);
     await store.upsert(rows(0, 5_000));
     await store.optimize();
-    assert.equal(await covered(SPACE), undefined, "a small collection has none");
+    if (place === "a folder")
+      assert.equal(await covered(SPACE), undefined, "a small collection has none");
 
     // Written and indexed in one batch, as a bucket's writes are.
     await store.batch(async () => {
@@ -221,3 +314,48 @@ for (const place of ["a folder", "a bucket"]) {
     assert.equal((await nearest(14_000, 1))[0]?.key, "k14000");
   });
 }
+
+test("a store whose indexes cannot be loaded ahead still warms, writes and searches", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store } = await setUp(t, "a bucket");
+  const write = (from: number, to: number) =>
+    store.batch(async () => {
+      await store.upsert(rows(from, to));
+      await store.optimize();
+    });
+  await write(0, 300);
+  const dir = await tempDir("prewarm");
+  t.after(() => cleanup(dir));
+  const table = await (await connect(dir)).createTable("any", [{ n: 1 }]);
+  const failing = t.mock.method(Object.getPrototypeOf(table), "prewarmIndex", async () => {
+    throw new Error("not loaded");
+  });
+  await store.warm();
+  assert.equal(failing.mock.callCount(), 1);
+  // Changed indexes are loaded again beside the reads, where nobody sees that fail.
+  await write(300, 1_500);
+  await setTimeout(500);
+  assert.equal((await store.query({ text: "note 1234", limit: 5 })).length, 5);
+});
+
+test("a filter by version in a bucket compares versions, and finds by words and by vector", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store } = await setUp(t, "a bucket");
+  await store.batch(async () => {
+    await store.upsert(rows(0, 300));
+    await store.optimize();
+  });
+  const among = Array.from({ length: 300 }, (_, n) => n).filter((n) => n % 12 >= 10);
+  const [words, near] = await rankedLists(
+    [{ store, filter: [{ field: "release", op: ">", value: "9" }] }],
+    [
+      { signal: "words-fulltext", query: { text: "note", limit: 60 } },
+      { signal: "words-text", query: { vector: { space: SPACE, value: vector(7) }, limit: 60 } },
+    ],
+    fields,
+  );
+  assert.deepEqual(words?.map(({ row }) => row.key).sort(), among.map((n) => `k${n}`).sort());
+  assert.deepEqual(new Set(near?.map(({ row }) => row.key)), new Set(among.map((n) => `k${n}`)));
+});
