@@ -88,6 +88,9 @@ function markdownOf(document: CanonicalDocument, piece: Chunk, next: Chunk | und
   return /^(?:[ \t]+|[ \t]*\r?\n)$/.test(between) ? text + between : text;
 }
 
+const joinedText = (texts: string[]) =>
+  texts.map((text, i) => (i < texts.length - 1 ? text.trimEnd() : text)).join("\n\n");
+
 /**
  * A document's pieces, cut by GroveConvert to fit the model's window with their title and headings, or
  * at its usual length without a model. `titles` go before the headings, and a
@@ -122,7 +125,14 @@ export function passages(
     );
     const pieces: Passage[] = [];
     /** Pieces with nothing to read, such as link definitions: they stay with a neighbour, so no Markdown is lost. */
-    let mute: { path: string; start: number; text: string } | undefined;
+    let mute: { path: string; start: number; texts: string[] } | undefined;
+    /** What follows the last passage. Joined once: a picture's data in the Markdown is many pieces. */
+    let after: string[] = [];
+    const settle = () => {
+      const last = pieces.at(-1);
+      if (last && after.length) last.text = joinedText([last.text, ...after]);
+      after = [];
+    };
     for (const [i, c] of chunks.entries()) {
       const text = markdownOf(document, c, chunks[i + 1]);
       const plain = c.plain.trim();
@@ -130,27 +140,26 @@ export function passages(
       const before = pieces.at(-1);
       if (plain === "") {
         if (before && before.path.join() === path) {
-          before.text = `${before.text.trimEnd()}\n\n${text}`;
+          after.push(text);
           before.end = c.end;
-        } else {
-          mute = {
-            path,
-            start: mute?.start ?? c.start,
-            text: mute ? `${mute.text.trimEnd()}\n\n${text}` : text,
-          };
-        }
+        } else if (mute) {
+          mute.path = path;
+          mute.texts.push(text);
+        } else mute = { path, start: c.start, texts: [text] };
         continue;
       }
       const joined = mute?.path === path ? mute : undefined;
       mute = undefined;
+      settle();
       pieces.push({
         ...c,
         ...(joined && { start: joined.start }),
-        text: joined ? `${joined.text.trimEnd()}\n\n${text}` : text,
+        text: joined ? joinedText([...joined.texts, text]) : text,
         plain,
         context: contextOf(c.headings),
       });
     }
+    settle();
     return pieces;
   } catch (cause) {
     if (!(cause instanceof ConvertError)) throw cause;
