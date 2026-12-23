@@ -73,3 +73,19 @@ test("a search on a bucket sees what another writer just committed", {
   assert.deepEqual(await found(first), ["b"]);
   assert.deepEqual(await found(second), ["b"]);
 });
+
+test("a writer whose lease ran out sees what the next one committed", {
+  timeout: 300_000,
+}, async (t) => {
+  const { open } = await onBucket(t);
+  const [first, second] = [await open(), await open()];
+  const found = async (index: LocalIndex) =>
+    (await index.find({ words: "lantern" })).hits.map(({ id }) => id).sort();
+  await first.put(note("a"));
+  assert.deepEqual(await found(first), ["a"]);
+  await assert.rejects(second.put(note("b")), { code: "store_locked" });
+  // A lease lasts a minute, and the first writer never gives its own back.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 61_000 });
+  await second.put(note("b"));
+  assert.deepEqual(await found(first), ["a", "b"]);
+});
