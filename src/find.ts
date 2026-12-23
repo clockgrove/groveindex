@@ -34,7 +34,7 @@ import type { IndexStatus } from "./contract.ts";
 import { gated, heardOtherwise, type Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
 import { readForWrite, writeBatch } from "./store.ts";
-import { embedding } from "./telemetry.ts";
+import { embedding, staged } from "./telemetry.ts";
 import type {
   BuiltFrom,
   EmbedderRecord,
@@ -362,6 +362,9 @@ export async function* pages({ store, filter }: Searched, fields: Fields): Async
   }
 }
 
+const ranked = (store: Store, query: StoreQuery) =>
+  staged(query.vector ? "vectors" : "words", () => store.query(query));
+
 async function rankStore(
   s: Searched,
   rankings: Ranking[],
@@ -369,7 +372,9 @@ async function rankStore(
   observePool?: (size: number) => void,
 ): Promise<Hit[][]> {
   if (!s.filter.some((t) => versionOrder(t, fields))) {
-    return Promise.all(rankings.map(({ query }) => s.store.query({ ...query, filter: s.filter })));
+    return Promise.all(
+      rankings.map(({ query }) => ranked(s.store, { ...query, filter: s.filter })),
+    );
   }
   // Rank only matching keys so rejected versions never consume the ranking's pool.
   const lists = rankings.map((): Hit[] => []);
@@ -378,7 +383,7 @@ async function rankStore(
     const filter: FilterTerm[] = [{ field: "key", op: "in", value: page.map((h) => h.row.key) }];
     await Promise.all(
       rankings.map(async ({ query }, i) => {
-        const hits = await s.store.query({ ...query, filter, limit: page.length });
+        const hits = await ranked(s.store, { ...query, filter, limit: page.length });
         const list = lists[i] as Hit[];
         list.push(...hits);
         observePool?.(list.length);

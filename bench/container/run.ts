@@ -33,6 +33,36 @@ export function percentile(values: number[], p: number): number {
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)] ?? Number.NaN;
 }
 
+const STAGES = ["embed", "words", "vectors", "freshness", "rows", "rerank"] as const;
+
+/** What a server's metrics say one search took on average, between two readings of them. */
+export function perSearch(before: string, after: string) {
+  const read = (text: string) =>
+    new Map(
+      text.split("\n").map((line): [string, number] => {
+        const at = line.lastIndexOf(" ");
+        return [line.slice(0, at), Number(line.slice(at + 1))];
+      }),
+    );
+  const [from, to] = [read(before), read(after)];
+  const grew = (name: string) => (to.get(name) ?? 0) - (from.get(name) ?? 0);
+  const request = "groveindex_request_duration_seconds";
+  const searches = grew(`${request}_count{operation="find"}`);
+  const mean = (sum: number) => (sum * 1000) / searches;
+  const alone = "groveindex_find_store_requests";
+  const kinds = [...to.keys()].filter((name) => name.startsWith(`${alone}_sum`));
+  return {
+    server: mean(grew(`${request}_sum{operation="find"}`)),
+    stages: Object.fromEntries(
+      STAGES.map((stage) => [
+        stage,
+        mean(grew(`groveindex_find_stage_duration_seconds_sum{stage="${stage}"}`)),
+      ]),
+    ) as Record<(typeof STAGES)[number], number>,
+    requests: kinds.reduce((n, name) => n + grew(name), 0) / searches,
+  };
+}
+
 export interface Row {
   image: Image;
   size: string;
@@ -115,6 +145,7 @@ async function main() {
       documents: { type: "string", default: String(DOCUMENTS) },
       queries: { type: "string", default: "200" },
       wakes: { type: "string", default: "5" },
+      images: { type: "string", default: "full slim" },
       out: { type: "string" },
       remove: { type: "boolean", default: false },
     },
@@ -122,6 +153,7 @@ async function main() {
   const [documents, count, wakes] = [values.documents, values.queries, values.wakes].map(
     Number,
   ) as [number, number, number];
+  const images = values.images.split(" ") as Image[];
   const account = required("CLOUDFLARE_ACCOUNT_ID");
   const token = required("CLOUDFLARE_API_TOKEN");
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
@@ -263,23 +295,63 @@ async function main() {
     throw new Error("The container did not sleep in 10 minutes.");
   }
 
+  /** The searches one call makes: a slow server must answer them within the call's five minutes. */
+  const BATCH = 20;
+
   async function timed(kind: "words" | "like"): Promise<Timings & { colo?: string }> {
-    const send = (some: ReturnType<typeof queries>) =>
-      call<Timings & { colo?: string }>("/find", {
-        queries: some,
+    const all = queries(kind, count + BATCH, lines);
+    const result: Timings & { colo?: string } = { ms: [], hits: [], errors: [] };
+    for (let from = 0; from < all.length; from += BATCH) {
+      const some = await call<Timings & { colo?: string }>("/find", {
+        queries: all.slice(from, from + BATCH),
         concurrency: CONCURRENCY,
         retries: 0,
       });
-    const all = queries(kind, count + 20, lines);
-    await send(all.slice(0, 20)); // The first searches fill the caches a warm server has.
-    const result = await send(all.slice(20));
+      // The first searches fill the caches a warm server has.
+      if (from === 0 && some.errors.length === 0) continue;
+      result.colo = some.colo;
+      for (const key of ["ms", "hits", "errors"] as const)
+        (result[key] as unknown[]).push(...some[key]);
+      if (some.errors.length > 0) break;
+    }
     if (result.errors.length > 0 || result.hits.some((hits) => hits === 0))
       throw new Error(`${kind}: ${result.errors[0] ?? "a search found nothing"}`);
     return result;
   }
 
+  /**
+   * Where a search's time goes, with several at once and alone. What only several at once spend was
+   * mostly waiting for a processor. Only searches that run alone have their bucket requests counted.
+   */
+  async function explain(kind: "words" | "like", size: string) {
+    for (const concurrency of [CONCURRENCY, 1]) {
+      const before = await call<string>("/metrics");
+      const { ms, errors } = await call<Timings>("/find", {
+        queries: queries(kind, count + 4 * BATCH, lines).slice(
+          concurrency === 1 ? -BATCH : -2 * BATCH,
+          concurrency === 1 ? undefined : -BATCH,
+        ),
+        concurrency,
+        retries: 0,
+      });
+      if (errors[0] !== undefined) throw new Error(errors[0]);
+      const spent = perSearch(before, await call<string>("/metrics"));
+      const cells = [...STAGES.map((s) => spent.stages[s]), spent.server];
+      details.push(
+        `| \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} | ${concurrency === 1 ? spent.requests.toFixed(1) : ""} |`,
+      );
+    }
+  }
+
   const rows: Row[] = [];
   const puts: string[] = [];
+  const details = [
+    "",
+    "Mean milliseconds per search. Stages can overlap.",
+    "",
+    `| Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server | Bucket requests |`,
+    `|${" --- |".repeat(STAGES.length + 6)}`,
+  ];
   const report: string[] = [];
   const say = (line: string) => {
     report.push(line);
@@ -293,7 +365,7 @@ async function main() {
     );
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
-    for (const kind of ["full", "slim"] as const) {
+    for (const kind of images) {
       for (const size of SIZES[kind]) {
         await deploy(kind, size);
         await ready();
@@ -312,17 +384,17 @@ async function main() {
         say(
           `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${words.colo ?? ""} |`,
         );
+        await explain("words", size);
+        if (like) await explain("like", size);
       }
     }
     say("");
-    for (const line of puts) say(line);
-    for (const line of (await call<string>("/metrics")).split("\n"))
-      if (/^groveindex_(find_store_requests_(sum|count)|lease_)/.test(line)) say(`    ${line}`);
+    for (const line of [...puts, ...details]) say(line);
 
     say("");
     say("| Image | Size | From sleep p50 | Worst | After `warm` p50 | Worst |");
     say("| --- | --- | --- | --- | --- | --- |");
-    for (const kind of ["full", "slim"] as const) {
+    for (const kind of images) {
       const named = smallest(rows, kind);
       if (!named)
         say(`No size meets ${CEILING_MS} ms for the ${kind} image; measured on the first.`);

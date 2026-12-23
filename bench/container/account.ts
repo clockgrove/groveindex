@@ -1,8 +1,9 @@
 /**
  * Prepares the bench's Cloudflare account: creates its bucket if missing and writes the settings the
  * later steps read to `$GITHUB_ENV`. R2 takes an API token as S3 credentials: the token's id is the
- * access key, and the SHA-256 of its value is the secret key. It also embeds one word through the
- * AI Gateway, so a token or gateway that cannot do that stops the run here.
+ * access key, and the SHA-256 of its value is the secret key. When `IMAGES` names the slim image, it
+ * also embeds one word through the AI Gateway, so a token or gateway that cannot do that stops the
+ * run here.
  */
 import { createHash } from "node:crypto";
 import { appendFile } from "node:fs/promises";
@@ -54,13 +55,15 @@ export async function prepare(
     throw new Error(`Reading the bucket failed with ${found.failure}: the token needs R2 edit`);
   }
 
-  const model = `@cf/${HOSTED.vendor}/${HOSTED.model}`;
-  const gateway = { "cf-aig-gateway-id": env.CLOUDFLARE_GATEWAY_ID as string };
-  const embedded = await call(`${account}/ai/run/${model}`, { text: ["lantern"] }, gateway);
-  if (embedded.status !== 200) {
-    throw new Error(
-      `Embedding through the AI Gateway failed with ${embedded.failure}: the token needs AI Gateway run, and the gateway must exist`,
-    );
+  if (env.IMAGES === undefined || env.IMAGES.split(" ").includes("slim")) {
+    const model = `@cf/${HOSTED.vendor}/${HOSTED.model}`;
+    const gateway = { "cf-aig-gateway-id": env.CLOUDFLARE_GATEWAY_ID as string };
+    const embedded = await call(`${account}/ai/run/${model}`, { text: ["lantern"] }, gateway);
+    if (embedded.status !== 200) {
+      throw new Error(
+        `Embedding through the AI Gateway failed with ${embedded.failure}: the token needs AI Gateway run, and the gateway must exist`,
+      );
+    }
   }
 
   return {

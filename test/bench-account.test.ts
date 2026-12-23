@@ -61,4 +61,9 @@ test("the bench stops at once on a missing secret, a refused token, or no access
     [`GET /accounts/acct/r2/buckets/${BUCKET}`]: [200, {}],
   });
   await assert.rejects(prepare(env, stored.fetcher), /AI Gateway failed with 403/);
+  // The full image embeds nothing through the gateway.
+  assert.equal(
+    (await prepare({ ...env, IMAGES: "full" }, stored.fetcher)).BENCH_REMOTE_REGION,
+    "auto",
+  );
 });

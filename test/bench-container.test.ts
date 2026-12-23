@@ -5,7 +5,7 @@ import { after, before, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "../bench/container/build.ts";
 import { blended, collection, queries, sentences } from "../bench/container/collection.ts";
-import { percentile, remove, serverConfig, smallest } from "../bench/container/run.ts";
+import { percentile, perSearch, remove, serverConfig, smallest } from "../bench/container/run.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
 import { cosine } from "../src/embedder.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
@@ -154,12 +154,16 @@ it("times searches of a server through the caller's Worker", async (t) => {
     await (await call("/warm")).text(),
     /^The driver failed: \w+: .* state: {"status":"stopped"}. Its answer: 200 /,
   );
+  const before = await (await call("/metrics")).text();
   const found = (await (
     await call("/find", { queries: queries("words", 8, lines), concurrency: 4, retries: 0 })
   ).json()) as Timings;
   assert.deepEqual(found.errors, []);
   assert.equal(found.ms.length, 8);
   assert.ok(found.hits.every((hits) => hits > 0));
+  const { server, stages } = perSearch(before, await (await call("/metrics")).text());
+  assert.ok(server > 0 && stages.embed > 0 && stages.words > 0 && stages.vectors > 0);
+  assert.ok(stages.rows <= server);
   const put = (await (await call("/put")).json()) as Record<string, string>;
   assert.match(put.Markdown!, /^\d+ ms$/);
   // Only a machine that can start the sandbox reads files.
