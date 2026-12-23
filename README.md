@@ -251,7 +251,7 @@ Over MCP, the `put` tool takes a markdown document by id:
 {
   "name": "put",
   "arguments": {
-    "document": { "id": "notes/harbour", "markdown": "# Harbour\n\nThe boats leave at five." }
+    "documents": [{ "id": "notes/harbour", "markdown": "# Harbour\n\nThe boats leave at five." }]
   }
 }
 ```

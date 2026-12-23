@@ -145,7 +145,7 @@ function failure(e: unknown) {
   const error = {
     code: err?.code ?? "internal",
     message: e instanceof Error ? e.message : String(e),
-    hint: err?.hint ?? null,
+    ...(err?.hint !== undefined && { hint: err.hint }),
     details: err?.details ?? {},
   };
   const op = operation();
@@ -481,11 +481,11 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           words: z.string(),
           media: z.enum(["image", "audio", "video"]).optional(),
           like: z
-            .object({ file: z.string() })
-            .strict()
+            .array(z.strictObject({ file: z.string() }))
+            .max(1)
             .optional()
             .describe(
-              "an image or audio file in the server's folder; it leaves the machine only with embedQuery and a hosted embedder",
+              "at most one image or audio file in the server's folder; it leaves the machine only with embedQuery and a hosted embedder",
             ),
           providers: z.array(z.string()).optional(),
           licences: z.array(z.string()).optional(),
@@ -505,8 +505,8 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           const query: PublicQuery = {
             words,
             ...(media !== undefined && { media }),
-            ...(like !== undefined && {
-              example: (await toExample(ctx, like)) as PublicQuery["example"],
+            ...(like?.[0] && {
+              example: (await toExample(ctx, like[0])) as PublicQuery["example"],
             }),
             ...(providers !== undefined && { providers }),
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),
@@ -593,8 +593,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         "Index documents you hand over, by id: markdown, file bytes, or the path of a saved file. A document put again under the same id is replaced; an unchanged one is not rewritten.",
       inputSchema: z
         .object({
-          document: putDocument.optional().describe("one document"),
-          documents: z.array(putDocument).optional().describe("several documents"),
+          documents: z.array(putDocument).optional(),
           format: z
             .enum(PUT_FORMATS as [string, ...string[]])
             .optional()
@@ -612,11 +611,11 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         .strict(),
       outputSchema: loose,
     },
-    ({ document, documents, format, result, file, transcriber }) =>
+    ({ documents, format, result, file, transcriber }) =>
       run(async () => {
         let batch: PutDocument[];
         if (format !== undefined) {
-          if (document !== undefined || documents !== undefined) {
+          if (documents !== undefined) {
             throw new GroveIndexError(
               "invalid_input",
               "With format, give result or file, not documents.",
@@ -634,13 +633,10 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           if (result !== undefined || file !== undefined) {
             throw new GroveIndexError("invalid_input", "result and file need a format.");
           }
-          if ((document === undefined) === (documents === undefined)) {
-            throw new GroveIndexError(
-              "invalid_input",
-              "Give exactly one of document and documents.",
-            );
+          if (documents === undefined) {
+            throw new GroveIndexError("invalid_input", "Give documents, or a format.");
           }
-          batch = [...((documents ?? [document]) as PutDocument[])];
+          batch = [...(documents as PutDocument[])];
           for (const [i, d] of batch.entries()) {
             if (d.file !== undefined && ctx.readsFiles !== true) {
               batch[i] = { ...d, file: await readablePath(ctx, d.file) };
@@ -714,31 +710,37 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "status",
     {
-      description: "Show the index's state, or how far an ingest job is.",
-      inputSchema: z.strictObject({
-        job: z.string().optional().describe("the job a large put returned"),
-      }),
+      description: "Show the index's state.",
+      inputSchema: z.strictObject({}),
       outputSchema: loose,
     },
-    ({ job }) =>
+    () =>
+      run(async () => ({
+        ...(await folderStatus(await index(), ctx.folder, {
+          ...(ctx.state !== undefined && { state: ctx.state }),
+          ...(ctx.models !== undefined && { models: ctx.models }),
+          ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
+          ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
+          ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
+          ...(ctx.converters !== undefined && { converters: ctx.converters }),
+          ...(ctx.retention !== undefined && { retention: ctx.retention }),
+        })),
+      })),
+  );
+
+  server.registerTool(
+    "job",
+    {
+      description: "Show how far an ingest job is, and an error for each document that failed.",
+      inputSchema: z.strictObject({ id: z.string().describe("the `job` that a put returned") }),
+      outputSchema: loose,
+    },
+    ({ id }) =>
       run(async () => {
-        if (job !== undefined) {
-          const opened = await index();
-          if (!opened.job)
-            throw new GroveIndexError("invalid_input", "This index has no ingest jobs.");
-          return { ...(await opened.job(job)) };
-        }
-        return {
-          ...(await folderStatus(await index(), ctx.folder, {
-            ...(ctx.state !== undefined && { state: ctx.state }),
-            ...(ctx.models !== undefined && { models: ctx.models }),
-            ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
-            ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
-            ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
-            ...(ctx.converters !== undefined && { converters: ctx.converters }),
-            ...(ctx.retention !== undefined && { retention: ctx.retention }),
-          })),
-        };
+        const opened = await index();
+        if (!opened.job)
+          throw new GroveIndexError("invalid_input", "This index has no ingest jobs.");
+        return { ...(await opened.job(id)) };
       }),
   );
 
