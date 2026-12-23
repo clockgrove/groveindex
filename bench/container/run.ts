@@ -551,7 +551,7 @@ async function main() {
         const again = /^groveindex_embed_retries_total (\d+)$/m.exec(
           await call<string>("/metrics"),
         );
-        adds.push(`Embedding requests sent again on \`${size}\` (${kind}): ${again?.[1]}.`);
+        puts.push(`Embedding requests sent again on \`${size}\` (${kind}): ${again?.[1]}.`);
       }
     }
     say("");
