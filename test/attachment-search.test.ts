@@ -163,6 +163,18 @@ describe("cutting a document with attachments", () => {
     assert.ok(views[1]!.context?.includes("parts.txt"));
   });
 
+  it("does not cut the members of an archive", () => {
+    const zip = doc("parts.zip", {
+      producer: { name: "test", version: "0", converter: "archive@1" },
+      children: [child],
+    } as Partial<CanonicalDocument>);
+    assert.deepEqual(
+      cutDocument(zip, "z").views.map((v) => v.view),
+      ["m0"],
+    );
+    assert.deepEqual(documentWarnings({ ...zip, children: [inner] }), []);
+  });
+
   it("collects the warnings of the attachments, naming them", () => {
     assert.deepEqual(documentWarnings(email), [
       { code: "w", message: 'In attachment "parts.txt › attachment 1": odd' },

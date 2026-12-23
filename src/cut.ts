@@ -104,6 +104,9 @@ function cutOne(doc: CanonicalDocument, titles: string[], model?: PassageModel) 
   return { views, places, anchorById };
 }
 
+/** An archive is indexed by the names of its files, not their contents. */
+const isArchive = (doc: CanonicalDocument) => doc.producer?.converter?.split("@")[0] === "archive";
+
 /** The views of each attachment, depth first, named by the attachment's path. */
 function cutChildren(
   doc: CanonicalDocument,
@@ -113,6 +116,7 @@ function cutChildren(
   model: PassageModel | undefined,
   out: LoadedView[],
 ) {
+  if (isArchive(doc)) return;
   (doc.children ?? []).forEach((child, i) => {
     const here = [...path, i];
     const attachment = [...names, attachmentName(doc, child, i)];
@@ -151,6 +155,7 @@ export function cutDocument(doc: CanonicalDocument, id = "", model?: PassageMode
 export function documentWarnings(doc: CanonicalDocument): { code: string; message: string }[] {
   const out = (doc.warnings ?? []).map(({ code, message }) => ({ code, message }));
   const walk = (parent: CanonicalDocument, names: string[]) => {
+    if (isArchive(parent)) return;
     (parent.children ?? []).forEach((child, i) => {
       const path = [...names, attachmentName(parent, child, i)];
       for (const { code, message } of child.warnings ?? []) {
