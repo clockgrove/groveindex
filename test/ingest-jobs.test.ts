@@ -433,6 +433,13 @@ it("still holds a version back after a restart, and commits its neighbours", asy
   assert.deepEqual([...written], ["green door", PRIVATE]);
 });
 
+/** A job that no process works on until one is told to resume it. */
+async function unstarted(open: () => Promise<LocalIndex>, document: SyncDocument) {
+  const jobs = await (await open()).jobs();
+  await jobs.stop();
+  return ((await jobs.sync({ documents: [document] })) as Queued).job;
+}
+
 it("commits a queued removal although a later put is open, and that put adds the document again", async (t) => {
   const { open } = await setup(t);
   const index = await open();
@@ -442,21 +449,18 @@ it("commits a queued removal although a later put is open, and that put adds the
   const removal = ((await jobs.sync({ documents: [] })) as Queued).job;
   await jobs.control(removal, "pause");
   // The put finds the document as it is still indexed, and is stopped before it is committed.
-  let put = "";
+  const put = await unstarted(open, a);
   const { laterIngest } = LanceStore.prototype;
   const look = t.mock.method(
     LanceStore.prototype,
     "laterIngest",
     async function (this: LanceStore, ...args: Parameters<LanceStore["laterIngest"]>) {
-      // A resend is looked up in the same way, before there is a job.
-      if (put) {
-        look.mock.restore();
-        await jobs.control(put, "pause");
-      }
+      look.mock.restore();
+      await jobs.control(put, "pause");
       return laterIngest.apply(this, args);
     },
   );
-  put = ((await jobs.sync({ documents: [a] })) as Queued).job;
+  await jobs.control(put, "resume");
   assert.equal((await jobs.wait(put)).embedded, 1);
   assert.equal(await textOf(index, "a"), "red lantern");
   await jobs.control(removal, "resume");
@@ -477,14 +481,14 @@ it("indexes a document again whose removal another process commits while the put
   const removal = ((await jobs.sync({ documents: [] })) as Queued).job;
   await jobs.control(removal, "pause");
   const other = await (await open()).jobs();
-  let put = "";
+  const put = await unstarted(open, a);
   const { sourcesByPaths } = LanceStore.prototype;
   const look = t.mock.method(
     LanceStore.prototype,
     "sourcesByPaths",
     async function (this: LanceStore, ...args: Parameters<LanceStore["sourcesByPaths"]>) {
       const rows = await sourcesByPaths.apply(this, args);
-      if (put && rows.length) {
+      if (rows.length) {
         look.mock.restore();
         await other.control(removal, "resume");
         assert.equal((await other.wait(removal)).committed, 1);
@@ -492,7 +496,7 @@ it("indexes a document again whose removal another process commits while the put
       return rows;
     },
   );
-  put = ((await jobs.sync({ documents: [a] })) as Queued).job;
+  await jobs.control(put, "resume");
   assert.equal((await jobs.wait(put)).committed, 1);
   assert.equal((await jobs.status(removal)).committed, 1);
   assert.equal(await textOf(index, "a"), "red lantern");
