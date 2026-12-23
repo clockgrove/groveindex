@@ -451,6 +451,25 @@ describe("put and remove", () => {
     await index.put({ id: "a", markdown: "x", collection: "mine" });
   });
 
+  it("keeps the data of a picture in Markdown out of the text, and indexes the picture", async () => {
+    const data = Buffer.from("a red card").toString("base64");
+    const { loaded } = await canonicalizePut(
+      { id: "a", markdown: `The lantern.\n\n![A card](data:image/png;base64,${data})\n` },
+      FOLDER_FIELDS,
+    );
+    const [text, image] = ["text", "image"].map((kind) =>
+      loaded.views.filter((view) => view.kind === kind),
+    );
+    assert.deepEqual(
+      text!.map((view) => view.text),
+      ["The lantern.\n\n![A card](image1.png)"],
+    );
+    assert.deepEqual(
+      image!.map((view) => Buffer.from(view.image!).toString()),
+      ["a red card"],
+    );
+  });
+
   it("makes anchored hits of a canonical document", async () => {
     const { index } = await open();
     const markdown = "a long report about many things\n\nvolcano eruption ash cloud";

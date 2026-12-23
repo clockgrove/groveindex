@@ -30,6 +30,7 @@ A hit's text is Markdown. What is embedded is its plain text, in which each row 
 
 - Segments anchored in time become `transcript` views.
 - Segments anchored to a sheet become record `text` views.
+- A picture embedded in Markdown or HTML as a `data:` URL becomes an image asset. The text names it, as in `![A card](image1.png)`, and leaves its data out.
 - Image assets become `image` views, anchored where the markdown first names the asset. They carry bytes, or only the `sha256`: such a view takes the vector the collection already has for an image with that hash, in each space that has one, and has none until that image is embedded.
 
 The whole markdown stays the document's full text.
