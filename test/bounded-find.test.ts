@@ -5,7 +5,7 @@ import { rankedLists, SearchIndex } from "../src/find.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import type { Row } from "../src/store.ts";
+import type { Row, Store } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { folderSource } from "./helpers/source.ts";
 
@@ -32,7 +32,7 @@ function row(n: number): Row {
 for (const name of ["LanceDB", "memory"]) {
   test(`${name} bounds find pages and keeps late views and versions`, async () => {
     const dir = await tempDir("store");
-    const store =
+    const store: Store =
       name === "memory"
         ? new MemoryStore()
         : await LanceStore.open(dir, { embedders: [embedder], fields });
@@ -65,9 +65,17 @@ for (const name of ["LanceDB", "memory"]) {
       const scan = store.scan?.bind(store);
       let visited = 0;
       if (scan)
-        store.scan = async function* (filter) {
-          for await (const page of scan(filter)) {
+        store.scan = async function* (filter, o) {
+          for await (const page of scan(filter, o)) {
             assert.ok(page.length <= 256);
+            visited += page.length;
+            yield page;
+          }
+        };
+      const names = store.names?.bind(store);
+      if (names)
+        store.names = async function* (filter) {
+          for await (const page of names(filter)) {
             visited += page.length;
             yield page;
           }
@@ -97,7 +105,9 @@ for (const name of ["LanceDB", "memory"]) {
       assert.equal(first.hits.at(-1)?.text, "stone");
       assert.equal(visited, 4097);
       if (name === "LanceDB") {
-        assert.equal(plans.length, 1);
+        // One read of every row's name, then the listed rows alone.
+        assert.equal(plans.length, 2);
+        assert.match((await plans[1]) as string, /output_rows=256,/);
         const plan = (await plans[0]) as string;
         assert.doesNotMatch(plan, /SortExec|TopK/);
         assert.match(plan, /rows_scanned=4\.10 K,/);

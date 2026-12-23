@@ -321,14 +321,18 @@ function spacesSuite(
       const { store, close } = await open();
       try {
         await fill(store);
-        const hits = await store.query({ kinds: ["audio", "image"], limit: 10 });
+        const hits = await store.query({
+          kinds: ["audio", "image"],
+          vectors: true,
+          limit: 10,
+        });
         const clip = hits.find((h) => h.row.key === "clip")?.row;
         assert.deepEqual(clip?.anchor, { startS: 5, endS: 10 });
         assert.deepEqual(Object.keys(clip?.vectors ?? {}), ["scripted-audio"]);
-        assert.equal(clip?.vectors["scripted-audio"]?.length, 512);
+        assert.equal(clip?.vectors?.["scripted-audio"]?.length, 512);
         const image = hits.find((h) => h.row.key === "image")?.row;
         assert.equal(image?.anchor, undefined);
-        assert.equal(image?.vectors.scripted?.length, 768);
+        assert.equal(image?.vectors?.scripted?.length, 768);
       } finally {
         await close();
       }
@@ -394,9 +398,9 @@ describe("LanceDB store, spaces whose ids differ only in punctuation", () => {
           vectors: { "model-a": a as Float32Array, model_a: b as Float32Array },
         },
       ]);
-      const [hit] = await store.query({ limit: 1 });
-      assert.equal(hit?.row.vectors["model-a"]?.length, 8);
-      assert.equal(hit?.row.vectors.model_a?.length, 16);
+      const [hit] = await store.query({ vectors: true, limit: 1 });
+      assert.equal(hit?.row.vectors?.["model-a"]?.length, 8);
+      assert.equal(hit?.row.vectors?.model_a?.length, 16);
     } finally {
       store.close();
       await cleanup(dir);

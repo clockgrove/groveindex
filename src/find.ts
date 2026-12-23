@@ -42,6 +42,8 @@ import type {
   FilterTerm,
   Hit,
   Row,
+  RowName,
+  StoredRow,
   Store,
   StoreQuery,
 } from "./store.ts";
@@ -94,13 +96,14 @@ export interface FindResult {
   stores: { tree: string; fresh: boolean; builtFrom: BuiltFrom | null }[];
 }
 
-export const documentOf = (h: Hit): string => `${h.row.tree}\0${h.row.id}`;
+export const documentOf = (h: { row: Pick<Row, "tree" | "id"> }): string =>
+  `${h.row.tree}\0${h.row.id}`;
 
 /**
  * The row a hit answers at. A document's own text row is named after its first view; the hit
  * takes that view's kind as its media, and no anchor, since the whole text matched.
  */
-export async function hitRow(stores: Store[], row: Row): Promise<Row> {
+export async function hitRow(stores: Store[], row: StoredRow): Promise<StoredRow> {
   if (!isDocumentTextRow(row)) return row;
   for (const store of stores) {
     checkDeadline();
@@ -155,7 +158,7 @@ export function rrf(lists: Hit[][], k = RRF_K, fullText = -1): Hit[] {
 }
 
 function fuseRows(lists: Hit[][], k: number, fullText: number, inputs?: Hit[][]): Hit[] {
-  const fused = new Map<string, { row: Row; score: number; best: number; exact: boolean }>();
+  const fused = new Map<string, { row: StoredRow; score: number; best: number; exact: boolean }>();
   lists.forEach((list, at) => {
     bestViewPerDocument(list).forEach((h, i) => {
       const exact =
@@ -329,14 +332,19 @@ export function mergeByScore(lists: Hit[][]): Hit[] {
 
 const PAGE_SIZE = 256;
 
-async function* scan(store: Store, filter: FilterTerm[]): AsyncIterable<Hit[]> {
+async function* scan(
+  store: Store,
+  filter: FilterTerm[],
+  o: { vectors?: boolean } = {},
+): AsyncIterable<Hit[]> {
   checkDeadline();
-  if (store.scan) return yield* store.scan(filter);
+  if (store.scan) return yield* store.scan(filter, o);
   let after: FilterTerm | undefined;
   for (;;) {
     checkDeadline();
     const page = await store.query({
       filter: after ? [...filter, after] : filter,
+      ...o,
       limit: PAGE_SIZE,
     });
     yield page;
@@ -345,10 +353,14 @@ async function* scan(store: Store, filter: FilterTerm[]): AsyncIterable<Hit[]> {
   }
 }
 
-export async function* pages({ store, filter }: Searched, fields: Fields): AsyncIterable<Hit[]> {
+export async function* pages(
+  { store, filter }: Searched,
+  fields: Fields,
+  o: { vectors?: boolean } = {},
+): AsyncIterable<Hit[]> {
   const ordered = filter.filter((t) => versionOrder(t, fields));
   const plain = filter.filter((t) => !versionOrder(t, fields));
-  for await (const page of scan(store, plain)) {
+  for await (const page of scan(store, plain, o)) {
     checkDeadline();
     yield page.filter(({ row }) =>
       ordered.every((t) => {
@@ -445,26 +457,79 @@ export function bestWithin(lists: Hit[][], limit: number): Hit[] {
     .slice(0, limit);
 }
 
+/** The names of the matching rows. Only a filter on an ordered version has to read the rows. */
+export async function* namesOf(s: Searched, fields: Fields): AsyncIterable<RowName[]> {
+  if (s.store.names && !s.filter.some((t) => versionOrder(t, fields)))
+    return yield* s.store.names(s.filter);
+  for await (const page of pages(s, fields)) yield page.map(({ row }) => row);
+}
+
+/** Reads the rows of these names, in their order. One removed since is left out. */
+export async function named(store: Store, names: RowName[]): Promise<StoredRow[]> {
+  const byKey = new Map<string, StoredRow>();
+  for (let at = 0; at < names.length; at += PAGE_SIZE) {
+    checkDeadline();
+    const value = names.slice(at, at + PAGE_SIZE).map((n) => n.key);
+    const found = await store.query({
+      filter: [{ field: "key", op: "in", value }],
+      limit: value.length,
+    });
+    for (const { row } of found) byKey.set(row.key, row);
+  }
+  return names.flatMap(({ key }) => byKey.get(key) ?? []);
+}
+
+/**
+ * The row each document is listed by: the first of its views, or its own text row when it has no
+ * other. In no order.
+ */
+export async function leading(s: Searched, fields: Fields): Promise<Map<string, RowName>> {
+  const kept = new Map<string, RowName>();
+  for await (const page of namesOf(s, fields)) {
+    for (const row of page) {
+      const doc = documentOf({ row });
+      const had = kept.get(doc);
+      const [was, is] = [had && isDocumentTextRow(had), isDocumentTextRow(row)];
+      if (!had || (was && !is) || (was === is && row.key < had.key)) kept.set(doc, row);
+    }
+  }
+  return kept;
+}
+
 async function filtered(
   asked: Searched[],
   fields: Fields,
   limit: number,
   documentIds?: Set<string>,
 ): Promise<Hit[]> {
-  let kept: Hit[] = [];
+  const kept = new Map<string, { row: RowName; store: Store }>();
   for (const s of asked) {
-    const prior = new Set(kept);
-    for await (const page of pages(s, fields)) {
-      if (documentIds) for (const hit of page) documentIds.add(documentOf(hit));
-      // All views share the escaped tree:path# prefix, so choosing a different
-      // view cannot change a document's position among the other documents.
-      const current = kept.filter((h) => !prior.has(h)).concat(page);
-      current.sort((a, b) => (a.row.key < b.row.key ? -1 : a.row.key > b.row.key ? 1 : 0));
-      kept = bestViewPerDocument([...prior, ...current]).slice(0, limit);
+    const found = [...(await leading(s, fields))].sort(([, a], [, b]) => (a.key < b.key ? -1 : 1));
+    for (const [doc, row] of found) {
+      documentIds?.add(doc);
+      const had = kept.get(doc);
+      // A view in a later store names where a document is better than its own text row.
+      if (!had || (isDocumentTextRow(had.row) && !isDocumentTextRow(row)))
+        kept.set(doc, { row, store: s.store });
     }
-    if (!documentIds && kept.length === limit && !kept.some((h) => isDocumentTextRow(h.row))) break;
+    const first = [...kept.values()].slice(0, limit);
+    if (!documentIds && first.length === limit && !first.some((h) => isDocumentTextRow(h.row)))
+      break;
   }
-  return kept;
+  const first = [...kept.values()].slice(0, limit);
+  const rows = new Map<RowName, StoredRow>();
+  for (const { store } of asked) {
+    const names = first.filter((h) => h.store === store).map((h) => h.row);
+    const read = new Map((await named(store, names)).map((row) => [row.key, row]));
+    for (const name of names) {
+      const row = read.get(name.key);
+      if (row) rows.set(name, row);
+    }
+  }
+  return first.flatMap(({ row }) => {
+    const read = rows.get(row);
+    return read ? { row: read, score: 0 } : [];
+  });
 }
 
 /**
@@ -515,9 +580,10 @@ export async function startOver(
                   { field: "tree", op: "=", value: tree },
                   { field: "path", op: "in", value: others.map((s) => s.path) },
                 ],
+                vectors: true,
                 limit: Number.MAX_SAFE_INTEGER,
               })
-            ).map((h) => h.row);
+            ).map((h) => h.row as Row);
       await store.resetTree(tree, { keepVectors });
       if (others.length > 0) {
         await store.upsert(kept);
@@ -587,8 +653,8 @@ export async function sharedFresh(
  */
 export function storedVector(hits: Hit[], space: string): Float32Array | undefined {
   return hits.find(
-    (h) => (h.row.viewKind === "image" || h.row.viewKind === "audio") && h.row.vectors[space],
-  )?.row.vectors[space];
+    (h) => (h.row.viewKind === "image" || h.row.viewKind === "audio") && h.row.vectors?.[space],
+  )?.row.vectors?.[space];
 }
 
 /**
@@ -612,6 +678,7 @@ export async function storedImageVector(
         ...(o.allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
         { field: "sha256", op: "=", value: sha256 },
       ],
+      vectors: true,
       limit: 50,
     });
     const vec = storedVector(found, ix.embedder.id);
@@ -640,6 +707,7 @@ export async function outliers(
           { field: "id", op: "=", value: id },
           ...filter,
         ],
+        vectors: true,
         limit: 50,
       });
       const vector = storedVector(found, ix.embedder.id);
@@ -952,6 +1020,7 @@ export class SearchIndex {
           ...(allTrees ? [] : [{ field: "tree", op: "=" as const, value: ix.tree }]),
           { field, op: "=", value },
         ],
+        vectors: true,
         limit: 50,
       });
       const vec = storedVector(found, ix.embedder.id);

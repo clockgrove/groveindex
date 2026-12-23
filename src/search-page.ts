@@ -2,7 +2,7 @@ import type { ContextPiece, FindQuery, StoredText, TextRequest } from "./contrac
 import { GroveIndexError } from "./errors.ts";
 import { isDocumentTextRow } from "./indexer.ts";
 import { documentText } from "./portable.ts";
-import type { Fields, FilterTerm, Row, Store } from "./store.ts";
+import type { Fields, FilterTerm, StoredRow, Store } from "./store.ts";
 
 /** The hits on a page that does not say: fewer when each brings its context. */
 export const pageLimit = ({ limit, context }: FindQuery): number => limit ?? (context ? 10 : 20);
@@ -53,7 +53,7 @@ export function searchPage(query: FindQuery) {
   };
 }
 
-export function passage(row: Row, words: string): string | undefined {
+export function passage(row: StoredRow, words: string): string | undefined {
   const text = row.text;
   if (!isDocumentTextRow(row)) {
     // Media rows carry the document text for indexing, but have no passage of their own.
@@ -89,10 +89,10 @@ function excerpt(text: string, words: string, size: number): [start: number, end
 /** The rows of one document that hold its text, in reading order; none when it has only a name and fields. */
 export async function textRows(
   store: Store,
-  { tree, id }: Pick<Row, "tree" | "id">,
+  { tree, id }: Pick<StoredRow, "tree" | "id">,
   fields: Fields,
   filter: FilterTerm[] = [],
-): Promise<Row[]> {
+): Promise<StoredRow[]> {
   const found = await store.query({
     filter: [
       ...filter,
@@ -103,7 +103,8 @@ export async function textRows(
     limit: Number.MAX_SAFE_INTEGER,
   });
   const inOrder = new Intl.Collator("en", { numeric: true });
-  const startOf = ({ anchor }: Row) => (anchor && "startS" in anchor ? anchor.startS : undefined);
+  const startOf = ({ anchor }: StoredRow) =>
+    anchor && "startS" in anchor ? anchor.startS : undefined;
   return found
     .map(({ row }) => row)
     .filter((row) => {
@@ -142,7 +143,7 @@ function overlapOf(before: string, next: string): number {
  * Puts a document's text together from its rows in reading order; `starts` gives where each
  * begins. With `overlaps`, neighbouring passages may repeat a few words, which are kept once.
  */
-export function joinText(rows: Row[], overlaps: boolean): { text: string; starts: number[] } {
+export function joinText(rows: StoredRow[], overlaps: boolean): { text: string; starts: number[] } {
   // A document's own text already holds its passages.
   const own = rows[0] && isDocumentTextRow(rows[0]) ? rows[0].text! : undefined;
   let text = rows[0]?.text ?? "";
@@ -171,13 +172,13 @@ export function joinText(rows: Row[], overlaps: boolean): { text: string; starts
   return { text, starts };
 }
 
-export async function wholeText(store: Store, row: Row, fields: Fields, overlaps: boolean) {
+export async function wholeText(store: Store, row: StoredRow, fields: Fields, overlaps: boolean) {
   const rows = await textRows(store, row, fields);
   return rows.length > 0 ? joinText(rows, overlaps).text : undefined;
 }
 
 /** The slice of a document's text a request asks for. */
-export function textSlice(rows: Row[], request: TextRequest, overlaps: boolean): StoredText {
+export function textSlice(rows: StoredRow[], request: TextRequest, overlaps: boolean): StoredText {
   const { view, offset, limit = 20_000 } = request;
   if (
     !Number.isSafeInteger(limit) ||
@@ -218,7 +219,7 @@ export function textSlice(rows: Row[], request: TextRequest, overlaps: boolean):
 export const CONTEXT_PASSAGES = 5;
 
 /** The page, slide, sheet or section a passage lies in. */
-function placeOf({ anchor }: Row): string | undefined {
+function placeOf({ anchor }: StoredRow): string | undefined {
   if (!anchor || "startS" in anchor) return undefined;
   const inside = anchor.attachment ? `${JSON.stringify(anchor.attachment)} ` : "";
   if ("page" in anchor) return `${inside}page ${anchor.page}`;
@@ -233,8 +234,8 @@ function placeOf({ anchor }: Row): string | undefined {
  * in reading order.
  */
 export function contextOf(
-  rows: Row[],
-  matched: Row[],
+  rows: StoredRow[],
+  matched: StoredRow[],
   words: string,
   limit: number,
   overlaps: boolean,
@@ -253,7 +254,7 @@ export function contextOf(
     pieces.unshift({ row: own, place: undefined, start: 0, end: first });
   }
 
-  function indexOf(row: Row): number {
+  function indexOf(row: StoredRow): number {
     if (isDocumentTextRow(row)) {
       const [start] = excerpt(text, words, 1);
       return pieces.findIndex((piece) => piece.start <= start && start < piece.end);
