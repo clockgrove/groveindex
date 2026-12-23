@@ -509,7 +509,8 @@ export class LanceStore implements Store {
       await this.table(name, "read");
     }
     this.warmed = true;
-    await this.prewarm();
+    // Only a faster start: a search reads what is missing itself, and says so if it cannot.
+    await this.prewarm().catch(() => {});
   }
 
   /** Whether this store was asked to be fast before its first search, as a server's is. */
