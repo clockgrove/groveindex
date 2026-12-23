@@ -8,6 +8,11 @@ import { syncSource } from "../../src/contract.ts";
 import type { IndexHit } from "../../src/contract.ts";
 import { folderSource } from "../../src/folder.ts";
 import {
+  HOSTED_RERANKERS,
+  type HostedRerankerName,
+  hostedReranker,
+} from "../../src/hosted/reranker.ts";
+import {
   BGE_MANIFEST,
   CLAP_MANIFEST,
   MODEL_MANIFEST,
@@ -117,16 +122,15 @@ async function remembering(score: Reranker, file: string): Promise<Reranker> {
   return async (query, texts) => {
     const keys = texts.map((text) => sha256Hex(JSON.stringify([query, text])).slice(0, 24));
     const missing = [...keys.keys()].filter((i) => !known.has(keys[i]!));
-    const scores = await score(
-      query,
-      missing.map((i) => texts[i]!),
-    );
-    missing.forEach((i, n) => known.set(keys[i]!, scores[n]!));
-    if (missing.length)
-      await appendFile(
-        file,
-        missing.map((i) => JSON.stringify([keys[i], known.get(keys[i]!)]) + "\n").join(""),
+    if (missing.length) {
+      const scores = await score(
+        query,
+        missing.map((i) => texts[i]!),
       );
+      missing.forEach((i, n) => known.set(keys[i]!, scores[n]!));
+      const lines = missing.map((i) => JSON.stringify([keys[i], known.get(keys[i]!)]) + "\n");
+      await appendFile(file, lines.join(""));
+    }
     return keys.map((key) => known.get(key)!);
   };
 }
@@ -282,12 +286,23 @@ try {
     }
     if (!values["index-only"]) await measure("none");
     for (const id of values["index-only"] ? [] : values.reranker) {
-      const manifest =
-        id === RERANKER_MANIFEST.id ? RERANKER_MANIFEST : candidates.find((c) => c.id === id);
-      if (!manifest) throw new Error(`There is no candidate ${id}.`);
-      await setupModel({ modelsDir: values.models, manifest });
-      const load = id === RERANKER_MANIFEST.id ? loadReranker : loadCandidate;
-      const loaded = batched(await load(values.models, manifest));
+      let loaded: Reranker;
+      if (Object.hasOwn(HOSTED_RERANKERS, id)) {
+        const name = id as HostedRerankerName;
+        // Billed. The scores are kept in `--scores`, so a second run pays nothing.
+        loaded = hostedReranker(name, {
+          retention: HOSTED_RERANKERS[name].zeroRetention ? "zero" : "provider-terms",
+          timeoutMs: 60_000,
+          onUsage: (usage) => console.error(JSON.stringify(usage)),
+        });
+      } else {
+        const manifest =
+          id === RERANKER_MANIFEST.id ? RERANKER_MANIFEST : candidates.find((c) => c.id === id);
+        if (!manifest) throw new Error(`There is no candidate ${id}.`);
+        await setupModel({ modelsDir: values.models, manifest });
+        const load = id === RERANKER_MANIFEST.id ? loadReranker : loadCandidate;
+        loaded = batched(await load(values.models, manifest));
+      }
       // Without its Markdown a passage is shorter, and a link's address is not read as words.
       const model: Reranker = values.plain
         ? (query, texts) => loaded(query, texts.map(markdownToText))
