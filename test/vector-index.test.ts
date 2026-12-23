@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { connect, Index } from "@lancedb/lancedb";
+import { rankedLists } from "../src/find.ts";
 import { LanceStore, rowsTableName } from "../src/lance-store.ts";
 import type { FilterTerm, Row } from "../src/store.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
@@ -12,7 +13,13 @@ const embedders = [
   { id: SPACE, revision: "1", dimension: 16 },
   { id: "unused", revision: "1", dimension: 4 },
 ];
-const fields = { group: "string", hundred: "string", ten: "string", two: "string" } as const;
+const fields = {
+  group: "string",
+  hundred: "string",
+  ten: "string",
+  two: "string",
+  release: "version",
+} as const;
 
 /** A direction of its own for each number, near those of its cluster. */
 function vector(n: number): Float32Array {
@@ -41,6 +48,7 @@ const row = (n: number): Row => ({
     hundred: String(n % 101),
     ten: String(n % 1009),
     two: String(n % 10007),
+    release: String(n % 12),
   },
 });
 const rows = (from: number, to: number) =>
@@ -329,4 +337,25 @@ test("a store whose indexes cannot be loaded ahead still warms, writes and searc
   await write(300, 1_500);
   await setTimeout(500);
   assert.equal((await store.query({ text: "note 1234", limit: 5 })).length, 5);
+});
+
+test("a filter by version in a bucket compares versions, and finds by words and by vector", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store } = await setUp(t, "a bucket");
+  await store.batch(async () => {
+    await store.upsert(rows(0, 300));
+    await store.optimize();
+  });
+  const among = Array.from({ length: 300 }, (_, n) => n).filter((n) => n % 12 >= 10);
+  const [words, near] = await rankedLists(
+    [{ store, filter: [{ field: "release", op: ">", value: "9" }] }],
+    [
+      { signal: "words-fulltext", query: { text: "note", limit: 60 } },
+      { signal: "words-text", query: { vector: { space: SPACE, value: vector(7) }, limit: 60 } },
+    ],
+    fields,
+  );
+  assert.deepEqual(words?.map(({ row }) => row.key).sort(), among.map((n) => `k${n}`).sort());
+  assert.deepEqual(new Set(near?.map(({ row }) => row.key)), new Set(among.map((n) => `k${n}`)));
 });
