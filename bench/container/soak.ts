@@ -339,18 +339,21 @@ export function bucketAt(prefix: string) {
   };
 }
 
-/** What a long run showed. It fails the process when something kept growing or a request failed. */
+/**
+ * What a long run showed. It fails the process when something kept growing or a request failed.
+ * Caches still fill in the first hour, so growth in less than three hours is told and fails nothing.
+ */
 export function verdict(samples: Sample[]): string[] {
   const grew = growing(samples);
   const failed = samples.reduce((n, s) => n + s.errors, 0);
-  if (grew.length || failed) process.exitCode = 1;
+  const short = (samples.at(-1)?.minute ?? 0) < 180;
+  if ((grew.length && !short) || failed) process.exitCode = 1;
   return [
     "",
-    grew.length
-      ? `Kept growing: ${grew.join(", ")}.`
-      : // Caches still fill in the first hour, and growth shows only against the hours after it.
-        (samples.at(-1)?.minute ?? 0) < 180
-        ? "Too short to say whether anything keeps growing: that takes three hours."
+    short
+      ? `Too short to say whether anything keeps growing: that takes three hours. Grew so far: ${grew.join(", ") || "nothing"}.`
+      : grew.length
+        ? `Kept growing: ${grew.join(", ")}.`
         : "Nothing kept growing.",
     `Requests that failed: ${failed}.`,
   ];
