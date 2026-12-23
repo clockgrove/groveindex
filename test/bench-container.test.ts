@@ -110,6 +110,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
   const spaces = [new ScriptedEmbedder(), new ScriptedAudioEmbedder()];
   await build({ store: { uri }, spaces, documents: 50 });
   const api = createKey({ scope: "read", label: "" });
+  const writer = createKey({ scope: "write", label: "" });
   const signing = createSigningKeyPair({ maxTokenLifetimeS: 300 });
   const metrics = createMetricsKey();
   const { url } = await serveEnv(t, {
@@ -117,7 +118,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
     GROVEINDEX_STORE: uri,
     GROVEINDEX_PORT: "0",
     GROVEINDEX_CONFIG_JSON: JSON.stringify({
-      keys: [api.entry],
+      keys: [api.entry, writer.entry],
       signingKeys: [signing.entry],
       tokenLifetimeCeilingS: 300,
       metricsKeys: [metrics.entry],
@@ -133,6 +134,7 @@ it("times searches of a server through the caller's Worker", async (t) => {
     SIGNING_KEY_ID: signing.entry.keyId,
     SIGNING_KEY: signing.secret,
     API_KEY: api.secret,
+    WRITE_KEY: writer.secret,
     METRICS_KEY: metrics.secret,
   };
   const call = (path: string, body?: unknown, key = "bench") =>
@@ -158,5 +160,15 @@ it("times searches of a server through the caller's Worker", async (t) => {
   assert.deepEqual(found.errors, []);
   assert.equal(found.ms.length, 8);
   assert.ok(found.hits.every((hits) => hits > 0));
+  const put = (await (await call("/put")).json()) as Record<string, string>;
+  assert.match(put.Markdown!, /^\d+ ms$/);
+  // Only a machine that can start the sandbox reads files.
+  assert.match(put.CSV!, /^(\d+ ms$|decode_failed: )/);
+  env.SIGNING_KEY_ID = "unknown";
+  const refused = await call("/find", { queries: [{ words: "x" }], concurrency: 1, retries: 0 });
+  assert.match(
+    ((await refused.json()) as Timings).errors[0]!,
+    /^unauthorized: .* The server's clock is -?[\d.]+ s ahead\.$/,
+  );
   assert.match(await (await call("/metrics")).text(), /groveindex_find_store_requests/);
 });

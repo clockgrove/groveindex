@@ -91,7 +91,7 @@ const token = await mintToken({
 The compact JWS has three base64url segments separated by dots. The protected header has `alg: EdDSA` and `kid` equal to the signer's `keyId`. The server checks the Ed25519 signature with that registered, unexpired and unrevoked key. It rejects every other algorithm.
 
 - `tid` must match the signer's tenant, `default`.
-- `iat` and `exp` are required integer Unix seconds. `mintToken` and the CLI set `iat` at mint time. The operator's `clockSkewS` (default zero) allows a future `iat` only within that tolerance. The lifetime `exp - iat` must be positive and within both limits. The token cannot expire after its signing key.
+- `iat` and `exp` are required integer Unix seconds. `mintToken` and the CLI set `iat` at mint time. The operator's `clockSkewS` (default 60) allows a future `iat` only within that tolerance. The lifetime `exp - iat` must be positive and within both limits. The token cannot expire after its signing key.
 - Optional `col` (`--collections`, comma-separated) is an array naming a subset of the signer's collections. Omit it to inherit the signer's collection access.
 - Optional `flt` (`--filter`) is an array of structured `find` filter terms. A `where` string fails verification.
 - Optional `sub` (`--sub`) is an opaque user id and optional `jti` (`--jti`) identifies the token. The server [logs](operations.md#logs) both. They have no effect on access.
