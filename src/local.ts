@@ -1152,9 +1152,10 @@ export class LocalIndex implements Index {
     } else {
       // The first pool's order stands as it always was. Documents only deeper reads find follow
       // it, each level appending after the shallower ones, so a page's order does not depend
-      // on how deep it reads.
+      // on how deep it reads. A reranker reorders the leading `reads` documents, so with one
+      // every page builds the order at least that far and reranks the same window.
       const step = candidateLimit + 1;
-      const needed = page.offset + candidateLimit + 1;
+      const needed = Math.max(page.offset + candidateLimit + 1, classify ? reads : 0);
       const canonical: Hit[] = [];
       const seen = new Set<string>();
       let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });

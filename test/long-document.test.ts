@@ -152,6 +152,47 @@ describe("a search where one document has hundreds of passages", () => {
   }
 });
 
+describe("paging with a reranker past one long document", () => {
+  // In keyword mode the first pool holds the long document and the four strong short ones:
+  // enough for a first page, fewer than the reranker's ten. The weak ones only deeper reads find.
+  const strong = ["t1", "t2", "t3", "t4"];
+  const weak = Array.from({ length: 12 }, (_, i) => `s${i + 1}`);
+  for (const mode of [undefined, "keyword"] as const) {
+    it(`reranks the same window on every page in ${mode ?? "hybrid"} mode`, async () => {
+      const dir = await tempDir("long-document-rerank");
+      dirs.push(dir);
+      const index = await LocalIndex.open({
+        dir,
+        embedder: new ScriptedEmbedder(),
+        fields: FOLDER_FIELDS,
+        // Favours a weak short document, which the window holds only once it reads past the pool.
+        // Unless page 1 reranks the same window as the later pages, one page repeats a document
+        // and s1 is never returned.
+        reranker: async (_, texts) => texts.map((t) => (/\bs1\b/.test(t) ? 1 : 0)),
+      });
+      locals.push(index);
+      await putLong(index);
+      await putShort(index, weak);
+      for (const id of strong)
+        await index.put({ id, markdown: `Lantern, lantern, lantern: ${id}.` });
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const r = await index.find({
+          words: "lantern",
+          limit: 2,
+          ...(mode ? { mode } : {}),
+          ...(cursor ? { cursor } : {}),
+        });
+        seen.push(...idsOf(r));
+        cursor = r.nextCursor;
+      } while (cursor);
+      assert.equal(new Set(seen).size, seen.length, `no repeats: ${seen}`);
+      assert.deepEqual([...seen].sort(), ["long", ...strong, ...weak].sort());
+    });
+  }
+});
+
 describe("a search where no document has many passages", () => {
   it("reads each ranking once, at the usual pool", async () => {
     const { index, reads } = await open();
