@@ -26,7 +26,7 @@ export class ScriptedCapture implements Capture {
     this.#fetch = options.fetch ?? globalThis.fetch;
   }
 
-  async capture(url: string, { viewport }: CaptureOptions): Promise<CapturedPage> {
+  async capture(url: string, { viewport }: CaptureOptions): Promise<Required<CapturedPage>> {
     this.captured.push(url);
     const response = await this.#fetch(url);
     const html = await response.text();
