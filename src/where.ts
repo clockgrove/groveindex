@@ -183,8 +183,15 @@ function literal(value: unknown, filter: FilterTerm): string {
   });
 }
 
-/** SQL for LanceDB; every column is quoted, so a camelCase declared name keeps its case. */
-export function compileFilter(terms: FilterTerm[], fields: Fields): string | undefined {
+/**
+ * SQL for LanceDB; every column is quoted, so a camelCase declared name keeps its case. No row has
+ * a value for the `missing` fields, which have no column.
+ */
+export function compileFilter(
+  terms: FilterTerm[],
+  fields: Fields,
+  missing: string[] = [],
+): string | undefined {
   if (terms.length === 0) return undefined;
   return terms
     .map((t) => {
@@ -198,6 +205,7 @@ export function compileFilter(terms: FilterTerm[], fields: Fields): string | und
             details: { filter: t },
           });
         }
+        if (missing.includes(t.field)) return "1 = 0";
         return `array_has(${col}, ${literal(t.value, t)})`;
       }
       if (t.op === "has") {
@@ -207,10 +215,12 @@ export function compileFilter(terms: FilterTerm[], fields: Fields): string | und
       }
       if (t.op === "in") {
         // An empty list keeps no row; SQL has no empty IN list.
+        if (missing.includes(t.field)) return "1 = 0";
         if (t.value.length === 0) return `(${col} IS NULL AND ${col} IS NOT NULL)`;
         return `${col} IN (${t.value.map((v) => literal(v, t)).join(", ")})`;
       }
       const lit = literal(t.value, t);
+      if (missing.includes(t.field)) return t.op === "!=" && !t.access ? "1 = 1" : "1 = 0";
       if (t.op === "!=" && !t.access) return `(${col} IS NULL OR ${col} != ${lit})`;
       return `${col} ${t.op} ${lit}`;
     })

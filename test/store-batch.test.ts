@@ -55,8 +55,8 @@ it("put recovers rows and sources before another origin can claim the path", {
   timeout: 90000,
 }, async (t) => {
   const embedder = new ScriptedEmbedder(8);
-  const rows = rowsTableName([embedder], {});
-  const sources = sourcesTableName([embedder], {});
+  const rows = rowsTableName([embedder]);
+  const sources = sourcesTableName([embedder]);
   const f = await setup(t, embedder);
   const dir = await tempDir("batch");
   const index = await LocalIndex.open({ dir, embedder, store: await f.open(), fields: {} });
@@ -123,7 +123,7 @@ it("startOver selects the reset scope from the recovered embedder ledger", {
   assert.equal(await store.builtFrom("other"), undefined);
   assert.deepEqual(await store.embedders(), [current]);
   const { versions } = await f.checkpoint();
-  assert.equal(versions[builtTableName([embedder], {})].batchId, versions.embedders.batchId);
+  assert.equal(versions[builtTableName([embedder])].batchId, versions.embedders.batchId);
 });
 
 for (const segmented of [false, true]) {

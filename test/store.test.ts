@@ -3,6 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { PNG } from "pngjs";
+import { FORMAT_VERSION } from "../src/index-format.ts";
 import { flattenPng } from "../src/flatten.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
@@ -434,7 +435,7 @@ describe("LanceDB store tables", () => {
     try {
       assert.equal(await store.format(), undefined);
       await store.upsert(await rowsFor());
-      assert.equal((await store.format())?.formatVersion, 1);
+      assert.equal((await store.format())?.formatVersion, FORMAT_VERSION);
       assert.equal(await readFile(file, "utf8"), "report");
     } finally {
       store.close();
@@ -465,7 +466,7 @@ describe("LanceDB store tables", () => {
     try {
       await writer.upsert(await rowsFor());
       assert.ok(observed);
-      assert.equal((await reader.format())?.formatVersion, 1);
+      assert.equal((await reader.format())?.formatVersion, FORMAT_VERSION);
     } finally {
       db.close();
       reader.close();
@@ -486,7 +487,7 @@ describe("LanceDB store tables", () => {
       await store.upsert(await rowsFor());
       const { default: pkg } = await import("../package.json", { with: { type: "json" } });
       const expected = {
-        formatVersion: 1,
+        formatVersion: FORMAT_VERSION,
         groveIndexVersion: pkg.version,
         lanceVersion: pkg.dependencies["@lancedb/lancedb"],
       };
@@ -497,7 +498,7 @@ describe("LanceDB store tables", () => {
       assert.deepEqual(await store.format(), { ...expected, ...old });
       await store.remove(["obsolete"]);
       assert.deepEqual(await store.format(), expected);
-      await table.update({ values: { formatVersion: 2 } });
+      await table.update({ values: { formatVersion: FORMAT_VERSION + 1 } });
       await assert.rejects(store.reset({ keepVectors: false }), {
         code: "index_format_unsupported",
       });
@@ -527,7 +528,7 @@ describe("LanceDB store tables", () => {
     }
   });
 
-  it("keeps two declarations in different tables, so a changed declaration starts empty", async () => {
+  it("shares its rows between two declarations, each reading the fields it knows", async () => {
     const dir = await tempDir("lance");
     const a = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
     const b = await LanceStore.open(dir, {
@@ -537,10 +538,14 @@ describe("LanceDB store tables", () => {
     try {
       await a.upsert(await rowsFor());
       assert.equal((await a.query({ limit: 10 })).length, 3);
-      assert.deepEqual(await b.query({ limit: 10 }), []);
-      await b.upsert((await rowsFor()).slice(0, 1));
+      assert.equal((await b.query({ limit: 10 })).length, 3);
+      const first = (await rowsFor())[0]!;
+      await b.upsert([{ ...first, fields: { ...first.fields, extra: "yes" } }]);
+      const read = async (store: LanceStore) =>
+        (await store.query({ limit: 10 })).find((h) => h.row.key === first.key)?.row.fields;
+      assert.deepEqual(await read(a), first.fields);
+      assert.deepEqual(await read(b), { ...first.fields, extra: "yes" });
       assert.equal((await a.query({ limit: 10 })).length, 3);
-      assert.equal((await b.query({ limit: 10 })).length, 1);
     } finally {
       a.close();
       b.close();

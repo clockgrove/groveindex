@@ -55,7 +55,13 @@ A collection declares its fields up front, each with a type:
 
 A field name starts with a letter and holds only letters, digits and `_`. It cannot start with `vec_` or reuse a fixed column (`key`, `tree`, `id`, `uri`, `path`, `sha256`, `view`, `viewKind`, `viewAnchor`, `text`, `fields`, `provenance`, `metadata`). Besides your fields, a filter can name `id`, `uri`, `path` and `view`. The `in` operator exists only in structured terms, not in `where` expressions.
 
-A document with an undeclared field, or a value of the wrong type, is refused with `invalid_input`. A collection keeps the declaration it was indexed with. Opened with another, it refuses reads and writes with [`index_format_unsupported`](errors.md). To change the declaration, open the index with the new one and rebuild it from its source: `sync({ …, rebuild: true })`. Documents added with `put` are not carried over, so put them again.
+A document with an undeclared field, or a value of the wrong type, is refused with `invalid_input`. The declaration can change. Open the index with the new one:
+
+- **An added field** has no value until a document sets it, with `put`, `patch` or a sync. Nothing is embedded again.
+- **A field no longer declared** is ignored. Its values are there again when it is declared again, except on documents written or patched in between.
+- **A field declared with another type** is refused with [`invalid_input`](errors.md), which names it. Give the new field another name.
+
+Other embedders need the documents again: `sync({ …, rebuild: true })`. Documents added with `put` are not carried over, so put them again.
 
 ## Collections
 
@@ -210,7 +216,7 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 | Field               | Meaning                                       |
 | ------------------- | --------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 1.  |
+| `formatVersion`     | The index format. GroveIndex reads format 2.  |
 | `groveIndexVersion` | The last writer's GroveIndex version.         |
 | `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
 

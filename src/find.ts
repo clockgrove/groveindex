@@ -951,7 +951,7 @@ export class SearchIndex {
 
   /**
    * An empty answer is a mistake when the documents are there, but in tables made for other
-   * embedders or declared fields. So is a write, which would split the collection in two.
+   * embedders. So is a write, which would split the collection in two.
    */
   async assertNotElsewhere(): Promise<void> {
     if (!(this.store instanceof LanceStore)) return;
@@ -960,11 +960,9 @@ export class SearchIndex {
     if (!(await this.store.heldByAnotherLayout(this.tree))) return;
     this.checkEmbedders(await this.store.embedders());
     throw new GroveIndexError(
-      "index_format_unsupported",
-      `The collection "${this.tree}" at ${this.dir} was indexed with other declared fields.`,
-      {
-        hint: "Open it with the fields it was indexed with. To change them, rebuild it from its source, or use an empty store.",
-      },
+      "embedder_changed",
+      `The collection "${this.tree}" at ${this.dir} was indexed with other embedders.`,
+      { hint: "Rebuild the index: `gidx index --rebuild`, or index({ rebuild: true })." },
     );
   }
 

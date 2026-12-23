@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { connect } from "@lancedb/lancedb";
+import { FORMAT_VERSION } from "../src/index-format.ts";
 import { Tenant } from "../src/tenant.ts";
 import { findAcross, type Index, type SyncRequest, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
@@ -100,7 +101,7 @@ describe("a GroveIndex server over loopback HTTP", () => {
     const db = await connect(dir);
     try {
       const table = await db.openTable("index_format");
-      await table.update({ values: { formatVersion: 2 } });
+      await table.update({ values: { formatVersion: FORMAT_VERSION + 1 } });
       table.close();
     } finally {
       db.close();

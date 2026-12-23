@@ -26,7 +26,7 @@ function validateKeys(value: unknown) {
 
 const step = z.strictObject({
   table: tableName,
-  kind: z.enum(["create", "update", "merge", "delete", "upkeep"]),
+  kind: z.enum(["create", "update", "fields", "merge", "delete", "upkeep"]),
   payload: z.preprocess((value) => {
     validateKeys(value);
     return value;
