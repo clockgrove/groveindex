@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
+import { convert } from "@clockgrove/groveconvert";
 import { readDocument } from "../src/parser.ts";
 import { OpenSandbox, serverScope } from "../src/sandbox.ts";
 
@@ -85,6 +86,14 @@ test("a long text that starts the sandbox holds no other up", { skip }, async (t
   gate.resolve();
   await Promise.all(long);
   assert.equal(new Set(asked.mock.calls.map((call) => call.this)).size, 3);
+});
+
+test("a canonical document can be the text that starts the sandbox", { skip }, async () => {
+  // Ends the process an earlier test left open.
+  await assert.rejects(read("word ".repeat(500_000), "ended", 1), { code: "decode_failed" });
+  const canonical = await convert(Buffer.from("A red lantern."), { name: "note.md" });
+  const { cut } = await serverScope(() => readDocument({ canonical }, "note"));
+  assert.ok(cut?.views.some((view) => view.text?.includes("lantern")));
 });
 
 test("an answer never reaches another text", { skip }, async (t) => {
