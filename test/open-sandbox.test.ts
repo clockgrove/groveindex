@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,8 +8,14 @@ import { promisify } from "node:util";
 import { readDocument } from "../src/parser.ts";
 import { OpenSandbox, serverScope } from "../src/sandbox.ts";
 
-const linux = process.platform === "linux" && process.getuid?.() !== 0;
-const skip = linux ? false : "the sandbox needs a non-root Linux user";
+// CI's `check` job allows the sandbox and sets this, so there it must start.
+const required = process.env.GROVEINDEX_TEST_SANDBOX === "1";
+const starts =
+  spawnSync("unshare", [
+    ...["--user", "--map-current-user", "--net", "bwrap", "--unshare-user", "--disable-userns"],
+    ...["--ro-bind", "/", "/", "true"],
+  ]).status === 0;
+const skip = starts || required ? false : "this machine does not let the sandbox start";
 const read = (markdown: string, id = "note", timeoutMs?: number) =>
   serverScope(() => readDocument({ markdown }, id), { timeoutMs });
 
