@@ -122,6 +122,10 @@ jobs:
         if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
         run: node src/cli.ts setup --models "$RUNNER_TEMP/models"
 
+      - name: Compare the two copies of the slim image's model
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' && contains(inputs.images, 'slim') }}
+        run: node bench/container/same-model.ts --models "$RUNNER_TEMP/models" | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Build the collections
         if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
         run: |

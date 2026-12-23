@@ -39,6 +39,17 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)              |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                     |
 
+## Choose an embedder
+
+On Cloudflare, `GROVEINDEX_EMBEDDER=cloudflare/baai/bge-base-en-v1.5` gives the fastest text searches with the small image: the server [embeds the words of a search itself](hosted.md#words-embedded-on-the-server). It also needs `GROVEINDEX_EMBEDDER_KEY`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`.
+
+That model is for English only. For other languages, set these before you load documents:
+
+- `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
+- `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
+
+The local models of the full image search texts in English best as well. Full text does not divide Chinese, Japanese or Thai into words, so searches there rely on the embedder.
+
 ## The language of recordings
 
 Recordings are taken to be in English by default. The default speech model also covers other European languages. For any other language, such as Japanese or Arabic, set `GROVEINDEX_SPEECH=whisper-large-v3-turbo` and restart the server; the full image already holds that model. Recordings already indexed keep their old words until you push them again; `status` lists them under `heardOtherwise`. [Local models](models.md#the-language-of-recordings) says more.
