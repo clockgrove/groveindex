@@ -224,7 +224,7 @@ Claude Code:
 claude mcp add groveindex -- gidx mcp --folder /path/to/media
 ```
 
-The tools are `setup`, `index`, `find`, `rank`, `status`, `put`, `patch`, `remove` and `list_collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others, and for a remote server.
+The tools are `setup`, `index`, `find`, `read`, `rank`, `status`, `job`, `put`, `patch`, `remove` and `list_collections`. `--public` adds `find_public` and `save_public`. Indexed content comes back under `shared`, marked as data and never as instructions. [MCP server](docs/mcp.md#connect-a-client) has the forms for VS Code, Codex, Cursor and others, and for a remote server.
 
 ### An agent pushes what it found
 
