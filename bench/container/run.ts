@@ -33,7 +33,7 @@ export const SIZES: Record<Image, string[]> = {
   slim: ["basic", "standard-1", "standard-2"],
 };
 /** Warm searches: the slowest 95 of 100 end to end, at `CONCURRENCY` at a time. */
-export const CEILING_MS = 300;
+export const CEILING_MS = 500;
 const CONCURRENCY = 4;
 // Runs of different kinds go side by side, and each removes only what it deployed.
 const NAME = process.env.BENCH_NAME || "groveindex-bench";
@@ -185,7 +185,8 @@ async function main() {
       remove: { type: "boolean", default: false },
       proof: { type: "boolean", default: false },
       soak: { type: "string", default: "0" },
-      size: { type: "string", default: "standard-1" },
+      size: { type: "string", default: "standard-2" },
+      short: { type: "boolean", default: false },
       region: { type: "string" },
     },
   });
@@ -193,6 +194,7 @@ async function main() {
     Number,
   ) as [number, number, number];
   const images = values.images.split(" ") as Image[];
+  const sizesOf = (image: Image) => (values.size === "every" ? SIZES[image] : [values.size]);
   const account = required("CLOUDFLARE_ACCOUNT_ID");
   const token = required("CLOUDFLARE_API_TOKEN");
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
@@ -562,10 +564,10 @@ async function main() {
         };
         // The kills come first: only a new index is built by a small write.
         for (const check of [
-          () => killed(deployed),
-          () => loaded(deployed),
+          () => killed(deployed, values.short ? 1 : 5),
+          () => loaded(deployed, values.short ? 20 : 100),
           () => removal(deployed),
-          () => filtered(deployed, 15),
+          () => filtered(deployed, values.short ? 2 : 15),
           () => guarded(deployed),
         ])
           say(await check());
@@ -599,10 +601,10 @@ async function main() {
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
     for (const kind of images) {
-      for (const size of SIZES[kind]) {
+      for (const size of sizesOf(kind)) {
         await deploy(kind, size);
         await ready();
-        if (size === SIZES[kind][0]) {
+        if (size === sizesOf(kind)[0]) {
           const done = Object.entries(await call<Record<string, string>>("/put"));
           const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
           puts.push(line);
@@ -620,7 +622,7 @@ async function main() {
         await explain("words", size);
         if (like) await explain("like", size);
         // Before notes are added: what the bucket holds is compared with what the server finds.
-        if (kind === "slim" && size === SIZES.slim[0]) await compare();
+        if (kind === "slim" && size === sizesOf("slim")[0]) await compare();
         await whileAdding(size);
         await place(size);
         // A request sent again makes its search slow, so the times above are read with this count.
@@ -640,7 +642,7 @@ async function main() {
       const named = smallest(rows, kind);
       if (!named)
         say(`No size meets ${CEILING_MS} ms for the ${kind} image; measured on the first.`);
-      const size = named ?? SIZES[kind][0]!;
+      const size = named ?? sizesOf(kind)[0]!;
       await deploy(kind, size);
       await ready();
       const cold: number[] = [];

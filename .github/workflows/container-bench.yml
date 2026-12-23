@@ -4,8 +4,47 @@ name: Container bench
 # at each container size, times searches from a Worker beside it, and removes all it deployed. See
 # docs/bench.md. It costs money on the bench account.
 on:
+  workflow_call:
+    inputs:
+      name:
+        type: string
+        required: true
+      documents:
+        type: string
+        default: "10000"
+      images:
+        type: string
+        default: slim
+      storage_only:
+        type: boolean
+        default: false
+      proof:
+        type: boolean
+        default: false
+      soak_minutes:
+        type: string
+        default: "0"
+      size:
+        type: string
+        default: standard-2
+      short:
+        type: boolean
+        default: false
+      region:
+        type: string
+        default: WNAM
+      remove_only:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
+      name:
+        description: What its Workers are called, so that runs side by side leave each other alone
+        default: ""
+      short:
+        description: Fewer searches and kills, to try the run itself
+        type: boolean
+        default: false
       documents:
         description: Documents in the collection
         default: "100000"
@@ -31,10 +70,10 @@ on:
         description: In place of times, minutes of mixed work on a deployed slim server
         default: "0"
       size:
-        description: The container size for the checks and the mixed work
+        description: The container size, or every size that holds an image
         type: choice
-        options: [basic, standard-1, standard-2]
-        default: standard-1
+        options: [standard-2, basic, standard-1, every]
+        default: standard-2
       region:
         description: Keep the container in this region of Cloudflare
         type: choice
@@ -43,7 +82,7 @@ on:
 
 concurrency:
   # The storage check deploys nothing, and the others deploy under names of their own.
-  group: ${{ inputs.storage_only && 'storage-check' || inputs.soak_minutes != '0' && 'container-soak' || inputs.proof && 'container-proof' || 'container-bench' }}
+  group: container-${{ inputs.name || (inputs.storage_only && 'storage' || inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
   cancel-in-progress: false
 
 permissions:
@@ -58,7 +97,8 @@ jobs:
     timeout-minutes: 350
     env:
       DOCUMENTS: ${{ inputs.documents }}
-      BENCH_NAME: ${{ inputs.soak_minutes != '0' && 'groveindex-soak' || inputs.proof && 'groveindex-proof' || 'groveindex-bench' }}
+      BENCH_NAME: groveindex-${{ inputs.name || (inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
+      SHORT: ${{ inputs.short && '--short --queries 40 --wakes 1' || '' }}
       REGION: ${{ inputs.region != 'any' && inputs.region || '' }}
       # The full image needs no gateway.
       IMAGES: ${{ inputs.storage_only && 'full' || inputs.images }}
@@ -140,7 +180,9 @@ jobs:
 
       - name: Measure each container size
         if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
-        run: node bench/container/run.ts ${REGION:+--region "$REGION"} --images "$IMAGES" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+        env:
+          SIZE: ${{ inputs.size }}
+        run: node bench/container/run.ts $SHORT ${REGION:+--region "$REGION"} --images "$IMAGES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Check a deployed server
         if: ${{ !inputs.remove_only && !inputs.storage_only && (inputs.proof || inputs.soak_minutes != '0') }}
@@ -148,8 +190,17 @@ jobs:
           PROOF: ${{ inputs.proof && '--proof' || '' }}
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
           SIZE: ${{ inputs.size }}
-        run: node bench/container/run.ts $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+        run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Show the rows
         if: always() && !inputs.remove_only && !inputs.storage_only
         run: cat "$RUNNER_TEMP/rows.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the rows
+        if: always() && !inputs.remove_only && !inputs.storage_only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-${{ inputs.name || github.run_id }}
+          path: ${{ runner.temp }}/rows.md
+          if-no-files-found: ignore
+          retention-days: 90
