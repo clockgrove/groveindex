@@ -159,11 +159,11 @@ export function blended(inner: Embedder): Embedder {
 
 /** Queries no two of which are the same, so that no cache answers one. */
 export function queries(kind: "words" | "like", count: number, lines: string[]): FindQuery[] {
-  return Array.from({ length: count }, (_, i) => {
+  return Array.from({ length: count }, (_, i): FindQuery => {
     const next = random(`${kind}-query-${i}`);
     if (kind === "like")
       return {
-        examples: [{ image: Buffer.from(picture(`query-${i}`)).toString("base64") }],
+        like: [{ image: Buffer.from(picture(`query-${i}`)).toString("base64") }],
         limit: 10,
       };
     const words = pick(lines, next)

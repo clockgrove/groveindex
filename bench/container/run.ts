@@ -263,23 +263,51 @@ async function main() {
     throw new Error("The container did not sleep in 10 minutes.");
   }
 
+  /** The searches one call makes: a slow server must answer them within the call's five minutes. */
+  const BATCH = 20;
+
   async function timed(kind: "words" | "like"): Promise<Timings & { colo?: string }> {
-    const send = (some: ReturnType<typeof queries>) =>
-      call<Timings & { colo?: string }>("/find", {
-        queries: some,
+    const all = queries(kind, count + BATCH, lines);
+    const result: Timings & { colo?: string } = { ms: [], hits: [], errors: [] };
+    for (let from = 0; from < all.length; from += BATCH) {
+      const some = await call<Timings & { colo?: string }>("/find", {
+        queries: all.slice(from, from + BATCH),
         concurrency: CONCURRENCY,
         retries: 0,
       });
-    const all = queries(kind, count + 20, lines);
-    await send(all.slice(0, 20)); // The first searches fill the caches a warm server has.
-    const result = await send(all.slice(20));
+      // The first searches fill the caches a warm server has.
+      if (from === 0 && some.errors.length === 0) continue;
+      result.colo = some.colo;
+      for (const key of ["ms", "hits", "errors"] as const)
+        (result[key] as unknown[]).push(...some[key]);
+      if (some.errors.length > 0) break;
+    }
     if (result.errors.length > 0 || result.hits.some((hits) => hits === 0))
       throw new Error(`${kind}: ${result.errors[0] ?? "a search found nothing"}`);
     return result;
   }
 
+  /** Searches one at a time, which alone are counted, then says where the time went. */
+  async function explain(image: Image, size: string) {
+    for (const kind of image === "full" ? (["words", "like"] as const) : (["words"] as const))
+      await call<Timings>("/find", {
+        queries: queries(kind, count + 2 * BATCH, lines).slice(-10),
+        concurrency: 1,
+        retries: 0,
+      });
+    details.push("", `On \`${size}\` with the ${image} image:`, "");
+    for (const line of (await call<string>("/metrics")).split("\n"))
+      if (
+        /^groveindex_(find_store_requests|(request|embed|store_request)_duration_seconds)_(sum|count)/.test(
+          line,
+        )
+      )
+        details.push(`    ${line}`);
+  }
+
   const rows: Row[] = [];
   const puts: string[] = [];
+  const details: string[] = [];
   const report: string[] = [];
   const say = (line: string) => {
     report.push(line);
@@ -312,12 +340,11 @@ async function main() {
         say(
           `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${words.colo ?? ""} |`,
         );
+        await explain(kind, size);
       }
     }
     say("");
-    for (const line of puts) say(line);
-    for (const line of (await call<string>("/metrics")).split("\n"))
-      if (/^groveindex_(find_store_requests_(sum|count)|lease_)/.test(line)) say(`    ${line}`);
+    for (const line of [...puts, ...details]) say(line);
 
     say("");
     say("| Image | Size | From sleep p50 | Worst | After `warm` p50 | Worst |");
