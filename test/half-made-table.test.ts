@@ -5,14 +5,18 @@ import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 async function onBucket(t: TestContext) {
   const s3 = await startConditionalS3(t);
   const { bucket, endpoint, region, credentials } = s3;
+  const dir = await tempDir("half-made");
+  t.after(() => cleanup(dir));
   const client = new S3Client({ endpoint, region, credentials, forcePathStyle: true });
   t.after(() => client.destroy());
   const open = async () => {
     const index = await LocalIndex.open({
+      dir,
       collection: "notes",
       fields: {},
       embedder: new ScriptedEmbedder(),
