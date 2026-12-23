@@ -67,6 +67,14 @@ export class ServerMetrics {
         samples: [["", {}, process.memoryUsage.rss()]],
       },
       {
+        name: "process_cpu_seconds",
+        type: "counter",
+        help: "Processor time the server's process has used.",
+        samples: [
+          ["_total", {}, (({ user, system }) => (user + system) / 1e6)(process.cpuUsage())],
+        ],
+      },
+      {
         name: "groveindex_memory_bytes",
         type: "gauge",
         help: "What the process's memory is. Kinds can overlap.",

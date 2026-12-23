@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test, type TestContext } from "node:test";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { filtered, killed, loaded, removal, type Deployed } from "../bench/container/proof.ts";
-import { growing, type Sample, soak } from "../bench/container/soak.ts";
+import { growing, type Sample, soak, watched } from "../bench/container/soak.ts";
 import { GroveIndexClient } from "../src/client.ts";
 import { createKey, createMetricsKey } from "../src/keys.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
@@ -85,6 +85,9 @@ describe("proved through a server", { concurrency: true, timeout: 900_000, skip 
 const sample = (minute: number, memory: number): Sample => ({
   ...{ minute, memory, objects: 10, bytes: 10, versions: 10, find: 10, write: 10, errors: 0 },
   parts: { heap_used: 1, array_buffers: 1, native: 1, files: 1 },
+  cache: 0,
+  cpu: 0,
+  embed: 0,
 });
 
 test("a long run names what keeps growing", () => {
@@ -124,4 +127,24 @@ test("a long run keeps the number of documents and samples the server", {
   assert.ok(samples.every((s) => s.memory === 5 && s.parts.native === 3 && s.errors === 0));
   const { documents } = await client.list({ limit: 1000 });
   assert.equal(documents.length, 20);
+});
+
+test("a long run logs a failed attempt with what the server answered", async () => {
+  const lines: string[] = [];
+  const fetch = watched(
+    async () =>
+      new Response("The container is not running.", {
+        status: 500,
+        headers: { "Server-Timing": "embed;dur=4.0, total;dur=9.0" },
+      }),
+    (line) => lines.push(line),
+  );
+  await fetch("https://index.example.com/v1/indexes/a/find");
+  const { at, ms, ...logged } = JSON.parse(lines[0]!.replace("REQUEST ", ""));
+  assert.ok(Date.parse(at) > 0 && ms >= 0);
+  assert.deepEqual(logged, {
+    ...{ kind: "search", operation: "find", status: 500, requestId: null },
+    timing: "embed;dur=4.0, total;dur=9.0",
+    body: "The container is not running.",
+  });
 });
