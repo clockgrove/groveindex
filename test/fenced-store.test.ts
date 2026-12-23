@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { connect } from "@lancedb/lancedb";
-import { builtTableName, LanceStore, rowsTableName } from "../src/lance-store.ts";
+import { patchIndexed } from "../src/edits.ts";
+import { builtTableName, LanceStore, rowsTableName, sourcesTableName } from "../src/lance-store.ts";
 import { s3Root } from "../src/lease.ts";
 import type { Fields, Row } from "../src/store.ts";
 import { stealLease } from "./helpers/steal-lease.ts";
@@ -226,6 +227,78 @@ test("the next writer finishes an interrupted change of the declared fields", {
   ]);
   assert.equal((await found(next)).length, 3);
 });
+
+for (const table of ["sources", "rows"])
+  test(`the next writer finishes a patch that was cut off after its ${table} changed`, {
+    timeout: 120_000,
+  }, async (t) => {
+    const fields: Fields = { state: "string", rank: "number", tags: "strings" };
+    const f = await setup(t, fields);
+    const paths = Array.from({ length: 1000 }, (_, i) => `note-${i}`);
+    const sourceOf = (path: string) => ({
+      ...{ tree: "tree", path, origin: "push", version: "1", sha256: path, meta: "old" },
+    });
+    await f.writer.batch(async () => {
+      await f.writer.upsert(
+        paths.map((path) => ({
+          ...row(path),
+          fields: { state: "draft", rank: 1 },
+          vectors: { local: Float32Array.of(1, 0, 0) },
+        })),
+      );
+      await f.writer.putSources(paths.map(sourceOf));
+    });
+    // Now the keys have an index, so a patch leaves the rows where they are.
+    await f.writer.optimize();
+    await f.writer.remove(["note-3"]);
+    const name = rowsTableName(f.embedders);
+    const shape = async () => {
+      const rows = await f.db.openTable(name);
+      try {
+        const waiting: Record<string, number | undefined> = {};
+        for (const index of await rows.listIndices())
+          waiting[index.columns[0]!] = (await rows.indexStats(index.name))?.numUnindexedRows;
+        const { fragmentStats, numDeletedRows } = await rows.stats();
+        return { waiting, files: fragmentStats.numFragments, numDeletedRows };
+      } finally {
+        rows.close();
+      }
+    };
+    const before = await shape();
+    await f.writer.releaseLease();
+    const changed = ["note-1", "note-2", "note-999"];
+    const next = await f.open();
+    await assert.rejects(
+      next.batch(async () => {
+        await patchIndexed(
+          next,
+          "tree",
+          [...changed, "note-3"].map(sourceOf),
+          { state: "live", tags: ["a", "b"] },
+          fields,
+        );
+        f.steal(table === "rows" ? name : sourcesTableName(f.embedders));
+      }),
+      { code: "unavailable" },
+    );
+    const { pending } = await f.checkpoint();
+    assert.deepEqual(
+      pending.steps.map((s: { kind: string }) => s.kind),
+      ["merge", "update"],
+    );
+    const successor = await f.open();
+    await successor.recordBuiltFrom("tree", { head: "later", at: "now" });
+    const found = await successor.query({ limit: 2000, vectors: true });
+    assert.equal(found.length, 999);
+    for (const { row } of found) {
+      const live = changed.includes(row.path);
+      const expected = live
+        ? { state: "live", rank: 1, tags: ["a", "b"] }
+        : { state: "draft", rank: 1 };
+      assert.deepEqual([row.fields, [...row.vectors!.local!]], [expected, [1, 0, 0]]);
+    }
+    assert.deepEqual(await shape(), before, "no row moved, and every index still covers it");
+  });
 
 test("a bucket gets its text index at once, and the others and later rows as they gather", {
   timeout: 60_000,

@@ -3244,6 +3244,11 @@ interface Store {
   /** Replaces the recorded embedders. */
   recordEmbedders(records: EmbedderRecord[]): Promise<void>;
   upsert(rows: Row[]): Promise<void>;
+  /**
+   * Sets these declared fields on every row that matches, and leaves the rest of each row alone.
+   * Without it, whole rows are read and written again.
+   */
+  setFields?(filter: FilterTerm[], values: Record<string, FieldValue>): Promise<void>;
   remove(keys: string[]): Promise<void>;
   /** Removes every row of these paths in one tree. */
   removePaths(tree: string, paths: string[]): Promise<void>;

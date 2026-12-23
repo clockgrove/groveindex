@@ -90,6 +90,7 @@ for (const where of ["folder", "bucket"] as const) {
     const { open } = await store(t, where);
     const first = await open(more);
     await first.put({ id: "one", markdown: "The kiln.", fields: { title: "One", state: "open" } });
+    await first.put({ id: "three", markdown: "A third kiln.", fields: { state: "open" } });
 
     const fewer = await open(fields);
     assert.deepEqual((await fewer.get({ id: "one" }))?.fields, { title: "One" });
@@ -97,12 +98,19 @@ for (const where of ["folder", "bucket"] as const) {
       code: "invalid_input",
     });
     await fewer.put({ id: "two", markdown: "Another kiln.", fields: { title: "Two" } });
-    await fewer.patch("two", { title: "Second" });
+    await fewer.patch(["two", "three"], { title: "Second" });
 
     const again = await open(more);
     assert.deepEqual((await again.get({ id: "one" }))?.fields, { title: "One", state: "open" });
     assert.deepEqual((await again.get({ id: "two" }))?.fields, { title: "Second" });
-    assert.deepEqual(await ids(again, [{ field: "state", op: "=", value: "open" }]), ["one"]);
+    assert.deepEqual((await again.get({ id: "three" }))?.fields, {
+      title: "Second",
+      state: "open",
+    });
+    assert.deepEqual(await ids(again, [{ field: "state", op: "=", value: "open" }]), [
+      "one",
+      "three",
+    ]);
   });
 }
 

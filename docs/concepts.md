@@ -58,7 +58,7 @@ A field name starts with a letter and holds only letters, digits and `_`. It can
 A document with an undeclared field, or a value of the wrong type, is refused with `invalid_input`. The declaration can change. Open the index with the new one:
 
 - **An added field** has no value until a document sets it, with `put`, `patch` or a sync. Nothing is embedded again.
-- **A field no longer declared** is ignored. Its values are there again when it is declared again, except on documents written or patched in between.
+- **A field no longer declared** is ignored. Its values are there again when it is declared again.
 - **A field declared with another type** is refused with [`invalid_input`](errors.md), which names it. Give the new field another name.
 
 Other embedders need the documents again: `sync({ …, rebuild: true })`. Documents added with `put` are not carried over, so put them again.

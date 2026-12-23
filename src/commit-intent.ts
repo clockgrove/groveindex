@@ -529,12 +529,16 @@ export class CommitJournal {
     }
   }
 
-  /** The fragments of a table with rows marked as deleted, in any version still kept. */
-  async marked(name: string) {
+  /**
+   * The files that name the fragments of a table with rows marked as deleted, in any version still
+   * kept, and the bytes of its manifest.
+   */
+  async marked(name: string, manifest: string) {
     const files: string[] = [];
     for await (const { key } of listS3Objects(this.root, `${name}.lance/_deletions/`))
       files.push(key.slice(key.lastIndexOf("/") + 1));
-    return files;
+    const { bytes } = await readS3Object(this.root, `${name}.lance/${manifest}`, maxBytes);
+    return [files, bytes] as const;
   }
 
   /**

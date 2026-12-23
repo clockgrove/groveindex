@@ -257,6 +257,39 @@ for (const kind of ["a folder", "a bucket"]) {
   });
 }
 
+for (const kind of ["a folder", "a bucket"])
+  test(`a field value that a patch replaced in ${kind} goes with the next removal`, {
+    timeout,
+  }, async (t) => {
+    const { index, everything } = await place(t, kind);
+    // Enough for a bucket to index the keys. A patch then writes its columns alone.
+    await index.put([
+      ...notes(1000),
+      { id: "kept", markdown: "a kept bridge", fields: { owner: WORD } },
+    ]);
+    const store = (index as unknown as { store: LanceStore }).store;
+    const files = async () => {
+      const table = (await store["table"](store["layout"].rowsName, "read"))!;
+      return (await table.stats()).fragmentStats.numFragments;
+    };
+    // The document that goes is in another file, and stays there: a larger table merges none.
+    t.mock.method(store, "optimize", async () => {});
+    await index.put({ id: "gone", markdown: "a bridge that goes" });
+    const before = await files();
+    assert.equal((await index.patch("kept", { owner: "someone" })).patched, 1);
+    assert.equal(await files(), before);
+    assert.ok((await holding(everything, [WORD], [])).length > 0);
+    await index.remove("gone");
+    assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+    assert.deepEqual(await holding(everything, [WORD], []), []);
+    const owner = { field: "owner", op: "=" as const, value: "someone" };
+    const { hits } = await index.find({ words: "bridge", filter: [owner] });
+    assert.deepEqual(
+      hits.map(({ id }) => id),
+      ["kept"],
+    );
+  });
+
 test("documents removed from a small collection in a bucket leave no copy in its vector index", {
   timeout,
 }, async (t) => {

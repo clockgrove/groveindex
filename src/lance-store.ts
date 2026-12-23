@@ -15,7 +15,7 @@ import { halfMade } from "./half-made.ts";
 import { s3Root } from "./lease.ts";
 import { checkDeadline, publishChanges, readStart } from "./deadline.ts";
 import { fingerprint, type Removal, type RemovalStatus, removalStatus } from "./removal.ts";
-import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, opendir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
@@ -25,6 +25,7 @@ import { queryText } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { ACTIVE, type IngestState, isOpen } from "./ingest-ledger.ts";
 import { LanceCommit } from "./lance-commit.ts";
+import { fragmentsWithReplacedValues, manifestName } from "./lance-manifest.ts";
 import { readLease } from "./lease.ts";
 import type { Retention } from "./hosted/route.ts";
 import {
@@ -56,6 +57,7 @@ import type {
   JobRecord,
   EmbedderRecord,
   Fields,
+  FieldValue,
   Hit,
   Row,
   SourceRow,
@@ -241,6 +243,8 @@ const FORGET_BATCH = 256;
 const REWRITE_FILES = 32;
 /** One step of taking removed rows out of a table's files. */
 type Rework = { files: string[] } | { index: string; column: string } | { settle: true };
+/** The values that rows get in some of their declared fields. */
+type FieldUpdate = { keys: string[]; values: Record<string, FieldValue> };
 /** How long the vectors a rebuild needs again are kept for one that never ends. */
 const REBUILD_MS = 24 * 60 * 60_000;
 const REMOVALS_TABLE = "removals";
@@ -917,6 +921,8 @@ export class LanceStore implements Store {
         await merge(t, this.mergeColumns(name, layout), step.replaces).execute(data, {
           timeoutMs: guard(),
         });
+      } else if (kind === "update" && name === layout.rowsName) {
+        await this.updateFields(t, payload as FieldUpdate, guard());
       } else if (kind === "fields") {
         guard();
         if (!(await this.addFields(t, layout))) return false;
@@ -1034,13 +1040,7 @@ export class LanceStore implements Store {
         const t = await this.table(name, "read");
         if (!t && !steps.some((s) => s.table === name && s.kind === "create"))
           steps.push({ table: name, kind: "create", payload: null });
-        if (
-          t &&
-          name === this.layout.rowsName &&
-          !steps.some((s) => s.kind === "fields") &&
-          (await this.stagingRead(() => this.missing(t))).length
-        )
-          steps.push({ table: name, kind: "fields", payload: null });
+        if (t && name === this.layout.rowsName) await this.fieldsFirst(steps, t);
         steps.push({
           table: name,
           kind: "merge",
@@ -1067,6 +1067,53 @@ export class LanceStore implements Store {
       if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
     }
     if (have.size > 0 && (name === "jobs" || name === "vectors")) await compact(t, true);
+  }
+
+  /**
+   * Sets declared fields on the rows that match. Once their keys have an index, LanceDB writes the
+   * columns of those fields alone: the rows stay where they are, with their vectors, and the indexes
+   * go on covering them. In a bucket's smaller tables, which have none, it writes whole rows.
+   */
+  async setFields(filter: FilterTerm[], values: Record<string, FieldValue>): Promise<void> {
+    const keys: string[] = [];
+    await this.stagingRead(async () => {
+      for await (const page of this.names(filter)) for (const { key } of page) keys.push(key);
+    });
+    if (!keys.length) return;
+    const name = this.layout.rowsName;
+    const payload: FieldUpdate = { keys, values };
+    if (this.remote)
+      return this.remote.batch(async (steps) => {
+        await this.fieldsFirst(steps, (await this.table(name, "read"))!);
+        steps.push({ table: name, kind: "update", payload });
+      });
+    const t = (await this.table(name, "write"))!;
+    await this.addFields(t);
+    await this.updateFields(t, payload);
+  }
+
+  private async updateFields(
+    t: Lance.Table,
+    { keys, values }: FieldUpdate,
+    timeoutMs?: number,
+  ): Promise<void> {
+    const { Schema } = this.m.arrow;
+    const { fields } = await t.schema();
+    const data = this.m.lancedb.makeArrowTable(
+      keys.map((key) => ({ key, ...values })),
+      {
+        schema: new Schema(fields.filter((f) => f.name === "key" || Object.hasOwn(values, f.name))),
+      },
+    );
+    // A row that is gone since is not inserted, so a step that is done again changes nothing more.
+    await t.mergeInsert("key").whenMatchedUpdateAll().execute(data, { timeoutMs });
+  }
+
+  /** Stages the columns of declared fields the rows lack, before the first step that fills them. */
+  private async fieldsFirst(steps: CommitStep[], t: Lance.Table): Promise<void> {
+    if (steps.some((s) => s.kind === "fields")) return;
+    if ((await this.stagingRead(() => this.missing(t))).length)
+      steps.push({ table: this.layout.rowsName, kind: "fields", payload: null });
   }
 
   private async deleteFrom(name: string, where: string): Promise<void> {
@@ -2265,29 +2312,34 @@ export class LanceStore implements Store {
     return held;
   }
 
-  /** The fragments of a table with rows that are deleted but still in their file. */
-  private async marked(name: string): Promise<string[]> {
-    const files = this.remote
-      ? await this.remote.errand((journal) => journal.marked(name))
-      : await readdir(join(this.dir, `${name}.lance`, "_deletions")).catch(() => []);
+  /** The fragments of a table whose files still hold deleted rows, or values that `setFields` replaced. */
+  private async marked(name: string, t: Lance.Table): Promise<string[]> {
+    const manifest = manifestName(await t.version());
+    const [files, bytes] = this.remote
+      ? await this.remote.errand((journal) => journal.marked(name, manifest))
+      : await Promise.all([
+          readdir(join(this.dir, `${name}.lance`, "_deletions")).catch(() => []),
+          readFile(join(this.dir, `${name}.lance`, manifest)),
+        ]);
     // A deletion file is named after the fragment whose rows it marks.
-    return [...new Set(files.map((file) => file.split("-")[0]!))].filter((f) => /^\d+$/.test(f));
+    const deleted = files.map((file) => file.split("-")[0]!).filter((f) => /^\d+$/.test(f));
+    return [...new Set([...deleted, ...fragmentsWithReplacedValues(bytes)])];
   }
 
   /**
-   * Takes what was deleted out of every table's files: writes the rows left in files with deleted
-   * ones to new files, and builds the indexes again, which hold the words, vectors and names of
+   * Takes what was deleted or replaced out of every table's files: writes the rows left in files
+   * that hold any to new files, and builds the indexes again, which hold the words, vectors and names of
    * deleted rows too. The replaced files stay until `prune`. In a bucket each step is saved, so one
    * that is interrupted goes on from there.
    */
   private async rewrite(): Promise<void> {
     for (const table of await this.tablesHeld()) {
       if (table === EMBEDDER_TABLE || table === REMOVALS_TABLE) continue;
-      const files = await this.marked(table);
+      const t = (await this.table(table, "read"))!;
+      const files = await this.marked(table, t);
       const steps: Rework[] = [];
       for (let i = 0; i < files.length; i += REWRITE_FILES)
         steps.push({ files: files.slice(i, i + REWRITE_FILES) });
-      const t = (await this.table(table, "read"))!;
       for (const { name, columns } of await t.listIndices())
         steps.push({ index: name, column: columns[0]! });
       steps.push({ settle: true });

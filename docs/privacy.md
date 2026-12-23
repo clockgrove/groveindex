@@ -74,7 +74,7 @@ Standalone local conversion and browser capture, and MCP over stdio on macOS and
 1. Every file and index that held the documents is written again without them. A folder does this with the removal itself.
 2. The replaced files are deleted.
 
-Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. A document replaced by a new version goes the same way.
+Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. A document replaced by a new version goes the same way. A field value that `patch` replaced leaves the store with the next removal at the latest.
 
 `index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
 
