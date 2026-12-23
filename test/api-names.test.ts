@@ -94,6 +94,19 @@ it("answers a queued sync with exactly its job, status 202", async (t) => {
   assert.deepEqual(Object.keys(queued.json), ["job"]);
 });
 
+it("answers a queued sync step that still wants content with only its job and needed, status 202", async (t) => {
+  const call = await served(t);
+  const text = "red lantern";
+  const sha256 = sha256Hex(text);
+  const content = { sha256, views: [{ view: "text", kind: "text", sha256, text }] };
+  const lantern = { id: "lantern", uri: "doc:lantern", version: "1", fields: {}, content };
+  const kettle = { id: "kettle", uri: "doc:kettle", version: "1", fields: {} };
+  const step = await call("/v1/indexes/a/sync", { documents: [lantern, kettle] });
+  assert.equal(step.status, 202);
+  assert.deepEqual(Object.keys(step.json).sort(), ["job", "needed"]);
+  assert.deepEqual(step.json.needed, ["kettle"]);
+});
+
 it("answers media with an unknown hash as not_found, status 404", async (t) => {
   const call = await served(t);
   const missing = await call("/v1/indexes/a/media", { sha256: sha256Hex("absent") });
