@@ -31,9 +31,13 @@ export interface Stored {
   versions: number;
 }
 
+const PARTS = ["heap_used", "array_buffers", "native", "files"] as const;
+
 export interface Sample extends Stored {
   minute: number;
   memory: number;
+  /** The parts of it the server names, in bytes. */
+  parts: Record<(typeof PARTS)[number], number>;
   /** p95 since the sample before. */
   find: number;
   write: number;
@@ -153,15 +157,31 @@ export async function soak(o: Soak): Promise<Sample[]> {
   const sampler = async () => {
     log("");
     log(
-      "| Minute | Memory MB | Objects | MB stored | Versions | Search p95 | Write p95 | Errors |",
+      "| Minute | Memory MB | JS heap | Buffers | Native | Files | Objects | MB stored | Versions | Search p95 | Write p95 | Errors |",
     );
-    log("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    log("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
     while (Date.now() < until) {
       await sleep(Math.min(every * 1_000, Math.max(0, until - Date.now())));
       const [text, stored] = await Promise.all([o.metrics(), o.stored()]);
       const memory = Number(/^process_resident_memory_bytes (\S+)$/m.exec(text)?.[1]);
+      const parts = Object.fromEntries(
+        PARTS.map((kind) => [
+          kind,
+          Number(
+            new RegExp(`^groveindex_memory_bytes{kind="${kind}"} (\\S+)$`, "m").exec(text)?.[1],
+          ),
+        ]),
+      ) as Sample["parts"];
       const minute = (Date.now() - began) / 60_000;
-      const sample = { minute, memory, ...stored, find: p95(finds), write: p95(writes), errors };
+      const sample = {
+        minute,
+        memory,
+        parts,
+        ...stored,
+        find: p95(finds),
+        write: p95(writes),
+        errors,
+      };
       [finds, writes, errors] = [[], [], 0];
       samples.push(sample);
       log(row(sample));
@@ -176,7 +196,7 @@ export async function soak(o: Soak): Promise<Sample[]> {
 }
 
 const row = (s: Sample) =>
-  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.errors} |`;
+  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${PARTS.map((kind) => (s.parts[kind] / 1e6).toFixed(0)).join(" | ")} | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.errors} |`;
 
 /** How much a measure may differ from its own first hour before it counts as growth. */
 const LEVEL = 1.25;
@@ -262,7 +282,12 @@ export function verdict(samples: Sample[]): string[] {
   if (grew.length || failed) process.exitCode = 1;
   return [
     "",
-    grew.length ? `Kept growing: ${grew.join(", ")}.` : "Nothing kept growing.",
+    grew.length
+      ? `Kept growing: ${grew.join(", ")}.`
+      : // Caches still fill in the first hour, and growth shows only against the hours after it.
+        (samples.at(-1)?.minute ?? 0) < 180
+        ? "Too short to say whether anything keeps growing: that takes three hours."
+        : "Nothing kept growing.",
     `Requests that failed: ${failed}.`,
   ];
 }

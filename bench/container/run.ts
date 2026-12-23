@@ -31,8 +31,10 @@ export const SIZES: Record<Image, string[]> = {
 /** Warm searches: the slowest 95 of 100 end to end, at `CONCURRENCY` at a time. */
 export const CEILING_MS = 300;
 const CONCURRENCY = 4;
-const SERVER = "groveindex-bench-server";
-const DRIVER = "groveindex-bench-driver";
+// Runs of different kinds go side by side, and each removes only what it deployed.
+const NAME = process.env.BENCH_NAME || "groveindex-bench";
+const SERVER = `${NAME}-server`;
+const DRIVER = `${NAME}-driver`;
 
 export function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
