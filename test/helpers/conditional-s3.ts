@@ -26,6 +26,7 @@ export async function startConditionalS3(t: TestContext) {
     requestHandler: { httpAgent: new Agent({ keepAlive: false }) },
   });
   const puts: Put[] = [];
+  const requests: string[] = [];
   const pending = new Map<string, Promise<void>>();
   let matches: ((key: string) => boolean) | undefined;
   let putting: ((key: string) => void) | undefined;
@@ -79,6 +80,7 @@ export async function startConditionalS3(t: TestContext) {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const key = decodeURIComponent(req.url!.split("?")[0]!.slice(bucket.length + 2));
+    requests.push(`${req.method} ${req.url}`);
     const dropped = cuts.find((c) => c.times > 0 && c.method === req.method && key.endsWith(c.key));
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
@@ -138,6 +140,8 @@ export async function startConditionalS3(t: TestContext) {
     bucket,
     credentials,
     puts,
+    /** Every request so far. */
+    requests,
     /** How many of the drops asked for are still to happen. */
     drops: () => cuts.reduce((sum, c) => sum + c.times, 0),
     /** Drops the connection of the next `times` requests of this method for keys that end in `key`. */

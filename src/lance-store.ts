@@ -10,7 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
-import { checkDeadline } from "./deadline.ts";
+import { checkDeadline, readStart } from "./deadline.ts";
 import { fingerprint, type Removal, type RemovalStatus, removalStatus } from "./removal.ts";
 import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -229,6 +229,8 @@ const merge = (t: Lance.Table, on: string | string[], replaces?: string) => {
 const pathsWhere = (tree: string, paths: string[]) =>
   `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`;
 
+/** What a look at the list of tables is kept under. */
+const TABLES = "";
 const MEDIA_KINDS: readonly string[] = ["image", "audio", "video"];
 
 /**
@@ -362,6 +364,7 @@ export class LanceStore implements Store {
         (step, guard, layout) => this.apply(step, guard, layout),
         () => this.format(),
         origin,
+        (name) => this.looks.delete(name),
       );
     }
   }
@@ -501,7 +504,8 @@ export class LanceStore implements Store {
     checkDeadline();
     // Strong consistency: every read sees what another process committed.
     this.db ??= await this.m.lancedb.connect(this.dir, {
-      readConsistencyInterval: 0,
+      // In a bucket every look costs a request, so `latest` decides when to.
+      ...(!this.remote && { readConsistencyInterval: 0 }),
       ...sessionOption(this.m.lancedb),
       ...(this.storageOptions && { storageOptions: this.storageOptions }),
     });
@@ -516,7 +520,7 @@ export class LanceStore implements Store {
   private async guard(mode: Mode): Promise<IndexFormat | undefined> {
     // Listing local tables through a connection would create a missing root on read.
     const names = this.remote
-      ? await (await this.connection()).tableNames()
+      ? await this.tableNames()
       : (
           await readdir(this.dir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
             if (error.code === "ENOENT") return [];
@@ -525,8 +529,13 @@ export class LanceStore implements Store {
         )
           .filter((entry) => entry.isDirectory() && entry.name.endsWith(".lance"))
           .map((entry) => entry.name.slice(0, -6));
+    if (this.remote && names.includes(FORMAT_TABLE))
+      return this.look(FORMAT_TABLE, async () => {
+        await this.latest(FORMAT_TABLE);
+        return checkFormat(await this.connection(), false, this.tables);
+      });
     if (names.includes(FORMAT_TABLE))
-      return checkFormat(await this.connection(), !this.remote && mode !== "read", this.tables);
+      return checkFormat(await this.connection(), mode !== "read", this.tables);
     this.tables.get(FORMAT_TABLE)?.close();
     this.tables.delete(FORMAT_TABLE);
     if (names.length) throw unsupportedFormat();
@@ -561,32 +570,22 @@ export class LanceStore implements Store {
    */
   private async table(name: string, mode: Mode): Promise<Lance.Table | undefined> {
     checkDeadline();
+    if (this.remote) return this.remoteTable(name, mode);
     await this.guard(mode);
     const folder = join(this.dir, `${name}.lance`);
-    const present = this.remote
-      ? (await (await this.connection()).tableNames()).includes(name)
-      : await stat(join(folder, "_versions")).then(
-          () => true,
-          () => false,
-        );
+    const present = await stat(join(folder, "_versions")).then(
+      () => true,
+      () => false,
+    );
     checkDeadline();
     if (present) {
       const open = this.tables.get(name);
       if (open) return open;
-      const t = await (await this.connection()).openTable(name);
-      // A field declared with another type is refused before anything is written.
-      if (name === this.layout.rowsName)
-        await this.missing(t).catch((error) => {
-          t.close();
-          throw error;
-        });
-      this.tables.set(name, t);
-      return t;
+      return this.openTable(name);
     }
     this.tables.delete(name);
     if (name === this.layout.rowsName) this.stored.clear();
     if (mode !== "write") return undefined;
-    if (this.remote) throw new Error("Remote creation requires a commit intent");
     await rm(folder, { recursive: true, force: true });
     if (name === this.layout.rowsName) {
       this.tables.delete(this.layout.sourcesName);
@@ -602,6 +601,69 @@ export class LanceStore implements Store {
     });
     this.tables.set(name, t);
     return t;
+  }
+
+  private async openTable(name: string): Promise<Lance.Table> {
+    const t = await (await this.connection()).openTable(name);
+    // A field declared with another type is refused before anything is written.
+    if (name === this.layout.rowsName)
+      await this.missing(t).catch((error) => {
+        t.close();
+        throw error;
+      });
+    // Another read can have opened it meanwhile.
+    const other = this.tables.get(name);
+    if (other) t.close();
+    else this.tables.set(name, t);
+    return other ?? t;
+  }
+
+  /** What this store last saw of its bucket, by table, and when it began to look. */
+  private readonly looks = new Map<string, { at: number; seen: Promise<unknown> }>();
+
+  /**
+   * Looks at the bucket, unless a look answers for this read already: one begun since the read
+   * began, or since this store has held the lease without which nobody writes. A step this store
+   * applies, or a table it puts back, ends what was seen of that table.
+   */
+  private look<T>(what: string, now: () => Promise<T>): Promise<T> {
+    const known = this.looks.get(what);
+    const since = Math.min(readStart() ?? Infinity, this.remote?.heldSince ?? Infinity);
+    if (known && known.at >= since) return known.seen as Promise<T>;
+    const own = { at: performance.now(), seen: now() };
+    this.looks.set(what, own);
+    own.seen.catch(() => {
+      if (this.looks.get(what) === own) this.looks.delete(what);
+    });
+    return own.seen;
+  }
+
+  private tableNames(): Promise<string[]> {
+    return this.look(TABLES, async () => (await this.connection()).tableNames());
+  }
+
+  /** The open handle, if any, moved to the table's latest version. */
+  private async latest(name: string): Promise<Lance.Table | undefined> {
+    const open = this.tables.get(name);
+    await open?.checkoutLatest();
+    return open;
+  }
+
+  private async remoteTable(name: string, mode: Mode): Promise<Lance.Table | undefined> {
+    const open = () =>
+      this.look(name, async () => (await this.latest(name)) ?? this.openTable(name));
+    // Most reads need these, so they are looked at together, while the format is.
+    const { rowsName, sourcesName, builtName } = this.layout;
+    for (const common of [rowsName, sourcesName, builtName, EMBEDDER_TABLE])
+      if (this.tables.has(common)) this.look(common, () => this.latest(common)).catch(() => {});
+    await this.guard(mode);
+    checkDeadline();
+    if ((await this.tableNames()).includes(name)) return open();
+    checkDeadline();
+    this.tables.delete(name);
+    if (name === this.layout.rowsName) this.stored.clear();
+    if (mode === "write") throw new Error("Remote creation requires a commit intent");
+    return undefined;
   }
 
   private scalarColumns(name: string, layout = this.layout): string[] {
@@ -666,7 +728,21 @@ export class LanceStore implements Store {
     step: CommitStep,
     guard: () => number,
     origin?: CommitLayout,
-  ): Promise<boolean> {
+  ): Promise<boolean | number> {
+    try {
+      return await this.applied(step, guard, origin);
+    } finally {
+      this.looks.delete(step.table);
+      if (step.kind === "create") this.looks.delete(TABLES);
+    }
+  }
+
+  /** The version the step committed, false when it had nothing to do. */
+  private async applied(
+    step: CommitStep,
+    guard: () => number,
+    origin?: CommitLayout,
+  ): Promise<boolean | number> {
     const { table: name, kind, payload } = step;
     const db = await this.connection();
     // An interrupted write can have made the table already.
@@ -699,7 +775,7 @@ export class LanceStore implements Store {
         });
       } else if (kind === "fields") {
         guard();
-        return await this.addFields(t, layout);
+        if (!(await this.addFields(t, layout))) return false;
       } else if (kind === "delete" && typeof payload === "string") {
         guard();
         // Lance commits a version even when no rows match.
@@ -712,7 +788,7 @@ export class LanceStore implements Store {
         } else if (Object.keys(step).length) await this.rework(t, step as Rework, guard);
         else await this.maintain(t, name, guard, layout);
       } else throw new Error("Invalid Lance commit operation");
-      return true;
+      return await t.version();
     } finally {
       t.close();
     }

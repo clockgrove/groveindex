@@ -82,7 +82,7 @@ import {
   deepRankedLists,
   documentOf,
   fuseInputs,
-  hitRow,
+  hitRows,
   leading,
   named,
   namesOf,
@@ -1246,23 +1246,26 @@ export class LocalIndex implements Index {
     const resolved = new Map<Hit, Hit["row"]>();
     let reranked: FindResult["reranked"];
     if (classify) {
-      const groups = await staged("rows", () =>
-        Promise.all(
-          documents.slice(0, reads).map(async (hit) => {
-            const row = await hitRow([this.store], hit.row);
-            const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
-            const more = bestWithin(own, perDocument)
-              .map((h) => h.row)
-              .filter((r) => r.key !== row.key && r.text !== undefined)
-              .slice(0, perDocument - 1);
-            return [row, ...more].map((row, i) => {
-              const own = i === 0 ? hit : { ...hit, row };
-              resolved.set(own, row);
-              return { hit: own, media: row.viewKind, text: row.text };
-            });
-          }),
-        ),
-      );
+      const groups = await staged("rows", async () => {
+        const read = documents.slice(0, reads);
+        const rows = await hitRows(
+          [this.store],
+          read.map((hit) => hit.row),
+        );
+        return read.map((hit, i) => {
+          const row = rows[i]!;
+          const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
+          const more = bestWithin(own, perDocument)
+            .map((h) => h.row)
+            .filter((r) => r.key !== row.key && r.text !== undefined)
+            .slice(0, perDocument - 1);
+          return [row, ...more].map((row, i) => {
+            const own = i === 0 ? hit : { ...hit, row };
+            resolved.set(own, row);
+            return { hit: own, media: row.viewKind, text: row.text };
+          });
+        });
+      });
       checkDeadline();
       if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
         try {
@@ -1283,11 +1286,17 @@ export class LocalIndex implements Index {
     const { hits: top, ...continuation } = page.slice(documents);
     const overlaps = this.passageModel !== undefined;
     checkDeadline();
-    const hits = await staged("rows", () =>
-      Promise.all(
+    const hits = await staged("rows", async () => {
+      const unread = top.filter((hit) => !resolved.has(hit));
+      const rows = await hitRows(
+        [this.store],
+        unread.map((hit) => hit.row),
+      );
+      unread.forEach((hit, i) => resolved.set(hit, rows[i]!));
+      return Promise.all(
         top.map(async (candidate, i): Promise<IndexHit> => {
           const { score } = candidate;
-          const row = resolved.get(candidate) ?? (await hitRow([this.store], candidate.row));
+          const row = resolved.get(candidate)!;
           checkDeadline();
           const hit: IndexHit = {
             collection: this.collection,
@@ -1337,8 +1346,8 @@ export class LocalIndex implements Index {
           if (row.metadata !== undefined) hit.metadata = row.metadata;
           return hit;
         }),
-      ),
-    );
+      );
+    });
     const fresh = await freshness;
     // A build that never finished still holds what a source wrote; `put` alone writes none.
     const fromSource = !fresh && builtFrom === null && (await this.fromElsewhere());

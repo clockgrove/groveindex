@@ -100,25 +100,34 @@ export const documentOf = (h: { row: Pick<Row, "tree" | "id"> }): string =>
   `${h.row.tree}\0${h.row.id}`;
 
 /**
- * The row a hit answers at. A document's own text row is named after its first view; the hit
+ * The row each hit answers at. A document's own text row is named after its first view; the hit
  * takes that view's kind as its media, and no anchor, since the whole text matched.
  */
-export async function hitRow(stores: Store[], row: StoredRow): Promise<StoredRow> {
-  if (!isDocumentTextRow(row)) return row;
+export async function hitRows(stores: Store[], rows: StoredRow[]): Promise<StoredRow[]> {
+  const kinds = new Map<string, Row["viewKind"]>();
+  const named = (row: Pick<Row, "tree" | "id" | "view">) => `${documentOf({ row })}\0${row.view}`;
+  let left = rows.filter(isDocumentTextRow);
   for (const store of stores) {
-    checkDeadline();
-    const found = await store.query({
-      filter: [
-        { field: "tree", op: "=", value: row.tree },
-        { field: "id", op: "=", value: row.id },
-        { field: "view", op: "=", value: row.view },
-      ],
-      limit: 10,
-    });
-    const view = found.find((h) => !isDocumentTextRow(h.row));
-    if (view) return { ...row, viewKind: view.row.viewKind };
+    for (const [tree, some] of Map.groupBy(left, (row) => row.tree)) {
+      checkDeadline();
+      const found = await store.query({
+        filter: [
+          { field: "tree", op: "=", value: tree },
+          { field: "id", op: "in", value: some.map((row) => row.id) },
+          { field: "view", op: "in", value: [...new Set(some.map((row) => row.view))] },
+        ],
+        limit: Number.MAX_SAFE_INTEGER,
+      });
+      for (const { row } of found)
+        if (!isDocumentTextRow(row) && !kinds.has(named(row))) kinds.set(named(row), row.viewKind);
+    }
+    left = left.filter((row) => !kinds.has(named(row)));
+    if (!left.length) break;
   }
-  return row;
+  return rows.map((row) => {
+    const viewKind = isDocumentTextRow(row) ? kinds.get(named(row)) : undefined;
+    return viewKind ? { ...row, viewKind } : row;
+  });
 }
 
 /**
@@ -1162,17 +1171,13 @@ export class SearchIndex {
       this.o.fields,
       this.embedders,
     );
-    const top = await Promise.all(
-      bestViewPerDocument(ranked) // one row per document already after fusion
-        .slice(0, limit)
-        .map(async (h) => ({
-          row: await hitRow(
-            indexes.map((ix) => ix.store),
-            h.row,
-          ),
-          score: h.score,
-        })),
+    // One row per document already after fusion.
+    const best = bestViewPerDocument(ranked).slice(0, limit);
+    const rows = await hitRows(
+      indexes.map((ix) => ix.store),
+      best.map((h) => h.row),
     );
+    const top = best.map(({ score }, i) => ({ row: rows[i]!, score }));
     const hits = top.map(
       ({ row, score }, i): FindHit => ({
         id: row.id,
