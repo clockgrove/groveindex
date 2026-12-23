@@ -33,6 +33,7 @@ export class LanceCommit {
     readFormat: () => Promise<IndexFormat | undefined>,
     layout: CommitLayout,
     restored: (name: string) => void,
+    apart: (name: string) => boolean,
   ) {
     this.layout = layout;
     this.create = async () => {
@@ -42,7 +43,7 @@ export class LanceCommit {
       const lease = new S3Lease(uri, options);
       return {
         lease,
-        journal: new CommitJournal(uri, options, lease, db, apply, readFormat, restored),
+        journal: new CommitJournal(uri, options, lease, db, apply, readFormat, restored, apart),
       };
     };
   }

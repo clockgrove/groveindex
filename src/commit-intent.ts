@@ -201,6 +201,8 @@ export class CommitJournal {
   private readonly apply: Apply;
   private readonly readFormat?: () => Promise<IndexFormat | undefined>;
   private readonly restored?: (name: string) => void;
+  /** Whether a table may be written beside others of its kind. */
+  private readonly apart?: (name: string) => boolean;
   private etag?: string;
   private writtenAt = 0;
   private active = false;
@@ -216,6 +218,7 @@ export class CommitJournal {
     apply: Apply,
     readFormat?: () => Promise<IndexFormat | undefined>,
     restored?: (name: string) => void,
+    apart?: (name: string) => boolean,
   ) {
     this.root = s3Root(uri, options);
     this.lease = lease;
@@ -223,6 +226,7 @@ export class CommitJournal {
     this.apply = apply;
     this.readFormat = readFormat;
     this.restored = restored;
+    this.apart = apart;
   }
 
   destroy() {
@@ -459,14 +463,14 @@ export class CommitJournal {
     throw new CheckpointTooLarge("S3 checkpoint exceeds 64 MiB");
   }
 
-  private async materialize(pending: z.infer<typeof batch>): Promise<CommitStep> {
-    const { chunks, ...operation } = pending.steps[pending.next]!;
+  private async materialize(pending: z.infer<typeof batch>, at: number): Promise<CommitStep> {
+    const { chunks, ...operation } = pending.steps[at]!;
     if (!chunks) return operation;
     const records = [];
     let parts: Buffer[] = [];
     for (const [i, chunk] of chunks.entries()) {
       await this.lease.beforeStep(this.epoch);
-      const { bytes } = await this.get(payloadKey(pending.batchId, pending.next, i), chunk.bytes);
+      const { bytes } = await this.get(payloadKey(pending.batchId, at, i), chunk.bytes);
       if (
         bytes.length !== chunk.bytes ||
         createHash("sha256").update(bytes).digest("hex") !== chunk.sha256
@@ -485,27 +489,66 @@ export class CommitJournal {
     return step.parse({ ...operation, payload: records });
   }
 
+  /**
+   * The steps that are left, in rounds. A round has one step at most for each table, and its tables
+   * are written side by side: a kill can leave any of them written, and recovery puts every table
+   * back to its recorded version before it replays all steps. Only `apart` tables share a round, and
+   * no step moves past one of another table, whose readers count on the order. A large payload is
+   * read back for its step alone.
+   */
+  private rounds(pending: z.infer<typeof batch>): number[][] {
+    const rounds: number[][] = [];
+    let from = 0;
+    const placed = new Map<string, number>();
+    for (let i = pending.next; i < pending.steps.length; i++) {
+      const { table, chunks } = pending.steps[i]!;
+      if (chunks || !this.apart?.(table)) {
+        rounds.push([i]);
+        from = rounds.length;
+        placed.clear();
+        continue;
+      }
+      const at = placed.get(table) ?? from;
+      (rounds[at] ??= []).push(i);
+      placed.set(table, at + 1);
+    }
+    return rounds;
+  }
+
   private async replay(state: Checkpoint) {
     const pending = state.pending;
     if (!pending) return;
-    while (pending.next < pending.steps.length) {
-      const operation = await this.materialize(pending);
-      const name = operation.table;
-      const before = state.versions[name]!.version;
-      const committed = await this.mutate((guard) => this.apply(operation, guard, pending.layout));
+    for (const round of this.rounds(pending)) {
+      // Renewed before the round: a renewal beside a step would stop it.
+      await this.lease.beforeStep(this.epoch);
+      const done = await Promise.allSettled(
+        round.map(async (i) => {
+          const operation = await this.materialize(pending, i);
+          const name = operation.table;
+          const before = state.versions[name]!.version;
+          const committed = await this.mutate((guard) =>
+            this.apply(operation, guard, pending.layout),
+          );
+          const after = typeof committed === "number" ? committed : await this.current(name);
+          if (
+            after !== before + Number(committed !== false) ||
+            (!after && operation.kind === "create")
+          )
+            throw new Error("Unexpected Lance commit version");
+          return { name, before, after };
+        }),
+      );
       // A writer that lost the lease leaves the rest to the one that took it.
       await this.lease.confirm(this.epoch);
-      const after = typeof committed === "number" ? committed : await this.current(name);
-      if (after !== before + Number(committed !== false) || (!after && operation.kind === "create"))
-        throw new Error("Unexpected Lance commit version");
-      pending.next++;
-      if (after !== before)
-        state.versions[name] = { version: after, epoch: this.epoch, batchId: pending.batchId };
-      if (pending.next === pending.steps.length) {
-        delete state.pending;
-        await this.save(state);
+      for (const step of done) {
+        if (step.status === "rejected") throw step.reason;
+        const { name, before, after } = step.value;
+        if (after !== before)
+          state.versions[name] = { version: after, epoch: this.epoch, batchId: pending.batchId };
       }
     }
+    delete state.pending;
+    await this.save(state);
   }
 
   async stagingRead<T>(read: () => Promise<T>) {
@@ -538,15 +581,15 @@ export class CommitJournal {
   }
 
   /**
-   * Loads the record, and first finishes what an interrupted writer left. `again` is for a call that
-   * follows another under the same lease: nobody else can have written since, so what that one left
-   * holds as long as the lease does.
+   * Loads the record, and first finishes what an interrupted writer left. Under the lease of the last
+   * call nobody else can have written since, so what that one left still holds. A lease taken anew
+   * has another epoch.
    */
-  private async ready(again = false): Promise<Checkpoint> {
+  private async ready(): Promise<Checkpoint> {
     await this.lease.beforeStep(this.epoch);
     const { settled } = this;
     this.settled = undefined;
-    if (again && settled?.epoch === this.epoch) {
+    if (settled && settled.epoch === this.epoch) {
       await this.lease.confirm(this.epoch);
       return settled;
     }
@@ -574,7 +617,7 @@ export class CommitJournal {
     if (this.active) throw new Error("Concurrent journal access");
     this.active = true;
     try {
-      const state = await this.ready(true);
+      const state = await this.ready();
       await this.upkeep(state, z.array(step).parse(steps));
       this.settled = state;
     } catch (error) {
@@ -594,7 +637,7 @@ export class CommitJournal {
         z.array(step).parse(steps.filter(({ kind }) => (kind === "upkeep") === later)),
       );
       if (mode === "acquire") this.epoch = await this.lease.acquire();
-      const state = await this.ready(mode === "held");
+      const state = await this.ready();
       // Upkeep that fails can leave a table ahead of the record, so the next call looks again.
       const settle = () =>
         this.upkeep(state, upkeep).then(
