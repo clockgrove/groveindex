@@ -132,7 +132,7 @@ const byKey = (a: { key: string }, b: { key: string }): number =>
  * Bumped whenever the tables' columns change, so tables of another layout are never opened. Bump
  * `FORMAT_VERSION` with it, and bring older indexes along: see `test/index-layout.test.ts`.
  */
-const LAYOUT = "4";
+const LAYOUT = "5";
 
 const safe = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "_");
 
@@ -145,34 +145,30 @@ type TableKey = { id: string; revision: string };
 /** LanceDB takes 128 characters: the longest prefix and the hash leave this much for the model. */
 const NAME_LIMIT = 128 - "sources_".length - 13;
 
-const tableSuffix = (embedders: TableKey[], fields: Fields): string => {
+const tableSuffix = (embedders: TableKey[]): string => {
   const hash = sha256Hex(
-    JSON.stringify({
-      layout: LAYOUT,
-      spaces: embedders.map((e) => [e.id, e.revision]),
-      fields: Object.entries(fields).sort(([a], [b]) => (a < b ? -1 : 1)),
-    }),
+    JSON.stringify({ layout: LAYOUT, spaces: embedders.map((e) => [e.id, e.revision]) }),
   );
   const first = embedders[0];
   const name = `${safe(first?.id ?? "")}_${safe(first?.revision ?? "")}`;
   return `${name.slice(0, NAME_LIMIT)}_${hash.slice(0, 12)}`;
 };
 
-/** `rows_<id>_<revision>_<hash of every space, the fields and the layout>`, safe for a table name. */
-export function rowsTableName(embedders: TableKey[], fields: Fields): string {
-  return `rows_${tableSuffix(embedders, fields)}`;
+/** `rows_<id>_<revision>_<hash of every space and the layout>`, safe for a table name. */
+export function rowsTableName(embedders: TableKey[]): string {
+  return `rows_${tableSuffix(embedders)}`;
 }
 
 /**
  * `sources_…` and `built_…`: freshness and built-from belong to one rows table, so one
  * embedder's index is never judged by what another indexed.
  */
-export function sourcesTableName(embedders: TableKey[], fields: Fields): string {
-  return `sources_${tableSuffix(embedders, fields)}`;
+export function sourcesTableName(embedders: TableKey[]): string {
+  return `sources_${tableSuffix(embedders)}`;
 }
 
-export function builtTableName(embedders: TableKey[], fields: Fields): string {
-  return `built_${tableSuffix(embedders, fields)}`;
+export function builtTableName(embedders: TableKey[]): string {
+  return `built_${tableSuffix(embedders)}`;
 }
 
 /** The table recording which embedders made the store's vectors, one row per space in order. */
@@ -182,9 +178,9 @@ type Mode = "read" | "modify" | "write";
 
 function tableLayout({ embedders, fields }: CommitLayout) {
   return {
-    rowsName: rowsTableName(embedders, fields),
-    sourcesName: sourcesTableName(embedders, fields),
-    builtName: builtTableName(embedders, fields),
+    rowsName: rowsTableName(embedders),
+    sourcesName: sourcesTableName(embedders),
+    builtName: builtTableName(embedders),
     fields: checkFields(fields),
     spaces: embedders.map(({ id, dimension }) => ({ id, dimension, column: vectorColumn(id) })),
   };
@@ -567,10 +563,17 @@ export class LanceStore implements Store {
       const open = this.tables.get(name);
       if (open) return open;
       const t = await (await this.connection()).openTable(name);
+      // A field declared with another type is refused before anything is written.
+      if (name === this.layout.rowsName)
+        await this.missing(t).catch((error) => {
+          t.close();
+          throw error;
+        });
       this.tables.set(name, t);
       return t;
     }
     this.tables.delete(name);
+    if (name === this.layout.rowsName) this.stored.clear();
     if (mode !== "write") return undefined;
     if (this.remote) throw new Error("Remote creation requires a commit intent");
     await rm(folder, { recursive: true, force: true });
@@ -671,8 +674,9 @@ export class LanceStore implements Store {
       if (kind === "merge" && Array.isArray(payload) && payload.length) {
         const { fields } = this.schemas(name, layout);
         const actual = new Map(persisted.fields.map((field) => [field.name, String(field.type)]));
+        // The rows can have columns of fields that are no longer declared.
         if (
-          persisted.fields.length !== fields.length ||
+          (name !== layout.rowsName && persisted.fields.length !== fields.length) ||
           fields.some((f) => actual.get(f.name) !== String(f.type))
         )
           throw new Error("Incompatible Lance table layout");
@@ -685,6 +689,9 @@ export class LanceStore implements Store {
           .whenMatchedUpdateAll()
           .whenNotMatchedInsertAll()
           .execute(data, { timeoutMs: guard() });
+      } else if (kind === "fields") {
+        guard();
+        return await this.addFields(t, layout);
       } else if (kind === "delete" && typeof payload === "string") {
         guard();
         // Lance commits a version even when no rows match.
@@ -780,11 +787,21 @@ export class LanceStore implements Store {
         const t = await this.table(name, "read");
         if (!t && !steps.some((s) => s.table === name && s.kind === "create"))
           steps.push({ table: name, kind: "create", payload: null });
+        if (
+          t &&
+          name === this.layout.rowsName &&
+          !steps.some((s) => s.kind === "fields") &&
+          (await this.stagingRead(() => this.missing(t))).length
+        )
+          steps.push({ table: name, kind: "fields", payload: null });
         steps.push({ table: name, kind: "merge", payload: records as CommitStep["payload"] });
       });
     const on = this.mergeColumns(name);
     const t = (await this.table(name, "write")) as Lance.Table;
-    const data = this.m.lancedb.makeArrowTable(records, { schema: this.schemas(name) });
+    const rows = name === this.layout.rowsName;
+    if (rows) await this.addFields(t);
+    const schema = rows ? await t.schema() : this.schemas(name);
+    const data = this.m.lancedb.makeArrowTable(records, { schema });
     await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
     if (name === "ingest") return this.maintain(t, name, () => {});
     // Train on the first write. A cache write can outlive an interrupted indexing batch.
@@ -928,13 +945,18 @@ export class LanceStore implements Store {
     o: Pick<StoreQuery, "vectors"> = {},
   ): AsyncIterable<Hit[]> {
     const t = await this.table(this.layout.rowsName, "read");
-    if (t) yield* this.scanRows(t, compileFilter(filter, this.layout.fields), o.vectors);
+    if (t)
+      yield* this.scanRows(
+        t,
+        compileFilter(filter, this.layout.fields, await this.missing(t)),
+        o.vectors,
+      );
   }
 
   async *names(filter: FilterTerm[]): AsyncIterable<RowName[]> {
     const t = await this.table(this.layout.rowsName, "read");
     if (!t) return;
-    const where = compileFilter(filter, this.layout.fields);
+    const where = compileFilter(filter, this.layout.fields, await this.missing(t));
     const query = t.query().select(["key", "tree", "id", "path", "view", "viewKind"]);
     for await (const batch of where ? query.where(where) : query) {
       checkDeadline();
@@ -959,13 +981,58 @@ export class LanceStore implements Store {
   }
 
   /** The columns a read of rows takes: the vectors only when it asked for them. */
-  private columns(vectors = false): string[] {
-    const names = this.schemas(this.layout.rowsName).fields.map((f) => f.name);
+  private columns(missing: string[], vectors = false): string[] {
+    const names = this.schemas(this.layout.rowsName)
+      .fields.map((f) => f.name)
+      .filter((n) => !missing.includes(n));
     return vectors ? names : names.filter((n) => !n.startsWith(VECTOR_COLUMN_PREFIX));
   }
 
+  /** Declared fields the rows are known to have a column for, so that a search need not ask. */
+  private readonly stored = new Set<string>();
+
+  /** The declared fields the rows have no column for yet: no document has set them. */
+  private async missing(t: Lance.Table, layout = this.layout): Promise<string[]> {
+    const declared = Object.keys(layout.fields);
+    if (declared.every((name) => this.stored.has(name))) return [];
+    const typesOf = (schema: Arrow.Schema) =>
+      new Map(schema.fields.map((f) => [f.name, String(f.type)]));
+    const held = typesOf(await t.schema());
+    const wanted = typesOf(this.schemas(layout.rowsName, layout));
+    return declared.filter((name) => {
+      if (!held.has(name)) return true;
+      if (held.get(name) !== wanted.get(name))
+        throw new GroveIndexError(
+          "invalid_input",
+          `The field "${name}" is declared as ${layout.fields[name]}, but the index at ${this.dir} holds it as ${
+            { Utf8: "a string", Float64: "a number" }[held.get(name)!] ?? "strings"
+          }.`,
+          { hint: "Declare it with that type, or give the new field another name." },
+        );
+      if (layout === this.layout) this.stored.add(name);
+      return false;
+    });
+  }
+
+  /** Adds the columns of declared fields the rows lack. Returns whether there were any. */
+  private async addFields(t: Lance.Table, layout = this.layout): Promise<boolean> {
+    // Recovery can have put the table back to before an interrupted change.
+    this.stored.clear();
+    const missing = await this.missing(t, layout);
+    if (!missing.length) return false;
+    // LanceDB cannot read the schema its own client sends for this, so the types are given in SQL.
+    const types = { string: "Utf8", version: "Utf8", number: "Float64", strings: "List(Utf8)" };
+    await t.addColumns(
+      missing.map((name) => ({
+        name,
+        valueSql: `arrow_cast(NULL, '${types[layout.fields[name]!]}')`,
+      })),
+    );
+    return true;
+  }
+
   private async *scanRows(t: Lance.Table, where?: string, vectors?: boolean): AsyncIterable<Hit[]> {
-    const all = t.query().select(this.columns(vectors));
+    const all = t.query().select(this.columns(await this.missing(t), vectors));
     const query = where ? all.where(where) : all;
     let page: Hit[] = [];
     for await (const batch of query) {
@@ -984,9 +1051,11 @@ export class LanceStore implements Store {
     const t = await this.table(this.layout.rowsName, "read");
     checkDeadline();
     if (!t) return [];
+    const missing = await this.missing(t);
+    const columns = this.columns(missing, q.vectors);
     const where = [
       q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
-      compileFilter(q.filter ?? [], this.layout.fields),
+      compileFilter(q.filter ?? [], this.layout.fields, missing),
     ]
       .filter((w) => w !== undefined)
       .join(" AND ");
@@ -999,7 +1068,7 @@ export class LanceStore implements Store {
         .vectorSearch(Array.from(q.vector.value))
         .column(space.column)
         .distanceType("cosine")
-        .select([...this.columns(q.vectors), "_distance"])
+        .select([...columns, "_distance"])
         .limit(q.limit);
       // A filter that leaves too few matches in the nearest partitions reads further ones.
       if (named(q.filter)) vq = vq.bypassVectorIndex();
@@ -1014,7 +1083,7 @@ export class LanceStore implements Store {
       let fq = t
         .query()
         .fullTextSearch(search)
-        .select([...this.columns(q.vectors), "_score"])
+        .select([...columns, "_score"])
         .limit(q.limit);
       if (where) fq = fq.where(where);
       const found = (await fq.toArray()) as Record<string, unknown>[];
@@ -1079,7 +1148,7 @@ export class LanceStore implements Store {
     await t.add(this.m.lancedb.makeArrowTable(rows, { schema: this.schemas(EMBEDDER_TABLE) }));
   }
 
-  /** Whether this collection has documents, and only in tables made for other embedders or fields. */
+  /** Whether this collection has documents, and only in tables made for other embedders. */
   async heldByAnotherLayout(tree: string): Promise<boolean> {
     if (!(await this.guard("read"))) return false;
     checkDeadline();
@@ -1113,7 +1182,7 @@ export class LanceStore implements Store {
     checkDeadline();
     const names = new Set(await (await this.connection()).tableNames());
     checkDeadline();
-    // A store keeps one sources/built pair per table layout (embedders and fields). A store
+    // A store keeps one sources/built pair per table layout (its embedders). A store
     // opened with a layout (an index's) counts only its own; one opened without (a listing
     // from a store spec) takes, per collection, the layout whose ledgers were written last.
     const own = this.layout.rowsName.slice("rows_".length);

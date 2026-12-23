@@ -12,8 +12,8 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
   const store = await LanceStore.open(dir, { embedders, fields: {} });
   const db = await connect(dir);
   const tables = new Map([
-    [rowsTableName(embedders, {}), ["tree", "key", "id", "uri", "path", "sha256"]],
-    [sourcesTableName(embedders, {}), ["tree", "path", "origin"]],
+    [rowsTableName(embedders), ["tree", "key", "id", "uri", "path", "sha256"]],
+    [sourcesTableName(embedders), ["tree", "path", "origin"]],
     ["vectors", ["embedder", "sha256"]],
     ["jobs", ["embedder", "sha256"]],
   ]);
@@ -88,7 +88,7 @@ test("version-only sync keeps all source B-trees current", async (t) => {
   assert.equal((await index.sync({ documents: [{ ...doc, version: "1" }] })).written, 1);
   assert.equal((await index.sync({ documents: [{ ...doc, version: "2" }] })).written, 0);
   assert.equal((await store.sourcesByPaths("default", ["a"]))[0]?.version, "2");
-  const table = await db.openTable(sourcesTableName([embedder], {}));
+  const table = await db.openTable(sourcesTableName([embedder]));
   try {
     const indexes = await table.listIndices();
     for (const column of ["tree", "origin", "path"]) {

@@ -66,7 +66,7 @@ async function setUp(t: TestContext, place: string) {
   /** What the index of a space holds, or undefined with none. */
   const stats = async (space: string) => {
     const db = await connect(dir, { ...(storageOptions && { storageOptions }) });
-    const table = await db.openTable(rowsTableName(embedders, fields));
+    const table = await db.openTable(rowsTableName(embedders));
     try {
       const index = (await table.listIndices()).find((i) =>
         i.columns.some((c) => c.startsWith(`vec_${space}`)),
@@ -81,7 +81,7 @@ async function setUp(t: TestContext, place: string) {
   const parts = async (space: string) => (await stats(space))?.numIndices ?? 0;
   const rebuild = async (space: string) => {
     const db = await connect(dir);
-    const table = await db.openTable(rowsTableName(embedders, fields));
+    const table = await db.openTable(rowsTableName(embedders));
     const { columns } = (await table.listIndices()).find((i) =>
       i.columns.some((c) => c.startsWith(`vec_${space}`)),
     )!;

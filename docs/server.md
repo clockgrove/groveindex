@@ -35,7 +35,7 @@ A collection the server opens declares the built-in fields, such as `title`, `fo
 }
 ```
 
-Documents can then carry them, and filters, [access filters](access.md) and `patch` can use them. A built-in field keeps its type. The collection keeps the declaration it was indexed with: to add or change a field later, serve a new collection and put the documents into it. An entry the server does not know stops the start.
+Documents can then carry them, and filters, [access filters](access.md) and `patch` can use them. A built-in field keeps its type. You can [add a field later](concepts.md#fields): change the file and restart the server. Documents have no value for it until they are put or patched. An entry the server does not know stops the start.
 
 ### From code
 

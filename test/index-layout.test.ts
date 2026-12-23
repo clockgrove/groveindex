@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { test, type TestContext } from "node:test";
+import { type TestContext, test } from "node:test";
 import { promisify } from "node:util";
 import { FORMAT_VERSION } from "../src/index-format.ts";
 import { rowsTableName } from "../src/lance-store.ts";
@@ -9,125 +9,151 @@ import { openIndex } from "../src/open-index.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { Fields } from "../src/store.ts";
-import { SURFACE_FIELDS } from "../src/surface.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, snapshot, tempDir } from "./helpers/fixture.ts";
 
-const embedder = new ScriptedEmbedder();
-const more: Fields = { ...SURFACE_FIELDS, added: "string" };
+const fields: Fields = { title: "string" };
+const more: Fields = { ...fields, state: "string", tags: "strings", size: "number" };
 
-const isFieldChange = {
-  code: "index_format_unsupported",
-  message: /was indexed with other declared fields/,
-};
-
-/** A copy of the index that GroveIndex 0.5.0 wrote: two synced documents and a pushed one. */
-async function stored(t: TestContext) {
+/** Opens one index again and again, in a folder or a bucket. */
+async function store(t: TestContext, where: "folder" | "bucket") {
   const dir = await tempDir("layout");
   t.after(() => cleanup(dir));
+  const embedder = new ScriptedEmbedder();
+  let remote: ReturnType<typeof withServerHttp> | undefined;
+  if (where === "bucket") {
+    const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+    remote = withServerHttp({
+      uri: `s3://${bucket}/index`,
+      options: { endpoint, region },
+      env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+      credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    });
+  }
+  let last: LocalIndex | undefined;
+  const open = async (declared: Fields, collection?: string) => {
+    await last?.leasedStore?.releaseLease();
+    const index = await openIndex({
+      backend: "local",
+      dir,
+      embedder,
+      fields: declared,
+      ...(remote && { store: remote }),
+      ...(collection && { collection }),
+    });
+    assert.ok(index instanceof LocalIndex);
+    t.after(() => index.close());
+    last = index;
+    return index;
+  };
+  return { dir, embedder, open };
+}
+
+const ids = async (index: LocalIndex, filter: Parameters<LocalIndex["find"]>[0]["filter"]) =>
+  (await index.find({ words: "kiln", mode: "keyword", filter })).hits.map((h) => h.id).sort();
+
+for (const where of ["folder", "bucket"] as const) {
+  test(`an added field keeps every document, in a ${where}`, async (t) => {
+    const { embedder, open } = await store(t, where);
+    const first = await open(fields);
+    await first.put({ id: "one", markdown: "The kiln was relit.", fields: { title: "One" } });
+    await first.put({ id: "two", markdown: "A cold kiln." });
+
+    const index = await open(more);
+    const embed = t.mock.method(embedder, "embedTexts");
+    // Before any write there is no column to read: no document has a value.
+    assert.equal((await index.status()).documents, 2);
+    assert.deepEqual((await index.get({ id: "one" }))?.fields, { title: "One" });
+    assert.deepEqual(await ids(index, undefined), ["one", "two"]);
+    assert.deepEqual(await ids(index, [{ field: "state", op: "=", value: "open" }]), []);
+    assert.deepEqual(await ids(index, [{ field: "state", op: "!=", value: "open" }]), [
+      "one",
+      "two",
+    ]);
+    assert.deepEqual(await ids(index, [{ field: "state", op: "in", value: ["open"] }]), []);
+    assert.deepEqual(await ids(index, [{ field: "tags", op: "has", value: "red" }]), []);
+    assert.deepEqual(await ids(index, [{ field: "size", op: ">=", value: 1 }]), []);
+
+    await index.patch("one", { state: "open", tags: ["red"], size: 2 });
+    assert.equal(embed.mock.callCount(), 0);
+    await index.put({ id: "three", markdown: "A third kiln.", fields: { state: "shut" } });
+    assert.deepEqual(await ids(index, [{ field: "state", op: "=", value: "open" }]), ["one"]);
+    assert.deepEqual(await ids(index, [{ field: "tags", op: "has", value: "red" }]), ["one"]);
+    assert.deepEqual(await ids(index, [{ field: "size", op: ">=", value: 1 }]), ["one"]);
+    assert.deepEqual(await ids(index, [{ field: "state", op: "!=", value: "open" }]), [
+      "three",
+      "two",
+    ]);
+  });
+
+  test(`a field no longer declared is ignored until it is again, in a ${where}`, async (t) => {
+    const { open } = await store(t, where);
+    const first = await open(more);
+    await first.put({ id: "one", markdown: "The kiln.", fields: { title: "One", state: "open" } });
+
+    const fewer = await open(fields);
+    assert.deepEqual((await fewer.get({ id: "one" }))?.fields, { title: "One" });
+    await assert.rejects(ids(fewer, [{ field: "state", op: "=", value: "open" }]), {
+      code: "invalid_input",
+    });
+    await fewer.put({ id: "two", markdown: "Another kiln.", fields: { title: "Two" } });
+    await fewer.patch("two", { title: "Second" });
+
+    const again = await open(more);
+    assert.deepEqual((await again.get({ id: "one" }))?.fields, { title: "One", state: "open" });
+    assert.deepEqual((await again.get({ id: "two" }))?.fields, { title: "Second" });
+    assert.deepEqual(await ids(again, [{ field: "state", op: "=", value: "open" }]), ["one"]);
+  });
+}
+
+test("a field declared with another type is refused by name, and changes nothing", async (t) => {
+  const { dir, open } = await store(t, "folder");
+  await (await open(more)).put({ id: "one", markdown: "The kiln.", fields: { state: "open" } });
+  const before = await snapshot(dir);
+  const index = await open({ ...more, state: "number" });
+  for (const act of [
+    () => index.list(),
+    () => index.get({ id: "one" }),
+    () => index.find({ words: "kiln" }),
+    () => index.put({ id: "two", markdown: "Another kiln." }),
+    () => index.patch("one", { title: "Oven" }),
+  ])
+    await assert.rejects(
+      act,
+      { code: "invalid_input", message: /"state" is declared as number.*holds it as a string/ },
+      act.toString(),
+    );
+  assert.deepEqual(await snapshot(dir), before);
+});
+
+test("collections of one store can declare different fields", async (t) => {
+  const { open } = await store(t, "folder");
+  await (await open(fields)).put({ id: "one", markdown: "The kiln." });
+  const notes = await open(more, "notes");
+  await notes.put({ id: "well", markdown: "The well is deep.", fields: { state: "open" } });
+  assert.equal((await notes.status()).documents, 1);
+  assert.equal((await (await open(fields)).status()).documents, 1);
+});
+
+test("an index of another format is refused, and never looks empty", async (t) => {
+  const dir = await tempDir("layout-old");
+  t.after(() => cleanup(dir));
   await promisify(execFile)("tar", ["-xzf", "test/fixtures/index/0.5.0.tgz", "-C", dir]);
-  return dir;
-}
-
-async function open(t: TestContext, dir: string, fields: Fields = SURFACE_FIELDS) {
-  const index = await LocalIndex.open({ dir, embedder, fields });
+  const before = await snapshot(dir);
+  const index = await LocalIndex.open({ dir, embedder: new ScriptedEmbedder(), fields });
   t.after(() => index.close());
-  return index;
-}
-
-test("an index written by 0.5.0 opens with every document, and takes writes", async (t) => {
-  const index = await open(t, await stored(t));
-  assert.equal((await index.status()).documents, 3);
-  assert.equal((await index.find({ words: "kiln", mode: "keyword" })).hits[0]?.id, "kiln");
-  assert.equal((await index.find({ words: "lantern", mode: "keyword" })).hits[0]?.id, "harbour");
-  await index.put({ id: "well", markdown: "The well is deep." });
-  assert.equal((await index.list()).documents.length, 4);
+  for (const act of [
+    () => index.status(),
+    () => index.find({ words: "kiln" }),
+    () => index.put({ id: "well", markdown: "The well is deep." }),
+  ])
+    await assert.rejects(act, { code: "index_format_unsupported" }, act.toString());
+  assert.deepEqual(await snapshot(dir), before);
 });
 
 test("the tables' names change only with the format version", () => {
   // These names are how every release finds an index. If this fails, an index written by an earlier
-  // release would look empty. Move its tables on opening, raise FORMAT_VERSION so that earlier
-  // releases refuse the result, keep an index of the last release as a fixture, then update both.
-  assert.equal(FORMAT_VERSION, 1);
-  assert.equal(rowsTableName([embedder], SURFACE_FIELDS), "rows_scripted_1_8a35c5401869");
-});
-
-test("other declared fields refuse reads and writes, and change nothing", async (t) => {
-  const dir = await stored(t);
-  const before = await snapshot(dir);
-  const index = await open(t, dir, more);
-  const sync = { origin: "folder", documents: [] };
-  for (const act of [
-    () => index.status(),
-    () => index.list(),
-    () => index.get({ id: "kiln" }),
-    () => index.find({ words: "kiln" }),
-    () => index.pending(sync),
-    () => index.sync(sync),
-    () => index.put({ id: "well", markdown: "The well is deep." }),
-    () => index.patch("kiln", { title: "Oven" }),
-    () => index.remove("kiln"),
-  ])
-    await assert.rejects(act, isFieldChange, act.toString());
-  assert.deepEqual(await snapshot(dir), before);
-});
-
-test("a rebuild moves a collection to other declared fields", async (t) => {
-  const index = await open(t, await stored(t), more);
-  const text = "A red lantern hangs over the harbour gate.";
-  const documents = [
-    {
-      id: "harbour",
-      uri: "https://example.com/harbour",
-      version: "1",
-      text,
-      fields: { title: "Harbour", added: "yes" },
-      content: { sha256: "a".repeat(64), views: [] },
-    },
-  ];
-  // A caller sends no content at first: the index answers what it needs, then takes it.
-  const listed = documents.map(({ content: _content, ...document }) => document);
-  const first = await index.sync({ origin: "folder", documents: listed, rebuild: true });
-  assert.deepEqual(first.needed, ["harbour"]);
-  await index.sync({ origin: "folder", documents });
-  assert.deepEqual(
-    (await index.list()).documents.map((d) => d.fields.added),
-    ["yes"],
-  );
-  await index.put({ id: "well", markdown: "The well is deep." });
-  assert.equal((await index.status()).documents, 2);
-});
-
-test("another collection in the store is not held to the first one's fields", async (t) => {
-  const dir = await stored(t);
-  const index = await LocalIndex.open({ dir, embedder, fields: more, collection: "notes" });
-  t.after(() => index.close());
-  await index.put({ id: "well", markdown: "The well is deep." });
-  assert.equal((await index.status()).documents, 1);
-  assert.equal((await (await open(t, dir)).status()).documents, 3);
-});
-
-test("a store in a bucket refuses other declared fields too", async (t) => {
-  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
-  const dir = await tempDir("layout-bucket");
-  t.after(() => cleanup(dir));
-  const store = withServerHttp({
-    uri: `s3://${bucket}/index`,
-    options: { endpoint, region },
-    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
-    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
-  });
-  const at = async (fields: Fields) => {
-    const index = await openIndex({ backend: "local", dir, store, embedder, fields });
-    assert.ok(index instanceof LocalIndex);
-    t.after(() => index.close());
-    return index;
-  };
-  const first = await at({ title: "string" });
-  await first.put({ id: "kiln", markdown: "The kiln was relit." });
-  await first.leasedStore?.releaseLease();
-  const other = await at({ title: "string", added: "string" });
-  await assert.rejects(other.find({ words: "kiln" }), isFieldChange);
-  await assert.rejects(other.put({ id: "well", markdown: "The well is deep." }), isFieldChange);
-  assert.equal((await (await at({ title: "string" })).status()).documents, 1);
+  // release would look empty: raise FORMAT_VERSION so that it is refused instead, then update both.
+  assert.equal(FORMAT_VERSION, 2);
+  assert.equal(rowsTableName([new ScriptedEmbedder()]), "rows_scripted_1_1ad2943aa3eb");
 });

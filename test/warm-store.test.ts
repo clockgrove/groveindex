@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import * as lancedb from "@lancedb/lancedb";
 import * as arrow from "apache-arrow";
-import { FORMAT_TABLE } from "../src/index-format.ts";
+import { FORMAT_TABLE, FORMAT_VERSION } from "../src/index-format.ts";
 import { builtTableName, LanceStore } from "../src/lance-store.ts";
 import { lazyEmbedder, lazySpeech } from "../src/lazy-model.ts";
 import { CLAP_MANIFEST, MODEL_MANIFEST } from "../src/model-manifest.ts";
@@ -42,18 +42,18 @@ test("warm opens existing Lance tables once and readiness follows the live root"
   await reader.warm();
   assert.deepEqual(
     opened.mock.calls.map((call) => call.arguments[0]).sort(),
-    [FORMAT_TABLE, "embedders", builtTableName(options.embedders, options.fields)].sort(),
+    [FORMAT_TABLE, "embedders", builtTableName(options.embedders)].sort(),
   );
   assert.equal((await reader.embedders())[0]?.id, embedder.id);
   assert.equal((await reader.builtFrom("tree"))?.head, "v1");
   assert.deepEqual(
     opened.mock.calls.map((call) => call.arguments[0]).sort(),
-    [FORMAT_TABLE, "embedders", builtTableName(options.embedders, options.fields)].sort(),
+    [FORMAT_TABLE, "embedders", builtTableName(options.embedders)].sort(),
   );
   const other = await lancedb.connect(root);
   try {
     const format = await other.openTable(FORMAT_TABLE);
-    await format.update({ values: { formatVersion: 2 } });
+    await format.update({ values: { formatVersion: FORMAT_VERSION + 1 } });
     format.close();
     await assert.rejects(reader.embedders(), { code: "index_format_unsupported" });
   } finally {
