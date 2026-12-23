@@ -109,7 +109,7 @@ The button needs no terminal, except to [make a key](#make-a-key).
 
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
 
-3. Fill in these four, and leave the rest as they are:
+3. Fill in these four, and leave the rest as they are. If you do rename the bucket, name it in `GROVEINDEX_STORE` too: `s3://<bucket>/index`.
 
    | Field                                        | Value                                                            |
    | -------------------------------------------- | ---------------------------------------------------------------- |
