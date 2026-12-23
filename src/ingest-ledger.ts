@@ -1,6 +1,7 @@
 import type { GroveIndexErrorCode } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { acquireWriteLock } from "./lock.ts";
+import type { FieldValue } from "./store.ts";
 
 export const INGEST_BATCH_SIZE = 64;
 
@@ -49,6 +50,15 @@ export const heldBack = (
   { sequence, operation }: Pick<IngestItem, "sequence" | "operation">,
   later: Map<number, "replaced" | "waits">,
 ) => operation === "put" && later.get(sequence) === "waits";
+
+/** What an open put's input says of its document's fields, so that a write by them reaches it too. */
+export interface QueuedFields {
+  origin: string;
+  /** As sent, with every patch since. */
+  fields?: Record<string, FieldValue>;
+  /** What to set once it is indexed. */
+  patch?: Record<string, FieldValue>;
+}
 
 /** What a job's progress is told from, without what its items hold. */
 export type IngestState = Pick<
@@ -132,11 +142,16 @@ export class IngestLedger {
   }
 
   /** Items of one collection that have not settled, with the failed ones when asked. */
-  async open(collection: string, failed = false) {
-    const states = failed ? [...ACTIVE, "failed"] : [...ACTIVE];
-    return (await this.store.ingestRows({ collection, states }))
-      .map(decode)
-      .sort((a, b) => a.sequence - b.sequence);
+  async open(collection: string, o: { failed?: boolean; ids?: string[] } = {}) {
+    const states = o.failed ? [...ACTIVE, "failed"] : [...ACTIVE];
+    const rows: IngestItem[] = [];
+    // In groups, so that no question to the table grows with the request.
+    for (let i = 0; i < (o.ids?.length ?? 1); i += 256) {
+      const ids = o.ids?.slice(i, i + 256);
+      const found = await this.store.ingestRows({ collection, states, ...(ids && { ids }) });
+      rows.push(...found.map(decode));
+    }
+    return rows.sort((a, b) => a.sequence - b.sequence);
   }
 
   /** Of these items, those a later one for the same document replaced, and those that wait for one. */
@@ -144,8 +159,31 @@ export class IngestLedger {
     return this.store.laterIngest(items);
   }
 
-  /** A direct write under the caller's writer comes after every item already in the ledger. */
-  async supersede(collection: string, ids: string[]) {
+  /**
+   * Within the caller's batch, takes these items back. With `fields` they stay, and get those fields
+   * once they are committed.
+   */
+  async amend(items: IngestItem[], fields?: Record<string, FieldValue>) {
+    if (!items.length) return;
+    await this.store.putIngest(
+      items.map((item) => {
+        if (!fields) return encode({ ...item, state: "superseded" });
+        const details = item.details as { input: QueuedFields };
+        const { input } = details;
+        const known = input.fields && { fields: { ...input.fields, ...fields } };
+        const patch = { ...input.patch, ...fields };
+        return encode({ ...item, details: { ...details, input: { ...input, ...known, patch } } });
+      }),
+    );
+    if (!fields) await this.store.withdrawn();
+  }
+
+  /**
+   * A direct write under the caller's writer comes after every item already in the ledger. Answers
+   * how many documents were still queued.
+   */
+  async supersede(collection: string, ids: string[]): Promise<number> {
+    const queued = new Set<string>();
     for (let i = 0; i < ids.length; i += INGEST_BATCH_SIZE) {
       const rows = (
         await this.store.ingestRows({
@@ -154,6 +192,7 @@ export class IngestLedger {
           states: [...ACTIVE, "failed", "committed"],
         })
       ).map(decode);
+      for (const row of rows) if (active(row.state)) queued.add(row.id);
       for (let j = 0; j < rows.length; j += INGEST_BATCH_SIZE) {
         await this.store.batch(async () => {
           await this.store.putIngest(
@@ -165,16 +204,19 @@ export class IngestLedger {
         });
       }
     }
+    return queued.size;
   }
 
   /** As `supersede`, for every document of a collection. */
-  async supersedeAll(collection: string) {
-    const items = await this.open(collection, true);
+  async supersedeAll(collection: string): Promise<number> {
+    const items = await this.open(collection, { failed: true });
+    let queued = 0;
     for (let i = 0; i < items.length; i += INGEST_BATCH_SIZE)
-      await this.supersede(
+      queued += await this.supersede(
         collection,
         items.slice(i, i + INGEST_BATCH_SIZE).map(({ id }) => id),
       );
+    return queued;
   }
 
   private write(size: number, stage: () => Promise<IngestItem[]>): Promise<IngestItem[]> {

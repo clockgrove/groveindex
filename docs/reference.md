@@ -893,7 +893,10 @@ interface Passage {
 
 ```ts
 interface PatchResult {
+  /** The indexed documents it changed. */
   patched: number;
+  /** The documents of jobs, not indexed yet, that get the fields once they are. */
+  queued: number;
 }
 ```
 
@@ -1045,7 +1048,10 @@ interface ReadOptions {
 
 ```ts
 interface RemoveResult {
+  /** The indexed documents it removed. */
   removed: number;
+  /** The documents of jobs, not indexed yet, that it took back. */
+  queued: number;
   /** When they were removed. Every copy is gone once `status().removal` is complete, or names a later time. */
   at: string;
 }

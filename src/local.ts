@@ -73,6 +73,7 @@ import {
   inputsOf,
   passageModelOf,
 } from "./embedder.ts";
+import { meets, patchIndexed } from "./edits.ts";
 import { damaged, GroveIndexError } from "./errors.ts";
 import { unsupportedFormat } from "./index-format.ts";
 import { mediaSeconds } from "./hosted/media.ts";
@@ -118,6 +119,7 @@ import {
   VECTOR_TAG,
 } from "./indexer.ts";
 import type { IngestJobs, JobOptions } from "./ingest-jobs.ts";
+import type { IngestItem, QueuedFields } from "./ingest-ledger.ts";
 import { LanceStore } from "./lance-store.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
@@ -1564,13 +1566,14 @@ export class LocalIndex implements Index {
       if (!matchesFieldType(value, this.o.fields[field]))
         throw invalid(`Invalid or undeclared field "${field}".`, { field });
     }
-    return { patched: await this.mutateDocuments(selector, fields) };
+    const { changed, queued } = await this.mutateDocuments(selector, fields);
+    return { patched: changed, queued };
   }
 
   async remove(selector: RemoveSelector): Promise<RemoveResult> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
-    const removed = await this.mutateDocuments(selector);
-    return { removed, at: new Date().toISOString() };
+    const { changed, queued } = await this.mutateDocuments(selector);
+    return { removed: changed, queued, at: new Date().toISOString() };
   }
 
   /**
@@ -1651,67 +1654,87 @@ export class LocalIndex implements Index {
     });
   }
 
+  /**
+   * The indexed documents a write is for, and the open items of jobs that hold such a document. An
+   * item is judged by what was sent with it, and the write comes after it.
+   */
+  private async selectWrites(
+    selector: RemoveSelector,
+    remove: boolean,
+    candidates?: string[],
+  ): Promise<{ rows: SourceRow[]; items: IngestItem[] }> {
+    const rows = await this.selectDocuments(selector, remove, candidates);
+    // A removal by id, or of all, withdraws items whether or not it can say what they hold.
+    if (!(this.store instanceof LanceStore) || (remove && (isAll(selector) || !isFilter(selector))))
+      return { rows, items: [] };
+    const { IngestLedger } = await import("./ingest-ledger.ts");
+    const ids = isFilter(selector) ? candidates : (candidates ?? [selector as string[]].flat());
+    const open = await new IngestLedger(this.store).open(this.collection, ids && { ids });
+    const items = open.filter(({ operation, details }) => {
+      const { origin, fields } = (details as { input: QueuedFields }).input;
+      if (operation !== "put" || (remove && origin !== PUSH_ORIGIN)) return false;
+      if (!isFilter(selector)) return true;
+      return !!fields && meets(fields, selector.filter, this.o.fields);
+    });
+    if (!remove) return { rows, items };
+    // A document whose last write goes is gone, whatever the version before it held.
+    const last = new Map(open.map(({ id, sequence }) => [id, sequence]));
+    const listed = new Set(rows.map(({ path }) => path));
+    const gone = items.filter(
+      (item) => last.get(item.id) === item.sequence && !listed.has(item.id),
+    );
+    for await (const { held } of sourceBatches(this.store, this.collection, gone, ({ id }) => id))
+      rows.push(...[...held.values()].filter(({ origin }) => origin === PUSH_ORIGIN));
+    return { rows, items };
+  }
+
   private async mutateDocuments(
     selector: RemoveSelector,
     fields?: Record<string, FieldValue>,
-  ): Promise<number> {
+  ): Promise<{ changed: number; queued: number }> {
     const lock = await this.engine.acquireWriter();
     try {
-      const selected = await readForWrite(this.store, () =>
-        this.selectDocuments(selector, !fields),
-      );
-      if (selected.length === 0) await this.engine.assertNotElsewhere();
+      const selected = await readForWrite(this.store, () => this.selectWrites(selector, !fields));
+      const ids = [
+        ...new Set([
+          ...selected.rows.map(({ path }) => path),
+          ...selected.items.map(({ id }) => id),
+        ]),
+      ];
+      if (ids.length === 0) await this.engine.assertNotElsewhere();
+      const { IngestLedger } = await import("./ingest-ledger.ts");
       let changed = 0;
-      for (let i = 0; i < selected.length; i += SOURCE_BATCH) {
-        await publishCheckpoint(
-          i,
-          Math.min(i + SOURCE_BATCH, selected.length),
-          async (from, end) => {
-            let batch = selected.slice(from, end);
-            await writeBatch(this.store, async (recovered) => {
-              // Another writer may have changed both the match and its source since preflight.
-              if (recovered) {
-                batch = await this.selectDocuments(
-                  selector,
-                  !fields,
-                  batch.map((row) => row.path),
-                );
-              }
-              if (!batch.length) return;
-              const paths = batch.map((row) => row.path);
-              if (!fields) {
-                await this.store.removePaths(this.collection, paths);
-                await this.store.removeSources(this.collection, paths);
-                return;
-              }
-              const filter: FilterTerm[] = [
-                { field: "tree", op: "=", value: this.collection },
-                { field: "id", op: "in", value: paths },
-              ];
-              // The old digest includes the original fields. A subsequent put or sync must recheck them.
-              await this.store.putSources(
-                batch.map((source) => ({ ...source, meta: markOf(source.meta) })),
-              );
-              for await (const page of pages({ store: this.store, filter }, this.o.fields, {
-                vectors: true,
-              })) {
-                await this.store.upsert(
-                  page.map(({ row }) => ({
-                    ...(row as Row),
-                    fields: { ...row.fields, ...fields },
-                  })),
-                );
-              }
-            });
-            changed += batch.length;
-          },
-        );
+      let queued = 0;
+      for (let i = 0; i < ids.length; i += SOURCE_BATCH) {
+        await publishCheckpoint(i, Math.min(i + SOURCE_BATCH, ids.length), async (from, end) => {
+          const part = new Set(ids.slice(from, end));
+          let rows = selected.rows.filter(({ path }) => part.has(path));
+          let items = selected.items.filter(({ id }) => part.has(id));
+          await writeBatch(this.store, async (recovered) => {
+            // Another writer may have changed both the match and its source since preflight.
+            if (recovered)
+              ({ rows, items } = await this.selectWrites(selector, !fields, [...part]));
+            if (rows.length && !fields) {
+              const paths = rows.map((row) => row.path);
+              await this.store.removePaths(this.collection, paths);
+              await this.store.removeSources(this.collection, paths);
+            } else if (rows.length && fields)
+              await patchIndexed(this.store, this.collection, rows, fields, this.o.fields);
+            // In the same batch: a job would bring back what only one of the two had changed.
+            if (this.store instanceof LanceStore)
+              await new IngestLedger(this.store).amend(items, fields);
+          });
+          changed += rows.length;
+          queued += new Set(items.map(({ id }) => id)).size;
+        });
       }
+      if (queued) (await this.opened)?.stir();
       // A removal also withdraws a document a job has yet to index.
-      if (!fields && isAll(selector)) await this.supersedeAll();
-      else if (!fields && !isFilter(selector)) await this.supersede([selector as string[]].flat());
-      await this.upkeep(changed > 0, { removed: !fields && changed > 0 });
-      return changed;
+      if (!fields && isAll(selector)) queued += await this.supersedeAll();
+      else if (!fields && !isFilter(selector))
+        queued += await this.supersede([selector as string[]].flat());
+      await this.upkeep(changed > 0, { removed: !fields && changed + queued > 0 });
+      return { changed, queued };
     } finally {
       await lock.release();
     }
@@ -1788,19 +1811,21 @@ export class LocalIndex implements Index {
   }
 
   /** A write outside a job comes after everything jobs have yet to index for the same documents. */
-  private async supersede(ids: string[]): Promise<void> {
-    if (!(this.store instanceof LanceStore) || !ids.length) return;
+  private async supersede(ids: string[]): Promise<number> {
+    if (!(this.store instanceof LanceStore) || !ids.length) return 0;
     const { IngestLedger } = await import("./ingest-ledger.ts");
-    await new IngestLedger(this.store).supersede(this.collection, ids);
+    const queued = await new IngestLedger(this.store).supersede(this.collection, ids);
     (await this.opened)?.stir();
+    return queued;
   }
 
-  private async supersedeAll(): Promise<void> {
-    if (!(this.store instanceof LanceStore)) return;
+  private async supersedeAll(): Promise<number> {
+    if (!(this.store instanceof LanceStore)) return 0;
     const { IngestLedger } = await import("./ingest-ledger.ts");
-    await new IngestLedger(this.store).supersedeAll(this.collection);
+    const queued = await new IngestLedger(this.store).supersedeAll(this.collection);
     (await this.opened)?.stir();
     await this.store.clearBuiltFrom(this.collection);
+    return queued;
   }
 
   /**

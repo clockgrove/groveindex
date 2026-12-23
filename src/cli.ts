@@ -1052,10 +1052,10 @@ export function build(io: Io): Command {
             : ids;
           if (operation === "patch") {
             const r = await index.patch(selector, parseJsonOption("--fields", o.fields));
-            print(g, r, `patched: ${r.patched}`);
+            print(g, r, `patched: ${r.patched}${r.queued ? `, and ${r.queued} still queued` : ""}`);
           } else {
             const r = await index.remove(o.all ? { all: true } : selector);
-            print(g, r, `removed: ${r.removed}`);
+            print(g, r, `removed: ${r.removed}${r.queued ? `, and ${r.queued} still queued` : ""}`);
           }
         } finally {
           await closeIndex(index);

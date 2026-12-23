@@ -125,3 +125,23 @@ test("an error names the fields only to a key that may ask for them", async (t) 
     assert.match(full!.json!.error.hint!, /^Allowed fields: .*kind/);
   }
 });
+
+test("a key with a base filter takes back and patches nothing, queued or indexed", async (t) => {
+  const post = await serve(t);
+  const at = "/v1/indexes/one";
+  const documents = { id: "late", markdown: "words", fields: { kind: "visible" } };
+  const { json } = await post(`${at}/put`, { documents, job: true }, "full");
+  const { job } = json as unknown as { job: string };
+  assert.equal((await post(`${at}/jobs/${job}/pause`, {}, "full")).status, 200);
+  const filter = [{ field: "kind", op: "=", value: "visible" }];
+  for (const [op, body] of [
+    ["remove", { filter }],
+    ["remove", { ids: ["late", "visible"] }],
+    ["patch", { filter, fields: { kind: "hidden" } }],
+  ] as const) {
+    const { status, json } = await post(`${at}/${op}`, body);
+    assert.deepEqual([status, json?.error.code], [403, "forbidden"], op);
+  }
+  const taken = await post(`${at}/remove`, { filter }, "full");
+  assert.equal((taken.json as unknown as { queued: number }).queued, 1);
+});
