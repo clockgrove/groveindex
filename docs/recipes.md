@@ -167,6 +167,8 @@ If another writer holds the lease, the write fails with a retryable `store_locke
 
 On SIGTERM the server stops taking writes, lets the active write settle and releases its lease by expiring the object. This preserves the epoch for the next writer. A direct index close, crash or forced shutdown can leave a live lease. Expiry lets the next writer recover even if the previous one never released it.
 
+A write that fails while it is saved, for instance because the bucket keeps failing or refusing requests, gives up its lease without releasing it. Writes to the tenant then fail with `store_locked` until it expires, up to 60 seconds later. The next write finishes what was saved in part.
+
 Each takeover increments the lease epoch. Before changing tables, the writer records the intended changes and epoch in the tenant's S3 journal. A stalled writer can still finish one table commit after its last lease check, even after another writer takes over. On takeover, the new holder checks table versions against the journal's recorded versions and epochs, restores affected tables to their last confirmed versions and replays interrupted work. A late commit that lands after this check may remain until the next takeover.
 
 ### S3 write lease timing
