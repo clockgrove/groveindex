@@ -11,7 +11,9 @@
 import { randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
 import { cachePrefix } from "./embedder.ts";
-import { checkDeadline, readStart } from "./deadline.ts";
+import { halfMade } from "./half-made.ts";
+import { s3Root } from "./lease.ts";
+import { checkDeadline, publishChanges, readStart } from "./deadline.ts";
 import { fingerprint, type Removal, type RemovalStatus, removalStatus } from "./removal.ts";
 import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
@@ -106,11 +108,21 @@ export function setCacheLimit(bytes: number | undefined): void {
 /** The limit in force now. */
 export const cacheLimit = (): number => limitSetting ?? defaultCacheLimit();
 
+/** The part of the cache limit that is for indexes. */
+const indexCacheLimit = (limit = cacheLimit()): number => Math.floor((limit * 3) / 4);
+
+/** What LanceDB's caches may hold, and hold now. */
+export const cacheUse = () => ({
+  index: indexCacheLimit(),
+  metadata: cacheLimit() - indexCacheLimit(),
+  used: Number(shared?.session.sizeBytes() ?? 0),
+});
+
 /** One session for the process: three quarters of the limit for the index cache, the rest for metadata. */
 function sharedSession(lancedb: typeof Lance): Lance.Session {
   const limit = cacheLimit();
   if (shared?.limit !== limit || shared.lancedb !== lancedb) {
-    const index = Math.floor((limit * 3) / 4);
+    const index = indexCacheLimit(limit);
     shared = {
       limit,
       lancedb,
@@ -253,6 +265,11 @@ const MEDIA_KINDS: readonly string[] = ["image", "audio", "video"];
  */
 const VECTOR_INDEX_ROWS = 10_000;
 /**
+ * The same for a bucket, where a search without an index reads every vector from it, each time.
+ * LanceDB's cache holds an index but not a column.
+ */
+const BUCKET_VECTOR_INDEX_ROWS = 256;
+/**
  * How much of a vector index a search reads, from 0 to 1. On 100,000 real passages this found every
  * one of the ten nearest for 400 questions (docs/bench.md), and takes little longer than less.
  */
@@ -261,18 +278,43 @@ const SEARCH_EFFORT = 0.9;
 /** A smaller table of a bucket is read whole faster than through an index of ids. */
 const SCALAR_INDEX_ROWS = 1000;
 
+/** The columns of a `RowName`. */
+const NAME_COLUMNS = ["key", "tree", "id", "path", "view", "viewKind"] as const;
+
 /** How many small files a table gathers before they are merged. Each write adds one. */
 const SMALL_FILES = 32;
+/**
+ * The same in a bucket, where a lookup opens each of them with requests of its own. A merge also
+ * writes the table's text and scalar indexes again, so a larger table gathers more, up to
+ * `SMALL_FILES`.
+ */
+const BUCKET_SMALL_FILES = 8;
+const BUCKET_ROWS_PER_FILE = 4096;
+const bucketSmallFiles = (rows: number) =>
+  Math.min(SMALL_FILES, Math.max(BUCKET_SMALL_FILES, rows / BUCKET_ROWS_PER_FILE));
 
 /** Each write to a folder adds a part to a vector index. A search reads them all, so past this many it is built again. */
 const INDEX_PARTS = 32;
 
+/** The rows that may always wait outside an index, however small it is. */
+const WAITING_ROWS = 1000;
 /**
- * Whether an index has fallen behind: the rows outside it pass a quarter of those in it. Searches
+ * The same in a bucket, where each search reads the waiting rows again, and the share of the indexed
+ * rows that may wait in a larger table. Bringing the indexes up to date adds a part to a vector
+ * index, and past `INDEX_PARTS` it is built again.
+ */
+const BUCKET_WAITING_ROWS = 256;
+const BUCKET_WAITING_SHARE = 1 / 128;
+
+/**
+ * Whether an index has fallen behind: the rows outside it pass a share of those in it. Searches
  * compare those rows one by one, so they are found all the same.
  */
-const behind = (stats: { numIndexedRows: number; numUnindexedRows: number }) =>
-  stats.numUnindexedRows > Math.max(1000, stats.numIndexedRows / 4);
+const behind = (
+  stats: { numIndexedRows: number; numUnindexedRows: number },
+  waiting = WAITING_ROWS,
+  share = 1 / 4,
+) => stats.numUnindexedRows > Math.max(waiting, stats.numIndexedRows * share);
 
 /** Whether a filter names the rows it wants, so few that comparing each is fastest. */
 const named = (filter: FilterTerm[] = []) =>
@@ -512,6 +554,65 @@ export class LanceStore implements Store {
       signal?.throwIfAborted();
       await this.table(name, "read");
     }
+    this.warmed = true;
+    // Only a faster start: a search reads what is missing itself, and says so if it cannot.
+    await this.prewarm().catch(() => {});
+  }
+
+  /** Whether this store was asked to be fast before its first search, as a server's is. */
+  private warmed = false;
+  private prewarming?: Promise<void>;
+  private prewarmAgain = false;
+  /** The files of the indexes a search ranks with, when they were last loaded. */
+  indexBytes?: { text: number; vectors: number };
+
+  /**
+   * Loads the indexes a search ranks with into LanceDB's cache, the text's first. One that does not
+   * fit beside those before it is left out, as loading it would push them out again.
+   */
+  private async prewarm(): Promise<void> {
+    const name = this.layout.rowsName;
+    if (!(await this.table(name, "read"))) return;
+    // Its own handle: a write moves or closes the shared one.
+    const t = await (await this.connection()).openTable(name);
+    try {
+      const vectors = this.layout.spaces.map((s) => s.column);
+      const indices = (await t.listIndices()).filter(
+        ({ columns: [column] }) => column === "_searchText" || vectors.includes(column!),
+      );
+      const text = ({ columns }: Lance.IndexConfig) => columns[0] === "_searchText";
+      const bytes = (of: Lance.IndexConfig[]) => of.reduce((n, i) => n + (i.sizeBytes ?? 0), 0);
+      this.indexBytes = {
+        text: bytes(indices.filter(text)),
+        vectors: bytes(indices.filter((i) => !text(i))),
+      };
+      let left = indexCacheLimit();
+      for (const index of indices.sort((a, b) => Number(text(b)) - Number(text(a)))) {
+        const size = index.sizeBytes ?? 0;
+        if (size > left) continue;
+        left -= size;
+        checkDeadline();
+        await t.prewarmIndex(index.name);
+      }
+    } finally {
+      t.close();
+    }
+  }
+
+  /** Loads changed indexes beside the reads and writes. Without it the next search reads them itself. */
+  private prewarmSoon(): void {
+    if (!this.remote || !this.warmed) return;
+    this.prewarmAgain = true;
+    this.prewarming ??= (async () => {
+      while (this.prewarmAgain && this.warmed) {
+        this.prewarmAgain = false;
+        try {
+          // A caller that stops waiting does not stop this.
+          await publishChanges(() => this.prewarm());
+        } catch {}
+      }
+      this.prewarming = undefined;
+    })();
   }
 
   private async connection(): Promise<Lance.Connection> {
@@ -546,7 +647,14 @@ export class LanceStore implements Store {
     if (this.remote && names.includes(FORMAT_TABLE))
       return this.look(FORMAT_TABLE, async () => {
         await this.latest(FORMAT_TABLE);
-        return checkFormat(await this.connection(), false, this.tables);
+        try {
+          return await checkFormat(await this.connection(), false, this.tables);
+        } catch (error) {
+          // The first write makes this table before any other.
+          const { cause } = error as Error;
+          if (names.length === 1 && (await this.halfMade(cause, FORMAT_TABLE))) return undefined;
+          throw error;
+        }
       });
     if (names.includes(FORMAT_TABLE))
       return checkFormat(await this.connection(), mode !== "read", this.tables);
@@ -672,7 +780,14 @@ export class LanceStore implements Store {
       if (this.tables.has(common)) this.look(common, () => this.latest(common)).catch(() => {});
     await this.guard(mode);
     checkDeadline();
-    if ((await this.tableNames()).includes(name)) return open();
+    if ((await this.tableNames()).includes(name))
+      try {
+        return await open();
+      } catch (error) {
+        if (mode === "write") throw error;
+        // Its writer may have gone on since: then the table opens now.
+        if (!(await this.halfMade(error, name))) return await open();
+      }
     checkDeadline();
     this.tables.delete(name);
     if (name === this.layout.rowsName) this.stored.clear();
@@ -680,8 +795,18 @@ export class LanceStore implements Store {
     return undefined;
   }
 
+  private async halfMade(error: unknown, name: string): Promise<boolean> {
+    if (!this.remote) return false;
+    const root = s3Root(this.dir, this.storageOptions ?? {});
+    try {
+      return await halfMade(error, name, root);
+    } finally {
+      root.client.destroy();
+    }
+  }
+
   private scalarColumns(name: string, layout = this.layout): string[] {
-    if (name === layout.rowsName) return ["tree", "key", "id", "uri", "path", "sha256"];
+    if (name === layout.rowsName) return ["tree", "key", "id", "uri", "path", "sha256", "viewKind"];
     if (name === layout.sourcesName) return ["tree", "path", "origin"];
     if (name === "vectors" || name === "jobs") return ["embedder", "sha256"];
     if (name === "ingest") return ["job", "sequence", "id", "state", "open"];
@@ -759,7 +884,13 @@ export class LanceStore implements Store {
     const { table: name, kind, payload } = step;
     const db = await this.connection();
     // An interrupted write can have made the table already.
-    if (kind === "create" && (await db.tableNames()).includes(name)) return false;
+    if (kind === "create" && (await db.tableNames()).includes(name))
+      try {
+        (await db.openTable(name)).close();
+        return false;
+      } catch (error) {
+        if (!(await this.halfMade(error, name))) throw error;
+      }
     if (name === FORMAT_TABLE) return applyFormat(db, step, guard);
     // Another collection can take over this tenant while the original batch is pending.
     const layout = origin ? tableLayout(origin) : this.layout;
@@ -798,8 +929,11 @@ export class LanceStore implements Store {
         if (prune !== undefined) {
           guard();
           await pruneTable(t, prune);
-        } else if (Object.keys(step).length) await this.rework(t, step as Rework, guard);
-        else await this.maintain(t, name, guard, layout);
+        } else if (Object.keys(step).length) {
+          await this.rework(t, step as Rework, guard);
+          if ("index" in step && name === this.layout.rowsName) this.prewarmSoon();
+        } else if (await this.maintain(t, name, guard, layout))
+          if (name === this.layout.rowsName) this.prewarmSoon();
       } else throw new Error("Invalid Lance commit operation");
       return await t.version();
     } finally {
@@ -813,7 +947,8 @@ export class LanceStore implements Store {
 
   /** The vector columns of the rows that are due an index: a first one, or one built again. */
   private async vectorsDue(t: Lance.Table, layout = this.layout): Promise<string[]> {
-    if ((await t.countRows()) < VECTOR_INDEX_ROWS) return [];
+    const least = this.remote ? BUCKET_VECTOR_INDEX_ROWS : VECTOR_INDEX_ROWS;
+    if ((await t.countRows()) < least) return [];
     const indices = await t.listIndices();
     const due: string[] = [];
     for (const { column } of layout.spaces) {
@@ -821,8 +956,8 @@ export class LanceStore implements Store {
       const stats = index && (await t.indexStats(index.name));
       if (
         stats
-          ? (stats.numIndices ?? 1) > INDEX_PARTS || behind(stats)
-          : (await t.countRows(`${column} IS NOT NULL`)) >= VECTOR_INDEX_ROWS
+          ? (stats.numIndices ?? 1) > INDEX_PARTS || (!this.remote && behind(stats))
+          : (await t.countRows(`${column} IS NOT NULL`)) >= least
       )
         due.push(column);
     }
@@ -832,19 +967,21 @@ export class LanceStore implements Store {
   /**
    * Makes the indexes a table lacks, and brings the others up to date and merges its small files
    * once enough of either has gathered. In a bucket it never deletes a version: a write that was
-   * interrupted goes back to the one before it.
+   * interrupted goes back to the one before it. Answers whether it changed an index or a file.
    */
   private async maintain(
     t: Lance.Table,
     name: string,
     guard: () => void,
     layout = this.layout,
-  ): Promise<void> {
+  ): Promise<boolean> {
     const count = await t.countRows();
-    if (!count) return;
+    if (!count) return false;
+    let made = false;
     const { Index } = this.m.lancedb;
     const make: Lance.Table["createIndex"] = (...args) => {
       guard();
+      made = true;
       return t.createIndex(...args);
     };
     const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
@@ -852,22 +989,25 @@ export class LanceStore implements Store {
       await make("_searchText", { config: Index.fts(FULL_TEXT) });
     if (count >= SCALAR_INDEX_ROWS)
       for (const column of this.scalarColumns(name, layout))
-        if (!have.has(column)) await make(column, { config: Index.btree() });
+        if (!have.has(column)) await make(column, { config: this.indexOf(column) });
     if (name === layout.rowsName)
       for (const column of await this.vectorsDue(t, layout))
         await make(column, { config: this.vectorIndex(), replace: true });
     const files = async () => (await t.stats()).fragmentStats.numFragments;
     // Merged files count as small too, so what counts is how many came since the last merge.
     const merged = this.mergedFiles.get(name) ?? Math.ceil(count / FRAGMENT_ROWS);
-    let due = (await files()) > merged + SMALL_FILES;
+    let due = (await files()) > merged + (this.remote ? bucketSmallFiles(count) : SMALL_FILES);
     for (const { name: index } of due ? [] : await t.listIndices()) {
       const stats = await t.indexStats(index);
-      due ||= stats !== undefined && behind(stats);
+      due ||=
+        stats !== undefined &&
+        (this.remote ? behind(stats, BUCKET_WAITING_ROWS, BUCKET_WAITING_SHARE) : behind(stats));
     }
-    if (!due) return;
+    if (!due) return made;
     guard();
     await compact(t, false, this.remote ? 0 : undefined);
     this.mergedFiles.set(name, await files());
+    return true;
   }
 
   /** How many files each table had after its last merge, as far as this process knows. */
@@ -915,13 +1055,16 @@ export class LanceStore implements Store {
     const schema = rows ? await t.schema() : this.schemas(name);
     const data = this.m.lancedb.makeArrowTable(records, { schema });
     await merge(t, on, replaces).execute(data);
-    if (name === "ingest") return this.maintain(t, name, () => {});
+    if (name === "ingest") {
+      await this.maintain(t, name, () => {});
+      return;
+    }
     // Train on the first write. A cache write can outlive an interrupted indexing batch.
     const columns = this.scalarColumns(name);
     if (columns.length === 0) return;
     const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
     for (const column of columns) {
-      if (!have.has(column)) await t.createIndex(column, { config: this.m.lancedb.Index.btree() });
+      if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
     }
     if (have.size > 0 && (name === "jobs" || name === "vectors")) await compact(t, true);
   }
@@ -1081,7 +1224,7 @@ export class LanceStore implements Store {
     const t = await this.table(this.layout.rowsName, "read");
     if (!t) return;
     const where = compileFilter(filter, this.layout.fields, await this.missing(t));
-    const query = t.query().select(["key", "tree", "id", "path", "view", "viewKind"]);
+    const query = t.query().select([...NAME_COLUMNS]);
     for await (const batch of where ? query.where(where) : query) {
       checkDeadline();
       const column = (name: string) => batch.getChild(name)?.toArray() as unknown as string[];
@@ -1104,12 +1247,17 @@ export class LanceStore implements Store {
     }
   }
 
-  /** The columns a read of rows takes: the vectors only when it asked for them. */
+  /**
+   * The columns a read of rows takes. The vectors, and the words the text index holds for a row, are
+   * for writing it again: only a read that asked for vectors takes them.
+   */
   private columns(missing: string[], vectors = false): string[] {
     const names = this.schemas(this.layout.rowsName)
       .fields.map((f) => f.name)
       .filter((n) => !missing.includes(n));
-    return vectors ? names : names.filter((n) => !n.startsWith(VECTOR_COLUMN_PREFIX));
+    return vectors
+      ? names
+      : names.filter((n) => n !== "_searchText" && !n.startsWith(VECTOR_COLUMN_PREFIX));
   }
 
   /** Declared fields the rows are known to have a column for, so that a search need not ask. */
@@ -1176,7 +1324,9 @@ export class LanceStore implements Store {
     checkDeadline();
     if (!t) return [];
     const missing = await this.missing(t);
-    const columns = this.columns(missing, q.vectors);
+    const columns = q.names
+      ? [...NAME_COLUMNS, ...(q.fields ?? []).filter((name) => !missing.includes(name))]
+      : this.columns(missing, q.vectors);
     const where = [
       q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
       compileFilter(q.filter ?? [], this.layout.fields, missing),
@@ -1484,19 +1634,30 @@ export class LanceStore implements Store {
     if (keys.length === 0) return [];
     const wanted = new Set(keys.map((k) => `${k.sha256}\0${k.view}`));
     const shas = [...new Set(keys.map((k) => k.sha256))];
-    const found = await this.select(
-      "vectors",
-      `embedder = ${sqlString(embedder)} AND sha256 IN (${sqlList(shas)})`,
-    );
-    return found
-      .filter((o) => wanted.has(`${o.sha256 as string}\0${o.view as string}`))
-      .map((o) => ({
-        sha256: o.sha256 as string,
-        view: o.view as string,
-        vec: Float32Array.from(
-          (o.vec as { toArray(): ArrayLike<number> }).toArray() as ArrayLike<number>,
-        ),
-      }));
+    const t = await this.table("vectors", "read");
+    if (!t) return [];
+    checkDeadline();
+    const where = `embedder = ${sqlString(embedder)} AND sha256 IN (${sqlList(shas)})`;
+    const asked = (o: Record<string, unknown>) => wanted.has(`${o.sha256}\0${o.view}`);
+    // The names first: a filter reads every column it is asked for, for all rows outside an index.
+    const names = await t.query().where(where).select(["sha256", "view"]).withRowId().toArray();
+    const ids = names.filter(asked).map((o) => o._rowid as bigint);
+    if (!ids.length) return [];
+    checkDeadline();
+    const columns = ["sha256", "view", "vec"];
+    let found: Record<string, unknown>[] = await t.takeRowIds(ids).select(columns).toArray();
+    // A merge in between moves rows, and an id that no longer stands is left out.
+    if (found.length < ids.length) {
+      checkDeadline();
+      found = (await t.query().where(where).select(columns).toArray()).filter(asked);
+    }
+    return found.map((o) => ({
+      sha256: o.sha256 as string,
+      view: o.view as string,
+      vec: Float32Array.from(
+        (o.vec as { toArray(): ArrayLike<number> }).toArray() as ArrayLike<number>,
+      ),
+    }));
   }
 
   async cacheVectors(embedder: string, vectors: CachedVector[]): Promise<void> {
@@ -1705,6 +1866,31 @@ export class LanceStore implements Store {
       (k) => `(sha256 = ${sqlString(k.sha256)} AND view = ${sqlString(k.view)})`,
     );
     await this.deleteFrom("jobs", `embedder = ${sqlString(embedder)} AND (${pairs.join(" OR ")})`);
+  }
+
+  /** The tables of a bucket whose upkeep a write has made due, the longest waiting first. */
+  private readonly untended = new Set<string>();
+
+  /** Makes the upkeep of a bucket's tables due, for `upkeep` to do. The rows come last: only searches read them. */
+  tendSoon(): void {
+    const { rowsName, sourcesName, builtName } = this.layout;
+    for (const table of ["ingest", sourcesName, "vectors", "jobs", builtName, rowsName])
+      this.untended.add(table);
+  }
+
+  /** Does the upkeep that is due, one table at a time. Stops when `pause` says so, and answers whether some is left. */
+  async upkeep(pause: () => boolean): Promise<boolean> {
+    if (!this.untended.size) return false;
+    const names = await this.tableNames();
+    for (const table of this.untended) {
+      this.untended.delete(table);
+      if (names.includes(table))
+        await this.remote!.batch(async (steps) => {
+          steps.push({ table, kind: "upkeep", payload: null });
+        });
+      if (pause()) break;
+    }
+    return this.untended.size > 0;
   }
 
   /**
@@ -2329,6 +2515,7 @@ export class LanceStore implements Store {
 
   /** Closes the open tables and the connection. */
   close(): void {
+    this.warmed = false;
     this.remote?.close();
     for (const opened of [...this.tables.values(), this.db]) {
       try {

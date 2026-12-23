@@ -269,7 +269,7 @@ export class Tenant {
     for (const index of this.indexes.values()) {
       if (!(index instanceof LocalIndex) || !index.leasedStore) continue;
       let due = false;
-      index.afterWrite = () => {
+      const soon = () => {
         if (due) return;
         due = true;
         const work = () => {
@@ -277,10 +277,16 @@ export class Tenant {
           return tended(index, { written: true, pause });
         };
         // The write stands. What goes wrong here, a later one does.
-        this.queued(work, index).catch(() => {
-          due = false;
-        });
+        this.queued(work, index).then(
+          (left) => {
+            if (left && !this.stopped) soon();
+          },
+          () => {
+            due = false;
+          },
+        );
       };
+      index.afterWrite = soon;
     }
     // Collections opened apart each count the writes that went through them.
     const kept = new Map<unknown, LocalIndex>();
@@ -376,6 +382,16 @@ export class Tenant {
     const [jobs] = this.working.values();
     const [lease, backlog] = await Promise.all([store?.lease(), jobs?.backlog()]);
     return { lease, backlog };
+  }
+
+  /** The files of the indexes searches rank with, over every collection. */
+  indexBytes() {
+    const sum = { text: 0, vectors: 0 };
+    for (const { indexBytes } of this.stores) {
+      sum.text += indexBytes?.text ?? 0;
+      sum.vectors += indexBytes?.vectors ?? 0;
+    }
+    return sum;
   }
 
   /** The queue a write to this collection goes through; none for a store that keeps no ledger. */
