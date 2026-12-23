@@ -1861,6 +1861,26 @@
             },
             "required": ["by"]
           },
+          "spacesLeftOut": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "space": {
+                  "type": "string"
+                },
+                "input": {
+                  "type": "string",
+                  "enum": ["words", "example"]
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": ["query", "setting", "not_asked", "read_only"]
+                }
+              },
+              "required": ["space", "input", "reason"]
+            }
+          },
           "fresh": {
             "type": "boolean"
           },

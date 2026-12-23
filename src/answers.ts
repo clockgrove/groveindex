@@ -111,6 +111,15 @@ const find: z.ZodType<FindResult> = z.object({
   hits: z.array(hit),
   nextCursor: z.string().optional(),
   reranked: z.object({ by: z.string(), error: z.string().optional() }).optional(),
+  spacesLeftOut: z
+    .array(
+      z.object({
+        space: z.string(),
+        input: z.enum(["words", "example"]),
+        reason: z.enum(["query", "setting", "not_asked", "read_only"]),
+      }),
+    )
+    .optional(),
   fresh: z.boolean(),
   indexes: z.array(indexFreshness),
   merge: z

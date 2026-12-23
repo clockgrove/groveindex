@@ -3,9 +3,11 @@ import { after, describe, it, mock } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { CANARY_TEXT } from "../src/canary.ts";
+import { GroveIndexClient } from "../src/client.ts";
 import { type Index, pendingSource, syncSource } from "../src/contract.ts";
 import { hostedEmbedder } from "../src/hosted/embedder.ts";
 import type { RouteClient, RouteFactory, RouteName } from "../src/hosted/route.ts";
+import { createKey, startServer } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
 import { createMcpServer } from "../src/mcp.ts";
 import type { Source } from "../src/source.ts";
@@ -76,7 +78,7 @@ function recording() {
   return { calls, state, factory, reset: () => calls.splice(0) };
 }
 
-describe("a hosted space embeds a query only when asked", () => {
+describe("what a search sends to a hosted space", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
   after(async () => {
@@ -91,6 +93,7 @@ describe("a hosted space embeds a query only when asked", () => {
     rec: ReturnType<typeof recording>,
     inputs?: ("text" | "image" | "audio" | "video")[],
     countTokens?: (text: string) => number,
+    embedWords?: boolean,
   ) {
     const dir = await tempDir("embed-query");
     dirs.push(dir);
@@ -107,25 +110,95 @@ describe("a hosted space embeds a query only when asked", () => {
       },
       { factory: rec.factory },
     );
-    const index = await LocalIndex.open({ dir, collection: "c", embedder, fields: {} });
+    const index = await LocalIndex.open({
+      dir,
+      collection: "c",
+      embedder,
+      fields: {},
+      ...(embedWords !== undefined && { embedWords }),
+    });
     locals.push(index);
     return index;
   }
 
-  async function built() {
+  async function built(embedWords?: boolean) {
     const rec = recording();
-    const index = await open("openai", "openai", "text-embedding-3-large", rec);
+    const index = await open(
+      "openai",
+      "openai",
+      "text-embedding-3-large",
+      rec,
+      undefined,
+      undefined,
+      embedWords,
+    );
     await syncSource(index, textSource(TEXTS));
     rec.reset();
     return { rec, index };
   }
 
-  it("sends nothing without embedQuery and falls back to full text", async () => {
+  it("sends nothing with embedQuery false, falls back to full text and names the space", async () => {
     const { rec, index } = await built();
-    const r = await index.find({ words: "lantern" });
+    const r = await index.find({ words: "lantern", embedQuery: false });
     assert.equal(rec.calls.length, 0);
     assert.equal(r.hits[0]?.id, "lantern");
     assert.ok(r.hits[0]?.signals.some((s) => s.signal === "words-fulltext"));
+    const space = (await index.describe()).spaces[0]?.id as string;
+    assert.deepEqual(r.spacesLeftOut, [{ space, input: "words", reason: "query" }]);
+  });
+
+  it("sends the words once for a plain find and leaves nothing out", async () => {
+    const { rec, index } = await built();
+    const r = await index.find({ words: "lantern" });
+    assert.deepEqual(rec.calls, [{ kind: "text", items: 1 }]);
+    assert.equal(r.hits[0]?.id, "lantern");
+    assert.equal(r.spacesLeftOut, undefined);
+  });
+
+  it("sends nothing for a plain find when the index has embedWords false", async () => {
+    const { rec, index } = await built(false);
+    const space = (await index.describe()).spaces[0]?.id as string;
+    const r = await index.find({ words: "lantern" });
+    assert.equal(rec.calls.length, 0);
+    assert.deepEqual(r.spacesLeftOut, [{ space, input: "words", reason: "setting" }]);
+    const asked = await index.find({ words: "lantern", embedQuery: true });
+    assert.deepEqual(rec.calls, [{ kind: "text", items: 1 }]);
+    assert.equal(asked.spacesLeftOut, undefined);
+  });
+
+  it("sends an image example to a hosted space only with embedQuery", async () => {
+    const rec = recording();
+    const index = await open("cohere", "cohere", "embed-v5.0-pro", rec, ["text", "image"]);
+    await syncSource(index, imageSource(["a", "b"]));
+    rec.reset();
+    const other = Buffer.from("never indexed").toString("base64");
+    await assert.rejects(index.find({ like: { image: other } }), { code: "invalid_input" });
+    assert.equal(rec.calls.length, 0);
+    const known = Buffer.from("a").toString("base64");
+    const r = await index.find({ like: { image: known } });
+    assert.equal(rec.calls.length, 0);
+    assert.equal(r.hits[0]?.id, "a");
+  });
+
+  it("sends a plain find's words once over HTTP and names a space left out", async () => {
+    const { rec, index } = await built();
+    const key = createKey({ scope: "read", label: "t" });
+    const server = await startServer({ indexes: [index], keys: [key.entry] });
+    try {
+      const client = new GroveIndexClient({ url: server.url, key: key.secret, collection: "c" });
+      const plain = await client.find({ words: "lantern" });
+      assert.deepEqual(rec.calls, [{ kind: "text", items: 1 }]);
+      assert.equal(plain.spacesLeftOut, undefined);
+      rec.reset();
+      const off = await client.find({ words: "lantern", embedQuery: false });
+      assert.equal(rec.calls.length, 0);
+      assert.deepEqual(
+        off.spacesLeftOut?.map((l) => l.reason),
+        ["query"],
+      );
+    } finally {
+      await server.close();
+    }
   });
 
   it("sends the words once with embedQuery", async () => {
@@ -135,7 +208,7 @@ describe("a hosted space embeds a query only when asked", () => {
     assert.equal(r.hits[0]?.id, "lantern");
   });
 
-  it("the MCP find tool sends only with embedQuery", async () => {
+  it("the MCP find tool sends the words unless embedQuery is false", async () => {
     const { rec, index } = await built();
     const server = createMcpServer({ folder: ".", index: async () => index as Index });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -144,10 +217,21 @@ describe("a hosted space embeds a query only when asked", () => {
     const tool = (await client.listTools()).tools.find((t) => t.name === "find");
     const flag = ((tool?.inputSchema.properties ?? {}) as Record<string, { description?: string }>)
       .embedQuery;
-    assert.match(flag?.description ?? "", /sends it to that service/);
+    assert.match(flag?.description ?? "", /sends nothing to one/);
 
     await client.callTool({ name: "find", arguments: { words: "lantern" } });
+    assert.deepEqual(rec.calls, [{ kind: "text", items: 1 }]);
+    rec.reset();
+    const off = await client.callTool({
+      name: "find",
+      arguments: { words: "lantern", embedQuery: false },
+    });
     assert.equal(rec.calls.length, 0);
+    const left = (off.structuredContent as { spacesLeftOut?: { reason: string }[] }).spacesLeftOut;
+    assert.deepEqual(
+      left?.map((l) => l.reason),
+      ["query"],
+    );
     await client.callTool({ name: "find", arguments: { words: "lantern", embedQuery: true } });
     assert.equal(rec.calls.length, 1);
     await client.close();
@@ -170,7 +254,10 @@ describe("a hosted space embeds a query only when asked", () => {
         (e: Error & { details?: unknown }) => e,
       );
       seen.push(String(direct.message), JSON.stringify(direct.details ?? {}), String(direct.stack));
-      for (const args of [{ words: "lantern", embedQuery: true }, { words: "lantern" }]) {
+      for (const args of [
+        { words: "lantern", embedQuery: true },
+        { words: "lantern", embedQuery: false },
+      ]) {
         const r = await client.callTool({ name: "find", arguments: args });
         seen.push(JSON.stringify(r));
       }

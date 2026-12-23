@@ -309,7 +309,12 @@ export interface FindQuery extends ReadOptions {
   where?: string | string[];
   filter?: FilterTerm[];
   limit?: number;
-  /** Embed the query with a hosted embedder, which sends it to that service; off by default. */
+  /**
+   * `true`: every space embeds the words and any example picture or recording, sending them to a
+   * hosted service. `false`: no hosted (paid) space embeds anything at query time. Absent: every
+   * space embeds the words unless the index's `embedWords` is false; an example picture or
+   * recording is never sent to a hosted space, which answers from a stored vector found by content hash.
+   */
   embedQuery?: boolean;
 }
 
@@ -495,6 +500,14 @@ export interface IndexFreshness {
   spaces?: { id: string; revision: string }[];
 }
 
+/** A space that ranked nothing for part of a search, and why. */
+export interface SpaceLeftOut {
+  space: string;
+  input: "words" | "example";
+  /** `query`: the query said `embedQuery: false`; `setting`: the index or server turned off embedding a search's words; `not_asked`: an example picture or recording is sent to a hosted space only with `embedQuery: true`, and the space holds no vector for it; `read_only`: the space sends under retention "provider-terms" and this read-only index cannot record that. */
+  reason: "query" | "setting" | "not_asked" | "read_only";
+}
+
 export interface FindResult {
   /** Internal paging information for findAcross. Only unranked results have a total. */
   merge?: { limit: number; total?: number };
@@ -502,6 +515,8 @@ export interface FindResult {
   hits: IndexHit[];
   /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
   reranked?: { by: string; error?: string };
+  /** Spaces that ranked nothing for part of the search; absent when none was left out. */
+  spacesLeftOut?: SpaceLeftOut[];
   fresh: boolean;
   indexes: IndexFreshness[];
 }
@@ -875,6 +890,11 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   );
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
+  const leftOut = new Map<string, SpaceLeftOut>();
+  for (const r of results)
+    for (const l of r.spacesLeftOut ?? [])
+      leftOut.set(JSON.stringify([l.space, l.input, l.reason]), l);
+  const left = leftOut.size > 0 ? { spacesLeftOut: [...leftOut.values()] } : {};
 
   if (query.limit === undefined) {
     const effective = Math.min(limit, ...results.map((r) => r.merge?.limit ?? limit));
@@ -913,6 +933,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
             results.slice(at + 1).some((r) => r.hits.length);
           return {
             hits,
+            ...left,
             fresh,
             indexes: freshness,
             ...(more && { nextCursor: String(page.offset + hits.length) }),
@@ -926,7 +947,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
         });
       }
     }
-    return { hits, fresh, indexes: freshness };
+    return { hits, ...left, fresh, indexes: freshness };
   }
 
   const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
@@ -964,7 +985,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
         };
       });
     }
-    return { ...found, fresh, indexes: freshness };
+    return { ...found, ...left, fresh, indexes: freshness };
   };
   const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
 
