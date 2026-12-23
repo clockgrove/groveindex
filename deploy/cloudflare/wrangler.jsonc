@@ -14,6 +14,8 @@
       "image": "./Dockerfile",
       // The full image needs standard-2. The slim image also fits basic.
       "instance_type": "standard-2",
+      // Where the Container runs. Name the region the bucket is in.
+      "constraints": { "regions": ["ENAM"] },
       // One server writes one index.
       "max_instances": 1
     }
@@ -22,7 +24,8 @@
     "bindings": [{ "name": "SERVER", "class_name": "GroveIndexServer" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroveIndexServer"] }],
-  // Created by the deploy if missing. The Container reaches it by its S3 address, below.
+  // Created by the deploy if missing, in the region nearest to whoever deploys. The Container reaches
+  // it by its S3 address, below.
   "r2_buckets": [{ "binding": "INDEX", "bucket_name": "groveindex" }],
   "vars": {
     // How long the Container stays up after its last request: 30s, 10m, 1h.
