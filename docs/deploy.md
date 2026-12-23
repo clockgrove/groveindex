@@ -75,15 +75,34 @@ Every setting above is a variable in `wrangler.jsonc`, and every secret is liste
 
 ```sh
 npm install
+npx wrangler r2 bucket create groveindex --location enam   # see "Choose a region"
 cp .dev.vars.example secrets.env   # then fill it in
 npx wrangler deploy --secrets-file secrets.env
 ```
 
-The deploy creates the bucket, the Durable Object and the Container. It needs no dashboard, and running it again updates them.
+The deploy creates the Durable Object and the Container. It needs no dashboard, and running it again updates them.
+
+The Worker checks the key or token of every request before it passes it on, so only their holders can start the Container and keep it up. Without one the answer is 401.
+
+### Choose a region
+
+Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names eastern North America. For another region, change both before the first deploy:
+
+| Region                | Bucket's `--location` | Container's `regions` |
+| --------------------- | --------------------- | --------------------- |
+| Eastern North America | `enam`                | `["ENAM"]`            |
+| Western North America | `wnam`                | `["WNAM"]`            |
+| Western Europe        | `weur`                | `["WEUR"]`            |
+| Eastern Europe        | `eeur`                | `["EEUR"]`            |
+| Asia-Pacific          | `apac`                | `["APAC"]`            |
+
+`regions` is under `constraints` in `wrangler.jsonc`. A bucket keeps the region it was created in, and Cloudflare takes `--location` as a wish. To see where it is, run `npx wrangler r2 bucket info groveindex`.
+
+The button below makes the bucket in the region nearest to you. After it, look where the bucket is, set `regions` to match in the repository it made, and deploy again.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
 
-The Worker checks the key or token of every request before it passes it on, so only their holders can start the Container and keep it up. Without one the answer is 401.
+### The Container
 
 Three settings are about the Container:
 
