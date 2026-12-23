@@ -29,7 +29,13 @@ import {
 } from "./index-format.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { sha256Hex } from "./source.ts";
-import { checkFields, FIXED_COLUMNS, resetOriginPaths, VECTOR_COLUMN_PREFIX } from "./store.ts";
+import {
+  checkFields,
+  FIXED_COLUMNS,
+  type FilterTerm,
+  resetOriginPaths,
+  VECTOR_COLUMN_PREFIX,
+} from "./store.ts";
 import { HEARD, heardMark } from "./transcriber.ts";
 import { compileFilter } from "./where.ts";
 import type {
@@ -163,6 +169,33 @@ const FRAGMENT_ROWS = 8192;
 const KEEP_VERSIONS_MS = 10 * 60_000;
 
 /**
+ * The vectors a column holds before it gets a vector index. A search compares fewer than this one
+ * by one, which is as fast and misses nothing.
+ */
+const VECTOR_INDEX_ROWS = 10_000;
+/**
+ * How much of a vector index a search reads, from 0 to 1. On 100,000 real passages this found every
+ * one of the ten nearest for 400 questions (docs/bench.md), and takes little longer than less.
+ */
+const SEARCH_EFFORT = 0.9;
+
+/** Each write to a folder adds a part to a vector index. A search reads them all, so past this many it is built again. */
+const INDEX_PARTS = 32;
+
+/**
+ * Whether an index has fallen behind: the rows outside it pass a quarter of those in it. Searches
+ * compare those rows one by one, so they are found all the same.
+ */
+const behind = (stats: { numIndexedRows: number; numUnindexedRows: number }) =>
+  stats.numUnindexedRows > Math.max(1000, stats.numIndexedRows / 4);
+
+/** Whether a filter names the rows it wants, so few that comparing each is fastest. */
+const named = (filter: FilterTerm[] = []) =>
+  filter.some(
+    ({ field, op }) => ["id", "key", "sha256"].includes(field) && (op === "=" || op === "in"),
+  );
+
+/**
  * Compacts a filesystem table, brings its indexes up to date and removes the versions replaced
  * before `KEEP_VERSIONS_MS`. With `lazily`, only once the rows outside the first index pass a
  * quarter of those in it, so many small writes rewrite an amount of data proportional to the table.
@@ -175,12 +208,40 @@ async function compact(
   if (lazily) {
     const [index] = await t.listIndices();
     const stats = index && (await t.indexStats(index.name));
-    if (stats && stats.numUnindexedRows <= Math.max(1000, stats.numIndexedRows / 4)) return;
+    if (stats && !behind(stats)) return;
   }
-  await t.optimize({
-    cleanupOlderThan: new Date(replacedBefore),
-    compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
-  });
+  const optimize = () =>
+    t.optimize({
+      cleanupOlderThan: new Date(replacedBefore),
+      compactionOptions: { targetRowsPerFragment: FRAGMENT_ROWS },
+    });
+  try {
+    await optimize();
+  } catch (error) {
+    if (!foundNoVectors(error)) throw error;
+    for (const { columns, indexType } of await t.listIndices())
+      if (indexType === "IvfFlat") await touchVector(t, columns[0]!);
+    await optimize();
+  }
+}
+
+/**
+ * LanceDB can fail to add rows to a vector index when none of them has a vector: it looks for a
+ * temporary file it did not write.
+ */
+const foundNoVectors = (error: unknown) =>
+  error instanceof Error && /Not found: .*[\\/]ivf_\d+\.lance/.test(error.message);
+
+/** Writes one row again that has a vector, so the rows the index has yet to cover include one. */
+async function touchVector(t: Lance.Table, column: string): Promise<void> {
+  const [row] = await t
+    .query()
+    .where(`${column} IS NOT NULL`)
+    .withRowId()
+    .select(["key"])
+    .limit(1)
+    .toArray();
+  if (row) await t.update({ where: `_rowid = ${row._rowid}`, valuesSql: { key: "key" } });
 }
 
 export class LanceStore implements Store {
@@ -538,11 +599,16 @@ export class LanceStore implements Store {
         await t.delete(payload);
       } else if (kind === "index" && typeof payload === "string") {
         const fts = name === layout.rowsName && payload === "_searchText";
-        if (!fts && !this.scalarColumns(name, layout).includes(payload))
+        const vector = name === layout.rowsName && layout.spaces.some((s) => s.column === payload);
+        if (!fts && !vector && !this.scalarColumns(name, layout).includes(payload))
           throw new Error("Unknown Lance index");
         if (!(await t.countRows())) return false;
         const { Index } = this.m.lancedb;
-        const config = fts ? Index.fts({ withPosition: true }) : Index.btree();
+        const config = fts
+          ? Index.fts({ withPosition: true })
+          : vector
+            ? this.vectorIndex()
+            : Index.btree();
         guard();
         await t.createIndex(payload, { config, replace: true });
       } else throw new Error("Invalid Lance commit operation");
@@ -550,6 +616,36 @@ export class LanceStore implements Store {
     } finally {
       t.close();
     }
+  }
+
+  private vectorIndex(): Lance.Index {
+    return this.m.lancedb.Index.ivfFlat({ distanceType: "cosine" });
+  }
+
+  /**
+   * The vector columns of the rows that are due an index: a first one, or one that covers more.
+   * `staged` are records about to be written, which `t` does not hold yet.
+   */
+  private async vectorsDue(
+    t: Lance.Table | undefined,
+    staged: Record<string, unknown>[] = [],
+  ): Promise<string[]> {
+    if (((await t?.countRows()) ?? 0) + staged.length < VECTOR_INDEX_ROWS) return [];
+    const indices = (await t?.listIndices()) ?? [];
+    const due: string[] = [];
+    for (const { column } of this.layout.spaces) {
+      const added = staged.filter((o) => o[column]).length;
+      const index = indices.find((i) => i.columns.includes(column));
+      const stats = index && (await t?.indexStats(index.name));
+      if (
+        stats
+          ? (stats.numIndices ?? 1) > INDEX_PARTS ||
+            behind({ ...stats, numUnindexedRows: stats.numUnindexedRows + staged.length })
+          : added + ((await t?.countRows(`${column} IS NOT NULL`)) ?? 0) >= VECTOR_INDEX_ROWS
+      )
+        due.push(column);
+    }
+    return due;
   }
 
   private mergeColumns(name: string, layout = this.layout): string | string[] {
@@ -749,15 +845,17 @@ export class LanceStore implements Store {
       .join(" AND ");
     let hits: Hit[];
     if (q.vector) {
-      // Exact, flat search: no vector index is ever built .
+      // Rows outside a vector index, or all of them without one, are compared one by one.
       const space = this.layout.spaces.find((s) => s.id === q.vector?.space);
       if (!space) return [];
       let vq = t
         .vectorSearch(Array.from(q.vector.value))
         .column(space.column)
         .distanceType("cosine")
-        .bypassVectorIndex()
         .limit(q.limit);
+      // A filter that leaves too few matches in the nearest partitions reads further ones.
+      if (named(q.filter)) vq = vq.bypassVectorIndex();
+      else vq = vq.searchEffort(SEARCH_EFFORT).maximumNprobes(0);
       if (where) vq = vq.where(where);
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
@@ -1220,6 +1318,12 @@ export class LanceStore implements Store {
               continue;
             steps.push({ table: name, kind: "index", payload: column });
           }
+          if (name !== this.layout.rowsName) continue;
+          const staged = steps.flatMap((s) =>
+            s.table === name && s.kind === "merge" ? (s.payload as Record<string, unknown>[]) : [],
+          );
+          for (const column of await this.vectorsDue(table, staged))
+            steps.push({ table: name, kind: "index", payload: column });
         }
       });
     await this.guard("modify");
@@ -1229,6 +1333,8 @@ export class LanceStore implements Store {
       const { Index } = this.m.lancedb;
       if (!have.has("_searchText"))
         await rows.createIndex("_searchText", { config: Index.fts({ withPosition: true }) });
+      for (const column of await this.vectorsDue(rows))
+        await rows.createIndex(column, { config: this.vectorIndex(), replace: true });
     }
     for (const name of [
       this.layout.rowsName,
@@ -1300,11 +1406,15 @@ export class LanceStore implements Store {
     for (const column of this.scalarColumns(name)) {
       await t.createIndex(column, { config: Index.btree(), replace: true });
     }
-    if (name === this.layout.rowsName)
+    if (name === this.layout.rowsName) {
       await t.createIndex("_searchText", {
         config: Index.fts({ withPosition: true }),
         replace: true,
       });
+      for (const { column } of this.layout.spaces)
+        if ((await t.listIndices()).some((i) => i.columns.includes(column)))
+          await t.createIndex(column, { config: this.vectorIndex(), replace: true });
+    }
     await compact(t, false, o.now ? Date.now() + 1_000 : old);
   }
 
