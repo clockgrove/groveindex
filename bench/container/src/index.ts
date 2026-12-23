@@ -19,6 +19,7 @@ export interface DriverEnv {
   SIGNING_KEY_ID: string;
   SIGNING_KEY: string;
   API_KEY: string;
+  WRITE_KEY: string;
   METRICS_KEY: string;
 }
 
@@ -64,12 +65,23 @@ async function find(env: DriverEnv, queries: FindQuery[], concurrency: number, r
           timings.ms.push(Date.now() - start);
           timings.hits.push(hits.length);
         } catch (error) {
-          timings.errors.push(describe(error));
+          timings.errors.push(`${describe(error)} ${await clocks(env)}`);
         }
       }
     }),
   );
   return timings;
+}
+
+/** How far the server's clock is from this one, as a token minted here is judged by it. */
+async function clocks(env: DriverEnv): Promise<string> {
+  const date = await env.API.fetch(`${URL_BASE}/healthz`).then(
+    (r) => r.headers.get("date"),
+    () => null,
+  );
+  return date
+    ? `The server's clock is ${(Date.parse(date) - Date.now()) / 1000} s ahead.`
+    : "The server's clock is unknown.";
 }
 
 /** Calls `warm`, then waits until the server says it is ready. */
@@ -87,6 +99,33 @@ async function warm(env: DriverEnv) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return { ms: Date.now() - start };
+}
+
+/** Puts a note and a file, finds each by its words, and removes both. What fails is reported by name. */
+async function put(env: DriverEnv): Promise<Record<string, string>> {
+  const client = new GroveIndexClient({ url: URL_BASE, key: env.WRITE_KEY, fetch: reach(env) });
+  const documents = {
+    Markdown: { id: "bench-note", markdown: "# Harbour\n\nThe quillon ferry leaves at dusk." },
+    CSV: {
+      id: "bench-table",
+      bytes: btoa("name,place\nquillon windmill,harbour\n"),
+      mediaType: "text/csv",
+    },
+  };
+  const results: Record<string, string> = {};
+  for (const [kind, document] of Object.entries(documents)) {
+    const start = Date.now();
+    try {
+      await client.put(document);
+      const ms = Date.now() - start;
+      const { hits } = await client.find({ words: "quillon", mode: "keyword" });
+      results[kind] = hits.some((hit) => hit.id === document.id) ? `${ms} ms` : "not found";
+    } catch (error) {
+      results[kind] = describe(error);
+    }
+  }
+  await client.remove(Object.values(documents).map(({ id }) => id));
+  return results;
 }
 
 /** The container's state and what it, or Cloudflare for it, answers to a plain request. */
@@ -118,6 +157,8 @@ export default {
               status: 500,
             });
           }
+        case "/put":
+          return Response.json(await put(env));
         case "/metrics":
           return await env.API.fetch(`${URL_BASE}/metrics`, {
             headers: { authorization: `Bearer ${env.METRICS_KEY}` },

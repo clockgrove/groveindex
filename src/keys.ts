@@ -204,11 +204,17 @@ async function verifyToken(
   }
 }
 
+/**
+ * An app mints tokens on another machine than the server's, whose clock is never quite the same. A
+ * future `iat` gives no more access: expiry and lifetime are checked without this tolerance.
+ */
+const CLOCK_SKEW_S = 60;
+
 export function credentials(
   keys: KeyEntry[],
   signingKeys: SigningKeyEntry[] = [],
   tokenLifetimeCeilingS?: number,
-  clockSkewS = 0,
+  clockSkewS = CLOCK_SKEW_S,
 ) {
   const entries = z.array(keyEntry).safeParse(keys);
   if (

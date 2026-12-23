@@ -44,7 +44,7 @@ console.log(server.url); // http://127.0.0.1:7700
 | `tokenLifetimeCeilingS` | required with signing keys | Maximum lifetime any signing key may allow, in seconds.                                                      |
 | `metricsKeys`           | none                       | Entries of the credentials for [`/metrics`](operations.md#metrics).                                          |
 | `log`                   | stdout                     | Takes each [log line](operations.md#logs) in place of stdout.                                                |
-| `clockSkewS`            | 0                          | Tolerance for a token issued in the future, in seconds.                                                      |
+| `clockSkewS`            | 60                         | Tolerance for a token issued in the future, in seconds.                                                      |
 | `host`                  | `127.0.0.1`                | The address to listen on.                                                                                    |
 | `port`                  | `0` (any free port)        | The port.                                                                                                    |
 | `bodyLimit`             | 256 MiB                    | The largest request body, in bytes (1 to 268435456).                                                         |

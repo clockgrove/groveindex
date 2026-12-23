@@ -4019,6 +4019,7 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   /** Credentials for `/metrics`, which no other credential opens. */
   metricsKeys?: MetricsKeyEntry[];
   tokenLifetimeCeilingS?: number;
+  /** How far ahead of this clock a token's `iat` may be, in seconds; 60 when absent. */
   clockSkewS?: number;
   host?: string;
   /** False opens no port; the caller passes requests to the server's `fetch`. */

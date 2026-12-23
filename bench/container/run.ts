@@ -164,6 +164,7 @@ async function main() {
   const lines = await sentences();
 
   const api = newKey("keys", "new");
+  const writer = newKey("keys", "new", "--scope", "write");
   const signing = newKey("signing-keys", "new", "--max-token-lifetime-seconds", "300");
   const metrics = newKey("metrics-keys", "new");
   const benchKey = randomBytes(32).toString("hex");
@@ -200,7 +201,7 @@ async function main() {
     await writeFile(join(dir, "wrangler.jsonc"), JSON.stringify(config));
     const secrets = {
       GROVEINDEX_CONFIG_JSON: JSON.stringify({
-        keys: [api.entry],
+        keys: [api.entry, writer.entry],
         signingKeys: [signing.entry],
         tokenLifetimeCeilingS: 300,
         metricsKeys: [metrics.entry],
@@ -227,6 +228,7 @@ async function main() {
       SIGNING_KEY_ID: signing.entry.keyId,
       SIGNING_KEY: signing.secret,
       API_KEY: api.secret,
+      WRITE_KEY: writer.secret,
       METRICS_KEY: metrics.secret,
     };
     await writeFile(join(dir, "driver.json"), JSON.stringify(bindings));
@@ -277,6 +279,7 @@ async function main() {
   }
 
   const rows: Row[] = [];
+  const puts: string[] = [];
   const report: string[] = [];
   const say = (line: string) => {
     report.push(line);
@@ -294,6 +297,12 @@ async function main() {
       for (const size of SIZES[kind]) {
         await deploy(kind, size);
         await ready();
+        if (size === SIZES[kind][0]) {
+          const done = Object.entries(await call<Record<string, string>>("/put"));
+          puts.push(
+            `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`,
+          );
+        }
         const words = await timed("words");
         // The slim image's hosted embedder takes words alone.
         const like = kind === "full" ? await timed("like") : undefined;
@@ -306,6 +315,7 @@ async function main() {
       }
     }
     say("");
+    for (const line of puts) say(line);
     for (const line of (await call<string>("/metrics")).split("\n"))
       if (/^groveindex_(find_store_requests_(sum|count)|lease_)/.test(line)) say(`    ${line}`);
 

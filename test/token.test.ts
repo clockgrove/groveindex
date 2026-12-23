@@ -71,3 +71,26 @@ test("offline JWS carries structured claims and binds access fields across reque
   ])
     await assert.rejects(mintToken({ ...minted, ...wrong } as never), { code: "invalid_input" });
 });
+
+test("a server takes a token from a clock up to a minute ahead, or as far as it is told", async (t) => {
+  const { secret, entry } = createSigningKeyPair({ maxTokenLifetimeS: 120 });
+  const minted = async (aheadS: number) => {
+    const at = Date.now() + aheadS * 1000;
+    const now = t.mock.method(Date, "now", () => at);
+    try {
+      return await mintToken({
+        privateKey: secret,
+        keyId: entry.keyId,
+        expiresAt: Math.floor(at / 1000) + 120,
+      });
+    } finally {
+      now.mock.restore();
+    }
+  };
+  const [near, far] = [await minted(50), await minted(70)];
+  const byDefault = credentials([], [entry], 120);
+  assert.equal(typeof (await byDefault(near)), "object");
+  assert.equal(await byDefault(far), undefined);
+  assert.equal(await credentials([], [entry], 120, 0)(near), undefined);
+  assert.equal(typeof (await credentials([], [entry], 120, 90)(far)), "object");
+});
