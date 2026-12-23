@@ -41,7 +41,7 @@ class Dropped extends GroveIndexError {
 const status = (error: unknown) =>
   error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
 
-/** The store refused a request because too many came at once, and did nothing with it. */
+/** The store refused a request because too many came at once. */
 export const refusedForPace = (error: unknown) =>
   status(error) === 429 || (error instanceof S3ServiceException && error.name === "SlowDown");
 
@@ -137,13 +137,19 @@ export async function dropS3Object({ client, target }: Root, key: string): Promi
  * connection is lost, the object is read back: a write that landed is done, and one that has not is
  * sent once more under the same condition, so it can never replace another writer's object. The
  * content must identify its writer, or be the same whoever writes it. `check` runs before the second
- * send, and throws if the caller may no longer write.
+ * send, and throws if the caller may no longer write. `again` says that an earlier send of this content
+ * under this condition ended without a sure answer, so a failed condition can be its doing.
  */
 export async function putS3Object(
   root: { client: S3Client; target: (key: string) => Target },
   key: string,
   content: Uint8Array | string,
-  { match, closed, check }: { match?: string; closed?: AbortSignal; check?: () => void } = {},
+  {
+    match,
+    closed,
+    check,
+    again,
+  }: { match?: string; closed?: AbortSignal; check?: () => void; again?: boolean } = {},
 ): Promise<string | undefined> {
   const Body = Buffer.from(content as Uint8Array);
   const send = () =>
@@ -169,19 +175,21 @@ export async function putS3Object(
     const found = await readS3Object(root, key, size, closed);
     return found.bytes.equals(Body) ? found.ETag : undefined;
   };
+  const failed = (error: unknown) => [409, 412].includes(status(error) ?? 0);
   try {
     return await send();
   } catch (error) {
+    if (!(error instanceof Dropped) && !(again && failed(error))) throw error;
+    const first = await landed();
+    if (first) return first;
     if (!(error instanceof Dropped)) throw error;
   }
-  const first = await landed();
-  if (first) return first;
   check?.();
   try {
     return await send();
   } catch (error) {
     // The first send can land late, and the second then fails its condition.
-    if (!(error instanceof Dropped) && ![409, 412].includes(status(error) ?? 0)) throw error;
+    if (!(error instanceof Dropped) && !failed(error)) throw error;
     const second = await landed();
     if (second) return second;
     throw error;

@@ -255,14 +255,18 @@ export class CommitJournal {
     }
   }
 
-  private async put(key: string, value: unknown, etag?: string) {
+  private async put(key: string, value: unknown, etag?: string, again = false) {
     const Body = Buffer.isBuffer(value) ? value : JSON.stringify(value);
     if (Buffer.byteLength(Body) > maxBytes) throw new Error("S3 checkpoint exceeds 64 MiB");
     await this.lease.beforeStep(this.epoch);
     const confirm = () => {
       if (!this.lease.remainingMs(this.epoch)) throw new Error("Unconfirmed S3 commit");
     };
-    const ETag = await putS3Object(this.root, key, Body, { match: etag, check: confirm });
+    const ETag = await putS3Object(this.root, key, Body, {
+      match: etag,
+      check: confirm,
+      again,
+    });
     confirm();
     if (!ETag) throw new Error("Unconfirmed S3 commit");
     return ETag;
@@ -271,10 +275,10 @@ export class CommitJournal {
   private async save(state: Checkpoint) {
     for (let wait = 1_001; ; wait *= 2) {
       try {
-        this.etag = await this.put(head, state, this.etag);
+        this.etag = await this.put(head, state, this.etag, wait > 1_001);
         return;
       } catch (error) {
-        // Some stores take one write a second to a key. A refused one changed nothing.
+        // Some stores take one write a second to a key.
         if (!refusedForPace(error)) throw error;
         refusedSaves.add({});
         if (wait > 5_000)

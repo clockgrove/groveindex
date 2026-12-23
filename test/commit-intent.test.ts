@@ -175,11 +175,16 @@ test("saves the record at once, and again after a wait when the store refuses it
   assert.ok(Date.now() - began >= 3_000);
   assert.equal((await f.read()).pending, undefined);
   assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [6, 6]);
+  // A refused save that landed all the same is known for its own.
+  f.refuse("checkpoint.json", 1, true);
+  await writer.commit(steps, "held");
+  assert.equal((await f.read()).pending, undefined);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [7, 7]);
   f.refuse("checkpoint.json", 9);
   await assert.rejects(writer.commit(steps, "held"), { code: "unavailable" });
   // The intent never landed, so nothing was written.
   assert.equal((await f.read()).pending, undefined);
-  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [6, 6]);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [7, 7]);
 });
 
 test("a closing save refused for good leaves a write the next writer finishes once", {

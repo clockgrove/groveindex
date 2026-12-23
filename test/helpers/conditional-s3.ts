@@ -31,7 +31,7 @@ export async function startConditionalS3(t: TestContext) {
   let matches: ((key: string) => boolean) | undefined;
   let putting: ((key: string) => void) | undefined;
   const cuts: Cut[] = [];
-  const refusals: { key: string; times: number }[] = [];
+  const refusals: { key: string; times: number; landed: boolean }[] = [];
   let waiting: { key: string; release: (paired: boolean) => void } | undefined;
 
   async function pair(key: string) {
@@ -79,6 +79,20 @@ export async function startConditionalS3(t: TestContext) {
     await pipeline(reply, res);
   }
 
+  /** Passes a PUT on without its answer. */
+  async function store(req: IncomingMessage) {
+    const upstream = request(endpoint + req.url, {
+      method: "PUT",
+      agent: false,
+      headers: { ...req.headers, connection: "close" },
+    });
+    const response = once(upstream, "response");
+    req.pipe(upstream);
+    const [reply] = await response;
+    reply.resume();
+    await once(reply, "end");
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const key = decodeURIComponent(req.url!.split("?")[0]!.slice(bucket.length + 2));
     requests.push(`${req.method} ${req.url}`);
@@ -90,7 +104,8 @@ export async function startConditionalS3(t: TestContext) {
     const refusal = refusals.find((r) => r.times > 0 && key.endsWith(r.key));
     if (refusal) {
       refusal.times--;
-      req.resume();
+      if (refusal.landed) await store(req);
+      else req.resume();
       res.writeHead(429, { "content-type": "application/xml" });
       return void res.end("<Error><Code>TooManyRequests</Code><Message>Slow</Message></Error>");
     }
@@ -156,9 +171,10 @@ export async function startConditionalS3(t: TestContext) {
     drop(method: string, key: string, when: Cut["when"], times = 1) {
       cuts.push({ method, key, when, times });
     },
-    /** Refuses the next `times` PUTs of keys that end in `key`, as R2 does when they come too fast. */
-    refuse(key: string, times: number) {
-      refusals.push({ key, times });
+    /** Refuses the next `times` PUTs of keys that end in `key`, as R2 does when they come too fast.
+     * `landed` stores them all the same. */
+    refuse(key: string, times: number, landed = false) {
+      refusals.push({ key, times, landed });
     },
     /** Calls back with the path of each object as its PUT arrives. */
     onPut(seen: typeof putting) {
