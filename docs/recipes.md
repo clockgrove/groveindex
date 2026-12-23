@@ -171,9 +171,9 @@ Each takeover increments the lease epoch. Before changing tables, the writer rec
 
 ### S3 write lease timing
 
-The S3 lease defaults to **60 seconds** with a **30-second budget per write step**. These values are provisional pending measurements on Dedicated R2 in #174.
+The S3 lease defaults to **60 seconds** with a **30-second budget per write step**.
 
-The longest single-table Lance commit in one run against a local S3 emulator was **111 ms**. Creating a table of 100,000 synthetic text documents took 111 ms, merging updates to all documents took 108 ms, and deleting them took 16 ms. The budget leaves room for slower writes, but this loopback sample cannot predict remote latency. Run `node scripts/measure-commit.ts` from the repository root to repeat the measurement.
+On 2026-12-23, on a `standard-2` Cloudflare Container and a bucket in the same region, an index grew from 60,000 to 72,000 documents in commits of up to 64 documents. The slowest of its 591 table merges took 3.5 seconds. Run `node scripts/measure-commit.ts` to time commits on your own store.
 
 ## See the work before a paid transcriber runs
 
