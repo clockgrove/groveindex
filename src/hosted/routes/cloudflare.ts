@@ -1,4 +1,6 @@
+import { readOptions } from "../../deadline.ts";
 import { GroveIndexError } from "../../errors.ts";
+import { operation } from "../../telemetry.ts";
 import { audioFormat, base64, dataUri, imageMime, videoMime } from "../media.ts";
 import {
   type HostedInput,
@@ -61,9 +63,14 @@ export const cloudflare: RouteFactory = (ctx) => {
       for (let tries = 0; tries < MAX_RETRIES; tries++) {
         const limited = res.status === 429;
         if (!limited && res.status < 500) break;
+        const wait = limited ? waitMs(res.headers) : waitMs(res.headers, FAILURE_WAIT_MS);
+        // A caller that would have given up by then gets the service's answer now.
+        if (wait >= (readOptions().deadlineMs ?? Infinity)) break;
         await res.body?.cancel();
-        await realSleep(limited ? waitMs(res.headers) : waitMs(res.headers, FAILURE_WAIT_MS));
+        await realSleep(wait);
         res = await send();
+        const op = operation();
+        if (op) op.retries++;
       }
       const bodyJson: unknown = await res.json().catch(() => null);
       const reply = record(bodyJson) ? bodyJson : {};

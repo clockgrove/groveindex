@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { withDeadline } from "../src/deadline.ts";
 import { normalize } from "../src/embedder.ts";
 import { hostedEmbedder, type HostedOptions } from "../src/hosted/embedder.ts";
+import { operate, Operation } from "../src/telemetry.ts";
 import recording from "./fixtures/hosted/cloudflare-recorded.json" with { type: "json" };
 
 const env = {
@@ -263,6 +265,42 @@ describe("Cloudflare Workers AI", () => {
       details: { route: "cloudflare", vendor: "qwen", model: "qwen3-embedding-0.6b", status: 500 },
     });
     assert.equal(calls.length, 5);
+  });
+
+  it("counts what it sends again, and does not wait past a deadline", async () => {
+    const down = { status: 500, body: null };
+    const { calls, fetch } = replay(down, replies["qwen-ok"]);
+    const op = new Operation();
+    await operate(op, () => hostedEmbedder({ ...options, fetch }).embedTexts(["x"]));
+    assert.equal(calls.length, 2);
+    assert.equal(op.retries, 1);
+
+    let sent = 0;
+    const busy = hostedEmbedder({
+      ...options,
+      fetch: async () => {
+        sent++;
+        return new Response(null, { status: 429, headers: { "retry-after": "20" } });
+      },
+    });
+    const began = performance.now();
+    await assert.rejects(
+      withDeadline({ deadlineMs: 5000 }, () => busy.embedTexts(["x"])),
+      { code: "rate_limited", details: { retryAfterMs: 20_000 } },
+    );
+    assert.equal(sent, 1);
+    assert.ok(performance.now() - began < 3000);
+
+    // A caller that goes away during the wait: nothing more is sent.
+    const gone = new AbortController();
+    const again = replay({ status: 500, body: null }, replies["qwen-ok"]);
+    const leaving = withDeadline({ signal: gone.signal }, () =>
+      hostedEmbedder({ ...options, fetch: again.fetch }).embedTexts(["x"]),
+    );
+    setTimeout(() => gone.abort(), 5);
+    await assert.rejects(leaving, { code: "deadline_exceeded" });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(again.calls.length, 1);
   });
 
   for (const [fixture, code] of [
