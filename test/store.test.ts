@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { connect } from "@lancedb/lancedb";
 import { PNG } from "pngjs";
 import { FORMAT_VERSION } from "../src/index-format.ts";
 import { flattenPng } from "../src/flatten.ts";
@@ -511,6 +512,38 @@ describe("LanceDB store tables", () => {
       db.close();
       await cleanup(dir);
     }
+  });
+
+  it("splits words for the text index the same way whatever LanceDB's defaults are", async (t) => {
+    const dir = await tempDir("text-index");
+    t.after(() => cleanup(dir));
+    const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    await s.upsert(await rowsFor());
+    await s.optimize();
+    const [table] = (await readdir(dir)).filter((name) => name.startsWith("rows_"));
+    const db = await connect(dir);
+    const rows = await db.openTable(table!.replace(/\.lance$/, ""));
+    const index = (await rows.listIndices()).find((i) => i.columns.includes("_searchText"));
+    assert.deepEqual(index?.indexDetails, {
+      lance_tokenizer: "text",
+      base_tokenizer: "simple",
+      language: "English",
+      with_position: true,
+      max_token_length: 40,
+      lower_case: true,
+      stem: true,
+      remove_stop_words: true,
+      custom_stop_words: null,
+      ascii_folding: true,
+      min_ngram_length: 3,
+      max_ngram_length: 3,
+      prefix_only: false,
+      block_size: 128,
+      split_identifiers: false,
+      split_on_numerics: false,
+      preserve_original: false,
+      index_operators: false,
+    });
   });
 
   it("keeps recorded jobs when the store is reopened", async () => {

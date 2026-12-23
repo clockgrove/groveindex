@@ -122,6 +122,8 @@ Each ranking first reads its best passages: four times the limit, at least 100. 
 
 In full text, words in quotes are a phrase: a match holds them next to each other, in that order, ignoring case. The query's other words then raise its score. Quotes narrow the full-text signal alone, so in the default mode another signal can still bring in a document without the phrase. Use `mode: "keyword"` for documents that hold it. Other punctuation is ignored.
 
+Full text finds words that have spaces or punctuation between them, and is set up for English: it matches forms of a word, such as "lanterns" and "lantern", ignores accents, and leaves out common words such as "the". It does not split Chinese, Japanese or Thai into words. Vector search works in the languages its [model](models.md) knows.
+
 The original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
 
 Filters (`where` and `filter`) narrow every ranking before fusion. The default limit is 20 hits, or 10 when each brings its [context](#context).
