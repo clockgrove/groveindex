@@ -278,6 +278,9 @@ interface ServeFlags extends BlobFlags, StoreFlags {
   port?: string;
   allowRoot?: string[];
   bodyLimit?: string;
+  cacheLimit?: string;
+  bodyBudget?: string;
+  stopTimeout?: string;
 }
 
 /** The entries of the server's configuration. */
@@ -349,6 +352,10 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     host: o.host === true ? "0.0.0.0" : o.host,
     port: o.port === undefined ? 7700 : parseCount("--port", o.port),
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),
+    cacheLimit: o.cacheLimit === undefined ? undefined : parseCount("--cache-limit", o.cacheLimit),
+    bodyBudget: o.bodyBudget === undefined ? undefined : parseCount("--body-budget", o.bodyBudget),
+    stopTimeoutMs:
+      o.stopTimeout === undefined ? undefined : parseCount("--stop-timeout", o.stopTimeout),
     blobSource,
     mcpForIndex: (index, state) =>
       mcpHttpHandler(() => ({
@@ -358,6 +365,11 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
         ...folderOptions(o),
         state,
       })),
+  });
+  // Listening before the address is printed, so a stop sent once it is seen is never lost.
+  const stopped = new Promise<void>((resolve) => {
+    process.once("SIGINT", resolve);
+    process.once("SIGTERM", resolve);
   });
   io.stdout(
     o.json
@@ -370,10 +382,8 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   server
     .warm()
     .catch((error: Error) => io.stderr(`The query models did not load: ${error.message}\n`));
-  await new Promise<void>((resolve) => {
-    process.once("SIGINT", resolve);
-    process.once("SIGTERM", resolve);
-  });
+  await stopped;
+  // Takes no new request, finishes those in progress up to the stop timeout, then exits.
   await server.close();
 }
 
@@ -1424,6 +1434,15 @@ export function build(io: Io): Command {
       "--body-limit <bytes>",
       "maximum HTTP request size in bytes (default and maximum 256 MiB)",
     )
+    .option(
+      "--cache-limit <bytes>",
+      "bytes LanceDB's caches may hold (default a quarter of the memory the process may use)",
+    )
+    .option(
+      "--body-budget <bytes>",
+      "most bytes of request bodies held at once (default an eighth of the memory the process may use)",
+    )
+    .option("--stop-timeout <ms>", "how long a stop waits for requests in progress (default 20000)")
     .option("--port <n>", "the port; 0 picks any free one", "7700")
     .option(
       "--blob-source <uri>",

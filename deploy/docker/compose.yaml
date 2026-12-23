@@ -10,6 +10,8 @@ services:
       - /tmp
     init: true
     restart: unless-stopped
+    # Outlasts the server's 20 s wait for requests in progress.
+    stop_grace_period: 30s
     cap_drop: [ALL]
     # Files are parsed in a sandbox of the server's own, made of user namespaces, which Docker's
     # default profiles forbid. The server itself runs without root and without capabilities.
