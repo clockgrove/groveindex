@@ -230,7 +230,9 @@ test("a server on a folder killed in an index build or a removal recovers", {
   const dir = await tempDir("killed-at");
   t.after(() => cleanup(dir));
   await killedAt(t, ["--store", dir], {}, (seen) => {
-    const watcher = watchFiles(dir, { recursive: true }, (_event, path) => seen(`/${path}/`));
+    const watcher = watchFiles(dir, { recursive: true }, (_event, path) =>
+      seen(`/${path?.replaceAll("\\", "/")}/`),
+    );
     return () => watcher.close();
   });
 });

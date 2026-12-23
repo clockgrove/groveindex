@@ -23,7 +23,7 @@ A body counts against the budget as its bytes arrive, until its response is read
 
 ## Stopping
 
-On SIGTERM or SIGINT, `gidx serve` stops listening. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress may finish for up to the stop timeout. Then the server closes the remaining connections, releases the store and exits with code 0. The same signal sent again ends the process at once.
+On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does this, as a process sent SIGTERM there is ended at once. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress may finish for up to the stop timeout. Then the server closes the remaining connections, releases the store and exits with code 0. The same signal sent again ends the process at once.
 
 | Setting               | Variable                  | Default | What it bounds                                                                        |
 | --------------------- | ------------------------- | ------- | ------------------------------------------------------------------------------------- |
