@@ -117,7 +117,7 @@ The button needs no terminal, except to [make a key](#make-a-key).
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The token's two keys                                             |
    | `GROVEINDEX_CONFIG_JSON`                     | `{"keys": [<entry>]}`, with the key's `entry`                    |
 
-4. Deploy. The server answers at the `workers.dev` address the page ends with.
+4. Deploy. The server answers at the `workers.dev` address the page ends with. After a first deploy, Cloudflare can take about 15 minutes to provide the Container. Until then every request with a key is 503 `unavailable`.
 
 The button makes the bucket in the region nearest to you. Look where it is, set `regions` to match in the repository it made, and deploy again.
 

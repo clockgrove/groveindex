@@ -11,7 +11,8 @@ const { vars, r2_buckets } = unstable_readConfig(
 );
 const store = /^s3:\/\/([^/]+)/.exec(String(vars.GROVEINDEX_STORE ?? ""))?.[1];
 const bucket = r2_buckets.find(({ binding }) => binding === "INDEX")?.bucket_name;
-const inR2 = String(vars.GROVEINDEX_STORE_ENDPOINT ?? "").includes(".r2.cloudflarestorage.com");
+const endpoint = URL.parse(String(vars.GROVEINDEX_STORE_ENDPOINT ?? ""));
+const inR2 = endpoint?.hostname.endsWith(".r2.cloudflarestorage.com");
 if (inR2 && store && bucket && store !== bucket) {
   console.error(
     `GROVEINDEX_STORE is in the bucket "${store}", but this deploy makes "${bucket}". In wrangler.jsonc, set GROVEINDEX_STORE to s3://${bucket}/index, or bucket_name to ${store}.`,
