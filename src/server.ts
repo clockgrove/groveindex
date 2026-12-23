@@ -35,7 +35,7 @@ import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
 import { serverScope } from "./sandbox.ts";
 import { ServerMetrics } from "./server-metrics.ts";
-import { failureOf, operate, Operation as Usage, operation } from "./telemetry.ts";
+import { failureOf, operate, Operation as Usage, operation, serverTiming } from "./telemetry.ts";
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openApi } from "./openapi.ts";
@@ -398,6 +398,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     const key = c.var.key as Access | undefined;
     metrics.request(name, op);
     c.res.headers.set("X-Request-Id", requestId);
+    c.res.headers.set("Server-Timing", serverTiming(op, op.ms));
     c.res.headers.set(VERSION_HEADER, packageVersion);
     log({
       event: "request",

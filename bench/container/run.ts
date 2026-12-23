@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { GroveIndexClient } from "../../src/client.ts";
 import { packageVersion } from "../../src/version.ts";
-import { bucketAt, counted, soak, verdict } from "./soak.ts";
+import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { tableVector } from "./table-vector.ts";
 import { DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { queries, sentences } from "./collection.ts";
@@ -493,13 +493,13 @@ async function main() {
       const client = new GroveIndexClient({
         url: driver,
         key: writer.secret,
-        fetch: (input, init) => {
+        fetch: watched((input, init) => {
           const url = new URL(String(input));
           const headers = new Headers(init?.headers);
           headers.set("x-authorization", headers.get("authorization") ?? "");
           headers.set("authorization", `Bearer ${benchKey}`);
           return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
-        },
+        }),
       });
       if (values.proof) {
         const deployed = {

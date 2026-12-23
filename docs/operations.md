@@ -90,6 +90,8 @@ A line never holds query text, a document's id or content, a file name, or a cre
 | `usage`             | both    | The units used, below.                                                                                                                                                                   |
 | `storeRequests`     | step    | Object-store requests by kind. Empty for a store in a folder.                                                                                                                            |
 
+Every response also has a `Server-Timing` header with the milliseconds the server took: `total`, `embed` for its embedder calls, and for a search each of its stages. Stages can overlap.
+
 A field with no value is left out. `storeRequestsShared: true` marks a step that overlapped other work. The table library counts requests for the whole process, so the counts of such a step include the other work's.
 
 `usage` leaves out units that are zero:
@@ -138,6 +140,7 @@ Metrics are for running the server, not for billing. Counters start at zero with
 | `groveindex_ingest_steps_total`               | counter   | `outcome`              | Job steps run.                                                                                                                                                                                                         |
 | `groveindex_ingest_redelivered_claims_total`  | counter   |                        | Claims taken over from a worker that stopped.                                                                                                                                                                          |
 | `groveindex_ingest_backpressure_pauses_total` | counter   |                        | Times a job paused because the store could not be written or an embedder limited its rate.                                                                                                                             |
+| `process_cpu_seconds_total`                   | counter   |                        | Processor time the server's process has used, in seconds.                                                                                                                                                              |
 | `process_resident_memory_bytes`               | gauge     |                        | Memory the server's process holds. Processes it starts to convert files are not counted.                                                                                                                               |
 | `groveindex_memory_bytes`                     | gauge     | `kind`                 | What that memory is: `heap` and `heap_used` of JavaScript, `external` and the `array_buffers` in it, and on Linux `native` memory and mapped `files`.                                                                  |
 | `groveindex_store_up`                         | gauge     |                        | 0 when the store did not answer this scrape. The lease and ledger metrics are then missing.                                                                                                                            |
