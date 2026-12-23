@@ -62,11 +62,9 @@ before(async () => {
   await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
   apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}/`;
   globalThis.fetch = (input, init) => {
-    const url = String(input);
-    if (url.startsWith(SITE)) return realFetch(web.url(url.slice(SITE.length)), init);
-    return url.startsWith("https://api.context.dev/")
-      ? realFetch(apiUrl, init)
-      : realFetch(input, init);
+    const { origin, pathname } = new URL(String(input));
+    if (origin === SITE) return realFetch(web.url(pathname), init);
+    return realFetch(origin === "https://api.context.dev" ? apiUrl : input, init);
   };
 });
 after(async () => {
