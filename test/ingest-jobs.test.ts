@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { until } from "./helpers/until.ts";
-import type { IngestRequest, Queued, SyncDocument } from "../src/contract.ts";
+import type { IngestRequest, Queued, SyncDocument, SyncRequest } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { localIngestFiles } from "../src/ingest-files.ts";
 import type { IngestJobs } from "../src/ingest-jobs.ts";
@@ -14,6 +14,7 @@ import { withServerHttp } from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
 import { Tenant } from "../src/tenant.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { pausedJob } from "./helpers/jobs.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { hostedSpace, scriptedRoute } from "./helpers/hosted.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
@@ -90,12 +91,11 @@ it("ends with the last write of a document, whether a job or a direct call made 
   const { open } = await setup(t);
   const index = await open();
   const jobs = await index.jobs();
-  const first = await jobs.submit({ documents: note("doc", "version one") });
-  await jobs.control(first.job, "pause");
+  const first = { job: await pausedJob(jobs, note("doc", "version one")) };
   const second = await jobs.submit({ documents: note("doc", "version two") });
   await jobs.wait((second as Queued).job);
   await jobs.control(first.job, "resume");
-  assert.equal((await jobs.wait((first as Queued).job)).superseded, 1);
+  assert.equal((await jobs.wait(first.job)).superseded, 1);
   assert.equal(await textOf(index, "doc"), "version two");
 
   // Returning to earlier content is a new write, not a resend of the job that first made it.
@@ -286,24 +286,6 @@ function writes(t: TestContext) {
 
 const waits = (jobs: IngestJobs, job: string) =>
   until(async () => (await jobs.status(job)).blocked?.code === "conflict");
-/** A job paused before any step of it: no step begins until the pause is in place. */
-const pausedJob = async (jobs: IngestJobs, documents: IngestRequest["documents"]) => {
-  const paused = Promise.withResolvers<void>();
-  const step = jobs["step"];
-  jobs["step"] = async (...args) => {
-    await paused.promise;
-    return step.apply(jobs, args);
-  };
-  try {
-    const { job } = await jobs.submit({ documents });
-    await jobs.control(job, "pause");
-    return job;
-  } finally {
-    jobs["step"] = step;
-    paused.resolve();
-  }
-};
-
 /** A job whose one document waits for a paused later write of it. */
 async function overlapping(t: TestContext, place: "folder" | "bucket" = "folder") {
   const { dir, open } = await setup(t);
@@ -469,10 +451,10 @@ it("still holds a version back after a restart, and commits its neighbours", asy
 });
 
 /** A job that no process works on until one is told to resume it. */
-async function unstarted(open: () => Promise<LocalIndex>, document: SyncDocument) {
+async function unstarted(open: () => Promise<LocalIndex>, request: SyncRequest) {
   const jobs = await (await open()).jobs();
   await jobs.stop();
-  return ((await jobs.sync({ documents: [document] })) as Queued).job;
+  return ((await jobs.sync(request)) as Queued).job;
 }
 
 it("commits a queued removal although a later put is open, and that put adds the document again", async (t) => {
@@ -481,10 +463,9 @@ it("commits a queued removal although a later put is open, and that put adds the
   const jobs = await index.jobs();
   const a = listed("a", "red lantern");
   await jobs.wait(((await jobs.sync({ documents: [a] })) as Queued).job);
-  const removal = ((await jobs.sync({ documents: [] })) as Queued).job;
-  await jobs.control(removal, "pause");
+  const removal = await unstarted(open, { documents: [] });
   // The put finds the document as it is still indexed, and is stopped before it is committed.
-  const put = await unstarted(open, a);
+  const put = await unstarted(open, { documents: [a] });
   const { laterIngest } = LanceStore.prototype;
   const look = t.mock.method(
     LanceStore.prototype,
@@ -513,10 +494,9 @@ it("indexes a document again whose removal another process commits while the put
   const jobs = await index.jobs();
   const a = listed("a", "red lantern");
   await jobs.wait(((await jobs.sync({ documents: [a] })) as Queued).job);
-  const removal = ((await jobs.sync({ documents: [] })) as Queued).job;
-  await jobs.control(removal, "pause");
+  const removal = await unstarted(open, { documents: [] });
   const other = await (await open()).jobs();
-  const put = await unstarted(open, a);
+  const put = await unstarted(open, { documents: [a] });
   const { sourcesByPaths } = LanceStore.prototype;
   const look = t.mock.method(
     LanceStore.prototype,
@@ -546,8 +526,7 @@ it("records no sync that a later one replaced a part of, and never an older one 
     { documents: [listed("a", "red lantern"), b], head: "h1" },
     { documents: [listed("a", "green door"), b], head: "h2" },
   ];
-  const one = ((await jobs.sync(first)) as Queued).job;
-  await jobs.control(one, "pause");
+  const one = await unstarted(open, first);
   await jobs.wait(((await jobs.sync(second)) as Queued).job);
   await jobs.control(one, "resume");
   const done = await jobs.wait(one);

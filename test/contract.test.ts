@@ -200,7 +200,9 @@ for (const backend of ["local", "json", "server"] as const) {
           fields: { kind: "photo" },
           content: {
             sha256: sha,
-            views: [{ view: "", sha256: sha, image: toBase64(Buffer.from(sha)) }],
+            views: [
+              { view: "", sha256: sha256Hex(Buffer.from(sha)), image: toBase64(Buffer.from(sha)) },
+            ],
           },
         },
       ];

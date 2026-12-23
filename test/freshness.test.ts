@@ -200,8 +200,8 @@ describe("freshness", () => {
       const inB = await uris(b.index);
       assert.ok(inA.includes("doc://photos/quoted") && !inA.includes("doc://photos/well"));
       assert.ok(inB.includes("doc://photos/well") && !inB.includes("doc://photos/quoted"));
-      // The second tree's shared files came from the content cache.
-      assert.equal(b.embedder.images, 1);
+      // Each tree has a cache of its own.
+      assert.equal(b.embedder.images, N - 1 + 3);
       // Removing a file in one tree leaves the other's row.
       await unlink(join(second, "tiles/stone-bridge.png"));
       assert.ok(!(await uris(b.index)).includes("doc://tiles/stone-bridge"));

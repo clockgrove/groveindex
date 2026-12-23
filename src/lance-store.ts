@@ -10,6 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
+import { cachePrefix } from "./embedder.ts";
 import { checkDeadline, readStart } from "./deadline.ts";
 import { fingerprint, type Removal, type RemovalStatus, removalStatus } from "./removal.ts";
 import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
@@ -1759,7 +1760,7 @@ export class LanceStore implements Store {
         rewrittenAt: o.rewrittenAt as number,
         ...(JSON.parse(o.details as string) as Pick<
           Removal,
-          "vectors" | "media" | "unused" | "rebuilding"
+          "vectors" | "media" | "unused" | "unusedIn" | "rebuilding"
         >),
       }))
       .sort((a, b) => a.at - b.at);
@@ -1813,13 +1814,14 @@ export class LanceStore implements Store {
       for await (const batch of t
         .query()
         .where(where)
-        .select(["sha256", "viewKind", ...columns])) {
+        .select(["tree", "sha256", "viewKind", ...columns])) {
         for (const row of batch) {
           found = true;
-          if (MEDIA_KINDS.includes(row.viewKind)) media.add(row.sha256);
+          const own = cachePrefix(row.tree);
+          if (MEDIA_KINDS.includes(row.viewKind)) media.add(own + row.sha256);
           for (const column of columns) {
             const vector = row[column] as { toArray(): Float32Array } | null;
-            if (vector) vectors.add(fingerprint(vector.toArray()));
+            if (vector) vectors.add(own + fingerprint(vector.toArray()));
           }
         }
       }
@@ -1832,11 +1834,14 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Every cached vector and vendor job may now be one that no document uses. When a collection is
-   * rebuilt from them, that is known once it is built.
+   * Every cached vector and vendor job of a collection, or of all, may now be one that no document
+   * uses. When the collection is rebuilt from them, that is known once it is built.
    */
-  private async forgetUnused(rebuilding?: string): Promise<void> {
+  private async forgetUnused(tree?: string, rebuilding?: string): Promise<void> {
     const removal = this.startRemoval();
+    const all = tree === undefined || (removal.unused && !removal.unusedIn);
+    if (all) delete removal.unusedIn;
+    else removal.unusedIn = [...new Set([...(removal.unusedIn ?? []), tree])];
     removal.unused = true;
     if (rebuilding !== undefined) removal.rebuilding = rebuilding;
     await this.recordRemoval(removal);
@@ -1851,8 +1856,12 @@ export class LanceStore implements Store {
   private async kept(rows: Row[]): Promise<void> {
     const removal = this.removing;
     if (!removal || (!removal.vectors.length && !removal.media.length)) return;
-    const vectors = new Set(rows.flatMap((r) => Object.values(r.vectors).map(fingerprint)));
-    const media = new Set(rows.map((r) => r.sha256));
+    const vectors = new Set(
+      rows.flatMap((r) =>
+        Object.values(r.vectors).map((v) => cachePrefix(r.tree) + fingerprint(v)),
+      ),
+    );
+    const media = new Set(rows.map((r) => cachePrefix(r.tree) + r.sha256));
     const next = {
       vectors: removal.vectors.filter((v) => !vectors.has(v)),
       media: removal.media.filter((m) => !media.has(m)),
@@ -1936,45 +1945,68 @@ export class LanceStore implements Store {
     const vectors = new Set(removals.flatMap((r) => r.vectors));
     const media = new Set(removals.flatMap((r) => r.media));
     const unused = removals.some((r) => r.unused);
+    const unusedIn = removals.some((r) => r.unused && !r.unusedIn)
+      ? undefined
+      : new Set(removals.flatMap((r) => r.unusedIn ?? []).map(cachePrefix));
     const live = new Set<string>();
+    const goes = (removed: Set<string>, embedder: string, name: string) => {
+      const own = /^\/[^/]*\//.exec(embedder)?.[0] ?? "";
+      return (
+        removed.has(own + name) || (unused && unusedIn?.has(own) !== false && !live.has(own + name))
+      );
+    };
     if (unused) {
       const t = await this.table(this.layout.rowsName, "read");
       const columns = this.layout.spaces.map((s) => s.column);
       if (t)
-        for await (const batch of t.query().select(["sha256", ...columns]))
+        for await (const batch of t.query().select(["tree", "sha256", ...columns]))
           for (const row of batch) {
-            live.add(row.sha256);
+            const own = cachePrefix(row.tree);
+            live.add(own + row.sha256);
             for (const column of columns) {
               const vector = row[column] as { toArray(): Float32Array } | null;
-              if (vector) live.add(fingerprint(vector.toArray()));
+              if (vector) live.add(own + fingerprint(vector.toArray()));
             }
           }
     }
+    // Nothing reads an entry under no collection's key.
+    const stray = `NOT starts_with(embedder, '/') AND view != ${sqlString(CANARY_VIEW)}`;
+    const strays: string[] = [];
+    for (const name of ["vectors", "jobs"])
+      if (await (await this.table(name, "read"))?.countRows(stray)) strays.push(name);
     const gone: string[] = [];
     const cache = vectors.size > 0 || unused ? await this.table("vectors", "read") : undefined;
     if (cache)
-      for await (const batch of cache.query())
+      for await (const batch of cache.query().where("starts_with(embedder, '/')"))
         for (const row of batch) {
-          if (row.view === CANARY_VIEW) continue;
-          const name = fingerprint(row.vec.toArray());
-          if (unused ? !live.has(name) : vectors.has(name))
+          if (goes(vectors, row.embedder, fingerprint(row.vec.toArray())))
             gone.push(
               `(sha256 = ${sqlString(row.sha256)} AND view = ${sqlString(row.view)} AND embedder = ${sqlString(row.embedder)})`,
             );
         }
-    const jobs: string[] = [];
+    const jobs = new Map<string, Set<string>>();
     const asked = media.size > 0 || unused ? await this.table("jobs", "read") : undefined;
     if (asked)
-      for await (const batch of asked.query().select(["sha256"]))
-        for (const { sha256 } of batch)
-          if (unused ? !live.has(sha256) : media.has(sha256)) jobs.push(sha256);
-    if (!gone.length && !jobs.length) return;
+      for await (const batch of asked
+        .query()
+        .where("starts_with(embedder, '/')")
+        .select(["sha256", "embedder"]))
+        for (const { sha256, embedder } of batch)
+          if (goes(media, embedder, sha256))
+            jobs.set(embedder, (jobs.get(embedder) ?? new Set()).add(sha256));
+    if (!strays.length && !gone.length && !jobs.size) return;
     await this.batch(async () => {
+      for (const name of strays) await this.deleteFrom(name, stray);
       for (let i = 0; i < gone.length; i += FORGET_BATCH)
         await this.deleteFrom("vectors", gone.slice(i, i + FORGET_BATCH).join(" OR "));
-      const hashes = [...new Set(jobs)];
-      for (let i = 0; i < hashes.length; i += FORGET_BATCH)
-        await this.deleteFrom("jobs", `sha256 IN (${sqlList(hashes.slice(i, i + FORGET_BATCH))})`);
+      for (const [embedder, set] of jobs) {
+        const hashes = [...set];
+        for (let i = 0; i < hashes.length; i += FORGET_BATCH)
+          await this.deleteFrom(
+            "jobs",
+            `embedder = ${sqlString(embedder)} AND sha256 IN (${sqlList(hashes.slice(i, i + FORGET_BATCH))})`,
+          );
+      }
     });
   }
 
@@ -2178,11 +2210,11 @@ export class LanceStore implements Store {
     ];
     if (this.remote)
       return this.batch(async () => {
-        await this.forgetUnused(o.keepVectors ? o.tree : undefined);
+        await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
         for (const name of names) await this.deleteFrom(name, "true");
       });
     if (await this.table(this.layout.rowsName, "read"))
-      await this.forgetUnused(o.keepVectors ? o.tree : undefined);
+      await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
     for (const name of names) {
       this.tables.get(name)?.close();
       this.tables.delete(name);
@@ -2256,7 +2288,7 @@ export class LanceStore implements Store {
     const scope = `tree = ${sqlString(tree)}`;
     return this.batch(async () => {
       if (o.keepVectors && (await this.stagingRead(() => this.table(this.layout.rowsName, "read"))))
-        await this.forgetUnused(tree);
+        await this.forgetUnused(tree, tree);
       await resetOriginPaths(
         this,
         tree,
@@ -2278,7 +2310,7 @@ export class LanceStore implements Store {
   async resetTree(tree: string, o: { keepVectors: boolean }): Promise<void> {
     return this.batch(async () => {
       const where = `tree = ${sqlString(tree)}`;
-      await this.forgetUnused(o.keepVectors ? tree : undefined);
+      await this.forgetUnused(tree, o.keepVectors ? tree : undefined);
       for (const name of [this.layout.rowsName, this.layout.sourcesName]) {
         await this.deleteFrom(name, where);
       }
@@ -2289,8 +2321,9 @@ export class LanceStore implements Store {
   private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
     await this.clearBuiltFrom(tree);
     if (!o.keepVectors) {
-      await this.deleteFrom("vectors", "sha256 IS NOT NULL");
-      await this.deleteFrom("jobs", "sha256 IS NOT NULL");
+      const own = `starts_with(embedder, ${sqlString(cachePrefix(tree))})`;
+      await this.deleteFrom("vectors", own);
+      await this.deleteFrom("jobs", own);
     }
   }
 

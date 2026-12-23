@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { pendingSource } from "../src/contract.ts";
-import type { Embedder } from "../src/embedder.ts";
+import { cacheKey, type Embedder } from "../src/embedder.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { type HostedOptions, hostedEmbedder } from "../src/hosted/embedder.ts";
 import { pendingWork, refreshTree } from "../src/indexer.ts";
@@ -173,7 +173,7 @@ describe("twelvelabs embed tasks", () => {
   const run = (store: MemoryStore, e: Embedder, source: Source) =>
     refreshTree({ store, embedders: [e], source, fields: {}, tree: "t" });
   const ledger = async (store: MemoryStore, e: Embedder, media: Uint8Array, view: string) =>
-    store.jobs(`${e.id}@${e.revision}`, [{ sha256: sha256Hex(media), view }]);
+    store.jobs(cacheKey("t", e), [{ sha256: sha256Hex(media), view }]);
   const timedRows = async (store: MemoryStore) =>
     (await store.query({ limit: 100 }))
       .map((h) => h.row)
