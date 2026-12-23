@@ -52,7 +52,10 @@ function matches(row: Row, t: FilterTerm): boolean {
   }
 }
 
-const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+// Word segmentation, not a regex, so Chinese, Japanese and Thai text (no spaces) splits into words.
+const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+const words = (s: string): string[] =>
+  [...segmenter.segment(s.toLowerCase())].filter((g) => g.isWordLike).map((g) => g.segment);
 
 /** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny collections. */
 export class MemoryStore implements Store {
