@@ -140,6 +140,7 @@ import { filterTerm } from "./wire.ts";
 import {
   readForWrite,
   writeBatch,
+  type EraseOptions,
   type FieldValue,
   type SourceRow,
   type Fields,
@@ -1471,8 +1472,7 @@ export class LocalIndex implements Index {
         partly: unread,
       });
       await this.supersede(docs.map((d) => d.id));
-      if (stats.written > 0) await this.store.optimize();
-      await this.tidyAfterWrite();
+      await this.upkeep(stats.written > 0);
       return {
         writtenIds: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
         unchangedIds: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
@@ -1592,6 +1592,37 @@ export class LocalIndex implements Index {
     }
   }
 
+  /** Set by a server that calls `tend` after each write to a bucket, so that the write is answered first. */
+  afterWrite?: () => void;
+
+  /** Called with the writer held. */
+  private async upkeep(changed: boolean, o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
+    if (this.afterWrite && this.leasedStore) {
+      if (changed) this.afterWrite();
+      return;
+    }
+    if (changed) await this.store.optimize();
+    await this.tidyAfterWrite(o);
+  }
+
+  /**
+   * A server's upkeep between writes: with `written` it merges small files and extends the indexes,
+   * else it goes on with removals and old versions. Stops between two tables when `pause` says so,
+   * and answers whether some is left to do.
+   */
+  async tend(o: { written?: boolean; pause: () => boolean }): Promise<boolean> {
+    const { store } = this;
+    if (!(store instanceof LanceStore) || !(o.written || (await store.eraseDue()))) return false;
+    const lock = await this.engine.acquireWriter();
+    try {
+      if (o.written) await store.optimize();
+      else await this.tidy({ pause: o.pause });
+      return !o.written && store.pruningLeft;
+    } finally {
+      await lock.release();
+    }
+  }
+
   private async removal(): Promise<RemovalStatus> {
     return (await this.store.removal?.()) ?? { complete: true };
   }
@@ -1605,9 +1636,7 @@ export class LocalIndex implements Index {
   }
 
   /** Called with the writer held. */
-  private async tidy(
-    o: { removed?: boolean; now?: boolean; built?: boolean } = {},
-  ): Promise<RemovalStatus> {
+  private async tidy(o: Omit<EraseOptions, "sweep"> = {}): Promise<RemovalStatus> {
     const { store } = this;
     if (!(store instanceof LanceStore)) return { complete: true };
     return store.erase({
@@ -1681,8 +1710,7 @@ export class LocalIndex implements Index {
       // A removal also withdraws a document a job has yet to index.
       if (!fields && isAll(selector)) await this.supersedeAll();
       else if (!fields && !isFilter(selector)) await this.supersede([selector as string[]].flat());
-      if (changed) await this.store.optimize();
-      await this.tidyAfterWrite({ removed: !fields && changed > 0 });
+      await this.upkeep(changed > 0, { removed: !fields && changed > 0 });
       return changed;
     } finally {
       await lock.release();

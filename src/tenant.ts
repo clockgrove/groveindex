@@ -247,7 +247,7 @@ export class Tenant {
         },
         { timeoutMs: o.documentTimeoutMs },
       );
-      tenant.finishRemovals();
+      tenant.tend();
       return tenant;
     } catch (error) {
       await tenant.close();
@@ -255,19 +255,40 @@ export class Tenant {
     }
   }
 
-  /** Looks now and then for copies of removed documents that can go, without waiting for a write. */
-  private finishRemovals() {
+  /**
+   * The upkeep of a bucket or folder, in turn with the writes and never beside one. What a write
+   * leaves to do follows it. Every so often it looks for copies of removed documents and for old
+   * versions that can go; while writes wait, one table of that is done between them.
+   */
+  private tend() {
+    const pause = () => this.stopped || this.waiting > 0;
+    for (const index of this.indexes.values()) {
+      if (!(index instanceof LocalIndex) || !index.leasedStore) continue;
+      let due = false;
+      index.afterWrite = () => {
+        if (due) return;
+        due = true;
+        const work = () => {
+          due = false;
+          return index.tend({ written: true, pause });
+        };
+        // The write stands. What goes wrong here, a later one does.
+        this.queued(work, index).catch(() => {
+          due = false;
+        });
+      };
+    }
     const index = [...this.indexes.values()].find((i) => i instanceof LocalIndex && i.durable);
     if (!(index instanceof LocalIndex)) return;
-    const again = () => {
+    const again = (ms: number) => {
       this.erasing = setTimeout(async () => {
         // A refusal, as while another server is the writer, waits for the next look.
-        await this.queued(() => index.finishRemoval(), index).catch(() => undefined);
-        if (!this.stopped) again();
-      }, REMOVAL_LOOK_MS);
+        const left = await this.queued(() => index.tend({ pause }), index).catch(() => false);
+        if (!this.stopped) again(left ? 0 : REMOVAL_LOOK_MS);
+      }, ms);
       this.erasing.unref();
     };
-    again();
+    again(REMOVAL_LOOK_MS);
   }
 
   private admit() {

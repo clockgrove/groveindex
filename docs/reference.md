@@ -2971,6 +2971,8 @@ interface EmbedderRecord {
 
 ```ts
 interface EraseOptions {
+  /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
+  pause?: () => boolean;
   removed?: boolean;
   now?: boolean;
   built?: boolean;

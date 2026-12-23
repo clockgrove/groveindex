@@ -216,6 +216,8 @@ export async function readForWrite<T>(store: Store, read: () => Promise<T>): Pro
 }
 
 export interface EraseOptions {
+  /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
+  pause?: () => boolean;
   removed?: boolean;
   now?: boolean;
   built?: boolean;
