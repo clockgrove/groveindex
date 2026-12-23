@@ -286,10 +286,22 @@ function writes(t: TestContext) {
 
 const waits = (jobs: IngestJobs, job: string) =>
   until(async () => (await jobs.status(job)).blocked?.code === "conflict");
+/** A job paused before any step of it: no step begins until the pause is in place. */
 const pausedJob = async (jobs: IngestJobs, documents: IngestRequest["documents"]) => {
-  const { job } = await jobs.submit({ documents });
-  await jobs.control(job, "pause");
-  return job;
+  const paused = Promise.withResolvers<void>();
+  const step = jobs["step"];
+  jobs["step"] = async (...args) => {
+    await paused.promise;
+    return step.apply(jobs, args);
+  };
+  try {
+    const { job } = await jobs.submit({ documents });
+    await jobs.control(job, "pause");
+    return job;
+  } finally {
+    jobs["step"] = step;
+    paused.resolve();
+  }
 };
 
 /** A job whose one document waits for a paused later write of it. */
