@@ -333,14 +333,9 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. Measured on 2026-12-23 against comparing every vector, with 102,887 passages embedded by the default text model and 400 questions: the bench's 200 document questions over its own passages, and 200 that come with the other passages, which are two public data sets of finance and medical questions. The machine has 4 vCPUs.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. A search of the index compares every vector in it.
 
-|                                 | Every vector | Vector index |
-| ------------------------------- | -----------: | -----------: |
-| Median time, document questions |        57 ms |        14 ms |
-| Median time, the others         |        74 ms |        13 ms |
-
-Filters were measured on 100,000 short texts, mostly image captions, with 150 questions each: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one. Every search found the same 10 as comparing every vector. So did 400 questions without a filter, and the same 100. A search of the index compares every vector in it. Building the index took 1.4 seconds and 250 MB of memory. During the build, the slowest 5% of vector searches took 50 ms and more, against 21 ms otherwise.
+It was checked against comparing every vector on 2026-12-23, with 100,000 short texts, mostly image captions. 400 questions without a filter found the same 10 and the same 100. So did 150 questions, for their 10, with each of these filters: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one.
 
 ## Remote store round trip
 
