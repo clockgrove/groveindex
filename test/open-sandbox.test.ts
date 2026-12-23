@@ -40,9 +40,18 @@ test("texts share a sandbox, and one that fails fails alone", { skip }, async (t
   last.child.kill("SIGKILL");
   assert.ok((await read("fourth")).cut);
 
+  const before = used();
   const together = await Promise.all(["a", "b", "c"].map((text) => read(`text ${text}`)));
   for (const [i, { cut: made }] of together.entries())
     assert.ok(made?.views.some((view) => view.text?.includes(`text ${"abc"[i]}`)));
+  assert.equal(used(), before, "texts sent together start no process");
+
+  const ended: string[] = [];
+  const long = read("word ".repeat(1_000_000), "long").then(() => ended.push("long"));
+  const short = ["d", "e"].map((text) => read(text).then(() => ended.push(text)));
+  await Promise.all([long, ...short]);
+  assert.deepEqual(ended, ["d", "e", "long"], "a long text holds no other up");
+  assert.equal(used(), before + 1, "the texts it held up share a new process");
 });
 
 test("an answer never reaches another text", { skip }, async (t) => {

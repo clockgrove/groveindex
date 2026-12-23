@@ -86,44 +86,107 @@ const WORKER = [
   "/app/src/parser-worker" + ext,
 ];
 
-/** How long the sandbox for texts stays open with nothing to do. */
+/** How long a sandbox for texts stays open with nothing to do. */
 const IDLE_MS = 60_000;
-/** The sandbox for texts that is open and free, with the timer that closes it, by its tokenizer. */
-const free = new Map<string, { sandbox: OpenSandbox; idle: NodeJS.Timeout }>();
 
-/**
- * Asks a sandbox that stays open. Texts read at the same time each get one. When one that has read
- * other texts fails, they may have used it up, so the text is tried once more in a new process, in
- * the time it has left.
- */
-async function askOpen(question: { request: Request; text: string }, tokenizer?: string) {
-  const key = tokenizer ?? "";
-  const until = Date.now() + (documentTimeout() ?? 600_000);
-  const ask = async (sandbox: OpenSandbox) => {
+/** The open sandboxes for texts that share a tokenizer. */
+class TextSandboxes {
+  private free: { sandbox: OpenSandbox; idle: NodeJS.Timeout } | undefined;
+  /** How many are starting, or are with a text that took less than a start so far. */
+  private quick = 0;
+  /** Each is given a free sandbox, or nothing when it is to open one. */
+  private readonly waiting: ((sandbox?: OpenSandbox) => void)[] = [];
+  /** What it took to open the last one and read its first text. */
+  private startMs = 0;
+  private readonly tokenizer: string | undefined;
+
+  constructor(tokenizer?: string) {
+    this.tokenizer = tokenizer;
+  }
+
+  /**
+   * Asks a sandbox that stays open. A text takes far less than a new process, so one waits for its
+   * turn, unless the text before it takes longer than a start. When a sandbox that has read other
+   * texts fails, they may have used it up, so the text is tried once more in a new one, in the time
+   * it has left.
+   */
+  async ask(question: { request: Request; text: string }) {
+    const held = await this.next();
+    const until = Date.now() + (documentTimeout() ?? 600_000);
+    if (held)
+      try {
+        return await this.put(held, question, until);
+      } catch (error) {
+        if (Date.now() >= until) throw error;
+        this.quick++;
+      }
+    const opened = new OpenSandbox(process.execPath, [...WORKER, "texts"], {
+      runtime: runtime(this.tokenizer),
+    });
+    return this.put(opened, question, until);
+  }
+
+  private async next(): Promise<OpenSandbox | undefined> {
+    const { free } = this;
+    if (free) {
+      this.free = undefined;
+      clearTimeout(free.idle);
+    }
+    if (this.quick && !free) return new Promise((resolve) => this.waiting.push(resolve));
+    this.quick++;
+    return free?.sandbox.closed ? undefined : free?.sandbox;
+  }
+
+  /** Gives the next text its turn. */
+  private wake(sandbox?: OpenSandbox) {
+    const next = this.waiting.shift();
+    if (!next) return false;
+    this.quick++;
+    next(sandbox);
+    return true;
+  }
+
+  private async put(sandbox: OpenSandbox, question: unknown, until: number) {
+    const started = performance.now();
+    const starting = !sandbox.answered;
+    let quick = true;
+    const slow = () => {
+      quick = false;
+      if (!--this.quick) this.wake();
+    };
+    const timer = starting ? undefined : setTimeout(slow, this.startMs);
     try {
       return await sandbox.ask(question, until - Date.now());
     } finally {
-      if (!sandbox.closed && !free.has(key)) {
-        const idle = setTimeout(() => {
-          free.delete(key);
-          sandbox.close();
-        }, IDLE_MS).unref();
-        free.set(key, { sandbox, idle });
-      } else sandbox.close();
+      clearTimeout(timer);
+      if (starting && sandbox.answered) this.startMs = performance.now() - started;
+      if (quick) this.quick--;
+      this.release(sandbox);
     }
-  };
-  const held = free.get(key);
-  free.delete(key);
-  clearTimeout(held?.idle);
-  if (held && !held.sandbox.closed)
-    try {
-      return await ask(held.sandbox);
-    } catch (error) {
-      if (Date.now() >= until) throw error;
+  }
+
+  private release(sandbox: OpenSandbox) {
+    if (sandbox.closed) {
+      if (!this.quick) this.wake();
+      return;
     }
-  return ask(
-    new OpenSandbox(process.execPath, [...WORKER, "texts"], { runtime: runtime(tokenizer) }),
-  );
+    if (this.wake(sandbox)) return;
+    if (this.free) return sandbox.close();
+    const idle = setTimeout(() => {
+      this.free = undefined;
+      sandbox.close();
+    }, IDLE_MS).unref();
+    this.free = { sandbox, idle };
+  }
+}
+
+const texts = new Map<string | undefined, TextSandboxes>();
+function textsWith(tokenizer?: string): TextSandboxes {
+  const known = texts.get(tokenizer);
+  if (known) return known;
+  const opened = new TextSandboxes(tokenizer);
+  texts.set(tokenizer, opened);
+  return opened;
 }
 
 async function askOnce(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<string> {
@@ -143,7 +206,7 @@ async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string)
     const text = request.op === "markdown" || request.op === "canonical";
     const reply = (
       text
-        ? await askOpen({ request, text: Buffer.from(bytes).toString("utf8") }, tokenizer)
+        ? await textsWith(tokenizer).ask({ request, text: Buffer.from(bytes).toString("utf8") })
         : JSON.parse(await askOnce(bytes, request, tokenizer))
     ) as { value: T; error?: { kind: string; code: never; message: string; details: never } };
     if (reply.error) {
