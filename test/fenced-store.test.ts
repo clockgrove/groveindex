@@ -217,8 +217,11 @@ test("a bucket gets its text index at once, and the others and later rows as the
       table.close();
     }
   };
-  const finds = async (n: number) =>
+  const finds = async (n: number | string) =>
     (await f.writer.query({ text: `wordnote-${n}`, limit: 1 }))[0]?.row.path === `note-${n}`;
+  await f.writer.upsert([{ ...row("note-early"), text: "wordnote-early" }]);
+  assert.ok(await finds("early"), "found though its index is yet to be built");
+  await f.writer.remove([row("note-early").key]);
   await write(0, 1);
   assert.deepEqual(await covered(), { _searchText: 1 });
   await write(1, 1000);

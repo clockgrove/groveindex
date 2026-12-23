@@ -67,3 +67,21 @@ test("the bench stops at once on a missing secret, a refused token, or no access
     "auto",
   );
 });
+
+test("the bench asks again when the gateway wrongly wants credits, and stops after a few", async () => {
+  const { fetcher } = cloudflare({
+    "GET /user/tokens/verify": [200, { id: "t" }],
+    [`GET /accounts/acct/r2/buckets/${BUCKET}`]: [200, {}],
+    [EMBED]: [200, {}],
+  });
+  const refusing = (times: number) => {
+    let asked = 0;
+    const refused: typeof fetch = async (url, init) =>
+      String(url).includes("/ai/run/") && asked++ < times
+        ? Response.json({ errors: [{ code: 2021, message: "No credits" }] }, { status: 402 })
+        : fetcher(url, init);
+    return refused;
+  };
+  assert.equal((await prepare(env, refusing(2), 0)).AWS_ACCESS_KEY_ID, "t");
+  await assert.rejects(prepare(env, refusing(9), 0), /402 \(2021: No credits\)/);
+});

@@ -958,7 +958,7 @@ export class LanceStore implements Store {
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
       const search = fullText(q.text, this.m.lancedb);
-      if (search === undefined || !(await this.hasIndex(t, "_searchText"))) return [];
+      if (search === undefined) return [];
       checkDeadline();
       let fq = t
         .query()
@@ -983,10 +983,6 @@ export class LanceStore implements Store {
     }
     // Ties break by key, so equal stores answer in equal order.
     return hits.sort((a, b) => b.score - a.score || byKey(a.row, b.row));
-  }
-
-  private async hasIndex(t: Lance.Table, column: string): Promise<boolean> {
-    return (await t.listIndices()).some((i) => i.columns.includes(column));
   }
 
   async embedders(): Promise<EmbedderRecord[]> {
