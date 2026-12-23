@@ -257,6 +257,7 @@ export async function openSurfaceIndex(
       url: o.server,
       key: serverKey(o.keyEnv),
       collection,
+      ...(o.embedWords === false && { embedWords: false }),
     });
   }
   const endpoint = o.textEndpoint && (await localTextEmbedder(o.textEndpoint));

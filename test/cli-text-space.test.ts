@@ -141,11 +141,15 @@ describe("gidx --space, a hosted text space beside the image-text one", () => {
     assert.ok(Math.abs(drift[0].cosine - 1) < 1e-6, String(drift[0].cosine));
   });
 
-  test("find without --embed-query sends nothing", async () => {
+  test("find sends the words by default; --no-embed-query sends nothing", async () => {
     await reset();
     const r = await gidx(withSpace(["find", "heron"]));
     assert.equal(r.code, 0, r.stderr);
     quiet(r);
+    assert.deepEqual(await sent(), ["heron"]);
+    await reset();
+    const off = await gidx(withSpace(["find", "heron", "--no-embed-query"]));
+    assert.equal(off.code, 0, off.stderr);
     assert.deepEqual(await sent(), []);
   });
 

@@ -175,4 +175,26 @@ describe("a hosted embedder embeds a search's words unless told not to, on every
       await closeIndex(index);
     }
   });
+
+  it("gidx --server --no-embed-words find asks the server to send nothing, and names the space", async () => {
+    const index = await open();
+    const key = createKey({ scope: "read", label: "t" });
+    const server = await startServer({ indexes: [index], keys: [key.entry] });
+    process.env.GIDX_TEST_SERVER_KEY = key.secret;
+    try {
+      const remote = ["--server", server.url, "--key-env", "GIDX_TEST_SERVER_KEY"];
+      sent.length = 0;
+      const off = await gidx([...remote, "--no-embed-words", "find", "red", "lantern"]);
+      assert.equal(off.code, 0, off.stderr);
+      assert.equal(sent.length, 0);
+      assert.match(off.stdout, /^note: \S+ left out of the words \(query\)$/m);
+      const on = await gidx([...remote, "find", "red", "lantern"]);
+      assert.equal(on.code, 0, on.stderr);
+      assert.deepEqual(sent, ["red lantern"]);
+    } finally {
+      delete process.env.GIDX_TEST_SERVER_KEY;
+      await server.close();
+      await closeIndex(index);
+    }
+  });
 });
