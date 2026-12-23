@@ -30,6 +30,7 @@ import {
 import { assertSupportedPlatform } from "./platform.ts";
 import { sha256Hex } from "./source.ts";
 import { checkFields, FIXED_COLUMNS, resetOriginPaths, VECTOR_COLUMN_PREFIX } from "./store.ts";
+import { HEARD, heardMark } from "./transcriber.ts";
 import { compileFilter } from "./where.ts";
 import type {
   SidecarFields,
@@ -933,6 +934,33 @@ export class LanceStore implements Store {
 
   async sources(tree: string): Promise<SourceRow[]> {
     return this.readSources(`tree = ${sqlString(tree)}`);
+  }
+
+  /** The last answers of `hasOthers`, each true of one version of the sources table. */
+  private readonly others = new Map<string, { version: number; answer: boolean }>();
+
+  async hasOthers(tree: string, origin: string, heardBy?: string): Promise<boolean> {
+    if (!(await this.table(this.layout.rowsName, "read"))) return false;
+    const t = await this.table(this.layout.sourcesName, "read");
+    if (!t) return false;
+    const where = [
+      `tree = ${sqlString(tree)}`,
+      `origin != ${sqlString(origin)}`,
+      ...(heardBy === undefined
+        ? []
+        : [
+            `contains(meta, ${sqlString(HEARD)})`,
+            `NOT ends_with(meta, ${sqlString(heardMark(heardBy))})`,
+          ]),
+    ].join(" AND ");
+    // Read before the rows: a write between the two is then asked about again.
+    const version = await t.version();
+    checkDeadline();
+    const known = this.others.get(where);
+    if (known?.version === version) return known.answer;
+    const answer = (await t.query().where(where).select(["origin"]).limit(1).toArray()).length > 0;
+    this.others.set(where, { version, answer });
+    return answer;
   }
 
   async sourcesByPaths(tree: string, paths: string[]): Promise<SourceRow[]> {

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, it } from "node:test";
+import { LanceStore } from "../src/lance-store.ts";
 import { folderSource } from "../src/folder.ts";
 import { syncSource } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -137,4 +138,43 @@ it("names the pushed recordings another model heard, and putting one again repla
   assert.equal(done.outcome, "committed");
   assert.deepEqual(await words(third, "pushed"), ["copper lantern third"]);
   third.close();
+});
+
+it("a search says whether it is fresh without reading every record, and sees each write", async (t) => {
+  const { open, source } = await setUp();
+  const [first, second] = [new Model("first"), new Model("second")];
+  // Each stays open while another writes, as servers over one bucket do.
+  const writer = await open(first);
+  const same = await open(first);
+  const other = await open(second);
+  const all = t.mock.method(LanceStore.prototype, "sources");
+  const search = async (index: LocalIndex) => {
+    const before = all.mock.callCount();
+    const { fresh, indexes } = await index.find({ words: "lantern" });
+    assert.equal(all.mock.callCount(), before, "a search read every record");
+    return [fresh, indexes[0]!.fromSource];
+  };
+  await writer.put({ id: "note", markdown: "A red lantern." });
+  for (const index of [same, other]) assert.deepEqual(await search(index), [false, undefined]);
+  await syncSource(writer, source());
+  for (let again = 0; again < 2; again++) {
+    assert.deepEqual(await search(same), [true, undefined]);
+    assert.deepEqual(await search(other), [false, undefined]);
+  }
+  await syncSource(other, source());
+  assert.deepEqual(await search(same), [false, undefined]);
+  assert.deepEqual(await search(other), [true, undefined]);
+  for (const index of [writer, same, other]) index.close();
+});
+
+it("a search of a build that never finished names its source without reading every record", async (t) => {
+  const { open, source } = await setUp();
+  const index = await open();
+  const recorded = t.mock.method(LanceStore.prototype, "recordBuiltFrom", async () => {});
+  await syncSource(index, source());
+  assert.ok(recorded.mock.callCount() > 0);
+  const all = t.mock.method(LanceStore.prototype, "sources");
+  const { fresh, indexes } = await index.find({ words: "lantern" });
+  assert.deepEqual([fresh, indexes[0]!.fromSource, all.mock.callCount()], [false, true, 0]);
+  index.close();
 });

@@ -15,7 +15,8 @@ export type {
 export const hearing = (t: Transcriber, language?: string): string =>
   sha256Hex(JSON.stringify([t.id, t.revision, language ?? null])).slice(0, 16);
 
-const HEARD = ":heard=";
+/** Starts the mark a recording's record carries at the end of its `meta`. */
+export const HEARD = ":heard=";
 
 /** The mark a recording's record carries in its `meta`: what heard it, or "none". */
 export const heardMark = (by: string | undefined): string => `${HEARD}${by ?? "none"}`;

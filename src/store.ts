@@ -239,6 +239,12 @@ export interface Store {
   recordBuiltFrom(tree: string, built: BuiltFrom): Promise<void>;
   builtFrom(tree: string): Promise<BuiltFrom | undefined>;
   sources(tree: string): Promise<SourceRow[]>;
+  /**
+   * Whether any document of the tree came from an origin other than this one; with `heardBy`, any
+   * recording among them whose words came from something else. A search asks it, so its cost must
+   * not grow with the tree. Without it, `sources` is read.
+   */
+  hasOthers?(tree: string, origin: string, heardBy?: string): Promise<boolean>;
   /** The ledger records for just these paths, across origins. */
   sourcesByPaths?(tree: string, paths: string[]): Promise<SourceRow[]>;
   /** Pages of paths held by one origin, for reconciling a complete listing. */

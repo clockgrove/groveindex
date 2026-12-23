@@ -823,18 +823,23 @@ export class LocalIndex implements Index {
     };
   }
 
+  /** Whether a source wrote any document; with `heardBy`, a recording something else heard. */
+  private async fromElsewhere(heardBy?: string): Promise<boolean> {
+    if (this.store.hasOthers) return this.store.hasOthers(this.collection, PUSH_ORIGIN, heardBy);
+    return (await this.store.sources(this.collection)).some(
+      (s) => s.origin !== PUSH_ORIGIN && (heardBy === undefined || heardOtherwise(s.meta, heardBy)),
+    );
+  }
+
   private async fresh(): Promise<boolean> {
     if (this.o.source === undefined) {
       if ((await this.store.builtFrom(this.collection)) === undefined) return false;
       const { unchanged } = this.o;
       const by = heardBy(this.listening());
       if (unchanged === undefined && by === undefined) return true;
-      const held = await this.store.sources(this.collection);
       // Pushed documents cannot be read again here, so they do not make the source stale.
-      return (
-        !held.some((s) => s.origin !== PUSH_ORIGIN && heardOtherwise(s.meta, by)) &&
-        (unchanged === undefined || unchanged(held))
-      );
+      if (by !== undefined && (await this.fromElsewhere(by))) return false;
+      return unchanged === undefined || unchanged(await this.store.sources(this.collection));
     }
     if ((this.anyPaid() || this.gatedTranscriber()) && !this.o.readOnly) return false;
     return (await this.engine.refresh()).fresh;
@@ -1254,10 +1259,7 @@ export class LocalIndex implements Index {
     );
     const fresh = await freshness;
     // A build that never finished still holds what a source wrote; `put` alone writes none.
-    const fromSource =
-      !fresh &&
-      builtFrom === null &&
-      (await this.store.sources(this.collection)).some((s) => s.origin !== PUSH_ORIGIN);
+    const fromSource = !fresh && builtFrom === null && (await this.fromElsewhere());
     return {
       ...continuation,
       ...(q.merge && {
