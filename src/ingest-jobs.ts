@@ -704,6 +704,9 @@ export class IngestJobs {
     const { store: base, collection: tree, fields } = host;
     const { doc, loaded, seed, warnings = [] } = await this.read(work);
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
+    // In this order: a removal leaves the index before the queue calls it committed, so one that
+    // ends in between is either still open here or gone from there.
+    const removedBefore = await this.ledger.removedBefore(item);
     const [held] = await base.sourcesByPaths(tree, [doc.path]);
     checkOwner(doc.id, held, work.origin);
     if (
@@ -711,7 +714,7 @@ export class IngestJobs {
       held.meta.split(":", 1)[0] === documentMeta(doc, fields) &&
       !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language)) &&
       // What is there now may be gone when this is committed.
-      !(await this.ledger.removedBefore(item))
+      !removedBefore
     )
       return { bytes: Buffer.alloc(0), counts: {}, unread };
 

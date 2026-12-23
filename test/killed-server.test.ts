@@ -16,6 +16,7 @@ import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
 const IDS = 8;
+const daily = !process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_TEST_PROOFS=1";
 /** Calls back at each new file of the store whose path holds one of the watched names. */
 type Watch = (seen: (path: string) => void) => () => void;
 
@@ -224,6 +225,7 @@ for (const place of ["folder", "bucket"] as const)
 for (const place of ["folder", "bucket"] as const)
   test(`a server on a ${place} killed with a version held back never commits it`, {
     timeout: 300_000,
+    skip: place === "bucket" && daily,
   }, async (t) => {
     const dir = await tempDir("killed-held");
     t.after(() => cleanup(dir));

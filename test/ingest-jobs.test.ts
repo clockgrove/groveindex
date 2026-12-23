@@ -321,9 +321,11 @@ it("indexes the last good version when a later one fails", async (t) => {
   assert.notEqual((await jobs.submit({ documents: broken("doc") })).job, bad.job);
 });
 
+/** Each write to a bucket takes seconds here. */
+const daily = !process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_TEST_PROOFS=1";
 for (const place of ["folder", "bucket"] as const) {
-  const timeout = 120_000;
-  it(`never writes a version in a ${place} that a later one replaces`, { timeout }, async (t) => {
+  const o = { timeout: 120_000, skip: place === "bucket" && daily };
+  it(`never writes a version in a ${place} that a later one replaces`, o, async (t) => {
     const { index, jobs, earlier, later, written } = await overlapping(t, place);
     await jobs.control(later, "resume");
     assert.equal((await jobs.wait(later)).committed, 1);
@@ -333,7 +335,7 @@ for (const place of ["folder", "bucket"] as const) {
     assert.deepEqual([...written], [PRIVATE]);
   });
 
-  it(`indexes a version in a ${place} once the later one is cancelled`, { timeout }, async (t) => {
+  it(`indexes a version in a ${place} once the later one is cancelled`, o, async (t) => {
     const { index, jobs, earlier, later, written } = await overlapping(t, place);
     await jobs.control(later, "cancel");
     assert.equal((await jobs.wait(earlier)).committed, 1);
@@ -463,6 +465,36 @@ it("commits a queued removal although a later put is open, and that put adds the
   assert.equal(await textOf(index, "a"), undefined);
   await jobs.control(put, "resume");
   assert.equal((await jobs.wait(put)).committed, 1);
+  assert.equal(await textOf(index, "a"), "red lantern");
+});
+
+it("indexes a document again whose removal another process commits while the put looks at it", async (t) => {
+  const { open } = await setup(t);
+  const index = await open();
+  const jobs = await index.jobs();
+  const a = listed("a", "red lantern");
+  await jobs.wait(((await jobs.sync({ documents: [a] })) as Queued).job);
+  const removal = ((await jobs.sync({ documents: [] })) as Queued).job;
+  await jobs.control(removal, "pause");
+  const other = await (await open()).jobs();
+  let put = "";
+  const { sourcesByPaths } = LanceStore.prototype;
+  const look = t.mock.method(
+    LanceStore.prototype,
+    "sourcesByPaths",
+    async function (this: LanceStore, ...args: Parameters<LanceStore["sourcesByPaths"]>) {
+      const rows = await sourcesByPaths.apply(this, args);
+      if (put && rows.length) {
+        look.mock.restore();
+        await other.control(removal, "resume");
+        assert.equal((await other.wait(removal)).committed, 1);
+      }
+      return rows;
+    },
+  );
+  put = ((await jobs.sync({ documents: [a] })) as Queued).job;
+  assert.equal((await jobs.wait(put)).committed, 1);
+  assert.equal((await jobs.status(removal)).committed, 1);
   assert.equal(await textOf(index, "a"), "red lantern");
 });
 

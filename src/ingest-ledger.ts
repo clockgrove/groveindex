@@ -125,13 +125,13 @@ export class IngestLedger {
     return this.store.openIngestJobs();
   }
 
-  /** Items of one collection that have not settled, with the failed ones when asked. */
   /** Whether a removal of this item's document, sent before it, has yet to be committed. */
   async removedBefore({ collection, id, sequence }: IngestItem) {
     const rows = await this.store.ingestRows({ collection, ids: [id], states: [...ACTIVE] });
     return rows.map(decode).some((row) => row.operation === "remove" && row.sequence < sequence);
   }
 
+  /** Items of one collection that have not settled, with the failed ones when asked. */
   async open(collection: string, failed = false) {
     const states = failed ? [...ACTIVE, "failed"] : [...ACTIVE];
     return (await this.store.ingestRows({ collection, states }))
