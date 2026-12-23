@@ -120,3 +120,22 @@ test("staging propagates a conditional request conflict instead of reporting a d
     name: "ConditionalRequestConflict",
   });
 });
+
+test("a reader told to wait learns an object's size before its bytes, and reads it after", async (t) => {
+  const { open } = await setup(t);
+  const objects = open();
+  await objects.save("large", Buffer.alloc(3000, 1));
+  const room = Promise.withResolvers<void>();
+  const told: number[] = [];
+  let read = false;
+  const loading = objects.load("large", (bytes) => {
+    told.push(bytes);
+    return room.promise;
+  });
+  void loading.then(() => (read = true));
+  while (!told.length) await new Promise(setImmediate);
+  assert.equal(read, false);
+  room.resolve();
+  assert.equal((await loading)?.byteLength, 3000);
+  assert.deepEqual(told, [3000]);
+});

@@ -10,6 +10,7 @@ import { localIngestFiles } from "../src/ingest-files.ts";
 import type { IngestJobs } from "../src/ingest-jobs.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
+import type { RouteClient } from "../src/hosted/route.ts";
 import { openIndex } from "../src/open-index.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -549,26 +550,28 @@ it("records no sync that a later one replaced a part of, and never an older one 
   assert.equal((await index.status()).builtFrom?.head, "h2");
 });
 
+/** A hosted space that tells how many documents it embedded at once. */
+function busySpace() {
+  const route = scriptedRoute();
+  const seen = { running: 0, most: 0 };
+  const embedder = hostedSpace((ctx) => {
+    const client = route.factory(ctx) as RouteClient;
+    return {
+      async embed(...args: Parameters<RouteClient["embed"]>) {
+        seen.most = Math.max(seen.most, ++seen.running);
+        await setTimeout(50);
+        seen.running--;
+        return client.embed(...args);
+      },
+    };
+  });
+  return { embedder, seen };
+}
+
 it("converts the documents of a hosted space some at a time, with few reads", async (t) => {
   const { open } = await setup(t);
-  const route = scriptedRoute();
-  let running = 0;
-  const most: number[] = [];
-  const index = await open({
-    embedder: hostedSpace((ctx) => {
-      const { embed } = route.factory(ctx) as ReturnType<typeof route.factory> & {
-        embed: (...args: unknown[]) => Promise<unknown>;
-      };
-      return {
-        async embed(...args: Parameters<typeof embed>) {
-          most.push(++running);
-          await setTimeout(5);
-          running--;
-          return embed(...args);
-        },
-      } as ReturnType<typeof route.factory>;
-    }),
-  });
+  const { embedder, seen } = busySpace();
+  const index = await open({ embedder });
   const jobs = await index.jobs();
   // A bucket takes this long.
   const { cachedVectors } = LanceStore.prototype;
@@ -584,9 +587,23 @@ it("converts the documents of a hosted space some at a time, with few reads", as
   const done = await jobs.wait((await jobs.submit({ documents })).job);
   assert.equal(done.committed, 16);
   assert.ok(typeof done.price === "object" && done.price.usd > 0);
-  assert.ok(Math.max(...most) > 4, `at once: ${most}`);
+  assert.ok(seen.most > 4, `at once: ${seen.most}`);
   // One by one it takes 64.
   assert.ok(look.mock.callCount() < 32, `reads: ${look.mock.callCount()}`);
   for (const [i, { id }] of documents.entries())
     assert.equal(await textOf(index, id), `lantern ${i}`);
+});
+
+it("converts one document at a time when a space has vendor jobs, which two could each start", async (t) => {
+  const { open } = await setup(t);
+  const { embedder, seen } = busySpace();
+  const unused = async () => assert.fail("no media to send");
+  const jobs = { inputs: ["video" as const], pollIntervalMs: 0, timeoutMs: 1000 };
+  const index = await open({
+    embedder: Object.assign(embedder, { jobs: { ...jobs, submit: unused, poll: unused } }),
+  });
+  const queue = await index.jobs();
+  const documents = Array.from({ length: 4 }, (_, i) => note(`n${i}`, `lantern ${i}`));
+  assert.equal((await queue.wait((await queue.submit({ documents })).job)).committed, 4);
+  assert.equal(seen.most, 1);
 });

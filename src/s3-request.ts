@@ -74,13 +74,18 @@ export async function repeatable<T>(
   }
 }
 
+/** Told an object's size before it is read. Answers a promise when the reader must wait first. */
+export type Admit = (bytes: number) => Promise<void> | undefined;
+
 export async function readS3Object(
   { client, target }: { client: S3Client; target: (key: string) => Target },
   key: string,
   limit: number,
   closed?: AbortSignal,
-) {
-  return repeatable(async (abortSignal) => {
+  admit?: Admit,
+): Promise<{ bytes: Buffer; ETag: string }> {
+  let wait: Promise<void> | undefined;
+  const object = await repeatable(async (abortSignal) => {
     const { Body, ETag, ContentLength } = await client.send(new GetObjectCommand(target(key)), {
       abortSignal,
     });
@@ -88,6 +93,11 @@ export async function readS3Object(
     if (!ETag || ContentLength === undefined || ContentLength > limit || abortSignal.aborted) {
       Body.destroy();
       throw new Error("Invalid S3 object");
+    }
+    wait = admit?.(ContentLength);
+    if (wait) {
+      Body.destroy();
+      return;
     }
     const abort = () => Body.destroy(abortSignal.reason);
     abortSignal.addEventListener("abort", abort, { once: true });
@@ -99,6 +109,9 @@ export async function readS3Object(
       abortSignal.removeEventListener("abort", abort);
     }
   }, closed);
+  if (object) return object;
+  await wait;
+  return readS3Object({ client, target }, key, limit, closed);
 }
 
 type Root = { client: S3Client; target: (key: string) => Target };

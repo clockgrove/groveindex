@@ -9,6 +9,7 @@ import {
   putS3Object,
   readS3Object,
   repeatable,
+  type Admit,
 } from "./s3-request.ts";
 
 export const resultLimit = 64 * 1024 * 1024;
@@ -32,9 +33,9 @@ export class IngestObjects implements IngestResults {
     this.root.client.destroy();
   }
 
-  private async read(key: string, limit: number) {
+  private async read(key: string, limit: number, admit?: Admit) {
     try {
-      const { bytes, ETag } = await readS3Object(this.root, key, limit);
+      const { bytes, ETag } = await readS3Object(this.root, key, limit, undefined, admit);
       return { bytes, etag: ETag };
     } catch (error) {
       if (error instanceof S3ServiceException && error.name === "NoSuchKey") return;
@@ -87,8 +88,8 @@ export class IngestObjects implements IngestResults {
     await this.write(`ingest/${name}`, bytes);
   }
 
-  async load(name: string) {
-    return (await this.read(`ingest/${name}`, resultLimit))?.bytes;
+  async load(name: string, admit?: Admit) {
+    return (await this.read(`ingest/${name}`, resultLimit, admit))?.bytes;
   }
 
   async has(name: string) {

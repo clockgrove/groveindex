@@ -34,7 +34,10 @@ export function merging<K, R>(read: (calls: K[]) => Promise<R[]>): (call: K) => 
 type Key = { sha256: string; view: string };
 const keyOf = ({ sha256, view }: Key) => `${sha256}\0${view}`;
 
-/** The reads that converting one document makes, merged with those of the documents beside it. */
+/**
+ * The reads that converting one document makes, merged with those of the documents beside it. For the
+ * steps of the queue alone: a merged read runs under the deadline of whoever asked first.
+ */
 export function mergedReads<S extends Store>(store: S, ledger: IngestLedger, tree: string) {
   const vectors = new Map<string, (keys: Key[]) => Promise<CachedVector[]>>();
   const vectorsOf = (embedder: string) => {
@@ -61,7 +64,7 @@ export function mergedReads<S extends Store>(store: S, ledger: IngestLedger, tre
   return {
     store: new Proxy(store, {
       get(target, name) {
-        if (name in reads) return reads[name as keyof typeof reads];
+        if (Object.hasOwn(reads, name)) return reads[name as keyof typeof reads];
         const value = Reflect.get(target, name, target);
         return typeof value === "function" ? value.bind(target) : value;
       },

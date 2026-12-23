@@ -52,15 +52,14 @@ import {
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, Fields, Row, SourceRow, Store } from "./store.ts";
 import { mergedReads } from "./merged-reads.ts";
-import { several } from "./several.ts";
+import type { Admit } from "./s3-request.ts";
+import { roomFor, several } from "./several.ts";
 import { operate, Operation, operation } from "./telemetry.ts";
 import { heardOtherwise, hearing, type Transcriber } from "./transcriber.ts";
 
 /** Bumped when a staged result's layout or the conversion of a document changes. */
 const FORMAT = "2";
 const RETRY_MS = 60_000;
-/** Told the size of a submitted document, and holds it back until there is room. */
-type Admit = (bytes: number) => Promise<void>;
 /** Documents in memory together are no larger than this in all. */
 const CONVERT_BYTES = 64 * 1024 * 1024;
 const COUNTED = [
@@ -641,9 +640,8 @@ export class IngestJobs {
       );
       return this.canonical({ ...rest, bytes: Buffer.from(bytes).toString("base64") }, work);
     }
-    const bytes = await this.o.files.load(inputName(host.collection, work.payload));
+    const bytes = await this.o.files.load(inputName(host.collection, work.payload), admit);
     if (!bytes) throw new GroveIndexError("unavailable", "The submitted document is missing.");
-    await admit?.(bytes.byteLength);
     if (work.kind === "put") return this.canonical(decode<PutDocument>(bytes), work);
     const seed: SyncRequest = {
       documents: [decode<SyncDocument>(bytes)],
@@ -710,26 +708,8 @@ export class IngestJobs {
     );
   }
 
-  /** The bytes of the submitted documents in memory, as they were sent. */
-  private loaded = 0;
-  private room = Promise.withResolvers<void>();
-
-  /** Runs `work`, which waits in `admit` until the document it loaded fits beside the others. */
-  private async admitted<T>(work: (admit: Admit) => Promise<T>): Promise<T> {
-    let size = 0;
-    try {
-      return await work(async (bytes) => {
-        // One that is too large goes alone.
-        while (this.loaded && this.loaded + bytes > CONVERT_BYTES) await this.room.promise;
-        size = bytes;
-        this.loaded += size;
-      });
-    } finally {
-      this.loaded -= size;
-      this.room.resolve();
-      this.room = Promise.withResolvers();
-    }
-  }
+  /** Room for the submitted documents in memory, measured as they were sent. */
+  private readonly admitted = roomFor(CONVERT_BYTES);
 
   /** The documents being converted, and when the first of them began. */
   private readonly converting = { count: 0, began: 0 };

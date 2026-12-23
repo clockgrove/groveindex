@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
+import type { Admit } from "./s3-request.ts";
 import { sha256Hex } from "./source.ts";
 
 /** What the queue keeps beside its ledger: submitted documents and the vectors of finished spans. */
 export interface IngestFiles {
   save(name: string, bytes: Uint8Array): Promise<void>;
-  load(name: string): Promise<Uint8Array | undefined>;
+  load(name: string, admit?: Admit): Promise<Uint8Array | undefined>;
   has(name: string): Promise<boolean>;
   drop(name: string): Promise<void>;
   /** Every file, and when it was written. */
@@ -28,11 +29,15 @@ export function localIngestFiles(dir: string): IngestFiles {
         await rm(part, { force: true });
       }
     },
-    load: (name) =>
-      readFile(at(name)).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return undefined;
+    async load(name, admit) {
+      try {
+        await admit?.((await stat(at(name))).size);
+        return await readFile(at(name));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
         throw error;
-      }),
+      }
+    },
     has: (name) =>
       stat(at(name)).then(
         () => true,
