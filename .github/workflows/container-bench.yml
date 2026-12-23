@@ -23,6 +23,24 @@ on:
         type: boolean
         default: false
 
+      proof:
+        description: In place of times, check removal, filters and kills on a deployed slim server
+        type: boolean
+        default: false
+      soak_minutes:
+        description: In place of times, minutes of mixed work on a deployed slim server
+        default: "0"
+      size:
+        description: The container size for the checks and the mixed work
+        type: choice
+        options: [basic, standard-1, standard-2]
+        default: standard-1
+      region:
+        description: Keep the container in this region of Cloudflare
+        type: choice
+        options: [any, ENAM, WNAM, WEUR, EEUR, APAC]
+        default: any
+
 concurrency:
   # The storage check deploys nothing, so it can run beside a bench.
   group: ${{ inputs.storage_only && 'storage-check' || 'container-bench' }}
@@ -40,6 +58,7 @@ jobs:
     timeout-minutes: 350
     env:
       DOCUMENTS: ${{ inputs.documents }}
+      REGION: ${{ inputs.region != 'any' && inputs.region || '' }}
       # The full image needs no gateway.
       IMAGES: ${{ inputs.storage_only && 'full' || inputs.images }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
@@ -95,15 +114,15 @@ jobs:
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
 
       - name: Time the longest commits
-        if: ${{ !inputs.remove_only && !inputs.storage_only }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
         run: node scripts/measure-commit.ts
 
       - name: Install the local models
-        if: ${{ !inputs.remove_only && !inputs.storage_only }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
         run: node src/cli.ts setup --models "$RUNNER_TEMP/models"
 
       - name: Build the collections
-        if: ${{ !inputs.remove_only && !inputs.storage_only }}
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
         run: |
           for image in $IMAGES; do
             node bench/container/build.ts --image "$image" --documents "$DOCUMENTS" --models "$RUNNER_TEMP/models"
@@ -115,8 +134,16 @@ jobs:
         run: node scripts/image.ts
 
       - name: Measure each container size
-        if: ${{ !inputs.remove_only && !inputs.storage_only }}
-        run: node bench/container/run.ts --images "$IMAGES" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+        if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
+        run: node bench/container/run.ts ${REGION:+--region "$REGION"} --images "$IMAGES" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+
+      - name: Check a deployed server
+        if: ${{ !inputs.remove_only && !inputs.storage_only && (inputs.proof || inputs.soak_minutes != '0') }}
+        env:
+          PROOF: ${{ inputs.proof && '--proof' || '' }}
+          SOAK_MINUTES: ${{ inputs.soak_minutes }}
+          SIZE: ${{ inputs.size }}
+        run: node bench/container/run.ts $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Show the rows
         if: always() && !inputs.remove_only && !inputs.storage_only
