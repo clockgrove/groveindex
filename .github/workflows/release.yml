@@ -4,8 +4,8 @@ name: Release
 # Linux, macOS and Windows that it installs and runs (`pnpm check` and `pnpm test`, whose test/package.test.ts installs
 # that very tarball into a fresh project). A pushed `v*` tag matching package.json's version, which must be x.y.z, then
 # publishes it to npm with provenance through npm trusted publishing (OIDC, no npm token), only after the owner approves
-# in the `npm-release` environment, and pushes and attests the server images made from it. A server image with a fixable
-# high or critical vulnerability stops the release. A run by hand packs, attests, verifies and scans, and publishes
+# in the `npm-release` environment, and pushes and attests the server images made from it. A server image with a
+# high or critical vulnerability that is not accepted stops the release. A run by hand packs, attests, verifies and scans, and publishes
 # nothing.
 on:
   push:
@@ -171,13 +171,12 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ steps.build.outputs.image }}
-          only-fixed: true
           severity-cutoff: high
           fail-build: false # the next step does
           output-format: json
           output-file: ${{ runner.temp }}/findings.json
 
-      - name: Refuse a fixable high or critical vulnerability
+      - name: Refuse a high or critical vulnerability that is not accepted
         run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"
 
   publish:
@@ -314,13 +313,12 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ steps.build.outputs.image }}
-          only-fixed: true
           severity-cutoff: high
           fail-build: false # the next step does
           output-format: json
           output-file: ${{ runner.temp }}/findings.json
 
-      - name: Refuse a fixable high or critical vulnerability
+      - name: Refuse a high or critical vulnerability that is not accepted
         run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"
 
       - name: Push

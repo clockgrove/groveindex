@@ -7,7 +7,7 @@ Each release publishes the [GroveIndex server](server.md) as a container image. 
 | `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet                    | Uses the local models                 |
 | `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
 
-Each image is signed: [verify it](#verify-an-image) before you run it. A release does not publish an image in which a newer version of a package fixes a high or critical vulnerability.
+Each image is signed: [verify it](#verify-an-image) before you run it. A release does not publish an image with a known high or critical vulnerability, except those without a fixed version that [`accepted-findings.json`](https://github.com/clockgrove/groveindex/blob/main/deploy/image/accepted-findings.json) lists with a reason.
 
 Neither image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
 

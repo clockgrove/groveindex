@@ -265,7 +265,7 @@ The server never reads a path a request names: a document with `file` is refused
 
 To process audio or video with FFmpeg in HTTP or MCP requests, run the server as a non-root user on x64 or arm64 Linux. MCP over stdio needs the same on Linux, and [no sandbox on macOS and Windows](privacy.md#media-parsing). Install Bubblewrap (`bwrap`) with seccomp support and util-linux (`unshare` and `prlimit`). The host must allow unprivileged user namespaces and the creation of network, mount and PID namespaces.
 
-The sandbox supports the pinned static Linux build that setup installs. The server needs no C toolchain and does not check dynamic linkage. You can also put FFmpeg on the server's `PATH` or set `GROVEINDEX_FFMPEG` to its absolute path. MCP setup and status report `ready=true` when the baseline is installed and the server can find the FFmpeg executable. The server enforces the sandbox requirements when it launches the decoder.
+The sandbox supports the pinned Linux build that setup installs, which needs glibc 2.28 or later, and an FFmpeg whose shared libraries are under `/usr/lib`. The server needs no C toolchain. You can also put FFmpeg on the server's `PATH` or set `GROVEINDEX_FFMPEG` to its absolute path. MCP setup and status report `ready=true` when the baseline is installed and the server can find the FFmpeg executable. The server enforces the sandbox requirements when it launches the decoder.
 
 If the sandbox cannot start, the FFmpeg invocation fails with `decode_failed`. The server never falls back to running FFmpeg directly. The enclosing request can still succeed. For example, when an audio preview fails to decode, the MCP `find_public` tool records the preview error and keeps the candidate in provider order.
 

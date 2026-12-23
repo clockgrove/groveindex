@@ -1,7 +1,7 @@
 name: Image scan
 
-# Scans the published server images, the ones the templates name, every day. When a newer version of a package in them
-# fixes a high or critical vulnerability, it opens an issue that says to rebuild, and closes it once the images are
+# Scans the published server images, the ones the templates name, every day. When they have a high or critical
+# vulnerability that is not accepted, it opens an issue that says to rebuild, and closes it once the images are
 # clean. Not a required check.
 on:
   schedule:
@@ -52,7 +52,6 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: registry:${{ steps.images.outputs.slim }}
-          only-fixed: true
           severity-cutoff: high
           fail-build: false # the last step does
           output-format: json
@@ -62,7 +61,6 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: registry:${{ steps.images.outputs.full }}
-          only-fixed: true
           severity-cutoff: high
           fail-build: false # the last step does
           output-format: json
@@ -80,7 +78,7 @@ jobs:
           found=$(node scripts/image-findings.ts "$RUNNER_TEMP/slim.json" "$RUNNER_TEMP/full.json") || code=$?
           open=$(gh issue list --state open --limit 1000 --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
           if [ "$code" = 0 ]; then
-            echo "no fixable high or critical vulnerability"
+            echo "no high or critical vulnerability that is not accepted"
             if [ -n "$open" ]; then gh issue close "$open" --comment "The published images are clean as of $RUN."; fi
             exit 0
           fi
@@ -88,9 +86,9 @@ jobs:
           echo "$found"
           body="$RUNNER_TEMP/body.md"
           {
-            echo "The published server images have packages with a fixed high or critical vulnerability ($RUN). The full image is \`$FULL\`."
+            echo "The published server images have packages with a high or critical vulnerability ($RUN). The full image is \`$FULL\`."
             echo; echo "$found"; echo
-            echo "Release a new version to rebuild the images. The build takes the newest Ubuntu and npm packages by itself. A version this repository pins, such as Node.js in \`deploy/image/Dockerfile\` or FFmpeg, must be raised first. The scan closes this issue once the templates name clean images."
+            echo "Release a new version to rebuild the images. The build takes the newest Ubuntu and npm packages by itself. A version this repository pins, such as Node.js in \`deploy/image/Dockerfile\` or FFmpeg, must be raised first. One without a fixed version can be accepted in \`deploy/image/accepted-findings.json\`. The scan closes this issue once the templates name clean images."
           } > "$body"
           if [ -n "$open" ]; then gh issue edit "$open" --body-file "$body"
           else gh issue create --title "$title" --body-file "$body" --label P1 --type Bug; fi

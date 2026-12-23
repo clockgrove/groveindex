@@ -146,11 +146,10 @@ jobs:
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ steps.image.outputs.image }}
-          only-fixed: true
           severity-cutoff: high
           fail-build: false # the next step does
           output-format: json
           output-file: ${{ runner.temp }}/findings.json
 
-      - name: Refuse a fixable high or critical vulnerability
+      - name: Refuse a high or critical vulnerability that is not accepted
         run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"

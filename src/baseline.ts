@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createWriteStream } from "node:fs";
 import { chmod, mkdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createGunzip } from "node:zlib";
 import { resolveFfmpeg } from "./media.ts";
 import { inServer } from "./sandbox.ts";
 import type { BaselinePiece, BaselinePieceName, BaselineReadiness } from "./contract.ts";
@@ -19,6 +18,7 @@ import {
 } from "./model-manifest.ts";
 import { assertSupportedPlatform } from "./platform.ts";
 import { modelFolder, setupModel, sha256File } from "./setup.ts";
+import { unpackFile } from "./unpack.ts";
 import { chosenSpeech, speechManifests, speechModel } from "./speech.ts";
 import { playwrightInstaller } from "./web/setup.ts";
 import { BASELINE_PIECES, BASELINE_TITLES, FFMPEG_RELEASE, ffmpegPathFor } from "./pieces.ts";
@@ -26,9 +26,10 @@ import { BASELINE_PIECES, BASELINE_TITLES, FFMPEG_RELEASE, ffmpegPathFor } from 
 export { BASELINE_PIECES, BASELINE_TITLES, missingPiece } from "./pieces.ts";
 
 export interface FfmpegBuild {
-  /** sha256 and size of the downloaded .gz. */
-  gzSha256: string;
-  gzBytes: number;
+  /** Where the `.zip` or `.tar.xz` archive is, its sha256, and the binary's path in it. */
+  url: string;
+  archiveSha256: string;
+  entry: string;
   /** sha256 and size of the unpacked binary. */
   sha256: string;
   bytes: number;
@@ -52,16 +53,11 @@ export interface BaselinePins {
     clap: ModelManifest;
     speech?: ModelManifest[];
   };
-  ffmpeg: { release: string; base: string; builds: Record<string, FfmpegBuild> };
+  ffmpeg: { release: string; builds: Record<string, FfmpegBuild> };
   browser: { version: string; builds: Record<string, BrowserBuild> };
 }
 
-const FFMPEG_WIN64: FfmpegBuild = {
-  gzSha256: "8883a3dffbd0a16cf4ef95206ea05283f78908dbfb118f73c83f4951dcc06d77",
-  gzBytes: 29581307,
-  sha256: "04e1307997530f9cf2fe35cba2ca7e8875ca91da02f89d6c7243df819c94ad00",
-  bytes: 82797568,
-};
+const BTBN = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45";
 
 // The headless shell's sha256 and size are filled from the downloaded build.
 const BROWSER_WIN64: BrowserBuild = {
@@ -80,27 +76,36 @@ export const BASELINE_PINS: BaselinePins = {
   },
   ffmpeg: {
     release: FFMPEG_RELEASE,
-    base: "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1",
+    // ffmpeg.org links to the Linux and Windows builds. The macOS build is signed by its publisher.
     builds: {
       "linux-x64": {
-        gzSha256: "bfe8a8fc511530457b528c48d77b5737527b504a3797a9bc4866aeca69c2dffa",
-        gzBytes: 29354986,
-        sha256: "e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99",
-        bytes: 79826272,
+        url: `${BTBN}/ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-9.1.tar.xz`,
+        archiveSha256: "bf268ec74d429d326b1aabcce78012d463f383ada0a2d1c438f9343a753cb1d6",
+        entry: "ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-9.1/bin/ffmpeg",
+        sha256: "1d77103db4f2876f9016f76e2ed1a36e75655eefda8e8bcdf003898116b2e341",
+        bytes: 145953296,
       },
       "linux-arm64": {
-        gzSha256: "754a678672298bc68156adff58aa7385a592c2b30b1d0ae8750c45c915c4bac0",
-        gzBytes: 25568691,
-        sha256: "6bb182d0d75d23028db82e9e4f723ca69b853d055698486e6984ddb2c06fb8ce",
-        bytes: 51134160,
+        url: `${BTBN}/ffmpeg-n9.1-7-gb19b76de55-linuxarm64-lgpl-9.1.tar.xz`,
+        archiveSha256: "73e935cda863b75a3b6d7ff9e4ce69c6a07620de345f6bca4d4a1052ae011f34",
+        entry: "ffmpeg-n9.1-7-gb19b76de55-linuxarm64-lgpl-9.1/bin/ffmpeg",
+        sha256: "8e1d3e1433f87cd61afb4bc2c032031a8f229c79645c524eebffe1dfcf533b74",
+        bytes: 121894384,
       },
       "darwin-arm64": {
-        gzSha256: "8923876afa8db5585022d7860ec7e589af192f441c56793971276d450ed3bbfa",
-        gzBytes: 19246198,
-        sha256: "a90e3db6a3fd35f6074b013f948b1aa45b31c6375489d39e572bea3f18336584",
-        bytes: 45568216,
+        url: "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip",
+        archiveSha256: "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1",
+        entry: "ffmpeg",
+        sha256: "bc18dd239c4e699e080f0d92d3707004a160da54e12f8d4946e4145080143d40",
+        bytes: 66848272,
       },
-      "win32-x64": FFMPEG_WIN64,
+      "win32-x64": {
+        url: "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",
+        archiveSha256: "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+        entry: "ffmpeg-9.1-essentials_build/bin/ffmpeg.exe",
+        sha256: "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+        bytes: 110590976,
+      },
     },
   },
   browser: {
@@ -249,7 +254,7 @@ export async function baselineReadiness(
     version: named ? "not pinned" : pins.ffmpeg.release,
     bytes: (named ? await sizeOf(ffPath) : ff?.bytes) ?? 0,
     title: BASELINE_TITLES.ffmpeg,
-    hosts: named ? [] : ["github.com", "release-assets.githubusercontent.com"],
+    hosts: named || ff === undefined ? [] : downloadHosts(ff.url),
     path: ffPath,
   };
   const br = pins.browser.builds[key];
@@ -287,7 +292,15 @@ function namedFfmpeg(options: BaselineReadinessOptions, pinned: string): string 
   return resolveFfmpeg({ ffmpeg: named }) ?? undefined;
 }
 
-async function setupFfmpeg(
+function downloadHosts(url: string): string[] {
+  const { hostname } = new URL(url);
+  return hostname === "github.com"
+    ? [hostname, "release-assets.githubusercontent.com"]
+    : [hostname];
+}
+
+/** Installs the pinned FFmpeg, unless it is there. */
+export async function setupFfmpeg(
   modelsDir: string,
   pins: BaselinePins,
   download: Download,
@@ -304,19 +317,18 @@ async function setupFfmpeg(
   }
   const target = installedFfmpegPath(modelsDir, platform, pins);
   if ((await sha256File(target)) === build.sha256) return;
-  const rel = `ffmpeg/${pins.ffmpeg.release}/ffmpeg-${key}.gz`;
-  const gz = await download({
-    urls: [`${pins.ffmpeg.base}/ffmpeg-${key}.gz`],
+  const rel = `ffmpeg/${pins.ffmpeg.release}/${build.url.split("/").at(-1)}`;
+  const archive = await download({
+    urls: [build.url],
     version: pins.ffmpeg.release,
-    sha256: build.gzSha256,
+    sha256: build.archiveSha256,
     path: rel,
   });
   const temp = `${target}.${process.pid}.${Date.now()}.part`;
   const hash = createHash("sha256");
   try {
     await pipeline(
-      createReadStream(gz),
-      createGunzip(),
+      unpackFile(archive, build.entry),
       new Transform({
         transform(chunk: Buffer, _enc, done) {
           hash.update(chunk);
@@ -340,7 +352,7 @@ async function setupFfmpeg(
     await rm(temp, { force: true });
     throw error;
   }
-  await rm(gz, { force: true });
+  await rm(archive, { force: true });
 }
 
 async function setupBrowser(

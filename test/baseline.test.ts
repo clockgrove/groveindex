@@ -1,19 +1,21 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { gzipSync } from "node:zlib";
+import { zipSync } from "fflate";
 import {
   BASELINE_PINS,
   type BaselinePins,
   baselineReadiness,
   installedFfmpegPath,
   setupBaseline,
+  setupFfmpeg,
 } from "../src/baseline.ts";
+import { pinnedDownload } from "../src/download.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import type { ModelManifest } from "../src/model-manifest.ts";
 
@@ -56,8 +58,8 @@ const ffmpegBinary = Buffer.from("fake-ffmpeg-binary");
 const browserBinary = Buffer.from("fake-browser");
 
 async function pins(base: string, browserPinned = true): Promise<BaselinePins> {
-  const gz = gzipSync(ffmpegBinary);
-  files["/ffmpeg-linux-x64.gz"] = gz;
+  const zip = zipSync({ ffmpeg: ffmpegBinary });
+  files["/ffmpeg.zip"] = Buffer.from(zip);
   return {
     models: {
       siglip2: model("siglip2", base),
@@ -67,12 +69,12 @@ async function pins(base: string, browserPinned = true): Promise<BaselinePins> {
       speech: [model("whisper", base)],
     },
     ffmpeg: {
-      release: "b6.1.1",
-      base,
+      release: "9.1",
       builds: {
         "linux-x64": {
-          gzSha256: sha(gz),
-          gzBytes: gz.length,
+          url: `${base}/ffmpeg.zip`,
+          archiveSha256: sha(Buffer.from(zip)),
+          entry: "ffmpeg",
           sha256: sha(ffmpegBinary),
           bytes: ffmpegBinary.length,
         },
@@ -144,7 +146,7 @@ describe("baseline", () => {
     });
     assert.equal(ready, true);
     assert.equal(pieces.ffmpeg.path, process.execPath);
-    assert.ok(!hits.includes("/ffmpeg-linux-x64.gz"));
+    assert.ok(!hits.includes("/ffmpeg.zip"));
   });
 
   it("re-downloads a corrupted file", async () => {
@@ -156,13 +158,32 @@ describe("baseline", () => {
     await writeFile(installedFfmpegPath(dir, PLATFORM, p), "bad");
     hits.length = 0;
     await setupBaseline(options);
-    assert.deepEqual(hits, ["/ffmpeg-linux-x64.gz"]);
+    assert.deepEqual(hits, ["/ffmpeg.zip"]);
   });
 
-  it("throws hash_mismatch for a gz that does not match its pin", async () => {
+  it("takes FFmpeg out of a .tar.xz", async () => {
     const base = await start();
     const p = await pins(base);
-    files["/ffmpeg-linux-x64.gz"] = gzipSync("something else");
+    const archive = Buffer.from(
+      "/Td6WFoAAATm1rRGBMCiAYBQIQEcAAAAAAAAAAvskErgJ/8Aml0AMIu8G6eMNET1+/cbyNc58/gm00N//an9eVUszPbxWHR2zGxhZkwhAN2ENpwVQzKNYKF42KYoIhJQ1Vd0UmUtLUVztQU8ItHFM9jZ9sVwR7FNMmrfkcAqaoQ++ebV89JLga0pV6IxpjKAYPKFk3y03zmVwm98xJUvu5YbsLL3oSa9vjKsiK1GJCsAIj3qen2ydSJX0muE8ndeAAAAAPpIteynlpgVAAG+AYBQAADjFxBfscRn+wIAAAAABFla",
+      "base64",
+    );
+    files["/ffmpeg.tar.xz"] = archive;
+    Object.assign(p.ffmpeg.builds["linux-x64"]!, {
+      url: `${base}/ffmpeg.tar.xz`,
+      archiveSha256: sha(archive),
+      entry: "a/bin/tool",
+      sha256: sha("the program"),
+    });
+    const dir = await tmp();
+    await setupFfmpeg(dir, p, pinnedDownload(dir), PLATFORM);
+    assert.equal(await readFile(installedFfmpegPath(dir, PLATFORM, p), "utf8"), "the program");
+  });
+
+  it("throws hash_mismatch for an archive that does not match its pin", async () => {
+    const base = await start();
+    const p = await pins(base);
+    files["/ffmpeg.zip"] = Buffer.from("something else");
     await assert.rejects(
       setupBaseline({
         modelsDir: await tmp(),
@@ -200,7 +221,7 @@ describe("baseline", () => {
       Object.values(r.pieces).map((x) => x.installed),
       Array(7).fill(false),
     );
-    assert.ok(installedFfmpegPath("/m", PLATFORM).endsWith(join("ffmpeg", "b6.1.1", "ffmpeg")));
+    assert.ok(installedFfmpegPath("/m", PLATFORM).endsWith(join("ffmpeg", "9.1", "ffmpeg")));
   });
 
   it("pins every supported platform's FFmpeg and browser by sha256 and size", async () => {
