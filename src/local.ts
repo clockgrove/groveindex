@@ -21,6 +21,7 @@ import type {
   Example,
   FindQuery,
   FindResult,
+  SpaceLeftOut,
   HeldViewsRequest,
   HeldViewsResult,
   Index,
@@ -110,6 +111,7 @@ import {
   publishCheckpoint,
   SOURCE_BATCH,
   recordQueryTerms,
+  spacesNeedingTerms,
   TEXT_VIEW,
   VECTOR_TAG,
 } from "./indexer.ts";
@@ -160,6 +162,8 @@ export interface LocalIndexOptions {
   collection?: string;
   /** The image-text space: the first of the index's spaces. */
   embedder: Embedder;
+  /** Whether a find whose query leaves `embedQuery` out embeds its words in hosted spaces; true when absent. */
+  embedWords?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
   /** Rescore the leading fused documents for local words-only queries. */
@@ -950,6 +954,7 @@ export class LocalIndex implements Index {
     position: number,
     embedQuery: boolean,
     filter: FilterTerm[],
+    left?: Map<string, SpaceLeftOut>,
   ): Promise<ExampleVector[]> {
     const spaces = "vector" in ex ? [this.spaceNamed(ex.space)] : this.spaces;
     const out: ExampleVector[] = [];
@@ -957,6 +962,14 @@ export class LocalIndex implements Index {
       checkDeadline();
       const value = await this.vectorIn(ex, space, embedQuery, filter);
       if (value !== null) out.push({ space: space.id, value, example: position });
+      else if (!embedQuery && space.paid === true && ("image" in ex || "audio" in ex)) {
+        if (inputsOf(space).includes("image" in ex ? "image" : "audio"))
+          left?.set(`${space.id}\0example`, {
+            space: space.id,
+            input: "example",
+            reason: "not_asked",
+          });
+      }
     }
     if (out.length > 0) return out;
     const media = "image" in ex ? "image" : "audio" in ex ? "audio" : undefined;
@@ -1083,8 +1096,25 @@ export class LocalIndex implements Index {
     checkDeadline();
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
+    const left = new Map<string, SpaceLeftOut>();
     if (words !== "" && mode !== "keyword") {
-      const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
+      const paid = this.spaces.filter((e) => e.paid === true);
+      const asked =
+        q.embedQuery === true || (q.embedQuery === undefined && this.o.embedWords !== false);
+      const reason = q.embedQuery === false ? "query" : "setting";
+      let skipped: Embedder[] = asked ? [] : paid;
+      let skipReason: SpaceLeftOut["reason"] = reason;
+      let free = this.spaces.filter((e) => e.paid !== true || asked);
+      if (asked && q.embedQuery !== true && this.o.readOnly === true) {
+        const blocked = await spacesNeedingTerms(this.store, free);
+        if (blocked.length > 0) {
+          skipped = blocked;
+          skipReason = "read_only";
+          free = free.filter((e) => !blocked.includes(e));
+        }
+      }
+      for (const e of skipped)
+        left.set(`${e.id}\0words`, { space: e.id, input: "words", reason: skipReason });
       await this.recordQueryTerms(free);
       checkDeadline();
       const embedded = await staged("embed", () =>
@@ -1109,7 +1139,13 @@ export class LocalIndex implements Index {
         await staged("embed", () =>
           Promise.all(
             examples.map((ex, i) =>
-              this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true, access),
+              this.exampleVectors(
+                ex,
+                q.merge?.examples[i] ?? i,
+                q.embedQuery === true,
+                access,
+                left,
+              ),
             ),
           ),
         )
@@ -1307,6 +1343,7 @@ export class LocalIndex implements Index {
       }),
       hits,
       ...(reranked && { reranked }),
+      ...(left.size > 0 && { spacesLeftOut: [...left.values()] }),
       fresh,
       indexes: [
         {

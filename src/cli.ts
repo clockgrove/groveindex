@@ -343,6 +343,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     convertWith: o.convertWith,
     reranker: o.reranker,
     rerankWith: o.rerankWith,
+    embedWords: o.embedWords,
     keys: config.keys,
     signingKeys: config.signingKeys,
     metricsKeys: config.metricsKeys,
@@ -509,6 +510,10 @@ export function build(io: Io): Command {
     .option(
       "--allow-retention",
       "let hosted embedders and converters send data under their service's own retention terms (retention: provider-terms)",
+    )
+    .option(
+      "--no-embed-words",
+      "never send a search's words to a hosted embedder unless the request asks (--embed-query)",
     )
     .option("--json", "print JSON")
     .exitOverride()
@@ -1105,7 +1110,11 @@ export function build(io: Io): Command {
     .option("--limit <n>", "the most hits to return")
     .option("--passages <n>", "print up to this many matching passages per hit, 1 to 20")
     .option("--context <n>", "print up to this many characters of text around each hit's matches")
-    .option("--embed-query", "embed the query with a hosted embedder (sends it to that service)")
+    .option(
+      "--embed-query",
+      "also send an example image or recording to a hosted embedder (the words go by default)",
+    )
+    .option("--no-embed-query", "send nothing of this search to a hosted embedder")
     .action(
       async (
         words: string[],
@@ -1135,11 +1144,11 @@ export function build(io: Io): Command {
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
           ...(o.passages !== undefined && { passages: parseCount("--passages", o.passages) }),
           ...(o.context !== undefined && { context: parseCount("--context", o.context) }),
-          ...(o.embedQuery && { embedQuery: true }),
+          ...(o.embedQuery !== undefined && { embedQuery: o.embedQuery }),
         };
         // a query sent under "provider-terms" is recorded in the index, so the index opens writable
         const index = await openSurfaceIndex(g, {
-          readOnly: !(o.embedQuery === true && g.allowRetention === true),
+          readOnly: !(o.embedQuery !== false && g.allowRetention === true),
         });
         try {
           const r = await index.find(query);
@@ -1162,6 +1171,10 @@ export function build(io: Io): Command {
           // Only an index a source writes to can be brought up to date by `gidx index`.
           if (r.indexes.some((i) => !i.fresh && (i.builtFrom !== null || i.fromSource === true)))
             lines.push("note: the index is stale; run `gidx index`.");
+          for (const s of r.spacesLeftOut ?? [])
+            lines.push(
+              `note: ${s.space} left out of the ${s.input === "words" ? "words" : "example"} (${s.reason})`,
+            );
           print(g, r, lines.join("\n"));
         } finally {
           await closeIndex(index);

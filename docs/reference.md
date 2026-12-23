@@ -87,6 +87,8 @@ interface GroveIndexClientOptions {
   embedder?: Embedder;
   /** Further spaces after `embedder`; with `embedder`, the caller's spaces must equal the server's. */
   spaces?: Embedder[];
+  /** false: a find whose query leaves `embedQuery` out asks the server to embed none of it; true when absent. */
+  embedWords?: boolean;
 }
 ```
 
@@ -143,6 +145,8 @@ interface LocalIndexOptions {
   collection?: string;
   /** The image-text space: the first of the index's spaces. */
   embedder: Embedder;
+  /** Whether a find whose query leaves `embedQuery` out embeds its words in hosted spaces; true when absent. */
+  embedWords?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
   /** Rescore the leading fused documents for local words-only queries. */
@@ -485,7 +489,12 @@ interface FindQuery extends ReadOptions {
   where?: string | string[];
   filter?: FilterTerm[];
   limit?: number;
-  /** Embed the query with a hosted embedder, which sends it to that service; off by default. */
+  /**
+   * `true`: every space embeds the words and any example picture or recording, sending them to a
+   * hosted service. `false`: no hosted (paid) space embeds anything at query time. Absent: every
+   * space embeds the words unless the index's `embedWords` is false; an example picture or
+   * recording is never sent to a hosted space, which answers from a stored vector found by content hash.
+   */
   embedQuery?: boolean;
 }
 ```
@@ -506,6 +515,8 @@ interface FindResult {
     by: string;
     error?: string;
   };
+  /** Spaces that ranked nothing for part of the search; absent when none was left out. */
+  spacesLeftOut?: SpaceLeftOut[];
   fresh: boolean;
   indexes: IndexFreshness[];
 }
@@ -1113,6 +1124,18 @@ interface SpaceDrift {
   space: string;
   /** Cosine between the stored canary and a fresh embedding of it; null when no canary is stored. */
   cosine: number | null;
+}
+```
+
+### SpaceLeftOut
+
+```ts
+/** A space that ranked nothing for part of a search, and why. */
+interface SpaceLeftOut {
+  space: string;
+  input: "words" | "example";
+  /** `query`: the query said `embedQuery: false`; `setting`: the index or server turned off embedding a search's words; `not_asked`: an example picture or recording is sent to a hosted space only with `embedQuery: true`, and the space holds no vector for it; `read_only`: the space sends under retention "provider-terms" and this read-only index cannot record that. */
+  reason: "query" | "setting" | "not_asked" | "read_only";
 }
 ```
 
@@ -1793,6 +1816,8 @@ type FolderOptions = Pick<
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 interface SurfaceOptions {
   folder: string;
+  /** False: a search's words go to a hosted embedder only when the request asks. */
+  embedWords?: boolean;
   /** The local index's folder; `<folder>/.gidx` when absent. */
   index?: string;
   /** The collection's name; "default" when absent, whatever the paths. */
@@ -4161,6 +4186,7 @@ interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
+    | "embedWords"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in

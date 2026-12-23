@@ -67,6 +67,8 @@ import { WEB_FIELDS, webSource } from "./web/source.ts";
 
 export interface SurfaceOptions {
   folder: string;
+  /** False: a search's words go to a hosted embedder only when the request asks. */
+  embedWords?: boolean;
   /** The local index's folder; `<folder>/.gidx` when absent. */
   index?: string;
   /** The collection's name; "default" when absent, whatever the paths. */
@@ -255,6 +257,7 @@ export async function openSurfaceIndex(
       url: o.server,
       key: serverKey(o.keyEnv),
       collection,
+      ...(o.embedWords === false && { embedWords: false }),
     });
   }
   const endpoint = o.textEndpoint && (await localTextEmbedder(o.textEndpoint));
@@ -304,6 +307,7 @@ export async function openSurfaceIndex(
       },
     }),
     ...(readOnly === true && { readOnly }),
+    ...(o.embedWords === false && { embedWords: false }),
   });
 }
 

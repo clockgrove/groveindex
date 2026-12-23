@@ -531,13 +531,13 @@ describe("gidx against a remote index with a hosted space", () => {
     return { code, stdout, stderr };
   };
 
-  test("--embed-query sends the words to the hosted space and plain find does not", async () => {
+  test("plain find sends the words to the hosted space and --no-embed-query does not", async () => {
     sent.length = 0;
-    const plain = await run(["find", "red", "lantern", "--json"]);
-    assert.equal(plain.code, 0, plain.stderr);
+    const off = await run(["find", "red", "lantern", "--no-embed-query", "--json"]);
+    assert.equal(off.code, 0, off.stderr);
     assert.equal(sent.length, 0);
 
-    const embedded = await run(["find", "red", "lantern", "--embed-query", "--json"]);
+    const embedded = await run(["find", "red", "lantern", "--json"]);
     assert.equal(embedded.code, 0, embedded.stderr);
     assert.ok(
       sent.some((t) => t.includes("red lantern")),
@@ -694,7 +694,14 @@ describe("gidx hosted embedder credentials", () => {
 
   test("a set key variable finds without a request and never prints the key", async () => {
     const r = await find(
-      ["--embedder", EMBEDDER, "--embedder-key-env", "GIDX_TEST_SET_KEY", "--allow-retention"],
+      [
+        "--embedder",
+        EMBEDDER,
+        "--embedder-key-env",
+        "GIDX_TEST_SET_KEY",
+        "--allow-retention",
+        "--no-embed-query",
+      ],
       { GIDX_TEST_SET_KEY: SECRET },
     );
     assert.equal(r.code, 0, r.stderr);
