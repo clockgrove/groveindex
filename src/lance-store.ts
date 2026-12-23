@@ -270,10 +270,10 @@ const VECTOR_INDEX_ROWS = 10_000;
  */
 const BUCKET_VECTOR_INDEX_ROWS = 256;
 /**
- * How much of a vector index a search reads, from 0 to 1. On 100,000 real passages this found every
- * one of the ten nearest for 400 questions (docs/bench.md), and takes little longer than less.
+ * How much of a vector index a search reads, from 0 to 1: every group. With less, a filter whose
+ * matches lie together, such as a topic, loses near ones when the search is about something else.
  */
-const SEARCH_EFFORT = 0.9;
+const SEARCH_EFFORT = 1;
 
 /** A smaller table of a bucket is read whole faster than through an index of ids. */
 const SCALAR_INDEX_ROWS = 1000;
@@ -1344,7 +1344,6 @@ export class LanceStore implements Store {
         .distanceType("cosine")
         .select([...columns, "_distance"])
         .limit(q.limit);
-      // A filter that leaves too few matches in the nearest partitions reads further ones.
       if (named(q.filter)) vq = vq.bypassVectorIndex();
       else vq = vq.searchEffort(SEARCH_EFFORT).maximumNprobes(0);
       if (where) vq = vq.where(where);

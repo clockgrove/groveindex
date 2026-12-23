@@ -333,7 +333,7 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which reads the groups of vectors nearest the query and not every vector. Measured on 2026-12-23 against comparing every vector, with 102,887 passages embedded by the default text model and 400 questions: the bench's 200 document questions over its own passages, and 200 that come with the other passages, which are two public data sets of finance and medical questions. The machine has 4 vCPUs.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory, unlike the column. Measured on 2026-12-23 against comparing every vector, with 102,887 passages embedded by the default text model and 400 questions: the bench's 200 document questions over its own passages, and 200 that come with the other passages, which are two public data sets of finance and medical questions. The machine has 4 vCPUs.
 
 |                                 | Every vector | Vector index |
 | ------------------------------- | -----------: | -----------: |
@@ -342,7 +342,7 @@ From 10,000 vectors a space is searched through a [vector index](concepts.md#lan
 | Median time, document questions |        57 ms |        14 ms |
 | Median time, the others         |        74 ms |        13 ms |
 
-With a filter that keeps 10% or 1% of the passages, the index still found the same 10, and filled every list. Building it took 1.4 seconds and 250 MB of memory. During the build, the slowest 5% of vector searches took 50 ms and more, against 21 ms otherwise.
+Filters were measured on 100,000 short texts, mostly image captions, with 150 questions each: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one. Every search found the same 10 as comparing every vector, in the same time as a search that reads fewer groups. Building it took 1.4 seconds and 250 MB of memory. During the build, the slowest 5% of vector searches took 50 ms and more, against 21 ms otherwise.
 
 ## Remote store round trip
 

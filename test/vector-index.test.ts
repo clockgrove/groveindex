@@ -19,6 +19,7 @@ const fields = {
   ten: "string",
   two: "string",
   release: "version",
+  near: "string",
 } as const;
 
 /** A direction of its own for each number, near those of its cluster. */
@@ -49,6 +50,8 @@ const row = (n: number): Row => ({
     ten: String(n % 1009),
     two: String(n % 10007),
     release: String(n % 12),
+    // This one matches vectors that lie together.
+    near: String(n % 50),
   },
 });
 const rows = (from: number, to: number) =>
@@ -179,6 +182,32 @@ test("a filter that few rows match finds the nearest of them past a vector index
     }
     assert.ok(found >= 0.95 * wanted, `${field}: ${found} of ${wanted}`);
   }
+});
+
+test("a filter whose matches lie together finds the nearest of them from anywhere", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered, nearest } = await setUp(t, "a folder");
+  // Enough groups that a search of only the likely ones misses some.
+  const all = Array.from({ length: 250_000 }, (_, n) => n);
+  await store.batch(async () => {
+    for (let n = 0; n < all.length; n += 10_000) await store.upsert(rows(n, n + 10_000));
+    await store.optimize();
+  });
+  assert.equal(await covered(SPACE), all.length);
+  let missed = 0;
+  for (let k = 0; k < 40; k++) {
+    const near = (k * 7 + 3) % 50;
+    const exact = expected(
+      k * 451,
+      10,
+      all.filter((n) => n % 50 === near),
+    );
+    const got = await nearest(k * 451, 10, [{ field: "near", op: "=", value: String(near) }]);
+    const keys = new Set(got.map(({ key }) => key));
+    missed += exact.filter((key) => !keys.has(key)).length;
+  }
+  assert.equal(missed, 0);
 });
 
 test("a warm store loads a bucket's indexes, and loads them again once a write changes them", {
