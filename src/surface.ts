@@ -25,6 +25,7 @@ import { FEED_FIELDS, feedSource } from "./feed.ts";
 import { FOLDER_FIELDS, folderMatches, folderSource } from "./folder.ts";
 import { localTextEmbedder, type LocalTextOptions } from "./local-endpoint.ts";
 import type { StoreSpec } from "./open-store.ts";
+import { checkFields, type Fields } from "./store.ts";
 import { openIndex } from "./open-index.ts";
 import { defaultModelsDir, defaultStateDir } from "./paths.ts";
 import { publicProviders } from "./public/providers.ts";
@@ -98,6 +99,8 @@ export interface SurfaceOptions {
   rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
   convertWith?: string[];
+  /** Fields the collection declares besides the built-in ones. */
+  fields?: Fields;
 }
 
 export { defaultModelsDir, defaultStateDir };
@@ -215,6 +218,22 @@ export function serverKey(variable: string = DEFAULT_KEY_VARIABLE): string {
   });
 }
 
+function declaredFields(own: Fields): Fields {
+  checkFields(own);
+  for (const [name, type] of Object.entries(own)) {
+    const builtIn = Object.hasOwn(SURFACE_FIELDS, name)
+      ? SURFACE_FIELDS[name as keyof typeof SURFACE_FIELDS]
+      : type;
+    if (builtIn !== type)
+      throw new GroveIndexError(
+        "invalid_input",
+        `The built-in field "${name}" is a ${builtIn}, not a ${type}.`,
+        { details: { field: name } },
+      );
+  }
+  return { ...SURFACE_FIELDS, ...own };
+}
+
 export async function openSurfaceIndex(
   o: SurfaceOptions,
   {
@@ -224,6 +243,7 @@ export async function openSurfaceIndex(
   }: { readOnly?: boolean; store?: StoreSpec; load?: typeof loadEmbedder } = {},
 ): Promise<Index> {
   const collection = o.collection ?? "default";
+  const fields = declaredFields(o.fields ?? {});
   if (o.server !== undefined) {
     return openIndex({
       backend: "server",
@@ -268,7 +288,7 @@ export async function openSurfaceIndex(
         !spaces.some(hostedOf) && { reranker: await loadReranker(o.models ?? defaultModelsDir()) }),
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
-    fields: SURFACE_FIELDS,
+    fields,
     // A server's store is filled by its callers, not from a folder.
     ...(store === undefined && {
       unchanged: async (documents) => {

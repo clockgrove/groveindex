@@ -1748,6 +1748,8 @@ interface SurfaceOptions {
   rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
   convertWith?: string[];
+  /** Fields the collection declares besides the built-in ones. */
+  fields?: Fields;
 }
 ```
 
@@ -4053,6 +4055,7 @@ interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
+    | "fields"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in

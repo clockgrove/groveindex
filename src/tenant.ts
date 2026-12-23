@@ -71,6 +71,7 @@ export interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
+    | "fields"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in
@@ -153,6 +154,9 @@ export class Tenant {
     if ((o.indexes === undefined) === (o.store === undefined)) {
       throw new GroveIndexError("invalid_input", "Supply either indexes or a store.");
     }
+    if (o.fields !== undefined && o.store === undefined) {
+      throw new GroveIndexError("invalid_input", "An open index has declared its fields already.");
+    }
     const tenant = new Tenant(
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
@@ -177,6 +181,7 @@ export class Tenant {
             convertWith: o.convertWith,
             reranker: o.reranker,
             rerankWith: o.rerankWith,
+            fields: o.fields,
           },
           { store },
         );

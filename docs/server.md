@@ -24,6 +24,21 @@ gidx serve --config server.json --store s3://bucket/indexes/photos \
 
 Here `--host` listens on all interfaces (`0.0.0.0`) and `--body-limit` sets an 8 MiB request limit. The limit must be a positive integer in bytes. The default and maximum are 268435456 bytes (256 MiB). An invalid limit fails startup with `invalid_input`.
 
+### Declare fields
+
+A collection the server opens declares the built-in fields, such as `title`, `folder` and `media`. Add your own with their [types](concepts.md#fields) in `server.json`, beside the keys:
+
+```json
+{
+  "keys": [],
+  "fields": { "state": "string", "groupId": "string", "year": "number" }
+}
+```
+
+Documents can then carry them, and filters, [access filters](access.md) and `patch` can use them. A built-in field keeps its type. The collection keeps the declaration it was indexed with: to add or change a field later, serve a new collection and put the documents into it. An entry the server does not know stops the start.
+
+### From code
+
 From code, [open a store](library.md#server-and-blob-source) or pass existing indexes:
 
 ```ts
@@ -38,6 +53,7 @@ console.log(server.url); // http://127.0.0.1:7700
 | ----------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `store`                 | unless `indexes`           | The store to open. The server closes its index on shutdown.                                                  |
 | `collection`            | `default`                  | The collection to serve from `store`.                                                                        |
+| `fields`                | none                       | With `store`: [fields of your own](#declare-fields) that the collection declares.                            |
 | `indexes`               | unless `store`             | You close these indexes. Multiple indexes must be local collections with unique names on one store root.     |
 | `keys`                  | required                   | API key entries. May be empty with signing keys.                                                             |
 | `signingKeys`           | none                       | Public [signing-key entries](access.md#signed-tokens).                                                       |

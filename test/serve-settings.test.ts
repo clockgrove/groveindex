@@ -4,7 +4,8 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { main } from "../src/cli.ts";
-import { GroveIndexClient } from "../src/client.ts";
+import { GroveIndexClient, mintToken } from "../src/client.ts";
+import { createSigningKeyPair } from "../src/keys.ts";
 import { FULL_IMAGE } from "../src/serve-settings.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -166,4 +167,59 @@ test("the command line wins over the environment, and a bad setting is named", a
   const retention = await refused(t, { ...scripted, GROVEINDEX_ALLOW_RETENTION: "yes" });
   assert.match(retention.message, /GROVEINDEX_ALLOW_RETENTION/);
   assert.match((await refused(t, { GROVEINDEX_EMBEDDER: "scripted" })).message, /--config-json/);
+});
+
+test("serve declares the configuration's fields, and tokens are limited by them", async (t) => {
+  const signing = createSigningKeyPair({
+    maxTokenLifetimeS: 300,
+    baseFilter: [{ field: "state", op: "=", value: "published" }],
+    fieldTypes: { groupId: "string" },
+  });
+  const { url } = await serveEnv(t, {
+    GROVEINDEX_CONFIG_JSON: JSON.stringify({
+      keys,
+      signingKeys: [signing.entry],
+      tokenLifetimeCeilingS: 300,
+      fields: { state: "string", groupId: "string" },
+    }),
+    GROVEINDEX_STORE: join(await folder(t), "store"),
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_PORT: "0",
+  });
+  const writer = new GroveIndexClient({ url, key: bearer });
+  await writer.put([
+    { id: "ours", markdown: "red lantern", fields: { state: "published", groupId: "g7" } },
+    { id: "theirs", markdown: "red lantern", fields: { state: "published", groupId: "g8" } },
+    { id: "draft", markdown: "red lantern", fields: { state: "draft", groupId: "g7" } },
+  ]);
+  const found = async (key: string) =>
+    (await new GroveIndexClient({ url, key }).find({ words: "lantern" })).hits
+      .map((hit) => hit.id)
+      .sort();
+  assert.deepEqual(await found(bearer), ["draft", "ours", "theirs"]);
+  const token = await mintToken({
+    privateKey: signing.secret,
+    keyId: signing.entry.keyId,
+    expiresAt: Math.floor(Date.now() / 1000) + 120,
+    filter: [{ field: "groupId", op: "=", value: "g7" }],
+  });
+  assert.deepEqual(await found(token), ["ours"]);
+});
+
+test("serve refuses a configuration with a wrong field or an unknown entry", async (t) => {
+  const store = join(await folder(t), "store");
+  for (const [entry, message] of [
+    [{ fields: { state: "text" } }, /"state" has unknown type "text"/],
+    [{ fields: { size: "string" } }, /built-in field "size" is a number, not a string/],
+    [{ field: { state: "string" } }, /unknown entry "field"/],
+  ] as const) {
+    const error = await refused(t, {
+      GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys, ...entry }),
+      GROVEINDEX_STORE: store,
+      GROVEINDEX_EMBEDDER: "scripted",
+      GROVEINDEX_PORT: "0",
+    });
+    assert.equal(error.code, "invalid_input");
+    assert.match(error.message, message);
+  }
 });

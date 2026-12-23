@@ -588,7 +588,7 @@ The server prints its address and runs until SIGINT or SIGTERM. The API key sele
 
 | Option                                | Default     | What it does                                                                                                                                                           |
 | ------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--config <file>`                     | none        | The server JSON with [keys](access.md). This or `--config-json` is required.                                                                                           |
+| `--config <file>`                     | none        | The server JSON with [keys](access.md) and [fields](server.md#declare-fields). This or `--config-json` is required.                                                    |
 | `--config-json <json>`                | none        | The same JSON itself, for a host that passes it as a secret in the environment.                                                                                        |
 | `--store <root>`                      | local index | The index root, a folder or a `file://` or `s3://` URL.                                                                                                                |
 | `--store-endpoint <url>`              | none        | The S3-compatible endpoint, for example an R2 endpoint.                                                                                                                |

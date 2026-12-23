@@ -33,16 +33,9 @@ import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery } from "./public/search.ts";
-import {
-  createKey,
-  createMetricsKey,
-  createSigningKeyPair,
-  type KeyEntry,
-  type MetricsKeyEntry,
-  type SigningKeyEntry,
-} from "./keys.ts";
+import { createKey, createMetricsKey, createSigningKeyPair } from "./keys.ts";
 import { readSettings } from "./serve-settings.ts";
-import { startServer } from "./server.ts";
+import { type ServerOptions, startServer } from "./server.ts";
 import { defaultSpeechModel, isSpeechModel, speechModelIds } from "./speech.ts";
 import { mintToken } from "./token.ts";
 import { packageVersion } from "./version.ts";
@@ -286,6 +279,16 @@ interface ServeFlags extends BlobFlags, StoreFlags {
   bodyLimit?: string;
 }
 
+/** The entries of the server's configuration. */
+const SERVER_CONFIG = [
+  "keys",
+  "signingKeys",
+  "metricsKeys",
+  "tokenLifetimeCeilingS",
+  "clockSkewS",
+  "fields",
+] as const;
+
 /**
  * `gidx serve`: a store over HTTP until SIGINT or SIGTERM.
  * The MCP endpoint is served at /mcp over the same index, behind the same key.
@@ -302,13 +305,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
       throw invalid(`The allowed root "${dir}" does not exist.`);
     }
   });
-  let config: {
-    keys: KeyEntry[];
-    signingKeys?: SigningKeyEntry[];
-    metricsKeys?: MetricsKeyEntry[];
-    tokenLifetimeCeilingS?: number;
-    clockSkewS?: number;
-  };
+  let config: Pick<ServerOptions, (typeof SERVER_CONFIG)[number]>;
   if ((o.config === undefined) === (o.configJson === undefined))
     throw invalid(
       "Pass --config <file> or --config-json <json>.",
@@ -320,6 +317,14 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   } catch {
     throw invalid("The server's configuration must be readable JSON with a keys array.");
   }
+  const unknown = Object.keys(config).find(
+    (name) => !SERVER_CONFIG.some((known) => known === name),
+  );
+  if (unknown !== undefined)
+    throw invalid(
+      `The server's configuration has an unknown entry "${unknown}".`,
+      `It takes ${SERVER_CONFIG.join(", ")}.`,
+    );
   // The address is the first line printed, before a resumed job's.
   let early: string[] | undefined = [];
   const server = await startServer({
@@ -339,6 +344,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     metricsKeys: config.metricsKeys,
     tokenLifetimeCeilingS: config.tokenLifetimeCeilingS,
     clockSkewS: config.clockSkewS,
+    fields: config.fields,
     host: o.host === true ? "0.0.0.0" : o.host,
     port: o.port === undefined ? 7700 : parseCount("--port", o.port),
     bodyLimit: o.bodyLimit === undefined ? undefined : parseCount("--body-limit", o.bodyLimit),

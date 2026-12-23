@@ -38,18 +38,19 @@ An app can give each user a short-lived read credential. Keep the private key on
 
 ### Configure a signer
 
-For example, an app stores documents with two declared string fields, `state` and `groupId`. The signer limits all reads to published documents in the `notes` collection. Run this once on the backend in a private directory.
+For example, an app stores documents with two string fields of its own, `state` and `groupId`, which the server's configuration [declares](server.md#declare-fields). The signer limits all reads to published documents in the `notes` collection. Run this once on the backend in a private directory.
 
 ```sh
 umask 077
 pair=$(gidx signing-keys new --max-token-lifetime-seconds 300 --collections notes \
   --base-filter '[{"field":"state","op":"=","value":"published"}]')
 printf '%s' "$pair" | jq -r .secret > signing.pem
-printf '%s' "$pair" | jq '{keys: [], signingKeys: [.entry], tokenLifetimeCeilingS: 600}' > server.json
+printf '%s' "$pair" | jq '{keys: [], signingKeys: [.entry], tokenLifetimeCeilingS: 600,
+  fields: {state: "string", groupId: "string"}}' > server.json
 unset pair
 ```
 
-Give the server only `server.json`. Use `keys: []` for a token-only deployment or keep existing API entries in `keys`. Each `signingKeys` entry has a unique `keyId`, `tenantId` of `default`, scope `read`, an Ed25519 `publicKey` in SPKI PEM format and a positive `maxTokenLifetimeS`. The operator sets `tokenLifetimeCeilingS` for all signers. Neither limit has a default. A missing limit or a per-key maximum above the ceiling stops startup with `invalid_input`.
+Give the server only `server.json`, and serve that collection with `gidx serve --config server.json --collection notes`. Use `keys: []` for a token-only deployment or keep existing API entries in `keys`. Each `signingKeys` entry has a unique `keyId`, `tenantId` of `default`, scope `read`, an Ed25519 `publicKey` in SPKI PEM format and a positive `maxTokenLifetimeS`. The operator sets `tokenLifetimeCeilingS` for all signers. Neither limit has a default. A missing limit or a per-key maximum above the ceiling stops startup with `invalid_input`.
 
 Optional restrictions are `collections`, `baseFilter` with the same field typing as [base filters](#base-filters), `expiresAt` in Unix seconds and `revoked: true`. Use `--field-types` to specify field types and `--expires-at` to set the key expiry when generating the pair.
 
