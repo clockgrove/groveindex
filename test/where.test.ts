@@ -46,7 +46,7 @@ test("parseWhere refuses unknown, empty and operatorless terms", () => {
         e instanceof GroveIndexError && e.code === "invalid_input" && e.details["filter"] === bad,
     );
   }
-  assert.throws(() => parseWhere("nope=1", FIELDS), /kind, subject/);
+  assert.throws(() => parseWhere("nope=1", FIELDS), { hint: /kind, subject/ });
 });
 
 test("compileFilter emits SQL for each operator", () => {

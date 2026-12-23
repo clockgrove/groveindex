@@ -1,4 +1,5 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
+import { readFile } from "node:fs/promises";
 import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
 import { controlRequests, type Operation, tableMetric, tableRequests } from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
@@ -18,6 +19,7 @@ export class ServerMetrics {
   private readonly requests = new Counter();
   private readonly latency = new Histogram(seconds);
   private readonly embed = new Histogram(seconds);
+  private readonly retries = new Counter();
   private readonly stages = new Histogram(seconds);
   private readonly findRequests = new Histogram([0, 1, 2, 5, 10, 20, 50, 100, 200, 500]);
   private readonly steps = new Counter();
@@ -26,12 +28,14 @@ export class ServerMetrics {
   private readonly pauses = new Counter();
 
   constructor() {
+    this.retries.add({}, 0);
     this.takeovers.add({}, 0);
     this.pauses.add({}, 0);
   }
 
   private embedded(op: Operation) {
     for (const { input, seconds } of op.embedding) this.embed.observe({ input }, seconds);
+    this.retries.add({}, op.retries);
   }
 
   request(operation: string, op: Operation) {
@@ -57,6 +61,18 @@ export class ServerMetrics {
   async text(tenant: Tenant): Promise<string> {
     const families: Family[] = [
       {
+        name: "process_resident_memory_bytes",
+        type: "gauge",
+        help: "Memory the server's process holds.",
+        samples: [["", {}, process.memoryUsage.rss()]],
+      },
+      {
+        name: "groveindex_memory_bytes",
+        type: "gauge",
+        help: "What the process's memory is. Kinds can overlap.",
+        samples: Object.entries(await memoryKinds()).map(([kind, bytes]) => ["", { kind }, bytes]),
+      },
+      {
         name: "groveindex_requests",
         type: "counter",
         help: "Requests answered, by operation and outcome.",
@@ -73,6 +89,12 @@ export class ServerMetrics {
         type: "histogram",
         help: "Time of an embedder call, by input.",
         samples: this.embed.samples(),
+      },
+      {
+        name: "groveindex_embed_retries",
+        type: "counter",
+        help: "Requests sent again after Cloudflare's embedding service refused or failed one.",
+        samples: this.retries.samples(),
       },
       {
         name: "groveindex_find_stage_duration_seconds",
@@ -183,6 +205,19 @@ export class ServerMetrics {
     });
     return openMetrics(families);
   }
+}
+
+/** `native` is what the process allocated outside JavaScript, `files` the pages of files it mapped. */
+async function memoryKinds(): Promise<Record<string, number>> {
+  const { heapTotal, heapUsed, external, arrayBuffers } = process.memoryUsage();
+  const kinds = { heap: heapTotal, heap_used: heapUsed, external, array_buffers: arrayBuffers };
+  // Only Linux tells the two apart.
+  const status = await readFile("/proc/self/status", "utf8").catch(() => "");
+  const held = (name: string) =>
+    Number(new RegExp(`^${name}:\\s+(\\d+) kB$`, "m").exec(status)?.[1]);
+  const [anonymous, files] = [held("RssAnon") * 1024, held("RssFile") * 1024];
+  if (Number.isNaN(anonymous) || Number.isNaN(files)) return kinds;
+  return { ...kinds, native: Math.max(0, anonymous - heapTotal - external), files };
 }
 
 const tableDurations = () =>

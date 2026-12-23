@@ -669,7 +669,8 @@ With `--json`, the error goes to stderr as JSON:
 {
   "error": {
     "code": "invalid_input",
-    "message": "Unknown filter field \"bogus\". Allowed fields: folder, name, ext, size, media, provider, licence, licenceVersion, licenceUrl, attribution, landing, creator, id, uri, path, view.",
+    "message": "Unknown filter field \"bogus\".",
+    "hint": "Allowed fields: folder, name, ext, size, media, provider, licence, licenceVersion, licenceUrl, attribution, landing, creator, id, uri, path, view.",
     "details": { "filter": "bogus=1" }
   }
 }

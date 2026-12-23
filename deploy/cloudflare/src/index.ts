@@ -1,8 +1,11 @@
 import { Container } from "@cloudflare/containers";
+import { answered } from "./answer.ts";
+import { known } from "./gate.ts";
 
 type Env = Record<string, unknown> & {
   SERVER: DurableObjectNamespace<GroveIndexServer>;
   SLEEP_AFTER?: string;
+  GROVEINDEX_CONFIG_JSON?: string;
 };
 
 const SETTING = /^(GROVEINDEX|AWS|CLOUDFLARE)_/;
@@ -25,7 +28,23 @@ export class GroveIndexServer extends Container<Env> {
 }
 
 export default {
-  fetch(request, env) {
-    return env.SERVER.getByName("server").fetch(request);
+  async fetch(request, env) {
+    const authorization = request.headers.get("authorization");
+    const holder = await known(authorization, env.GROVEINDEX_CONFIG_JSON ?? "");
+    if (holder !== true)
+      return Response.json(
+        {
+          error:
+            holder === "expired"
+              ? { code: "token_expired", message: "The token has expired." }
+              : {
+                  code: "unauthorized",
+                  message: "The API key is missing or wrong.",
+                  hint: "Send the key as `Authorization: Bearer <key>`.",
+                },
+        },
+        { status: 401 },
+      );
+    return answered(await env.SERVER.getByName("server").fetch(request));
   },
 } satisfies ExportedHandler<Env>;

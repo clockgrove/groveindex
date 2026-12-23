@@ -607,9 +607,16 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
               throw e;
             }
           }
-          // Local where resolution also discovers sidecars, including those on hidden rows.
-          if (where !== undefined) parseWhere(where, fields);
-          if (filter) checkTerms(filter, fields);
+          try {
+            // Local where resolution also discovers sidecars, including those on hidden rows.
+            if (where !== undefined) parseWhere(where, fields);
+            if (filter) checkTerms(filter, fields);
+          } catch (e) {
+            // The hint lists the fields, which this caller cannot ask for either.
+            if (e instanceof GroveIndexError && !permits(key, "describe", name))
+              throw new GroveIndexError("invalid_input", e.message, { details: e.details });
+            throw e;
+          }
         }
       }
 
