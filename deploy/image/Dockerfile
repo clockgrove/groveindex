@@ -1,12 +1,13 @@
 # The GroveIndex server. Two targets from one build:
 #   full  every default local model
-#   slim  no local model; its spaces use hosted embedders
+#   slim  its spaces use hosted embedders; one local model embeds the words of searches
 # Build with `node scripts/image.ts`, which packs GroveIndex and names its optional packages.
 
 FROM ubuntu:26.04 AS base
 # A build takes the security fixes that the base image does not have yet, and leaves out the base
 # image's own service manager, which nothing here runs.
-# bubblewrap and util-linux run the parser sandbox. libdav1d is FFmpeg's AV1 decoder. The other libraries and fonts are the headless browser's.
+# bubblewrap and util-linux run the parser sandbox, and libdav1d is FFmpeg's AV1 decoder. The other
+# libraries and fonts are the headless browser's.
 RUN apt-get update \
   && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends \
@@ -36,7 +37,8 @@ WORKDIR /tmp/ffmpeg
 # The filters include those FFmpeg adds by itself, to turn a rotated or cropped video.
 RUN tar -xJf /tmp/ffmpeg.tar.xz --strip-components=1 \
   && ./configure --prefix=/usr --bindir=/opt/ffmpeg --libdir=/usr/lib/ffmpeg \
-    --enable-shared --disable-static --enable-rpath --disable-everything --disable-autodetect --disable-avdevice --disable-debug \
+    --enable-shared --disable-static --enable-rpath \
+    --disable-everything --disable-autodetect --disable-avdevice --disable-debug \
     --disable-doc --disable-ffplay --disable-ffprobe --disable-network \
     --enable-libdav1d --enable-zlib --enable-protocol=file \
     --enable-demuxer="$DEMUXERS" --enable-decoder="$AUDIO,$VIDEO" --enable-parser="$PARSERS" \
@@ -61,11 +63,17 @@ COPY groveindex.tgz /tmp/
 RUN npm install --ignore-scripts --no-audit --no-fund --no-package-lock --omit=dev \
   /tmp/groveindex.tgz ${PACKAGES}
 
+# The local half of a hosted embedder: it embeds the words of searches.
+FROM build AS queries
+RUN node --input-type=module -e 'import { readFileSync } from "node:fs"; import { setupModel } from "@clockgrove/groveindex"; await setupModel({ modelsDir: "/models", manifest: JSON.parse(readFileSync("node_modules/@clockgrove/groveindex/dist/bge-manifest.json", "utf8")) });'
+
 FROM build AS tools
+COPY --from=queries /models /models
 RUN gidx setup --no-local-models --models /models > /dev/null
 
 # Every speech model is installed; with no choice recorded, the default one runs.
 FROM build AS models
+COPY --from=queries /models /models
 RUN gidx setup --models /models > /dev/null \
   && node --input-type=module -e 'import { installSpeechModel, speechModelIds } from "@clockgrove/groveindex"; for (const model of speechModelIds) await installSpeechModel({ modelsDir: "/models", model });'
 

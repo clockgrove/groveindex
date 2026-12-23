@@ -421,6 +421,8 @@ export class LanceStore implements Store {
         () => this.format(),
         origin,
         (name) => this.looks.delete(name),
+        // The others tell a reader that these are written.
+        (name) => ["vectors", this.layout.rowsName, this.layout.sourcesName].includes(name),
       );
     }
   }

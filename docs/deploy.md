@@ -2,14 +2,14 @@
 
 Each release publishes the [GroveIndex server](server.md) as a container image. Run it [on a Docker host](#on-a-docker-host) or [on Cloudflare](#on-cloudflare). Both read the same settings, and neither needs a file edited or an image rebuilt to choose an embedder, a store or a key.
 
-| Image                                          | Local models                                               | Without a configured embedder         |
-| ---------------------------------------------- | ---------------------------------------------------------- | ------------------------------------- |
-| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet | Uses the local models                 |
-| `ghcr.io/clockgrove/groveindex:<version>-slim` | None                                                       | Refuses to start, naming the settings |
+| Image                                          | Local models                                                                  | Without a configured embedder         |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
+| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet                    | Uses the local models                 |
+| `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
 
 Each image is signed: [verify it](#verify-an-image) before you run it. A release does not publish an image in which a newer version of a package fixes a high or critical vulnerability.
 
-Neither image calls a paid provider unless you name one. The slim image refuses a local model with `model_missing`, naming the full image. Images are for x64 Linux.
+Neither image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
 
 ## Make a key
 
@@ -40,6 +40,17 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory) |
 | `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)              |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                     |
+
+## Choose an embedder
+
+On Cloudflare, `GROVEINDEX_EMBEDDER=cloudflare/baai/bge-base-en-v1.5` gives the fastest text searches with the small image: the server [embeds the words of a search itself](hosted.md#words-embedded-on-the-server). It also needs `GROVEINDEX_EMBEDDER_KEY`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`.
+
+That model is for English only. For other languages, set these before you load documents:
+
+- `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
+- `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
+
+The local models of the full image search texts in English best as well. Full text does not divide Chinese, Japanese or Thai into words, so searches there rely on the embedder.
 
 ## The language of recordings
 

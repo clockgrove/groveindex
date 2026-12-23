@@ -1134,6 +1134,8 @@ type SourceSyncResult = SyncWritten | SourceSyncQueued;
 /** One vector space of an index: its embedder and what it takes in. */
 type SpaceDescription = EmbedderIdentity & {
   inputs: EmbedderInput[];
+  /** Present when a hosted space embeds a search's words with a local copy of its model. */
+  localQueries?: true;
   /** A hosted space's route, model, key variable name (never the key) and published prices. */
   hosted?: HostedDescriptor & {
     prices: Pick<PriceRow, "input" | "unit" | "usd" | "source">[];
@@ -2031,6 +2033,8 @@ interface Embedder {
   readonly dimension: number;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
+  /** True when a hosted space embeds a search's words with a local copy of its model: they go nowhere and cost nothing. */
+  readonly localQueries?: boolean;
   readonly localEndpoint?: LocalEndpoint;
   /** What the embedder takes; when absent, the inputs whose methods it has. */
   readonly inputs?: readonly EmbedderInput[];
