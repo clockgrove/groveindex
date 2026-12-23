@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import type { Queued, SyncDocument } from "../src/contract.ts";
+import { localIngestFiles } from "../src/ingest-files.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -139,6 +140,28 @@ it("syncs a listing through jobs and records what it was built from when all has
     ["a", "c"],
   );
   assert.equal((await index.status()).builtFrom?.head, "h3");
+});
+
+it("saves a document again that a finishing job dropped before the ledger named it", async (t) => {
+  const { dir, open } = await setup(t);
+  const index = await open();
+  const jobs = await index.jobs();
+  const files = localIngestFiles(dir);
+  const { queue } = jobs as unknown as { queue: { submit(...args: unknown[]): Promise<string> } };
+  const submit = queue.submit.bind(queue);
+  let dropped = 0;
+  queue.submit = async (...args) => {
+    const job = await submit(...args);
+    for await (const { name } of files.list()) {
+      await files.drop(name);
+      dropped++;
+    }
+    return job;
+  };
+  const documents = Array.from({ length: 10 }, (_, i) => note(`n${i}`, `lantern ${i}`));
+  const { job } = await jobs.submit({ documents });
+  assert.equal(dropped, 10);
+  assert.equal((await jobs.wait(job)).committed, 10);
 });
 
 it("continues a job another open left, and prices hosted work before any is spent", async (t) => {

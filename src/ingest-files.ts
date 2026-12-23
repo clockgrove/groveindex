@@ -7,6 +7,7 @@ import { sha256Hex } from "./source.ts";
 export interface IngestFiles {
   save(name: string, bytes: Uint8Array): Promise<void>;
   load(name: string): Promise<Uint8Array | undefined>;
+  has(name: string): Promise<boolean>;
   drop(name: string): Promise<void>;
   /** Every file, and when it was written. */
   list(): AsyncIterable<{ name: string; at: number }>;
@@ -32,6 +33,11 @@ export function localIngestFiles(dir: string): IngestFiles {
         if (error.code === "ENOENT") return undefined;
         throw error;
       }),
+    has: (name) =>
+      stat(at(name)).then(
+        () => true,
+        () => false,
+      ),
     drop: (name) => rm(at(name), { force: true }),
     async *list() {
       const names = await readdir(at(""), { recursive: true }).catch(() => []);
