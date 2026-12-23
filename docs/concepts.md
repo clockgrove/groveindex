@@ -226,7 +226,18 @@ An empty store has no record until its first write. An existing index with a mis
 
 ## Versions
 
-GroveIndex follows [semantic versioning](https://semver.org) and is before 1.0. A minor release, such as 0.6.0, can change any part of it. A patch release, such as 0.5.1, keeps a program that uses the exports in the [reference](reference.md), the [command line](cli.md) or the [MCP tools](mcp.md#tools) working. The range `^0.5.0` takes patch releases only.
+GroveIndex follows [semantic versioning](https://semver.org). Before 1.0 a minor release can change any part of it, and a patch release keeps a program that uses it working.
+
+From 1.0, what works keeps working until the next major version, for:
+
+- the methods, options, results and error codes of the index and the client, as [Library](library.md) describes them;
+- the [HTTP API](server.md#the-v1-contract) under `/v1`;
+- the [command line](cli.md);
+- the [MCP tools](mcp.md#tools).
+
+A minor release may add fields, options and error codes, so accept the ones you do not know.
+
+The promise leaves out the [`Store`](library.md#writing-a-store-adapter) interface and its types, and the helper functions and constants: model manifests, vector maths, hashing, downloads and rank fusion.
 
 A client and a server of the same major version work together whatever their minor versions, from 1.0 on. Before 1.0 they need the same minor version. See [the v1 contract](server.md#the-v1-contract).
 

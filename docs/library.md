@@ -1,6 +1,6 @@
 # Library
 
-Everything here is exported from `@clockgrove/groveindex`. [Concepts](concepts.md) explains the ideas behind the names, and the [reference](reference.md) has the exact declaration of each export.
+Everything here is exported from `@clockgrove/groveindex`. [Concepts](concepts.md) explains the ideas behind the names, and the [reference](reference.md) has the exact declaration of each export. [Versions](concepts.md#versions) says which of them a release can change.
 
 ## Open an index
 
@@ -45,7 +45,7 @@ An S3 write that cannot acquire or renew the [tenant lease](recipes.md#one-write
 
 #### Writing a store adapter
 
-The `Store` adapter interface and its record types can change in a minor release.
+A minor release can change the `Store` interface and its types. See [versions](concepts.md#versions).
 
 Every `Store` must implement `format(): Promise<IndexStatus["format"]>`. A persistent adapter returns `undefined` only for a new root before its first write. On that write, create the [format record](concepts.md#index-format) at the root. Update the writer versions on every later write. Return the record from `format()` without changing it. A nonpersistent adapter such as `MemoryStore` explicitly returns `undefined`.
 

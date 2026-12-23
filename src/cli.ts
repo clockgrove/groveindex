@@ -373,9 +373,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     process.once("SIGTERM", resolve);
   });
   io.stdout(
-    o.json
-      ? `${JSON.stringify({ url: server.url })}\n`
-      : `GroveIndex server at ${server.url}\nThe server is a preview: its API can change in any minor release.\n`,
+    o.json ? `${JSON.stringify({ url: server.url })}\n` : `GroveIndex server at ${server.url}\n`,
   );
   for (const line of early) io.stdout(`${line}\n`);
   early = undefined;
@@ -1463,11 +1461,7 @@ export function build(io: Io): Command {
     },
   );
 
-  withStore(
-    sub("serve").description(
-      "serve a folder or object store over HTTP (preview: its API can change in any minor release)",
-    ),
-  )
+  withStore(sub("serve").description("serve a folder or object store over HTTP"))
     .option("--config <file>", "server JSON with keys and optional signingKeys")
     .option("--config-json <json>", "the same JSON itself, to pass as a secret in the environment")
     .option(

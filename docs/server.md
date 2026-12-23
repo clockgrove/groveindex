@@ -1,6 +1,6 @@
 # HTTP server
 
-> **Preview.** The server, its HTTP API, tokens and indexes in object storage can change in any minor release. See [versions](concepts.md#versions).
+[Versions](concepts.md#versions) says what a release can change.
 
 The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The [GroveIndex client](library.md#the-groveindex-client) and `gidx --server` talk to it, and any HTTP client can.
 
