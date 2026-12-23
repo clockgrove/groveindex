@@ -549,6 +549,11 @@ async function main() {
         await explain("words", size);
         if (like) await explain("like", size);
         await whileAdding(size);
+        // A request sent again makes its search slow, so the times above are read with this count.
+        const again = /^groveindex_embed_retries_total (\d+)$/m.exec(
+          await call<string>("/metrics"),
+        );
+        puts.push(`Embedding requests sent again on \`${size}\` (${kind}): ${again?.[1]}.`);
       }
     }
     say("");

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { withDeadline } from "../src/deadline.ts";
 import { normalize } from "../src/embedder.ts";
 import { hostedEmbedder, type HostedOptions } from "../src/hosted/embedder.ts";
+import { operate, Operation } from "../src/telemetry.ts";
 import recording from "./fixtures/hosted/cloudflare-recorded.json" with { type: "json" };
 
 const env = {
@@ -32,7 +34,7 @@ function replay(...responses: { body: unknown; status: number }[]) {
     assert.ok(response);
     return Response.json(response.body, {
       status: response.status,
-      headers: { "retry-after": "2" },
+      headers: { "retry-after": "0.02" },
     });
   };
   return { calls, fetch };
@@ -252,6 +254,55 @@ describe("Cloudflare Workers AI", () => {
     });
   });
 
+  it("tries again when the service fails, at most twice", async () => {
+    const down = { status: 500, body: null };
+    const { calls, fetch } = replay(down, replies["qwen-ok"], down, down, down);
+    const client = hostedEmbedder({ ...options, fetch });
+    assert.equal((await client.embedTexts(["x"])).length, 1);
+    assert.equal(calls.length, 2);
+    await assert.rejects(client.embedTexts(["x"]), {
+      code: "remote_failed",
+      details: { route: "cloudflare", vendor: "qwen", model: "qwen3-embedding-0.6b", status: 500 },
+    });
+    assert.equal(calls.length, 5);
+  });
+
+  it("counts what it sends again, and does not wait past a deadline", async () => {
+    const down = { status: 500, body: null };
+    const { calls, fetch } = replay(down, replies["qwen-ok"]);
+    const op = new Operation();
+    await operate(op, () => hostedEmbedder({ ...options, fetch }).embedTexts(["x"]));
+    assert.equal(calls.length, 2);
+    assert.equal(op.retries, 1);
+
+    let sent = 0;
+    const busy = hostedEmbedder({
+      ...options,
+      fetch: async () => {
+        sent++;
+        return new Response(null, { status: 429, headers: { "retry-after": "20" } });
+      },
+    });
+    const began = performance.now();
+    await assert.rejects(
+      withDeadline({ deadlineMs: 5000 }, () => busy.embedTexts(["x"])),
+      { code: "rate_limited", details: { retryAfterMs: 20_000 } },
+    );
+    assert.equal(sent, 1);
+    assert.ok(performance.now() - began < 3000);
+
+    // A caller that goes away during the wait: nothing more is sent.
+    const gone = new AbortController();
+    const again = replay({ status: 500, body: null }, replies["qwen-ok"]);
+    const leaving = withDeadline({ signal: gone.signal }, () =>
+      hostedEmbedder({ ...options, fetch: again.fetch }).embedTexts(["x"]),
+    );
+    setTimeout(() => gone.abort(), 5);
+    await assert.rejects(leaving, { code: "deadline_exceeded" });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(again.calls.length, 1);
+  });
+
   for (const [fixture, code] of [
     ["qwen-badinput", 3030],
     ["unknown-model", 7000],
@@ -281,8 +332,10 @@ describe("Cloudflare Workers AI", () => {
     ],
   ] as const) {
     const { status } = response;
-    it(`maps ${fixture} errors (HTTP ${status})`, async () => {
-      const { fetch } = replay(response);
+    it(`maps ${fixture} errors (HTTP ${status})`, async (t) => {
+      // Only a 429 is tried again.
+      const { calls, fetch } = replay(response, response, response);
+      t.after(() => assert.equal(calls.length, status === 429 ? 3 : 1));
       await assert.rejects(hostedEmbedder({ ...options, fetch }).embedTexts(["x"]), {
         code,
         ...(code === "credential_missing" && {
@@ -298,7 +351,7 @@ describe("Cloudflare Workers AI", () => {
             status,
           },
         }),
-        ...(status === 429 && { details: { retryAfterMs: 2000 } }),
+        ...(status === 429 && { details: { retryAfterMs: 20 } }),
       });
     });
   }
