@@ -94,34 +94,48 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
     await expected.check(remote);
     return { ...server, remote };
   };
-  /** Kills the server when the write makes a file under `folder`. The write gets no answer. */
+  /**
+   * Kills the server when a write makes a file under `folder`, so that the write gets no answer. A
+   * system can report a file only once the write is answered. Then the next write gets its turn.
+   */
   const during = async (
     folder: string,
     server: Awaited<ReturnType<typeof start>>,
     write: () => Promise<unknown>,
+    prepare?: () => Promise<unknown>,
   ) => {
     let hit = false;
-    const stop = watch((path) => {
-      if (hit || !path.includes(folder)) return;
-      hit = true;
-      server.child.kill("SIGKILL");
-    });
-    await write().catch(() => {});
-    stop();
-    assert.ok(hit, `nothing was written under ${folder}`);
+    for (let attempt = 0; attempt < 20 && !hit; attempt++) {
+      await prepare?.();
+      const stop = watch((path) => {
+        if (hit || !path.includes(folder)) return;
+        hit = true;
+        server.child.kill("SIGKILL");
+      });
+      await write().catch((error) => {
+        if (!hit) throw error;
+      });
+      stop();
+    }
+    assert.ok(hit, `no kill fell while a write was under ${folder}`);
     await server.closed;
   };
   const ids = ["note-0", "note-1"];
+  let version = 0;
+  const put = (remote: GroveIndexClient) => {
+    const next = ++version;
+    return expected.write(ids, next, () =>
+      untilUnlocked(() => remote.put(ids.map((id) => note(id, next)))),
+    );
+  };
   const first = await start();
-  await during("/_indices/", first, () =>
-    expected.write(ids, 1, () => first.remote.put(ids.map((id) => note(id, 1)))),
-  );
+  await during("/_indices/", first, () => put(first.remote));
   const second = await start();
-  await expected.write(ids, 2, () =>
-    untilUnlocked(() => second.remote.put(ids.map((id) => note(id, 2)))),
-  );
-  await during("/_deletions/", second, () =>
-    expected.write(["note-0"], 0, () => second.remote.remove(["note-0"])),
+  await during(
+    "/_deletions/",
+    second,
+    () => expected.write(["note-0"], 0, () => second.remote.remove(["note-0"])),
+    () => put(second.remote),
   );
   const third = await start();
   await expected.write(["note-0"], 0, () => untilUnlocked(() => third.remote.remove(["note-0"])));
