@@ -685,7 +685,9 @@ export class LanceStore implements Store {
       try {
         return await open();
       } catch (error) {
-        if (mode === "write" || !(await this.halfMade(error, name))) throw error;
+        if (mode === "write") throw error;
+        // Its writer may have gone on since: then the table opens now.
+        if (!(await this.halfMade(error, name))) return await open();
       }
     checkDeadline();
     this.tables.delete(name);

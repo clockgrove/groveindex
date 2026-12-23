@@ -14,7 +14,7 @@ export async function halfMade(
   root: ReturnType<typeof s3Root>,
 ): Promise<boolean> {
   if (!(error instanceof Error)) return false;
-  if (!/ was not found: Not found: \S*\/_versions\b/.test(error.message)) return false;
+  if (!/ was not found: Not found: .*\/_versions\b/.test(error.message)) return false;
   if (name === FORMAT_TABLE) return true;
   for await (const _ of listS3Objects(root, `${name}.lance/data/`)) return false;
   return true;
