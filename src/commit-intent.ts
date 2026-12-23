@@ -305,8 +305,8 @@ export class CommitJournal {
     }
   }
 
+  /** Runs one step in the lease's time, which the caller has seen to: renewing it stops a step. */
   private async mutate<T>(run: (guard: () => number) => Promise<T>) {
-    await this.lease.beforeStep(this.epoch);
     const epoch = this.epoch;
     const deadline = Date.now() + this.lease.stepMs;
     let active = true;
@@ -412,6 +412,7 @@ export class CommitJournal {
       }
       await this.inspect(name, async (table) => {
         await capped(this.lease.stepMs, () => table.checkout(known.version || 1));
+        await this.lease.beforeStep(this.epoch);
         await this.mutate((guard) => {
           guard();
           return table.restore();
@@ -519,11 +520,10 @@ export class CommitJournal {
     const pending = state.pending;
     if (!pending) return;
     for (const round of this.rounds(pending)) {
-      // Renewed before the round: a renewal beside a step would stop it.
+      const operations = await Promise.all(round.map((i) => this.materialize(pending, i)));
       await this.lease.beforeStep(this.epoch);
       const done = await Promise.allSettled(
-        round.map(async (i) => {
-          const operation = await this.materialize(pending, i);
+        operations.map(async (operation) => {
           const name = operation.table;
           const before = state.versions[name]!.version;
           const committed = await this.mutate((guard) =>
@@ -581,15 +581,15 @@ export class CommitJournal {
   }
 
   /**
-   * Loads the record, and first finishes what an interrupted writer left. Under the lease of the last
-   * call nobody else can have written since, so what that one left still holds. A lease taken anew
-   * has another epoch.
+   * Loads the record, and first finishes what an interrupted writer left. `again` is for a call that
+   * follows another under the same lease: nobody else can have written since, so what that one left
+   * holds as long as the lease does.
    */
-  private async ready(): Promise<Checkpoint> {
+  private async ready(again = false): Promise<Checkpoint> {
     await this.lease.beforeStep(this.epoch);
     const { settled } = this;
     this.settled = undefined;
-    if (settled && settled.epoch === this.epoch) {
+    if (again && settled?.epoch === this.epoch) {
       await this.lease.confirm(this.epoch);
       return settled;
     }
@@ -617,7 +617,7 @@ export class CommitJournal {
     if (this.active) throw new Error("Concurrent journal access");
     this.active = true;
     try {
-      const state = await this.ready();
+      const state = await this.ready(true);
       await this.upkeep(state, z.array(step).parse(steps));
       this.settled = state;
     } catch (error) {
@@ -637,7 +637,7 @@ export class CommitJournal {
         z.array(step).parse(steps.filter(({ kind }) => (kind === "upkeep") === later)),
       );
       if (mode === "acquire") this.epoch = await this.lease.acquire();
-      const state = await this.ready();
+      const state = await this.ready(mode === "held");
       // Upkeep that fails can leave a table ahead of the record, so the next call looks again.
       const settle = () =>
         this.upkeep(state, upkeep).then(
