@@ -35,7 +35,7 @@ Pass the tool result as `result`, the JSON as it was returned. One page is one d
   "writtenIds": ["https://example.com/harbour"],
   "unchangedIds": [],
   "embeddedImages": 1,
-  "embeddedTexts": 0,
+  "embeddedTexts": 2,
   "embeddedAudio": 0,
   "transcribedS": 0
 }
