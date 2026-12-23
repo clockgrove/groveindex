@@ -75,13 +75,13 @@ describe("a shared remote store (a local folder URI)", () => {
     await l.index();
 
     const remote = await LanceStore.open(remoteDir, { embedders: [embedder], fields: FIELDS });
-    const rows = await remote.query({ filter: [], limit: 100 });
+    const rows = await remote.query({ filter: [], vectors: true, limit: 100 });
     remote.close();
     assert.ok(rows.length > 0);
     assert.deepEqual(new Set(rows.map((h) => h.row.fields.source)), new Set(["pick", "reference"]));
     assert.ok(rows.every((h) => h.row.tree === "shared-1"));
     assert.equal(
-      rows.some((h) => h.row.vectors[embedder.id] === undefined),
+      rows.some((h) => h.row.vectors?.[embedder.id] === undefined),
       false,
     );
 

@@ -2975,7 +2975,7 @@ type FilterTerm = {
 
 ```ts
 interface Hit {
-  row: Row;
+  row: StoredRow;
   score: number;
 }
 ```
@@ -3103,6 +3103,13 @@ interface Row {
 }
 ```
 
+### RowName
+
+```ts
+/** What names a row, without what it holds. */
+type RowName = Pick<Row, "key" | "tree" | "id" | "path" | "view" | "viewKind">;
+```
+
 ### Scalar
 
 ```ts
@@ -3163,7 +3170,9 @@ interface Store {
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
-  scan?(filter: FilterTerm[]): AsyncIterable<Hit[]>;
+  scan?(filter: FilterTerm[], o?: Pick<StoreQuery, "vectors">): AsyncIterable<Hit[]>;
+  /** Visit the names of matching rows once, in storage order, reading nothing else of them. */
+  names?(filter: FilterTerm[]): AsyncIterable<RowName[]>;
   /** When supported, look up sidecars without reading vectors or text. */
   sidecars?(tree: string): Promise<Map<string, SidecarFields>>;
   /** Invalidate the old head before publishing changed rows and source versions. */
@@ -3260,6 +3269,8 @@ interface StoreQuery {
   /** Rank by full-text match against `text`. */
   text?: string;
   filter?: FilterTerm[];
+  /** Read the rows' vectors too. Without it, a row may come back with none. */
+  vectors?: boolean;
   limit: number;
 }
 ```
@@ -3277,6 +3288,13 @@ type StoreSpec =
   | (ObjectStoreSettings & {
       env?: Record<string, string | undefined>;
     });
+```
+
+### StoredRow
+
+```ts
+/** A row as read: its vectors are there only when the read asked for them. */
+type StoredRow = Omit<Row, "vectors"> & Partial<Pick<Row, "vectors">>;
 ```
 
 ## Web pages

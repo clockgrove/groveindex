@@ -79,6 +79,9 @@ import {
   documentOf,
   fuseInputs,
   hitRow,
+  leading,
+  named,
+  namesOf,
   type ExampleVector,
   pages,
   outliers,
@@ -138,6 +141,7 @@ import {
   type Fields,
   type FilterTerm,
   type Hit,
+  type Row,
   type Store,
 } from "./store.ts";
 import {
@@ -890,6 +894,7 @@ export class LocalIndex implements Index {
             { field: "sha256", op: "=", value: sha256Hex(bytes) },
           ],
           kinds: [modality],
+          vectors: true,
           limit: 1000,
         });
         return storedVector(found, space.id) ?? null;
@@ -908,6 +913,7 @@ export class LocalIndex implements Index {
         ...filter,
         { field, op: "=", value },
       ],
+      vectors: true,
       limit: 1000,
     });
     return storedVector(found, space.id) ?? null;
@@ -981,8 +987,8 @@ export class LocalIndex implements Index {
     const fields = this.o.fields;
     if (!filter.some((term) => versionOrder(term, fields))) return filter;
     const keys: string[] = [];
-    for await (const page of pages({ store: this.store, filter }, fields)) {
-      for (const hit of page) keys.push(hit.row.key);
+    for await (const page of namesOf({ store: this.store, filter }, fields)) {
+      for (const { key } of page) keys.push(key);
     }
     return [{ field: "key", op: "in", value: keys }];
   }
@@ -1020,14 +1026,13 @@ export class LocalIndex implements Index {
     }
     const filter = await this.storeTerms(request);
     checkDeadline();
-    const rows = await this.store.query({ filter, limit: Number.MAX_SAFE_INTEGER });
+    const asked = { store: this.store, filter };
+    const found = await leading(asked, this.o.fields);
     checkDeadline();
-    if (rows.length === 0) await this.engine.assertNotElsewhere();
-    const unique = bestViewPerDocument(rows).sort(({ row: a }, { row: b }) =>
-      a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-    );
+    if (found.size === 0) await this.engine.assertNotElsewhere();
+    const unique = [...found.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const end = offset + limit;
-    const documents = unique.slice(offset, end).map(({ row }) => ({
+    const documents = (await named(asked, unique.slice(offset, end), this.o.fields)).map((row) => ({
       id: row.id,
       uri: row.uri,
       fields: { ...row.fields, ...row.sidecar },
@@ -1225,7 +1230,7 @@ export class LocalIndex implements Index {
             media: row.viewKind,
             fields: { ...row.fields, ...row.sidecar },
             provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
-            signals: signals.get(documentOf({ row, score })) ?? [],
+            signals: signals.get(documentOf({ row })) ?? [],
           };
           if (row.anchor !== undefined) hit.anchor = row.anchor;
           const text = passage(row, words);
@@ -1416,8 +1421,8 @@ export class LocalIndex implements Index {
         filter: parsed.data.map((term) => ({ ...term, access: true })),
       });
       if (candidates) filter.push({ field: "id", op: "in", value: candidates });
-      for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
-        for (const { row } of page) wanted.add(row.id);
+      for await (const page of namesOf({ store: this.store, filter }, this.o.fields)) {
+        for (const { id } of page) wanted.add(id);
       }
     }
     const selected: SourceRow[] = [];
@@ -1510,9 +1515,14 @@ export class LocalIndex implements Index {
               await this.store.putSources(
                 batch.map((source) => ({ ...source, meta: markOf(source.meta) })),
               );
-              for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
+              for await (const page of pages({ store: this.store, filter }, this.o.fields, {
+                vectors: true,
+              })) {
                 await this.store.upsert(
-                  page.map(({ row }) => ({ ...row, fields: { ...row.fields, ...fields } })),
+                  page.map(({ row }) => ({
+                    ...(row as Row),
+                    fields: { ...row.fields, ...fields },
+                  })),
                 );
               }
             });

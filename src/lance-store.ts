@@ -34,6 +34,7 @@ import {
   checkFields,
   FIXED_COLUMNS,
   type FilterTerm,
+  type RowName,
   resetOriginPaths,
   VECTOR_COLUMN_PREFIX,
 } from "./store.ts";
@@ -50,6 +51,7 @@ import type {
   Hit,
   Row,
   SourceRow,
+  StoredRow,
   Store,
   StoreQuery,
 } from "./store.ts";
@@ -793,7 +795,7 @@ export class LanceStore implements Store {
     );
   }
 
-  private toRow(o: Record<string, unknown>): Row {
+  private toRow(o: Record<string, unknown>): StoredRow {
     checkDeadline();
     const list = (v: unknown) => (v as { toArray(): ArrayLike<unknown> }).toArray();
     const present = (v: unknown) => v !== null && v !== undefined;
@@ -827,12 +829,14 @@ export class LanceStore implements Store {
         r.sidecar = stored[1];
       } else r.metadata = stored;
     }
-    const vectors: Record<string, Float32Array> = {};
-    for (const s of this.layout.spaces) {
-      if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
+    if (this.layout.spaces.some((s) => o[s.column] !== undefined)) {
+      const vectors: Record<string, Float32Array> = {};
+      for (const s of this.layout.spaces) {
+        if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
+      }
+      r.vectors = vectors;
     }
-    r.vectors = vectors;
-    return r as unknown as Row;
+    return r as unknown as StoredRow;
   }
 
   async sidecars(tree: string): Promise<Map<string, SidecarFields>> {
@@ -852,13 +856,50 @@ export class LanceStore implements Store {
     return byId;
   }
 
-  async *scan(filter: NonNullable<StoreQuery["filter"]>): AsyncIterable<Hit[]> {
+  async *scan(
+    filter: NonNullable<StoreQuery["filter"]>,
+    o: Pick<StoreQuery, "vectors"> = {},
+  ): AsyncIterable<Hit[]> {
     const t = await this.table(this.layout.rowsName, "read");
-    if (t) yield* this.scanRows(t, compileFilter(filter, this.layout.fields));
+    if (t) yield* this.scanRows(t, compileFilter(filter, this.layout.fields), o.vectors);
   }
 
-  private async *scanRows(t: Lance.Table, where?: string): AsyncIterable<Hit[]> {
-    const query = where ? t.query().where(where) : t.query();
+  async *names(filter: FilterTerm[]): AsyncIterable<RowName[]> {
+    const t = await this.table(this.layout.rowsName, "read");
+    if (!t) return;
+    const where = compileFilter(filter, this.layout.fields);
+    const query = t.query().select(["key", "tree", "id", "path", "view", "viewKind"]);
+    for await (const batch of where ? query.where(where) : query) {
+      checkDeadline();
+      const column = (name: string) => batch.getChild(name)?.toArray() as unknown as string[];
+      const all = {
+        key: column("key"),
+        tree: column("tree"),
+        id: column("id"),
+        path: column("path"),
+        view: column("view"),
+        viewKind: column("viewKind"),
+      };
+      yield Array.from({ length: batch.numRows }, (_, i) => ({
+        key: all.key[i] as string,
+        tree: all.tree[i] as string,
+        id: all.id[i] as string,
+        path: all.path[i] as string,
+        view: all.view[i] as string,
+        viewKind: all.viewKind[i] as RowName["viewKind"],
+      }));
+    }
+  }
+
+  /** The columns a read of rows takes: the vectors only when it asked for them. */
+  private columns(vectors = false): string[] {
+    const names = this.schemas(this.layout.rowsName).fields.map((f) => f.name);
+    return vectors ? names : names.filter((n) => !n.startsWith(VECTOR_COLUMN_PREFIX));
+  }
+
+  private async *scanRows(t: Lance.Table, where?: string, vectors?: boolean): AsyncIterable<Hit[]> {
+    const all = t.query().select(this.columns(vectors));
+    const query = where ? all.where(where) : all;
     let page: Hit[] = [];
     for await (const batch of query) {
       for (const row of batch) {
@@ -891,6 +932,7 @@ export class LanceStore implements Store {
         .vectorSearch(Array.from(q.vector.value))
         .column(space.column)
         .distanceType("cosine")
+        .select([...this.columns(q.vectors), "_distance"])
         .limit(q.limit);
       // A filter that leaves too few matches in the nearest partitions reads further ones.
       if (named(q.filter)) vq = vq.bypassVectorIndex();
@@ -902,17 +944,25 @@ export class LanceStore implements Store {
       const search = fullText(q.text, this.m.lancedb);
       if (search === undefined || !(await this.hasIndex(t, "_searchText"))) return [];
       checkDeadline();
-      let fq = t.query().fullTextSearch(search).limit(q.limit);
+      let fq = t
+        .query()
+        .fullTextSearch(search)
+        .select([...this.columns(q.vectors), "_score"])
+        .limit(q.limit);
       if (where) fq = fq.where(where);
       const found = (await fq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: o._score as number }));
     } else {
       hits = [];
-      for await (const page of this.scanRows(t, where)) {
-        hits.push(...page);
+      const first = () => {
         hits.sort((a, b) => byKey(a.row, b.row));
         if (hits.length > q.limit) hits.length = q.limit;
+      };
+      for await (const page of this.scanRows(t, where, q.vectors)) {
+        hits.push(...page);
+        if (hits.length > 2 * q.limit + 1024) first();
       }
+      first();
       return hits;
     }
     // Ties break by key, so equal stores answer in equal order.

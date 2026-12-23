@@ -224,7 +224,7 @@ describe("twelvelabs embed tasks", () => {
     );
     assert.ok(rows.every((r) => r.viewKind === "video"));
     for (const r of rows) {
-      const vectors = Object.values(r.vectors) as Float32Array[];
+      const vectors = Object.values(r.vectors ?? {}) as Float32Array[];
       assert.equal(vectors.length, 1);
       assert.equal(vectors[0]!.length, 512);
       assert.ok(Math.abs(norm(vectors[0]!) - 1) < 1e-5);
@@ -253,7 +253,7 @@ describe("twelvelabs embed tasks", () => {
     assert.ok(rows.every((r) => r.viewKind === "audio"));
     assert.ok(
       rows.every((r) =>
-        Object.values(r.vectors).every((v) => Math.abs(norm(v as Float32Array) - 1) < 1e-5),
+        Object.values(r.vectors ?? {}).every((v) => Math.abs(norm(v as Float32Array) - 1) < 1e-5),
       ),
     );
   });

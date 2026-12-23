@@ -185,17 +185,18 @@ describe("canonical documents", () => {
     locals.push(index);
     const document = checkCanonical("report", await loadReport());
     const imageRow = async (id: string) =>
-      (await store.query({ limit: 100 })).find((h) => h.row.id === id && h.row.viewKind === "image")
-        ?.row;
+      (await store.query({ vectors: true, limit: 100 })).find(
+        (h) => h.row.id === id && h.row.viewKind === "image",
+      )?.row;
 
     await index.put({ id: "bare-first", document });
     assert.deepEqual((await imageRow("bare-first"))?.vectors, {});
 
     await index.put({ id: "with-bytes", document, assetBytes: { a1: PNG_BASE64 } });
     await index.put({ id: "bare", document });
-    const embedded = (await imageRow("with-bytes"))?.vectors.scripted;
+    const embedded = (await imageRow("with-bytes"))?.vectors?.scripted;
     assert.ok(embedded);
-    assert.deepEqual((await imageRow("bare"))?.vectors.scripted, embedded);
+    assert.deepEqual((await imageRow("bare"))?.vectors?.scripted, embedded);
     assert.deepEqual((await imageRow("bare"))?.anchor, { page: 2 });
   });
 

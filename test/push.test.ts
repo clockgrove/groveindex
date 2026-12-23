@@ -11,7 +11,7 @@ import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import type { LoadedView } from "../src/source.ts";
-import type { Store } from "../src/store.ts";
+import type { Row, Store } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const dirs: string[] = [];
@@ -230,10 +230,13 @@ describe("put and remove", () => {
         // Another holder changes a's fields and b's source version after selection.
         if (++batch === 2) {
           const hits = await store.query({
+            vectors: true,
             limit: 10,
             filter: [{ field: "id", op: "=", value: "a" }],
           });
-          await store.upsert(hits.map(({ row }) => ({ ...row, fields: { access: "private" } })));
+          await store.upsert(
+            hits.map(({ row }) => ({ ...(row as Row), fields: { access: "private" } })),
+          );
           const [source] = await store.sourcesByPaths("default", ["b"]);
           assert.ok(source);
           await store.putSources([{ ...source, version: "newer" }]);

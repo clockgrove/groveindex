@@ -8,7 +8,7 @@ import { LanceStore } from "../src/lance-store.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
-import type { Row, Store } from "../src/store.ts";
+import type { Store, StoredRow } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const emb = new ScriptedEmbedder();
@@ -34,10 +34,14 @@ function source(origin: string, ids: string[], extra: Partial<SourceDocument> = 
 
 const sync = (store: Store, src: Source) =>
   refreshTree({ store, embedders: [emb], source: src, fields: {}, tree: "t" });
-const rowsOf = async (store: Store): Promise<Row[]> =>
-  (await store.query({ filter: [{ field: "tree", op: "=", value: "t" }], limit: 1000 })).map(
-    (h) => h.row,
-  );
+const rowsOf = async (store: Store): Promise<StoredRow[]> =>
+  (
+    await store.query({
+      filter: [{ field: "tree", op: "=", value: "t" }],
+      vectors: true,
+      limit: 1000,
+    })
+  ).map((h) => h.row);
 
 function suite(name: string, open: () => Promise<{ store: Store; close: () => Promise<void> }>) {
   describe(name, () => {
@@ -97,7 +101,7 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
         const rows = await rowsOf(store);
         assert.ok(rows.length > 0);
         assert.ok(rows.every((r) => r.provenance?.origin === "a" && r.id === "x"));
-        assert.ok(rows.every((r) => Object.keys(r.vectors).length > 0));
+        assert.ok(rows.every((r) => Object.keys(r.vectors ?? {}).length > 0));
       } finally {
         await close();
       }

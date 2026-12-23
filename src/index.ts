@@ -88,6 +88,8 @@ export type {
   Row,
   Scalar,
   Store,
+  RowName,
+  StoredRow,
   StoreQuery,
   SourceRow,
 } from "./store.ts";
