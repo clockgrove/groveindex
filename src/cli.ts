@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
+import type { UnreadDocument } from "./source.ts";
 import { currentDevice, type Device, withDevice } from "./device.ts";
 import {
   type BaselinePiece,
@@ -14,7 +15,7 @@ import {
   type IndexStatus,
   type IngestJobStatus,
   type PutDocument,
-  type SyncResult,
+  type SourceSyncResult,
   waitForJob,
 } from "./contract.ts";
 import type { BlobSourceSettings } from "./blob-source.ts";
@@ -98,7 +99,7 @@ const failedLine = ({ id, error }: IngestJobStatus["errors"][number]) =>
 
 const UNREAD_SHOWN = 10;
 
-function unreadLines(unread: SyncResult["unread"] = []): string[] {
+function unreadLines(unread: UnreadDocument[] = []): string[] {
   const more = unread.length - UNREAD_SHOWN;
   return [
     ...(unread.length ? [`${unread.length} not fully read:`] : []),
@@ -110,10 +111,9 @@ function unreadLines(unread: SyncResult["unread"] = []): string[] {
   ];
 }
 
-const queuedLines = (r: SyncResult): string[] => [
+const queuedLines = (r: SourceSyncResult): string[] => [
   ...unreadLines(r.unread),
-  ...(r.failed ?? []).map(failedLine),
-  ...(r.jobs ?? []).map((job) => `job: ${job}`),
+  ...("jobs" in r ? r.jobs.map((job) => `job: ${job}`) : (r.errors ?? []).map(failedLine)),
 ];
 
 function jobLines(s: IngestJobStatus): string[] {
@@ -832,12 +832,16 @@ export function build(io: Io): Command {
               g,
               r,
               [
-                `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images and ${r.embeddedTexts} texts embedded`,
+                ...("jobs" in r
+                  ? []
+                  : [
+                      `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images and ${r.embeddedTexts} texts embedded`,
+                    ]),
                 ...r.skipped.map((s) => `skipped: ${s.url} (${s.reason})`),
                 ...queuedLines(r),
               ].join("\n"),
             );
-            refuseFailed(r.failed);
+            refuseFailed("errors" in r ? r.errors : []);
             return;
           }
           const r = feeds
@@ -870,7 +874,11 @@ export function build(io: Io): Command {
             g,
             r,
             [
-              `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedS)} s transcribed`,
+              ...("jobs" in r
+                ? []
+                : [
+                    `indexed: ${r.written} written, ${r.removed} removed, ${r.embeddedImages} images, ${r.embeddedAudio} audio windows and ${r.embeddedTexts} texts embedded, ${Math.round(r.transcribedS)} s transcribed`,
+                  ]),
               ...(r.leftOut ?? []).map((item) => {
                 if ("path" in item) return `left out: ${item.path} (${item.reason})`;
                 const { id, field, reason } = item;
@@ -879,7 +887,7 @@ export function build(io: Io): Command {
               ...queuedLines(r),
             ].join("\n"),
           );
-          refuseFailed(r.failed);
+          refuseFailed("errors" in r ? r.errors : []);
         } finally {
           await closeIndex(index);
         }
@@ -958,8 +966,8 @@ export function build(io: Io): Command {
         const index = await openSurfaceIndex(g);
         try {
           const r = await index.put(documents, options);
-          if (r.job !== undefined) return await reportJob(g, index, r.job, o.wait);
-          print(g, r, `put: ${r.written.length} written, ${r.unchanged.length} unchanged`);
+          if ("job" in r) return await reportJob(g, index, r.job, o.wait);
+          print(g, r, `put: ${r.writtenIds.length} written, ${r.unchangedIds.length} unchanged`);
         } finally {
           await closeIndex(index);
         }

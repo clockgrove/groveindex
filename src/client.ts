@@ -27,6 +27,7 @@ import type {
   PutDocument,
   PutOptions,
   PutResult,
+  Queued,
   StatusOptions,
   RankRequest,
   RankResult,
@@ -372,7 +373,7 @@ export class GroveIndexClient implements Index {
 
   /**
    * Indexes documents. A large put, or one with a document given by `url`, answers with only a
-   * `job` to wait for.
+   * `job` to wait for (status 202); otherwise it answers what it wrote.
    */
   async put(
     documents: ClientDocument | ClientDocument[],
@@ -388,8 +389,8 @@ export class GroveIndexClient implements Index {
 
   async submit(request: IngestRequest): Promise<IngestJobStatus> {
     const documents = sendable(request.documents);
-    const { job } = await this.call<PutResult>("put", { ...request, documents, job: true });
-    return this.job(job!);
+    const { job } = await this.call<Queued>("put", { ...request, documents, job: true });
+    return this.job(job);
   }
 
   job(id: string, options: ReadOptions = {}): Promise<IngestJobStatus> {

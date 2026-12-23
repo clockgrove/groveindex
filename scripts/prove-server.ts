@@ -26,8 +26,8 @@ const text = "A red lantern on the porch.";
 const sha256 = sha256Hex(text);
 const views = [{ view: "text", kind: "text" as const, sha256, text }];
 const lantern = { id: "lantern", uri: "doc:lantern", version: "1", text };
-const { job } = await client.sync({ documents: [{ ...lantern, content: { sha256, views } }] });
-if (job) assert.equal((await waitForJob(client, job)).outcome, "committed");
+const queued = await client.sync({ documents: [{ ...lantern, content: { sha256, views } }] });
+if ("job" in queued) assert.equal((await waitForJob(client, queued.job)).outcome, "committed");
 console.log(`synced after ${seconds()} s`);
 
 const bytes = Buffer.from("name,place\nwindmill,harbour\n").toString("base64");

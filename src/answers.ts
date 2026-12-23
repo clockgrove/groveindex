@@ -150,6 +150,42 @@ const job: z.ZodType<IngestJobStatus> = z.object({
   blocked: problem.optional().describe("Why no document can be processed right now."),
 });
 
+const queued = z.object({ job: z.string().describe("The job to wait for.") });
+const syncQueued = queued.extend({
+  needed: z
+    .array(z.string())
+    .min(1)
+    .optional()
+    .describe("The ids whose content to send; absent when the sync wants none."),
+});
+const putWritten = z.object({
+  writtenIds: z.array(z.string()),
+  unchangedIds: z.array(z.string()),
+  ...embedded,
+  transcribedS,
+});
+const syncWritten = z.object({
+  needed: z.array(z.string()).describe("The ids whose content to send."),
+  unread: z
+    .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
+    .optional()
+    .describe(
+      "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
+    ),
+  failed: count.optional().describe("How many documents a job could not index."),
+  errors: itemErrors.optional().describe("The documents a job could not index."),
+  written: count,
+  removed: count,
+  ...embedded,
+  embeddedVideo: count,
+  transcribedS,
+});
+
+/** The answer a queued put or sync gives, with status 202. */
+export const QUEUED_ANSWERS = { put: queued, sync: syncQueued };
+/** The answer a put or sync gives when it wrote, with status 200. */
+export const WRITTEN_ANSWERS = { put: putWritten, sync: syncWritten };
+
 export const ANSWERS = {
   warm: z.object({}),
   describe: z.object({
@@ -210,21 +246,7 @@ export const ANSWERS = {
       .optional(),
     drift: z.array(z.object({ space: z.string(), cosine: z.number().nullable() })).optional(),
   }) as unknown as z.ZodType<IndexStatus>,
-  sync: z.object({
-    needed: z.array(z.string()).describe("The ids whose content to send."),
-    job: z.string().optional().describe("The job that indexes what was sent."),
-    unread: z
-      .array(z.object({ id: z.string(), code: z.string(), message: z.string() }))
-      .optional()
-      .describe(
-        "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
-      ),
-    written: count,
-    removed: count,
-    ...embedded,
-    embeddedVideo: count,
-    transcribedS,
-  }) as z.ZodType<SyncResult>,
+  sync: z.union([syncWritten, syncQueued]) as z.ZodType<SyncResult>,
   pending: z.object({
     needed: z.array(z.string()),
     ...work,
@@ -264,13 +286,7 @@ export const ANSWERS = {
     documents: z.array(stored),
     nextOffset: count.optional(),
   }) as z.ZodType<ListResult>,
-  put: z.object({
-    job: z.string().optional().describe("The job that indexes the documents, if one does."),
-    written: z.array(z.string()),
-    unchanged: z.array(z.string()),
-    ...embedded,
-    transcribedS,
-  }) as z.ZodType<PutResult>,
+  put: z.union([putWritten, queued]) as z.ZodType<PutResult>,
   patch: z.object({ patched: count }) as z.ZodType<PatchResult>,
   remove: z.object({ removed: count }) as z.ZodType<RemoveResult>,
 } satisfies Record<Exclude<Operation, "media">, z.ZodType>;

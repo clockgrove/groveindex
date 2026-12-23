@@ -67,7 +67,7 @@ test("sync through a server keeps passageTitle and textInViews", async (t) => {
   const client = await openClient({ url: server.url, keyVariable: variable, collection: "one" });
   await local.sync({ documents });
   const synced = await client.sync({ documents });
-  if (synced.job) await waitForJob(client, synced.job);
+  if ("job" in synced) await waitForJob(client, synced.job);
 
   for (const words of ["quillfeather", "marlinspike", "lanterns", "whole document", "plain body"]) {
     const query = { words, mode: "keyword" as const, passages: 3 };
@@ -132,7 +132,7 @@ test("sync through a server keeps the whole provenance", async (t) => {
   ];
   await local.sync({ documents });
   const synced = await client.sync({ documents });
-  if (synced.job) await waitForJob(client, synced.job);
+  if ("job" in synced) await waitForJob(client, synced.job);
 
   const query = { words: "traced", mode: "keyword" as const };
   const stored = (await behind.find(query)).hits.map((h) => h.provenance);

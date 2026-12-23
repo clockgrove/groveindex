@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { syncSource } from "../src/contract.ts";
+import { type PutWritten, syncSource } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -69,12 +69,12 @@ describe("put and remove over loopback HTTP", () => {
       },
       { client },
     );
-    assert.deepEqual(one.written, ["a"]);
+    assert.deepEqual((one as PutWritten).writtenIds, ["a"]);
     const batch = await remote.put([
       { id: "b", markdown: "granite quarry above the valley" },
       { id: "c", file: join(files, "harbour.png"), mediaType: "image/png" },
     ]);
-    assert.deepEqual(batch.written.sort(), ["b", "c"]);
+    assert.deepEqual((batch as PutWritten).writtenIds.sort(), ["b", "c"]);
 
     const hit = (await remote.find({ words: "lantern", limit: 5 })).hits.find((h) => h.id === "a");
     assert.equal(hit?.provenance.origin, "push");
@@ -86,10 +86,10 @@ describe("put and remove over loopback HTTP", () => {
     assert.ok((await remote.find({ words: "harbour", limit: 5 })).hits.some((h) => h.id === "c"));
 
     const same = await remote.put({ id: "b", markdown: "granite quarry above the valley" });
-    assert.deepEqual(same.written, []);
-    assert.deepEqual(same.unchanged, ["b"]);
+    assert.deepEqual((same as PutWritten).writtenIds, []);
+    assert.deepEqual((same as PutWritten).unchangedIds, ["b"]);
     const changed = await remote.put({ id: "b", markdown: "basalt cliffs above the sea" });
-    assert.deepEqual(changed.written, ["b"]);
+    assert.deepEqual((changed as PutWritten).writtenIds, ["b"]);
     assert.ok((await remote.find({ words: "basalt", limit: 5 })).hits.some((h) => h.id === "b"));
 
     assert.equal((await remote.remove(["a", "nope"])).removed, 1);

@@ -4,7 +4,7 @@ import { stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
-import type { FindResult, SyncResult } from "../src/contract.ts";
+import type { FindResult, SyncWritten } from "../src/contract.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 async function gidx<T>(...args: string[]): Promise<T> {
@@ -19,7 +19,7 @@ async function gidx<T>(...args: string[]): Promise<T> {
 }
 
 const index = (folder: string) =>
-  gidx<SyncResult>("index", folder, "--state", join(folder, ".state"));
+  gidx<SyncWritten>("index", folder, "--state", join(folder, ".state"));
 async function find(folder: string, ...filters: string[]) {
   const result = await gidx<FindResult>(
     "find",

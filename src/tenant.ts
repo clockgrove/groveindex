@@ -99,15 +99,7 @@ export interface TenantOptions
 /** This many documents in one put make a job. */
 export const LARGE_PUT = 64;
 
-export const queuedPut = (job: string): PutResult => ({
-  job,
-  written: [],
-  unchanged: [],
-  embeddedImages: 0,
-  embeddedTexts: 0,
-  embeddedAudio: 0,
-  transcribedS: 0,
-});
+export const queuedPut = (job: string): PutResult => ({ job });
 
 function known(status: IngestJobStatus | undefined): IngestJobStatus {
   if (!status) throw new GroveIndexError("not_found", "Unknown job.");
@@ -399,14 +391,14 @@ export class Tenant {
       sync: async (request) => {
         const result = await (this.jobsOf(index)?.sync(request) ??
           this.queued(() => index.sync(request), index));
-        used(result.written);
+        if (!("job" in result)) used(result.written);
         return result;
       },
       put: async (documents, options) => {
         const jobs = this.jobsOf(index);
         if (!jobs || [documents].flat().length < LARGE_PUT) {
           const result = await this.queued(() => index.put(documents, options), index);
-          used(result.written.length);
+          if (!("job" in result)) used(result.writtenIds.length);
           return result;
         }
         const { job } = await jobs.submit({ documents, ...options });

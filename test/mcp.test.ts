@@ -109,19 +109,19 @@ describe("the MCP server over stdio", () => {
   test("lists tools, indexes, finds, ranks and reports status", async () => {
     const t = await exercise(client, folder, true);
 
-    const byFile = await t.call("find", { examples: [{ file: "lamps/red-lantern.png" }] });
+    const byFile = await t.call("find", { like: [{ file: "lamps/red-lantern.png" }] });
     assert.equal(byFile.isError, false);
     assert.equal(byFile.data.hits[0].shared.id, "lamps/red-lantern.png");
 
-    const byId = await t.call("find", { examples: [{ id: "bridge.png" }], limit: 2 });
+    const byId = await t.call("find", { like: [{ id: "bridge.png" }], limit: 2 });
     assert.equal(byId.data.hits[0].shared.id, "bridge.png");
     assert.ok(byId.data.hits.length <= 2);
 
-    const outside = await t.call("find", { examples: [{ file: "../x" }] });
+    const outside = await t.call("find", { like: [{ file: "../x" }] });
     assert.equal(outside.isError, true);
     assert.equal(outside.data.error.code, "invalid_input");
 
-    const missing = await t.call("find", { examples: [{ file: "no-such.png" }] });
+    const missing = await t.call("find", { like: [{ file: "no-such.png" }] });
     assert.equal(missing.isError, true);
     assert.equal(missing.data.error.code, "invalid_input");
 
@@ -168,7 +168,7 @@ describe("the MCP server over stdio with audio", () => {
     assert.equal(typeof hit.anchor.startS, "number");
     assert.match(hit.moment, /^\d+:\d\d\.\d–\d+:\d\d\.\d$/);
 
-    const like = await call(client, "find", { examples: [{ file: "talk.wav" }] });
+    const like = await call(client, "find", { like: [{ file: "talk.wav" }] });
     assert.equal(like.isError, false, JSON.stringify(like.data));
     const first = like.data.hits[0];
     assert.equal(first.shared.id, "talk.wav");

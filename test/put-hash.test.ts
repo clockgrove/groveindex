@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
-import type { PutResult } from "../src/contract.ts";
+import type { PutWritten } from "../src/contract.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { operationPath } from "../src/wire.ts";
@@ -51,6 +51,6 @@ it("HTTP put verifies a folder view by hash and indexes the same document as inl
   await writeFile(file, bytes);
   const success = await put([view]);
   assert.equal(success.status, 200);
-  assert.deepEqual(((await success.json()) as PutResult).written, ["lantern"]);
-  assert.deepEqual(((await (await put(inline)).json()) as PutResult).unchanged, ["lantern"]);
+  assert.deepEqual(((await success.json()) as PutWritten).writtenIds, ["lantern"]);
+  assert.deepEqual(((await (await put(inline)).json()) as PutWritten).unchangedIds, ["lantern"]);
 });

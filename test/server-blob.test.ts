@@ -8,7 +8,9 @@ import {
   type FindResult,
   type IngestJobStatus,
   type SyncRequest,
+  type SyncQueued,
   type SyncResult,
+  type SyncWritten,
 } from "../src/contract.ts";
 import { settled } from "../src/portable.ts";
 import { GroveIndexError } from "../src/errors.ts";
@@ -91,12 +93,12 @@ describe("a GroveIndex server with a blob source", () => {
   async function syncView(server: GroveIndexServer, view: Record<string, unknown>) {
     const first = await post(server, "sync", { documents: [doc(view, false)] });
     assert.equal(first.status, 200);
-    assert.deepEqual((first.json as SyncResult).needed, ["porch"]);
+    assert.deepEqual((first.json as SyncWritten).needed, ["porch"]);
     const sent = await post(server, "sync", { documents: [doc(view, true)] } satisfies {
       documents: unknown[];
     } as SyncRequest);
-    const { job } = sent.json as SyncResult;
-    if (job === undefined) return { ...sent, done: undefined };
+    if (!("job" in (sent.json as SyncResult))) return { ...sent, done: undefined };
+    const { job } = sent.json as SyncQueued;
     const done = await settled(async () => {
       const response = await fetch(server.url + jobPath("c", job), {
         headers: { authorization: `Bearer ${KEY}` },
@@ -149,7 +151,7 @@ describe("a GroveIndex server with a blob source", () => {
     const byHash = await local();
     const viaHash = await serve(byHash, { uri: root });
     const done = await syncView(viaHash, { view: "v", sha256: HASH, mediaType: "image/png" });
-    assert.equal(done.status, 200);
+    assert.equal(done.status, 202);
     assert.equal(done.done?.embeddedImages, 1);
 
     const embedder = new CountingEmbedder();
@@ -201,7 +203,7 @@ describe("a GroveIndex server with a blob source", () => {
     const { seen, settings } = await s3Stub();
     const server = await serve(await local(), settings);
     const view = { view: "v", sha256: HASH, mediaType: "image/png" };
-    assert.equal((await syncView(server, view)).status, 200);
+    assert.equal((await syncView(server, view)).status, 202);
     const reads = seen.length;
     assert.equal(reads, 1);
     const again = await post(server, "sync", { documents: [doc(view, true)] });
@@ -222,7 +224,7 @@ describe("a GroveIndex server with a blob source", () => {
       fetch: stubFetch,
     });
     const done = await syncView(server, { view: "v", sha256: HASH, mediaType: "image/png" });
-    assert.equal(done.status, 200);
+    assert.equal(done.status, 202);
     assert.deepEqual(await words(server), ["porch"]);
     assert.ok(urls.includes(`https://blobs.example/base/sha256/${HASH}`));
   });
@@ -234,7 +236,7 @@ describe("a GroveIndex server with a blob source", () => {
     });
     const server = await serve(await local(), settings);
     const done = await syncView(server, { view: "v", sha256: HASH, mediaType: "image/png" });
-    assert.equal(done.status, 200);
+    assert.equal(done.status, 202);
     assert.deepEqual(await words(server), ["porch"]);
     assert.ok(seen.some((r) => r.call === "get" && r.hash === HASH));
   });

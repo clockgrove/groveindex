@@ -12,7 +12,8 @@ import {
   type PendingResult,
   type PutDocument,
   pendingSource,
-  type SyncResult,
+  type SourceSyncResult,
+  type SyncWritten,
   syncSource,
   toBase64,
 } from "./contract.ts";
@@ -160,7 +161,7 @@ async function loadAudioSpace(g: SurfaceOptions): Promise<Embedder> {
 export interface PublicSurface {
   search: (query: PublicQuery) => Promise<PublicResult>;
   /** Copies a hit into the folder, then indexes the folder. */
-  save: (hit: PublicHit) => Promise<{ saved: SavedPublic; indexed: SyncResult }>;
+  save: (hit: PublicHit) => Promise<{ saved: SavedPublic; indexed: SyncWritten }>;
 }
 
 /** Searching and saving public images, sounds and videos over one set of providers; the embedder loads on the first query and is kept. */
@@ -396,8 +397,18 @@ const syncChoices = ({ rebuild, wait }: SyncChoices) => ({
 export async function indexFolder(
   index: Index,
   folder: string,
+  o?: SyncChoices & { wait?: true | undefined } & FolderOptions,
+): Promise<SyncWritten>;
+export async function indexFolder(
+  index: Index,
+  folder: string,
+  o?: SyncChoices & FolderOptions,
+): Promise<SourceSyncResult>;
+export async function indexFolder(
+  index: Index,
+  folder: string,
   { rebuild, wait, ...o }: SyncChoices & FolderOptions = {},
-): Promise<SyncResult> {
+): Promise<SourceSyncResult> {
   const source = await folderSourceFor(index, folder, o);
   return syncSource(index, source, syncChoices({ rebuild, wait }));
 }
@@ -420,6 +431,23 @@ export async function pendingFolder(
   });
 }
 
+type FeedOptions = {
+  sceneThreshold?: number;
+  frameEveryS?: number;
+  feeds?: string[];
+  opml?: string;
+  state?: string;
+  ffmpeg?: string;
+  models?: string;
+  publicOnly?: boolean;
+  rebuild?: boolean;
+};
+
+export function indexFeeds(index: Index, o: FeedOptions & { wait?: true }): Promise<SyncWritten>;
+export function indexFeeds(
+  index: Index,
+  o: FeedOptions & { wait?: boolean },
+): Promise<SourceSyncResult>;
 export function indexFeeds(
   index: Index,
   {
@@ -433,19 +461,8 @@ export function indexFeeds(
     wait,
     sceneThreshold,
     frameEveryS,
-  }: {
-    wait?: boolean;
-    sceneThreshold?: number;
-    frameEveryS?: number;
-    feeds?: string[];
-    opml?: string;
-    state?: string;
-    ffmpeg?: string;
-    models?: string;
-    publicOnly?: boolean;
-    rebuild?: boolean;
-  },
-): Promise<SyncResult> {
+  }: FeedOptions & { wait?: boolean },
+): Promise<SourceSyncResult> {
   const source = feedSource({
     ...(feeds !== undefined && { feeds }),
     ...(opml !== undefined && { opml }),
@@ -478,10 +495,19 @@ export interface WebIndexOptions {
 }
 
 /** Indexes the pages a URL list, a URL file or a sitemap names, here, into any index; no link is followed. */
+type Skipped = { skipped: { url: string; reason: string }[] };
+export async function indexWeb(
+  index: Index,
+  o: WebIndexOptions & { wait?: true },
+): Promise<SyncWritten & Skipped>;
 export async function indexWeb(
   index: Index,
   o: WebIndexOptions,
-): Promise<SyncResult & { skipped: { url: string; reason: string }[] }> {
+): Promise<SourceSyncResult & Skipped>;
+export async function indexWeb(
+  index: Index,
+  o: WebIndexOptions,
+): Promise<SourceSyncResult & Skipped> {
   const stateDir = o.state ?? defaultStateDir();
   const skipped: { url: string; reason: string }[] = [];
   const source = webSource({

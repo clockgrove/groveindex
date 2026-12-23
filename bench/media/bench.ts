@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type IndexHit, syncSource, type SyncResult } from "../../src/contract.ts";
+import { type IndexHit, syncSource, type SyncWritten } from "../../src/contract.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import { FOLDER_FIELDS, folderSource } from "../../src/folder.ts";
 import { openIndex } from "../../src/open-index.ts";
@@ -48,7 +48,7 @@ export interface SpeechMeasures {
 }
 
 export interface MediaReport {
-  sync: SyncResult;
+  sync: SyncWritten;
   speech: SpeechMeasures;
   lines: MeasureLine[];
   queries: QueryRow[];

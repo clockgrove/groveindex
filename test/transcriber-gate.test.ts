@@ -7,6 +7,7 @@ import {
   type Index,
   type IndexHit,
   type PutDocument,
+  type PutWritten,
   pendingSource,
   syncSource,
 } from "../src/contract.ts";
@@ -161,14 +162,14 @@ describe("a gated transcriber", () => {
         );
         assert.equal(t.calls, 0);
         assert.equal((await local.status()).documents, 0);
-        assert.deepEqual((await local.put(NOTE)).written, ["note"]);
+        assert.deepEqual((await local.put(NOTE)).writtenIds, ["note"]);
       });
 
       it("runs on a put that names it, here and across the wire", async () => {
         const t = new Marked(marks);
         const { local } = await open(t);
         const r = await local.put(TALK, { transcriber: t.id });
-        assert.deepEqual(r.written, ["talk"]);
+        assert.deepEqual(r.writtenIds, ["talk"]);
         assert.ok(t.calls > 0);
         const t2 = new Marked(marks);
         const other = await open(t2);
@@ -188,7 +189,10 @@ describe("a gated transcriber", () => {
           (e: unknown) => (e as GroveIndexError).details?.reason === "transcriber_not_named",
         );
         assert.equal(t2.calls, 0);
-        assert.deepEqual((await remote.put(TALK, { transcriber: t2.id })).written, ["talk"]);
+        assert.deepEqual(
+          ((await remote.put(TALK, { transcriber: t2.id })) as PutWritten).writtenIds,
+          ["talk"],
+        );
         assert.ok(t2.calls > 0);
       });
 

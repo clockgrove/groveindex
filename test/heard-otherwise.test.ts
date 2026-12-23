@@ -154,7 +154,7 @@ it("names the pushed recordings another model heard, and putting one again repla
     pushedIds: ["pushed"],
   });
   const put = await second.put([talk, note]);
-  assert.deepEqual([put.written, put.unchanged], [["pushed"], ["note"]]);
+  assert.deepEqual([put.writtenIds, put.unchangedIds], [["pushed"], ["note"]]);
   assert.deepEqual(await words(second, "pushed"), ["copper lantern second"]);
   assert.equal((await second.status()).heardOtherwise, undefined);
 

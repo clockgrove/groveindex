@@ -336,7 +336,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       description: `Find documents by words, by examples, or both. ${SHARED_NOTICE}`,
       inputSchema: z.strictObject({
         words: z.string().optional(),
-        examples: z
+        like: z
           .array(exampleInput)
           .optional()
           .describe(
@@ -384,10 +384,10 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       }),
       outputSchema: loose,
     },
-    ({ words, examples, embedQuery, ...rest }) =>
+    ({ words, like, embedQuery, ...rest }) =>
       run(async () => {
-        if (words === undefined && (examples === undefined || examples.length === 0)) {
-          throw new GroveIndexError("invalid_input", "Give words, examples, or both.");
+        if (words === undefined && (like === undefined || like.length === 0)) {
+          throw new GroveIndexError("invalid_input", "Give words, like, or both.");
         }
         const target: Index & Partial<ExampleSearch> = await index();
         const query: FindQuery = {
@@ -396,13 +396,13 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           ...rest,
           ...(embedQuery === true && { embedQuery }),
         };
-        const r = !examples?.length
+        const r = !like?.length
           ? await target.find(query)
           : target.findWithExamples
-            ? await target.findWithExamples(query, examples, (e) => toExample(ctx, e))
+            ? await target.findWithExamples(query, like, (e) => toExample(ctx, e))
             : await target.find({
                 ...query,
-                like: await Promise.all(examples.map((e) => toExample(ctx, e))),
+                like: await Promise.all(like.map((e) => toExample(ctx, e))),
               });
         return {
           notice: SHARED_NOTICE,
@@ -477,7 +477,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         inputSchema: z.strictObject({
           words: z.string(),
           media: z.enum(["image", "audio", "video"]).optional(),
-          example: z
+          like: z
             .object({ file: z.string() })
             .strict()
             .optional()
@@ -495,13 +495,13 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         }),
         outputSchema: loose,
       },
-      ({ words, media, example, providers, licences, limit, dryRun, embedQuery }) =>
+      ({ words, media, like, providers, licences, limit, dryRun, embedQuery }) =>
         run(async () => {
           const query: PublicQuery = {
             words,
             ...(media !== undefined && { media }),
-            ...(example !== undefined && {
-              example: (await toExample(ctx, example)) as PublicQuery["example"],
+            ...(like !== undefined && {
+              example: (await toExample(ctx, like)) as PublicQuery["example"],
             }),
             ...(providers !== undefined && { providers }),
             ...(licences !== undefined && { licences: licences as PublicLicence[] }),

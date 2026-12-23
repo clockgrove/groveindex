@@ -211,7 +211,7 @@ it("admits MCP reads and checks count and cumulative bytes before opening more f
           jsonrpc: "2.0",
           id: 1,
           method: "tools/call",
-          params: { name: "find", arguments: { examples: files.map((file) => ({ file })) } },
+          params: { name: "find", arguments: { like: files.map((file) => ({ file })) } },
         }),
       }),
     );

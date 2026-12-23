@@ -85,7 +85,7 @@ function suite(
       assert.equal(hits[0]?.provenance.via, "web-fetch");
 
       const again = await run(["put", file, "--json"]);
-      assert.deepEqual(JSON.parse(again.stdout).written, []);
+      assert.deepEqual(JSON.parse(again.stdout).writtenIds, []);
       assert.equal((await run(["put", file])).stdout.trim(), "put: 0 written, 1 unchanged");
 
       const removed = await run(["remove", "notes/swift"]);
@@ -190,7 +190,7 @@ function suite(
         "--json",
       ]);
       assert.equal(crawl.code, 0, crawl.stderr);
-      const crawlIds: string[] = JSON.parse(crawl.stdout).written;
+      const crawlIds: string[] = JSON.parse(crawl.stdout).writtenIds;
       assert.ok(crawlIds.length >= 3, crawl.stdout);
 
       const lighthouse = (await find("lantern room cleaned every spring")).find((h) =>
