@@ -58,7 +58,7 @@ import {
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import { several } from "./several.ts";
 import type { CachedVector, FieldValue, Fields, Row, SourceRow, Store } from "./store.ts";
-import { operate, Operation, operation } from "./telemetry.ts";
+import { failureOf, operate, Operation, operation } from "./telemetry.ts";
 import { heardOtherwise, hearing, markOf, type Transcriber } from "./transcriber.ts";
 
 /** Bumped when a staged result's layout or the conversion of a document changes. */
@@ -632,6 +632,7 @@ export class IngestJobs {
       if (op) {
         op.outcome = reason.code;
         op.pauses++;
+        if (!(error instanceof GroveIndexError)) op.failure = failureOf(error);
       }
     }
     // A control or a resend during the step asked for another look at once.
