@@ -51,6 +51,7 @@ import {
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, Fields, Row, SourceRow, Store } from "./store.ts";
+import { several } from "./several.ts";
 import { operate, Operation, operation } from "./telemetry.ts";
 import { heardOtherwise, hearing, type Transcriber } from "./transcriber.ts";
 
@@ -241,6 +242,7 @@ export class IngestJobs {
       ...(o.objects && { objects: o.objects }),
       ...(o.exclusive && { exclusive: o.exclusive }),
       ...(o.claimMs !== undefined && { ttlMs: o.claimMs }),
+      beatMs: Math.max(1, (o.claimMs ?? 60_000) / 3),
       signal: this.stopping.signal,
     });
     const { transcriber } = host;
@@ -252,7 +254,7 @@ export class IngestJobs {
       versions: this.versions,
       check: () => host.assertSameEmbedder(),
       price: (items) => this.price(items),
-      process: (item, renew) => this.process(item, renew),
+      process: (item) => this.process(item),
       publish: (results) => this.publish(results),
       finish: (finish, items) => this.finish(finish as Finish, items),
     };
@@ -489,14 +491,15 @@ export class IngestJobs {
       if (await this.stands(rows)) return rows[0]!.job;
       request = `${request ?? ""}#${rows[0]!.sequence}`;
     }
-    for (const [sha256, bytes] of payloads)
-      await files.save(inputName(this.host.collection, sha256), bytes);
+    await several(payloads, ([sha256, bytes]) =>
+      files.save(inputName(this.host.collection, sha256), bytes),
+    );
     const job = await this.queue.submit(inputs, request, finish);
     // A job finishing meanwhile may have dropped a payload the ledger did not name yet.
-    for (const [sha256, bytes] of payloads) {
-      if (!(await files.load(inputName(this.host.collection, sha256))))
+    await several(payloads, async ([sha256, bytes]) => {
+      if (!(await files.has(inputName(this.host.collection, sha256))))
         await files.save(inputName(this.host.collection, sha256), bytes);
-    }
+    });
     this.wake(job);
     return job;
   }
@@ -677,25 +680,15 @@ export class IngestJobs {
     return { usd };
   }
 
-  private async process(item: IngestItem, renew: () => Promise<void>) {
+  private async process(item: IngestItem) {
     const work = item.details as Work;
     if (work.kind === "remove") return Buffer.alloc(0);
-    // Extend the claim while a conversion or an embedder keeps this document busy.
-    let renewing: Promise<unknown> = Promise.resolve();
-    const beat = setInterval(
-      () => {
-        renewing = renewing.then(renew).catch(() => clearInterval(beat));
-      },
-      Math.max(1, (this.o.claimMs ?? 60_000) / 3),
-    );
     const began = performance.now();
     try {
       return await this.embed(work, item);
     } finally {
       const op = operation();
       if (op) op.computeMs += performance.now() - began;
-      clearInterval(beat);
-      await renewing;
     }
   }
 
@@ -873,8 +866,9 @@ export class IngestJobs {
     const wanted = new Set(
       payloadsOf((await this.ledger.open(collection)).map(input).filter((r) => r.job !== job)),
     );
-    for (const payload of new Set(payloadsOf(items)))
+    await several(new Set(payloadsOf(items)), async (payload) => {
       if (!wanted.has(payload)) await this.o.files.drop(inputName(collection, payload));
+    });
   }
 
   /**
