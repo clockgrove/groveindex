@@ -249,6 +249,11 @@ const MEDIA_KINDS: readonly string[] = ["image", "audio", "video"];
  */
 const VECTOR_INDEX_ROWS = 10_000;
 /**
+ * The same for a bucket, where a search without an index reads every vector from it, each time.
+ * LanceDB's cache holds an index but not a column.
+ */
+const BUCKET_VECTOR_INDEX_ROWS = 256;
+/**
  * How much of a vector index a search reads, from 0 to 1. On 100,000 real passages this found every
  * one of the ten nearest for 400 questions (docs/bench.md), and takes little longer than less.
  */
@@ -257,18 +262,26 @@ const SEARCH_EFFORT = 0.9;
 /** A smaller table of a bucket is read whole faster than through an index of ids. */
 const SCALAR_INDEX_ROWS = 1000;
 
+/** The columns of a `RowName`. */
+const NAME_COLUMNS = ["key", "tree", "id", "path", "view", "viewKind"] as const;
+
 /** How many small files a table gathers before they are merged. Each write adds one. */
 const SMALL_FILES = 32;
 
 /** Each write to a folder adds a part to a vector index. A search reads them all, so past this many it is built again. */
 const INDEX_PARTS = 32;
 
+/** The rows that may always wait outside an index, however small it is. */
+const WAITING_ROWS = 1000;
+
 /**
  * Whether an index has fallen behind: the rows outside it pass a quarter of those in it. Searches
  * compare those rows one by one, so they are found all the same.
  */
-const behind = (stats: { numIndexedRows: number; numUnindexedRows: number }) =>
-  stats.numUnindexedRows > Math.max(1000, stats.numIndexedRows / 4);
+const behind = (
+  stats: { numIndexedRows: number; numUnindexedRows: number },
+  waiting = WAITING_ROWS,
+) => stats.numUnindexedRows > Math.max(waiting, stats.numIndexedRows / 4);
 
 /** Whether a filter names the rows it wants, so few that comparing each is fastest. */
 const named = (filter: FilterTerm[] = []) =>
@@ -869,9 +882,15 @@ export class LanceStore implements Store {
     return this.m.lancedb.Index.ivfFlat({ distanceType: "cosine" });
   }
 
+  /** What may wait outside an index of the rows. A search reads those from a bucket each time. */
+  private get waiting(): number {
+    return this.remote ? BUCKET_VECTOR_INDEX_ROWS : WAITING_ROWS;
+  }
+
   /** The vector columns of the rows that are due an index: a first one, or one built again. */
   private async vectorsDue(t: Lance.Table, layout = this.layout): Promise<string[]> {
-    if ((await t.countRows()) < VECTOR_INDEX_ROWS) return [];
+    const least = this.remote ? BUCKET_VECTOR_INDEX_ROWS : VECTOR_INDEX_ROWS;
+    if ((await t.countRows()) < least) return [];
     const indices = await t.listIndices();
     const due: string[] = [];
     for (const { column } of layout.spaces) {
@@ -879,8 +898,8 @@ export class LanceStore implements Store {
       const stats = index && (await t.indexStats(index.name));
       if (
         stats
-          ? (stats.numIndices ?? 1) > INDEX_PARTS || behind(stats)
-          : (await t.countRows(`${column} IS NOT NULL`)) >= VECTOR_INDEX_ROWS
+          ? (stats.numIndices ?? 1) > INDEX_PARTS || behind(stats, this.waiting)
+          : (await t.countRows(`${column} IS NOT NULL`)) >= least
       )
         due.push(column);
     }
@@ -920,7 +939,9 @@ export class LanceStore implements Store {
     let due = numSmallFragments > SMALL_FILES;
     for (const { name: index } of due ? [] : await t.listIndices()) {
       const stats = await t.indexStats(index);
-      due ||= stats !== undefined && behind(stats);
+      due ||=
+        stats !== undefined &&
+        behind(stats, name === layout.rowsName ? this.waiting : WAITING_ROWS);
     }
     if (!due) return made;
     guard();
@@ -1139,7 +1160,7 @@ export class LanceStore implements Store {
     const t = await this.table(this.layout.rowsName, "read");
     if (!t) return;
     const where = compileFilter(filter, this.layout.fields, await this.missing(t));
-    const query = t.query().select(["key", "tree", "id", "path", "view", "viewKind"]);
+    const query = t.query().select([...NAME_COLUMNS]);
     for await (const batch of where ? query.where(where) : query) {
       checkDeadline();
       const column = (name: string) => batch.getChild(name)?.toArray() as unknown as string[];
@@ -1234,7 +1255,7 @@ export class LanceStore implements Store {
     checkDeadline();
     if (!t) return [];
     const missing = await this.missing(t);
-    const columns = this.columns(missing, q.vectors);
+    const columns = q.names ? [...NAME_COLUMNS] : this.columns(missing, q.vectors);
     const where = [
       q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
       compileFilter(q.filter ?? [], this.layout.fields, missing),

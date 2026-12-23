@@ -208,6 +208,52 @@ test("a warm store loads a bucket's indexes, and loads them again once a write c
   assert.equal(await reads(words), 0);
 });
 
+test("a small collection in a bucket gets a vector index, and its searches miss nothing", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered, nearest } = await setUp(t, "a bucket");
+  const write = (some: Row[]) =>
+    store.batch(async () => {
+      await store.upsert(some);
+      await store.optimize();
+    });
+  const exact = async (numbers: number[]) => {
+    for (const n of [3, 77, 211])
+      assert.deepEqual(
+        (await nearest(n, 10)).map(({ key }) => key),
+        expected(n, 10, numbers),
+      );
+  };
+  const upTo = (length: number) => Array.from({ length }, (_, i) => i);
+  await write(rows(0, 255));
+  assert.equal(await covered(SPACE), undefined);
+  await write(rows(255, 256));
+  assert.equal(await covered(SPACE), 256);
+  await exact(upTo(256));
+  // Up to 256 rows wait, and are found.
+  await write(rows(256, 500));
+  assert.equal(await covered(SPACE), 256);
+  await exact(upTo(500));
+  await write(rows(500, 520));
+  assert.equal(await covered(SPACE), 520);
+  // Rows without a vector alone do not stop a write, or the index.
+  await write(rows(520, 1_100).map((r) => ({ ...r, vectors: {} })));
+  await write(rows(1_100, 1_101));
+  await exact([...upTo(520), 1_100]);
+  assert.equal((await store.query({ text: "777", limit: 1 }))[0]?.row.key, "k777");
+  // A ranking by name alone gives the same rows.
+  const names = await store.query({
+    vector: { space: SPACE, value: vector(3) },
+    limit: 10,
+    names: true,
+  });
+  assert.deepEqual(
+    names.map(({ row }) => row.key),
+    expected(3, 10, [...upTo(520), 1_100]),
+  );
+  assert.ok(names.every(({ row }) => row.id && row.tree === "t" && row.viewKind === "text"));
+});
+
 for (const place of ["a folder", "a bucket"]) {
   test(`a large collection in ${place} gets a vector index, and searches miss no new or filtered row`, {
     timeout: 120_000,
@@ -215,7 +261,8 @@ for (const place of ["a folder", "a bucket"]) {
     const { store, covered, nearest } = await setUp(t, place);
     await store.upsert(rows(0, 5_000));
     await store.optimize();
-    assert.equal(await covered(SPACE), undefined, "a small collection has none");
+    if (place === "a folder")
+      assert.equal(await covered(SPACE), undefined, "a small collection has none");
 
     // Written and indexed in one batch, as a bucket's writes are.
     await store.batch(async () => {
