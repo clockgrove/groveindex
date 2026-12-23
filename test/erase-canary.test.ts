@@ -158,6 +158,30 @@ for (const kind of ["a folder", "a bucket"]) {
     assert.deepEqual(await ids([{ field: "id", op: "in", value: ["gone", "note-3"] }]), ["note-3"]);
   });
 
+  test(`a document removed while it waits in the queue leaves no copy in ${kind}`, {
+    timeout,
+  }, async (t) => {
+    const { index, everything } = await place(t, kind);
+    const jobs = await index.jobs();
+    const { job } = await index.submit({ documents: [{ id: "first", markdown: "bridges" }] });
+    await jobs.wait(job);
+    await index.remove("first");
+    await index.finishRemoval({ now: true });
+    const waiting = await index.submit({ documents: { id: "late", markdown: WORD } });
+    await index.controlJob(waiting.job, "pause");
+    assert.ok((await holding(everything, [WORD], [])).length > 0);
+    // No search would find it, so nothing is removed from the index, and copies are left.
+    const { removed, at } = await index.remove({ all: true });
+    assert.equal(removed, 0);
+    const { removal } = await index.status();
+    assert.equal(removal?.complete, false);
+    assert.ok(removal.since! <= at);
+    assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+    assert.deepEqual(await holding(everything, [WORD], []), []);
+    await index.controlJob(waiting.job, "resume");
+    assert.deepEqual((await jobs.wait(waiting.job)).superseded, 1);
+  });
+
   test(`removed documents and collections leave no copy in ${kind}`, {
     timeout,
   }, async (t) => {

@@ -851,8 +851,9 @@ export class IngestJobs {
 
 const payloadsOf = (rows: IngestItem[]) =>
   rows.flatMap(({ details }) => {
-    const work = details as Work;
-    return "payload" in work ? [work.payload] : [];
+    // The record of a removed document holds nothing of it.
+    const work = details as Work | undefined;
+    return work && "payload" in work ? [work.payload] : [];
   });
 
 /** A ledger row as it was submitted: the queue keeps its own state around the details. */

@@ -115,13 +115,14 @@ export class IngestLedger {
         })
       ).map(decode);
       for (let j = 0; j < rows.length; j += INGEST_BATCH_SIZE) {
-        await this.store.batch(() =>
-          this.store.putIngest(
+        await this.store.batch(async () => {
+          await this.store.putIngest(
             rows
               .slice(j, j + INGEST_BATCH_SIZE)
               .map((row) => encode({ ...row, state: "superseded" })),
-          ),
-        );
+          );
+          await this.store.withdrawn();
+        });
       }
     }
   }

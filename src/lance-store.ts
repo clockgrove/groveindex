@@ -1580,6 +1580,11 @@ export class LanceStore implements Store {
     await this.recordRemoval(removal);
   }
 
+  /** Records that a batch took back documents the queue holds: they may be in no other table. */
+  async withdrawn(): Promise<void> {
+    await this.recordRemoval(this.startRemoval());
+  }
+
   /** What a rewritten document still holds is not gone. */
   private async kept(rows: Row[]): Promise<void> {
     const removal = this.removing;
