@@ -122,8 +122,18 @@ export interface StoreQuery {
   /** Rank by full-text match against `text`. */
   text?: string;
   filter?: FilterTerm[];
-  /** Read the rows' vectors too. Without it, a row may come back with none. */
+  /**
+   * Read what writing the rows again takes: their vectors and `searchText`. Without it, a row may
+   * come back with neither.
+   */
   vectors?: boolean;
+  /**
+   * Rank without reading what the rows hold: a store may then return only what names each row
+   * (`RowName`). A ranking reads many more rows than a search answers with.
+   */
+  names?: boolean;
+  /** The declared fields that `names` returns too. */
+  fields?: string[];
   limit: number;
 }
 
@@ -225,6 +235,8 @@ export interface EraseOptions {
 }
 
 export interface Store {
+  /** The bytes of the index files searches rank with, when they were last loaded. */
+  readonly indexBytes?: { text: number; vectors: number };
   /** Open existing tables without creating any. */
   warm?(signal?: AbortSignal): Promise<void>;
   /** Probe the store root on each call. */

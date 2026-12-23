@@ -495,7 +495,6 @@ it("indexes a document again whose removal another process commits while the put
   const a = listed("a", "red lantern");
   await jobs.wait(((await jobs.sync({ documents: [a] })) as Queued).job);
   const removal = await unstarted(open, { documents: [] });
-  const other = await (await open()).jobs();
   const put = await unstarted(open, { documents: [a] });
   const { sourcesByPaths } = LanceStore.prototype;
   const look = t.mock.method(
@@ -505,6 +504,8 @@ it("indexes a document again whose removal another process commits while the put
       const rows = await sourcesByPaths.apply(this, args);
       if (rows.length) {
         look.mock.restore();
+        // Opened earlier, it could take up the put itself.
+        const other = await (await open()).jobs();
         await other.control(removal, "resume");
         assert.equal((await other.wait(removal)).committed, 1);
       }
