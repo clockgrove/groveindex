@@ -190,6 +190,17 @@ export function widenedRecords(
   return changed ? widened : undefined;
 }
 
+/** Which of `embedding` would need the record widened (a write) before they send a query. */
+export async function spacesNeedingTerms(store: Store, embedding: Embedder[]): Promise<Embedder[]> {
+  const retaining = embedding.filter((e) => hostedOf(e)?.retention === "provider-terms");
+  if (retaining.length === 0) return [];
+  const recorded = await store.embedders();
+  if (recorded.length === 0) return retaining;
+  const label = (r: { id: string; revision: string }) => `${r.id}@${r.revision}`;
+  const done = new Map(recorded.map((r) => [label(r), r.retention === "provider-terms"]));
+  return retaining.filter((e) => done.get(label(e)) === false);
+}
+
 /**
  * Before hosted spaces embed a query: the record widened to "provider-terms" for each of `embedding`
  * under those terms, as an indexing run that sent data under them widens it (with no record yet,
