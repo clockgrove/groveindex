@@ -337,12 +337,10 @@ From 10,000 vectors a space is searched through a [vector index](concepts.md#lan
 
 |                                 | Every vector | Vector index |
 | ------------------------------- | -----------: | -----------: |
-| Same 10 nearest passages        |         100% |         100% |
-| Same 100 nearest passages       |         100% |         100% |
 | Median time, document questions |        57 ms |        14 ms |
 | Median time, the others         |        74 ms |        13 ms |
 
-Filters were measured on 100,000 short texts, mostly image captions, with 150 questions each: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one. Every search found the same 10 as comparing every vector, in the same time as a search that reads fewer groups. Building it took 1.4 seconds and 250 MB of memory. During the build, the slowest 5% of vector searches took 50 ms and more, against 21 ms otherwise.
+Filters were measured on 100,000 short texts, mostly image captions, with 150 questions each: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one. Every search found the same 10 as comparing every vector. So did 400 questions without a filter, and the same 100. A search of the index compares every vector in it. Building the index took 1.4 seconds and 250 MB of memory. During the build, the slowest 5% of vector searches took 50 ms and more, against 21 ms otherwise.
 
 ## Remote store round trip
 
