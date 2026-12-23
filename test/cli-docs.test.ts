@@ -70,6 +70,12 @@ it("says to give a command when there is none", async () => {
 });
 
 it("names the variable of a server's key that is not set", async () => {
-  const { code, details } = await failure("status", "--server", "http://x", "--key-env", "UNSET");
+  const { code, details } = await failure(
+    "status",
+    "--server",
+    "http://x",
+    "--server-key-env",
+    "UNSET",
+  );
   assert.deepEqual([code, details], ["credential_missing", { keyEnv: "UNSET" }]);
 });

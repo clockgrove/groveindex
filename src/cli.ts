@@ -443,7 +443,11 @@ export function build(io: Io): Command {
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
     .option("--collection <name>", 'the collection\'s name (default "default")')
     .option("--server <url>", "use the GroveIndex server at this URL")
-    .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
+    .option(
+      "--server-key-env <name>",
+      "environment variable holding the API key",
+      DEFAULT_KEY_VARIABLE,
+    )
     .option("--models <dir>", "where the model is kept")
     .addOption(
       new Option("--device <mode>", "local inference device (default auto)")
@@ -1439,7 +1443,7 @@ export function build(io: Io): Command {
       if (spec !== undefined) {
         collections = await listCollections(spec);
       } else if (g.server !== undefined) {
-        const client = new GroveIndexClient({ url: g.server, key: serverKey(g.keyEnv) });
+        const client = new GroveIndexClient({ url: g.server, key: serverKey(g.serverKeyEnv) });
         collections = await client.collections();
       } else {
         collections = await listCollections({ dir: g.index ?? join(g.folder, ".gidx") });

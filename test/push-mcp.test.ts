@@ -231,7 +231,7 @@ describe("put and remove through an MCP server over a remote index", () => {
   });
 
   test("remote backend", async () => {
-    const client = await connect(["--server", server.url, "--key-env", KEY_VAR]);
+    const client = await connect(["--server", server.url, "--server-key-env", KEY_VAR]);
     try {
       await exercise(client, dir);
     } finally {

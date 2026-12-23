@@ -48,7 +48,7 @@ test("generated CLI entries configure remote get and paged list", async (t) => {
     body: JSON.stringify({ documents: ["a", "b"].map((id) => ({ id, markdown: "red lantern" })) }),
   });
   assert.equal(put.status, 200, await put.text());
-  const flags = ["--server", server.url, "--key-env", "GIDX_ACCESS_CLI_TEST"];
+  const flags = ["--server", server.url, "--server-key-env", "GIDX_ACCESS_CLI_TEST"];
   const first = await run(...flags, "list", "--limit", "1");
   assert.equal(first.nextOffset, 1);
   const doc = await run(...flags, "get", "a");

@@ -1850,7 +1850,7 @@ interface SurfaceOptions {
   /** A GroveIndex server's URL; the index is local when absent. */
   server?: string;
   /** The environment variable holding the server's API key. */
-  keyEnv?: string;
+  serverKeyEnv?: string;
   models?: string;
   /** GroveIndex's state directory: the feed cache, web captures and the browser choice; see `defaultStateDir`. */
   state?: string;

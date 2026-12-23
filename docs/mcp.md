@@ -59,7 +59,7 @@ With the package installed in a project, use `"command": "/path/to/project/node_
 
 ### Against a GroveIndex server
 
-Over stdio, `--server <url>` points the tools at a GroveIndex server. The server's API key comes from the environment variable `GROVEINDEX_API_KEY`, or the one `--key-env` names.
+Over stdio, `--server <url>` points the tools at a GroveIndex server. The server's API key comes from the environment variable `GROVEINDEX_API_KEY`, or the one `--server-key-env` names.
 
 ```json
 {
