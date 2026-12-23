@@ -15,7 +15,9 @@ The server works within the memory the process may use: the container's memory l
 | `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process.                                                        |
 | `--body-budget <bytes>` | `GROVEINDEX_BODY_BUDGET` | An eighth of that memory | The request bodies held at once. In code: `cacheLimit` and `bodyBudget` of [`startServer`](server.md#from-code). |
 
-Both take a positive integer of bytes. Anything else stops the start with `invalid_input`.
+One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size.
+
+Both settings take a positive integer of bytes. Anything else stops the start with `invalid_input`.
 
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 

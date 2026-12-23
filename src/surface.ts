@@ -241,11 +241,13 @@ export async function openSurfaceIndex(
     readOnly,
     store,
     fields: own = {},
+    bodyLimit,
     load = loadEmbedder,
   }: {
     readOnly?: boolean;
     store?: StoreSpec;
     fields?: Fields;
+    bodyLimit?: number;
     load?: typeof loadEmbedder;
   } = {},
 ): Promise<Index> {
@@ -297,6 +299,7 @@ export async function openSurfaceIndex(
     ...(o.language !== undefined && { language: o.language }),
     ...(o.convertWith !== undefined && o.convertWith.length > 0 && { convertWith: o.convertWith }),
     fields,
+    ...(bodyLimit !== undefined && { bodyLimit }),
     // A server's store is filled by its callers, not from a folder.
     ...(store === undefined && {
       unchanged: async (documents) => {

@@ -582,7 +582,11 @@ export class IngestQueue {
           else if (row.attempts >= attempts) {
             failure(
               row,
-              new GroveIndexError("deadline_exceeded", "Ingest claim expired."),
+              new GroveIndexError(
+                "deadline_exceeded",
+                `The process stopped or stalled ${attempts} times while it worked on this document.`,
+                { hint: "Split the document, or give the process more memory." },
+              ),
               this.now(),
             );
           } else {

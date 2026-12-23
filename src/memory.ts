@@ -12,3 +12,10 @@ export const defaultCacheLimit = (memory = processMemory()): number => Math.floo
 
 /** The bytes of request bodies the server holds at once by default: an eighth of `memory`. */
 export const defaultBodyBudget = (memory = processMemory()): number => Math.floor(memory / 8);
+
+/**
+ * The most bytes a server takes for one document: a 64th of `memory`, up to 256 MiB. Reading a large
+ * text takes about ten times its size, beside the caches and the server itself.
+ */
+export const defaultDocumentLimit = (memory = processMemory()): number =>
+  Math.min(256 * 1024 * 1024, Math.floor(memory / 64));

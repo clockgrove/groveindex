@@ -475,10 +475,14 @@ export class IngestJobs {
 
   private payload(payloads: Map<string, Uint8Array>, id: string, value: unknown): string {
     const bytes = encode(value);
-    if (bytes.byteLength > resultLimit)
+    const limit = Math.min(resultLimit, this.host.bodyLimit);
+    if (bytes.byteLength > limit)
       throw new GroveIndexError("payload_too_large", `Document "${id}" is too large for a job.`, {
-        hint: "Give its https URL, or its hash from the blob source.",
-        details: { id, size: bytes.byteLength, limit: resultLimit },
+        hint:
+          limit < resultLimit
+            ? "Split it, or give the server more memory."
+            : "Give its https URL, or its hash from the blob source.",
+        details: { id, size: bytes.byteLength, limit },
       });
     const sha256 = sha256Hex(bytes);
     payloads.set(sha256, bytes);
@@ -652,6 +656,7 @@ export class IngestJobs {
       const { bytes } = await resolveIngestSource(
         url === undefined ? { sha256: sha256! } : { url },
         this.o.blobs,
+        { maxBytes: Math.min(resultLimit, host.bodyLimit) },
       );
       return this.canonical({ ...rest, bytes: Buffer.from(bytes).toString("base64") }, work);
     }
