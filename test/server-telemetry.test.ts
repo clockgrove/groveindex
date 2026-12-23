@@ -244,6 +244,9 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   const scrape = async () =>
     parse(await (await call("/metrics", undefined, metrics.secret)).text());
   const found = await call("/v1/indexes/a/find", { words: "cobalt" });
+  const timing = found.headers.get("server-timing")!;
+  assert.match(timing, /^(\w+;dur=[\d.]+, )+total;dur=[\d.]+$/);
+  assert.match(timing, /\bwords;dur=/);
   assert.equal(((await found.json()) as { hits: unknown[] }).hits.length, 1);
   const idle = await scrape();
   assert.ok(idle.get('groveindex_find_store_requests_sum{kind="get"}')! >= 1);
@@ -253,6 +256,7 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   const busy = await scrape();
   assert.equal(busy.get("groveindex_lease_held"), 1);
   assert.equal(busy.get("groveindex_lease_epoch"), 1);
+  assert.ok(busy.get("process_cpu_seconds_total")! > 0);
   const memory = (kind: string) => busy.get(`groveindex_memory_bytes{kind="${kind}"}`) ?? 0;
   assert.ok(memory("heap_used") > 0 && memory("heap") >= memory("heap_used"));
   if (process.platform === "linux") assert.ok(memory("native") > 0 && memory("files") > 0);
