@@ -4,7 +4,7 @@
  * current table with `fresh: false` and writes nothing.
  */
 import { checkDeadline } from "./deadline.ts";
-import { cacheKey, type Embedder, indexedInputs } from "./embedder.ts";
+import { cacheKey, type Embedder, indexedInputs, paidWords } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   embedderKey,
@@ -1185,8 +1185,8 @@ export class SearchIndex {
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
     if (words !== "") {
-      const free = this.embedders.filter((e) => e.paid !== true || q.embedQuery === true);
-      await this.recordQueryTerms(free);
+      const free = this.embedders.filter((e) => !paidWords(e) || q.embedQuery === true);
+      await this.recordQueryTerms(free.filter(paidWords));
       const embedded = await Promise.all(
         free.map((e) =>
           embedding("text", [{}], async () => e.embedQueries?.([words]) ?? e.embedTexts([words])),

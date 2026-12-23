@@ -480,14 +480,15 @@ A document is cut into views, and each view is embedded once. A query ranks the 
 
 Local models automatically try CUDA on Linux x64, DirectML on Windows x64 and CoreML on macOS arm64. They use the CPU elsewhere and warn before retrying on CPU if acceleration fails. Use `gidx --device cpu index` for one run or set `GROVEINDEX_DEVICE=cpu`. Check `gidx status` for each model's [execution provider](docs/models.md#hardware-acceleration).
 
-| Model                  | For                         | Size                | Licence    |
-| ---------------------- | --------------------------- | ------------------- | ---------- |
-| SigLIP 2 base          | images and words for images | 689,657,771 bytes   | Apache 2.0 |
-| all-MiniLM-L6-v2       | documents and transcripts   | 23,685,047 bytes    | Apache 2.0 |
-| ms-marco-MiniLM-L-6-v2 | passage reranking           | 23,856,961 bytes    | Apache 2.0 |
-| CLAP                   | sound                       | 246,243,365 bytes   | Apache 2.0 |
-| Parakeet TDT 0.6B v3   | speech, the default         | 673,414,913 bytes   | CC-BY-4.0  |
-| Whisper large-v3-turbo | speech, most languages      | 2,991,020,839 bytes | MIT        |
+| Model                  | For                                                                        | Size                | Licence    |
+| ---------------------- | -------------------------------------------------------------------------- | ------------------- | ---------- |
+| SigLIP 2 base          | images and words for images                                                | 689,657,771 bytes   | Apache 2.0 |
+| all-MiniLM-L6-v2       | documents and transcripts                                                  | 23,685,047 bytes    | Apache 2.0 |
+| ms-marco-MiniLM-L-6-v2 | passage reranking                                                          | 23,856,961 bytes    | Apache 2.0 |
+| BGE base en v1.5       | search words, on [Cloudflare](docs/hosted.md#words-embedded-on-the-server) | 110,795,816 bytes   | MIT        |
+| CLAP                   | sound                                                                      | 246,243,365 bytes   | Apache 2.0 |
+| Parakeet TDT 0.6B v3   | speech, the default                                                        | 673,414,913 bytes   | CC-BY-4.0  |
+| Whisper large-v3-turbo | speech, most languages                                                     | 2,991,020,839 bytes | MIT        |
 
 For local document search, [MiniLM](docs/models.md) reads each passage with its title and headings. GroveIndex combines semantic matches with full-text matches. For a local words search, a second MiniLM model reads the query together with each of the top ten hits to refine their order. You get the original passage and anchor. Run `gidx setup` and rebuild existing indexes to use the new text space.
 

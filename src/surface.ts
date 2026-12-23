@@ -35,7 +35,13 @@ import type { PublicHit } from "./public/provider.ts";
 import { type PublicQuery, type PublicResult, searchPublic } from "./public/search.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "./scripted.ts";
 import { parse as parseYaml } from "yaml";
-import { CLAP_MANIFEST, MODEL_MANIFEST, type ModelManifest } from "./model-manifest.ts";
+import { embedQueriesHere } from "./hosted/embedder.ts";
+import {
+  BGE_MANIFEST,
+  CLAP_MANIFEST,
+  MODEL_MANIFEST,
+  type ModelManifest,
+} from "./model-manifest.ts";
 import { readProviders } from "./device.ts";
 import { loadClap } from "./clap.ts";
 import {
@@ -48,7 +54,7 @@ import {
 } from "./speech.ts";
 import { exists, modelFolder } from "./setup.ts";
 import type { Anchor } from "./source.ts";
-import { lazyEmbedder, lazySpeech } from "./lazy-model.ts";
+import { lazyEmbedder, lazyQueries, lazySpeech } from "./lazy-model.ts";
 import { loadReranker, loadTextModel } from "./text-model.ts";
 import type { Reranker } from "./rerank.ts";
 import { loadSiglip2 } from "./siglip2.ts";
@@ -281,6 +287,7 @@ export async function openSurfaceIndex(
     ...(endpoint ? [endpoint] : []),
     ...(o.spaces ?? []),
   ];
+  await queriesHere([embedder, ...spaces], o.models ?? defaultModelsDir());
   const { spaces: _audioSpaces, ...audioRest } = audio;
   return openIndex({
     backend: "local",
@@ -314,6 +321,29 @@ export async function openSurfaceIndex(
   });
 }
 
+/** Whether all of a model's files are in the models folder. */
+async function present(modelsDir: string, m: ModelManifest): Promise<boolean> {
+  for (const f of m.files)
+    if (!(await exists(join(modelFolder(modelsDir, m), f.path)))) return false;
+  return true;
+}
+
+/** Embeds the words of searches with the local copy of each hosted space's model that is installed. */
+export async function queriesHere(spaces: Embedder[], modelsDir: string): Promise<void> {
+  for (const space of spaces) {
+    const { route, vendor, model } = hostedOf(space) ?? {};
+    if (
+      `${route}/${vendor}/${model}` === `cloudflare/baai/${BGE_MANIFEST.id}` &&
+      space.embedQueries === undefined &&
+      (await present(modelsDir, BGE_MANIFEST))
+    )
+      embedQueriesHere(
+        space,
+        lazyQueries(() => loadTextModel(modelsDir, BGE_MANIFEST)),
+      );
+  }
+}
+
 /** The CLAP space and the chosen speech model, each only when all of its files are in the models folder. */
 export async function installedAudioModels(
   modelsDir: string,
@@ -323,19 +353,13 @@ export async function installedAudioModels(
   } = {},
   speechId?: string,
 ): Promise<{ spaces?: Embedder[]; transcriber?: Transcriber }> {
-  const present = async (m: ModelManifest): Promise<boolean> => {
-    for (const f of m.files) {
-      if (!(await exists(join(modelFolder(modelsDir, m), f.path)))) return false;
-    }
-    return true;
-  };
-  const clap = (await present(CLAP_MANIFEST))
+  const clap = (await present(modelsDir, CLAP_MANIFEST))
     ? ((await loaders.clap?.(modelsDir)) ??
       lazyEmbedder(CLAP_MANIFEST, "audio", () => loadClap(modelsDir)))
     : undefined;
   const chosen = speechId ?? (await chosenSpeech(modelsDir));
   let speechReady = true;
-  for (const m of speechManifests(chosen)) if (!(await present(m))) speechReady = false;
+  for (const m of speechManifests(chosen)) if (!(await present(modelsDir, m))) speechReady = false;
   const speech = speechReady
     ? ((await loaders.speech?.(chosen, modelsDir)) ??
       lazySpeech(speechModel(chosen), () => loadSpeech(chosen, modelsDir)))

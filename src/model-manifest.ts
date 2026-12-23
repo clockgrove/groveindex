@@ -1,3 +1,4 @@
+import bgeJson from "./bge-manifest.json" with { type: "json" };
 import clapJson from "./clap-manifest.json" with { type: "json" };
 import manifestJson from "./model-manifest.json" with { type: "json" };
 import rerankerJson from "./reranker-manifest.json" with { type: "json" };
@@ -34,6 +35,8 @@ export const MODEL_MANIFEST: ModelManifest = manifestJson;
 export const RERANKER_MANIFEST: ModelManifest = rerankerJson;
 export const TEXT_MANIFEST: ModelManifest = textJson;
 export const CLAP_MANIFEST: ModelManifest = clapJson;
+/** The weights of the hosted `cloudflare/baai/bge-base-en-v1.5`, which embed a search's words here. */
+export const BGE_MANIFEST: ModelManifest = bgeJson;
 
 export function isPinned(m: ModelManifest): boolean {
   return (

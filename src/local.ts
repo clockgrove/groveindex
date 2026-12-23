@@ -73,6 +73,7 @@ import {
   indexedInputs,
   inputsOf,
   passageModelOf,
+  paidWords,
 } from "./embedder.ts";
 import { meets, patchIndexed } from "./edits.ts";
 import { damaged, GroveIndexError } from "./errors.ts";
@@ -419,6 +420,7 @@ export class LocalIndex implements Index {
       return {
         ...this.identity(e),
         inputs: [...indexedInputs(e, this.spaces)],
+        ...(e.localQueries === true && { localQueries: true as const }),
         ...(hosted && {
           hosted: {
             ...hosted,
@@ -1137,15 +1139,15 @@ export class LocalIndex implements Index {
     const vectors: QueryVectors = {};
     const left = new Map<string, SpaceLeftOut>();
     if (words !== "" && mode !== "keyword") {
-      const paid = this.spaces.filter((e) => e.paid === true);
+      const paid = this.spaces.filter(paidWords);
       const asked =
         q.embedQuery === true || (q.embedQuery === undefined && this.o.embedWords !== false);
       const reason = q.embedQuery === false ? "query" : "setting";
       let skipped: Embedder[] = asked ? [] : paid;
       let skipReason: SpaceLeftOut["reason"] = reason;
-      let free = this.spaces.filter((e) => e.paid !== true || asked);
+      let free = this.spaces.filter((e) => !paidWords(e) || asked);
       if (asked && q.embedQuery !== true && this.o.readOnly === true) {
-        const blocked = await spacesNeedingTerms(this.store, free);
+        const blocked = await spacesNeedingTerms(this.store, free.filter(paidWords));
         if (blocked.length > 0) {
           skipped = blocked;
           skipReason = "read_only";
@@ -1154,7 +1156,7 @@ export class LocalIndex implements Index {
       }
       for (const e of skipped)
         left.set(`${e.id}\0words`, { space: e.id, input: "words", reason: skipReason });
-      await this.recordQueryTerms(free);
+      await this.recordQueryTerms(free.filter(paidWords));
       checkDeadline();
       const embedded = await staged("embed", () =>
         Promise.all(
