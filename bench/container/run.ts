@@ -174,6 +174,19 @@ const newKey = (...args: string[]): { secret: string; entry: { keyId: string } }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A connection to the caller that drops says nothing about the server, and must not end hours of work. */
+async function reached<T>(what: string, ask: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (!(error instanceof TypeError) || attempt === 5) throw error;
+      console.log(`${what}: ${error.message}, ${(error.cause as Error)?.message}. Asked again.`);
+      await sleep(attempt * 2_000);
+    }
+  }
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -258,12 +271,15 @@ async function main() {
 
   let driver = "";
   const call = async <T>(path: string, body?: unknown): Promise<T> => {
-    const response = await fetch(`${driver}${path}`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${benchKey}` },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
-    });
-    const text = await response.text();
+    const ask = async () => {
+      const response = await fetch(`${driver}${path}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${benchKey}` },
+        ...(body !== undefined && { body: JSON.stringify(body) }),
+      });
+      return { response, text: await response.text() };
+    };
+    const { response, text } = await reached(path, ask);
     if (!response.ok) throw new Error(`${path}: ${response.status} ${text}`);
     return (path === "/metrics" ? text : JSON.parse(text)) as T;
   };
