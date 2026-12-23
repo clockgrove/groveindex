@@ -15,7 +15,7 @@ class GroveIndexClient implements Index {
   status(options?: StatusOptions): Promise<IndexStatus>;
   /**
    * Indexes documents. A large put, or one with a document given by `url`, answers with only a
-   * `job` to wait for.
+   * `job` to wait for (status 202); otherwise it answers what it wrote.
    */
   put(documents: ClientDocument | ClientDocument[], options?: PutOptions): Promise<PutResult>;
   submit(request: IngestRequest): Promise<IngestJobStatus>;
@@ -272,13 +272,11 @@ function pendingSource(
 function syncSource(
   index: Index,
   source: Source,
-  o?: {
-    rebuild?: boolean;
-    batch?: number;
-    transcriber?: string;
-    wait?: boolean;
+  o?: SyncSourceOptions & {
+    wait?: true;
   },
-): Promise<SyncResult>;
+): Promise<SyncWritten>;
+function syncSource(index: Index, source: Source, o?: SyncSourceOptions): Promise<SourceSyncResult>;
 ```
 
 ### toBase64
@@ -627,7 +625,7 @@ interface Index {
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
   /** Records a durable job for documents given inline, by URL or by hash. Absent without a queue. */
   submit?(request: IngestRequest): Promise<IngestJobStatus>;
-  /** A job's state, or an `invalid_input` error for an unknown one. */
+  /** A job's state, or a `not_found` error for an unknown one. */
   job?(id: string): Promise<IngestJobStatus>;
   controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
@@ -820,8 +818,8 @@ interface IngestJobStatus {
 ```ts
 interface IngestRequest extends PutOptions {
   documents: PutDocument | SourceReference | (PutDocument | SourceReference)[];
-  /** Distinguishes a deliberate second run from a resend. The same request gives the same job. */
-  requestId?: string;
+  /** Starts a new run of the same documents: the same runId and documents give the same job while its result stands; it is not an idempotency key. */
+  runId?: string;
 }
 ```
 
@@ -966,15 +964,29 @@ interface PutOptions {
 ### PutResult
 
 ```ts
-interface PutResult {
-  /** The job that indexes the documents, when the index queues them; the rest is then empty. */
-  job?: string;
-  written: string[];
-  unchanged: string[];
+/** What a put answers: what it wrote, or the job that will write it. */
+type PutResult = PutWritten | Queued;
+```
+
+### PutWritten
+
+```ts
+interface PutWritten {
+  writtenIds: string[];
+  unchangedIds: string[];
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
   transcribedS: number;
+}
+```
+
+### Queued
+
+```ts
+/** A write an ingest job does: the job to wait for. */
+interface Queued {
+  job: string;
 }
 ```
 
@@ -1056,6 +1068,24 @@ type SourceReference = Omit<
         sha256: string;
       }
   );
+```
+
+### SourceSyncQueued
+
+```ts
+/** `syncSource` with `wait: false` against an index that queues: the jobs still to finish. */
+interface SourceSyncQueued {
+  jobs: string[];
+  /** Files, sidecars and individual fields omitted during sync. */
+  leftOut?: ListingOmission[];
+  unread?: UnreadDocument[];
+}
+```
+
+### SourceSyncResult
+
+```ts
+type SourceSyncResult = SyncWritten | SourceSyncQueued;
 ```
 
 ### SpaceDescription
@@ -1165,6 +1195,16 @@ interface SyncDocument {
 }
 ```
 
+### SyncQueued
+
+```ts
+/** A sync whose write is a job. `needed` is present only while the sync still wants content; the last step is exactly `{ job }`. */
+interface SyncQueued {
+  job: string;
+  needed?: string[];
+}
+```
+
 ### SyncRequest
 
 ```ts
@@ -1187,26 +1227,17 @@ interface SyncRequest {
 ### SyncResult
 
 ```ts
-/** `needed` lists the ids whose content the backend still wants. */
-interface SyncResult {
-  /** Files, sidecars and individual fields omitted during sync. */
-  leftOut?: ListingOmission[];
-  needed: string[];
-  /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
-  unread?: UnreadDocument[];
-  /** The job that indexes what was sent, when the index queues it; the counts are then zero. */
-  job?: string;
-  /** The documents a job could not index. */
-  failed?: IngestJobStatus["errors"];
-  /** The jobs still to finish, when the caller did not wait for them. */
-  jobs?: string[];
-  written: number;
-  removed: number;
-  embeddedImages: number;
-  embeddedTexts: number;
-  embeddedAudio: number;
-  embeddedVideo: number;
-  transcribedS: number;
+type SyncResult = SyncWritten | SyncQueued;
+```
+
+### SyncSourceOptions
+
+```ts
+interface SyncSourceOptions {
+  rebuild?: boolean;
+  batch?: number;
+  transcriber?: string;
+  wait?: boolean;
 }
 ```
 
@@ -1236,6 +1267,30 @@ interface SyncView {
   /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
   plain?: string;
   vectors?: Record<string, number[]>;
+}
+```
+
+### SyncWritten
+
+```ts
+/** What a sync wrote. `needed` lists the ids whose content the backend still wants. */
+interface SyncWritten {
+  /** Files, sidecars and individual fields omitted during sync. */
+  leftOut?: ListingOmission[];
+  needed: string[];
+  /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
+  unread?: UnreadDocument[];
+  /** How many documents a job could not index; `errors` lists them. */
+  failed?: number;
+  /** The documents a job could not index. */
+  errors?: IngestJobStatus["errors"];
+  written: number;
+  removed: number;
+  embeddedImages: number;
+  embeddedTexts: number;
+  embeddedAudio: number;
+  embeddedVideo: number;
+  transcribedS: number;
 }
 ```
 
@@ -1669,8 +1724,15 @@ function folderStatus(
 function indexFolder(
   index: Index,
   folder: string,
-  { rebuild, wait, ...o }?: SyncChoices & FolderOptions,
-): Promise<SyncResult>;
+  o?: SyncChoices & {
+    wait?: true | undefined;
+  } & FolderOptions,
+): Promise<SyncWritten>;
+function indexFolder(
+  index: Index,
+  folder: string,
+  o?: SyncChoices & FolderOptions,
+): Promise<SourceSyncResult>;
 ```
 
 ### pendingFolder

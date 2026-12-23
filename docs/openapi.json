@@ -333,7 +333,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SyncAnswer"
+                  "$ref": "#/components/schemas/SyncWritten"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The write is a job; wait for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncQueued"
                 }
               }
             }
@@ -763,7 +773,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PutAnswer"
+                  "$ref": "#/components/schemas/PutWritten"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The write is a job; wait for it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutQueued"
                 }
               }
             }
@@ -2462,7 +2482,7 @@
         },
         "additionalProperties": false
       },
-      "SyncAnswer": {
+      "SyncWritten": {
         "type": "object",
         "properties": {
           "needed": {
@@ -2471,10 +2491,6 @@
               "type": "string"
             },
             "description": "The ids whose content to send."
-          },
-          "job": {
-            "description": "The job that indexes what was sent.",
-            "type": "string"
           },
           "unread": {
             "description": "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
@@ -2493,6 +2509,41 @@
                 }
               },
               "required": ["id", "code", "message"]
+            }
+          },
+          "failed": {
+            "description": "How many documents a job could not index.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "errors": {
+            "description": "The documents a job could not index.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "description": "Stable. A later server may send a code this version does not define; accept it."
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "hint": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code", "message"]
+                }
+              },
+              "required": ["id", "error"]
             }
           },
           "written": {
@@ -2887,6 +2938,24 @@
         },
         "required": ["documents"],
         "additionalProperties": false
+      },
+      "SyncQueued": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "The job to wait for."
+          },
+          "needed": {
+            "description": "The ids whose content to send; absent when the sync wants none.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": ["job"]
       },
       "PendingAnswer": {
         "type": "object",
@@ -4284,20 +4353,16 @@
         "required": ["sha256"],
         "additionalProperties": false
       },
-      "PutAnswer": {
+      "PutWritten": {
         "type": "object",
         "properties": {
-          "job": {
-            "description": "The job that indexes the documents, if one does.",
-            "type": "string"
-          },
-          "written": {
+          "writtenIds": {
             "type": "array",
             "items": {
               "type": "string"
             }
           },
-          "unchanged": {
+          "unchangedIds": {
             "type": "array",
             "items": {
               "type": "string"
@@ -4324,8 +4389,8 @@
           }
         },
         "required": [
-          "written",
-          "unchanged",
+          "writtenIds",
+          "unchangedIds",
           "embeddedImages",
           "embeddedTexts",
           "embeddedAudio",
@@ -4785,12 +4850,22 @@
           "job": {
             "type": "boolean"
           },
-          "requestId": {
+          "runId": {
             "type": "string"
           }
         },
         "required": ["documents"],
         "additionalProperties": false
+      },
+      "PutQueued": {
+        "type": "object",
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "The job to wait for."
+          }
+        },
+        "required": ["job"]
       },
       "PatchAnswer": {
         "type": "object",
