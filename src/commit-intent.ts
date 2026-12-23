@@ -31,6 +31,8 @@ const step = z.strictObject({
     validateKeys(value);
     return value;
   }, z.json()),
+  /** The rows a merge deletes unless it writes them again. */
+  replaces: z.string().optional(),
 });
 export type CommitStep = z.infer<typeof step>;
 const chunkBytes = 16 * 1024 * 1024;

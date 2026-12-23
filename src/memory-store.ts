@@ -93,6 +93,11 @@ export class MemoryStore implements Store {
     for (const [k, r] of this.rows) if (r.tree === tree && gone.has(r.path)) this.rows.delete(k);
   }
 
+  async replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void> {
+    await this.removePaths(tree, paths);
+    await this.upsert(rows);
+  }
+
   async *scan(filter: FilterTerm[]): AsyncIterable<Hit[]> {
     let page: Hit[] = [];
     for (const row of this.rows.values()) {

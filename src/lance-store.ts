@@ -218,6 +218,17 @@ type Rework = { files: string[] } | { index: string; column: string } | { settle
 /** How long the vectors a rebuild needs again are kept for one that never ends. */
 const REBUILD_MS = 24 * 60 * 60_000;
 const REMOVALS_TABLE = "removals";
+/** Writes rows by their key, and with `replaces` deletes the others it matches in the same commit. */
+const merge = (t: Lance.Table, on: string | string[], replaces?: string) => {
+  const builder = t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll();
+  return replaces === undefined
+    ? builder
+    : builder.whenNotMatchedBySourceDelete({ where: replaces });
+};
+
+const pathsWhere = (tree: string, paths: string[]) =>
+  `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`;
+
 const MEDIA_KINDS: readonly string[] = ["image", "audio", "video"];
 
 /**
@@ -683,12 +694,9 @@ export class LanceStore implements Store {
         const data = this.m.lancedb.makeArrowTable(payload as Record<string, unknown>[], {
           schema: persisted,
         });
-        const on = this.mergeColumns(name, layout);
-        await t
-          .mergeInsert(on)
-          .whenMatchedUpdateAll()
-          .whenNotMatchedInsertAll()
-          .execute(data, { timeoutMs: guard() });
+        await merge(t, this.mergeColumns(name, layout), step.replaces).execute(data, {
+          timeoutMs: guard(),
+        });
       } else if (kind === "fields") {
         guard();
         return await this.addFields(t, layout);
@@ -780,7 +788,11 @@ export class LanceStore implements Store {
     return ["sha256", "view", "embedder"];
   }
 
-  private async mergeInto(name: string, records: Record<string, unknown>[]): Promise<void> {
+  private async mergeInto(
+    name: string,
+    records: Record<string, unknown>[],
+    replaces?: string,
+  ): Promise<void> {
     if (records.length === 0) return;
     if (this.remote)
       return this.remote.batch(async (steps) => {
@@ -794,7 +806,12 @@ export class LanceStore implements Store {
           (await this.stagingRead(() => this.missing(t))).length
         )
           steps.push({ table: name, kind: "fields", payload: null });
-        steps.push({ table: name, kind: "merge", payload: records as CommitStep["payload"] });
+        steps.push({
+          table: name,
+          kind: "merge",
+          payload: records as CommitStep["payload"],
+          ...(replaces !== undefined && { replaces }),
+        });
       });
     const on = this.mergeColumns(name);
     const t = (await this.table(name, "write")) as Lance.Table;
@@ -802,7 +819,7 @@ export class LanceStore implements Store {
     if (rows) await this.addFields(t);
     const schema = rows ? await t.schema() : this.schemas(name);
     const data = this.m.lancedb.makeArrowTable(records, { schema });
-    await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
+    await merge(t, on, replaces).execute(data);
     if (name === "ingest") return this.maintain(t, name, () => {});
     // Train on the first write. A cache write can outlive an interrupted indexing batch.
     const columns = this.scalarColumns(name);
@@ -835,6 +852,18 @@ export class LanceStore implements Store {
   }
 
   async upsert(rows: Row[]): Promise<void> {
+    await this.putRows(rows);
+  }
+
+  async replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void> {
+    if (!rows.length) return this.removePaths(tree, paths);
+    if (!paths.length) return this.putRows(rows);
+    const where = pathsWhere(tree, paths);
+    await this.goodbye(where);
+    await this.putRows(rows, where);
+  }
+
+  private async putRows(rows: Row[], replaces?: string): Promise<void> {
     const records = rows.map((r) => {
       const o: Record<string, unknown> = {
         key: r.key,
@@ -863,7 +892,7 @@ export class LanceStore implements Store {
       }
       return o;
     });
-    await this.mergeInto(this.layout.rowsName, records);
+    await this.mergeInto(this.layout.rowsName, records, replaces);
     await this.kept(rows);
   }
 
@@ -875,7 +904,7 @@ export class LanceStore implements Store {
 
   async removePaths(tree: string, paths: string[]): Promise<void> {
     if (paths.length === 0) return;
-    const where = `tree = ${sqlString(tree)} AND path IN (${sqlList(paths)})`;
+    const where = pathsWhere(tree, paths);
     await this.goodbye(where);
     await this.deleteFrom(this.layout.rowsName, where);
   }

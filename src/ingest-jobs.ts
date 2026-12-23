@@ -796,19 +796,20 @@ export class IngestJobs {
       }
     for (const [embedder, held] of vectors)
       if (held.size) await store.cacheVectors(embedder, [...held.values()]);
-    await store.removePaths(tree, [...paths, ...gone]);
+    await store.replacePaths(
+      tree,
+      [...paths, ...gone],
+      outputs.flatMap(({ rows }) =>
+        rows.map((row) => ({
+          ...row,
+          vectors: Object.fromEntries(
+            Object.entries(row.vectors).map(([space, vec]) => [space, unpack(vec)]),
+          ),
+        })),
+      ),
+    );
     if (gone.length) await store.removeSources(tree, gone);
     if (outputs.length) {
-      await store.upsert(
-        outputs.flatMap(({ rows }) =>
-          rows.map((row) => ({
-            ...row,
-            vectors: Object.fromEntries(
-              Object.entries(row.vectors).map(([space, vec]) => [space, unpack(vec)]),
-            ),
-          })),
-        ),
-      );
       await store.putSources(outputs.map(({ source }) => source));
       const recorded = await store.embedders();
       const current = spaces.map(embedderRecord);
