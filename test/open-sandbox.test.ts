@@ -4,6 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
 import { readDocument } from "../src/parser.ts";
 import { OpenSandbox, serverScope } from "../src/sandbox.ts";
@@ -30,7 +31,10 @@ function hold(t: TestContext) {
     "ask",
     async function (this: OpenSandbox, ...args: Parameters<typeof ask>) {
       const answer = await ask.apply(this, args);
-      if ((args[0] as { text: string }).text.length >= LONG.length) await gate.promise;
+      const { text } = args[0] as { text: string };
+      if (text.length >= LONG.length) await gate.promise;
+      // A start, which asks without a text. It takes longer than a short text, however busy the machine is.
+      if (!text) await pause(1_000);
       return answer;
     },
   );

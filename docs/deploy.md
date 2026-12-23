@@ -112,6 +112,16 @@ Three settings are about the Container:
 - `SLEEP_AFTER`: how long the Container stays up after its last request, `10m` by default. The next request starts it again and waits for it. An [ingest job](server.md#ingest-jobs) stops while the Container sleeps and continues when it wakes, so poll a job until it ends.
 - `max_instances`: 1. One server writes one index.
 
+The size also sets the largest document the server takes, because reading a large text takes about ten times its size in memory:
+
+| `instance_type` | Memory | Largest document in a put | In a job |
+| --------------- | -----: | ------------------------: | -------: |
+| `basic`         |   1 GB |                     16 MB |    16 MB |
+| `standard-1`    |   4 GB |                     64 MB |    64 MB |
+| `standard-2`    |   6 GB |                     96 MB |    64 MB |
+| `standard-3`    |   8 GB |                    128 MB |    64 MB |
+| `standard-4`    |  12 GB |                    192 MB |    64 MB |
+
 The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise. To update, pull the template's new image digests and deploy again.
 
 ### Call it from another Worker

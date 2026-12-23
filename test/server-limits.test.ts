@@ -160,3 +160,29 @@ it("answers a long invalid body briefly, naming its first bad entry", async (t) 
   const fine = { filter: [{ field: "id", op: "in", value: many("a").slice(0, 5_000) }] };
   assert.equal((await post(url, JSON.stringify({ collections: ["notes"], ...fine }))).status, 200);
 });
+
+it("takes no document too large for its memory", async (t) => {
+  t.mock.method(process, "constrainedMemory", () => 128 * 2 ** 20);
+  const dir = await tempDir("server-memory");
+  const server = await startServer({ store: { dir }, embedder: "scripted", keys });
+  t.after(async () => {
+    await server.close();
+    await cleanup(dir);
+  });
+  for (const job of [false, true]) {
+    const put = async (bytes: number) => {
+      const response = await fetch(`${server.url}/v1/indexes/default/put`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({ documents: [{ id: "a", markdown: "a ".repeat(bytes / 2) }], job }),
+      });
+      return [
+        response.status,
+        ((await response.json()) as { error?: { details: { limit: number } } }).error?.details
+          .limit,
+      ];
+    };
+    assert.deepEqual(await put(3 * 2 ** 20), [413, 2 * 2 ** 20]);
+    assert.deepEqual(await put(1000), [job ? 202 : 200, undefined]);
+  }
+});

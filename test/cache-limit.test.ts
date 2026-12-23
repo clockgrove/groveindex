@@ -4,7 +4,12 @@ import { test } from "node:test";
 import * as lancedb from "@lancedb/lancedb";
 import * as arrow from "apache-arrow";
 import { cacheLimit, LanceStore, setCacheLimit } from "../src/lance-store.ts";
-import { defaultBodyBudget, defaultCacheLimit, processMemory } from "../src/memory.ts";
+import {
+  defaultBodyBudget,
+  defaultCacheLimit,
+  defaultDocumentLimit,
+  processMemory,
+} from "../src/memory.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const options = { embedders: [{ id: "text", revision: "1", dimension: 2 }], fields: {} };
@@ -13,6 +18,8 @@ test("the memory limits derive from the memory the process may use", () => {
   assert.ok(processMemory() > 0 && processMemory() <= totalmem());
   assert.equal(defaultCacheLimit(1000), 250);
   assert.equal(defaultBodyBudget(1000), 125);
+  assert.equal(defaultDocumentLimit(2 ** 30), 16 * 2 ** 20);
+  assert.equal(defaultDocumentLimit(2 ** 36), 256 * 2 ** 20);
   setCacheLimit(undefined);
   assert.equal(cacheLimit(), defaultCacheLimit());
 });
