@@ -12,6 +12,7 @@ import { CANARY_TEXT, CANARY_VIEW, isHosted, storeCanaries, storedCanary } from 
 import {
   type Embedder,
   type EmbedderInput,
+  cacheKey,
   embedderKey,
   hostedOf,
   indexedInputs,
@@ -385,6 +386,7 @@ function wantedBy(space: Embedder, spaces: Embedder[], pieces: Piece[]): Map<str
 /** What the cache lacks for each space: its wanted content by key. */
 async function missingBy(
   store: Store,
+  tree: string,
   spaces: Embedder[],
   pieces: Piece[],
 ): Promise<
@@ -404,7 +406,7 @@ async function missingBy(
       const cached = new Map<string, Float32Array>();
       const segmented = new Map<string, JobSegment[]>();
       const submitted = new Set<string>();
-      const ek = embedderKey(space);
+      const ek = cacheKey(tree, space);
       if (wanted.size > 0) {
         checkDeadline();
         for (const c of await store.cachedVectors(ek, [...wanted.values()])) {
@@ -813,6 +815,7 @@ export async function pendingWork(o: {
   const windows = new Set<string>();
   for (const { space, wanted, cached, segmented, submitted } of await missingBy(
     store,
+    o.tree,
     o.embedders,
     pieces,
   )) {
@@ -1054,6 +1057,7 @@ async function refreshBatch(
   const bySpace = new Map<string, Map<string, Float32Array>>();
   const asked = await missingBy(
     store,
+    tree,
     embedders,
     toWrite.flatMap((w) => w.pieces),
   );
@@ -1073,7 +1077,7 @@ async function refreshBatch(
       const call: () => Promise<(Float32Array | JobSegment[])[]> = space.jobs?.inputs.includes(
         modality,
       )
-        ? () => runJobs(store, serial, space, modality, todo)
+        ? () => runJobs(store, tree, serial, space, modality, todo)
         : modality === "image"
           ? () => imageVectors(space, todo, o.unread && damaged)
           : modality === "audio"
@@ -1094,7 +1098,7 @@ async function refreshBatch(
   const fresh = new Map<string, CachedVector[]>();
   calls.forEach((c, i) => {
     const vecs = (settled[i] as PromiseFulfilledResult<(Float32Array | JobSegment[])[]>).value;
-    const mine = fresh.get(embedderKey(c.space)) ?? [];
+    const mine = fresh.get(cacheKey(tree, c.space)) ?? [];
     c.todo.forEach((w, j) => {
       const got = vecs[j] as Float32Array | JobSegment[];
       if (Array.isArray(got)) {
@@ -1108,7 +1112,7 @@ async function refreshBatch(
       mine.push({ sha256: w.sha256, view: w.view, vec });
       bySpace.get(c.space.id)?.set(vecKey(w.sha256, w.view), vec);
     });
-    fresh.set(embedderKey(c.space), mine);
+    fresh.set(cacheKey(tree, c.space), mine);
     if (c.modality === "image") stats.embeddedImages += c.todo.length;
     else if (c.modality === "video") stats.embeddedVideo += c.todo.length;
     else if (c.modality === "audio") stats.embeddedAudio += c.todo.length;
@@ -1181,7 +1185,7 @@ async function refreshBatch(
       // Loading content and embedding may have outlived the preflight lease.
       if (recovered) await checkOwners(store, tree, documents, origin);
       for (const space of embedders) {
-        const ek = embedderKey(space);
+        const ek = cacheKey(tree, space);
         const vectors = fresh.get(ek);
         if (!vectors?.length) continue;
         const wanted = wantedBy(
@@ -1240,13 +1244,14 @@ async function imageVectors(
  */
 async function runJobs(
   store: Store,
+  tree: string,
   serial: <T>(f: () => Promise<T>) => Promise<T>,
   space: Embedder,
   modality: EmbedderInput,
   todo: Wanted[],
 ): Promise<(Float32Array | JobSegment[])[]> {
   const jobs = space.jobs!;
-  const ek = embedderKey(space);
+  const ek = cacheKey(tree, space);
   const recorded = new Map(
     (await serial(() => store.jobs(ek, todo)))
       .filter((r) => !r.segments)

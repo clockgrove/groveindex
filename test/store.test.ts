@@ -205,37 +205,37 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
           { sha256: "a", view: "#video" },
           { sha256: "b", view: "#audio" },
         ];
-        assert.deepEqual(await store.jobs("e@1", []), []);
-        await store.recordJobs("e@1", []);
-        assert.deepEqual(await store.jobs("e@1", keys), []);
+        assert.deepEqual(await store.jobs("/t/e@1", []), []);
+        await store.recordJobs("/t/e@1", []);
+        assert.deepEqual(await store.jobs("/t/e@1", keys), []);
         const ready = {
           sha256: "a",
           view: "#video",
           job: "j2",
           segments: [{ startS: 0, endS: 6 }, {}],
         };
-        await store.recordJobs("e@1", [{ sha256: "a", view: "", job: "j1" }, ready]);
+        await store.recordJobs("/t/e@1", [{ sha256: "a", view: "", job: "j1" }, ready]);
         const byView = async (e: string) =>
           (await store.jobs(e, keys)).sort((x, y) => x.view.localeCompare(y.view));
-        assert.deepEqual(await byView("e@1"), [{ sha256: "a", view: "", job: "j1" }, ready]);
-        assert.deepEqual(await byView("e@2"), []);
-        await store.recordJobs("e@1", [{ sha256: "a", view: "", job: "j3" }]);
+        assert.deepEqual(await byView("/t/e@1"), [{ sha256: "a", view: "", job: "j1" }, ready]);
+        assert.deepEqual(await byView("/t/e@2"), []);
+        await store.recordJobs("/t/e@1", [{ sha256: "a", view: "", job: "j3" }]);
         assert.deepEqual(
-          (await store.jobs("e@1", [keys[0] as (typeof keys)[0]])).map((j) => j.job),
+          (await store.jobs("/t/e@1", [keys[0] as (typeof keys)[0]])).map((j) => j.job),
           ["j3"],
         );
-        await store.removeJobs("e@1", []);
-        await store.removeJobs("e@1", [keys[0] as (typeof keys)[0]]);
-        assert.deepEqual(await byView("e@1"), [ready]);
+        await store.removeJobs("/t/e@1", []);
+        await store.removeJobs("/t/e@1", [keys[0] as (typeof keys)[0]]);
+        assert.deepEqual(await byView("/t/e@1"), [ready]);
         await store.reset({ keepVectors: true });
-        assert.deepEqual(await byView("e@1"), [ready]);
+        assert.deepEqual(await byView("/t/e@1"), [ready]);
         await store.resetTree("t", { keepVectors: true });
-        assert.deepEqual(await byView("e@1"), [ready]);
+        assert.deepEqual(await byView("/t/e@1"), [ready]);
         await store.resetTree("t", { keepVectors: false });
-        assert.deepEqual(await byView("e@1"), []);
-        await store.recordJobs("e@1", [ready]);
+        assert.deepEqual(await byView("/t/e@1"), []);
+        await store.recordJobs("/t/e@1", [ready]);
         await store.reset({ keepVectors: false });
-        assert.deepEqual(await byView("e@1"), []);
+        assert.deepEqual(await byView("/t/e@1"), []);
       } finally {
         await close();
       }

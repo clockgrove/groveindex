@@ -3,6 +3,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { type PutDocument, syncSource } from "../src/contract.ts";
+import { sha256Hex } from "../src/source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { canonicalizePut } from "../src/push.ts";
@@ -196,7 +197,7 @@ describe("put and remove", () => {
           version: "1",
           content: {
             sha256: "a",
-            views: [{ kind: "text", view: "main", sha256: "a", text: "lantern" }],
+            views: [{ kind: "text", view: "main", sha256: sha256Hex("lantern"), text: "lantern" }],
           },
         },
       ],

@@ -114,6 +114,12 @@ export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
 /** The key a space is stored and cached under: its id and revision. */
 export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;
 
+/** What the keys of a collection's cached vectors and vendor jobs begin with. */
+export const cachePrefix = (tree: string): string => `/${encodeURIComponent(tree)}/`;
+
+/** The key a collection caches a space's vectors and vendor jobs under. No other one reads them. */
+export const cacheKey = (tree: string, e: Embedder): string => cachePrefix(tree) + embedderKey(e);
+
 /** The `hosted` descriptor a hosted embedder carries; undefined for any other embedder. */
 export const hostedOf = (e: Embedder): HostedDescriptor | undefined =>
   (e as { hosted?: HostedDescriptor }).hosted;

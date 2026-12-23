@@ -1,5 +1,5 @@
 import { queryText } from "./portable.ts";
-import { cosine } from "./embedder.ts";
+import { cachePrefix, cosine } from "./embedder.ts";
 import type {
   BuiltFrom,
   CachedVector,
@@ -263,10 +263,9 @@ export class MemoryStore implements Store {
 
   private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
     await this.clearBuiltFrom(tree);
-    if (!o.keepVectors) {
-      this.vectors.clear();
-      this.jobLedger.clear();
-    }
+    if (!o.keepVectors)
+      for (const held of [this.vectors, this.jobLedger])
+        for (const key of held.keys()) if (key.startsWith(cachePrefix(tree))) held.delete(key);
   }
 
   async optimize(): Promise<void> {}
