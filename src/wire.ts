@@ -41,7 +41,6 @@ export const anchor = z.union([
   z.strictObject({ sheet: z.string(), range: z.string(), ...attachment }),
   z.strictObject({ slide: z.number(), ...attachment }),
   z.strictObject({ fragment: z.string(), ...attachment }),
-  z.strictObject({ attachment: z.array(z.string()).min(1) }),
 ]);
 
 const syncDocument = z.strictObject({

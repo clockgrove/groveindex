@@ -1395,6 +1395,13 @@
                         },
                         "endS": {
                           "type": "number"
+                        },
+                        "attachment": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": ["startS", "endS"],
@@ -1425,6 +1432,13 @@
                           "items": false,
                           "minItems": 4,
                           "maxItems": 4
+                        },
+                        "attachment": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": ["page"],
@@ -1434,6 +1448,13 @@
                       "type": "object",
                       "properties": {
                         "section": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "attachment": {
+                          "minItems": 1,
                           "type": "array",
                           "items": {
                             "type": "string"
@@ -1451,6 +1472,13 @@
                         },
                         "range": {
                           "type": "string"
+                        },
+                        "attachment": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": ["sheet", "range"],
@@ -1461,6 +1489,13 @@
                       "properties": {
                         "slide": {
                           "type": "number"
+                        },
+                        "attachment": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": ["slide"],
@@ -1471,6 +1506,13 @@
                       "properties": {
                         "fragment": {
                           "type": "string"
+                        },
+                        "attachment": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
                         }
                       },
                       "required": ["fragment"],
@@ -1532,6 +1574,13 @@
                               },
                               "endS": {
                                 "type": "number"
+                              },
+                              "attachment": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": ["startS", "endS"],
@@ -1562,6 +1611,13 @@
                                 "items": false,
                                 "minItems": 4,
                                 "maxItems": 4
+                              },
+                              "attachment": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": ["page"],
@@ -1571,6 +1627,13 @@
                             "type": "object",
                             "properties": {
                               "section": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "attachment": {
+                                "minItems": 1,
                                 "type": "array",
                                 "items": {
                                   "type": "string"
@@ -1588,6 +1651,13 @@
                               },
                               "range": {
                                 "type": "string"
+                              },
+                              "attachment": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": ["sheet", "range"],
@@ -1598,6 +1668,13 @@
                             "properties": {
                               "slide": {
                                 "type": "number"
+                              },
+                              "attachment": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": ["slide"],
@@ -1608,6 +1685,13 @@
                             "properties": {
                               "fragment": {
                                 "type": "string"
+                              },
+                              "attachment": {
+                                "minItems": 1,
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
                             "required": ["fragment"],
@@ -2753,6 +2837,13 @@
                                   },
                                   "endS": {
                                     "type": "number"
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["startS", "endS"],
@@ -2783,6 +2874,13 @@
                                     "items": false,
                                     "minItems": 4,
                                     "maxItems": 4
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["page"],
@@ -2792,6 +2890,13 @@
                                 "type": "object",
                                 "properties": {
                                   "section": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
                                     "type": "array",
                                     "items": {
                                       "type": "string"
@@ -2809,6 +2914,13 @@
                                   },
                                   "range": {
                                     "type": "string"
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["sheet", "range"],
@@ -2819,6 +2931,13 @@
                                 "properties": {
                                   "slide": {
                                     "type": "number"
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["slide"],
@@ -2829,6 +2948,13 @@
                                 "properties": {
                                   "fragment": {
                                     "type": "string"
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["fragment"],
@@ -3246,6 +3372,13 @@
                                   },
                                   "endS": {
                                     "type": "number"
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["startS", "endS"],
@@ -3276,6 +3409,13 @@
                                     "items": false,
                                     "minItems": 4,
                                     "maxItems": 4
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["page"],
@@ -3285,6 +3425,13 @@
                                 "type": "object",
                                 "properties": {
                                   "section": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
                                     "type": "array",
                                     "items": {
                                       "type": "string"
@@ -3302,6 +3449,13 @@
                                   },
                                   "range": {
                                     "type": "string"
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["sheet", "range"],
@@ -3312,6 +3466,13 @@
                                 "properties": {
                                   "slide": {
                                     "type": "number"
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["slide"],
@@ -3322,6 +3483,13 @@
                                 "properties": {
                                   "fragment": {
                                     "type": "string"
+                                  },
+                                  "attachment": {
+                                    "minItems": 1,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": ["fragment"],
@@ -4386,6 +4554,25 @@
           "transcribedS": {
             "type": "number",
             "minimum": 0
+          },
+          "unread": {
+            "description": "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "code", "message"]
+            }
           }
         },
         "required": [
@@ -5177,6 +5364,25 @@
           "transcribedS": {
             "type": "number",
             "minimum": 0
+          },
+          "unread": {
+            "description": "Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "code", "message"]
+            }
           },
           "errors": {
             "type": "array",

@@ -41,6 +41,8 @@ Pass the tool result as `result`, the JSON as it was returned. One page is one d
 }
 ```
 
+A put also answers `unread`, a list of `{ id, code, message }`, when part of a document could not be read; it is absent otherwise.
+
 A crawl result, `{ "status": "completed", "data": [page, page] }`, goes in the same way. A page, an array of pages, or the MCP tool result itself (its `structuredContent`, else its JSON text content) is accepted too.
 
 Then search by words:

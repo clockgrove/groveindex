@@ -223,7 +223,6 @@ function placeOf({ anchor }: Row): string | undefined {
   const inside = anchor.attachment ? `${JSON.stringify(anchor.attachment)} ` : "";
   if ("page" in anchor) return `${inside}page ${anchor.page}`;
   if ("sheet" in anchor) return `${inside}sheet ${anchor.sheet}`;
-  if (!("section" in anchor || "slide" in anchor || "fragment" in anchor)) return inside;
   return JSON.stringify(anchor);
 }
 

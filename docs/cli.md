@@ -396,6 +396,8 @@ put: 2 written, 0 unchanged
 
 Putting an unchanged document again writes nothing. A changed one is replaced.
 
+When part of a document could not be read, `gidx put` and `gidx job` also print a `N not fully read:` block, one line for each warning.
+
 `--url` has the index fetch the document itself, from a public `https` address, in an [ingest job](library.md#ingest-jobs):
 
 ```sh

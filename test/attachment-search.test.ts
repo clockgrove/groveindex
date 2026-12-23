@@ -123,7 +123,10 @@ describe("the text of an email's attachments", () => {
 });
 
 it("reads an attachment anchor as its names, then its place", () => {
-  assert.equal(momentOf({ attachment: ["a.zip", "report.pdf"] }), "in a.zip › report.pdf");
+  assert.equal(
+    momentOf({ section: [], attachment: ["a.zip", "report.pdf"] }),
+    "in a.zip › report.pdf",
+  );
   assert.equal(momentOf({ page: 2, attachment: ["report.pdf"] }), "in report.pdf, page 2");
 });
 
@@ -158,8 +161,8 @@ describe("cutting a document with attachments", () => {
       views.map((v) => v.view),
       ["m0", "a0/m0", "a0.0/m0"],
     );
-    assert.deepEqual(views[1]!.anchor, { attachment: ["parts.txt"] });
-    assert.deepEqual(views[2]!.anchor, { attachment: ["parts.txt", "attachment 1"] });
+    assert.deepEqual(views[1]!.anchor, { section: [], attachment: ["parts.txt"] });
+    assert.deepEqual(views[2]!.anchor, { section: [], attachment: ["parts.txt", "attachment 1"] });
     assert.ok(views[1]!.context?.includes("parts.txt"));
   });
 
