@@ -306,3 +306,27 @@ for (const place of ["a folder", "a bucket"]) {
     assert.equal((await nearest(14_000, 1))[0]?.key, "k14000");
   });
 }
+
+test("a store whose indexes cannot be loaded ahead still warms, writes and searches", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store } = await setUp(t, "a bucket");
+  const write = (from: number, to: number) =>
+    store.batch(async () => {
+      await store.upsert(rows(from, to));
+      await store.optimize();
+    });
+  await write(0, 300);
+  const dir = await tempDir("prewarm");
+  t.after(() => cleanup(dir));
+  const table = await (await connect(dir)).createTable("any", [{ n: 1 }]);
+  const failing = t.mock.method(Object.getPrototypeOf(table), "prewarmIndex", async () => {
+    throw new Error("not loaded");
+  });
+  await store.warm();
+  assert.equal(failing.mock.callCount(), 1);
+  // Changed indexes are loaded again beside the reads, where nobody sees that fail.
+  await write(300, 1_500);
+  await setTimeout(500);
+  assert.equal((await store.query({ text: "note 1234", limit: 5 })).length, 5);
+});
