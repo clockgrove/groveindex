@@ -99,5 +99,14 @@ it("brings a bucket's indexes up to date in small steps, and seldom builds a vec
   const asked = [{ sha256: "note 7", view: "" }];
   const [cached] = await store.cachedVectors("e", [...asked, { sha256: "none", view: "" }]);
   assert.deepEqual(cached!.vec, (await embedder.embedTexts(["note 7"]))[0]);
+  // A merge between the two reads of a lookup leaves out nothing.
+  const table = (await store["table"]("vectors", "read"))!;
+  const take = table.takeRowIds.bind(table);
+  const moved = t.mock.method(table, "takeRowIds", () => {
+    moved.mock.restore();
+    return take([2n ** 40n]);
+  });
+  assert.equal((await store.cachedVectors("e", asked)).length, 1);
+  assert.equal(moved.mock.callCount(), 1);
   store.close();
 });

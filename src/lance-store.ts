@@ -280,8 +280,15 @@ const NAME_COLUMNS = ["key", "tree", "id", "path", "view", "viewKind"] as const;
 
 /** How many small files a table gathers before they are merged. Each write adds one. */
 const SMALL_FILES = 32;
-/** The same in a bucket, where a lookup opens each of them with requests of its own. */
+/**
+ * The same in a bucket, where a lookup opens each of them with requests of its own. A merge also
+ * writes the table's text and scalar indexes again, so a larger table gathers more, up to
+ * `SMALL_FILES`.
+ */
 const BUCKET_SMALL_FILES = 8;
+const BUCKET_ROWS_PER_FILE = 4096;
+const bucketSmallFiles = (rows: number) =>
+  Math.min(SMALL_FILES, Math.max(BUCKET_SMALL_FILES, rows / BUCKET_ROWS_PER_FILE));
 
 /** Each write to a folder adds a part to a vector index. A search reads them all, so past this many it is built again. */
 const INDEX_PARTS = 32;
@@ -291,7 +298,7 @@ const WAITING_ROWS = 1000;
 /**
  * The same in a bucket, where each search reads the waiting rows again, and the share of the indexed
  * rows that may wait in a larger table. Bringing the indexes up to date adds a part to a vector
- * index, so with a share the table has grown by a quarter before `INDEX_PARTS` build it again.
+ * index, and past `INDEX_PARTS` it is built again.
  */
 const BUCKET_WAITING_ROWS = 256;
 const BUCKET_WAITING_SHARE = 1 / 128;
@@ -956,7 +963,7 @@ export class LanceStore implements Store {
     const files = async () => (await t.stats()).fragmentStats.numFragments;
     // Merged files count as small too, so what counts is how many came since the last merge.
     const merged = this.mergedFiles.get(name) ?? Math.ceil(count / FRAGMENT_ROWS);
-    let due = (await files()) > merged + (this.remote ? BUCKET_SMALL_FILES : SMALL_FILES);
+    let due = (await files()) > merged + (this.remote ? bucketSmallFiles(count) : SMALL_FILES);
     for (const { name: index } of due ? [] : await t.listIndices()) {
       const stats = await t.indexStats(index);
       due ||=
@@ -1597,20 +1604,18 @@ export class LanceStore implements Store {
     const t = await this.table("vectors", "read");
     if (!t) return [];
     checkDeadline();
+    const where = `embedder = ${sqlString(embedder)} AND sha256 IN (${sqlList(shas)})`;
+    const asked = (o: Record<string, unknown>) => wanted.has(`${o.sha256}\0${o.view}`);
     // The names first: a filter reads every column it is asked for, for all rows outside an index.
-    const names = (await t
-      .query()
-      .where(`embedder = ${sqlString(embedder)} AND sha256 IN (${sqlList(shas)})`)
-      .select(["sha256", "view"])
-      .withRowId()
-      .toArray()) as { sha256: string; view: string; _rowid: bigint }[];
-    const rows = names.filter((o) => wanted.has(`${o.sha256}\0${o.view}`)).map((o) => o._rowid);
-    if (!rows.length) return [];
+    const names = await t.query().where(where).select(["sha256", "view"]).withRowId().toArray();
+    const ids = names.filter(asked).map((o) => o._rowid as bigint);
+    if (!ids.length) return [];
     checkDeadline();
-    const found = (await t.takeRowIds(rows).select(["sha256", "view", "vec"]).toArray()) as Record<
-      string,
-      unknown
-    >[];
+    const columns = ["sha256", "view", "vec"];
+    let found: Record<string, unknown>[] = await t.takeRowIds(ids).select(columns).toArray();
+    // A merge in between moves rows, and an id that no longer stands is left out.
+    if (found.length < ids.length)
+      found = (await t.query().where(where).select(columns).toArray()).filter(asked);
     return found.map((o) => ({
       sha256: o.sha256 as string,
       view: o.view as string,
@@ -1840,9 +1845,10 @@ export class LanceStore implements Store {
 
   /** Does the upkeep that is due, one table at a time. Stops when `pause` says so, and answers whether some is left. */
   async upkeep(pause: () => boolean): Promise<boolean> {
+    const names = await (await this.connection()).tableNames();
     for (const table of this.untended) {
       this.untended.delete(table);
-      if ((await (await this.connection()).tableNames()).includes(table))
+      if (names.includes(table))
         await this.remote!.batch(async (steps) => {
           steps.push({ table, kind: "upkeep", payload: null });
         });
