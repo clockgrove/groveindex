@@ -1682,7 +1682,8 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Refresh indexes after a batch. Filesystem writers also compact each table.
+   * Looks after the tables once a batch is written. It works on a table only when enough has
+   * gathered there, so a small write to a large index stays small.
    */
   async optimize(): Promise<void> {
     if (this.remote)
@@ -1702,15 +1703,6 @@ export class LanceStore implements Store {
         }
       });
     await this.guard("modify");
-    const rows = await this.table(this.layout.rowsName, "read");
-    if (rows && (await rows.countRows()) > 0) {
-      const have = new Set((await rows.listIndices()).flatMap((i) => i.columns));
-      const { Index } = this.m.lancedb;
-      if (!have.has("_searchText"))
-        await rows.createIndex("_searchText", { config: Index.fts({ withPosition: true }) });
-      for (const column of await this.vectorsDue(rows))
-        await rows.createIndex(column, { config: this.vectorIndex(), replace: true });
-    }
     for (const name of [
       this.layout.rowsName,
       this.layout.sourcesName,
@@ -1720,7 +1712,7 @@ export class LanceStore implements Store {
       "ingest",
     ]) {
       const t = await this.table(name, "read");
-      if (t) await compact(t);
+      if (t) await this.maintain(t, name, () => {});
     }
   }
 

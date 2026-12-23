@@ -191,16 +191,16 @@ The full-text index and a B-tree on each of these columns are built by the first
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
 | Ingest jobs                    | `job`, `sequence`, `id`, `state`, `open`     |
 
-A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
+A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000.
 
-In object storage a write saves its rows and is then done. It updates the indexes only once enough rows wait for it, and a search reads the waiting rows one by one, so every saved document is found at once. Index work that fails or takes more than 10 minutes is dropped without losing the write, and a later write tries again.
+A write saves its rows and is then done. It updates the indexes only once enough rows wait for it, more than 1,000 and a quarter of those the index covers, and a search reads the waiting rows one by one, so every saved document is found at once. In object storage, index work that fails or takes more than 10 minutes is dropped without losing the write, and a later write tries again.
 
 A space's vectors are compared one by one until it holds 10,000 of them. The next batch written then builds a vector index, one for each space, which groups near vectors so that a search reads the nearest groups. It can miss a match; the [store bench](bench.md#store) says how often. Some rows are always compared one by one, so nothing is missed among them:
 
-- Rows the index does not cover yet, so a new document is found at once. In a filesystem store each batch adds them to the index. In object storage the index is built again when they pass a quarter of those it covers, or 1,000.
+- Rows the index does not cover yet, so a new document is found at once. The index is brought up to date when they pass a quarter of those it covers, and 1,000.
 - The rows of a search filtered to named ids or hashes.
 
-LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 2 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, replaced versions are deleted after every 25 writes. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
+LanceDB writes a new version of a table for each change. In a filesystem store, once more than 32 small data files have gathered, a write merges them and deletes the versions replaced more than 2 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, replaced versions are deleted after every 25 writes. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
 
 ### The ingest ledger
 
