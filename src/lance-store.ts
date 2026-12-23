@@ -762,7 +762,7 @@ export class LanceStore implements Store {
   }
 
   private scalarColumns(name: string, layout = this.layout): string[] {
-    if (name === layout.rowsName) return ["tree", "key", "id", "uri", "path", "sha256"];
+    if (name === layout.rowsName) return ["tree", "key", "id", "uri", "path", "sha256", "viewKind"];
     if (name === layout.sourcesName) return ["tree", "path", "origin"];
     if (name === "vectors" || name === "jobs") return ["embedder", "sha256"];
     if (name === "ingest") return ["job", "sequence", "id", "state", "open"];
@@ -945,7 +945,7 @@ export class LanceStore implements Store {
       await make("_searchText", { config: Index.fts(FULL_TEXT) });
     if (count >= SCALAR_INDEX_ROWS)
       for (const column of this.scalarColumns(name, layout))
-        if (!have.has(column)) await make(column, { config: Index.btree() });
+        if (!have.has(column)) await make(column, { config: this.indexOf(column) });
     if (name === layout.rowsName)
       for (const column of await this.vectorsDue(t, layout))
         await make(column, { config: this.vectorIndex(), replace: true });
@@ -1020,7 +1020,7 @@ export class LanceStore implements Store {
     if (columns.length === 0) return;
     const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
     for (const column of columns) {
-      if (!have.has(column)) await t.createIndex(column, { config: this.m.lancedb.Index.btree() });
+      if (!have.has(column)) await t.createIndex(column, { config: this.indexOf(column) });
     }
     if (have.size > 0 && (name === "jobs" || name === "vectors")) await compact(t, true);
   }
@@ -1203,12 +1203,17 @@ export class LanceStore implements Store {
     }
   }
 
-  /** The columns a read of rows takes: the vectors only when it asked for them. */
+  /**
+   * The columns a read of rows takes. The vectors, and the words the text index holds for a row, are
+   * for writing it again: only a read that asked for vectors takes them.
+   */
   private columns(missing: string[], vectors = false): string[] {
     const names = this.schemas(this.layout.rowsName)
       .fields.map((f) => f.name)
       .filter((n) => !missing.includes(n));
-    return vectors ? names : names.filter((n) => !n.startsWith(VECTOR_COLUMN_PREFIX));
+    return vectors
+      ? names
+      : names.filter((n) => n !== "_searchText" && !n.startsWith(VECTOR_COLUMN_PREFIX));
   }
 
   /** Declared fields the rows are known to have a column for, so that a search need not ask. */
