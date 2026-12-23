@@ -6,6 +6,8 @@ import {
   COLLECTIONS_ANSWER,
   ERROR_ANSWER,
   JOB_ANSWER,
+  QUEUED_ANSWERS,
+  WRITTEN_ANSWERS,
 } from "./answers.ts";
 import {
   CAPABILITIES_PATH,
@@ -108,19 +110,33 @@ export function openApi(): Json {
     },
   };
   for (const op of OPERATIONS) {
+    const queues = op === "put" || op === "sync";
     const answer =
       op === "media"
         ? { "application/octet-stream": { schema: {} } }
-        : json(ref(`${title(op)}Answer`, ANSWERS[op]));
-    paths[`/v1/indexes/{collection}/${op}`] = {
-      parameters: [inPath("collection")],
-      post: operation(
-        op,
-        SUMMARIES[op],
-        answer,
-        body(ref(`${title(op)}Request`, REQUEST_SCHEMAS[op])),
-      ),
-    };
+        : json(
+            queues
+              ? ref(`${title(op)}Written`, WRITTEN_ANSWERS[op])
+              : ref(`${title(op)}Answer`, ANSWERS[op]),
+          );
+    const post = operation(
+      op,
+      SUMMARIES[op],
+      answer,
+      body(ref(`${title(op)}Request`, REQUEST_SCHEMAS[op])),
+    ) as { responses: Record<string, unknown> };
+    if (queues) {
+      const { default: other, ...rest } = post.responses;
+      post.responses = {
+        ...rest,
+        "202": {
+          description: "The write is a job; wait for it",
+          content: json(ref(`${title(op)}Queued`, QUEUED_ANSWERS[op])),
+        },
+        default: other,
+      };
+    }
+    paths[`/v1/indexes/{collection}/${op}`] = { parameters: [inPath("collection")], post };
   }
   const status = json(ref("Job", JOB_ANSWER));
   for (const [suffix, root, parameters] of [

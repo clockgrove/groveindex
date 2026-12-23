@@ -30,7 +30,7 @@ import type {
   IngestRequest,
   PutDocument,
   PutOptions,
-  PutResult,
+  PutWritten,
   RemoveResult,
   SpaceDescription,
   StatusOptions,
@@ -50,7 +50,7 @@ import type {
   SyncContent,
   SyncDocument,
   SyncRequest,
-  SyncResult,
+  SyncWritten,
 } from "./contract.ts";
 import { rerank, RERANK_LIMIT, type Reranker } from "./rerank.ts";
 import { checkDrift } from "./canary.ts";
@@ -515,7 +515,7 @@ export class LocalIndex implements Index {
     return { contents, changes, needed };
   }
 
-  async sync(req: SyncRequest): Promise<SyncResult> {
+  async sync(req: SyncRequest): Promise<SyncWritten> {
     if (this.o.readOnly) {
       throw invalid("This index is read-only and never writes.");
     }
@@ -1281,7 +1281,7 @@ export class LocalIndex implements Index {
     };
   }
 
-  async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutResult> {
+  async put(documents: PutDocument | PutDocument[], options: PutOptions = {}): Promise<PutWritten> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
     const limit = this.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
     const given = [documents].flat();
@@ -1366,8 +1366,8 @@ export class LocalIndex implements Index {
       if (stats.written > 0) await this.store.optimize();
       await this.store.erase?.({});
       return {
-        written: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
-        unchanged: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
+        writtenIds: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
+        unchangedIds: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
         embeddedImages: stats.embeddedImages,
         embeddedTexts: stats.embeddedTexts,
         embeddedAudio: stats.embeddedAudio,

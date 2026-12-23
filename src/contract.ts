@@ -166,19 +166,22 @@ export interface HeldViewsResult {
   views: string[];
 }
 
-/** `needed` lists the ids whose content the backend still wants. */
-export interface SyncResult {
+/** A write an ingest job does: the job to wait for. */
+export interface Queued {
+  job: string;
+}
+
+/** What a sync wrote. `needed` lists the ids whose content the backend still wants. */
+export interface SyncWritten {
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   needed: string[];
   /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
   unread?: UnreadDocument[];
-  /** The job that indexes what was sent, when the index queues it; the counts are then zero. */
-  job?: string;
+  /** How many documents a job could not index; `errors` lists them. */
+  failed?: number;
   /** The documents a job could not index. */
-  failed?: IngestJobStatus["errors"];
-  /** The jobs still to finish, when the caller did not wait for them. */
-  jobs?: string[];
+  errors?: IngestJobStatus["errors"];
   written: number;
   removed: number;
   embeddedImages: number;
@@ -187,6 +190,24 @@ export interface SyncResult {
   embeddedVideo: number;
   transcribedS: number;
 }
+
+/** A sync whose write is a job. `needed` is present only while the sync still wants content; the last step is exactly `{ job }`. */
+export interface SyncQueued {
+  job: string;
+  needed?: string[];
+}
+
+export type SyncResult = SyncWritten | SyncQueued;
+
+/** `syncSource` with `wait: false` against an index that queues: the jobs still to finish. */
+export interface SourceSyncQueued {
+  jobs: string[];
+  /** Files, sidecars and individual fields omitted during sync. */
+  leftOut?: ListingOmission[];
+  unread?: UnreadDocument[];
+}
+
+export type SourceSyncResult = SyncWritten | SourceSyncQueued;
 
 /** What a hosted space's pending work costs: a figure, or `"unknown"` where the price is unpublished or the work unmeasured; never 0 for lack of knowledge. */
 export type Price = { usd: number } | "unknown";
@@ -334,16 +355,17 @@ export interface PutOptions {
   transcriber?: string;
 }
 
-export interface PutResult {
-  /** The job that indexes the documents, when the index queues them; the rest is then empty. */
-  job?: string;
-  written: string[];
-  unchanged: string[];
+export interface PutWritten {
+  writtenIds: string[];
+  unchangedIds: string[];
   embeddedImages: number;
   embeddedTexts: number;
   embeddedAudio: number;
   transcribedS: number;
 }
+
+/** What a put answers: what it wrote, or the job that will write it. */
+export type PutResult = PutWritten | Queued;
 
 /**
  * A document a job fetches when it runs: from a public `https` URL, or by content hash from the
@@ -356,8 +378,8 @@ export type SourceReference = Omit<
 
 export interface IngestRequest extends PutOptions {
   documents: PutDocument | SourceReference | (PutDocument | SourceReference)[];
-  /** Distinguishes a deliberate second run from a resend. The same request gives the same job. */
-  requestId?: string;
+  /** Starts a new run of the same documents: the same runId and documents give the same job while its result stands; it is not an idempotency key. */
+  runId?: string;
 }
 
 /** An ingest job: its documents counted by the state each one is in. */
@@ -637,7 +659,7 @@ export interface Index {
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
   /** Records a durable job for documents given inline, by URL or by hash. Absent without a queue. */
   submit?(request: IngestRequest): Promise<IngestJobStatus>;
-  /** A job's state, or an `invalid_input` error for an unknown one. */
+  /** A job's state, or a `not_found` error for an unknown one. */
   job?(id: string): Promise<IngestJobStatus>;
   controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
@@ -1055,6 +1077,13 @@ async function loadContent(
   }
 }
 
+export interface SyncSourceOptions {
+  rebuild?: boolean;
+  batch?: number;
+  transcriber?: string;
+  wait?: boolean;
+}
+
 /**
  * Syncs a source: lists it, then loads and sends only the documents the backend asks for. A backend
  * that queues them is waited for, unless `wait` is false; then `jobs` names what is left to finish.
@@ -1062,8 +1091,18 @@ async function loadContent(
 export async function syncSource(
   index: Index,
   source: Source,
-  o: { rebuild?: boolean; batch?: number; transcriber?: string; wait?: boolean } = {},
-): Promise<SyncResult> {
+  o?: SyncSourceOptions & { wait?: true },
+): Promise<SyncWritten>;
+export async function syncSource(
+  index: Index,
+  source: Source,
+  o?: SyncSourceOptions,
+): Promise<SourceSyncResult>;
+export async function syncSource(
+  index: Index,
+  source: Source,
+  o: SyncSourceOptions = {},
+): Promise<SourceSyncResult> {
   if ((await source.clean?.()) === false) {
     throw new GroveIndexError(
       "source_unclean",
@@ -1094,11 +1133,38 @@ export async function syncSource(
   if (source.origin !== undefined) first.origin = source.origin;
   if (o.transcriber !== undefined) first.transcriber = o.transcriber;
   let result = await index.sync(first);
-  const { job, ...total }: SyncResult = { ...result };
-  const jobs = job === undefined ? [] : [job];
+  const total: SyncWritten = {
+    needed: [],
+    written: 0,
+    removed: 0,
+    embeddedImages: 0,
+    embeddedTexts: 0,
+    embeddedAudio: 0,
+    embeddedVideo: 0,
+    transcribedS: 0,
+  };
+  const jobs: string[] = [];
+  const add = (r: SyncResult) => {
+    if ("job" in r) {
+      jobs.push(r.job);
+      return;
+    }
+    for (const item of r.unread ?? []) unread.set(item.id, item);
+    if (r.failed) total.failed = (total.failed ?? 0) + r.failed;
+    if (r.errors) total.errors = [...(total.errors ?? []), ...r.errors];
+    total.written += r.written;
+    total.removed += r.removed;
+    total.embeddedImages += r.embeddedImages;
+    total.embeddedTexts += r.embeddedTexts;
+    total.embeddedAudio += r.embeddedAudio;
+    total.embeddedVideo += r.embeddedVideo;
+    total.transcribedS += r.transcribedS;
+  };
+  add(result);
 
-  while (result.needed.length > 0) {
-    const ids = result.needed.slice(0, batch);
+  while ((result.needed ?? []).length > 0) {
+    const needed = result.needed ?? [];
+    const ids = needed.slice(0, batch);
     const content = new Map<string, SyncContent>();
     for (const id of ids) {
       const doc = byId.get(id);
@@ -1126,16 +1192,8 @@ export async function syncSource(
     if (source.origin !== undefined) request.origin = source.origin;
     if (o.transcriber !== undefined) request.transcriber = o.transcriber;
     result = await index.sync(request);
-    if (result.job !== undefined) jobs.push(result.job);
-    for (const item of result.unread ?? []) unread.set(item.id, item);
-    total.written += result.written;
-    total.removed += result.removed;
-    total.embeddedImages += result.embeddedImages;
-    total.embeddedTexts += result.embeddedTexts;
-    total.embeddedAudio += result.embeddedAudio;
-    total.embeddedVideo += result.embeddedVideo;
-    total.transcribedS += result.transcribedS;
-    if (ids.every((id) => result.needed.includes(id))) {
+    add(result);
+    if (ids.every((id) => (result.needed ?? []).includes(id))) {
       throw new GroveIndexError(
         "invalid_input",
         "The index asked again for content it was just given.",
@@ -1146,23 +1204,31 @@ export async function syncSource(
     }
   }
   await source.forget?.({ rebuild: o.rebuild === true });
-  if (o.wait === false && jobs.length) total.jobs = jobs;
-  else {
-    for (const id of jobs) {
-      const done = await waitForJob(index, id);
-      total.written += done.committed - done.removed;
-      total.removed += done.removed;
-      total.embeddedImages += done.embeddedImages;
-      total.embeddedTexts += done.embeddedTexts;
-      total.embeddedAudio += done.embeddedAudio;
-      total.embeddedVideo += done.embeddedVideo;
-      total.transcribedS += done.transcribedS;
-      if (done.failed) total.failed = [...(total.failed ?? []), ...done.errors];
+  const unreadList = unread.size ? [...unread.values()] : undefined;
+  if (o.wait === false && jobs.length) {
+    return {
+      jobs,
+      ...(leftOut.length && { leftOut }),
+      ...(unreadList && { unread: unreadList }),
+    };
+  }
+  for (const id of jobs) {
+    const done = await waitForJob(index, id);
+    total.written += done.committed - done.removed;
+    total.removed += done.removed;
+    total.embeddedImages += done.embeddedImages;
+    total.embeddedTexts += done.embeddedTexts;
+    total.embeddedAudio += done.embeddedAudio;
+    total.embeddedVideo += done.embeddedVideo;
+    total.transcribedS += done.transcribedS;
+    if (done.failed) {
+      total.failed = (total.failed ?? 0) + done.failed;
+      total.errors = [...(total.errors ?? []), ...done.errors];
     }
   }
   if (leftOut.length) total.leftOut = leftOut;
-  if (unread.size) total.unread = [...unread.values()];
-  return { ...total, needed: result.needed };
+  if (unreadList) total.unread = unreadList;
+  return { ...total, needed: result.needed ?? [] };
 }
 
 /** Counts a source's pending work: sends hashes, view names, anchors and texts, never image or audio bytes. */

@@ -321,7 +321,7 @@ export class IngestJobs {
   }
 
   async submit(request: IngestRequest): Promise<IngestJobStatus> {
-    const { client, transcriber, requestId } = request;
+    const { client, transcriber, runId } = request;
     const options: PutOptions = { ...(client && { client }), ...(transcriber && { transcriber }) };
     const seen = new Set<string>();
     const payloads = new Map<string, Uint8Array>();
@@ -363,7 +363,7 @@ export class IngestJobs {
       });
     }
     if (!works.length) throw invalid("A job needs at least one document.");
-    return this.status(await this.enqueue(works, payloads, {}, requestId));
+    return this.status(await this.enqueue(works, payloads, {}, runId));
   }
 
   /** As `Index.sync`, with the embedding and the removals left to the job it names. */
@@ -409,9 +409,9 @@ export class IngestJobs {
     const job = works.length ? await this.enqueue(works, payloads, finish) : undefined;
     // Nothing is left to do, so the listing is what the collection was built from.
     if (!job) await this.exclusive(() => this.recordBuilt(finish, Number.POSITIVE_INFINITY));
+    if (job !== undefined) return { job, ...(needed.length && { needed }) };
     return {
       needed,
-      ...(job !== undefined && { job }),
       written: 0,
       removed: 0,
       embeddedImages: 0,
@@ -443,7 +443,7 @@ export class IngestJobs {
     works: { id: string; work: Work }[],
     payloads: Map<string, Uint8Array>,
     finish: Finish,
-    requestId?: string,
+    runId?: string,
   ): Promise<string> {
     const { files } = this.o;
     const inputs = works.map(({ id, work }) => ({
@@ -454,7 +454,7 @@ export class IngestJobs {
       details: work,
     }));
     // The same request is the same job while its result stands. Later writes make it a new one.
-    let request = requestId;
+    let request = runId;
     for (;;) {
       const rows = await this.ledger.read(this.queue.id(inputs, request, finish));
       if (!rows.length) break;

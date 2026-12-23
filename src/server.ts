@@ -566,7 +566,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         case "media": {
           const media = request as RequestBodies["media"];
           if (!tenant.blobs || !(await index.hasMedia?.(media))) {
-            return fail("hash_unresolvable", "No such media.", 404);
+            return fail("not_found", "No such media.", 404);
           }
           checkDeadline();
           const bytes = await readBlob(tenant.blobs, { sha256: media.sha256 });
@@ -664,10 +664,11 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         const { blobs } = tenant;
         const sync = body as RequestBodies["sync"];
         const request = blobs === undefined ? sync : await resolveViews(sync, index, blobs);
-        return c.json(await index.sync(request));
+        const result = await index.sync(request);
+        return c.json(result, "job" in result ? 202 : 200);
       }
       case "put": {
-        const { documents, client, transcriber, job, requestId } = body as RequestBodies["put"];
+        const { documents, client, transcriber, job, runId } = body as RequestBodies["put"];
         const options = {
           ...(client && { client }),
           ...(transcriber !== undefined && { transcriber }),
@@ -678,16 +679,17 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
           return rest;
         });
         const large = given.length >= LARGE_PUT && raw instanceof LocalIndex && raw.durable;
-        if (job || requestId !== undefined || large || given.some((d) => "url" in d)) {
+        if (job || runId !== undefined || large || given.some((d) => "url" in d)) {
           const { job } = await index.submit!({
             documents: given,
             ...options,
-            ...(requestId !== undefined && { requestId }),
+            ...(runId !== undefined && { runId }),
           });
-          return c.json(queuedPut(job));
+          return c.json(queuedPut(job), 202);
         }
         const resolved = await resolvePut(given, tenant.blobs);
-        return c.json(await index.put(resolved, options));
+        const result = await index.put(resolved, options);
+        return c.json(result, "job" in result ? 202 : 200);
       }
       case "patch": {
         const request = body as RequestBodies["patch"];

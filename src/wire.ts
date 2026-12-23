@@ -194,7 +194,7 @@ const put = z.strictObject({
   client: z.strictObject({ name: z.string(), version: z.string() }).optional(),
   transcriber: z.string().optional(),
   job: z.boolean().optional(),
-  requestId: z.string().optional(),
+  runId: z.string().optional(),
 });
 const byIds = z.strictObject({ ids: z.union([z.string(), z.array(z.string())]) });
 const byFilter = z.strictObject({ filter: z.array(filterTerm).min(1) });
@@ -226,8 +226,8 @@ export interface RequestBodies {
     documents: HttpDocument | HttpDocument[];
     /** Index them in a job, whatever their number. */
     job?: boolean;
-    /** Distinguishes a deliberate second job from a resend. */
-    requestId?: string;
+    /** Starts a new run of the same documents; see `IngestRequest.runId`. */
+    runId?: string;
   } & PutOptions;
   patch: z.infer<typeof patch>;
   remove: z.infer<typeof remove>;

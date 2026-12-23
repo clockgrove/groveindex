@@ -153,8 +153,8 @@ function shards(job: string, due: IngestItem[], limit: number) {
   return groups;
 }
 
-const submission = (inputs: Input[], requestId?: string, finish?: unknown) =>
-  sortedJson(finish === undefined ? [requestId, inputs] : [requestId, inputs, finish]);
+const submission = (inputs: Input[], runId?: string, finish?: unknown) =>
+  sortedJson(finish === undefined ? [runId, inputs] : [runId, inputs, finish]);
 
 /** One finite step at a time. The tenant owns wakeups and the lifetime of the object client. */
 export class IngestQueue {
@@ -187,12 +187,12 @@ export class IngestQueue {
   }
 
   /** The id `submit` gives a job, from its content alone. */
-  id(inputs: Input[], requestId?: string, finish?: unknown) {
-    return sha256Hex(submission(inputs, requestId, finish));
+  id(inputs: Input[], runId?: string, finish?: unknown) {
+    return sha256Hex(submission(inputs, runId, finish));
   }
 
-  async submit(inputs: Input[], requestId?: string, finish?: unknown) {
-    const json = submission(inputs, requestId, finish);
+  async submit(inputs: Input[], runId?: string, finish?: unknown) {
+    const json = submission(inputs, runId, finish);
     const job = sha256Hex(json);
     const batch: Input[] = JSON.parse(json)[1];
     if (
