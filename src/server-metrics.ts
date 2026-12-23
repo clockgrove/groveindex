@@ -57,6 +57,12 @@ export class ServerMetrics {
   async text(tenant: Tenant): Promise<string> {
     const families: Family[] = [
       {
+        name: "process_resident_memory_bytes",
+        type: "gauge",
+        help: "Memory the server's process holds.",
+        samples: [["", {}, process.memoryUsage.rss()]],
+      },
+      {
         name: "groveindex_requests",
         type: "counter",
         help: "Requests answered, by operation and outcome.",

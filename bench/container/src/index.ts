@@ -13,7 +13,9 @@ export interface DriverEnv {
   /** The server's Worker. */
   API: { fetch: typeof fetch };
   /** The Durable Object that runs its container, to see whether it sleeps. */
-  SERVER: { getByName(name: string): { getState(): Promise<{ status: string }> } };
+  SERVER: {
+    getByName(name: string): { getState(): Promise<{ status: string }>; destroy(): Promise<void> };
+  };
   /** What the runner must send to use this Worker. */
   BENCH_KEY: string;
   SIGNING_KEY_ID: string;
@@ -38,6 +40,7 @@ function describe(error: unknown): string {
 }
 
 const URL_BASE = "https://groveindex.internal";
+export const THROUGH = "/through";
 const reach =
   (env: DriverEnv): typeof fetch =>
   (input, init) =>
@@ -132,6 +135,21 @@ async function put(env: DriverEnv): Promise<Record<string, string>> {
   return results;
 }
 
+/** Puts one note and searches for it until it is found. Both times count from the put. */
+async function add(env: DriverEnv, id: string) {
+  const client = new GroveIndexClient({ url: URL_BASE, key: env.WRITE_KEY, fetch: reach(env) });
+  const word = `quillon${id.replaceAll("-", "")}`;
+  const start = Date.now();
+  await client.put({ id, markdown: `# Harbour\n\nThe ${word} ferry leaves at dusk.` });
+  const put = Date.now() - start;
+  for (;;) {
+    const { hits } = await client.find({ words: word, mode: "keyword" });
+    const found = Date.now() - start;
+    if (hits.some((hit) => hit.id === id)) return { put, found };
+    if (found > 60_000) throw new Error("The note was not found in a minute.");
+  }
+}
+
 /** The container's state and what it, or Cloudflare for it, answers to a plain request. */
 async function condition(env: DriverEnv): Promise<string> {
   const state = await env.SERVER.getByName("server")
@@ -149,8 +167,24 @@ export default {
     if (request.headers.get("authorization") !== `Bearer ${env.BENCH_KEY}`)
       return new Response(null, { status: 401 });
     const { cf } = request as { cf?: { colo?: string } };
+    const { pathname, search: query } = new URL(request.url);
+    // The runner's own client reaches the server here, with the key it has for it.
+    if (pathname.startsWith(THROUGH)) {
+      const headers = new Headers(request.headers);
+      headers.set("authorization", request.headers.get("x-authorization") ?? "");
+      headers.delete("x-authorization");
+      return env.API.fetch(`${URL_BASE}${pathname.slice(THROUGH.length)}${query}`, {
+        method: request.method,
+        headers,
+        body: request.body,
+      });
+    }
     try {
-      switch (new URL(request.url).pathname) {
+      switch (pathname) {
+        case "/kill":
+          // Cloudflare ends the container's process at once, as when its machine fails.
+          await env.SERVER.getByName("server").destroy();
+          return Response.json({});
         case "/state":
           return Response.json(await env.SERVER.getByName("server").getState());
         case "/warm":
@@ -163,6 +197,18 @@ export default {
           }
         case "/put":
           return Response.json(await put(env));
+        case "/add":
+          return Response.json(await add(env, ((await request.json()) as { id: string }).id));
+        case "/remove": {
+          const client = new GroveIndexClient({
+            url: URL_BASE,
+            key: env.WRITE_KEY,
+            fetch: reach(env),
+          });
+          return Response.json(
+            await client.remove(((await request.json()) as { ids: string[] }).ids),
+          );
+        }
         case "/metrics":
           return await env.API.fetch(`${URL_BASE}/metrics`, {
             headers: { authorization: `Bearer ${env.METRICS_KEY}` },

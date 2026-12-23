@@ -1,0 +1,326 @@
+/**
+ * Hours of mixed work against one server: searches, puts, replacements and removals together, with
+ * the number of documents staying the same. Every sample records the server's memory, the store's
+ * objects, bytes and table versions, and the time of a search and of a write. After the first hour
+ * (or the first quarter of a shorter run) none of them may keep growing.
+ *
+ * `node bench/soak.ts [--minutes 240] [--documents 10000]` starts a server of its own
+ * with the scripted embedder, on the bucket the variables of `bench/remote.ts` name, or on a new
+ * folder without them. `bench/container/run.ts --soak` runs it against the deployed server.
+ */
+import { spawn } from "node:child_process";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import {
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { GroveIndexClient } from "../src/client.ts";
+import { waitForJob } from "../src/portable.ts";
+import { createKey, createMetricsKey } from "../src/keys.ts";
+import { freshPrefix, targetFromEnv } from "./remote.ts";
+
+export interface Stored {
+  objects: number;
+  bytes: number;
+  /** The versions kept of the table that has most. */
+  versions: number;
+}
+
+export interface Sample extends Stored {
+  minute: number;
+  memory: number;
+  /** p95 since the sample before. */
+  find: number;
+  write: number;
+  errors: number;
+}
+
+export interface Soak {
+  client: GroveIndexClient;
+  metrics: () => Promise<string>;
+  stored: () => Promise<Stored>;
+  minutes: number;
+  documents: number;
+  /** Seconds between samples. */
+  every?: number;
+  /** Milliseconds one searcher waits between searches. There are four. */
+  pause?: number;
+  log?: (line: string) => void;
+}
+
+const SEARCHERS = 4;
+const LOAD = 200;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const p95 = (times: number[]) =>
+  [...times].sort((a, b) => a - b)[Math.max(0, Math.ceil(times.length * 0.95) - 1)] ?? 0;
+const mean = (values: number[]) => values.reduce((sum, n) => sum + n, 0) / values.length;
+
+const TOPICS = ["harbour", "windmill", "lantern", "orchard", "glacier", "market", "violin", "kite"];
+const note = (n: number, version = 0) => ({
+  id: `soak-${n}`,
+  markdown: `# ${TOPICS[n % 8]} ${n}\n\nA ${TOPICS[(n >> 3) % 8]} beside the ${TOPICS[(n >> 6) % 8]}, number ${n}, told ${version} times.`,
+  metadata: { version },
+});
+
+/** Counts what a store holds from its paths and sizes. */
+export function counted(files: Iterable<{ path: string; bytes: number }>): Stored {
+  const versions = new Map<string, number>();
+  let [objects, bytes] = [0, 0];
+  for (const file of files) {
+    objects++;
+    bytes += file.bytes;
+    const table = /([^/]+)\.lance\/_versions\//.exec(file.path)?.[1];
+    if (table) versions.set(table, (versions.get(table) ?? 0) + 1);
+  }
+  return { objects, bytes, versions: Math.max(0, ...versions.values()) };
+}
+
+export async function soak(o: Soak): Promise<Sample[]> {
+  const { client, minutes, documents, every = 60, pause = 500, log = console.log } = o;
+  // The server answers a put of many documents with a job.
+  for (let from = 0; from < documents; from += LOAD) {
+    const { job } = await client.submit({
+      documents: Array.from({ length: Math.min(LOAD, documents - from) }, (_, i) => note(from + i)),
+    });
+    const start = Date.now();
+    const sampled = setInterval(async () => {
+      const at = `${((Date.now() - start) / 1000).toFixed(0)} s`;
+      const status = await client.job(job).catch((error) => String(error).slice(0, 200));
+      log(
+        typeof status === "string"
+          ? `Loading from ${from}, ${at}: ${status}`
+          : `Loading from ${from}, ${at}: ${status.outcome}, ${status.embedded} embedded, ${status.committed} committed, ${status.failed} failed`,
+      );
+    }, 30_000);
+    const { outcome } = await waitForJob(client, job).finally(() => clearInterval(sampled));
+    log(`Loaded ${from + LOAD} after ${((Date.now() - start) / 1000).toFixed(0)} s for the last.`);
+    if (outcome !== "committed") throw new Error(`Loading the documents ended ${outcome}.`);
+  }
+  const until = Date.now() + minutes * 60_000;
+  const began = Date.now();
+  let finds: number[] = [];
+  let writes: number[] = [];
+  let errors = 0;
+  const timed = async (into: () => number[], work: () => Promise<unknown>) => {
+    const start = Date.now();
+    try {
+      await work();
+      into().push(Date.now() - start);
+    } catch (error) {
+      errors++;
+      log(`An error at minute ${((start - began) / 60_000).toFixed(1)}: ${error}`);
+      await sleep(1_000);
+    }
+  };
+  const searcher = async (own: number) => {
+    for (let n = own; Date.now() < until; n += SEARCHERS) {
+      const words = `${TOPICS[n % 8]} ${TOPICS[(n * 5) % 8]} number ${n % documents}`;
+      await timed(
+        () => finds,
+        async () => {
+          if (!(await client.find({ words, limit: 10 })).hits.length)
+            throw new Error("A search found nothing.");
+        },
+      );
+      await sleep(pause);
+    }
+  };
+  /** Each round adds a document, replaces one and removes the oldest, so the number stays. */
+  const writer = async () => {
+    for (let round = 0; Date.now() < until; round++) {
+      const next = documents + round;
+      await timed(
+        () => writes,
+        () => client.put(note(next)),
+      );
+      await timed(
+        () => writes,
+        () => client.put(note(next - (round % (documents >> 1)), round)),
+      );
+      await timed(
+        () => writes,
+        () => client.remove([`soak-${round}`]),
+      );
+      await sleep(pause);
+    }
+  };
+  const samples: Sample[] = [];
+  const sampler = async () => {
+    log("");
+    log(
+      "| Minute | Memory MB | Objects | MB stored | Versions | Search p95 | Write p95 | Errors |",
+    );
+    log("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |");
+    while (Date.now() < until) {
+      await sleep(Math.min(every * 1_000, Math.max(0, until - Date.now())));
+      const [text, stored] = await Promise.all([o.metrics(), o.stored()]);
+      const memory = Number(/^process_resident_memory_bytes (\S+)$/m.exec(text)?.[1]);
+      const minute = (Date.now() - began) / 60_000;
+      const sample = { minute, memory, ...stored, find: p95(finds), write: p95(writes), errors };
+      [finds, writes, errors] = [[], [], 0];
+      samples.push(sample);
+      log(row(sample));
+    }
+  };
+  await Promise.all([
+    ...Array.from({ length: SEARCHERS }, (_, own) => searcher(own)),
+    writer(),
+    sampler(),
+  ]);
+  return samples;
+}
+
+const row = (s: Sample) =>
+  `| ${s.minute.toFixed(0)} | ${(s.memory / 1e6).toFixed(0)} | ${s.objects} | ${(s.bytes / 1e6).toFixed(0)} | ${s.versions} | ${s.find} ms | ${s.write} ms | ${s.errors} |`;
+
+/** How much a measure may differ from its own first hour before it counts as growth. */
+const LEVEL = 1.25;
+
+/**
+ * What kept growing: its last third is above its first after the warm-up, and its middle is too. A
+ * measure that swings, as files do between two clean-ups, is not growing.
+ */
+export function growing(samples: Sample[]): string[] {
+  const warm = Math.min(60, (samples.at(-1)?.minute ?? 0) / 4);
+  const steady = samples.filter((s) => s.minute >= warm);
+  const third = Math.max(1, Math.floor(steady.length / 3));
+  const parts = [steady.slice(0, third), steady.slice(third, -third), steady.slice(-third)];
+  return (["memory", "objects", "bytes", "versions", "find", "write"] as const).filter((name) => {
+    const [first, middle, last] = parts.map((part) =>
+      part.length ? mean(part.map((s) => s[name])) : Number.NaN,
+    ) as [number, number, number];
+    return last > first * LEVEL && !(middle >= last) && middle > first;
+  });
+}
+
+async function folder(dir: string): Promise<Stored> {
+  const files: { path: string; bytes: number }[] = [];
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    // The server can delete a file between the two looks.
+    const info = await stat(path).catch(() => undefined);
+    if (info) files.push({ path, bytes: info.size });
+  }
+  return counted(files);
+}
+
+/** A bucket's prefix, reached with the variables of `bench/remote.ts`. */
+export function bucketAt(prefix: string) {
+  const target = targetFromEnv(process.env);
+  const client = new S3Client({
+    endpoint: target.endpoint,
+    region: target.region ?? "auto",
+    forcePathStyle: true,
+  });
+  const list = async () => {
+    const files: { path: string; bytes: number }[] = [];
+    let ContinuationToken: string | undefined;
+    do {
+      const page = await client.send(
+        new ListObjectsV2Command({
+          Bucket: target.bucket,
+          Prefix: `${prefix}/`,
+          ContinuationToken,
+        }),
+      );
+      for (const { Key, Size } of page.Contents ?? []) files.push({ path: Key!, bytes: Size ?? 0 });
+      ContinuationToken = page.NextContinuationToken;
+    } while (ContinuationToken);
+    return files;
+  };
+  return {
+    list,
+    read: async (path: string) => {
+      const { Body } = await client.send(
+        new GetObjectCommand({ Bucket: target.bucket, Key: path }),
+      );
+      return Buffer.from(await Body!.transformToByteArray());
+    },
+    empty: async () => {
+      const left = await list();
+      for (let from = 0; from < left.length; from += 1000)
+        await client.send(
+          new DeleteObjectsCommand({
+            Bucket: target.bucket,
+            Delete: { Objects: left.slice(from, from + 1000).map(({ path }) => ({ Key: path })) },
+          }),
+        );
+    },
+  };
+}
+
+/** What a long run showed. It fails the process when something kept growing or a request failed. */
+export function verdict(samples: Sample[]): string[] {
+  const grew = growing(samples);
+  const failed = samples.reduce((n, s) => n + s.errors, 0);
+  if (grew.length || failed) process.exitCode = 1;
+  return [
+    "",
+    grew.length ? `Kept growing: ${grew.join(", ")}.` : "Nothing kept growing.",
+    `Requests that failed: ${failed}.`,
+  ];
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: {
+      minutes: { type: "string", default: "240" },
+      documents: { type: "string", default: "10000" },
+      every: { type: "string", default: "60" },
+    },
+  });
+  const dir = await mkdtemp(join(tmpdir(), "soak-"));
+  const remote = process.env.BENCH_REMOTE_BUCKET ? targetFromEnv(process.env) : undefined;
+  const prefix = `${remote?.prefix ?? freshPrefix()}/soak`;
+  const [writer, metrics] = [createKey({ scope: "write", label: "soak" }), createMetricsKey()];
+  const child = spawn(process.execPath, ["src/cli.ts", "serve", "--json"], {
+    env: {
+      ...process.env,
+      GROVEINDEX_EMBEDDER: "scripted",
+      GROVEINDEX_PORT: "0",
+      GROVEINDEX_STORE: remote ? `s3://${remote.bucket}/${prefix}` : join(dir, "store"),
+      ...(remote?.endpoint && { GROVEINDEX_STORE_ENDPOINT: remote.endpoint }),
+      ...(remote && { GROVEINDEX_STORE_REGION: remote.region ?? "auto" }),
+      GROVEINDEX_CONFIG_JSON: JSON.stringify({
+        keys: [writer.entry],
+        metricsKeys: [metrics.entry],
+      }),
+    },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  try {
+    const url = await new Promise<string>((resolve, reject) => {
+      child.once("exit", () => reject(new Error("The server stopped.")));
+      let output = "";
+      child.stdout.on("data", (chunk) => {
+        output += chunk;
+        if (output.includes("\n")) resolve(JSON.parse(output.split("\n", 1)[0]!).url);
+      });
+    });
+    const samples = await soak({
+      client: new GroveIndexClient({ url, key: writer.secret }),
+      metrics: async () =>
+        (
+          await fetch(`${url}/metrics`, { headers: { authorization: `Bearer ${metrics.secret}` } })
+        ).text(),
+      stored: remote
+        ? async () => counted(await bucketAt(prefix).list())
+        : () => folder(join(dir, "store")),
+      minutes: Number(values.minutes),
+      documents: Number(values.documents),
+      every: Number(values.every),
+    });
+    for (const line of verdict(samples)) console.log(line);
+  } finally {
+    child.kill();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) await main();

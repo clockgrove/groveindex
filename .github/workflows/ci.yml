@@ -89,6 +89,8 @@ jobs:
         run: corepack pnpm install --frozen-lockfile
 
       - name: Test
+        env:
+          GROVEINDEX_TEST_PROOFS: ${{ github.event_name == 'schedule' && '1' || '' }}
         run: corepack pnpm test:part ${{ matrix.part }} "test/**/*.test.ts"
 
   ci:

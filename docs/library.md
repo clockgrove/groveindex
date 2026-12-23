@@ -106,7 +106,7 @@ export default {
 - **Several collections.** `findCollections(["photos", "notes"], query)` searches several of the server's collections in one request and ranks the results together.
 - **Tokens.** `mintToken` makes a short-lived [signed token](access.md#mint-from-code) to use as a `key`.
 - **Versions.** The client and the server tell each other their version. If they do not share a contract, the call fails with `version_unsupported`.
-- **Errors.** The server's errors arrive as the same `GroveIndexError`. A server that cannot be reached is `remote_failed`.
+- **Errors.** The server's errors arrive as the same `GroveIndexError`. A server that cannot be reached is `remote_failed`. A write that ends this way may have been done, or may be finished by the server's next write. Send it again: putting the same document or removing the same id twice changes nothing.
 
 ## The Index contract
 
