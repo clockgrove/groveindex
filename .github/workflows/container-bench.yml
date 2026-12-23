@@ -38,8 +38,8 @@ on:
       region:
         description: Keep the container in this region of Cloudflare
         type: choice
-        options: [any, ENAM, WNAM, WEUR, EEUR, APAC]
-        default: any
+        options: [WNAM, ENAM, WEUR, EEUR, APAC, any]
+        default: WNAM
 
 concurrency:
   # The storage check deploys nothing, and the others deploy under names of their own.

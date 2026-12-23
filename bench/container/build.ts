@@ -34,9 +34,12 @@ export const HOSTED = {
   model: "bge-base-en-v1.5",
 } as const;
 
+/** What the server must declare besides its own fields. */
+export const BENCH_FIELDS = { topic: "string", part: "string" } as const;
+
 /** The prefix the collection for an image lives under, kept from one run to the next of an index format. */
 export const prefixOf = (image: Image, documents: number) =>
-  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-format-${FORMAT_VERSION}`;
+  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-topics-format-${FORMAT_VERSION}`;
 
 /** The spaces the image's server loads. */
 export async function spacesOf(image: Image, models: string): Promise<Embedder[]> {
@@ -56,7 +59,7 @@ export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents
     store: o.store,
     embedder: embedder!,
     spaces,
-    fields: SURFACE_FIELDS,
+    fields: { ...SURFACE_FIELDS, ...BENCH_FIELDS },
   });
   try {
     await syncSource(index, collection(o.documents, await sentences()), { batch: 5_000 });

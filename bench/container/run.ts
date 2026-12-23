@@ -13,13 +13,17 @@ import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { GroveIndexClient } from "../../src/client.ts";
+import { GroveIndexClient, mintToken } from "../../src/client.ts";
+import { BGE_MANIFEST } from "../../src/model-manifest.ts";
+import { setupModel } from "../../src/setup.ts";
+import { loadTextModel } from "../../src/text-model.ts";
 import { packageVersion } from "../../src/version.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { tableVector } from "./table-vector.ts";
-import { DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
+import { BENCH_FIELDS, DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
 import { queries, sentences } from "./collection.ts";
 import { filtered, guarded, killed, loaded, removal } from "./proof.ts";
+import { quality, vectorsOf } from "./quality.ts";
 import { THROUGH, type Timings } from "./src/index.ts";
 
 const root = join(import.meta.dirname, "../..");
@@ -288,7 +292,7 @@ async function main() {
     const secrets = {
       GROVEINDEX_CONFIG_JSON: JSON.stringify({
         keys: [api.entry, writer.entry],
-        fields: { group: "string" },
+        fields: { group: "string", ...BENCH_FIELDS },
         signingKeys: [signing.entry],
         tokenLifetimeCeilingS: 300,
         metricsKeys: [metrics.entry],
@@ -465,6 +469,12 @@ async function main() {
     report.push(line);
     console.log(line);
   };
+  const bucketOptions = () => ({
+    endpoint: required("BENCH_REMOTE_ENDPOINT"),
+    region: "auto",
+    aws_access_key_id: required("AWS_ACCESS_KEY_ID"),
+    aws_secret_access_key: required("AWS_SECRET_ACCESS_KEY"),
+  });
   /** Where Cloudflare runs the container and keeps the bucket: a long way between them costs time. */
   async function place(size: string) {
     const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
@@ -483,6 +493,38 @@ async function main() {
     console.log(line);
   }
 
+  /** Reaches the server through the caller's Worker. */
+  const through: typeof fetch = (input, init) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    headers.set("x-authorization", headers.get("authorization") ?? "");
+    headers.set("authorization", `Bearer ${benchKey}`);
+    return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
+  };
+
+  /** Compares searches of the slim image with every vector in its bucket. */
+  async function compare() {
+    const models = join(dir, "models");
+    await setupModel({ modelsDir: models, manifest: BGE_MANIFEST });
+    const model = await loadTextModel(models, BGE_MANIFEST);
+    const found = await quality({
+      find: async (query, filter) => {
+        const key = await mintToken({
+          privateKey: signing.secret,
+          keyId: signing.entry.keyId,
+          expiresAt: Math.floor(Date.now() / 1000) + 240,
+          ...(filter.length && { filter }),
+        });
+        return (await new GroveIndexClient({ url: driver, key, fetch: through }).find(query)).hits;
+      },
+      embed: async (text) => (await (model.embedQueries ?? model.embedTexts)([text]))[0]!,
+      vectors: await vectorsOf(`s3://${bucket}/${prefixOf("slim", documents)}`, bucketOptions()),
+      lines,
+      log: say,
+    });
+    say(found);
+  }
+
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
   async function prove(size: string) {
     const prefix = `groveindex-bench/proof-${randomBytes(6).toString("hex")}`;
@@ -493,13 +535,7 @@ async function main() {
       const client = new GroveIndexClient({
         url: driver,
         key: writer.secret,
-        fetch: watched((input, init) => {
-          const url = new URL(String(input));
-          const headers = new Headers(init?.headers);
-          headers.set("x-authorization", headers.get("authorization") ?? "");
-          headers.set("authorization", `Bearer ${benchKey}`);
-          return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
-        }),
+        fetch: watched(through),
       });
       if (values.proof) {
         const deployed = {
@@ -521,17 +557,7 @@ async function main() {
             const { error } = (await answer.json()) as { error?: { code: string } };
             return { status: answer.status, ...(error && { code: error.code }) };
           },
-          vector: (id: string) =>
-            tableVector(
-              `s3://${bucket}/${prefix}`,
-              {
-                endpoint: required("BENCH_REMOTE_ENDPOINT"),
-                region: "auto",
-                aws_access_key_id: required("AWS_ACCESS_KEY_ID"),
-                aws_secret_access_key: required("AWS_SECRET_ACCESS_KEY"),
-              },
-              id,
-            ),
+          vector: (id: string) => tableVector(`s3://${bucket}/${prefix}`, bucketOptions(), id),
           log: say,
         };
         // The kills come first: only a new index is built by a small write.
@@ -593,6 +619,8 @@ async function main() {
         );
         await explain("words", size);
         if (like) await explain("like", size);
+        // Before notes are added: what the bucket holds is compared with what the server finds.
+        if (kind === "slim" && size === SIZES.slim[0]) await compare();
         await whileAdding(size);
         await place(size);
         // A request sent again makes its search slow, so the times above are read with this count.
