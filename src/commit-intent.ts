@@ -19,6 +19,7 @@ import {
   readS3Object,
   refusedForPace,
 } from "./s3-request.ts";
+import { refusedSaves } from "./telemetry.ts";
 
 const maxBytes = 64 * 1024 * 1024;
 const head = "_groveindex/checkpoint.json";
@@ -274,7 +275,13 @@ export class CommitJournal {
         return;
       } catch (error) {
         // Some stores take one write a second to a key. A refused one changed nothing.
-        if (!refusedForPace(error) || wait > 5_000) throw error;
+        if (!refusedForPace(error)) throw error;
+        refusedSaves.add({});
+        if (wait > 5_000)
+          throw new GroveIndexError("unavailable", "The bucket refuses writes as too fast.", {
+            hint: "Part of the write may be saved. Wait a moment, then send it again.",
+            cause: error,
+          });
       }
       await sleep(wait);
     }

@@ -176,10 +176,38 @@ test("saves the record at once, and again after a wait when the store refuses it
   assert.equal((await f.read()).pending, undefined);
   assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [6, 6]);
   f.refuse("checkpoint.json", 9);
-  await assert.rejects(writer.commit(steps, "held"), { name: "TooManyRequests" });
+  await assert.rejects(writer.commit(steps, "held"), { code: "unavailable" });
   // The intent never landed, so nothing was written.
   assert.equal((await f.read()).pending, undefined);
   assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [6, 6]);
+});
+
+test("a closing save refused for good leaves a write the next writer finishes once", {
+  timeout: 45_000,
+}, async (t) => {
+  const f = await setup(t);
+  const db = await f.open();
+  const lease = f.lease(4_000, 2_000);
+  const writer = f.journal(db, lease, async (step, guard) => {
+    if (step.table === "sources") f.refuse("checkpoint.json", 4);
+    return merge(db, step, guard);
+  });
+  // The waits are longer than the lease, which is renewed before each try.
+  await assert.rejects(writer.commit(steps), { code: "unavailable" });
+  assert.ok((await f.read()).pending);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [2, 2]);
+  const { expiresAt } = await f.read("_groveindex/lease.json");
+  await sleep(Math.max(0, expiresAt - Date.now() + 1));
+  const next = await f.open();
+  await f
+    .journal(next, f.lease(), async (step, guard) => merge(next, step, guard))
+    .commit([{ ...steps[0]!, payload: { id: "later" } }]);
+  assert.equal((await f.read()).pending, undefined);
+  for (const [table, ids] of [
+    [f.rows, ["fresh", "later", "seed"]],
+    [f.sources, ["fresh", "seed"]],
+  ] as const)
+    assert.deepEqual((await table.query().toArray()).map((row) => row.id).sort(), ids);
 });
 
 test("failed conditional renewal drops the lease before either Lance table changes", {

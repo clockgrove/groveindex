@@ -1,7 +1,13 @@
 /** What a server reports about itself: its metrics and the log lines behind them. */
 import { readFile } from "node:fs/promises";
 import { Counter, type Family, Histogram, openMetrics } from "./metrics.ts";
-import { controlRequests, type Operation, tableMetric, tableRequests } from "./telemetry.ts";
+import {
+  controlRequests,
+  type Operation,
+  refusedSaves,
+  tableMetric,
+  tableRequests,
+} from "./telemetry.ts";
 import type { Tenant } from "./tenant.ts";
 
 const seconds = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60];
@@ -113,6 +119,12 @@ export class ServerMetrics {
         type: "histogram",
         help: "Object-store requests of a find that ran alone, by kind.",
         samples: this.findRequests.samples(),
+      },
+      {
+        name: "groveindex_store_refused_saves",
+        type: "counter",
+        help: "Saves of the commit record that the bucket refused because they came too fast.",
+        samples: refusedSaves.samples(),
       },
       {
         name: "groveindex_write_queue_depth",

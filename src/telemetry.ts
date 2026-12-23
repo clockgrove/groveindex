@@ -1,7 +1,7 @@
 /** What one operation of a server used: a request, or one step of an ingest job. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { EmbedderInput } from "./embedder.ts";
-import { Histogram } from "./metrics.ts";
+import { Counter, Histogram } from "./metrics.ts";
 
 /** The usage units an operation is measured in. */
 export type Unit =
@@ -140,6 +140,9 @@ export async function embedding<T>(
 const storeSeconds = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
 /** Requests this process made for the lease, the commit record and the ingest queue. */
 export const controlRequests = new Histogram(storeSeconds);
+/** Saves of the commit record that a bucket refused because they came too fast. */
+export const refusedSaves = new Counter();
+refusedSaves.add({}, 0);
 
 type Command = (args: never) => Promise<unknown>;
 /** AWS SDK middleware that counts and times each request. */
