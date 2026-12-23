@@ -294,6 +294,42 @@ it("reports takeovers, rate limits, staged bytes and commit lag to the operation
   });
 });
 
+it("waits for a service that is busy or down without using up a document's tries", async (t) => {
+  const dir = await tempDir("queue");
+  t.after(() => cleanup(dir));
+  const store = await LanceStore.open(dir, options);
+  t.after(() => store.close());
+  let now = Date.now();
+  const queue = new IngestQueue(store, { now: () => now });
+  const job = await queue.submit([input("a")]);
+  let error: GroveIndexError | undefined;
+  const processor: IngestProcessor = {
+    price: async () => ({ usd: 0 }),
+    process: async () => {
+      if (error) throw error;
+      return Buffer.from("done");
+    },
+    publish: async () => {},
+  };
+  const waits = async () => (await queue.step(job, processor)).nextAt! - now;
+  for (let i = 0; i < 4; i++) {
+    error = new GroveIndexError("rate_limited", "Busy.", { details: { retryAfterMs: 40_000 } });
+    assert.equal(await waits(), 40_000);
+    now += 40_000;
+    error = new GroveIndexError("remote_failed", "Down.", { details: { status: 503 } });
+    assert.equal(await waits(), 10_000);
+    now += 10_000;
+  }
+  assert.equal((await queue.status(job)).outcome, "running");
+  // A service that still fails after a day fails because of the document, and the job can end.
+  now += 24 * 60 * 60_000;
+  for (let i = 0; i < 3; i++) {
+    await queue.step(job, processor);
+    now += 10_000;
+  }
+  assert.equal((await queue.status(job)).outcome, "failed");
+});
+
 it("isolates repeated expiry from healthy neighbours and discards folded output", async (t) => {
   const dir = await tempDir("queue");
   t.after(async () => {
