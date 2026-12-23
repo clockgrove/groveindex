@@ -7,7 +7,7 @@
  * works that long. `--region ENAM` keeps the container in one of Cloudflare's regions.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
  */
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -174,7 +174,21 @@ async function main() {
     run(dir, process.execPath, ["node_modules/wrangler/bin/wrangler.js", ...args]);
   await cp(join(root, "deploy/cloudflare"), dir, { recursive: true });
   run(dir, "npm", ["ci", "--ignore-scripts"]);
+  let tail: ChildProcess | undefined;
+  /** Prints what the container answered in the server's place: its Worker only logs that. */
+  const follow = () => {
+    const args = ["node_modules/wrangler/bin/wrangler.js", "tail", SERVER, "--format", "json"];
+    tail = spawn(process.execPath, args, { cwd: dir, stdio: ["ignore", "pipe", "ignore"] });
+    tail.on("error", (error) => console.error(`The Worker's log is not followed. ${error}`));
+    tail.on("exit", (code) => {
+      if (code) console.error(`The Worker's log is no longer followed (${code}).`);
+    });
+    tail.stdout?.setEncoding("utf8").on("data", (text: string) => {
+      for (const [line] of text.matchAll(/The container answered \d+: [^"]*/g)) console.log(line);
+    });
+  };
   const removeAll = async () => {
+    tail?.kill();
     for (const failure of await remove(wrangler, { account, token })) {
       console.error(failure);
       process.exitCode = 1;
@@ -289,6 +303,7 @@ async function main() {
     ]);
     driver = /https:\/\/\S+\.workers\.dev/.exec(printed)?.[0] ?? "";
     if (!driver) throw new Error("The account has no workers.dev subdomain.");
+    follow();
   }
 
   /** The caller answers a little after its first deploy, and a new size replaces the old container. */
