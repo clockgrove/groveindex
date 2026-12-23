@@ -205,6 +205,11 @@ it("opens /metrics to a metrics credential alone", async (t) => {
   ] as const)
     assert.equal(samples.get(name), value, name);
   assert.ok(samples.get('groveindex_embed_duration_seconds_count{input="text"}')! >= 2);
+  for (const stage of ["embed", "words", "vectors", "rows", "freshness"])
+    assert.ok(
+      samples.get(`groveindex_find_stage_duration_seconds_count{stage="${stage}"}`)! >= 1,
+      stage,
+    );
 });
 
 it("reports a bucket's lease and the requests a find and a job step made", async (t) => {

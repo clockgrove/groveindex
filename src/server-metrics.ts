@@ -18,6 +18,7 @@ export class ServerMetrics {
   private readonly requests = new Counter();
   private readonly latency = new Histogram(seconds);
   private readonly embed = new Histogram(seconds);
+  private readonly stages = new Histogram(seconds);
   private readonly findRequests = new Histogram([0, 1, 2, 5, 10, 20, 50, 100, 200, 500]);
   private readonly steps = new Counter();
   private readonly commitLag = new Histogram([...seconds, 300, 1800]);
@@ -37,6 +38,8 @@ export class ServerMetrics {
     this.requests.add({ operation, outcome: op.outcome });
     this.latency.observe({ operation }, op.ms / 1000);
     this.embedded(op);
+    if (operation === "find" && op.outcome === "ok")
+      for (const { stage, seconds } of op.stages) this.stages.observe({ stage }, seconds);
     if (operation !== "find" || !op.alone || op.outcome !== "ok") return;
     // A find answered without a request of some kind counts as zero, or the average would be high.
     for (const kind of new Set([...Object.keys(tableRequests()), ...Object.keys(op.store)]))
@@ -70,6 +73,12 @@ export class ServerMetrics {
         type: "histogram",
         help: "Time of an embedder call, by input.",
         samples: this.embed.samples(),
+      },
+      {
+        name: "groveindex_find_stage_duration_seconds",
+        type: "histogram",
+        help: "Time of one stage of a find. Stages can overlap.",
+        samples: this.stages.samples(),
       },
       {
         name: "groveindex_store_request_duration_seconds",

@@ -34,7 +34,7 @@ import type { IndexStatus } from "./contract.ts";
 import { gated, heardOtherwise, type Transcriber } from "./transcriber.ts";
 import { acquireWriteLock, tryAcquireWriteLock, type WriteLock } from "./lock.ts";
 import { readForWrite, writeBatch } from "./store.ts";
-import { embedding } from "./telemetry.ts";
+import { embedding, staged } from "./telemetry.ts";
 import type {
   BuiltFrom,
   EmbedderRecord,
@@ -369,7 +369,13 @@ async function rankStore(
   observePool?: (size: number) => void,
 ): Promise<Hit[][]> {
   if (!s.filter.some((t) => versionOrder(t, fields))) {
-    return Promise.all(rankings.map(({ query }) => s.store.query({ ...query, filter: s.filter })));
+    return Promise.all(
+      rankings.map(({ query }) =>
+        staged(query.vector ? "vectors" : "words", () =>
+          s.store.query({ ...query, filter: s.filter }),
+        ),
+      ),
+    );
   }
   // Rank only matching keys so rejected versions never consume the ranking's pool.
   const lists = rankings.map((): Hit[] => []);

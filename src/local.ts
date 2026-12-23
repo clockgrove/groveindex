@@ -114,7 +114,7 @@ import type { IngestJobs, JobOptions } from "./ingest-jobs.ts";
 import { LanceStore } from "./lance-store.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
-import { embedding } from "./telemetry.ts";
+import { embedding, staged } from "./telemetry.ts";
 import {
   DEFAULT_ORIGIN,
   documentInput,
@@ -1067,7 +1067,7 @@ export class LocalIndex implements Index {
     await this.engine.assertSameEmbedder({ sameTablesOnly: true });
     checkDeadline();
     // A source is refreshed from before the search; comparing a folder can run beside it.
-    const freshness = this.fresh();
+    const freshness = staged("freshness", () => this.fresh());
     freshness.catch(() => {});
     if (this.o.source !== undefined) await freshness;
     checkDeadline();
@@ -1082,9 +1082,11 @@ export class LocalIndex implements Index {
       const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
       await this.recordQueryTerms(free);
       checkDeadline();
-      const embedded = await Promise.all(
-        free.map((e) =>
-          embedding("text", [{}], async () => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+      const embedded = await staged("embed", () =>
+        Promise.all(
+          free.map((e) =>
+            embedding("text", [{}], async () => e.embedQueries?.([words]) ?? e.embedTexts([words])),
+          ),
         ),
       );
       if (free.length > 0) {
@@ -1099,9 +1101,11 @@ export class LocalIndex implements Index {
       // Result filters may exclude the example itself. Only access terms restrict its lookup.
       const access = await this.storeTerms({ filter: q.filter?.filter((term) => term.access) });
       vectors.examples = (
-        await Promise.all(
-          examples.map((ex, i) =>
-            this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true, access),
+        await staged("embed", () =>
+          Promise.all(
+            examples.map((ex, i) =>
+              this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true, access),
+            ),
           ),
         )
       ).flat();
@@ -1168,25 +1172,27 @@ export class LocalIndex implements Index {
     const resolved = new Map<Hit, Hit["row"]>();
     let reranked: FindResult["reranked"];
     if (classify) {
-      const groups = await Promise.all(
-        documents.slice(0, reads).map(async (hit) => {
-          const row = await hitRow([this.store], hit.row);
-          const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
-          const more = bestWithin(own, perDocument)
-            .map((h) => h.row)
-            .filter((r) => r.key !== row.key && r.text !== undefined)
-            .slice(0, perDocument - 1);
-          return [row, ...more].map((row, i) => {
-            const own = i === 0 ? hit : { ...hit, row };
-            resolved.set(own, row);
-            return { hit: own, media: row.viewKind, text: row.text };
-          });
-        }),
+      const groups = await staged("rows", () =>
+        Promise.all(
+          documents.slice(0, reads).map(async (hit) => {
+            const row = await hitRow([this.store], hit.row);
+            const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
+            const more = bestWithin(own, perDocument)
+              .map((h) => h.row)
+              .filter((r) => r.key !== row.key && r.text !== undefined)
+              .slice(0, perDocument - 1);
+            return [row, ...more].map((row, i) => {
+              const own = i === 0 ? hit : { ...hit, row };
+              resolved.set(own, row);
+              return { hit: own, media: row.viewKind, text: row.text };
+            });
+          }),
+        ),
       );
       checkDeadline();
       if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
         try {
-          const reordered = await rerank(words, groups, classify);
+          const reordered = await staged("rerank", () => rerank(words, groups, classify));
           documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
           if (classify.hosted) reranked = { by: classify.hosted.id };
         } catch (err) {
@@ -1203,59 +1209,61 @@ export class LocalIndex implements Index {
     const { hits: top, ...continuation } = page.slice(documents);
     const overlaps = this.passageModel !== undefined;
     checkDeadline();
-    const hits = await Promise.all(
-      top.map(async (candidate, i): Promise<IndexHit> => {
-        const { score } = candidate;
-        const row = resolved.get(candidate) ?? (await hitRow([this.store], candidate.row));
-        checkDeadline();
-        const hit: IndexHit = {
-          collection: this.collection,
-          id: row.id,
-          uri: row.uri,
-          rank: page.offset + i + 1,
-          score,
-          view: row.view,
-          media: row.viewKind,
-          fields: { ...row.fields, ...row.sidecar },
-          provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
-          signals: signals.get(documentOf({ row, score })) ?? [],
-        };
-        if (row.anchor !== undefined) hit.anchor = row.anchor;
-        const text = passage(row, words);
-        if (text !== undefined) hit.text = text;
-        const wanted = Math.max(q.passages ?? 0, q.context ? CONTEXT_PASSAGES : 0);
-        if (wanted > 0) {
-          const within = await rowsWithin(asked[0]!, row.id, rankings, fields, wanted + 1);
-          const own = within.find((h) => h.row.key === row.key);
-          const rest = within.filter((h) => h !== own);
-          const matched = [{ row, score: own?.score ?? rest[0]?.score ?? score }, ...rest];
-          if (q.passages !== undefined) {
-            hit.passages = matched.slice(0, q.passages).map((h): Passage => {
-              const { view, viewKind: media, anchor } = h.row;
-              const text = passage(h.row, words);
-              return {
-                view,
-                media,
-                ...(anchor !== undefined && { anchor }),
-                ...(text !== undefined && { text }),
-                score: h.score,
-              };
-            });
+    const hits = await staged("rows", () =>
+      Promise.all(
+        top.map(async (candidate, i): Promise<IndexHit> => {
+          const { score } = candidate;
+          const row = resolved.get(candidate) ?? (await hitRow([this.store], candidate.row));
+          checkDeadline();
+          const hit: IndexHit = {
+            collection: this.collection,
+            id: row.id,
+            uri: row.uri,
+            rank: page.offset + i + 1,
+            score,
+            view: row.view,
+            media: row.viewKind,
+            fields: { ...row.fields, ...row.sidecar },
+            provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
+            signals: signals.get(documentOf({ row, score })) ?? [],
+          };
+          if (row.anchor !== undefined) hit.anchor = row.anchor;
+          const text = passage(row, words);
+          if (text !== undefined) hit.text = text;
+          const wanted = Math.max(q.passages ?? 0, q.context ? CONTEXT_PASSAGES : 0);
+          if (wanted > 0) {
+            const within = await rowsWithin(asked[0]!, row.id, rankings, fields, wanted + 1);
+            const own = within.find((h) => h.row.key === row.key);
+            const rest = within.filter((h) => h !== own);
+            const matched = [{ row, score: own?.score ?? rest[0]?.score ?? score }, ...rest];
+            if (q.passages !== undefined) {
+              hit.passages = matched.slice(0, q.passages).map((h): Passage => {
+                const { view, viewKind: media, anchor } = h.row;
+                const text = passage(h.row, words);
+                return {
+                  view,
+                  media,
+                  ...(anchor !== undefined && { anchor }),
+                  ...(text !== undefined && { text }),
+                  score: h.score,
+                };
+              });
+            }
+            if (q.context) {
+              const rows = await textRows(this.store, row, fields);
+              const best = matched.slice(0, CONTEXT_PASSAGES).map((h) => h.row);
+              const context = contextOf(rows, best, words, q.context, overlaps);
+              if (context.length > 0) hit.context = context;
+            }
           }
-          if (q.context) {
-            const rows = await textRows(this.store, row, fields);
-            const best = matched.slice(0, CONTEXT_PASSAGES).map((h) => h.row);
-            const context = contextOf(rows, best, words, q.context, overlaps);
-            if (context.length > 0) hit.context = context;
+          if (q.include?.includes("documentText")) {
+            const documentText = await wholeText(this.store, row, fields, overlaps);
+            if (documentText !== undefined) hit.documentText = documentText;
           }
-        }
-        if (q.include?.includes("documentText")) {
-          const documentText = await wholeText(this.store, row, fields, overlaps);
-          if (documentText !== undefined) hit.documentText = documentText;
-        }
-        if (row.metadata !== undefined) hit.metadata = row.metadata;
-        return hit;
-      }),
+          if (row.metadata !== undefined) hit.metadata = row.metadata;
+          return hit;
+        }),
+      ),
     );
     const fresh = await freshness;
     // A build that never finished still holds what a source wrote; `put` alone writes none.

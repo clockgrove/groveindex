@@ -8,6 +8,8 @@ export type Unit =
   "queries" | "documents" | "texts" | "images" | "audioS" | "videoS" | "transcribedS" | "pages";
 export type Usage = Partial<Record<Unit, number>> & { price?: { usd: number } | "unknown" };
 
+export type Stage = "embed" | "words" | "vectors" | "rows" | "rerank" | "freshness";
+
 const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
 
 export class Operation {
@@ -21,6 +23,8 @@ export class Operation {
   /** Object-store requests, by kind. */
   readonly store: Record<string, number> = {};
   readonly embedding: { input: string; seconds: number }[] = [];
+  /** Where a find spent its time. Stages overlap where the work does. */
+  readonly stages: { stage: Stage; seconds: number }[] = [];
   computeMs = 0;
   takeovers = 0;
   pauses = 0;
@@ -86,6 +90,18 @@ export async function operate<T>(op: Operation, work: () => Promise<T>): Promise
       const made = n - (before[kind] ?? 0);
       if (made > 0) op.store[kind] = (op.store[kind] ?? 0) + made;
     }
+  }
+}
+
+/** Runs one stage of a find, recording its time. */
+export async function staged<T>(stage: Stage, run: () => Promise<T>): Promise<T> {
+  const op = operation();
+  if (!op) return run();
+  const began = performance.now();
+  try {
+    return await run();
+  } finally {
+    op.stages.push({ stage, seconds: (performance.now() - began) / 1000 });
   }
 }
 

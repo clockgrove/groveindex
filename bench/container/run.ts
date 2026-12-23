@@ -33,6 +33,36 @@ export function percentile(values: number[], p: number): number {
   return sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)] ?? Number.NaN;
 }
 
+const STAGES = ["embed", "words", "vectors", "freshness", "rows", "rerank"] as const;
+
+/** What a server's metrics say one search took on average, between two readings of them. */
+export function perSearch(before: string, after: string) {
+  const read = (text: string) =>
+    new Map(
+      text.split("\n").map((line): [string, number] => {
+        const at = line.lastIndexOf(" ");
+        return [line.slice(0, at), Number(line.slice(at + 1))];
+      }),
+    );
+  const [from, to] = [read(before), read(after)];
+  const grew = (name: string) => (to.get(name) ?? 0) - (from.get(name) ?? 0);
+  const request = "groveindex_request_duration_seconds";
+  const searches = grew(`${request}_count{operation="find"}`);
+  const mean = (sum: number) => (sum * 1000) / searches;
+  const alone = "groveindex_find_store_requests";
+  const kinds = [...to.keys()].filter((name) => name.startsWith(`${alone}_sum`));
+  return {
+    server: mean(grew(`${request}_sum{operation="find"}`)),
+    stages: Object.fromEntries(
+      STAGES.map((stage) => [
+        stage,
+        mean(grew(`groveindex_find_stage_duration_seconds_sum{stage="${stage}"}`)),
+      ]),
+    ) as Record<(typeof STAGES)[number], number>,
+    requests: kinds.reduce((n, name) => n + grew(name), 0) / searches,
+  };
+}
+
 export interface Row {
   image: Image;
   size: string;
@@ -287,27 +317,39 @@ async function main() {
     return result;
   }
 
-  /** Searches one at a time, which alone are counted, then says where the time went. */
-  async function explain(image: Image, size: string) {
-    for (const kind of image === "full" ? (["words", "like"] as const) : (["words"] as const))
-      await call<Timings>("/find", {
-        queries: queries(kind, count + 2 * BATCH, lines).slice(-10),
-        concurrency: 1,
+  /**
+   * Where a search's time goes, with several at once and alone. What only several at once spend was
+   * mostly waiting for a processor. Only searches that run alone have their bucket requests counted.
+   */
+  async function explain(kind: "words" | "like", size: string) {
+    for (const concurrency of [CONCURRENCY, 1]) {
+      const before = await call<string>("/metrics");
+      const { ms, errors } = await call<Timings>("/find", {
+        queries: queries(kind, count + 4 * BATCH, lines).slice(
+          concurrency === 1 ? -BATCH : -2 * BATCH,
+          concurrency === 1 ? undefined : -BATCH,
+        ),
+        concurrency,
         retries: 0,
       });
-    details.push("", `On \`${size}\` with the ${image} image:`, "");
-    for (const line of (await call<string>("/metrics")).split("\n"))
-      if (
-        /^groveindex_(find_store_requests|(request|embed|store_request)_duration_seconds)_(sum|count)/.test(
-          line,
-        )
-      )
-        details.push(`    ${line}`);
+      if (errors[0] !== undefined) throw new Error(errors[0]);
+      const spent = perSearch(before, await call<string>("/metrics"));
+      const cells = [...STAGES.map((s) => spent.stages[s]), spent.server];
+      details.push(
+        `| \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} | ${concurrency === 1 ? spent.requests.toFixed(1) : ""} |`,
+      );
+    }
   }
 
   const rows: Row[] = [];
   const puts: string[] = [];
-  const details: string[] = [];
+  const details = [
+    "",
+    "Mean milliseconds per search. Stages can overlap.",
+    "",
+    `| Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server | Bucket requests |`,
+    `|${" --- |".repeat(STAGES.length + 6)}`,
+  ];
   const report: string[] = [];
   const say = (line: string) => {
     report.push(line);
@@ -340,7 +382,8 @@ async function main() {
         say(
           `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${words.colo ?? ""} |`,
         );
-        await explain(kind, size);
+        await explain("words", size);
+        if (like) await explain("like", size);
       }
     }
     say("");
