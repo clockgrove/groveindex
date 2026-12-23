@@ -220,8 +220,10 @@ export const CONTEXT_PASSAGES = 5;
 /** The page, slide, sheet or section a passage lies in. */
 function placeOf({ anchor }: Row): string | undefined {
   if (!anchor || "startS" in anchor) return undefined;
-  if ("page" in anchor) return `page ${anchor.page}`;
-  if ("sheet" in anchor) return `sheet ${anchor.sheet}`;
+  const inside = anchor.attachment ? `${JSON.stringify(anchor.attachment)} ` : "";
+  if ("page" in anchor) return `${inside}page ${anchor.page}`;
+  if ("sheet" in anchor) return `${inside}sheet ${anchor.sheet}`;
+  if (!("section" in anchor || "slide" in anchor || "fragment" in anchor)) return inside;
   return JSON.stringify(anchor);
 }
 

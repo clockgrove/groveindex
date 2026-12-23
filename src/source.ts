@@ -22,14 +22,16 @@ export type ViewKind = "image" | "audio" | "video" | "transcript" | "text";
 /** The kind of media a document is or holds. */
 export type MediaKind = "image" | "audio" | "video" | "text";
 
-/** Where in its document a view lies. */
-export type Anchor =
+type Place =
   | { startS: number; endS: number }
   | { page: number; bbox?: [number, number, number, number] }
   | { section: string[] }
   | { sheet: string; range: string }
   | { slide: number }
   | { fragment: string };
+
+/** Where in its document a view lies; inside an email's attachment, also the names of the attachments. */
+export type Anchor = (Place & { attachment?: string[] }) | { attachment: string[] };
 
 /** One indexable document, as listed: cheap to produce, no media bytes read. */
 export interface SourceDocument {
