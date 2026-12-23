@@ -6,6 +6,31 @@ How to check that a GroveIndex [HTTP server](server.md) is healthy, read its log
 
 `GET /healthz` and `GET /readyz` need no credential and return an empty body. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
 
+## Memory
+
+The server works within the memory the process may use: the container's memory limit, or the machine's memory when that is lower or no limit is set. Two settings take a share of it.
+
+| Setting                 | Variable                 | Default                  | What it bounds                                                                                                   |
+| ----------------------- | ------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `--cache-limit <bytes>` | `GROVEINDEX_CACHE_LIMIT` | A quarter of that memory | The LanceDB caches, shared by every store in the process.                                                        |
+| `--body-budget <bytes>` | `GROVEINDEX_BODY_BUDGET` | An eighth of that memory | The request bodies held at once. In code: `cacheLimit` and `bodyBudget` of [`startServer`](server.md#from-code). |
+
+Both take a positive integer of bytes. Anything else stops the start with `invalid_input`.
+
+Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
+
+A body counts against the budget from its `Content-Length`, before it is read, or as its bytes arrive when it is sent in chunks, until its response is ready. A request past the budget gets 429 `quota_exceeded` with `details.retryAfterMs` (1000), `details.budget` and a `Retry-After` header in seconds. Every error with `details.retryAfterMs` carries that header, the [concurrent read cap](server.md#query-caps) included. A body larger than the whole budget is 413 `payload_too_large`: the limit of one request is the lower of `bodyLimit` and the budget.
+
+## Stopping
+
+On SIGTERM or SIGINT, `gidx serve` stops listening. A new request, on a connection already open too, gets 503 `unavailable` with `Connection: close`, health probes included, so `/readyz` fails. Requests in progress may finish for up to the stop timeout. Then the server closes the remaining connections, releases the store and exits with code 0. The same signal sent again ends the process at once.
+
+| Setting               | Variable                  | Default | What it bounds                                                                        |
+| --------------------- | ------------------------- | ------- | ------------------------------------------------------------------------------------- |
+| `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long requests in progress may finish, from 0 to 600000. In code: `stopTimeoutMs`. |
+
+`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`.
+
 ## Logs
 
 The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.

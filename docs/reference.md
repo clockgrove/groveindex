@@ -4113,6 +4113,12 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
   bodyLimit?: number;
+  /** The bytes LanceDB's caches may hold in this process; a quarter of the memory the process may use when absent. */
+  cacheLimit?: number;
+  /** The most bytes of request bodies held at once; an eighth of the memory the process may use when absent. */
+  bodyBudget?: number;
+  /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
+  stopTimeoutMs?: number;
 }
 ```
 

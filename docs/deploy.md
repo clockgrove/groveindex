@@ -21,20 +21,22 @@ Keep `secret` for the client. Put `entry` in the server's `GROVEINDEX_CONFIG_JSO
 
 Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `GROVEINDEX_` and the flag's name in capitals, so `--store-endpoint` is `GROVEINDEX_STORE_ENDPOINT`. An empty variable counts as unset, and a flag on the command line wins. These are the ones a deploy usually sets:
 
-| Variable                                               | Secret | What it is                                                                              |
-| ------------------------------------------------------ | ------ | --------------------------------------------------------------------------------------- |
-| `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields) |
-| `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`              |
-| `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                 |
-| `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                                 |
-| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                |
-| `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers), and its key      |
-| `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                         |
-| `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                         |
-| `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                            |
-| `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket      |
-| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region. Only with a source                                   |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                    |
+| Variable                                               | Secret | What it is                                                                               |
+| ------------------------------------------------------ | ------ | ---------------------------------------------------------------------------------------- |
+| `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields)  |
+| `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`               |
+| `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                  |
+| `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                                  |
+| `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                 |
+| `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers), and its key       |
+| `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                          |
+| `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                          |
+| `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                             |
+| `GROVEINDEX_BLOB_SOURCE`                               | no     | Where [media is read by hash](server.md#read-media-by-hash). May be another bucket       |
+| `GROVEINDEX_BLOB_ENDPOINT`, `GROVEINDEX_BLOB_REGION`   | no     | That bucket's endpoint and region. Only with a source                                    |
+| `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory) |
+| `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)              |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                     |
 
 ## The language of recordings
 

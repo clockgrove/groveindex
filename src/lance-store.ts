@@ -13,7 +13,8 @@ import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/prom
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
-import { isDamage } from "./errors.ts";
+import { GroveIndexError, isDamage } from "./errors.ts";
+import { defaultCacheLimit } from "./memory.ts";
 import { queryText } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { LanceCommit } from "./lance-commit.ts";
@@ -76,6 +77,43 @@ export interface LanceStoreOptions {
 const importLanceDefault = async (): Promise<LanceModules> => ({
   lancedb: await import("@lancedb/lancedb"),
   arrow: await import("apache-arrow"),
+});
+
+let limitSetting: number | undefined;
+let shared: { limit: number; lancedb: typeof Lance; session: Lance.Session } | undefined;
+
+/** Sets the bytes LanceDB's caches may hold in this process, shared by every store opened after; undefined restores the default (defaultCacheLimit()). */
+export function setCacheLimit(bytes: number | undefined): void {
+  if (bytes !== undefined && !(Number.isSafeInteger(bytes) && bytes > 0))
+    throw new GroveIndexError(
+      "invalid_input",
+      "The cache limit must be a positive whole number of bytes.",
+      {
+        details: { bytes },
+      },
+    );
+  limitSetting = bytes;
+}
+
+/** The limit in force now. */
+export const cacheLimit = (): number => limitSetting ?? defaultCacheLimit();
+
+/** One session for the process: three quarters of the limit for the index cache, the rest for metadata. */
+function sharedSession(lancedb: typeof Lance): Lance.Session {
+  const limit = cacheLimit();
+  if (shared?.limit !== limit || shared.lancedb !== lancedb) {
+    const index = Math.floor((limit * 3) / 4);
+    shared = {
+      limit,
+      lancedb,
+      session: new lancedb.Session(BigInt(index), BigInt(limit - index)),
+    };
+  }
+  return shared.session;
+}
+
+const sessionOption = (lancedb: typeof Lance): { session: Lance.Session } => ({
+  session: sharedSession(lancedb),
 });
 
 const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
@@ -416,6 +454,7 @@ export class LanceStore implements Store {
     // Strong consistency: every read sees what another process committed.
     this.db ??= await this.m.lancedb.connect(this.dir, {
       readConsistencyInterval: 0,
+      ...sessionOption(this.m.lancedb),
       ...(this.storageOptions && { storageOptions: this.storageOptions }),
     });
     checkDeadline();
@@ -451,7 +490,7 @@ export class LanceStore implements Store {
     await mkdir(this.dir, { recursive: true });
     const staging = await mkdtemp(join(this.dir, ".format-"));
     try {
-      const db = await this.m.lancedb.connect(staging);
+      const db = await this.m.lancedb.connect(staging, sessionOption(this.m.lancedb));
       let record: IndexFormat;
       try {
         record = await initializeFormat(db);

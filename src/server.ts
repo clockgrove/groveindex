@@ -16,6 +16,8 @@ import { serve } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { setCacheLimit } from "./lance-store.ts";
+import { defaultBodyBudget } from "./memory.ts";
 import { LocalIndex } from "./local.ts";
 import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
 import { type BlobSource, readBlob } from "./blob-source.ts";
@@ -101,6 +103,12 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   port?: number;
   /** The largest request body in bytes; 256 MiB when absent. */
   bodyLimit?: number;
+  /** The bytes LanceDB's caches may hold in this process; a quarter of the memory the process may use when absent. */
+  cacheLimit?: number;
+  /** The most bytes of request bodies held at once; an eighth of the memory the process may use when absent. */
+  bodyBudget?: number;
+  /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
+  stopTimeoutMs?: number;
 }
 
 export interface GroveIndexServer {
@@ -292,6 +300,17 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       `bodyLimit must be an integer from 1 to ${DEFAULT_BODY_LIMIT} bytes.`,
     );
   }
+  const budget = o.bodyBudget ?? defaultBodyBudget();
+  if (!Number.isSafeInteger(budget) || budget < 1) {
+    throw new GroveIndexError("invalid_input", "bodyBudget must be a positive integer of bytes.");
+  }
+  const stopTimeoutMs = o.stopTimeoutMs ?? 20000;
+  if (!Number.isSafeInteger(stopTimeoutMs) || stopTimeoutMs < 0 || stopTimeoutMs > 600000) {
+    throw new GroveIndexError(
+      "invalid_input",
+      "stopTimeoutMs must be an integer from 0 to 600000 milliseconds.",
+    );
+  }
   const timeout = o.documentTimeoutMs;
   if (
     timeout !== undefined &&
@@ -307,6 +326,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const print = o.log ?? ((line: string) => void process.stdout.write(`${line}\n`));
   const log = (entry: Record<string, unknown>) =>
     print(JSON.stringify({ time: new Date().toISOString(), ...entry }));
+  setCacheLimit(o.cacheLimit);
   const tenant = await Tenant.open({
     ...o,
     onStep: (collection, job, op) => {
@@ -330,6 +350,22 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     Response.json(errorBody(new GroveIndexError(code, message, { details })), { status });
 
   const app = new Hono<{ Variables: { tenant: Tenant; key: Access } }>();
+  let inProgress = 0;
+  let stopping = false;
+  let idle: (() => void) | undefined;
+  app.use("*", async (c, next) => {
+    if (stopping) {
+      return c.json(errorBody(new GroveIndexError("unavailable", "The server is stopping.")), 503, {
+        Connection: "close",
+      });
+    }
+    inProgress++;
+    try {
+      await next();
+    } finally {
+      if (--inProgress === 0 && sending === 0) idle?.();
+    }
+  });
   app.get("/healthz", (c) => c.body(null, 200));
   app.get("/metrics", async (c) => {
     if (!scraper(bearer(c.req.header("authorization"))))
@@ -425,14 +461,67 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
       await next();
     });
   }
+  let held = 0;
+  const overBudget = () =>
+    new GroveIndexError(
+      "quota_exceeded",
+      "The server holds as many request bodies as it may; try again shortly.",
+      { details: { retryAfterMs: 1000, budget } },
+    );
+  app.use("*", async (c, next) => {
+    const raw = c.req.raw;
+    if (!raw.body) return next();
+    const length = raw.headers.get("content-length");
+    if (length !== null && !raw.headers.has("transfer-encoding")) {
+      const n = Number.parseInt(length, 10);
+      if (!(n > 0) || n > budget) return next();
+      if (held + n > budget) throw overBudget();
+      held += n;
+      try {
+        await next();
+      } finally {
+        held -= n;
+      }
+      return;
+    }
+    let counted = 0;
+    const counter = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        if (counted + chunk.length > budget) return controller.enqueue(chunk);
+        if (held + chunk.length > budget) {
+          controller.error(overBudget());
+          return;
+        }
+        held += chunk.length;
+        counted += chunk.length;
+        controller.enqueue(chunk);
+      },
+    });
+    c.req.raw = new Request(raw, {
+      body: raw.body.pipeThrough(counter),
+      duplex: "half",
+    } as RequestInit);
+    try {
+      await next();
+    } finally {
+      held -= counted;
+    }
+  });
   app.use(
     "*",
     bodyLimit({
-      maxSize: limit,
-      onError: () =>
-        fail("payload_too_large", `The request body is over the limit of ${limit} bytes.`, 413, {
-          limit,
-        }),
+      maxSize: Math.min(limit, budget),
+      onError: () => {
+        const max = Math.min(limit, budget);
+        return fail(
+          "payload_too_large",
+          `The request body is over the limit of ${max} bytes.`,
+          413,
+          {
+            limit: max,
+          },
+        );
+      },
     }),
   );
   app.on("GET", [CAPABILITIES_PATH, COLLECTIONS_PATH], async (c) => {
@@ -712,7 +801,12 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   app.notFound(() => fail("not_found", "No such route.", 404));
   app.onError((e, c) => {
     if (e instanceof GroveIndexError) {
-      return c.json(errorBody(e), statusFor(e.code) as ContentfulStatusCode);
+      const wait = (e.details as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
+      return c.json(
+        errorBody(e),
+        statusFor(e.code) as ContentfulStatusCode,
+        typeof wait === "number" ? { "Retry-After": String(Math.ceil(wait / 1000)) } : {},
+      );
     }
     return c.json(
       errorBody(new GroveIndexError("internal", "The server failed to handle the request.")),
@@ -725,8 +819,30 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     operate(new Usage(), async () => {
       for (const index of tenant.indexes.values()) await index.warm();
     });
+  let closing: Promise<void> | undefined;
+  /** Requests over the socket whose response has not yet been written out. */
+  let sending = 0;
+  const drain = async () => {
+    stopping = true;
+    if (inProgress === 0 && sending === 0) return;
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        idle = resolve;
+      }),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, stopTimeoutMs);
+      }),
+    ]);
+    clearTimeout(timer);
+  };
   if (o.listen === false)
-    return { url: "http://localhost", fetch: answer, warm, close: () => tenant.close() };
+    return {
+      url: "http://localhost",
+      fetch: answer,
+      warm,
+      close: () => (closing ??= drain().then(() => tenant.close())),
+    };
   const host = o.host ?? "127.0.0.1";
   let server: Server;
   try {
@@ -739,18 +855,29 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     await tenant.close();
     throw error;
   }
+  server.on("request", (_request, response) => {
+    sending++;
+    response.once("close", () => {
+      if (--sending === 0 && inProgress === 0) idle?.();
+    });
+  });
   const { port, address } = server.address() as AddressInfo;
   const shown = address.includes(":") ? `[${address}]` : address;
   return {
     url: `http://${shown}:${port}`,
     fetch: answer,
     warm,
-    close: () => {
-      tenant.stop();
-      return new Promise<void>((resolve, reject) => {
-        server.close((err) => (err === undefined ? resolve() : reject(err)));
+    close: () =>
+      (closing ??= (async () => {
+        const closed = new Promise<void>((resolve, reject) => {
+          server.close((err) => (err === undefined ? resolve() : reject(err)));
+        });
+        closed.catch(() => {});
+        server.closeIdleConnections();
+        await drain();
+        tenant.stop();
         server.closeAllConnections();
-      }).finally(() => tenant.close());
-    },
+        await closed.finally(() => tenant.close());
+      })()),
   };
 }
