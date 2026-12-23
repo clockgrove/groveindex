@@ -1764,12 +1764,14 @@ export class LocalIndex implements Index {
     if (!(this.store instanceof LanceStore) || !ids.length) return;
     const { IngestLedger } = await import("./ingest-ledger.ts");
     await new IngestLedger(this.store).supersede(this.collection, ids);
+    (await this.opened)?.stir();
   }
 
   private async supersedeAll(): Promise<void> {
     if (!(this.store instanceof LanceStore)) return;
     const { IngestLedger } = await import("./ingest-ledger.ts");
     await new IngestLedger(this.store).supersedeAll(this.collection);
+    (await this.opened)?.stir();
     await this.store.clearBuiltFrom(this.collection);
   }
 

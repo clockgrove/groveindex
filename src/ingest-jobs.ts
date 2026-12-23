@@ -223,6 +223,9 @@ export class IngestJobs {
   private readonly stopping = new AbortController();
   private readonly waiting = new Map<string, Turn>();
   private readonly blocked = new Map<string, IngestJobStatus["blocked"]>();
+  /** Jobs with nothing left to do until a later write of the same documents has ended. */
+  private readonly held = new Set<string>();
+  private stirred = 0;
   private readonly canaries: StagedWrites["vectors"] = new Map();
   private readonly spent = new Set<string>();
   private wakeup = Promise.withResolvers<void>();
@@ -275,7 +278,14 @@ export class IngestJobs {
   }
 
   async status(job: string): Promise<IngestJobStatus> {
-    const { nextAt: _nextAt, price, counts, unread, ...status } = await this.queue.status(job);
+    const {
+      nextAt: _nextAt,
+      waits: _waits,
+      price,
+      counts,
+      unread,
+      ...status
+    } = await this.queue.status(job);
     const blocked = status.outcome === "running" ? this.blocked.get(job) : undefined;
     return {
       ...status,
@@ -306,8 +316,10 @@ export class IngestJobs {
 
   async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
     await this.queue.control(job, action);
-    if (action === "cancel")
+    if (action === "cancel") {
+      this.stir();
       await this.exclusive(async () => this.dropPayloads((await this.ledger.read(job)).map(input)));
+    }
     const status = await this.status(job);
     if (status.outcome === "running") this.wake(job);
     return status;
@@ -433,6 +445,16 @@ export class IngestJobs {
     return this.ledger.supersede(this.host.collection, ids);
   }
 
+  /** Looks again at the jobs that wait for a later write: a job ended, or items were withdrawn. */
+  stir() {
+    this.stirred++;
+    if (!this.held.size) return;
+    for (const job of this.held)
+      if (this.waiting.has(job)) this.waiting.set(job, { at: 0, failures: 0 });
+    this.held.clear();
+    this.drive();
+  }
+
   private payload(payloads: Map<string, Uint8Array>, id: string, value: unknown): string {
     const bytes = encode(value);
     if (bytes.byteLength > resultLimit)
@@ -481,7 +503,7 @@ export class IngestJobs {
 
   private async stands(rows: IngestItem[]): Promise<boolean> {
     if (rows.some((row) => ["failed", "cancelled", "superseded"].includes(row.state))) return false;
-    if ((await this.superseded(rows)).size) return false;
+    if ((await this.later(rows)).size) return false;
     const settled = rows.filter((row) => row.state === "committed");
     const held = new Set<string>();
     for (let i = 0; i < settled.length; i += 256) {
@@ -492,12 +514,12 @@ export class IngestJobs {
     return settled.every((row) => held.has(row.id) === (row.operation === "put"));
   }
 
-  private async superseded(rows: IngestItem[]): Promise<Set<number>> {
-    const stale = new Set<number>();
+  private async later(rows: IngestItem[]) {
+    const later = new Map<number, "replaced" | "waits">();
     for (let i = 0; i < rows.length; i += 256)
-      for (const sequence of await this.ledger.superseded(rows.slice(i, i + 256)))
-        stale.add(sequence);
-    return stale;
+      for (const [sequence, state] of await this.ledger.later(rows.slice(i, i + 256)))
+        later.set(sequence, state);
+    return later;
   }
 
   private wake(job: string) {
@@ -555,11 +577,25 @@ export class IngestJobs {
   private async work(job: string, turn: Turn) {
     let next: Turn | undefined;
     try {
-      const { outcome, nextAt } = await this.queue.step(job, this.processor);
+      const { stirred } = this;
+      const { outcome, nextAt, waits } = await this.queue.step(job, this.processor);
       this.blocked.delete(job);
+      if (outcome !== "running") this.stir();
+      if (waits) {
+        this.held.add(job);
+        this.blocked.set(job, {
+          code: "conflict",
+          message: "Its documents were written again since. It waits to see how those writes end.",
+        });
+      }
       for (const name of this.spent) await this.o.files.drop(name);
       this.spent.clear();
-      if (outcome === "running") next = { at: nextAt ?? 0, failures: 0 };
+      // `stir` looks sooner. A later write can also end long before its job does.
+      if (outcome === "running")
+        next = {
+          at: waits && this.stirred === stirred ? Date.now() + RETRY_MS : (nextAt ?? 0),
+          failures: 0,
+        };
     } catch (error) {
       next = later(turn);
       const reason = shown(
@@ -654,7 +690,7 @@ export class IngestJobs {
     );
     const began = performance.now();
     try {
-      return await this.embed(work);
+      return await this.embed(work, item);
     } finally {
       const op = operation();
       if (op) op.computeMs += performance.now() - began;
@@ -663,17 +699,22 @@ export class IngestJobs {
     }
   }
 
-  private async embed(work: Exclude<Work, { kind: "remove" }>) {
+  private async embed(work: Exclude<Work, { kind: "remove" }>, item: IngestItem) {
     const { host } = this;
     const { store: base, collection: tree, fields } = host;
     const { doc, loaded, seed, warnings = [] } = await this.read(work);
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
+    // In this order: a removal leaves the index before the queue calls it committed, so one that
+    // ends in between is either still open here or gone from there.
+    const removedBefore = await this.ledger.removedBefore(item);
     const [held] = await base.sourcesByPaths(tree, [doc.path]);
     checkOwner(doc.id, held, work.origin);
     if (
       held?.version === doc.version &&
       held.meta.split(":", 1)[0] === documentMeta(doc, fields) &&
-      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language))
+      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language)) &&
+      // What is there now may be gone when this is committed.
+      !removedBefore
     )
       return { bytes: Buffer.alloc(0), counts: {}, unread };
 
@@ -836,15 +877,18 @@ export class IngestJobs {
       if (!wanted.has(payload)) await this.o.files.drop(inputName(collection, payload));
   }
 
-  /** Recorded only when every earlier item of the origin has settled in the index's favour. */
+  /**
+   * Recorded only when every item of the origin up to here has settled in the index's favour. One
+   * that a later write replaced leaves the record to that write.
+   */
   private async recordBuilt({ origin, head }: Finish, before: number, own: IngestItem[] = []) {
     if (head === undefined) return;
-    if (own.some((item) => item.state === "failed")) return;
+    if (own.some(({ state }) => state === "failed" || state === "superseded")) return;
     const earlier = (await this.ledger.open(this.host.collection, true)).filter(
       (item) => item.sequence < before && (input(item).details as Work).origin === origin,
     );
-    const stale = await this.superseded(earlier);
-    if (earlier.some((item) => !stale.has(item.sequence))) return;
+    const later = await this.later(earlier);
+    if (earlier.some((item) => later.get(item.sequence) !== "replaced")) return;
     await this.host.store.recordBuiltFrom(this.host.collection, {
       head,
       at: new Date().toISOString(),
