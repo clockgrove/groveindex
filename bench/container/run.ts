@@ -90,7 +90,7 @@ export function serverConfig(
   const config = JSON.parse(template.replace(/^\s*\/\/.*$/gm, ""));
   config.name = SERVER;
   config.containers[0].instance_type = o.size;
-  if (o.region) config.containers[0].constraints = { regions: [o.region] };
+  config.containers[0].constraints = o.region ? { regions: [o.region] } : undefined;
   config.r2_buckets[0].bucket_name = o.bucket;
   Object.assign(config.vars, o.vars);
   return config;
