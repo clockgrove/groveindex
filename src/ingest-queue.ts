@@ -126,14 +126,31 @@ function queued(job: string, input: Input, sequence: number): IngestItem {
   };
 }
 
+/** How long an item waits for a service that was busy or down, when that did not say. */
+const busyMs = 10_000;
+/** After this long a service that fails is taken to fail because of the item, so its job can end. */
+const busyForMs = 24 * 60 * 60_000;
+
+/** The wait before the next try when a service was busy or down, which says nothing about the item. */
+function busyFor(error: unknown): number | undefined {
+  if (!(error instanceof GroveIndexError)) return;
+  const { retryAfterMs, status } = (error.details ?? {}) as Record<string, unknown>;
+  const down = error.code === "remote_failed" && typeof status === "number" && status >= 500;
+  if (error.code !== "rate_limited" && !down) return;
+  return typeof retryAfterMs === "number" ? Math.max(1000, retryAfterMs) : busyMs;
+}
+
 function failure(item: IngestItem, error: unknown, now: number) {
+  const wait = now - item.createdAt < busyForMs ? busyFor(error) : undefined;
+  // The try was charged as it began, in case it ended this process.
+  if (wait !== undefined) item.attempts--;
   item.error = typed(
     error instanceof GroveIndexError
       ? error
       : new GroveIndexError("unavailable", "Ingest processing failed."),
   );
-  item.state = item.attempts >= attempts ? "failed" : "queued";
-  item.retryAt = item.state === "failed" ? 0 : now + 1000 * 2 ** (item.attempts - 1);
+  item.state = wait === undefined && item.attempts >= attempts ? "failed" : "queued";
+  item.retryAt = item.state === "failed" ? 0 : now + (wait ?? 1000 * 2 ** (item.attempts - 1));
 }
 
 // How long finished documents may wait to be recorded together.
