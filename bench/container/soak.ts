@@ -4,7 +4,7 @@
  * objects, bytes and table versions, and the time of a search and of a write. After the first hour
  * (or the first quarter of a shorter run) none of them may keep growing.
  *
- * `node bench/soak.ts [--minutes 240] [--documents 10000]` starts a server of its own
+ * `node bench/container/soak.ts [--minutes 240] [--documents 10000]` starts a server of its own
  * with the scripted embedder, on the bucket the variables of `bench/remote.ts` name, or on a new
  * folder without them. `bench/container/run.ts --soak` runs it against the deployed server.
  */
@@ -19,10 +19,10 @@ import {
   ListObjectsV2Command,
   S3Client,
 } from "@aws-sdk/client-s3";
-import { GroveIndexClient } from "../src/client.ts";
-import { waitForJob } from "../src/portable.ts";
-import { createKey, createMetricsKey } from "../src/keys.ts";
-import { freshPrefix, targetFromEnv } from "./remote.ts";
+import { GroveIndexClient } from "../../src/client.ts";
+import { waitForJob } from "../../src/portable.ts";
+import { createKey, createMetricsKey } from "../../src/keys.ts";
+import { freshPrefix, targetFromEnv } from "../remote.ts";
 
 export interface Stored {
   objects: number;

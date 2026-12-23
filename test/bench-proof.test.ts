@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test, type TestContext } from "node:test";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
 import { filtered, killed, loaded, removal, type Deployed } from "../bench/container/proof.ts";
-import { growing, type Sample, soak } from "../bench/soak.ts";
+import { growing, type Sample, soak } from "../bench/container/soak.ts";
 import { GroveIndexClient } from "../src/client.ts";
 import { createKey, createMetricsKey } from "../src/keys.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";

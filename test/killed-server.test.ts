@@ -3,7 +3,7 @@ import { randomInt } from "node:crypto";
 import { watch as watchFiles } from "node:fs";
 import { type TestContext, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { Expected, note, untilUnlocked } from "../bench/expected.ts";
+import { Expected, note, untilUnlocked } from "../bench/container/expected.ts";
 import { GroveIndexClient } from "../src/client.ts";
 import type { LocalIndexOptions } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";

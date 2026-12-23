@@ -1,8 +1,8 @@
 /** What a server that is killed again and again must still hold: every write it answered. */
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { GroveIndexClient } from "../src/client.ts";
-import { GroveIndexError } from "../src/errors.ts";
+import type { GroveIndexClient } from "../../src/client.ts";
+import { GroveIndexError } from "../../src/errors.ts";
 
 /** One word per version, so that a search shows which one is there. */
 export const word = (id: string, version: number) => `${id.replace("-", "")}version${version}`;

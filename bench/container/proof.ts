@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { GroveIndexClient } from "../../src/client.ts";
-import { Expected, note, untilUnlocked } from "../expected.ts";
+import { Expected, note, untilUnlocked } from "./expected.ts";
 
 export interface Deployed {
   /** A client with a write key. The server declares the field `group`. */
