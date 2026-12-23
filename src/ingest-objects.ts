@@ -96,6 +96,10 @@ export class IngestObjects implements IngestResults {
     return (await this.size(`ingest/${name}`)) !== undefined;
   }
 
+  async has(name: string) {
+    return (await this.size(`ingest/${name}`)) !== undefined;
+  }
+
   async drop(name: string) {
     await dropS3Object(this.root, `ingest/${name}`);
   }
