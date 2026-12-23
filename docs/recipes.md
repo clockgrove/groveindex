@@ -281,10 +281,10 @@ Every public hit carries its licence and an attribution line built from what the
 
 ## Find the odd one out
 
-`rank` orders a set of documents by how far each is from the rest. Use it to spot the image that does not belong in a set.
+`outliers` orders a set of documents by how far each is from the rest. Use it to spot the image that does not belong in a set.
 
 ```sh
-gidx rank tiles/grass-1.png tiles/grass-2.png tiles/grass-3.png tiles/sand-1.png
+gidx outliers tiles/grass-1.png tiles/grass-2.png tiles/grass-3.png tiles/sand-1.png
 ```
 
 The first line is the most distant document. Only documents with an image or audio view count, so a pushed text-only note is skipped. With fewer than three such documents the ranking is empty.

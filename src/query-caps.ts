@@ -10,8 +10,8 @@ export interface QueryCaps {
   maxFilterTerms: number;
   /** Values in the `in` lists of one request's filter. */
   maxFilterValues: number;
-  /** Ids one `rank` compares. */
-  maxRankIds: number;
+  /** Ids one `outliers` compares. */
+  maxOutlierIds: number;
   maxConcurrentReads: number;
 }
 
@@ -23,7 +23,7 @@ export function queryCaps(options?: Partial<QueryCaps>): QueryCaps {
     maxCollections: 8,
     maxFilterTerms: 64,
     maxFilterValues: 10_000,
-    maxRankIds: 1_000,
+    maxOutlierIds: 1_000,
     maxConcurrentReads: 16,
     ...options,
   };
@@ -99,7 +99,8 @@ export function checkOrder({ where = [], filter = [] }: Pick<FindQuery, "where" 
     );
 }
 
-export const checkRank = (caps: QueryCaps, ids: string[]) => check(caps, "maxRankIds", ids.length);
+export const checkRank = (caps: QueryCaps, ids: string[]) =>
+  check(caps, "maxOutlierIds", ids.length);
 
 export interface ExampleSearch {
   findWithExamples<T>(

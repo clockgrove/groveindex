@@ -572,12 +572,12 @@ export interface ListResult {
   nextOffset?: number;
 }
 
-export interface RankRequest extends ReadOptions {
+export interface OutliersRequest extends ReadOptions {
   filter?: FilterTerm[];
   ids: string[];
 }
 
-export interface RankResult {
+export interface OutliersResult {
   members: number;
   ranking: { id: string; distance: number }[];
 }
@@ -688,7 +688,7 @@ export interface Index {
     options?: ReadOptions & { embedQuery?: boolean; filter?: FilterTerm[] },
   ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
-  rank(request: RankRequest): Promise<RankResult>;
+  outliers(request: OutliersRequest): Promise<OutliersResult>;
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;

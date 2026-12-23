@@ -259,7 +259,7 @@ describe("gidx over a local index", () => {
     ]);
 
     const ids = Object.keys(FILES);
-    const ranked = await json(["rank", ...ids, ...c, "--collection", "pics"]);
+    const ranked = await json(["outliers", ...ids, ...c, "--collection", "pics"]);
     assert.equal(ranked.members, 5);
     assert.equal(ranked.ranking[0]?.id, "outlier.png");
 
@@ -280,7 +280,7 @@ describe("gidx over a local index", () => {
     assert.match(status.stdout, /^documents: 5$/m);
     assert.match(status.stdout, /^backend: local$/m);
 
-    const ranked = await gidx(["rank", ...Object.keys(FILES), ...c, "--collection", "pics"]);
+    const ranked = await gidx(["outliers", ...Object.keys(FILES), ...c, "--collection", "pics"]);
     assert.match(ranked.stdout.split("\n")[0] ?? "", /^outlier\.png {2}\d/);
   });
 
@@ -371,7 +371,7 @@ describe("gidx against gidx serve", () => {
     const found = await json(["find", "red", "lantern", ...r]);
     assert.equal(found.hits[0]?.id, "lamps/red-lantern.png");
 
-    const ranked = await json(["rank", ...Object.keys(FILES), ...r]);
+    const ranked = await json(["outliers", ...Object.keys(FILES), ...r]);
     assert.equal(ranked.ranking[0]?.id, "outlier.png");
 
     const status = await json(["status", ...r]);

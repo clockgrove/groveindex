@@ -471,12 +471,12 @@ export class Tenant {
           checkFilter(this.caps, args[2]);
           return index.exampleVector(...args);
         }),
-      rank: (request) =>
+      outliers: (request) =>
         read(() => {
           operation()?.add("queries", 1);
           checkFilter(this.caps, request);
           checkRank(this.caps, request.ids);
-          return index.rank(request);
+          return index.outliers(request);
         }),
       sync: async (request) => {
         const result = await (this.jobsOf(index)?.sync(request) ??

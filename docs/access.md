@@ -66,7 +66,7 @@ credential=$(gidx token --private-key signing.pem --key-id "$(jq -r '.signingKey
 
 Send only the token to the user over a secure connection. Anyone holding it can use it as a bearer credential until expiry or revocation. Its claims are readable. The server ANDs the signer's `state` term, the token's `groupId` term and all request filters in each queried collection. Dropping the request filter still returns only published documents in group `g7`.
 
-Tokens allow only `find`, `rank`, `get`, `list` and media by hash, even with no filters. A backend can omit `--filter` on a signer without a base filter for all rows in the allowed collections. Tokens never grant metadata, write, job or MCP access.
+Tokens allow only `find`, `outliers`, `get`, `list` and media by hash, even with no filters. A backend can omit `--filter` on a signer without a base filter for all rows in the allowed collections. Tokens never grant metadata, write, job or MCP access.
 
 ### Mint from code
 
@@ -111,7 +111,7 @@ Write includes read. Collection restrictions apply to either scope. A base filte
 
 | Operations                                                                    | Minimum access         |
 | ----------------------------------------------------------------------------- | ---------------------- |
-| `find`, `rank`, `get`, `list`, `media` by hash                                | Read within the filter |
+| `find`, `outliers`, `get`, `list`, `media` by hash                            | Read within the filter |
 | `warm`, `status`, `describe`, `collections`, `capabilities`, `example-vector` | Unfiltered read        |
 | `put`, `patch`, `remove`, `sync`, `pending`, `held-views`, all jobs routes    | Unfiltered write       |
 | `/mcp`                                                                        | Unrestricted write     |

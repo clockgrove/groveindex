@@ -39,7 +39,7 @@ class GroveIndexClient implements Index {
       filter?: FilterTerm[];
     },
   ): Promise<number[] | null>;
-  rank(request: RankRequest): Promise<RankResult>;
+  outliers(request: OutliersRequest): Promise<OutliersResult>;
   sync(request: SyncRequest): Promise<SyncResult>;
 }
 ```
@@ -630,7 +630,7 @@ interface Index {
     },
   ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
-  rank(request: RankRequest): Promise<RankResult>;
+  outliers(request: OutliersRequest): Promise<OutliersResult>;
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
@@ -873,6 +873,27 @@ interface MissingConverter {
 }
 ```
 
+### OutliersRequest
+
+```ts
+interface OutliersRequest extends ReadOptions {
+  filter?: FilterTerm[];
+  ids: string[];
+}
+```
+
+### OutliersResult
+
+```ts
+interface OutliersResult {
+  members: number;
+  ranking: {
+    id: string;
+    distance: number;
+  }[];
+}
+```
+
 ### Passage
 
 ```ts
@@ -1011,27 +1032,6 @@ interface PutWritten {
 /** A write an ingest job does: the job to wait for. */
 interface Queued {
   job: string;
-}
-```
-
-### RankRequest
-
-```ts
-interface RankRequest extends ReadOptions {
-  filter?: FilterTerm[];
-  ids: string[];
-}
-```
-
-### RankResult
-
-```ts
-interface RankResult {
-  members: number;
-  ranking: {
-    id: string;
-    distance: number;
-  }[];
 }
 ```
 
@@ -4173,8 +4173,8 @@ interface QueryCaps {
   maxFilterTerms: number;
   /** Values in the `in` lists of one request's filter. */
   maxFilterValues: number;
-  /** Ids one `rank` compares. */
-  maxRankIds: number;
+  /** Ids one `outliers` compares. */
+  maxOutlierIds: number;
   maxConcurrentReads: number;
 }
 ```

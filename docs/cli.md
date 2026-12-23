@@ -62,7 +62,7 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx setup`                  | Install and verify the whole local baseline                         |
 | `gidx index [folder]`         | Bring the index up to date with the folder                          |
 | `gidx find [words...]`        | Find documents by words, example files, indexed documents, or a mix |
-| `gidx rank <ids...>`          | Order documents by distance from the rest, most distant first       |
+| `gidx outliers <ids...>`      | Order documents by distance from the rest, most distant first       |
 | `gidx warm`                   | Open existing tables and load query models                          |
 | `gidx status`                 | Show the index's state                                              |
 | `gidx collections`            | List the collections in a store                                     |
@@ -298,10 +298,10 @@ A hit whose best view is anchored also shows that view's kind and moment, such a
 
 `note: the index is stale; run gidx index.` follows the hits when an index was built from a folder and that folder changed since the last run, or when a folder build never finished. An index filled only by `put`, and the answer to a filtered key or token, get no note. See [what is compared](concepts.md#sync-and-freshness).
 
-### gidx rank
+### gidx outliers
 
 ```sh
-gidx rank a.png b.png c.png
+gidx outliers a.png b.png c.png
 ```
 
 Orders the given documents by the distance of each from the rest, most distant first. Use it to find the odd one out in a set. Prints `id  distance` per line.
@@ -594,7 +594,7 @@ gidx serve --config server.json --folder ~/photos --port 7700
 gidx --server http://127.0.0.1:7700 find red lantern
 ```
 
-The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `rank`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
+The server prints its address and runs until SIGINT or SIGTERM. The API key selects the only tenant, `default`. Use `--collection` to select a collection in that tenant's store. Without `--store`, the server uses `--index` (default `<folder>/.gidx`). `index`, `find`, `outliers`, `warm`, `status`, `collections`, `put`, `job`, `patch`, `remove`, `get`, `list` and `mcp` work against it with `--server`. The server embeds.
 
 | Option                                | Default             | What it does                                                                                                                                                           |
 | ------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

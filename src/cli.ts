@@ -1307,14 +1307,14 @@ export function build(io: Io): Command {
       );
     });
 
-  sub("rank")
+  sub("outliers")
     .description("rank documents by distance from the rest, most distant first")
     .argument("<ids...>", "document ids")
     .action(async (ids: string[], _o, cmd: Command) => {
       const g = globals(cmd);
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
-        const r = await index.rank({ ids });
+        const r = await index.outliers({ ids });
         print(g, r, r.ranking.map((x) => `${x.id}  ${x.distance.toFixed(4)}`).join("\n"));
       } finally {
         await closeIndex(index);

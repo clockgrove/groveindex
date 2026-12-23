@@ -24,7 +24,7 @@ test("long valid lists and records pass", () => {
     ["find", { like: many({ id: "a" }, 200) }],
     ["find", { like: { vector: many(0.5) } }],
     ["list", { filter }],
-    ["rank", { ids: many("a") }],
+    ["outliers", { ids: many("a") }],
     ["patch", { ids: many("a"), fields: { tags: many("b") } }],
     ["remove", { ids: many("a") }],
     ["put", { documents: many({ id: "a", markdown: "b", fields: { tags: ["c"] } }, 200) }],

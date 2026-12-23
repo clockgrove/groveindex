@@ -690,7 +690,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   );
 
   server.registerTool(
-    "rank",
+    "outliers",
     {
       description: `Rank documents by distance from the rest, most distant first. ${SHARED_NOTICE}`,
       inputSchema: z.strictObject({ ids: z.array(z.string()) }),
@@ -698,7 +698,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     },
     ({ ids }) =>
       run(async () => {
-        const r = await (await index()).rank({ ids });
+        const r = await (await index()).outliers({ ids });
         return {
           notice: SHARED_NOTICE,
           members: r.members,

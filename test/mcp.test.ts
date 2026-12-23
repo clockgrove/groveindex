@@ -48,7 +48,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 
 async function exercise(client: Client, folder: string, withSetup: boolean) {
   const names = (await client.listTools()).tools.map((t) => t.name);
-  for (const n of ["index", "find", "rank", "status", "list_collections"])
+  for (const n of ["index", "find", "outliers", "status", "list_collections"])
     assert.ok(names.includes(n), n);
   assert.equal(names.includes("setup"), withSetup);
 
@@ -128,7 +128,7 @@ describe("the MCP server over stdio", () => {
     const none = await t.call("find", {});
     assert.equal(none.data.error.code, "invalid_input");
 
-    const ranked = await t.call("rank", { ids: Object.keys(FILES) });
+    const ranked = await t.call("outliers", { ids: Object.keys(FILES) });
     assert.equal(ranked.data.members, 5);
     assert.equal(ranked.data.ranking[0].shared.id, "outlier.png");
   });
