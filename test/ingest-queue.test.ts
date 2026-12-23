@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { GroveIndexError } from "../src/errors.ts";
+import { localIngestFiles } from "../src/ingest-files.ts";
 import { IngestLedger, type IngestInput } from "../src/ingest-ledger.ts";
 import { IngestObjects } from "../src/ingest-objects.ts";
 import { IngestQueue, type IngestProcessor } from "../src/ingest-queue.ts";
@@ -68,7 +69,7 @@ it("prices once, resumes staged output, isolates poison and deduplicates a finis
   assert.equal(published.committed, 1);
   assert.equal(published.embedded, 0);
   assert.equal(published.nextAt, 2000);
-  assert.deepEqual(published.price, { usd: 0.03 });
+  assert.deepEqual((await queue.status(job)).price, { usd: 0.03 });
   await queue.control(job, "pause");
   now = 2000;
   assert.deepEqual(await queue.recover(), []);
@@ -78,7 +79,8 @@ it("prices once, resumes staged output, isolates poison and deduplicates a finis
   now = 3999;
   assert.equal((await queue.step(job, processor)).failed, 0);
   now++;
-  const final = await queue.step(job, processor);
+  await queue.step(job, processor);
+  const final = await queue.status(job);
   assert.equal(final.outcome, "failed");
   assert.equal(final.failed, 1);
   assert.deepEqual(final.errors, [
@@ -88,32 +90,25 @@ it("prices once, resumes staged output, isolates poison and deduplicates a finis
     await queue.submit(items.map((item) => ({ ...item, details: { b: 2, a: 1 } }))),
     job,
   );
-  assert.deepEqual(await queue.step(job, processor), final);
+  await queue.step(job, processor);
+  assert.deepEqual(await queue.status(job), final);
   assert.equal((await new IngestLedger(store).read()).length, 2);
   assert.deepEqual(events, ["price", "good", "bad", "publish", "bad", "bad"]);
 });
 
-it("repairs interrupted multi-batch submission without overtaking later updates", async (t) => {
-  const dir = await tempDir("queue");
-  t.after(async () => {
-    await cleanup(dir);
-  });
-  const store = await LanceStore.open(dir, options);
-  t.after(() => store.close());
+it("stores a submission whole or not at all, and cancels it whole", async (t) => {
+  const store = await localStore(t);
   const queue = new IngestQueue(store);
   const items = Array.from({ length: 130 }, (_, i) => input(String(i)));
   const write = store.putIngest.bind(store);
-  let writes = 0;
-  store.putIngest = (rows) => {
-    if (++writes === 2) throw new Error("interrupted");
-    return write(rows);
+  store.putIngest = () => {
+    throw new Error("interrupted");
   };
   await assert.rejects(queue.submit(items), /interrupted/);
   store.putIngest = write;
   const ledger = new IngestLedger(store);
-  const partial = await ledger.read();
-  assert.equal(partial.length, 64);
-  const job = partial[0]!.job;
+  assert.deepEqual(await ledger.read(), []);
+  const job = await queue.submit(items);
   const later = await queue.submit([input("75")]);
   assert.deepEqual(await queue.recover(), [job, later]);
   assert.equal(await queue.submit(items), job);
@@ -263,8 +258,11 @@ it("reports takeovers, rate limits, staged bytes and commit lag to the operation
   const processor: IngestProcessor = {
     price: async () => ({ usd: 0 }),
     async process() {
-      if (!fail) now += 200;
-      else if (fail.message) throw fail;
+      if (!fail) {
+        now += 200;
+        throw new Error("stopped");
+      }
+      if (fail.message) throw fail;
       return Buffer.from("done");
     },
     publish: async () => {},
@@ -313,7 +311,10 @@ it("isolates repeated expiry from healthy neighbours and discards folded output"
     },
     async process(item) {
       processed.push(item.id);
-      if (item.id === "stuck") now += 101;
+      if (item.id === "stuck") {
+        now += 101;
+        throw new Error("stopped");
+      }
       return Buffer.from(item.id);
     },
     async publish(results) {
@@ -360,7 +361,10 @@ it("preserves a third-attempt success when the next item expires", async (t) => 
     async process(item) {
       calls.push(item.id);
       if (item.attempts < 3) throw new Error("temporary");
-      if (item.id === "stalled") now += 101;
+      if (item.id === "stalled") {
+        now += 101;
+        throw new Error("stopped");
+      }
       return Buffer.from(item.id);
     },
     async publish(results) {
@@ -386,23 +390,87 @@ it("preserves a third-attempt success when the next item expires", async (t) => 
   );
 });
 
-it("limits local conversion to four maximum-size result slots", async (t) => {
+it("reads the same number of records at every step, however long the job", async (t) => {
   const store = await localStore(t);
   const queue = new IngestQueue(store);
-  const job = await queue.submit(Array.from({ length: 5 }, (_, i) => input(String(i))));
-  const processor: IngestProcessor = {
-    async price() {
-      return "unknown";
-    },
-    async process(item) {
-      return Buffer.from(item.id);
-    },
-    async publish() {},
+  const read = store.ingestRows.bind(store);
+  let reads: number[] = [];
+  store.ingestRows = async (filter) => {
+    const rows = await read(filter);
+    reads.push(rows.length);
+    return rows;
   };
-  assert.equal((await queue.step(job, processor)).embedded, 4);
-  assert.equal((await queue.step(job, processor)).committed, 4);
-  assert.equal((await queue.step(job, processor)).embedded, 1);
-  assert.equal((await queue.step(job, processor)).committed, 5);
+  const processor: IngestProcessor = {
+    price: async () => "unknown",
+    process: async (item) => Buffer.from(item.id),
+    publish: async () => {},
+  };
+  const run = async (count: number) => {
+    const job = await queue.submit(Array.from({ length: count }, (_, i) => input(`${count}/${i}`)));
+    let steps = 0;
+    const most: number[] = [];
+    for (;;) {
+      reads = [];
+      const { outcome } = await queue.step(job, processor);
+      if (outcome !== "running") break;
+      if (steps++) most.push(reads.reduce((a, b) => a + b, 0));
+    }
+    return { steps, most: Math.max(...most) };
+  };
+  const short = await run(128);
+  const long = await run(512);
+  assert.deepEqual([short.steps, long.steps], [3, 15]);
+  assert.ok(long.most <= short.most, `${long.most} records in a step, not ${short.most}`);
+});
+
+it("deletes results once they are published, replaced or cancelled", async (t) => {
+  const store = await localStore(t);
+  const queue = new IngestQueue(store);
+  const processor: IngestProcessor = {
+    price: async () => "unknown",
+    process: async (item) => Buffer.from(item.id),
+    publish: async () => {},
+  };
+  const waiting = async () => {
+    let files = 0;
+    for await (const _ of localIngestFiles(store.dir).list()) files++;
+    return files;
+  };
+  const job = await queue.submit([input("a"), input("b")], undefined, {});
+  await queue.step(job, processor);
+  assert.equal(await waiting(), 2);
+  await new IngestLedger(store).supersede("default", ["b"]);
+  while ((await queue.step(job, processor)).outcome === "running");
+  assert.equal(await waiting(), 0);
+  const cancelled = await queue.submit([input("c")]);
+  await queue.step(cancelled, processor);
+  assert.equal(await waiting(), 1);
+  await queue.control(cancelled, "cancel");
+  assert.equal(await waiting(), 0);
+});
+
+it("forgets a job a month after it was sent, unless an earlier one is open", async (t) => {
+  const store = await localStore(t);
+  let now = Date.now();
+  const queue = new IngestQueue(store, { now: () => now });
+  const processor: IngestProcessor = {
+    price: async () => "unknown",
+    process: async (item) => Buffer.from(item.id),
+    publish: async () => {},
+  };
+  const run = async (id: string) => {
+    const job = await queue.submit([input(id)], undefined, {});
+    while ((await queue.step(job, processor)).outcome === "running");
+    return job;
+  };
+  const first = await run("first");
+  const open = await queue.submit([input("open")], undefined, {});
+  const kept = await run("kept");
+  now += 31 * 24 * 60 * 60_000;
+  await run("last");
+  await assert.rejects(queue.status(first), { code: "not_found" });
+  assert.equal((await queue.status(kept)).committed, 1);
+  assert.equal((await queue.status(open)).outcome, "running");
 });
 
 async function remoteQueues(t: TestContext) {

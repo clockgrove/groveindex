@@ -20,6 +20,7 @@ import { GroveIndexError, isDamage } from "./errors.ts";
 import { defaultCacheLimit } from "./memory.ts";
 import { queryText } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
+import { ACTIVE, type IngestState, isOpen } from "./ingest-ledger.ts";
 import { LanceCommit } from "./lance-commit.ts";
 import { readLease } from "./lease.ts";
 import type { Retention } from "./hosted/route.ts";
@@ -237,7 +238,7 @@ const SEARCH_EFFORT = 0.9;
 /** A smaller table of a bucket is read whole faster than through an index of ids. */
 const SCALAR_INDEX_ROWS = 1000;
 
-/** How many small files a table of a bucket gathers before they are merged. Each write adds one. */
+/** How many small files a table gathers before they are merged. Each write adds one. */
 const SMALL_FILES = 32;
 
 /** Each write to a folder adds a part to a vector index. A search reads them all, so past this many it is built again. */
@@ -442,6 +443,7 @@ export class LanceStore implements Store {
         num("retryAt"),
         num("createdAt"),
         num("stagedBytes"),
+        num("open"),
         str("error"),
         str("details"),
       ]);
@@ -592,6 +594,7 @@ export class LanceStore implements Store {
     if (name === layout.rowsName) return ["tree", "key", "id", "uri", "path", "sha256"];
     if (name === layout.sourcesName) return ["tree", "path", "origin"];
     if (name === "vectors" || name === "jobs") return ["embedder", "sha256"];
+    if (name === "ingest") return ["job", "sequence", "id", "state", "open"];
     return [];
   }
 
@@ -723,8 +726,8 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Makes the indexes a table of a bucket lacks, and brings the others up to date and merges its
-   * small files once enough of either has gathered. It never deletes a version: a write that was
+   * Makes the indexes a table lacks, and brings the others up to date and merges its small files
+   * once enough of either has gathered. In a bucket it never deletes a version: a write that was
    * interrupted goes back to the one before it.
    */
   private async maintain(
@@ -757,7 +760,7 @@ export class LanceStore implements Store {
     }
     if (!due) return;
     guard();
-    await compact(t, false, 0);
+    await compact(t, false, this.remote ? 0 : undefined);
   }
 
   private mergeColumns(name: string, layout = this.layout): string | string[] {
@@ -783,6 +786,7 @@ export class LanceStore implements Store {
     const t = (await this.table(name, "write")) as Lance.Table;
     const data = this.m.lancedb.makeArrowTable(records, { schema: this.schemas(name) });
     await t.mergeInsert(on).whenMatchedUpdateAll().whenNotMatchedInsertAll().execute(data);
+    if (name === "ingest") return this.maintain(t, name, () => {});
     // Train on the first write. A cache write can outlive an interrupted indexing batch.
     const columns = this.scalarColumns(name);
     if (columns.length === 0) return;
@@ -1327,20 +1331,79 @@ export class LanceStore implements Store {
     return this.stagingRead(() => this.select("ingest", where));
   }
 
-  /** The queue as a whole, without reading what its items hold. */
+  async ingestHead(job: string): Promise<Record<string, unknown> | undefined> {
+    return this.stagingRead(async () => {
+      const t = await this.table("ingest", "read");
+      const [row] = t
+        ? await t
+            .query()
+            .where(`job = ${sqlString(job)}`)
+            .orderBy({ columnName: "sequence", ascending: true })
+            .limit(1)
+            .toArray()
+        : [];
+      return row;
+    });
+  }
+
+  /** Where every item of a job stands, in order. */
+  async ingestStates(job: string): Promise<IngestState[]> {
+    const rows = await this.stagingRead(async () => {
+      const t = await this.table("ingest", "read");
+      if (!t) return [];
+      return t
+        .query()
+        .where(`job = ${sqlString(job)}`)
+        .select([
+          "sequence",
+          "id",
+          "operation",
+          "state",
+          "attempts",
+          "retryAt",
+          "format",
+          "embedder",
+        ])
+        .toArray();
+    });
+    return (rows as IngestState[]).sort((a, b) => a.sequence - b.sequence);
+  }
+
+  async openIngestJobs(): Promise<string[]> {
+    const rows = await this.stagingRead(async () => {
+      const t = await this.table("ingest", "read");
+      return t ? t.query().where("open = 1").select(["job", "sequence"]).toArray() : [];
+    });
+    rows.sort((a, b) => a.sequence - b.sequence);
+    return [...new Set(rows.map((row) => row.job as string))];
+  }
+
+  async forgetIngest(cutoff: number, before: number): Promise<void> {
+    const where = `createdAt < ${cutoff} AND open = 0 AND sequence < ${before}`;
+    const t = await this.stagingRead(() => this.table("ingest", "read"));
+    if (t && (await t.countRows(where))) await this.deleteFrom("ingest", where);
+  }
+
+  /** The queue as a whole, without reading the items that have settled. */
   async ingestBacklog() {
     const states: Record<string, number> = {};
     let oldest: number | undefined;
     let stagedBytes = 0;
     const table = await this.table("ingest", "read");
     if (table) {
-      const rows = table.query().select(["state", "createdAt", "stagedBytes"]);
+      for (const state of ["committed", "failed", "superseded", "cancelled"]) {
+        const count = await table.countRows(`state = '${state}'`);
+        if (count) states[state] = count;
+      }
+      const rows = table
+        .query()
+        .where(`state IN (${sqlList([...ACTIVE])})`)
+        .select(["state", "createdAt", "stagedBytes"]);
       for await (const batch of rows) {
         for (const row of batch) {
           states[row.state] = (states[row.state] ?? 0) + 1;
           stagedBytes += row.stagedBytes;
-          if (["queued", "converting", "embedded"].includes(row.state))
-            oldest = Math.min(oldest ?? row.createdAt, row.createdAt);
+          oldest = Math.min(oldest ?? row.createdAt, row.createdAt);
         }
       }
     }
@@ -1755,10 +1818,12 @@ export class LanceStore implements Store {
     for (let i = 0; i < sequences.length; i += FORGET_BATCH) {
       const records = await this.ingestRows(sequences.slice(i, i + FORGET_BATCH));
       const next = records.map((row) => {
-        const { input: _input, output: _output, ...kept } = JSON.parse(String(row.details ?? "{}"));
+        const { input: _input, ...kept } = JSON.parse(String(row.details ?? "{}"));
+        const change = changes.get(row.sequence as number);
         return {
           ...row,
-          ...changes.get(row.sequence as number),
+          ...change,
+          open: Number(isOpen(change?.state ?? row.state, kept)),
           stagedBytes: 0,
           details: JSON.stringify(kept),
         };
