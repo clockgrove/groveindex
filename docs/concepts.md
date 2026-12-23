@@ -193,7 +193,7 @@ The full-text index and a B-tree on each of these columns are built by the first
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
 | Ingest jobs                    | `job`, `sequence`, `id`, `state`, `open`     |
 
-A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
+A source lookup combines the collection (`tree`) and path. A cache lookup combines the collection, embedder and content hash, then selects the requested view. The same content in two collections is embedded once for each. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
 
 In object storage a write saves its rows and is then done. It updates the indexes only once enough rows wait for it, and a search reads the waiting rows one by one, so every saved document is found at once. Index work that fails or takes more than 10 minutes is dropped without losing the write, and a later write tries again.
 

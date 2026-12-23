@@ -136,7 +136,9 @@ describe("embedder jobs", () => {
     const script = newScript();
     const ledger: string[][] = [];
     script.onPoll = async () => {
-      const found = await store.jobs("jobs@1", [{ sha256: await hashOf("film"), view: "#video" }]);
+      const found = await store.jobs("/t/jobs@1", [
+        { sha256: await hashOf("film"), view: "#video" },
+      ]);
       ledger.push(found.map((j) => j.job));
     };
     await run(store, jobEmbedder(1000, script), sourceOf({ a: [clip("film")] }));
@@ -212,7 +214,7 @@ describe("embedder jobs", () => {
         e.message.includes("unreadable media"),
     );
     assert.deepEqual(
-      await store.jobs("jobs@1", [{ sha256: await hashOf("film"), view: "#video" }]),
+      await store.jobs("/t/jobs@1", [{ sha256: await hashOf("film"), view: "#video" }]),
       [],
     );
     await assert.rejects(run(store, jobEmbedder(1000, script), source));
@@ -273,7 +275,7 @@ describe("embedder jobs", () => {
       .find((r) => r.view === "clip" && r.viewKind === "video");
     assert.deepEqual([...(own!.vectors!.jobs as Float32Array)], [0, 1]);
     assert.deepEqual(
-      await store.jobs("jobs@1", [{ sha256: await hashOf("film"), view: "#video" }]),
+      await store.jobs("/t/jobs@1", [{ sha256: await hashOf("film"), view: "#video" }]),
       [],
     );
   });

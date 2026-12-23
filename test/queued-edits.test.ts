@@ -11,6 +11,7 @@ import { withServerHttp } from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
 import type { FieldValue, FilterTerm } from "../src/store.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { pausedJob } from "./helpers/jobs.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
 import { until } from "./helpers/until.ts";
@@ -34,11 +35,8 @@ async function setup(t: TestContext) {
     // A pause can leave a claim that has to run out first.
     const jobs = await index.jobs({ claimMs: 3_000 });
     /** A job that waits for `resume`. */
-    const queue = async (documents: ReturnType<typeof note> | ReturnType<typeof broken>) => {
-      const { job } = await jobs.submit({ documents });
-      await jobs.control(job, "pause");
-      return job;
-    };
+    const queue = (documents: ReturnType<typeof note> | ReturnType<typeof broken>) =>
+      pausedJob(jobs, documents);
     const run = async (job: string) => {
       await jobs.control(job, "resume");
       return jobs.wait(job);

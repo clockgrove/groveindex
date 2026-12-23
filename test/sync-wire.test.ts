@@ -22,7 +22,7 @@ const documents: SyncDocument[] = [
     passageTitle: "Quillfeather",
     content: {
       sha256: sha256Hex("titled"),
-      views: [{ view: "body", kind: "text", sha256: sha256Hex("body"), text: "plain body" }],
+      views: [{ view: "body", kind: "text", sha256: sha256Hex("plain body"), text: "plain body" }],
     },
   },
   {
@@ -38,7 +38,7 @@ const documents: SyncDocument[] = [
         {
           view: "part",
           kind: "text",
-          sha256: sha256Hex("part"),
+          sha256: sha256Hex("a view about lanterns"),
           text: "a view about lanterns",
         },
       ],
@@ -114,7 +114,9 @@ test("sync through a server keeps the whole provenance", async (t) => {
       text: "traced body",
       content: {
         sha256: sha256Hex("traced"),
-        views: [{ view: "body", kind: "text", sha256: sha256Hex("tbody"), text: "traced body" }],
+        views: [
+          { view: "body", kind: "text", sha256: sha256Hex("traced body"), text: "traced body" },
+        ],
       },
       provenance: {
         via: "mcp",

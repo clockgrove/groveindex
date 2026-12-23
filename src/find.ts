@@ -4,7 +4,7 @@
  * current table with `fresh: false` and writes nothing.
  */
 import { checkDeadline } from "./deadline.ts";
-import { type Embedder, indexedInputs } from "./embedder.ts";
+import { cacheKey, type Embedder, indexedInputs } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   embedderKey,
@@ -796,7 +796,9 @@ export async function storedImageVector(
 ): Promise<Float32Array | undefined> {
   const sha256 = sha256Hex(bytes);
   for (const ix of indexes) {
-    const [cached] = await ix.store.cachedVectors(embedderKey(ix.embedder), [{ sha256, view: "" }]);
+    const [cached] = await ix.store.cachedVectors(cacheKey(ix.tree, ix.embedder), [
+      { sha256, view: "" },
+    ]);
     if (cached) return cached.vec;
   }
   for (const ix of indexes) {

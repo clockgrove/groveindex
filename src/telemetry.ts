@@ -12,12 +12,40 @@ export type Stage = "embed" | "words" | "vectors" | "rows" | "rerank" | "freshne
 
 const rounded = (n: number) => Math.round(n * 1e6) / 1e6;
 
+/** An unexpected error as a log may hold it: its message can quote a document or its id. */
+export interface Failure {
+  error: string;
+  kind?: string;
+  at: string[];
+  cause?: Failure;
+}
+
+export function failureOf(error: unknown, depth = 3): Failure {
+  if (!(error instanceof Error)) return { error: typeof error, at: [] };
+  const code = "code" in error && typeof error.code === "string" ? error.code : undefined;
+  const kind = /\bLanceError\((\w+)\)/.exec(error.message)?.[1] ?? code;
+  return {
+    error: error.name,
+    ...(kind && { kind }),
+    // The stack begins with the message, which can hold lines of its own.
+    at: (error.stack ?? "")
+      .slice((error.stack ?? "").indexOf(error.message) + error.message.length)
+      .split("\n")
+      .filter((line) => /^ {4}at .*:\d+:\d+\)?$/.test(line))
+      .slice(0, 6)
+      .map((line) => line.trim().slice(3)),
+    ...(error.cause !== undefined && depth > 0 && { cause: failureOf(error.cause, depth - 1) }),
+  };
+}
+
 export class Operation {
   readonly startedAt = performance.now();
   hits?: number;
   /** The collections of a find that names several. */
   collections?: string[];
   outcome = "ok";
+  /** What broke, when it was not an error GroveIndex answers with. */
+  failure?: Failure;
   /** Whether nothing else used a store in this process meanwhile, which store counts need. */
   alone = false;
   /** Object-store requests, by kind. */
@@ -93,6 +121,18 @@ export async function operate<T>(op: Operation, work: () => Promise<T>): Promise
       if (made > 0) op.store[kind] = (op.store[kind] ?? 0) + made;
     }
   }
+}
+
+/** The `Server-Timing` header of an operation: its stages, its embedder calls and all of it, in milliseconds. */
+export function serverTiming(op: Operation, ms: number): string {
+  const times = new Map<string, number>();
+  const add = (name: string, seconds: number) =>
+    times.set(name, (times.get(name) ?? 0) + seconds * 1000);
+  for (const { stage, seconds } of op.stages) add(stage, seconds);
+  // A find's embedder calls are its embed stage.
+  if (!times.has("embed")) for (const { seconds } of op.embedding) add("embed", seconds);
+  times.set("total", ms);
+  return [...times].map(([name, dur]) => `${name};dur=${dur.toFixed(1)}`).join(", ");
 }
 
 /** Runs one stage of a find, recording its time. */

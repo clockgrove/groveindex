@@ -3358,7 +3358,10 @@ interface StoreQuery {
   /** Rank by full-text match against `text`. */
   text?: string;
   filter?: FilterTerm[];
-  /** Read the rows' vectors too. Without it, a row may come back with none. */
+  /**
+   * Read what writing the rows again takes: their vectors and `searchText`. Without it, a row may
+   * come back with neither.
+   */
   vectors?: boolean;
   /**
    * Rank without reading what the rows hold: a store may then return only what names each row

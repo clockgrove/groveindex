@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { GetObjectCommand } from "@aws-sdk/client-s3";
-import type { Embedder } from "../src/embedder.ts";
+import { cacheKey, type Embedder } from "../src/embedder.ts";
 import { startOver } from "../src/find.ts";
-import { embedderKey, embedderRecord, refreshTree, VECTOR_TAG } from "../src/indexer.ts";
+import { embedderRecord, refreshTree, VECTOR_TAG } from "../src/indexer.ts";
 import { builtTableName, LanceStore, rowsTableName, sourcesTableName } from "../src/lance-store.ts";
 import { s3Root } from "../src/lease.ts";
 import { LocalIndex } from "../src/local.ts";
@@ -151,7 +151,7 @@ for (const segmented of [false, true]) {
     const writer = await f.open();
     const bytes = Uint8Array.of(1);
     const key = { sha256: sha256Hex(bytes), view: VECTOR_TAG.video };
-    const ek = embedderKey(embedder);
+    const ek = cacheKey("t", embedder);
     const pending = await f.interrupt("vectors", () =>
       refreshTree({
         store: writer,

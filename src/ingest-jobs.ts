@@ -58,7 +58,7 @@ import {
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import { several } from "./several.ts";
 import type { CachedVector, FieldValue, Fields, Row, SourceRow, Store } from "./store.ts";
-import { operate, Operation, operation } from "./telemetry.ts";
+import { failureOf, operate, Operation, operation } from "./telemetry.ts";
 import { heardOtherwise, hearing, markOf, type Transcriber } from "./transcriber.ts";
 
 /** Bumped when a staged result's layout or the conversion of a document changes. */
@@ -184,8 +184,8 @@ type Output = {
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value));
 const decode = <T>(bytes: Uint8Array) => JSON.parse(Buffer.from(bytes).toString()) as T;
 
-const spanName = (key: string, versions: object) =>
-  `spans/${sha256Hex(JSON.stringify([key, versions]))}`;
+const spanName = (collection: string, key: string, versions: object) =>
+  `spans/${sha256Hex(JSON.stringify([collection, key, versions]))}`;
 
 /** The sources as they stand once every open item commits, so a resend is compared with its last state. */
 function pendingView(store: Store, open: IngestItem[]): Store {
@@ -634,6 +634,7 @@ export class IngestJobs {
       if (op) {
         op.outcome = reason.code;
         op.pauses++;
+        if (!(error instanceof GroveIndexError)) op.failure = failureOf(error);
       }
     }
     // A control or a resend during the step asked for another look at once.
@@ -771,7 +772,7 @@ export class IngestJobs {
     );
     if (spans.length > 1) {
       for (const { key, views } of spans) {
-        const name = spanName(key, this.versions);
+        const name = spanName(tree, key, this.versions);
         kept.push(name);
         const done = await this.o.files.load(name);
         if (done) {
