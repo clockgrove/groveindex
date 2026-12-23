@@ -31,7 +31,7 @@ import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
 import type { Fields } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
-import { carried, type Operation, operation, recordTableRequests } from "./telemetry.ts";
+import { carried, operate, Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
 export type Mcp = {
@@ -262,6 +262,9 @@ export class Tenant {
    */
   private tend() {
     const pause = () => this.stopped || this.waiting > 0;
+    // An operation of its own, so that a search beside it does not count its requests.
+    const tended = (index: LocalIndex, o: Parameters<LocalIndex["tend"]>[0]) =>
+      operate(new Operation(), () => index.tend(o));
     for (const index of this.indexes.values()) {
       if (!(index instanceof LocalIndex) || !index.leasedStore) continue;
       let due = false;
@@ -270,7 +273,7 @@ export class Tenant {
         due = true;
         const work = () => {
           due = false;
-          return index.tend({ written: true, pause });
+          return tended(index, { written: true, pause });
         };
         // The write stands. What goes wrong here, a later one does.
         this.queued(work, index).then(
@@ -295,7 +298,8 @@ export class Tenant {
         let left = false;
         // A refusal, as while another server is the writer, waits for the next look.
         for (const index of kept.values())
-          left = (await this.queued(() => index.tend({ pause }), index).catch(() => false)) || left;
+          left =
+            (await this.queued(() => tended(index, { pause }), index).catch(() => false)) || left;
         if (!this.stopped) again(left ? 0 : REMOVAL_LOOK_MS);
       }, ms);
       this.erasing.unref();

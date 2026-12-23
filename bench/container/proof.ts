@@ -192,6 +192,8 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     what: string,
     when: (over: () => boolean) => Promise<unknown>,
     write: () => Promise<unknown>,
+    /** Whether the kill fell where it should, asked before the server writes again. */
+    fell: () => Promise<boolean> = async () => true,
   ): Promise<boolean> => {
     let over = false;
     let failed: unknown;
@@ -210,12 +212,15 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     const killedAt = Date.now();
     await o.kill();
     await writing;
-    if (!failed) log(`The kill in ${what} came as it was answered.`);
+    const counts = await fell();
+    if (!counts) log(`The kill in ${what} came too early or too late.`);
+    else if (!failed) log(`The kill in ${what} came after the answer.`);
     await recovered(killedAt);
     const next = ++version;
     await send(ids, next, () => put(ids, next));
     await expected.check(client);
     const took = (Date.now() - killedAt) / 1000;
+    if (!counts) return false;
     back.push(took);
     moments.push(what);
     log(`Killed in ${what}: nothing lost, and it wrote again after ${took.toFixed(1)} s.`);
@@ -241,17 +246,45 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
       }
     };
   };
+  /** The version of the rows that the server's record names, or "pending" while a write is unfinished. */
+  const recorded = async () => {
+    const name = (await o.names()).find((name) => name.endsWith("/checkpoint.json"));
+    // The first write makes the table, as its first version.
+    if (!name) return 1;
+    const { versions, pending } = JSON.parse((await o.read(name)).toString()) as {
+      versions: Record<string, { version: number }>;
+      pending?: unknown;
+    };
+    const rows = Object.keys(versions).find((table) => table.startsWith("rows_"));
+    return pending ? "pending" : versions[rows!]!.version;
+  };
+  /** Whether a kill left the next write recorded, as one more version, and the upkeep after it not. */
+  const upkeepCut = async () => {
+    // What an earlier write left to do is over once the record stands still.
+    let last: number | "pending" = "pending";
+    for (;;) {
+      const now = await recorded();
+      if (now !== "pending" && now === last) break;
+      last = now;
+      await sleep(1_000);
+    }
+    const written = last + 1;
+    return async () => (await recorded()) === written;
+  };
+  const writeCut = async () => (await recorded()) === "pending";
   // The first write builds the indexes. Later ones do it only once more than 1,000 rows wait.
   await until(async (attempt) => {
+    const cut = await upkeepCut();
     const seen = await appears("/_indices/");
     const next = ++version;
     const some = attempt ? Array.from({ length: 60 }, (_, i) => `note-${i}`) : ids;
     const parts = attempt ? 18 : 3;
-    return once("an index build", seen, async () => {
+    const write = async () => {
       await expected.write(some, next, () => client.put(some.map((id) => note(id, next, parts))));
       // The server answers first and builds after it.
       await sleep(10_000);
-    });
+    };
+    return once("an index build", seen, write, cut);
   }, "an index build");
   // A write adds one file to the rows and is then answered. A second new one comes from a merge, which
   // goes on to write the indexes. The server is killed once at each of the two steps.
@@ -261,39 +294,49 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
   ] as const)
     await until(
       async () => {
+        const cut = await upkeepCut();
         const seen = await appears(part, times);
         const next = ++version;
-        return once(what, seen, async () => {
-          // A note of its own each time: a file whose rows are all replaced goes without a merge.
-          const own = [`note-${next + 100}`];
-          await expected.write(own, next, () => put(own, next));
-          await sleep(5_000);
-        });
+        return once(
+          what,
+          seen,
+          async () => {
+            // A note of its own each time: a file whose rows are all replaced goes without a merge.
+            const own = [`note-${next + 100}`];
+            await expected.write(own, next, () => put(own, next));
+            await sleep(5_000);
+          },
+          cut,
+        );
       },
       what,
       40,
     );
   for (let kill = 0; kill < kills; kill++)
-    await until((attempt) => {
-      const next = ++version;
-      return once(
-        "a write",
-        () => sleep(randomInt(20, 3_000 / (attempt + 1))),
-        () => expected.write(ids, next, () => put(ids, next)),
-      );
-    }, "a write");
+    await until(
+      (attempt) => {
+        const next = ++version;
+        return once(
+          "a write",
+          () => sleep(randomInt(20, 3_000 / (attempt + 1))),
+          () => expected.write(ids, next, () => put(ids, next)),
+          writeCut,
+        );
+      },
+      "a write",
+      20,
+    );
   await until(async () => {
     const next = ++version;
     // Two in one file: a file whose rows are all removed goes without a list of them.
     const two = ["note-8", "note-9"];
     await send(two, next, () => put(two, next));
     const seen = await appears("/_deletions/");
-    return once("a removal", seen, () =>
-      expected.write(["note-9"], 0, () => client.remove(["note-9"])),
-    );
+    const remove = () => expected.write(["note-9"], 0, () => client.remove(["note-9"]));
+    return once("a removal", seen, remove, writeCut);
   }, "a removal");
   const longest = Math.max(...back);
-  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a removal). No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
+  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a removal). Each cut the work short, as the record in the bucket showed. No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
 }
 
 /**
