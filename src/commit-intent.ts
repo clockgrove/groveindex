@@ -12,7 +12,13 @@ import {
 } from "./index-format.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type S3Lease, s3Root } from "./lease.ts";
-import { dropS3Object, listS3Objects, putS3Object, readS3Object } from "./s3-request.ts";
+import {
+  dropS3Object,
+  listS3Objects,
+  putS3Object,
+  readS3Object,
+  refusedForPace,
+} from "./s3-request.ts";
 
 const maxBytes = 64 * 1024 * 1024;
 const head = "_groveindex/checkpoint.json";
@@ -201,7 +207,6 @@ export class CommitJournal {
   private readonly readFormat?: () => Promise<IndexFormat | undefined>;
   private readonly restored?: (name: string) => void;
   private etag?: string;
-  private writtenAt = 0;
   private active = false;
   private epoch = 0;
   /** The record as the last call left it, while every table is known to be as it says. */
@@ -240,8 +245,6 @@ export class CommitJournal {
       const { bytes, ETag } = await this.get(head, maxBytes);
       const value = checkpoint.parse(JSON.parse(bytes.toString()));
       if (value.epoch > this.epoch) throw new Error("Stale lease epoch");
-      // Object stores take about one write a second to a key, and another writer may just have made one.
-      if (ETag !== this.etag) this.writtenAt = Date.now();
       this.etag = ETag;
       return value;
     } catch (error) {
@@ -265,10 +268,16 @@ export class CommitJournal {
   }
 
   private async save(state: Checkpoint) {
-    const wait = this.writtenAt + 1_001 - Date.now();
-    if (wait > 0) await sleep(wait);
-    this.etag = await this.put(head, state, this.etag);
-    this.writtenAt = Date.now();
+    for (let wait = 1_001; ; wait *= 2) {
+      try {
+        this.etag = await this.put(head, state, this.etag);
+        return;
+      } catch (error) {
+        // Some stores take one write a second to a key. A refused one changed nothing.
+        if (!refusedForPace(error) || wait > 5_000) throw error;
+      }
+      await sleep(wait);
+    }
   }
 
   private async inspect<T>(name: string, read: (table: Table) => Promise<T>): Promise<T> {

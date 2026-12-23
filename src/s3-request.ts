@@ -41,6 +41,10 @@ class Dropped extends GroveIndexError {
 const status = (error: unknown) =>
   error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
 
+/** The store refused a request because too many came at once, and did nothing with it. */
+export const refusedForPace = (error: unknown) =>
+  status(error) === 429 || (error instanceof S3ServiceException && error.name === "SlowDown");
+
 /** Sends one request. `closed` ends it for good; a lost connection or a timeout throws `Dropped`. */
 async function once<T>(run: (signal: AbortSignal) => Promise<T>, closed?: AbortSignal): Promise<T> {
   const timeout = AbortSignal.timeout(requestMs);

@@ -15,7 +15,8 @@ const steps: CommitStep[] = ["rows", "sources"].map((table) => ({
 }));
 
 async function setup(t: TestContext) {
-  const { bucket, endpoint, region, credentials, puts, collide } = await startConditionalS3(t);
+  const s3 = await startConditionalS3(t);
+  const { bucket, endpoint, region, credentials, puts, collide } = s3;
   const options = {
     endpoint,
     region,
@@ -56,6 +57,7 @@ async function setup(t: TestContext) {
     sources,
     puts,
     collide,
+    refuse: s3.refuse,
     unblock: (Key: string) =>
       client.send(
         new PutObjectCommand({
@@ -155,6 +157,29 @@ test("takeover finishes a half-applied intent and restores late Lance commits", 
   const writes = f.puts.filter((p) => p.key.endsWith("checkpoint.json"));
   assert.equal(writes[0]!.ifNoneMatch, "*");
   assert.ok(writes.slice(1).every((p) => p.ifMatch && p.status === 200));
+});
+
+test("saves the record at once, and again after a wait when the store refuses it for its pace", {
+  timeout: 30_000,
+}, async (t) => {
+  const f = await setup(t);
+  const db = await f.open();
+  const writer = f.journal(db, f.lease(), async (step, guard) => merge(db, step, guard));
+  await writer.commit(steps);
+  let began = Date.now();
+  for (let i = 0; i < 3; i++) await writer.commit(steps, "held");
+  assert.ok(Date.now() - began < 3_000, "six saves do not wait a second each");
+  f.refuse("checkpoint.json", 2);
+  began = Date.now();
+  await writer.commit(steps, "held");
+  assert.ok(Date.now() - began >= 3_000);
+  assert.equal((await f.read()).pending, undefined);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [6, 6]);
+  f.refuse("checkpoint.json", 9);
+  await assert.rejects(writer.commit(steps, "held"), { name: "TooManyRequests" });
+  // The intent never landed, so nothing was written.
+  assert.equal((await f.read()).pending, undefined);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [6, 6]);
 });
 
 test("failed conditional renewal drops the lease before either Lance table changes", {

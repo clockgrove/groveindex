@@ -31,6 +31,7 @@ export async function startConditionalS3(t: TestContext) {
   let matches: ((key: string) => boolean) | undefined;
   let putting: ((key: string) => void) | undefined;
   const cuts: Cut[] = [];
+  const refusals: { key: string; times: number }[] = [];
   let waiting: { key: string; release: (paired: boolean) => void } | undefined;
 
   async function pair(key: string) {
@@ -86,6 +87,13 @@ export async function startConditionalS3(t: TestContext) {
     if (dropped?.when === "before") return void res.destroy();
     if (req.method !== "PUT") return forward(req, res, !!dropped);
     putting?.(`/${key}`);
+    const refusal = refusals.find((r) => r.times > 0 && key.endsWith(r.key));
+    if (refusal) {
+      refusal.times--;
+      req.resume();
+      res.writeHead(429, { "content-type": "application/xml" });
+      return void res.end("<Error><Code>TooManyRequests</Code><Message>Slow</Message></Error>");
+    }
     const ifNoneMatch = req.headers["if-none-match"];
     const ifMatch = req.headers["if-match"];
     res.once("finish", () => puts.push({ key, ifNoneMatch, ifMatch, status: res.statusCode }));
@@ -147,6 +155,10 @@ export async function startConditionalS3(t: TestContext) {
     /** Drops the connection of the next `times` requests of this method for keys that end in `key`. */
     drop(method: string, key: string, when: Cut["when"], times = 1) {
       cuts.push({ method, key, when, times });
+    },
+    /** Refuses the next `times` PUTs of keys that end in `key`, as R2 does when they come too fast. */
+    refuse(key: string, times: number) {
+      refusals.push({ key, times });
     },
     /** Calls back with the path of each object as its PUT arrives. */
     onPut(seen: typeof putting) {
