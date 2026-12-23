@@ -362,6 +362,9 @@ export async function* pages({ store, filter }: Searched, fields: Fields): Async
   }
 }
 
+const ranked = (store: Store, query: StoreQuery) =>
+  staged(query.vector ? "vectors" : "words", () => store.query(query));
+
 async function rankStore(
   s: Searched,
   rankings: Ranking[],
@@ -370,11 +373,7 @@ async function rankStore(
 ): Promise<Hit[][]> {
   if (!s.filter.some((t) => versionOrder(t, fields))) {
     return Promise.all(
-      rankings.map(({ query }) =>
-        staged(query.vector ? "vectors" : "words", () =>
-          s.store.query({ ...query, filter: s.filter }),
-        ),
-      ),
+      rankings.map(({ query }) => ranked(s.store, { ...query, filter: s.filter })),
     );
   }
   // Rank only matching keys so rejected versions never consume the ranking's pool.
@@ -384,7 +383,7 @@ async function rankStore(
     const filter: FilterTerm[] = [{ field: "key", op: "in", value: page.map((h) => h.row.key) }];
     await Promise.all(
       rankings.map(async ({ query }, i) => {
-        const hits = await s.store.query({ ...query, filter, limit: page.length });
+        const hits = await ranked(s.store, { ...query, filter, limit: page.length });
         const list = lists[i] as Hit[];
         list.push(...hits);
         observePool?.(list.length);

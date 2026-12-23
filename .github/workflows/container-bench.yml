@@ -9,6 +9,11 @@ on:
       documents:
         description: Documents in the collection
         default: "100000"
+      images:
+        description: The images to measure. The slim one embeds through AI Gateway, which needs credits
+        type: choice
+        options: [full slim, full, slim]
+        default: full slim
       remove_only:
         description: Only remove what an earlier run left deployed
         type: boolean
@@ -30,6 +35,7 @@ jobs:
     timeout-minutes: 350
     env:
       DOCUMENTS: ${{ inputs.documents }}
+      IMAGES: ${{ inputs.images }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
@@ -72,8 +78,9 @@ jobs:
       - name: Build the collections
         if: ${{ !inputs.remove_only }}
         run: |
-          node bench/container/build.ts --image full --documents "$DOCUMENTS" --models "$RUNNER_TEMP/models"
-          node bench/container/build.ts --image slim --documents "$DOCUMENTS"
+          for image in $IMAGES; do
+            node bench/container/build.ts --image "$image" --documents "$DOCUMENTS" --models "$RUNNER_TEMP/models"
+          done
           rm -r "$RUNNER_TEMP/models"
 
       - name: Build the server's images
@@ -82,7 +89,7 @@ jobs:
 
       - name: Measure each container size
         if: ${{ !inputs.remove_only }}
-        run: node bench/container/run.ts --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+        run: node bench/container/run.ts --images "$IMAGES" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Show the rows
         if: always() && !inputs.remove_only

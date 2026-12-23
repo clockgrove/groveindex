@@ -145,6 +145,7 @@ async function main() {
       documents: { type: "string", default: String(DOCUMENTS) },
       queries: { type: "string", default: "200" },
       wakes: { type: "string", default: "5" },
+      images: { type: "string", default: "full slim" },
       out: { type: "string" },
       remove: { type: "boolean", default: false },
     },
@@ -152,6 +153,7 @@ async function main() {
   const [documents, count, wakes] = [values.documents, values.queries, values.wakes].map(
     Number,
   ) as [number, number, number];
+  const images = values.images.split(" ") as Image[];
   const account = required("CLOUDFLARE_ACCOUNT_ID");
   const token = required("CLOUDFLARE_API_TOKEN");
   const dir = await mkdtemp(join(tmpdir(), "container-bench-"));
@@ -363,7 +365,7 @@ async function main() {
     );
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
-    for (const kind of ["full", "slim"] as const) {
+    for (const kind of images) {
       for (const size of SIZES[kind]) {
         await deploy(kind, size);
         await ready();
@@ -392,7 +394,7 @@ async function main() {
     say("");
     say("| Image | Size | From sleep p50 | Worst | After `warm` p50 | Worst |");
     say("| --- | --- | --- | --- | --- | --- |");
-    for (const kind of ["full", "slim"] as const) {
+    for (const kind of images) {
       const named = smallest(rows, kind);
       if (!named)
         say(`No size meets ${CEILING_MS} ms for the ${kind} image; measured on the first.`);

@@ -1,8 +1,9 @@
 /**
  * Prepares the bench's Cloudflare account: creates its bucket if missing and writes the settings the
  * later steps read to `$GITHUB_ENV`. R2 takes an API token as S3 credentials: the token's id is the
- * access key, and the SHA-256 of its value is the secret key. It also embeds one word through the
- * AI Gateway, so a token or gateway that cannot do that stops the run here.
+ * access key, and the SHA-256 of its value is the secret key. When `IMAGES` names the slim image, it
+ * also embeds one word through the AI Gateway, so a token or gateway that cannot do that stops the
+ * run here.
  */
 import { createHash } from "node:crypto";
 import { appendFile } from "node:fs/promises";
@@ -54,6 +55,15 @@ export async function prepare(
     throw new Error(`Reading the bucket failed with ${found.failure}: the token needs R2 edit`);
   }
 
+  const settings = {
+    BENCH_REMOTE_BUCKET: BUCKET,
+    BENCH_REMOTE_ENDPOINT: `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    BENCH_REMOTE_REGION: "auto",
+    AWS_ACCESS_KEY_ID: id,
+    AWS_SECRET_ACCESS_KEY: createHash("sha256").update(token).digest("hex"),
+  };
+  if (env.IMAGES !== undefined && !env.IMAGES.split(" ").includes("slim")) return settings;
+
   const model = `@cf/${HOSTED.vendor}/${HOSTED.model}`;
   const gateway = { "cf-aig-gateway-id": env.CLOUDFLARE_GATEWAY_ID as string };
   const embedded = await call(`${account}/ai/run/${model}`, { text: ["lantern"] }, gateway);
@@ -63,13 +73,7 @@ export async function prepare(
     );
   }
 
-  return {
-    BENCH_REMOTE_BUCKET: BUCKET,
-    BENCH_REMOTE_ENDPOINT: `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-    BENCH_REMOTE_REGION: "auto",
-    AWS_ACCESS_KEY_ID: id,
-    AWS_SECRET_ACCESS_KEY: createHash("sha256").update(token).digest("hex"),
-  };
+  return settings;
 }
 
 if (import.meta.main) {
