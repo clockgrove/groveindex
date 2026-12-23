@@ -87,6 +87,8 @@ interface GroveIndexClientOptions {
   embedder?: Embedder;
   /** Further spaces after `embedder`; with `embedder`, the caller's spaces must equal the server's. */
   spaces?: Embedder[];
+  /** false: a find whose query leaves `embedQuery` out asks the server to embed none of it; true when absent. */
+  embedWords?: boolean;
 }
 ```
 
