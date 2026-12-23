@@ -11,6 +11,7 @@ import {
   verifyFormatCreation,
 } from "./index-format.ts";
 import { GroveIndexError } from "./errors.ts";
+import { halfMade } from "./half-made.ts";
 import { type S3Lease, s3Root } from "./lease.ts";
 import { dropS3Object, listS3Objects, putS3Object, readS3Object } from "./s3-request.ts";
 
@@ -292,7 +293,12 @@ export class CommitJournal {
 
   private async current(name: string) {
     if (!(await capped(this.lease.stepMs, () => this.db.tableNames())).includes(name)) return 0;
-    return this.inspect(name, (t) => capped(this.lease.stepMs, () => t.version()));
+    try {
+      return await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.version()));
+    } catch (error) {
+      if (await halfMade(error, name, this.root)) return 0;
+      throw error;
+    }
   }
 
   private async mutate<T>(run: (guard: () => number) => Promise<T>) {

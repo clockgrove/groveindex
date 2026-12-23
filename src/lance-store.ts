@@ -11,6 +11,8 @@
 import { randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
 import { cachePrefix } from "./embedder.ts";
+import { halfMade } from "./half-made.ts";
+import { s3Root } from "./lease.ts";
 import { checkDeadline, publishChanges, readStart } from "./deadline.ts";
 import { fingerprint, type Removal, type RemovalStatus, removalStatus } from "./removal.ts";
 import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/promises";
@@ -645,7 +647,14 @@ export class LanceStore implements Store {
     if (this.remote && names.includes(FORMAT_TABLE))
       return this.look(FORMAT_TABLE, async () => {
         await this.latest(FORMAT_TABLE);
-        return checkFormat(await this.connection(), false, this.tables);
+        try {
+          return await checkFormat(await this.connection(), false, this.tables);
+        } catch (error) {
+          // The first write makes this table before any other.
+          const { cause } = error as Error;
+          if (names.length === 1 && (await this.halfMade(cause, FORMAT_TABLE))) return undefined;
+          throw error;
+        }
       });
     if (names.includes(FORMAT_TABLE))
       return checkFormat(await this.connection(), mode !== "read", this.tables);
@@ -771,12 +780,29 @@ export class LanceStore implements Store {
       if (this.tables.has(common)) this.look(common, () => this.latest(common)).catch(() => {});
     await this.guard(mode);
     checkDeadline();
-    if ((await this.tableNames()).includes(name)) return open();
+    if ((await this.tableNames()).includes(name))
+      try {
+        return await open();
+      } catch (error) {
+        if (mode === "write") throw error;
+        // Its writer may have gone on since: then the table opens now.
+        if (!(await this.halfMade(error, name))) return await open();
+      }
     checkDeadline();
     this.tables.delete(name);
     if (name === this.layout.rowsName) this.stored.clear();
     if (mode === "write") throw new Error("Remote creation requires a commit intent");
     return undefined;
+  }
+
+  private async halfMade(error: unknown, name: string): Promise<boolean> {
+    if (!this.remote) return false;
+    const root = s3Root(this.dir, this.storageOptions ?? {});
+    try {
+      return await halfMade(error, name, root);
+    } finally {
+      root.client.destroy();
+    }
   }
 
   private scalarColumns(name: string, layout = this.layout): string[] {
@@ -858,7 +884,13 @@ export class LanceStore implements Store {
     const { table: name, kind, payload } = step;
     const db = await this.connection();
     // An interrupted write can have made the table already.
-    if (kind === "create" && (await db.tableNames()).includes(name)) return false;
+    if (kind === "create" && (await db.tableNames()).includes(name))
+      try {
+        (await db.openTable(name)).close();
+        return false;
+      } catch (error) {
+        if (!(await this.halfMade(error, name))) throw error;
+      }
     if (name === FORMAT_TABLE) return applyFormat(db, step, guard);
     // Another collection can take over this tenant while the original batch is pending.
     const layout = origin ? tableLayout(origin) : this.layout;
