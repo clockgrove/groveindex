@@ -150,7 +150,7 @@ export async function loaded(o: Deployed, documents = 100): Promise<string> {
   return `Load: ${documents} notes, submitted after ${submitted}, all committed after ${(whole / 1000).toFixed(1)} s, ${Math.round(whole / documents)} ms for each.`;
 }
 
-/** Kills the server in an index build, in a merge of files, in writes at chance moments and in a removal. Its index must be new. */
+/** Kills the server in an index build, in a merge of files, in writes at chance moments, in a patch and in a removal. Its index must be new. */
 export async function killed(o: Deployed, kills = 5): Promise<string> {
   const { client, log = console.log } = o;
   const expected = new Expected();
@@ -326,6 +326,20 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
       "a write",
       20,
     );
+  await until(
+    async (attempt) => {
+      const next = ++version;
+      await send(ids, next, () => put(ids, next));
+      return once(
+        "a patch",
+        () => sleep(randomInt(20, 3_000 / (attempt + 1))),
+        () => expected.patch(ids, next, (fields) => client.patch(ids, fields)),
+        writeCut,
+      );
+    },
+    "a patch",
+    20,
+  );
   await until(async () => {
     const next = ++version;
     // Two in one file: a file whose rows are all removed goes without a list of them.
@@ -336,7 +350,7 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     return once("a removal", seen, remove, writeCut);
   }, "a removal");
   const longest = Math.max(...back);
-  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a removal). Each cut the work short, as the record in the bucket showed. No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
+  return `Kills: ${moments.length} (${kills} in a write, one in an index build, two in a merge, one in a patch, one in a removal). Each cut the work short, as the record in the bucket showed. No answered write was lost. The server wrote again after ${longest.toFixed(1)} s at most.`;
 }
 
 /**
