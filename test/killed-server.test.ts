@@ -9,7 +9,7 @@ import type { LocalIndexOptions } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { bearer } from "./helpers/access.ts";
+import { bearer, configFile } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
@@ -104,8 +104,12 @@ async function killedAgainAndAgain(
   const expected = new Expected();
   let version = 0;
   let answered = 0;
+  let patching = false;
+  let cut = 0;
+  const config = await configFile({ fields: { group: "string" } });
+  const settings = [...flags, "--collection", "a", "--config", config];
   for (let kill = 0; kill <= kills; kill++) {
-    const { url, child, closed } = await serveProcess(t, [...flags, "--collection", "a"], env);
+    const { url, child, closed } = await serveProcess(t, settings, env);
     const remote = new GroveIndexClient({ url, collection: "a", key: bearer });
     await expected.check(remote);
     if (kill === kills) break;
@@ -120,6 +124,10 @@ async function killedAgainAndAgain(
         const ids = [`note-${v % IDS}`, `note-${(v + 1) % IDS}`];
         await expected.write(ids, v, () => send(() => remote.put(ids.map((id) => note(id, v)))));
         writing.resolve();
+        answered++;
+        patching = true;
+        await expected.patch(ids, v, (fields) => send(() => remote.patch(ids, fields)));
+        patching = false;
         answered++;
         if (v % 3 === 0) {
           const id = `note-${(v + 2) % IDS}`;
@@ -148,9 +156,11 @@ async function killedAgainAndAgain(
     child.kill("SIGKILL");
     await closed;
     await ended;
+    if (patching) cut++;
+    patching = false;
   }
   assert.ok(answered >= kills);
-  t.diagnostic(`${kills} kills, ${answered} answered writes`);
+  t.diagnostic(`${kills} kills, ${answered} answered writes, ${cut} patches cut short`);
 }
 
 type S3 = Awaited<ReturnType<typeof startConditionalS3>>;

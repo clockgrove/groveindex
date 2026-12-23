@@ -55,6 +55,8 @@ export interface Embedder {
   readonly dimension: number;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
+  /** True when a hosted space embeds a search's words with a local copy of its model: they go nowhere and cost nothing. */
+  readonly localQueries?: boolean;
   readonly localEndpoint?: LocalEndpoint;
   /** What the embedder takes; when absent, the inputs whose methods it has. */
   readonly inputs?: readonly EmbedderInput[];
@@ -110,6 +112,9 @@ export function cosine(a: ArrayLike<number>, b: ArrayLike<number>): number {
   }
   return na === 0 || nb === 0 ? 0 : d / Math.sqrt(na * nb);
 }
+
+/** Whether embedding a search's words in this space sends them to a paid service. */
+export const paidWords = (e: Embedder): boolean => e.paid === true && e.localQueries !== true;
 
 /** The key a space is stored and cached under: its id and revision. */
 export const embedderKey = (e: Embedder): string => `${e.id}@${e.revision}`;

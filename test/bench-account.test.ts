@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUCKET, prepare } from "../bench/container/account.ts";
 
-const EMBED = "POST /accounts/acct/ai/run/@cf/qwen/qwen3-embedding-0.6b";
+const EMBED = "POST /accounts/acct/ai/run/@cf/baai/bge-base-en-v1.5";
 const env = {
   CLOUDFLARE_API_TOKEN: "abc",
   CLOUDFLARE_ACCOUNT_ID: "acct",

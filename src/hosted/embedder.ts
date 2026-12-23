@@ -143,6 +143,10 @@ class Hosted implements HostedEmbedder {
   readonly dimension: number;
   readonly passageModel = CHARACTERS;
   readonly paid = true;
+  localQueries?: boolean;
+  embedQueries?: (texts: string[]) => Promise<Float32Array[]>;
+  ready?: () => boolean;
+  warm?: () => Promise<void>;
   readonly inputs: EmbedderInput[];
   readonly hosted: HostedDescriptor;
   readonly countTokens?: (text: string) => number;
@@ -577,6 +581,14 @@ class Hosted implements HostedEmbedder {
         : { requestHandler: this.#seam.requestHandler }),
     });
   }
+}
+
+/** Has a search's words embedded by a local copy of the hosted model, loaded on `warm` or first use. */
+export function embedQueriesHere(
+  embedder: Embedder,
+  model: Pick<Required<Embedder>, "embedQueries" | "ready" | "warm">,
+): void {
+  if (embedder instanceof Hosted) Object.assign(embedder, model, { localQueries: true });
 }
 
 /** A hosted embedder: its key comes from the named environment variable, its client is built on first use. */
