@@ -1,0 +1,299 @@
+/** Which local reranker, reading how much, puts the right document and passage first. */
+import { appendFile, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
+import { join } from "node:path";
+import { parseArgs } from "node:util";
+import { syncSource } from "../../src/contract.ts";
+import type { IndexHit } from "../../src/contract.ts";
+import { folderSource } from "../../src/folder.ts";
+import {
+  BGE_MANIFEST,
+  CLAP_MANIFEST,
+  MODEL_MANIFEST,
+  type ModelManifest,
+  RERANKER_MANIFEST,
+  TEXT_MANIFEST,
+} from "../../src/model-manifest.ts";
+import { defaultModelsDir } from "../../src/paths.ts";
+import { type Reranker, RERANK_LIMIT } from "../../src/rerank.ts";
+import { setupModel } from "../../src/setup.ts";
+import { sha256Hex } from "../../src/source.ts";
+import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
+import { loadReranker, loadTextModel } from "../../src/text-model.ts";
+import { mean, percentile, reciprocalRank } from "../metrics.ts";
+import { holds, letters, matches, type Query } from "./metrics.ts";
+import candidates from "./rerankers.json" with { type: "json" };
+import { corpus, prepare } from "./run.ts";
+
+/** A question, the documents that answer it, and whether a hit is the place that does. */
+interface Question {
+  query: string;
+  ids: string[];
+  place(hit: IndexHit): boolean;
+}
+
+/** Whether a passage holds a part of an answer: 50 letters of it in a row, or all of a shorter one. */
+export function touches(text: string, answers: string[]): boolean {
+  const read = letters(text);
+  return answers.some((answer) => {
+    const wanted = letters(answer);
+    if (wanted.length <= 50) return wanted !== "" && read.includes(wanted);
+    for (let at = 0; at + 50 <= wanted.length; at += 5)
+      if (read.includes(wanted.slice(at, at + 50))) return true;
+    return false;
+  });
+}
+
+const wikipedia = (rows: { query: string; id: string; answers: string[] }[]): Question[] =>
+  rows.map(({ query, id, answers }) => ({
+    query,
+    ids: [id],
+    place: (hit) => hit.id === id && touches(hit.text ?? "", answers),
+  }));
+
+const documents = (rows: Query[]): Question[] =>
+  rows.map(({ query, answers }) => ({
+    query,
+    ids: [...new Set(answers.map((a) => a.id))],
+    place: (hit) => answers.some((a) => a.id === hit.id && matches(hit.anchor, a.anchor)),
+  }));
+
+/** The questions about every second document choose; the others report. */
+function halves(questions: Question[]) {
+  const ids = [...new Set(questions.map((q) => q.ids[0]!))].sort();
+  return questions.map((q) => (ids.indexOf(q.ids[0]!) % 2 === 0 ? "choosing" : "reporting"));
+}
+
+/** Any cross-encoder transformers.js runs, with the tokens its own tokenizer puts around a pair. */
+async function loadCandidate(modelsDir: string, manifest: ModelManifest): Promise<Reranker> {
+  const tjs = await import("@huggingface/transformers");
+  const dir = join(modelsDir, manifest.id);
+  const tokenizer = await tjs.AutoTokenizer.from_pretrained(dir, { local_files_only: true });
+  const model = await tjs.AutoModelForSequenceClassification.from_pretrained(dir, {
+    local_files_only: true,
+    dtype: "q8",
+    device: "cpu",
+    session_options: {
+      intraOpNumThreads: Math.min(4, availableParallelism()),
+      interOpNumThreads: 1,
+    },
+  });
+  return async (query, texts) => {
+    const inputs = tokenizer(new Array(texts.length).fill(query), {
+      text_pair: texts,
+      padding: true,
+      truncation: true,
+      max_length: 512,
+    });
+    const { logits } = await model(inputs);
+    return Array.from(logits.data as Float32Array);
+  };
+}
+
+/** Scores passages of like length together, ten at a time. */
+const batched =
+  (score: Reranker): Reranker =>
+  async (query, texts) => {
+    const order = [...texts.keys()].sort((a, b) => texts[a]!.length - texts[b]!.length);
+    const scores = new Array<number>(texts.length);
+    for (let at = 0; at < order.length; at += 10) {
+      const batch = order.slice(at, at + 10);
+      const found = await score(
+        query,
+        batch.map((i) => texts[i]!),
+      );
+      batch.forEach((i, n) => (scores[i] = found[n]!));
+    }
+    return scores;
+  };
+
+/** The model's scores, each pair scored once and kept in `file`. */
+async function remembering(score: Reranker, file: string): Promise<Reranker> {
+  const known = new Map<string, number>();
+  for (const line of (await readFile(file, "utf8").catch(() => "")).split("\n"))
+    if (line) known.set(...(JSON.parse(line) as [string, number]));
+  return async (query, texts) => {
+    const keys = texts.map((text) => sha256Hex(JSON.stringify([query, text])).slice(0, 24));
+    const missing = [...keys.keys()].filter((i) => !known.has(keys[i]!));
+    const scores = await score(
+      query,
+      missing.map((i) => texts[i]!),
+    );
+    missing.forEach((i, n) => known.set(keys[i]!, scores[n]!));
+    if (missing.length)
+      await appendFile(
+        file,
+        missing.map((i) => JSON.stringify([keys[i], known.get(keys[i]!)]) + "\n").join(""),
+      );
+    return keys.map((key) => known.get(key)!);
+  };
+}
+
+const { values } = parseArgs({
+  options: {
+    wikipedia: { type: "string" },
+    text: { type: "string", default: "all-MiniLM-L6-v2" },
+    index: { type: "string" },
+    scores: { type: "string" },
+    models: { type: "string", default: defaultModelsDir() },
+    reranker: { type: "string", multiple: true, default: [RERANKER_MANIFEST.id] },
+    read: { type: "string", default: "10x1,10x2,10x3,20x1,20x2,20x4" },
+    questions: { type: "string" },
+    details: { type: "string" },
+    time: { type: "boolean", default: false },
+    "index-only": { type: "boolean", default: false },
+  },
+});
+const root = await mkdtemp(join(tmpdir(), "groveindex-rerankers-"));
+const bge = values.text === BGE_MANIFEST.id;
+const settings = values.read.split(",").map((read) => read.split("x").map(Number));
+let score: Reranker = async (_, texts) => texts.map((_, i) => -i);
+let reads = RERANK_LIMIT;
+let passages = 1;
+const reranker = Object.defineProperties(((query, texts) => score(query, texts)) as Reranker, {
+  documents: { get: () => reads },
+  passages: { get: () => passages },
+});
+try {
+  let folder: string;
+  let questions: Question[];
+  if (values.wikipedia !== undefined) {
+    folder = join(values.wikipedia, "articles");
+    questions = wikipedia(
+      JSON.parse(await readFile(join(values.wikipedia, "queries.json"), "utf8")),
+    );
+  } else {
+    folder = join(values.index ?? root, "documents");
+    if (!(await stat(folder).catch(() => undefined))) await prepare(folder, false);
+    questions = documents((await corpus()).queries);
+  }
+  const half = halves(questions);
+  // Articles have no images or sound, so the text model alone ranks them as the default setup does.
+  const alone = bge || values.wikipedia !== undefined;
+  const needed = bge
+    ? [BGE_MANIFEST]
+    : [TEXT_MANIFEST, ...(alone ? [] : [MODEL_MANIFEST, CLAP_MANIFEST])];
+  for (const manifest of needed) await setupModel({ modelsDir: values.models, manifest });
+  const index = await openSurfaceIndex({
+    folder,
+    index: join(values.index ?? root, "index"),
+    models: alone ? join(root, "none") : values.models,
+    ...(alone && { embedder: await loadTextModel(values.models, bge ? BGE_MANIFEST : undefined) }),
+    rerankWith: reranker,
+  });
+  try {
+    const started = performance.now();
+    await syncSource(
+      index,
+      folderSource(folder, { stateDir: join(values.index ?? root, "state") }),
+    );
+    const status = await index.status();
+    console.error(`synced in ${Math.round((performance.now() - started) / 1000)} s`, status);
+    const asked = Number(values.questions ?? questions.length);
+    const step = questions.length / asked;
+    const chosen = Array.from({ length: asked }, (_, i) => Math.floor(i * step));
+    const details: object[] = [];
+    /** The median times of a search, and of the scoring in it. */
+    async function time(name: string) {
+      const total: number[] = [];
+      const scoring: number[] = [];
+      const read: number[] = [];
+      const inner = score;
+      score = async (query, texts) => {
+        const start = performance.now();
+        const scores = await inner(query, texts);
+        scoring.push(performance.now() - start);
+        read.push(texts.length);
+        return scores;
+      };
+      await index.find({ words: "warm up", limit: 10 });
+      scoring.length = read.length = 0;
+      for (const at of chosen) {
+        const start = performance.now();
+        await index.find({ words: questions[at]!.query, limit: 10 });
+        total.push(performance.now() - start);
+      }
+      score = inner;
+      console.log(
+        JSON.stringify({
+          reranker: name,
+          documents: reads,
+          passages,
+          processors: availableParallelism(),
+          meanPassages: mean(read),
+          searchP50: Math.round(percentile(total, 0.5)),
+          searchP95: Math.round(percentile(total, 0.95)),
+          scoringP50: Math.round(percentile(scoring, 0.5)),
+          scoringP95: Math.round(percentile(scoring, 0.95)),
+        }),
+      );
+    }
+    async function measure(name: string) {
+      if (values.time) return time(name);
+      const rows: ({ half: string } & Record<
+        "at" | "found" | "mrr" | "document" | "place" | "place3",
+        number
+      >)[] = [];
+      for (const at of chosen) {
+        const { query, ids, place } = questions[at]!;
+        const { hits } = await index.find({ words: query, limit: 20 });
+        rows.push({
+          at,
+          half: half[at]!,
+          found: Number(hits.slice(0, 10).some((hit) => ids.includes(hit.id))),
+          mrr: reciprocalRank(
+            hits.map((hit) => hit.id),
+            ids,
+          ),
+          document: Number(ids.includes(hits[0]?.id ?? "")),
+          place: Number(hits[0] !== undefined && place(hits[0])),
+          place3: Number(hits.slice(0, 3).some((hit) => place(hit))),
+        });
+      }
+      details.push({ name, documents: reads, passages, rows });
+      if (values.details) await writeFile(values.details, JSON.stringify(details));
+      const of = (kept: typeof rows) => ({
+        count: kept.length,
+        ...Object.fromEntries(
+          (["found", "mrr", "document", "place", "place3"] as const).map((key) => [
+            key,
+            Number(mean(kept.map((row) => row[key])).toFixed(4)),
+          ]),
+        ),
+      });
+      console.log(
+        JSON.stringify({
+          library: values.wikipedia === undefined ? "documents" : "wikipedia",
+          text: values.text,
+          reranker: name,
+          documents: reads,
+          passages,
+          all: of(rows),
+          choosing: of(rows.filter((row) => row.half === "choosing")),
+          reporting: of(rows.filter((row) => row.half === "reporting")),
+        }),
+      );
+    }
+    if (!values["index-only"]) await measure("none");
+    for (const id of values["index-only"] ? [] : values.reranker) {
+      const manifest =
+        id === RERANKER_MANIFEST.id ? RERANKER_MANIFEST : candidates.find((c) => c.id === id);
+      if (!manifest) throw new Error(`There is no candidate ${id}.`);
+      await setupModel({ modelsDir: values.models, manifest });
+      const load = id === RERANKER_MANIFEST.id ? loadReranker : loadCandidate;
+      const model = batched(await load(values.models, manifest));
+      score = values.time
+        ? model
+        : await remembering(model, join(values.scores ?? root, `${id}.jsonl`));
+      for (const [documents = RERANK_LIMIT, perDocument = 1] of settings) {
+        reads = documents;
+        passages = perDocument;
+        await measure(id);
+      }
+    }
+  } finally {
+    await closeIndex(index);
+  }
+} finally {
+  await rm(root, { recursive: true, force: true });
+}
