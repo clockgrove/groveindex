@@ -146,6 +146,14 @@ The scan group covers a single document, so its scores give limited evidence abo
 
 The same run measured 11,633 ms per MB of input during sync, including conversion and indexing, and 4,306 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
+### Hosted rerankers
+
+```sh
+node bench/documents/run.ts --measure --reranker openrouter/cohere/rerank-5-pro
+```
+
+Scores the same questions with a [hosted reranker](models.md#hosted-rerankers), whose key is in its route's own variable, and reports `rerankedQuality` with the requests, tokens and dollars the route reported. It sends the query and passages of every question to the service and is billed. Add `--allow-retention` where the reranker needs it, and `--context` for how often the returned text answers. A request that fails stops the run.
+
 ### Text returned with a hit
 
 ```sh

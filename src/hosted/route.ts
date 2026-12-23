@@ -40,6 +40,29 @@ export interface RouteCost {
   billedUnits?: Record<string, number>;
 }
 
+/** The Cloudflare account and gateway to send through, from the variables that hold them. */
+export function cloudflareGateway(options: {
+  env?: Record<string, string | undefined>;
+  accountIdEnv?: string;
+  gatewayIdEnv?: string;
+}): { accountId: string; gatewayId: string } {
+  const identifier = (name: string) => {
+    const value = (options.env ?? process.env)[name];
+    if (!value)
+      throw new GroveIndexError(
+        "credential_missing",
+        `the environment variable ${name} is not set`,
+      );
+    if (!/^[a-zA-Z0-9_-]+$/.test(value))
+      throw new GroveIndexError("invalid_input", `invalid Cloudflare identifier in ${name}`);
+    return value;
+  };
+  return {
+    accountId: identifier(options.accountIdEnv ?? "CLOUDFLARE_ACCOUNT_ID"),
+    gatewayId: identifier(options.gatewayIdEnv ?? "CLOUDFLARE_GATEWAY_ID"),
+  };
+}
+
 /** What a route needs to build a client; the key is handed over explicitly, never read from a default variable. */
 export interface RouteContext {
   key: string;

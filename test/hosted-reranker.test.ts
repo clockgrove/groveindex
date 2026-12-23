@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import type { GroveIndexError } from "../src/errors.ts";
 import { type HostedRerankerName, hostedReranker } from "../src/hosted/reranker.ts";
 import { LocalIndex } from "../src/local.ts";
 import type { Reranker } from "../src/rerank.ts";
@@ -76,12 +77,179 @@ it("asks a decision model one question per passage, with zero retention", async 
   });
 });
 
+interface CloudflareBody {
+  model: string;
+  input: { state: { passages: string[] } };
+}
+
+/** A service that gives every request the same kind of answer and keeps what it was sent. */
+function service<T = unknown>(answer: (body: T) => unknown, status = 200) {
+  const sent: { url: string; headers: Headers; body: T }[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    const body = (await request.json()) as T;
+    sent.push({ url: request.url, headers: request.headers, body });
+    return Response.json(answer(body), { status });
+  };
+  return { sent, fetch };
+}
+
+it("asks an OpenRouter reranking model at its one provider, in the given order", async () => {
+  // The documented reply: https://openrouter.ai/openapi.json, POST /rerank.
+  const { sent, fetch } = service(() => ({
+    id: "gen-rerank-1234567890-abc",
+    model: "cohere/rerank-5-pro",
+    provider: "Cohere",
+    results: [
+      { document: { text: "b" }, index: 1, relevance_score: 0.98 },
+      { document: { text: "a" }, index: 0, relevance_score: 0.1 },
+    ],
+    usage: { cost: 0.001, search_units: 1, total_tokens: 150 },
+  }));
+  const usage: unknown[] = [];
+  const score = hostedReranker("openrouter/cohere/rerank-5-pro", {
+    env: { OPENROUTER_API_KEY: "k" },
+    fetch,
+    onUsage: (u) => usage.push(u),
+  });
+  assert.equal(score.hosted?.id, "openrouter/cohere/rerank-5-pro");
+  assert.deepEqual(await score("q", ["a", "b"]), [0.1, 0.98]);
+  assert.equal(sent[0]?.url, "https://openrouter.ai/api/v1/rerank");
+  assert.equal(sent[0]?.headers.get("authorization"), "Bearer k");
+  assert.deepEqual(sent[0]?.body, {
+    model: "cohere/rerank-5-pro",
+    query: "q",
+    documents: ["a", "b"],
+    provider: { only: ["cohere"], allow_fallbacks: false, zdr: true },
+  });
+  assert.deepEqual(usage, [
+    { model: "cohere/rerank-5-pro", count: 2, promptTokens: 150, usd: 0.001 },
+  ]);
+});
+
+it("asks Jev on OpenRouter one question per passage", async () => {
+  // The documented reply: https://openrouter.ai/openapi.json, POST /decisions.
+  const { sent, fetch } = service(() => ({
+    model: "typesafe/jev-1.16",
+    provider: "TypeSafe",
+    answers: { p0: { type: "noul", noul: 0.05 }, p1: { type: "noul", noul: 0.9 } },
+    usage: { input_tokens: 420, output_tokens: 40, cost: 0.00002 },
+  }));
+  const usage: unknown[] = [];
+  const score = hostedReranker("openrouter/typesafe/jev-1.16", {
+    env: { OPENROUTER_API_KEY: "k" },
+    fetch,
+    retention: "provider-terms",
+    onUsage: (u) => usage.push(u),
+  });
+  assert.deepEqual(await score("q", ["a", "b"]), [0.05, 0.9]);
+  assert.equal(sent[0]?.url, "https://openrouter.ai/api/v1/decisions");
+  assert.deepEqual(sent[0]?.body, {
+    model: "typesafe/jev-1.16",
+    provider: { only: ["typesafe"], allow_fallbacks: false },
+    state: { query: "q", passages: ["a", "b"] },
+    questions: {
+      p0: { type: "noul", instructions: "Does passages[0] contain the answer to the query?" },
+      p1: { type: "noul", instructions: "Does passages[1] contain the answer to the query?" },
+    },
+  });
+  assert.deepEqual(usage, [
+    { model: "typesafe/jev-1.16", count: 2, promptTokens: 420, usd: 0.00002 },
+  ]);
+});
+
+const cloudflare = {
+  env: { CLOUDFLARE_API_TOKEN: "k", CLOUDFLARE_ACCOUNT_ID: "acct", CLOUDFLARE_GATEWAY_ID: "gw" },
+  retention: "provider-terms",
+} as const;
+
+it("splits the passages over requests that each fit Jev's context on Cloudflare", async () => {
+  // The documented reply, https://developers.cloudflare.com/ai/models/typesafe/jev-1.14.0/, in the
+  // REST API's envelope. Each passage starts with its own place in the ranking.
+  const { sent, fetch } = service<CloudflareBody>(({ input }) => ({
+    result: {
+      model: "jev-1.14.0",
+      answers: Object.fromEntries(
+        input.state.passages.map((text: string, i: number) => [
+          `p${i}`,
+          { type: "noul", noul: Number.parseInt(text, 10) / 100 },
+        ]),
+      ),
+      usage: { input_tokens: 426, output_tokens: 73 },
+    },
+    success: true,
+    errors: [],
+    messages: [],
+  }));
+  const usage: { count: number }[] = [];
+  const score = hostedReranker("cloudflare/typesafe/jev-1.14.0", {
+    ...cloudflare,
+    fetch,
+    onUsage: (u) => usage.push(u),
+  });
+  const texts = Array.from({ length: 80 }, (_, i) => `${i} ${"å".repeat(500)}`);
+  texts[7] = `7 ${"å".repeat(40_000)}`;
+  assert.deepEqual(
+    await score("q", texts),
+    texts.map((_, i) => i / 100),
+  );
+  assert.ok(sent.length > 1);
+  for (const { url, headers, body } of sent) {
+    assert.equal(url, "https://api.cloudflare.com/client/v4/accounts/acct/ai/run");
+    assert.equal(headers.get("cf-aig-gateway-id"), "gw");
+    assert.equal(body.model, "typesafe/jev-1.14.0");
+    assert.ok(Buffer.byteLength(JSON.stringify(body)) <= 32_000);
+  }
+  assert.equal(
+    usage.reduce((sum, { count }) => sum + count, 0),
+    80,
+  );
+  assert.deepEqual(usage[0], { ...usage[0], promptTokens: 426 });
+});
+
+for (const [name, options] of [
+  ["openrouter/cohere/rerank-5-pro", { env: { OPENROUTER_API_KEY: "k" } }],
+  ["cloudflare/typesafe/jev-1.14.0", cloudflare],
+] as const) {
+  it(`keeps the order when ${name} fails or takes too long`, async (t) => {
+    const down = service(() => ({ error: { code: 400, message: "down" } }), 400);
+    const never: typeof globalThis.fetch = (_, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    for (const [reranker, error] of [
+      [hostedReranker(name, { ...options, fetch: down.fetch }), "rerank_failed"],
+      [hostedReranker(name, { ...options, fetch: never, timeoutMs: 20 }), "deadline_exceeded"],
+    ] as const) {
+      const index = await openWith(t, reranker);
+      await index.put([
+        { id: "a", markdown: "garden plant" },
+        { id: "b", markdown: "garden" },
+      ]);
+      const { hits, reranked } = await index.find({ words: "garden" });
+      assert.equal(hits.length, 2);
+      assert.deepEqual(reranked, { by: name, error });
+    }
+  });
+}
+
 it("refuses an unknown name, a missing key, and a model without zero retention", () => {
   assert.throws(() => hostedReranker("other" as HostedRerankerName, { env }), {
     code: "invalid_input",
   });
   assert.throws(() => hostedReranker("jev", { env: {} }), { code: "credential_missing" });
-  assert.throws(() => hostedReranker("voyage", { env }), { code: "invalid_input" });
+  assert.throws(() => hostedReranker("jev", { env: { OPENROUTER_API_KEY: "k" } }), {
+    code: "credential_missing",
+  });
+  for (const name of ["voyage", "openrouter/mongodb/rerank-3", "cloudflare/typesafe/jev-1.14.0"]) {
+    assert.throws(
+      () =>
+        hostedReranker(name as HostedRerankerName, {
+          env: { ...cloudflare.env, ...env, OPENROUTER_API_KEY: "k" },
+        }),
+      (error: GroveIndexError) => error.details.option === "retention",
+    );
+  }
 });
 
 it("makes a document's best passage the hit", async (t) => {

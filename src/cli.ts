@@ -29,7 +29,7 @@ import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import type { Embedder, EmbedderInput } from "./embedder.ts";
 import { localTextEmbedder } from "./local-endpoint.ts";
 import { hostedEmbedder } from "./hosted/embedder.ts";
-import { HOSTED_RERANKERS, type HostedRerankerName, hostedReranker } from "./hosted/reranker.ts";
+import { type HostedRerankerName, hostedReranker, RERANKER_NAMES } from "./hosted/reranker.ts";
 import { ROUTE_NAMES, type RouteName } from "./hosted/route.ts";
 import { mcpHttpHandler, serveMcpStdio } from "./mcp.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
@@ -477,14 +477,14 @@ export function build(io: Io): Command {
     .addOption(
       new Option(
         "--reranker <name>",
-        "what reorders the best hits of a words search; jev and voyage send the query and passages to Vercel AI Gateway",
+        "what reorders the best hits of a words search; a hosted one sends the query and passages to its route, and jev and voyage run on Vercel AI Gateway",
       )
-        .choices(["bundled", "none", ...Object.keys(HOSTED_RERANKERS)])
+        .choices(["bundled", "none", ...RERANKER_NAMES])
         .default("bundled"),
     )
     .option(
       "--reranker-key-env <name>",
-      "environment variable holding the Vercel AI Gateway key (default AI_GATEWAY_API_KEY)",
+      "environment variable holding the hosted reranker's key (default AI_GATEWAY_API_KEY, OPENROUTER_API_KEY or CLOUDFLARE_API_TOKEN, by route)",
     )
     .option("--text-url <url>", "OpenAI-compatible local embeddings base URL, including /v1")
     .option("--text-model <name>", "model served at --text-url instead of MiniLM")
@@ -610,7 +610,7 @@ export function build(io: Io): Command {
       };
     }
     const reranker = g.reranker as string | undefined;
-    if (reranker !== undefined && Object.hasOwn(HOSTED_RERANKERS, reranker)) {
+    if (reranker !== undefined && (RERANKER_NAMES as string[]).includes(reranker)) {
       if (g.server !== undefined) throw invalid(`--reranker ${reranker} applies to a local index.`);
       try {
         g.rerankWith = hostedReranker(reranker as HostedRerankerName, {
