@@ -28,6 +28,7 @@ export async function startConditionalS3(t: TestContext) {
   const puts: Put[] = [];
   const pending = new Map<string, Promise<void>>();
   let matches: ((key: string) => boolean) | undefined;
+  let putting: ((key: string) => void) | undefined;
   const cuts: Cut[] = [];
   let waiting: { key: string; release: (paired: boolean) => void } | undefined;
 
@@ -82,6 +83,7 @@ export async function startConditionalS3(t: TestContext) {
     if (dropped) dropped.times--;
     if (dropped?.when === "before") return void res.destroy();
     if (req.method !== "PUT") return forward(req, res, !!dropped);
+    putting?.(`/${key}`);
     const ifNoneMatch = req.headers["if-none-match"];
     const ifMatch = req.headers["if-match"];
     res.once("finish", () => puts.push({ key, ifNoneMatch, ifMatch, status: res.statusCode }));
@@ -141,6 +143,10 @@ export async function startConditionalS3(t: TestContext) {
     /** Drops the connection of the next `times` requests of this method for keys that end in `key`. */
     drop(method: string, key: string, when: Cut["when"], times = 1) {
       cuts.push({ method, key, when, times });
+    },
+    /** Calls back with the path of each object as its PUT arrives. */
+    onPut(seen: typeof putting) {
+      putting = seen;
     },
     collide(predicate: (key: string) => boolean) {
       matches = predicate;

@@ -33,9 +33,9 @@ it("finishes replacing rows and sources when find is aborted during publication"
   assert.equal((await store.builtFrom(index.collection))?.head, version);
   version = "second";
   const controller = new AbortController();
-  const remove = store.removePaths.bind(store);
-  store.removePaths = async (tree, paths) => {
-    await remove(tree, paths);
+  const replace = store.replacePaths.bind(store);
+  store.replacePaths = async (tree, paths, rows) => {
+    await replace(tree, paths, rows);
     controller.abort();
   };
   await assert.rejects(index.find({ words: version, signal: controller.signal }), {

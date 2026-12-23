@@ -2748,6 +2748,7 @@ class MemoryStore implements Store {
   upsert(rows: Row[]): Promise<void>;
   remove(keys: string[]): Promise<void>;
   removePaths(tree: string, paths: string[]): Promise<void>;
+  replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void>;
   scan(filter: FilterTerm[]): AsyncIterable<Hit[]>;
   query(q: StoreQuery): Promise<Hit[]>;
   clearBuiltFrom(tree: string): Promise<void>;
@@ -3233,6 +3234,8 @@ interface Store {
   remove(keys: string[]): Promise<void>;
   /** Removes every row of these paths in one tree. */
   removePaths(tree: string, paths: string[]): Promise<void>;
+  /** Puts these rows in the place of every row of these paths, in one commit: a read finds the old ones or the new. */
+  replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void>;
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */

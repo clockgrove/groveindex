@@ -1196,12 +1196,12 @@ async function refreshBatch(
       const invalidate =
         o.recordBuiltFrom !== false && stats.written + stats.removed === 0 && from === 0;
       await publishBatch(store, tree, invalidate, async () => {
-        // Views can change with the content, so a rewritten file's old rows go first.
-        await store.removePaths(
+        // Views can change with the content, so a rewritten file's old rows go.
+        await store.replacePaths(
           tree,
           writes.map((w) => w.item.path),
+          rows.filter((row) => paths.has(row.path)),
         );
-        await store.upsert(rows.filter((row) => paths.has(row.path)));
         await store.putSources(sources.slice(from, end));
       });
     });
