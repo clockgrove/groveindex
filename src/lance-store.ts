@@ -1256,7 +1256,9 @@ export class LanceStore implements Store {
     checkDeadline();
     if (!t) return [];
     const missing = await this.missing(t);
-    const columns = q.names ? [...NAME_COLUMNS] : this.columns(missing, q.vectors);
+    const columns = q.names
+      ? [...NAME_COLUMNS, ...(q.fields ?? []).filter((name) => !missing.includes(name))]
+      : this.columns(missing, q.vectors);
     const where = [
       q.kinds ? (q.kinds.length > 0 ? `viewKind IN (${sqlList(q.kinds)})` : "1 = 0") : undefined,
       compileFilter(q.filter ?? [], this.layout.fields, missing),

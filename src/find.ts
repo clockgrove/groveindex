@@ -439,7 +439,12 @@ async function rankStore(
     ];
     await Promise.all(
       rankings.map(async ({ query }, i) => {
-        const hits = await ranked(s.store, { ...query, filter, limit: page.length });
+        const hits = await ranked(s.store, {
+          ...query,
+          filter,
+          limit: page.length,
+          fields: [...new Set(ordered.map((t) => t.field))],
+        });
         const list = lists[i] as Hit[];
         list.push(...hits.filter(({ row }) => meetsOrder(row.fields, ordered)));
         observePool?.(list.length);
