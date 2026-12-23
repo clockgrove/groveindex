@@ -181,7 +181,7 @@ describe("Cloudflare Workers AI", () => {
     const words = (n: number) => Array(n).fill("hello").join(" ");
     for (const text of [words(100), words(510)]) {
       await assert.rejects(client.embedTexts([text]), { code: "credential_missing" });
-      assert.deepEqual(await calls.at(-1)!.json(), { text: [text] });
+      assert.deepEqual(await calls.at(-1)!.json(), { text: [text], pooling: "cls" });
     }
     await assert.rejects(client.embedTexts([words(511)]), {
       code: "invalid_input",
