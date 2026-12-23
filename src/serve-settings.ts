@@ -55,7 +55,7 @@ export function readSettings(serve: Command, env: NodeJS.ProcessEnv = process.en
   if (env.GROVEINDEX_VARIANT === "slim") refuseLocalModels(root);
 }
 
-/** The slim image holds no models, so nothing it lacks is chosen for the operator. */
+/** The slim image holds none of the default models, so nothing it lacks is chosen for the operator. */
 function refuseLocalModels(root: Command): void {
   if (root.getOptionValue("embedder") !== "siglip2") return;
   if (root.getOptionValueSource("embedder") === "default") {

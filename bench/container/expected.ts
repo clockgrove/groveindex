@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { GroveIndexClient } from "../../src/client.ts";
+import type { FilterTerm } from "../../src/store.ts";
 import { GroveIndexError } from "../../src/errors.ts";
 
 /** One word per version, so that a search shows which one is there. */
@@ -15,7 +16,13 @@ export const note = (id: string, version: number, parts = 3) => ({
     .join("\n\n"),
 });
 
-/** What each document is known to hold (0 when it is gone), and what a write without an answer asked for. */
+/** The value that a patch gives the field `group` of a version. */
+const group = (version: number) => `patched${version}`;
+
+/**
+ * What each document is known to hold, and what a write without an answer asked for: a version, with
+ * a half added once its field is patched, or 0 when it is gone.
+ */
 export class Expected {
   readonly known = new Map<string, number>();
   readonly asked = new Map<string, Set<number>>();
@@ -40,6 +47,11 @@ export class Expected {
     }
   }
 
+  /** Patches the declared field `group` of documents that are known to hold this version. */
+  patch(ids: string[], version: number, run: (fields: { group: string }) => Promise<unknown>) {
+    return this.write(ids, version + 0.5, () => run({ group: group(version) }));
+  }
+
   async check(remote: GroveIndexClient) {
     for (const [job, ids] of this.jobs) {
       let status = await remote.job(job);
@@ -61,8 +73,12 @@ export class Expected {
     const checkOne = async (id: string, again = true): Promise<void> => {
       const stored = await remote.get({ id });
       const version = Number((stored?.metadata as { version?: number } | undefined)?.version ?? 0);
+      const value = stored?.fields.group;
+      if (value !== undefined)
+        assert.equal(value, group(version), `${id}: the field of ${version}`);
+      const held = value === undefined ? version : version + 0.5;
       const allowed = [this.known.get(id) ?? 0, ...(this.asked.get(id) ?? [])];
-      assert.ok(allowed.includes(version), `${id} holds ${version}, not one of ${allowed}`);
+      assert.ok(allowed.includes(held), `${id} holds ${held}, not one of ${allowed}`);
       // A job whose submission got no answer can still be running.
       if (id.startsWith("job-") && this.asked.has(id)) return;
       if (there.has(id) !== version > 0) {
@@ -75,13 +91,22 @@ export class Expected {
         }
         return checkOne(id, false);
       }
-      for (const v of new Set([...allowed, version])) {
-        if (!v) continue;
-        const { hits } = await remote.find({ words: word(id, v), mode: "keyword" });
-        const found = hits.filter((hit) => hit.id === id);
-        assert.equal(found.length, v === version ? 1 : 0, `${id}: version ${v} of ${version}`);
+      const finds = async (v: number, filter?: FilterTerm[]) => {
+        const { hits } = await remote.find({ words: word(id, v), mode: "keyword", filter });
+        return hits.filter((hit) => hit.id === id).length;
+      };
+      for (const state of new Set([...allowed, held])) {
+        if (!state) continue;
+        const v = Math.floor(state);
+        assert.equal(await finds(v), v === version ? 1 : 0, `${id}: version ${v} of ${version}`);
+        if (state === v) continue;
+        // One passage left with the old value, or given the new one alone, would show here.
+        const by = (op: "=" | "!=") => finds(v, [{ field: "group", op, value: group(v) }]);
+        const holds = [await by("="), await by("!=")];
+        const wanted = [state === held ? 1 : 0, v === version && state !== held ? 1 : 0];
+        assert.deepEqual(holds, wanted, `${id}: the patch of ${v}, of ${held}`);
       }
-      this.known.set(id, version);
+      this.known.set(id, held);
       if (!this.open.has(id)) this.asked.delete(id);
     };
     const ids = [...new Set([...this.known.keys(), ...this.asked.keys()])];

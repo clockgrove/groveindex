@@ -1,6 +1,6 @@
 # The GroveIndex server. Two targets from one build:
 #   full  every default local model
-#   slim  no local model; its spaces use hosted embedders
+#   slim  its spaces use hosted embedders; one local model embeds the words of searches
 # Build with `node scripts/image.ts`, which packs GroveIndex and names its optional packages.
 
 FROM ubuntu:26.04 AS base
@@ -26,11 +26,17 @@ COPY groveindex.tgz /tmp/
 RUN npm install --ignore-scripts --no-audit --no-fund --no-package-lock --omit=dev \
   /tmp/groveindex.tgz ${PACKAGES}
 
+# The local half of a hosted embedder: it embeds the words of searches.
+FROM build AS queries
+RUN node --input-type=module -e 'import { readFileSync } from "node:fs"; import { setupModel } from "@clockgrove/groveindex"; await setupModel({ modelsDir: "/models", manifest: JSON.parse(readFileSync("node_modules/@clockgrove/groveindex/dist/bge-manifest.json", "utf8")) });'
+
 FROM build AS tools
+COPY --from=queries /models /models
 RUN gidx setup --no-local-models --models /models > /dev/null
 
 # Every speech model is installed; with no choice recorded, the default one runs.
 FROM build AS models
+COPY --from=queries /models /models
 RUN gidx setup --models /models > /dev/null \
   && node --input-type=module -e 'import { installSpeechModel, speechModelIds } from "@clockgrove/groveindex"; for (const model of speechModelIds) await installSpeechModel({ modelsDir: "/models", model });'
 
