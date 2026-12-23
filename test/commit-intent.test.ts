@@ -68,7 +68,8 @@ async function setup(t: TestContext) {
     journal,
     open,
     read,
-    lease: (ms?: number, step?: number) => new S3Lease(uri, options, ms, step),
+    lease: (ms?: number, step?: number, upkeep?: number) =>
+      new S3Lease(uri, options, ms, step, upkeep),
     steal: (expiresAt = Date.now() + 60_000) =>
       client.send(
         new PutObjectCommand({
@@ -113,11 +114,9 @@ test("takeover finishes a half-applied intent and restores late Lance commits", 
     tables: ["rows", "sources"],
     steps,
     batchId: pending.batchId,
-    next: 1,
+    next: 0,
   });
-  assert.equal(versions.rows.epoch, 1);
-  assert.equal(versions.rows.batchId, pending.batchId);
-  assert.equal(versions.rows.version, 2);
+  assert.equal(versions.rows.version, 1);
   const stored = await f.read("_groveindex/lease.json");
   await sleep(Math.max(0, stored.expiresAt - Date.now() + 1));
   const second = await f.open();
@@ -128,24 +127,21 @@ test("takeover finishes a half-applied intent and restores late Lance commits", 
     return merge(second, step, guard);
   });
   await recovering.recover();
-  assert.deepEqual(replayed, ["sources"]);
+  assert.deepEqual(replayed, ["rows", "sources"]);
   const done = await f.read();
   assert.equal(done.pending, undefined);
   assert.equal(done.epoch, 2);
-  assert.deepEqual(done.versions.rows, versions.rows);
-  const metadata = done.versions.sources.metadata;
-  assert.deepEqual(await f.read(metadata), {
-    table: "sources",
-    epoch: 2,
-    batchId: pending.batchId,
-    version: 2,
-    metadata,
+  // The half-applied table went back first, so its step is not applied twice.
+  const { batchId } = pending;
+  assert.deepEqual(done.versions, {
+    rows: { version: 4, epoch: 2, batchId },
+    sources: { version: 2, epoch: 2, batchId },
   });
   await successor.release();
   await f.rows.add([{ id: "late" }]);
   const third = await f.open();
   await f.journal(third, f.lease(), async () => assert.fail("no replay due")).recover();
-  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [4, 2]);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [6, 2]);
   for (const table of [f.rows, f.sources]) {
     assert.deepEqual((await table.query().toArray()).map((row) => row.id).sort(), [
       "fresh",
@@ -154,7 +150,7 @@ test("takeover finishes a half-applied intent and restores late Lance commits", 
   }
   const repaired = await f.read();
   assert.equal(repaired.versions.rows.epoch, 3);
-  assert.equal(repaired.versions.rows.version, 4);
+  assert.equal(repaired.versions.rows.version, 6);
   assert.deepEqual(repaired.versions.sources, done.versions.sources);
   const writes = f.puts.filter((p) => p.key.endsWith("checkpoint.json"));
   assert.equal(writes[0]!.ifNoneMatch, "*");
@@ -229,12 +225,12 @@ test("a lease lost between two tables is not reported as a refusal", {
 }, async (t) => {
   const f = await setup(t);
   const lease = f.lease();
-  const renew = lease.renew.bind(lease);
-  lease.renew = async (epoch) => {
-    await f.steal(0);
-    await renew(epoch);
-  };
   let applied = 0;
+  const confirm = lease.confirm.bind(lease);
+  lease.confirm = async (epoch) => {
+    if (applied) await f.steal(0);
+    await confirm(epoch);
+  };
   const db = await f.open();
   const writer = f.journal(db, lease, async (step, guard) => {
     applied++;
@@ -244,7 +240,7 @@ test("a lease lost between two tables is not reported as a refusal", {
   assert.equal(applied, 1);
 });
 
-test("renewal failure after intent publication leaves nothing to replay", {
+test("a lease lost once the intent is saved leaves the write to the next holder", {
   timeout: 15_000,
 }, async (t) => {
   const f = await setup(t);
@@ -258,14 +254,64 @@ test("renewal failure after intent publication leaves nothing to replay", {
   };
   const db = await f.open();
   const writer = f.journal(db, lease, async () => assert.fail("unexpected mutation"));
-  await assert.rejects(writer.commit(steps), { code: "store_locked" });
+  await assert.rejects(writer.commit(steps), {
+    code: "unavailable",
+    hint: /Part of the write may be saved/,
+  });
   assert.equal(lease.remainingMs(1), 0);
   assert.equal(f.puts.filter((p) => p.key.endsWith("lease.json")).at(-1)?.status, 412);
   assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [1, 1]);
   const next = await f.open();
   await f.journal(next, f.lease(), (step, guard) => merge(next, step, guard)).recover();
   assert.equal((await f.read()).pending, undefined);
-  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [1, 1]);
+  assert.deepEqual(await Promise.all([f.rows.version(), f.sources.version()]), [2, 2]);
+});
+
+test("upkeep that fails, or runs past its limit, blocks no later write", {
+  timeout: 30_000,
+}, async (t) => {
+  const f = await setup(t);
+  const db = await f.open();
+  const upkeep: CommitStep = { table: "rows", kind: "upkeep", payload: null };
+  const late = Promise.withResolvers<void>();
+  const landed = Promise.withResolvers<void>();
+  let fails = true;
+  const writer = f.journal(db, f.lease(4_000, 2_000, 500), async (step, guard) => {
+    if (step.kind === "merge") return merge(db, step, guard);
+    const table = await db.openTable(step.table);
+    try {
+      if (fails) {
+        await table.optimize();
+        await table.createIndex("id");
+        throw new Error("failed part way");
+      }
+      await late.promise;
+      await table.createIndex("id");
+      landed.resolve();
+      return true;
+    } finally {
+      table.close();
+    }
+  });
+  const write = (id: string) =>
+    writer.commit([{ table: "rows", kind: "merge", payload: { id } }, upkeep], "held");
+  await writer.commit([], "acquire");
+  await write("one");
+  fails = false;
+  const began = Date.now();
+  await write("two");
+  assert.ok(Date.now() - began < 4_000, "it is given up at its limit");
+  // What it began still lands, and the next write puts the table back.
+  late.resolve();
+  await landed.promise;
+  await write("three");
+  assert.deepEqual((await f.rows.query().toArray()).map((row) => row.id).sort(), [
+    "one",
+    "seed",
+    "three",
+    "two",
+  ]);
+  assert.equal((await f.read()).versions.rows.version, await f.rows.version());
 });
 
 test("a create no-op cannot claim a delayed version from a former holder", {
@@ -292,7 +338,7 @@ test("a create no-op cannot claim a delayed version from a former holder", {
   assert.deepEqual((await f.rows.query().toArray()).map((row) => row.id).sort(), ["fresh", "seed"]);
 });
 
-test("adopted empty creation retains the interrupted writer epoch", {
+test("a table an interrupted writer created is taken over", {
   timeout: 15_000,
 }, async (t) => {
   const f = await setup(t);
@@ -309,15 +355,12 @@ test("adopted empty creation retains the interrupted writer epoch", {
   );
   const stored = await f.read("_groveindex/lease.json");
   await sleep(Math.max(0, stored.expiresAt - Date.now() + 1));
-  await f
-    .journal(await f.open(), f.lease(), async () => assert.fail("unexpected replay"))
-    .recover();
+  await f.journal(await f.open(), f.lease(), async () => false).recover();
   const state = await f.read();
   assert.equal(state.epoch, 2);
   const entry = state.versions.empty;
   assert.equal(entry.version, 1);
-  assert.equal(entry.epoch, 1);
-  assert.deepEqual(await f.read(entry.metadata), { table: "empty", ...entry });
+  assert.equal(entry.epoch, 2);
 });
 
 test("a callback resuming after timeout cannot dispatch a native write", {

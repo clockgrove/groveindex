@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { it, type TestContext } from "node:test";
-import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
 import type { Embedder } from "../src/embedder.ts";
 import { startOver } from "../src/find.ts";
 import { embedderKey, embedderRecord, refreshTree, VECTOR_TAG } from "../src/indexer.ts";
@@ -10,11 +9,12 @@ import { s3Root } from "../src/lease.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { PUSH_ORIGIN, sha256Hex } from "../src/source.ts";
+import { stealLease } from "./helpers/steal-lease.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 async function setup(t: TestContext, embedder: Embedder) {
-  const { bucket, endpoint, region, credentials, collide } = await startConditionalS3(t);
+  const { bucket, endpoint, region, credentials, puts } = await startConditionalS3(t);
   const storageOptions = {
     endpoint,
     region,
@@ -40,26 +40,12 @@ async function setup(t: TestContext, embedder: Embedder) {
     const { Body } = await client.send(new GetObjectCommand(target("_groveindex/checkpoint.json")));
     return JSON.parse(await Body!.transformToString());
   }
-  // Pair the first renewal after the selected commit with a competing lease replacement.
-  async function interrupt(table: string, version: number, write: () => Promise<unknown>) {
-    let committed = false;
-    let replacement: Promise<unknown> | undefined;
-    collide((key) => {
-      if (key.includes(`/commits/${table}/${version}/`)) committed = true;
-      if (!committed || !key.endsWith("/lease.json")) return false;
-      replacement ??= client.send(
-        new PutObjectCommand({
-          ...target("_groveindex/lease.json"),
-          Body: JSON.stringify({ holder: randomUUID(), epoch: 2, expiresAt: 0 }),
-        }),
-        { abortSignal: AbortSignal.timeout(5000) },
-      );
-      return true;
-    });
+  /** Runs a write that loses the lease once it has changed this table. */
+  async function interrupt(table: string, write: () => Promise<unknown>, versions = 1) {
+    stealLease(t, { puts, client, lease: target("_groveindex/lease.json") }, table, versions);
     await assert.rejects(write(), { code: "unavailable" });
-    await replacement;
-    const { pending, versions } = await checkpoint();
-    assert.equal(versions[table].batchId, pending.batchId);
+    const { pending } = await checkpoint();
+    assert.ok(pending.tables.includes(table));
     return pending;
   }
   return { open, checkpoint, interrupt };
@@ -78,7 +64,7 @@ it("put recovers rows and sources before another origin can claim the path", {
     index.close();
     await cleanup(dir);
   });
-  const pending = await f.interrupt(rows, 2, () => index.put({ id: "a", markdown: "word" }));
+  const pending = await f.interrupt(rows, () => index.put({ id: "a", markdown: "word" }), 2);
   assert.ok(pending.tables.includes(sources));
   const store = await f.open();
   assert.deepEqual(await store.sources("default"), []);
@@ -128,8 +114,7 @@ it("startOver selects the reset scope from the recovered embedder ledger", {
   const writer = await f.open();
   await writer.recordBuiltFrom("other", { head: "saved", at: "then" });
   await writer.recordEmbedders([current]);
-  const before = await f.checkpoint();
-  await f.interrupt("embedders", before.versions.embedders.version + 1, () =>
+  await f.interrupt("embedders", () =>
     writer.recordEmbedders([{ ...current, revision: "different" }]),
   );
   const store = await f.open();
@@ -167,7 +152,7 @@ for (const segmented of [false, true]) {
     const bytes = Uint8Array.of(1);
     const key = { sha256: sha256Hex(bytes), view: VECTOR_TAG.video };
     const ek = embedderKey(embedder);
-    const pending = await f.interrupt("vectors", 2, () =>
+    const pending = await f.interrupt("vectors", () =>
       refreshTree({
         store: writer,
         tree: "t",

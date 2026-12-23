@@ -219,6 +219,12 @@ const VECTOR_INDEX_ROWS = 10_000;
  */
 const SEARCH_EFFORT = 0.9;
 
+/** A smaller table of a bucket is read whole faster than through an index of ids. */
+const SCALAR_INDEX_ROWS = 1000;
+
+/** How many small files a table of a bucket gathers before they are merged. Each write adds one. */
+const SMALL_FILES = 32;
+
 /** Each write to a folder adds a part to a vector index. A search reads them all, so past this many it is built again. */
 const INDEX_PARTS = 32;
 
@@ -606,6 +612,8 @@ export class LanceStore implements Store {
   ): Promise<boolean> {
     const { table: name, kind, payload } = step;
     const db = await this.connection();
+    // An interrupted write can have made the table already.
+    if (kind === "create" && (await db.tableNames()).includes(name)) return false;
     if (name === FORMAT_TABLE) return applyFormat(db, step, guard);
     // Another collection can take over this tenant while the original batch is pending.
     const layout = origin ? tableLayout(origin) : this.layout;
@@ -638,20 +646,8 @@ export class LanceStore implements Store {
         guard();
         // Lance commits a version even when no rows match.
         await t.delete(payload);
-      } else if (kind === "index" && typeof payload === "string") {
-        const fts = name === layout.rowsName && payload === "_searchText";
-        const vector = name === layout.rowsName && layout.spaces.some((s) => s.column === payload);
-        if (!fts && !vector && !this.scalarColumns(name, layout).includes(payload))
-          throw new Error("Unknown Lance index");
-        if (!(await t.countRows())) return false;
-        const { Index } = this.m.lancedb;
-        const config = fts
-          ? Index.fts({ withPosition: true })
-          : vector
-            ? this.vectorIndex()
-            : Index.btree();
-        guard();
-        await t.createIndex(payload, { config, replace: true });
+      } else if (kind === "upkeep") {
+        await this.maintain(t, name, guard, layout);
       } else throw new Error("Invalid Lance commit operation");
       return true;
     } finally {
@@ -663,30 +659,60 @@ export class LanceStore implements Store {
     return this.m.lancedb.Index.ivfFlat({ distanceType: "cosine" });
   }
 
-  /**
-   * The vector columns of the rows that are due an index: a first one, or one that covers more.
-   * `staged` are records about to be written, which `t` does not hold yet.
-   */
-  private async vectorsDue(
-    t: Lance.Table | undefined,
-    staged: Record<string, unknown>[] = [],
-  ): Promise<string[]> {
-    if (((await t?.countRows()) ?? 0) + staged.length < VECTOR_INDEX_ROWS) return [];
-    const indices = (await t?.listIndices()) ?? [];
+  /** The vector columns of the rows that are due an index: a first one, or one built again. */
+  private async vectorsDue(t: Lance.Table, layout = this.layout): Promise<string[]> {
+    if ((await t.countRows()) < VECTOR_INDEX_ROWS) return [];
+    const indices = await t.listIndices();
     const due: string[] = [];
-    for (const { column } of this.layout.spaces) {
-      const added = staged.filter((o) => o[column]).length;
+    for (const { column } of layout.spaces) {
       const index = indices.find((i) => i.columns.includes(column));
-      const stats = index && (await t?.indexStats(index.name));
+      const stats = index && (await t.indexStats(index.name));
       if (
         stats
-          ? (stats.numIndices ?? 1) > INDEX_PARTS ||
-            behind({ ...stats, numUnindexedRows: stats.numUnindexedRows + staged.length })
-          : added + ((await t?.countRows(`${column} IS NOT NULL`)) ?? 0) >= VECTOR_INDEX_ROWS
+          ? (stats.numIndices ?? 1) > INDEX_PARTS || behind(stats)
+          : (await t.countRows(`${column} IS NOT NULL`)) >= VECTOR_INDEX_ROWS
       )
         due.push(column);
     }
     return due;
+  }
+
+  /**
+   * Makes the indexes a table of a bucket lacks, and brings the others up to date and merges its
+   * small files once enough of either has gathered. It never deletes a version: a write that was
+   * interrupted goes back to the one before it.
+   */
+  private async maintain(
+    t: Lance.Table,
+    name: string,
+    guard: () => void,
+    layout = this.layout,
+  ): Promise<void> {
+    const count = await t.countRows();
+    if (!count) return;
+    const { Index } = this.m.lancedb;
+    const make: Lance.Table["createIndex"] = (...args) => {
+      guard();
+      return t.createIndex(...args);
+    };
+    const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
+    if (name === layout.rowsName && !have.has("_searchText"))
+      await make("_searchText", { config: Index.fts({ withPosition: true }) });
+    if (count >= SCALAR_INDEX_ROWS)
+      for (const column of this.scalarColumns(name, layout))
+        if (!have.has(column)) await make(column, { config: Index.btree() });
+    if (name === layout.rowsName)
+      for (const column of await this.vectorsDue(t, layout))
+        await make(column, { config: this.vectorIndex(), replace: true });
+    const { numSmallFragments } = (await t.stats()).fragmentStats;
+    let due = numSmallFragments > SMALL_FILES;
+    for (const { name: index } of due ? [] : await t.listIndices()) {
+      const stats = await t.indexStats(index);
+      due ||= stats !== undefined && behind(stats);
+    }
+    if (!due) return;
+    guard();
+    await compact(t, false, 0);
   }
 
   private mergeColumns(name: string, layout = this.layout): string | string[] {
@@ -706,16 +732,6 @@ export class LanceStore implements Store {
         if (!t && !steps.some((s) => s.table === name && s.kind === "create"))
           steps.push({ table: name, kind: "create", payload: null });
         steps.push({ table: name, kind: "merge", payload: records as CommitStep["payload"] });
-        const columns = this.scalarColumns(name);
-        if (!columns.length) return;
-        const have = new Set((await t?.listIndices())?.flatMap((i) => i.columns));
-        for (const column of columns) {
-          if (
-            (!have.has(column) || name === "vectors" || name === "jobs") &&
-            !steps.some((s) => s.table === name && s.kind === "index" && s.payload === column)
-          )
-            steps.push({ table: name, kind: "index", payload: column });
-        }
       });
     const on = this.mergeColumns(name);
     const t = (await this.table(name, "write")) as Lance.Table;
@@ -1389,30 +1405,20 @@ export class LanceStore implements Store {
    * Refresh indexes after a batch. Filesystem writers also compact each table.
    */
   async optimize(): Promise<void> {
-    // Native optimize can publish multiple versions in a single call.
     if (this.remote)
       return this.remote.batch(async (steps) => {
-        for (const name of [this.layout.rowsName, this.layout.sourcesName, "vectors", "jobs"]) {
-          const table = await this.table(name, "read");
-          const merging = steps.some((s) => s.table === name && s.kind === "merge");
-          if (!merging && !(await table?.countRows())) continue;
-          const indices = (await table?.listIndices()) ?? [];
-          const columns = this.scalarColumns(name);
-          if (name === this.layout.rowsName) columns.push("_searchText");
-          for (const column of columns) {
-            if (steps.some((s) => s.table === name && s.kind === "index" && s.payload === column))
-              continue;
-            const index = indices.find((i) => i.columns.includes(column));
-            if (!merging && index && (await table?.indexStats(index.name))?.numUnindexedRows === 0)
-              continue;
-            steps.push({ table: name, kind: "index", payload: column });
-          }
-          if (name !== this.layout.rowsName) continue;
-          const staged = steps.flatMap((s) =>
-            s.table === name && s.kind === "merge" ? (s.payload as Record<string, unknown>[]) : [],
-          );
-          for (const column of await this.vectorsDue(table, staged))
-            steps.push({ table: name, kind: "index", payload: column });
+        const names = await (await this.connection()).tableNames();
+        for (const table of [
+          this.layout.rowsName,
+          this.layout.sourcesName,
+          "vectors",
+          "jobs",
+          "ingest",
+          this.layout.builtName,
+        ]) {
+          if (steps.some((s) => s.table === table && s.kind === "upkeep")) continue;
+          if (names.includes(table) || steps.some((s) => s.table === table && s.kind === "create"))
+            steps.push({ table, kind: "upkeep", payload: null });
         }
       });
     await this.guard("modify");

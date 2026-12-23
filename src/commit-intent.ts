@@ -26,7 +26,7 @@ function validateKeys(value: unknown) {
 
 const step = z.strictObject({
   table: tableName,
-  kind: z.enum(["create", "update", "merge", "delete", "index", "optimize"]),
+  kind: z.enum(["create", "update", "merge", "delete", "upkeep"]),
   payload: z.preprocess((value) => {
     validateKeys(value);
     return value;
@@ -89,7 +89,6 @@ const batch = z
     tables: z.array(tableName),
     steps: z.array(storedStep).nonempty(),
     layout: layout.optional(),
-    attemptEpoch: z.int().positive().optional(),
     next: z.int().nonnegative(),
   })
   .refine(
@@ -97,11 +96,10 @@ const batch = z
       next < steps.length &&
       JSON.stringify(tables) === JSON.stringify([...new Set(steps.map((s) => s.table))]),
   );
-const version = z.strictObject({
+const version = z.object({
   version: z.int().nonnegative(),
   epoch: z.int().nonnegative(),
   batchId: z.uuid(),
-  metadata: z.string().optional(),
 });
 const checkpoint = z
   .strictObject({
@@ -113,16 +111,9 @@ const checkpoint = z
     ({ epoch, versions, pending }) =>
       Object.values(versions).every((v) => v.epoch <= epoch) &&
       (!pending ||
-        (pending.epoch <= epoch &&
-          (pending.attemptEpoch === undefined ||
-            (pending.attemptEpoch >= pending.epoch && pending.attemptEpoch <= epoch)) &&
-          pending.tables.every((name) => Object.hasOwn(versions, name)))),
+        (pending.epoch <= epoch && pending.tables.every((name) => Object.hasOwn(versions, name)))),
   );
 type Checkpoint = z.infer<typeof checkpoint>;
-
-function metadataPath(name: string, version: number, id: string) {
-  return `_groveindex/commits/${name}/${version}/${id}.json`;
-}
 
 /** No intent was published. The holder can stage smaller groups safely. */
 export class CheckpointTooLarge extends Error {}
@@ -133,7 +124,7 @@ function checkCapacity(versions: Checkpoint["versions"], pending: z.infer<typeof
   const max = Number.MAX_SAFE_INTEGER;
   const largest = {
     epoch: max,
-    pending: { ...pending, next: max, attemptEpoch: max },
+    pending: { ...pending, next: max },
     versions: Object.fromEntries(
       Object.keys(versions).map((name) => [
         name,
@@ -141,7 +132,6 @@ function checkCapacity(versions: Checkpoint["versions"], pending: z.infer<typeof
           epoch: max,
           version: max,
           batchId: pending.batchId,
-          metadata: metadataPath(name, max, pending.batchId),
         },
       ]),
     ),
@@ -165,9 +155,11 @@ function checkCapacity(versions: Checkpoint["versions"], pending: z.infer<typeof
   return bytes <= maxBytes;
 }
 
+const deadlineExceeded = () => new Error("Lance commit deadline exceeded");
+
 async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
   const timeout = Promise.withResolvers<never>();
-  const timer = setTimeout(() => timeout.reject(new Error("Lance commit deadline exceeded")), ms);
+  const timer = setTimeout(() => timeout.reject(deadlineExceeded()), ms);
   try {
     return await Promise.race([operation(), timeout.promise]);
   } finally {
@@ -179,7 +171,11 @@ type Apply = (step: CommitStep, guard: () => number, layout?: CommitLayout) => P
 
 /**
  * One instance per serialized writer. The adopter validates payloads against its
- * schema and applies exactly one idempotent mutation per step. Only the format record is created populated.
+ * schema and applies exactly one idempotent mutation per step, or any number of versions that change
+ * no data in an "upkeep" step. Only the format record is created populated.
+ *
+ * The checkpoint is saved with the intent and at the end. Until then a crash leaves tables ahead of it: the next writer restores those and replays from
+ * the step it names.
  * Call guard immediately before native dispatch, after any awaits. Return true
  * for a committed version and false for a no-op.
  * Abandon the instance on failure: an uncancellable native commit may still land.
@@ -201,7 +197,6 @@ export class CommitJournal {
   private writtenAt = 0;
   private active = false;
   private epoch = 0;
-  private mutated = false;
 
   constructor(
     uri: string,
@@ -234,8 +229,9 @@ export class CommitJournal {
       const { bytes, ETag } = await this.get(head, maxBytes);
       const value = checkpoint.parse(JSON.parse(bytes.toString()));
       if (value.epoch > this.epoch) throw new Error("Stale lease epoch");
+      // Object stores take about one write a second to a key, and another writer may just have made one.
+      if (ETag !== this.etag) this.writtenAt = Date.now();
       this.etag = ETag;
-      this.writtenAt = Date.now();
       return value;
     } catch (error) {
       if (error instanceof S3ServiceException && error.name === "NoSuchKey" && !this.etag)
@@ -288,22 +284,18 @@ export class CommitJournal {
     return this.inspect(name, (t) => capped(this.lease.stepMs, () => t.version()));
   }
 
-  private async mutate<T>(run: (guard: () => number) => Promise<T>, arm?: () => Promise<void>) {
-    if (this.mutated) await this.lease.renew(this.epoch);
+  private async mutate<T>(run: (guard: () => number) => Promise<T>) {
     await this.lease.beforeStep(this.epoch);
-    await arm?.();
     const epoch = this.epoch;
     const deadline = Date.now() + this.lease.stepMs;
     let active = true;
     const guard = () => {
       const remaining = deadline - Date.now();
-      if (!active || remaining <= 0 || !this.lease.remainingMs(epoch))
-        throw new Error("Lance commit deadline exceeded");
+      if (!active || remaining <= 0 || !this.lease.remainingMs(epoch)) throw deadlineExceeded();
       return remaining;
     };
     if (this.lease.remainingMs(epoch) <= this.lease.stepMs)
       throw new Error("Insufficient lease time for Lance commit");
-    this.mutated = true;
     try {
       return await capped(this.lease.stepMs, () => run(guard));
     } finally {
@@ -311,29 +303,55 @@ export class CommitJournal {
     }
   }
 
-  private async record(
-    state: Checkpoint,
-    name: string,
-    batchId: string,
-    actual: number,
-    epoch = this.epoch,
-  ) {
-    const metadata = metadataPath(name, actual, randomUUID());
-    const entry = { version: actual, epoch, batchId, metadata };
-    // Only the CAS checkpoint selects a record. An abandoned PUT is never authoritative.
-    await this.put(metadata, { table: name, ...entry });
-    state.versions[name] = entry;
-    await this.save(state);
+  /**
+   * Merges a table's small files and extends its indexes. No data depends on it, so it has no
+   * intent. One that fails or runs out of time is dropped, and the next write restores a table it
+   * left part way. A later write tries again.
+   */
+  private async upkeep(state: Checkpoint, steps: CommitStep[]) {
+    let changed = false;
+    for (const operation of steps) {
+      const name = operation.table;
+      const known = state.versions[name];
+      if (!known?.version) continue;
+      await this.lease.confirm(this.epoch);
+      const deadline = Date.now() + this.lease.upkeepMs;
+      let renewing: Promise<unknown> = Promise.resolve();
+      const beat = setInterval(() => {
+        renewing = renewing.then(() => this.lease.beforeStep(this.epoch)).catch(() => {});
+      }, this.lease.stepMs / 4);
+      const guard = () => {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0 || !this.lease.remainingMs(this.epoch)) throw deadlineExceeded();
+        return remaining;
+      };
+      try {
+        await capped(this.lease.upkeepMs, () => this.apply(operation, guard));
+      } catch {
+        break;
+      } finally {
+        clearInterval(beat);
+        await renewing;
+      }
+      const after = await this.current(name);
+      if (after === known.version) continue;
+      state.versions[name] = { version: after, epoch: this.epoch, batchId: randomUUID() };
+      changed = true;
+    }
+    if (changed) await this.save(state);
   }
 
   private async verifyCreation(name: string, payload: CommitStep["payload"]) {
     if (name === FORMAT_TABLE) {
       const record = await capped(this.lease.stepMs, () => checkFormat(this.db, false));
       verifyFormatCreation(record, payload);
-    } else if (
-      (await this.inspect(name, (t) => capped(this.lease.stepMs, () => t.countRows()))) !== 0
-    )
-      throw new Error("Nonempty Lance creation");
+      return;
+    }
+    const rows = await this.inspect(name, async (t) => {
+      await capped(this.lease.stepMs, () => t.checkout(1));
+      return capped(this.lease.stepMs, () => t.countRows());
+    });
+    if (rows) throw new Error("Nonempty Lance creation");
   }
 
   private async reconcile(state: Checkpoint) {
@@ -341,23 +359,22 @@ export class CommitJournal {
       const actual = await this.current(name);
       if (actual === known.version) continue;
       if (actual < known.version) throw new Error("Missing committed Lance version");
+      // A crash can leave a table the intent created. Its first version is the empty one.
+      const pending = state.pending;
+      const creation = pending?.steps.find(
+        (s, i) => i >= pending.next && s.table === name && s.kind === "create",
+      );
       if (!known.version) {
-        // A crash after creation, before checkpointing version one.
-        const pending = state.pending;
-        const operation = pending?.steps[pending.next];
-        if (
-          actual === 1 &&
-          pending?.attemptEpoch &&
-          operation?.table === name &&
-          operation.kind === "create"
-        ) {
-          await this.verifyCreation(name, operation.payload);
+        if (!creation) throw new Error("Unexpected Lance table");
+        await this.verifyCreation(name, creation.payload);
+        if (actual === 1) {
+          state.versions[name] = { version: 1, epoch: this.epoch, batchId: pending!.batchId };
+          await this.save(state);
           continue;
         }
-        throw new Error("Unexpected Lance table");
       }
       await this.inspect(name, async (table) => {
-        await capped(this.lease.stepMs, () => table.checkout(known.version));
+        await capped(this.lease.stepMs, () => table.checkout(known.version || 1));
         await this.mutate((guard) => {
           guard();
           return table.restore();
@@ -365,7 +382,8 @@ export class CommitJournal {
       });
       const restored = await this.current(name);
       if (restored !== actual + 1) throw new Error("Unexpected Lance restore version");
-      await this.record(state, name, randomUUID(), restored);
+      state.versions[name] = { version: restored, epoch: this.epoch, batchId: randomUUID() };
+      await this.save(state);
     }
   }
 
@@ -441,34 +459,20 @@ export class CommitJournal {
       const name = operation.table;
       const before = state.versions[name]!.version;
       const current = await this.current(name);
-      let committed: boolean;
-      let epoch = this.epoch;
-      if (operation.kind === "create" && !before && current === 1 && pending.attemptEpoch) {
-        epoch = pending.attemptEpoch;
-        committed = true;
-        await this.verifyCreation(name, operation.payload);
-      } else {
-        if (current !== before) throw new Error("Lance version changed before commit");
-        committed = await this.mutate(
-          (guard) => this.apply(operation, guard, pending.layout),
-          async () => {
-            // The first renewal must succeed before recovery is allowed to replay.
-            // Creation can be adopted, so persist its writer on every retry.
-            if (!pending.next || (operation.kind === "create" && !before)) {
-              pending.attemptEpoch = this.epoch;
-              await this.save(state);
-            }
-          },
-        );
-      }
+      if (current !== before) throw new Error("Lance version changed before commit");
+      const committed = await this.mutate((guard) => this.apply(operation, guard, pending.layout));
+      // A writer that lost the lease leaves the rest to the one that took it.
+      await this.lease.confirm(this.epoch);
       const after = await this.current(name);
       if (after !== before + Number(committed) || (!after && operation.kind === "create"))
         throw new Error("Unexpected Lance commit version");
-      delete pending.attemptEpoch;
       pending.next++;
-      if (pending.next === pending.steps.length) delete state.pending;
-      if (after === before) await this.save(state);
-      else await this.record(state, name, pending.batchId, after, epoch);
+      if (after !== before)
+        state.versions[name] = { version: after, epoch: this.epoch, batchId: pending.batchId };
+      if (pending.next === pending.steps.length) {
+        delete state.pending;
+        await this.save(state);
+      }
     }
   }
 
@@ -486,21 +490,22 @@ export class CommitJournal {
     this.active = true;
     let own: z.infer<typeof batch> | undefined;
     try {
-      const work = z.array(step).parse(steps);
-      if (mode === "held") await this.lease.beforeStep(this.epoch);
-      else this.epoch = await this.lease.acquire();
+      const [work = [], upkeep = []] = [false, true].map((later) =>
+        z.array(step).parse(steps.filter(({ kind }) => (kind === "upkeep") === later)),
+      );
+      if (mode === "acquire") this.epoch = await this.lease.acquire();
+      await this.lease.confirm(this.epoch);
+      await this.lease.beforeStep(this.epoch);
       // Recovery can itself restore or replay tables. Refuse incompatible roots first.
       if (this.readFormat) await this.stagingRead(this.readFormat);
       const state = await this.load();
-      const unstarted = state.pending?.next === 0 && !state.pending.attemptEpoch;
-      if (unstarted) delete state.pending;
-      if (state.epoch !== this.epoch || unstarted) {
+      if (state.epoch !== this.epoch) {
         state.epoch = this.epoch;
         await this.save(state);
       }
       await this.reconcile(state);
       await this.replay(state);
-      if (!work.length) return;
+      if (!work.length) return await this.upkeep(state, upkeep);
       if (this.readFormat) {
         const format = formatStep(await this.stagingRead(this.readFormat));
         if (format) work.unshift(format);
@@ -524,9 +529,11 @@ export class CommitJournal {
       await this.save(state);
       own = state.pending;
       await this.replay(state);
+      own = undefined;
+      await this.upkeep(state, upkeep);
     } catch (error) {
       if (!(error instanceof CheckpointTooLarge)) this.destroy();
-      if (own?.next && error instanceof GroveIndexError && error.code === "store_locked")
+      if (own && error instanceof GroveIndexError && error.code === "store_locked")
         throw savedInPart("The next write finishes it.", error);
       throw error;
     } finally {

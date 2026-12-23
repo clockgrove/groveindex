@@ -6,6 +6,7 @@ import { connect } from "@lancedb/lancedb";
 import { builtTableName, LanceStore, rowsTableName } from "../src/lance-store.ts";
 import { s3Root } from "../src/lease.ts";
 import type { Fields, Row } from "../src/store.ts";
+import { stealLease } from "./helpers/steal-lease.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 
 async function setup(t: TestContext, initial: Fields = {}) {
@@ -52,6 +53,9 @@ async function setup(t: TestContext, initial: Fields = {}) {
     name,
     embedders,
     puts,
+    /** Gives the lease away once this table has a new version. */
+    steal: (name: string) =>
+      stealLease(t, { puts, client, lease: target("_groveindex/lease.json") }, name),
     versions: () => Promise.all([built.version(), ledger.version()]),
     checkpoint: async () => {
       const { Body } = await client.send(
@@ -77,9 +81,8 @@ test("a failed remote renewal leaves both versions intact and reads still refres
   assert.equal((await f.writer.builtFrom("tree"))?.head, "original");
   await f.invalidate(2);
   await assert.rejects(f.writer.reset({ keepVectors: true }), { code: "store_locked" });
-  assert.equal(f.puts.filter((p) => p.key.endsWith("lease.json")).at(-1)?.status, 412);
   assert.deepEqual(await f.versions(), before);
-  assert.equal((await f.checkpoint()).pending.next, 0);
+  assert.equal((await f.checkpoint()).pending, undefined);
   const next = await f.open();
   await next.recordBuiltFrom("tree", { head: "fresh", at: "now" });
   assert.equal((await f.writer.builtFrom("tree"))?.head, "fresh");
@@ -114,17 +117,16 @@ test("a new remote writer completes the interrupted reset before staging more wo
   const before = await f.versions();
   await f.writer.releaseLease();
   const next = await f.open();
-  // A fresh holder's first step needs no renewal. Change the ETag before the second.
   await assert.rejects(
     next.batch(async () => {
       await next.reset({ keepVectors: true });
-      await f.invalidate(3);
+      f.steal(f.name);
     }),
     { code: "unavailable" },
   );
   const partial = await f.checkpoint();
   assert.deepEqual(partial.pending.tables, [f.name, "embedders"]);
-  assert.equal(partial.pending.next, 1);
+  assert.equal(partial.pending.next, 0);
   assert.deepEqual(await f.versions(), [before[0] + 1, before[1]]);
   const successor = await f.open();
   await successor.batch(async () => {
@@ -133,13 +135,11 @@ test("a new remote writer completes the interrupted reset before staging more wo
   });
   const repaired = await f.checkpoint();
   assert.equal(repaired.pending, undefined);
-  assert.equal(repaired.versions[f.name].epoch, 2);
+  assert.equal(repaired.versions[f.name].epoch, 4);
   assert.equal(repaired.versions.embedders.epoch, 4);
   assert.equal(repaired.versions[f.name].batchId, repaired.versions.embedders.batchId);
-  assert.deepEqual(
-    await f.versions(),
-    before.map((v) => v + 1),
-  );
+  // The table that was ahead of its record went back, and was then reset again.
+  assert.deepEqual(await f.versions(), [before[0] + 3, before[1] + 1]);
   await successor.releaseLease();
   await f.writer.recordEmbedders(f.embedders);
   assert.deepEqual(await successor.embedders(), f.embedders);
@@ -197,24 +197,40 @@ test("remote writes and deletes accept reordered field declarations", {
   );
 });
 
-test("remote optimize covers later rows in full-text and scalar indexes", {
+test("a bucket gets its text index at once, and the others and later rows as they gather", {
   timeout: 60_000,
 }, async (t) => {
   const f = await setup(t);
-  for (const path of ["first", "second"]) {
-    await f.writer.upsert([row(path)]);
+  const write = async (from: number, to: number) => {
+    const paths = Array.from({ length: to - from }, (_, i) => `note-${from + i}`);
+    await f.writer.upsert(paths.map((path) => ({ ...row(path), text: `word${path}` })));
     await f.writer.optimize();
-  }
-  const table = await f.db.openTable(rowsTableName(f.embedders, {}));
-  t.after(() => table.close());
-  const indexes = await table.listIndices();
-  for (const column of ["_searchText", "tree", "key", "id", "uri", "path", "sha256"]) {
-    const index = indexes.find((i) => i.columns.includes(column));
-    assert.ok(index, column);
-    const stats = await table.indexStats(index.name);
-    assert.equal(stats?.numIndexedRows, 2, column);
-    assert.equal(stats?.numUnindexedRows, 0, column);
-  }
+  };
+  const covered = async () => {
+    const table = await f.db.openTable(rowsTableName(f.embedders, {}));
+    try {
+      const found: Record<string, number | undefined> = {};
+      for (const { name, columns } of await table.listIndices())
+        found[columns[0]!] = (await table.indexStats(name))?.numIndexedRows;
+      return found;
+    } finally {
+      table.close();
+    }
+  };
+  const finds = async (n: number) =>
+    (await f.writer.query({ text: `wordnote-${n}`, limit: 1 }))[0]?.row.path === `note-${n}`;
+  await write(0, 1);
+  assert.deepEqual(await covered(), { _searchText: 1 });
+  await write(1, 1000);
+  assert.ok(await finds(999), "found before an index covers it");
+  const scalar = ["tree", "key", "id", "uri", "path", "sha256"];
+  assert.deepEqual(Object.keys(await covered()).sort(), ["_searchText", ...scalar].sort());
+  await write(1000, 2100);
+  assert.deepEqual(
+    await covered(),
+    Object.fromEntries(["_searchText", ...scalar].map((column) => [column, 2100])),
+  );
+  assert.ok(await finds(2099));
 });
 
 test("a remote reset renews while staging pages across a lease duration", {
@@ -244,12 +260,12 @@ test("takeover replays a single document larger than the checkpoint", {
   await assert.rejects(
     next.batch(async () => {
       await next.upsert([{ ...row("large"), metadata: { value } }]);
-      await f.invalidate(3);
+      f.steal(rowsTableName(f.embedders, {}));
     }),
     { code: "unavailable" },
   );
   const partial = await f.checkpoint();
-  assert.equal(partial.pending.next, 1);
+  assert.equal(partial.pending.next, 0);
   assert.equal(partial.pending.steps[1].chunks.length, 5);
   const successor = await f.open();
   await successor.batch(async () => {
