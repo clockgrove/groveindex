@@ -55,25 +55,24 @@ export async function prepare(
     throw new Error(`Reading the bucket failed with ${found.failure}: the token needs R2 edit`);
   }
 
-  const settings = {
+  if (env.IMAGES === undefined || env.IMAGES.split(" ").includes("slim")) {
+    const model = `@cf/${HOSTED.vendor}/${HOSTED.model}`;
+    const gateway = { "cf-aig-gateway-id": env.CLOUDFLARE_GATEWAY_ID as string };
+    const embedded = await call(`${account}/ai/run/${model}`, { text: ["lantern"] }, gateway);
+    if (embedded.status !== 200) {
+      throw new Error(
+        `Embedding through the AI Gateway failed with ${embedded.failure}: the token needs AI Gateway run, and the gateway must exist`,
+      );
+    }
+  }
+
+  return {
     BENCH_REMOTE_BUCKET: BUCKET,
     BENCH_REMOTE_ENDPOINT: `https://${env.CLOUDFLARE_ACCOUNT_ID}.r2.cloudflarestorage.com`,
     BENCH_REMOTE_REGION: "auto",
     AWS_ACCESS_KEY_ID: id,
     AWS_SECRET_ACCESS_KEY: createHash("sha256").update(token).digest("hex"),
   };
-  if (env.IMAGES !== undefined && !env.IMAGES.split(" ").includes("slim")) return settings;
-
-  const model = `@cf/${HOSTED.vendor}/${HOSTED.model}`;
-  const gateway = { "cf-aig-gateway-id": env.CLOUDFLARE_GATEWAY_ID as string };
-  const embedded = await call(`${account}/ai/run/${model}`, { text: ["lantern"] }, gateway);
-  if (embedded.status !== 200) {
-    throw new Error(
-      `Embedding through the AI Gateway failed with ${embedded.failure}: the token needs AI Gateway run, and the gateway must exist`,
-    );
-  }
-
-  return settings;
 }
 
 if (import.meta.main) {
