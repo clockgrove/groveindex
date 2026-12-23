@@ -1,16 +1,54 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { chunk, ConvertError } from "@clockgrove/groveconvert";
 import type { CanonicalDocument, Chunk } from "@clockgrove/groveconvert";
 import { GroveIndexError } from "./errors.ts";
+
+/** What a passage model counts, said so that another process can count the same: characters (UTF-16 units), UTF-8 bytes, or tokens of the tokenizer in a folder holding `tokenizer.json` and `tokenizer_config.json`. */
+export type Measure = "characters" | "bytes" | { tokenizer: string };
+
+/** A passage model as plain data. */
+export interface ModelSpec {
+  window: number;
+  prefix?: string;
+  measure: Measure;
+}
 
 export interface PassageModel {
   window: number;
   /** Includes the tokenizer's special tokens. */
   count: (input: string) => number;
   prefix?: string;
+  /** Absent, the model can only be used in its own process. */
+  measure?: Measure;
 }
 
 /** For a model whose tokenizer is not at hand: about 250 tokens of English. */
-export const CHARACTERS: PassageModel = { window: 1000, count: (input) => input.length };
+export const CHARACTERS: PassageModel = {
+  window: 1000,
+  count: (input) => input.length,
+  measure: "characters",
+};
+
+/** The passage model a `ModelSpec` describes, counting as the one it was taken from. */
+export async function measuredModel(spec: ModelSpec): Promise<PassageModel> {
+  const { window, prefix, measure } = spec;
+  let count: (input: string) => number;
+  if (measure === "characters") count = (input) => input.length;
+  else if (measure === "bytes") count = (input) => Buffer.byteLength(input);
+  else {
+    // What the transformers library counts with, without the image and model runtimes it loads.
+    const { Tokenizer } = await import("@huggingface/tokenizers");
+    const read = async (name: string) =>
+      JSON.parse(await readFile(join(measure.tokenizer, name), "utf8"));
+    const tokenizer = new Tokenizer(
+      await read("tokenizer.json"),
+      await read("tokenizer_config.json"),
+    );
+    count = (text) => tokenizer.encode(text).ids.length;
+  }
+  return { window, ...(prefix !== undefined && { prefix }), measure, count };
+}
 
 /** A piece of a document and the title and headings it is embedded with. */
 export interface Passage extends Chunk {

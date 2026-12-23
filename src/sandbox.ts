@@ -7,15 +7,18 @@ import { constants, tmpdir } from "node:os";
 import { basename, extname, join, posix, resolve, sep } from "node:path";
 import { GroveIndexError } from "./errors.ts";
 
-const requests = new AsyncLocalStorage<boolean>();
+const requests = new AsyncLocalStorage<{ timeoutMs?: number }>();
 
 export function inServer(): boolean {
-  return requests.getStore() === true;
+  return requests.getStore() !== undefined;
 }
 
-export function serverScope<T>(fn: () => T): T {
-  return requests.run(true, fn);
+export function serverScope<T>(fn: () => T, limits: { timeoutMs?: number } = {}): T {
+  return requests.run(limits, fn);
 }
+
+/** How long the parser sandbox may take over one document in this server scope; undefined leaves runSandbox's own 600 s. */
+export const documentTimeout = (): number | undefined => requests.getStore()?.timeoutMs;
 
 // Recreate the installed dependency graph under private names. In particular,
 // pnpm links often point outside a package and hoisted installs share a root

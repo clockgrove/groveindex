@@ -62,6 +62,7 @@ export async function loadTextModel(
     window: id === "all-MiniLM-L6-v2" ? 256 : 512,
     prefix: e5 ? "passage: " : "",
     count: (text) => tokenizer.encode(text).length,
+    measure: { tokenizer: dir },
   };
   async function embed(texts: string[], query: boolean) {
     const vectors: Float32Array[] = [];

@@ -32,9 +32,11 @@ console.log(`synced after ${seconds()} s`);
 
 const bytes = Buffer.from("name,place\nwindmill,harbour\n").toString("base64");
 await client.put({ id: "table", bytes, mediaType: "text/csv" });
+await client.put({ id: "note", markdown: "# Harbour\n\nThe ferry leaves at dusk." });
 for (const [words, id] of [
   ["red lantern", "lantern"],
   ["windmill harbour", "table"],
+  ["ferry dusk", "note"],
 ]) {
   const { hits } = await client.find({ words, mode: "keyword" });
   assert.equal(hits[0]?.id, id);
