@@ -78,7 +78,7 @@ function recording() {
   return { calls, state, factory, reset: () => calls.splice(0) };
 }
 
-describe("a hosted space embeds a query only when asked", () => {
+describe("what a search sends to a hosted space", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
   after(async () => {
