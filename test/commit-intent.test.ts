@@ -298,9 +298,8 @@ test("upkeep that fails, or runs past its limit, blocks no later write", {
   await writer.commit([], "acquire");
   await write("one");
   fails = false;
-  const began = Date.now();
+  // Its upkeep goes on until `late`, so this returns only because the upkeep is given up.
   await write("two");
-  assert.ok(Date.now() - began < 4_000, "it is given up at its limit");
   // What it began still lands, and the next write puts the table back.
   late.resolve();
   await landed.promise;

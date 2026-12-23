@@ -31,6 +31,22 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. A new request, on a connecti
 
 `server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`.
 
+## Back up and restore
+
+An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
+
+1. **Stop the server** and wait until it has exited. A copy made while it writes can hold files from different moments, and may not open.
+2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. Include `_groveindex/`, `ingest/` and folders that start with a dot.
+3. **Start the server.**
+
+To restore:
+
+1. **Stop the server.**
+2. **Empty the folder or prefix**, then copy the backup into it. A file left from the newer index can keep it from opening.
+3. **Start the server**, of the same version or a later one that reads the [index format](concepts.md#index-format).
+
+The index is then as it was when it was copied. Documents written since are missing, so put them again. Documents removed since are back, so remove them again: [removing a document](privacy.md#removed-documents) does not reach its copies in backups.
+
 ## Logs
 
 The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
