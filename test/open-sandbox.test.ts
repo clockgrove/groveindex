@@ -3,7 +3,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { readDocument } from "../src/parser.ts";
 import { OpenSandbox, serverScope } from "../src/sandbox.ts";
@@ -19,8 +19,26 @@ const skip = starts || required ? false : "this machine does not let the sandbox
 const read = (markdown: string, id = "note", timeoutMs?: number) =>
   serverScope(() => readDocument({ markdown }, id), { timeoutMs });
 
+const LONG = "word ".repeat(10_000);
+
+/** Holds the answers to long texts back until `gate` opens, as if each took that long. */
+function hold(t: TestContext) {
+  const gate = Promise.withResolvers<void>();
+  const { ask } = OpenSandbox.prototype;
+  const asked = t.mock.method(
+    OpenSandbox.prototype,
+    "ask",
+    async function (this: OpenSandbox, ...args: Parameters<typeof ask>) {
+      const answer = await ask.apply(this, args);
+      if ((args[0] as { text: string }).text.length >= LONG.length) await gate.promise;
+      return answer;
+    },
+  );
+  return { gate, asked };
+}
+
 test("texts share a sandbox, and one that fails fails alone", { skip }, async (t) => {
-  const asked = t.mock.method(OpenSandbox.prototype, "ask");
+  const { gate, asked } = hold(t);
   const used = () => new Set(asked.mock.calls.map((call) => call.this)).size;
   const odd = "a\u2028b\u2029c";
   const { cut } = await read(`# One\n\nfirst ${odd}`, odd);
@@ -46,26 +64,22 @@ test("texts share a sandbox, and one that fails fails alone", { skip }, async (t
     assert.ok(made?.views.some((view) => view.text?.includes(`text ${"abc"[i]}`)));
   assert.equal(used(), before, "texts sent together start no process");
 
-  const ended: string[] = [];
-  const long = read("word ".repeat(1_000_000), "long").then(() => ended.push("long"));
-  const short = ["d", "e"].map((text) => read(text).then(() => ended.push(text)));
-  await Promise.all([long, ...short]);
-  assert.deepEqual(ended, ["d", "e", "long"], "a long text holds no other up");
-  assert.equal(used(), before + 1, "the texts it held up share a new process");
+  const long = read(LONG, "long");
+  await Promise.all(["d", "e"].map((text) => read(text)));
+  gate.resolve();
+  await long;
+  assert.equal(used(), before + 1, "the texts a long one held up share a new process");
 });
 
 test("a long text that starts the sandbox holds no other up", { skip }, async (t) => {
-  const asked = t.mock.method(OpenSandbox.prototype, "ask");
+  const { gate, asked } = hold(t);
   // Ends the process an earlier test left open.
   await assert.rejects(read("word ".repeat(500_000), "ended", 1), { code: "decode_failed" });
   asked.mock.resetCalls();
-  const ended: string[] = [];
-  const long = ["first", "second"].map((id) =>
-    read("word ".repeat(1_000_000), id).then(() => ended.push(id)),
-  );
-  const short = read("short").then(() => ended.push("short"));
-  await Promise.all([...long, short]);
-  assert.equal(ended[0], "short");
+  const long = ["first", "second"].map((id) => read(LONG, id));
+  await read("short");
+  gate.resolve();
+  await Promise.all(long);
   assert.equal(new Set(asked.mock.calls.map((call) => call.this)).size, 3);
 });
 
