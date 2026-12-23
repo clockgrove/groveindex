@@ -1814,6 +1814,8 @@ type FolderOptions = Pick<
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 interface SurfaceOptions {
   folder: string;
+  /** False: a search's words go to a hosted embedder only when the request asks. */
+  embedWords?: boolean;
   /** The local index's folder; `<folder>/.gidx` when absent. */
   index?: string;
   /** The collection's name; "default" when absent, whatever the paths. */
@@ -4158,6 +4160,7 @@ interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
+    | "embedWords"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in

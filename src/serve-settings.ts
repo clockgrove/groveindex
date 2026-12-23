@@ -24,7 +24,7 @@ export function settings(serve: Command): { variable: string; option: Option; co
     command.options
       .filter((option) => !NOT_SETTINGS.has(option.long!))
       .map((option) => ({
-        variable: `GROVEINDEX_${option.name().toUpperCase().replaceAll("-", "_")}`,
+        variable: `GROVEINDEX_${(option.negate ? option.name().replace(/^no-/, "") : option.name()).toUpperCase().replaceAll("-", "_")}`,
         option,
         command,
       })),
@@ -32,7 +32,7 @@ export function settings(serve: Command): { variable: string; option: Option; co
 }
 
 function parsed(option: Option, variable: string, value: string): unknown {
-  if (option.isBoolean()) {
+  if (option.isBoolean() || option.negate) {
     if (value === "true" || value === "false") return value === "true";
     throw new GroveIndexError("invalid_input", `${variable} must be true or false.`);
   }

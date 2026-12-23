@@ -208,7 +208,7 @@ describe("a hosted space embeds a query only when asked", () => {
     assert.equal(r.hits[0]?.id, "lantern");
   });
 
-  it("the MCP find tool sends only with embedQuery", async () => {
+  it("the MCP find tool sends the words unless embedQuery is false", async () => {
     const { rec, index } = await built();
     const server = createMcpServer({ folder: ".", index: async () => index as Index });
     const [a, b] = InMemoryTransport.createLinkedPair();
@@ -217,10 +217,21 @@ describe("a hosted space embeds a query only when asked", () => {
     const tool = (await client.listTools()).tools.find((t) => t.name === "find");
     const flag = ((tool?.inputSchema.properties ?? {}) as Record<string, { description?: string }>)
       .embedQuery;
-    assert.match(flag?.description ?? "", /sends it to that service/);
+    assert.match(flag?.description ?? "", /sends nothing to one/);
 
     await client.callTool({ name: "find", arguments: { words: "lantern" } });
+    assert.deepEqual(rec.calls, [{ kind: "text", items: 1 }]);
+    rec.reset();
+    const off = await client.callTool({
+      name: "find",
+      arguments: { words: "lantern", embedQuery: false },
+    });
     assert.equal(rec.calls.length, 0);
+    const left = (off.structuredContent as { spacesLeftOut?: { reason: string }[] }).spacesLeftOut;
+    assert.deepEqual(
+      left?.map((l) => l.reason),
+      ["query"],
+    );
     await client.callTool({ name: "find", arguments: { words: "lantern", embedQuery: true } });
     assert.equal(rec.calls.length, 1);
     await client.close();
@@ -243,7 +254,10 @@ describe("a hosted space embeds a query only when asked", () => {
         (e: Error & { details?: unknown }) => e,
       );
       seen.push(String(direct.message), JSON.stringify(direct.details ?? {}), String(direct.stack));
-      for (const args of [{ words: "lantern", embedQuery: true }, { words: "lantern" }]) {
+      for (const args of [
+        { words: "lantern", embedQuery: true },
+        { words: "lantern", embedQuery: false },
+      ]) {
         const r = await client.callTool({ name: "find", arguments: args });
         seen.push(JSON.stringify(r));
       }

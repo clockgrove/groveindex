@@ -72,6 +72,7 @@ export interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
+    | "embedWords"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in
@@ -175,6 +176,7 @@ export class Tenant {
             convertWith: o.convertWith,
             reranker: o.reranker,
             rerankWith: o.rerankWith,
+            embedWords: o.embedWords,
           },
           { store, fields: o.fields },
         );
