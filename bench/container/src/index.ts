@@ -75,7 +75,7 @@ async function find(env: DriverEnv, queries: FindQuery[], concurrency: number, r
 
 /** How far the server's clock is from this one, as a token minted here is judged by it. */
 async function clocks(env: DriverEnv): Promise<string> {
-  const date = await env.API.fetch(`${URL_BASE}/healthz`).then(
+  const date = await probe(env, "/healthz").then(
     (r) => r.headers.get("date"),
     () => null,
   );
@@ -83,6 +83,10 @@ async function clocks(env: DriverEnv): Promise<string> {
     ? `The server's clock is ${(Date.parse(date) - Date.now()) / 1000} s ahead.`
     : "The server's clock is unknown.";
 }
+
+/** The template's Worker asks for a key here too. */
+const probe = (env: DriverEnv, path: string) =>
+  env.API.fetch(URL_BASE + path, { headers: { authorization: `Bearer ${env.API_KEY}` } });
 
 /** Calls `warm`, then waits until the server says it is ready. */
 async function warm(env: DriverEnv) {
@@ -94,7 +98,7 @@ async function warm(env: DriverEnv) {
     retries: 20,
   });
   await client.warm();
-  while (!(await env.API.fetch(`${URL_BASE}/readyz`)).ok) {
+  while (!(await probe(env, "/readyz")).ok) {
     if (Date.now() - start > 300_000) throw new Error("The server was not ready in 5 minutes.");
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -133,7 +137,7 @@ async function condition(env: DriverEnv): Promise<string> {
   const state = await env.SERVER.getByName("server")
     .getState()
     .then(JSON.stringify, () => "unknown");
-  const answer = await env.API.fetch(`${URL_BASE}/readyz`).then(
+  const answer = await probe(env, "/readyz").then(
     async (r) => `${r.status} ${(await r.text()).slice(0, 500)}`,
     () => "none",
   );

@@ -83,6 +83,8 @@ The deploy creates the bucket, the Durable Object and the Container. It needs no
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
 
+The Worker checks the key or token of every request before it passes it on, so only their holders can start the Container and keep it up. Without one the answer is 401.
+
 Three settings are about the Container:
 
 - `instance_type`: `standard-2` by default, which holds the full image. The slim image also fits `basic`.
@@ -113,8 +115,8 @@ const { hits } = await client.find({ words: "red lantern" });
 ## Check it
 
 ```sh
-curl -s https://index.example.com/healthz -o /dev/null -w '%{http_code}\n'
+curl -s https://index.example.com/healthz -H "Authorization: Bearer $GROVEINDEX_API_KEY" -o /dev/null -w '%{http_code}\n'
 npx @clockgrove/groveindex --server https://index.example.com find "red lantern"
 ```
 
-The command line reads the key from `GROVEINDEX_API_KEY`.
+The command line reads the key from `GROVEINDEX_API_KEY` too. On Cloudflare every request needs a key or a token, `/healthz` and `/readyz` included.
