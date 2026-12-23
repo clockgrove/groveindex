@@ -542,11 +542,14 @@ export async function rankAcross(
   const rankings = rankingsFor(spaces, q.words?.trim() ?? "", vectors, poolFor(q.limit));
   checkDeadline();
   if (rankings.length === 0) return filtered(asked, fields, q.limit, q.documentIds);
-  const { leading } = await deepRankedLists(asked, rankings, fields, {
-    pool: poolFor(q.limit),
-    documents: q.limit,
-  });
-  return fuseInputs(leading, rankings);
+  // The first pool's order stands; documents only a deeper read finds follow it.
+  const pool = poolFor(q.limit);
+  const first = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });
+  const fused = fuseInputs(first.leading, rankings);
+  const seen = new Set(bestViewPerDocument(fused).map(documentOf));
+  if (first.done || seen.size >= q.limit) return fused;
+  const deep = await deepRankedLists(asked, rankings, fields, { pool, documents: q.limit }, first);
+  return [...fused, ...fuseInputs(deep.leading, rankings).filter((h) => !seen.has(documentOf(h)))];
 }
 
 /**

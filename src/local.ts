@@ -1150,16 +1150,21 @@ export class LocalIndex implements Index {
       if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
-      // A page's order must not depend on how deep it reads, so each level only appends
-      // after the documents the shallower level placed.
+      // The first pool's order stands as it always was. Documents only deeper reads find follow
+      // it, each level appending after the shallower ones, so a page's order does not depend
+      // on how deep it reads.
       const step = candidateLimit + 1;
       const needed = page.offset + candidateLimit + 1;
       const canonical: Hit[] = [];
       const seen = new Set<string>();
-      let deep: Awaited<ReturnType<typeof deepRankedLists>> | undefined;
-      for (let target = step; ; target *= 2) {
+      let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });
+      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
+        seen.add(documentOf(hit));
+        canonical.push(hit);
+      }
+      for (let target = step; canonical.length < needed && !deep.done; target *= 2) {
         deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
-        const finished = (): boolean => canonical.length >= needed || (deep?.done ?? true);
+        const finished = (): boolean => canonical.length >= needed || deep.done;
         for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
           const doc = documentOf(hit);
           if (seen.has(doc)) continue;
@@ -1167,7 +1172,6 @@ export class LocalIndex implements Index {
           seen.add(doc);
           canonical.push(hit);
         }
-        if (finished()) break;
       }
       lists = deep.lists;
       // The deeper rows only give a reranker passages: the ranking is the same with or without one.
