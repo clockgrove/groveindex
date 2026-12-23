@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { it, type TestContext } from "node:test";
 import { setTimeout as pause } from "node:timers/promises";
-import type { PutResult } from "../src/contract.ts";
+import type { Queued } from "../src/contract.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
 import type { StoreSpec } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -153,7 +153,7 @@ it("logs one line for each request, naming the caller and its use but none of th
       job: true,
       documents: [{ id: "secret-id-3", markdown: "a cobalt lantern" }],
     })
-  ).json()) as PutResult;
+  ).json()) as Queued;
   while (!logged().some((line) => line.event === "step" && line.usage.documents))
     await new Promise((resolve) => setTimeout(resolve, 20));
   const steps = logged().filter((line) => line.event === "step");

@@ -155,23 +155,23 @@ A query over any size or count cap returns HTTP 400 (`invalid_input`). A read ar
 
 Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
 
-| Operation        | Body                                                     | Answer                                                         |
-| ---------------- | -------------------------------------------------------- | -------------------------------------------------------------- |
-| `find`           | a `FindQuery`                                            | `FindResult`                                                   |
-| `put`            | `{ documents, client?, transcriber?, job?, requestId? }` | `PutResult`, with only a `job` when [queued](#ingest-jobs)     |
-| `patch`          | `{ ids, fields }` or `{ filter, fields }`                | `{ patched }`                                                  |
-| `remove`         | `{ ids }` or `{ filter }`                                | `{ removed }`                                                  |
-| `get`            | `{ id, where?, filter?, text? }`                         | Stored document or `null`                                      |
-| `list`           | `{ limit?, offset?, where?, filter? }`                   | `{ documents, nextOffset? }`                                   |
-| `media`          | `{ sha256, filter? }`                                    | Raw bytes from the blob source                                 |
-| `rank`           | `{ ids, filter? }`                                       | `RankResult`                                                   |
-| `status`         | `{ checkDrift? }`                                        | `IndexStatus`                                                  |
-| `warm`           | `{ deadlineMs? }`                                        | `{}`                                                           |
-| `describe`       | `{}`                                                     | `IndexDescription`                                             |
-| `sync`           | a `SyncRequest`                                          | `SyncResult`, with a `job` when it [queued](#ingest-jobs) work |
-| `pending`        | a `SyncRequest`                                          | `PendingResult`                                                |
-| `held-views`     | `{ views, kind? }`                                       | `{ views }`                                                    |
-| `example-vector` | `{ example, space?, embedQuery? }`                       | `{ vector }`                                                   |
+| Operation        | Body                                                 | Answer                                                                                       |
+| ---------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `find`           | a `FindQuery`                                        | `FindResult`                                                                                 |
+| `put`            | `{ documents, client?, transcriber?, job?, runId? }` | `PutResult`: written (200), or `{ job }` (202) when [queued](#ingest-jobs)                   |
+| `patch`          | `{ ids, fields }` or `{ filter, fields }`            | `{ patched }`                                                                                |
+| `remove`         | `{ ids }` or `{ filter }`                            | `{ removed }`                                                                                |
+| `get`            | `{ id, where?, filter?, text? }`                     | Stored document or `null`                                                                    |
+| `list`           | `{ limit?, offset?, where?, filter? }`               | `{ documents, nextOffset? }`                                                                 |
+| `media`          | `{ sha256, filter? }`                                | Raw bytes from the blob source                                                               |
+| `rank`           | `{ ids, filter? }`                                   | `RankResult`                                                                                 |
+| `status`         | `{ checkDrift? }`                                    | `IndexStatus`                                                                                |
+| `warm`           | `{ deadlineMs? }`                                    | `{}`                                                                                         |
+| `describe`       | `{}`                                                 | `IndexDescription`                                                                           |
+| `sync`           | a `SyncRequest`                                      | `SyncResult`: written (200), or `{ job, needed? }` (202) when it [queued](#ingest-jobs) work |
+| `pending`        | a `SyncRequest`                                      | `PendingResult`                                                                              |
+| `held-views`     | `{ views, kind? }`                                   | `{ views }`                                                                                  |
+| `example-vector` | `{ example, space?, embedQuery? }`                   | `{ vector }`                                                                                 |
 
 `GET /v1/collections`, behind the same API key, answers `{ "collections": [...] }`: the listing of the store the served indexes live in, merged by name, limited to the permitted collection names. A served collection's entry comes from its own index, so its `documents` is what that index's `status` reports.
 
@@ -192,7 +192,7 @@ The first write creates the [format record](concepts.md#index-format) in the sto
 A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and the job continues by itself after a crash or a restart. These requests make a job:
 
 - `sync`, whenever it carries content to index or documents to remove.
-- `put` with 64 documents or more, with a document given by `url`, with `job: true`, or with a `requestId`.
+- `put` with 64 documents or more, with a document given by `url`, with `job: true`, or with a `runId`.
 
 A smaller `put` of inline documents is indexed before the response, as are `patch` and `remove`.
 
@@ -214,7 +214,7 @@ The answer names the `job`. These routes need an unfiltered write key:
 
 Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/indexes/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `not_found`.
 
-Sending the same request again returns the same job while its result stands. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
+A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plus `needed` while content is still wanted); a written answer is 200. Sending the same `runId` and documents again returns the same job while its result stands; a new `runId` runs again, and fetches URLs again. `runId` is not an idempotency key. `requestId` is only the id in the request log and the `X-Request-Id` header. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
 
 The `ingest` table in the store is the queue and the record; no other database or queue service is involved. If a process dies while it works on a document, the next one waits up to 60 seconds for the claim to expire. Set `startServer`'s `jobClaimMs` to change that.
 
@@ -332,4 +332,4 @@ The server only reads objects by hash from the blob source. It never writes, lis
 
 - During `sync`, the server skips the read when the index already holds a vector for that hash.
 - Bytes that do not match the hash are `hash_mismatch`, and nothing is indexed.
-- A hash the source lacks or refuses is `hash_unresolvable` (HTTP 422), with `details.reason` `"missing"` or `"refused"`.
+- A byte-less view's hash the source lacks or refuses is `hash_unresolvable` (HTTP 422), with `details.reason` `"missing"` or `"refused"`. `media` with a hash the index does not hold is `not_found` (404).

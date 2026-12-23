@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import type { SyncDocument } from "../src/contract.ts";
+import type { Queued, SyncDocument } from "../src/contract.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -63,7 +63,7 @@ it("indexes a job's documents, isolates a poison one and makes a resend a no-op"
   embedder.reset();
   assert.equal((await jobs.submit({ documents })).job, job);
   // The same content in a new job reaches the committed version, or the vector cache.
-  const again = await jobs.submit({ documents, requestId: "again" });
+  const again = await jobs.submit({ documents, runId: "again" });
   assert.notEqual(again.job, job);
   assert.equal((await jobs.wait(again.job)).committed, 2);
   assert.equal(embedder.texts, 0);
@@ -87,9 +87,9 @@ it("ends with the last write of a document, whether a job or a direct call made 
   const first = await jobs.submit({ documents: note("doc", "version one") });
   await jobs.control(first.job, "pause");
   const second = await jobs.submit({ documents: note("doc", "version two") });
-  await jobs.wait(second.job);
+  await jobs.wait((second as Queued).job);
   await jobs.control(first.job, "resume");
-  assert.equal((await jobs.wait(first.job)).superseded, 1);
+  assert.equal((await jobs.wait((first as Queued).job)).superseded, 1);
   assert.equal(await textOf(index, "doc"), "version two");
 
   // Returning to earlier content is a new write, not a resend of the job that first made it.
@@ -121,18 +121,18 @@ it("syncs a listing through jobs and records what it was built from when all has
   const first = await jobs.sync({ documents: [a, bare(b)], head: "h1" });
   assert.deepEqual(first.needed, ["b"]);
   const second = await jobs.sync({ documents: [bare(a), b], head: "h1" });
-  assert.deepEqual(second.needed, []);
-  assert.equal((await jobs.wait(first.job!)).committed, 1);
-  assert.equal((await jobs.wait(second.job!)).committed, 1);
+  assert.equal("needed" in second, false);
+  assert.equal((await jobs.wait((first as Queued).job)).committed, 1);
+  assert.equal((await jobs.wait((second as Queued).job)).committed, 1);
   assert.equal((await index.status()).builtFrom?.head, "h1");
 
   embedder.reset();
-  assert.equal((await jobs.sync({ documents: [a, b], head: "h2" })).job, undefined);
+  assert.equal("job" in (await jobs.sync({ documents: [a, b], head: "h2" })), false);
   assert.equal(embedder.texts, 0);
   assert.equal((await index.status()).builtFrom?.head, "h2");
 
   const third = await jobs.sync({ documents: [bare(a), c], head: "h3" });
-  assert.equal((await jobs.wait(third.job!)).committed, 2);
+  assert.equal((await jobs.wait((third as Queued).job)).committed, 2);
   const { documents } = await index.list();
   assert.deepEqual(
     documents.map((d) => d.id),
@@ -191,8 +191,8 @@ it("embeds a long source span by span and keeps finished spans across a retry", 
     return embedder.inner.embedTexts(texts);
   });
   const doc = { ...bare(listed("book", "x")), content: { sha256: sha256Hex("book"), views } };
-  const { job } = await jobs.sync({ documents: [doc] });
-  assert.equal((await jobs.wait(job!)).outcome, "committed");
+  const { job } = (await jobs.sync({ documents: [doc] })) as Queued;
+  assert.equal((await jobs.wait(job)).outcome, "committed");
   // Each page once, and the document's own text.
   assert.equal(embedder.texts, 26);
   assert.equal((await index.find({ words: "page", limit: 5 })).hits.length, 1);

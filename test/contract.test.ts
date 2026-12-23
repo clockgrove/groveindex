@@ -8,6 +8,7 @@ import {
   type Index,
   type IndexDescription,
   type SyncDocument,
+  type SyncWritten,
   pendingSource,
   syncSource,
   toBase64,
@@ -184,7 +185,7 @@ for (const backend of ["local", "json", "server"] as const) {
         version: d.version,
         ...(d.fields && { fields: d.fields }),
       }));
-      const result = await f.index.sync({ documents });
+      const result = (await f.index.sync({ documents })) as SyncWritten;
       assert.deepEqual([...result.needed].sort(), documents.map((d) => d.id).sort());
       assert.equal(result.written, 0);
       assert.equal((await f.index.status()).documents, 0);
@@ -206,8 +207,8 @@ for (const backend of ["local", "json", "server"] as const) {
       const a = await open();
       const b = await open();
       const write = async (documents: SyncDocument[]) => {
-        const { job, written } = await b.index.sync({ documents });
-        return job === undefined ? written : (await waitForJob(b.index, job)).committed;
+        const result = await b.index.sync({ documents });
+        return "job" in result ? (await waitForJob(b.index, result.job)).committed : result.written;
       };
       await a.index.pending({ documents: raw("content-a", 1) });
       assert.equal(await write(raw("content-b", 1)), 1);

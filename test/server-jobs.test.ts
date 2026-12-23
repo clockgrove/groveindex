@@ -3,7 +3,13 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import { type IngestJobStatus, type PutResult, waitForJob } from "../src/contract.ts";
+import {
+  type IngestJobStatus,
+  type PutResult,
+  type PutWritten,
+  type Queued,
+  waitForJob,
+} from "../src/contract.ts";
 import { createKey } from "../src/keys.ts";
 import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -44,11 +50,11 @@ async function served(t: TestContext) {
 it("answers a large put with its job, and shows and controls jobs only to a permitted key", async (t) => {
   const { url, call, reader, scoped } = await served(t);
   const small = (await call("POST", "/v1/indexes/a/put", { documents: notes(2) })).json;
-  assert.deepEqual((small as PutResult).written, ["note-0", "note-1"]);
-  assert.equal((small as PutResult).job, undefined);
+  assert.deepEqual((small as PutWritten).writtenIds, ["note-0", "note-1"]);
+  assert.equal("job" in (small as PutResult), false);
 
   const { job } = (await call("POST", "/v1/indexes/a/put", { documents: notes(64) }))
-    .json as PutResult;
+    .json as Queued;
   assert.ok(job);
   const paused = await call("POST", `/v1/jobs/${job}/pause`);
   assert.equal((paused.json as IngestJobStatus).outcome, "paused");

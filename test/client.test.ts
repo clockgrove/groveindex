@@ -142,7 +142,7 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
   const text = await response.text();
   assert.equal(response.status, 200, text);
   const { byHash, byBytes, ...out } = JSON.parse(text);
-  assert.deepEqual([byHash.written, byBytes.written], [["hash"], ["bytes"]]);
+  assert.deepEqual([byHash.writtenIds, byBytes.writtenIds], [["hash"], ["bytes"]]);
   assert.deepEqual(out, {
     warm: {},
     needed: ["listed"],

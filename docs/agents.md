@@ -31,7 +31,14 @@ Pass the tool result as `result`, the JSON as it was returned. One page is one d
 ```
 
 ```json
-{ "written": ["https://example.com/harbour"], "unchanged": [] }
+{
+  "writtenIds": ["https://example.com/harbour"],
+  "unchangedIds": [],
+  "embeddedImages": 1,
+  "embeddedTexts": 0,
+  "embeddedAudio": 0,
+  "transcribedS": 0
+}
 ```
 
 A crawl result, `{ "status": "completed", "data": [page, page] }`, goes in the same way. A page, an array of pages, or the MCP tool result itself (its `structuredContent`, else its JSON text content) is accepted too.

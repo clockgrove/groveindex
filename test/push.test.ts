@@ -74,7 +74,7 @@ describe("put and remove", () => {
       },
       { client },
     );
-    assert.deepEqual(one.written, ["a"]);
+    assert.deepEqual(one.writtenIds, ["a"]);
     const hit = (await index.find({ words: "lantern porch" })).hits[0];
     assert.equal(hit?.id, "a");
     assert.equal(hit.provenance.origin, "push");
@@ -96,7 +96,7 @@ describe("put and remove", () => {
       { id: "plain", file: join(files, "plain.txt") },
     ];
     const result = await index.put(batch);
-    assert.deepEqual(result.written, ["img", "txt", "md", "plain"]);
+    assert.deepEqual(result.writtenIds, ["img", "txt", "md", "plain"]);
     for (const [words, id] of [
       ["crystal cave", "img"],
       ["river delta", "txt"],
@@ -120,8 +120,8 @@ describe("put and remove", () => {
     const before = { ...counts };
     const again = await index.put({ ...doc, retrievedAt: "2026-02-02T00:00:00Z" }, { client });
     assert.deepEqual(again, {
-      written: [],
-      unchanged: ["a"],
+      writtenIds: [],
+      unchangedIds: ["a"],
       embeddedImages: 0,
       embeddedTexts: 0,
       embeddedAudio: 0,
@@ -135,7 +135,7 @@ describe("put and remove", () => {
     const { index } = await open();
     await index.put({ id: "a", markdown: "lantern porch", metadata: { v: 1 } });
     assert.deepEqual(
-      (await index.put({ id: "a", markdown: "lantern porch", metadata: { v: 2 } })).written,
+      (await index.put({ id: "a", markdown: "lantern porch", metadata: { v: 2 } })).writtenIds,
       ["a"],
     );
     assert.deepEqual((await index.find({ words: "lantern" })).hits[0]?.metadata, { v: 2 });
@@ -180,7 +180,7 @@ describe("put and remove", () => {
     await assert.rejects(index.patch("a", { unknown: "x" }), code("invalid_input"));
     await assert.rejects(index.patch({ filter: [] }, { rating: 1 }), code("invalid_input"));
     await writeFile(file, "a lighthouse at dawn");
-    assert.deepEqual((await index.put(original)).written, ["a"]);
+    assert.deepEqual((await index.put(original)).writtenIds, ["a"]);
     assert.deepEqual((await index.get({ id: "a" }))?.fields, fields);
   });
 
@@ -317,7 +317,7 @@ describe("put and remove", () => {
       bytes: Buffer.from("a tone").toString("base64"),
       mediaType: "audio/wav",
     });
-    assert.deepEqual(r.written, ["w"]);
+    assert.deepEqual(r.writtenIds, ["w"]);
     assert.ok(r.embeddedAudio > 0);
     const files = await tempDir("push-files");
     dirs.push(files);

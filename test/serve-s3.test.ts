@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { type CollectionInfo, listCollections } from "../src/collections.ts";
-import type { FindResult, PutResult } from "../src/contract.ts";
+import type { FindResult, PutWritten } from "../src/contract.ts";
 import * as store from "../src/open-store.ts";
 import { sha256Hex } from "../src/source.ts";
 import { startS3 } from "./helpers/s3.ts";
@@ -70,12 +70,12 @@ test("serve stores collections in S3, reads a put by hash from a bucket prefix a
     return JSON.parse(text);
   };
   const documents = { id: "lantern", view: "", sha256, mediaType: "image/png" };
-  const written: PutResult = await request("/v1/indexes/photos/put", { documents });
-  assert.deepEqual(written.written, ["lantern"]);
-  const repeated: PutResult = await request("/v1/indexes/photos/put", {
+  const written: PutWritten = await request("/v1/indexes/photos/put", { documents });
+  assert.deepEqual(written.writtenIds, ["lantern"]);
+  const repeated: PutWritten = await request("/v1/indexes/photos/put", {
     documents: { id: "lantern", mediaType: "image/png", bytes: bytes.toString("base64") },
   });
-  assert.deepEqual(repeated.unchanged, ["lantern"]);
+  assert.deepEqual(repeated.unchangedIds, ["lantern"]);
   const found: FindResult = await request("/v1/indexes/photos/find", { words });
   assert.deepEqual(
     found.hits.map((h) => h.id),
@@ -180,7 +180,7 @@ test("S3 servers fence a wiped writer, pace renewals and transfer ownership afte
   const results = await Promise.all(ids.map((batch) => put(first.url, ...batch)));
   for (const [i, result] of results.entries()) {
     assert.equal(result.status, 200, JSON.stringify(result.body));
-    assert.deepEqual(result.body.written, ids[i]);
+    assert.deepEqual(result.body.writtenIds, ids[i]);
   }
   const updates = puts.filter((p) => p.key === key);
   assert.equal(updates.length, writes.length);

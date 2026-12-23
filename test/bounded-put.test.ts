@@ -42,7 +42,7 @@ it("one put reads just its own source row in a large LanceDB collection", async 
   store.sourcePaths = () => assert.fail("put enumerated paths");
 
   const result = await index.put({ id: "first", markdown: "updated" });
-  assert.deepEqual(result.written, ["first"]);
+  assert.deepEqual(result.writtenIds, ["first"]);
   assert.deepEqual(reads, [["first"]]);
   assert.equal((await sources("default")).length, paths.length + 1);
 });
@@ -139,7 +139,7 @@ it("remote put splits an oversized encoded intent without separating documents f
     metadata: { data, i },
   }));
   const ids = docs.map((d) => d.id);
-  assert.deepEqual((await index.put(docs)).written, ids);
+  assert.deepEqual((await index.put(docs)).writtenIds, ids);
   const expected = [...ids, "original"].sort();
   assert.deepEqual((await store.sources("default")).map((s) => s.path).sort(), expected);
   const hits = await store.query({ limit: expected.length * 2 + 1 });

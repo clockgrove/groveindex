@@ -135,7 +135,7 @@ describe("firecrawl", () => {
     );
     const index = await open();
     const result = await index.put(docs);
-    assert.equal(result.written.length, 4);
+    assert.equal(result.writtenIds.length, 4);
     const hits = await index.find({ words: "ferry sailing", limit: 10 });
     assert.equal(new Set(hits.hits.map((h) => h.id)).size, 4);
   });
@@ -151,7 +151,7 @@ describe("firecrawl", () => {
       })),
     ];
     const result = await index.put(docs);
-    assert.equal(result.written.length, 4);
+    assert.equal(result.writtenIds.length, 4);
     assert.equal(result.embeddedImages, 2);
     for (const [words, id] of [
       ["lantern room cleaned", "https://example.com/lighthouse"],
@@ -254,7 +254,7 @@ describe("workiq", () => {
       ...(await fromFormat("workiq", await fixture("workiq-retrieve.json"))),
       ...(await fromFormat("workiq", await fixture("workiq-fetch-blob.json"))),
     ];
-    assert.equal((await index.put(docs)).written.length, 3);
+    assert.equal((await index.put(docs)).writtenIds.length, 3);
     const roster = (await index.find({ words: "night shift roster" })).hits[0];
     assert.equal(roster?.id, "item-002");
     assert.equal(roster?.fields.sensitivityLabel, "Highly Confidential");
