@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { promisify } from "node:util";
+import { readDocument } from "../src/parser.ts";
+import { OpenSandbox, serverScope } from "../src/sandbox.ts";
+
+const linux = process.platform === "linux" && process.getuid?.() !== 0;
+const skip = linux ? false : "the sandbox needs a non-root Linux user";
+const read = (markdown: string, id = "note", timeoutMs?: number) =>
+  serverScope(() => readDocument({ markdown }, id), { timeoutMs });
+
+test("texts share a sandbox, and one that fails fails alone", { skip }, async (t) => {
+  const asked = t.mock.method(OpenSandbox.prototype, "ask");
+  const used = () => new Set(asked.mock.calls.map((call) => call.this)).size;
+  const odd = "a\u2028b\u2029c";
+  const { cut } = await read(`# One\n\nfirst ${odd}`, odd);
+  assert.ok(cut?.views.some((view) => view.text?.includes("first")));
+  assert.ok((await read("second")).cut);
+  assert.equal(used(), 1, "the second text waits for no process");
+
+  await assert.rejects(read("word ".repeat(500_000), "long", 1), {
+    code: "decode_failed",
+    message: /timed out/,
+  });
+  assert.ok((await read("third")).cut);
+  assert.equal(used(), 2, "the one that was stopped is replaced");
+
+  // Its process is gone by the time the next text comes, or goes while it is asked.
+  const last = asked.mock.calls.at(-1)!.this as unknown as { child: { kill(s: string): void } };
+  last.child.kill("SIGKILL");
+  assert.ok((await read("fourth")).cut);
+
+  const together = await Promise.all(["a", "b", "c"].map((text) => read(`text ${text}`)));
+  for (const [i, { cut: made }] of together.entries())
+    assert.ok(made?.views.some((view) => view.text?.includes(`text ${"abc"[i]}`)));
+});
+
+test("an answer never reaches another text", { skip }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "stray-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const open = async (stray: string) => {
+    const worker = join(dir, "worker.mjs");
+    await writeFile(
+      worker,
+      `import { createInterface } from "node:readline";
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      let asked = 0;
+      for await (const line of createInterface({ input: process.stdin })) {
+        const [id, question] = line.split(" ");
+        const text = JSON.parse(Buffer.from(question, "base64").toString());
+        const answer = id + " " + JSON.stringify("answer to " + text) + "\\n";
+        if (++asked === 1) process.stdout.write(answer);
+        else { ${stray} }
+      }`,
+    );
+    return new OpenSandbox(process.execPath, ["/worker.mjs"], {
+      runtime: { files: [[worker, "/worker.mjs"]], links: [] },
+    });
+  };
+  for (const [what, stray] of Object.entries({
+    "a line before its answer": `process.stdout.write("stray\\n"); await wait(100); process.stdout.write(answer);`,
+    "a line with its answer": `process.stdout.write(answer + "stray\\n");`,
+    "a line after its answer": `process.stdout.write(answer); await wait(20); process.stdout.write("stray\\n");`,
+    "an answer to another": `process.stdout.write(answer.replace(id, crypto.randomUUID()));`,
+    "an answer that is no JSON": `process.stdout.write(id + " {\\n");`,
+  })) {
+    const sandbox = await open(stray);
+    assert.equal(await sandbox.ask("A"), "answer to A");
+    const answers = [];
+    for (const text of ["B", "C", "D"]) {
+      const answer = await sandbox.ask(text).catch(() => undefined);
+      assert.ok(answer === undefined || answer === `answer to ${text}`, `${what}: ${answer}`);
+      answers.push(answer);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert.ok(sandbox.closed, `${what} closes it`);
+    assert.equal(answers.at(-1), undefined, what);
+  }
+});
+
+test("an open sandbox does not keep a process alive", { skip, timeout: 60_000 }, async () => {
+  const script = `
+    const { readDocument } = await import("./src/parser.ts");
+    const { serverScope } = await import("./src/sandbox.ts");
+    const { cut } = await serverScope(() => readDocument({ markdown: "text" }, "note"));
+    console.log(cut.views.length);
+  `;
+  const began = Date.now();
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--input-type=module",
+    "-e",
+    script,
+  ]);
+  assert.match(stdout, /^\d+\n$/);
+  assert.ok(Date.now() - began < 50_000, "it would close after a minute");
+});
