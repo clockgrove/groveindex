@@ -1,4 +1,4 @@
-import { queryText } from "./portable.ts";
+import { plainWords, queryText, tellingWords } from "./portable.ts";
 import { cachePrefix, cosine } from "./embedder.ts";
 import type {
   BuiltFrom,
@@ -34,13 +34,12 @@ function valueOf(row: Row, field: string): unknown {
 
 const matches = (row: Row, t: FilterTerm): boolean => meetsTerm(valueOf(row, t.field), t);
 
-// Word segmentation, not a regex alone, so Chinese, Japanese and Thai text (no spaces) splits into
-// words; each word then splits at punctuation, so "song" finds song.mp3.
+// Text in Chinese, Japanese or Thai has no spaces between its words.
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 const words = (s: string): string[] =>
-  [...segmenter.segment(s.toLowerCase())]
-    .filter((g) => g.isWordLike)
-    .flatMap((g) => g.segment.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
+  [...segmenter.segment(plainWords(s).toLowerCase())]
+    .filter((part) => part.isWordLike)
+    .map((part) => part.segment);
 
 /** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny collections. */
 export class MemoryStore implements Store {
@@ -101,7 +100,7 @@ export class MemoryStore implements Store {
 
   async query(q: StoreQuery): Promise<Hit[]> {
     const text = q.text === undefined ? undefined : queryText(q.text);
-    const terms = text && words([...text.phrases, text.words].join(" "));
+    const terms = text && words([...text.phrases, tellingWords(text.words)].join(" "));
     const phrases = text?.phrases.map((p) => ` ${words(p).join(" ")} `) ?? [];
     const hits: Hit[] = [];
     const trim = () => {

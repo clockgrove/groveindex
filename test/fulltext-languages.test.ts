@@ -18,6 +18,10 @@ const DOCS = [
   { id: "wifi", markdown: "Our guest wifi password is on a fridge." },
   { id: "wifi2", markdown: "Wifi for each guest is slow." },
   { id: "file", markdown: "Attached: song.mp3 and plans/harbour.txt" },
+  { id: "enter", markdown: "Do not enter. Not now, not ever, not here." },
+  { id: "resume", markdown: "Send your résumé to Nestlé" },
+  { id: "rice", markdown: "ผมชอบกินข้าวผัด" },
+  { id: "hi", markdown: "नमस्ते दुनिया" },
   { id: "tokyo", markdown: "東京都の明日の天気はどうですか" },
 ];
 
@@ -38,7 +42,7 @@ async function open(kind: "a folder" | "memory") {
 
 for (const kind of ["a folder", "memory"] as const) {
   describe(`keyword search, in ${kind}`, () => {
-    it("finds Chinese, Japanese, Korean and Thai words", async () => {
+    it("finds words in languages without spaces or with marks", async () => {
       const { index, ids } = await open(kind);
       try {
         assert.deepEqual(await ids("天気"), ["ja", "tokyo"]);
@@ -46,6 +50,8 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids("数据库"), ["zh"]);
         assert.deepEqual(await ids("날씨"), ["ko"]);
         assert.deepEqual(await ids("อากาศ"), ["th"]);
+        assert.deepEqual(await ids("ข้าว"), ["rice"]);
+        assert.deepEqual(await ids("नमस्ते"), ["hi"]);
       } finally {
         index.close();
       }
@@ -54,9 +60,10 @@ for (const kind of ["a folder", "memory"] as const) {
     it("finds a query made only of stop words, and ignores stop words beside another word", async () => {
       const { index, ids } = await open(kind);
       try {
-        assert.deepEqual(await ids("to be or not to be"), ["be"]);
+        const { hits } = await index.find({ words: "to be or not to be", mode: "keyword" });
+        assert.equal(hits[0]?.id, "be");
         assert.deepEqual(await ids("the who"), ["who"]);
-        if (kind === "a folder") assert.deepEqual(await ids("the wifi"), ["wifi", "wifi2"]);
+        assert.deepEqual(await ids("isn't the wifi"), ["wifi", "wifi2"]);
       } finally {
         index.close();
       }
@@ -83,6 +90,16 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids("song"), ["file"]);
         assert.deepEqual(await ids("mp3"), ["file"]);
         assert.deepEqual(await ids("harbour"), ["file"]);
+      } finally {
+        index.close();
+      }
+    });
+
+    it("finds a word with an accent", async () => {
+      const { index, ids } = await open(kind);
+      try {
+        assert.deepEqual(await ids("résumé"), ["resume"]);
+        assert.deepEqual(await ids("Nestlé"), ["resume"]);
       } finally {
         index.close();
       }

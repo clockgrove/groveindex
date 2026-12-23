@@ -21,7 +21,7 @@ import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError, isDamage } from "./errors.ts";
 import { defaultCacheLimit } from "./memory.ts";
-import { queryText } from "./portable.ts";
+import { plainWords, queryText, tellingWords } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { ACTIVE, type IngestState, isOpen } from "./ingest-ledger.ts";
 import { LanceCommit } from "./lance-commit.ts";
@@ -191,12 +191,12 @@ type Mode = "read" | "modify" | "write";
 
 /**
  * How the text index splits and matches words. Written out in full so an upgrade of LanceDB keeps it;
- * an index keeps what it was built with. `icu/split` finds words in text without spaces, and splits
- * at punctuation. Stop words stay in, so that a search for "the who" finds something.
+ * an index keeps what it was built with. `icu` finds words in text without spaces. It reads text
+ * without punctuation (`plainWords`). Common words stay in, so that "the who" finds something.
  */
 const FULL_TEXT = {
   withPosition: true,
-  baseTokenizer: "icu/split",
+  baseTokenizer: "icu",
   language: "English",
   maxTokenLength: 40,
   lowercase: true,
@@ -216,30 +216,20 @@ function tableLayout({ embedders, fields }: CommitLayout) {
   };
 }
 
-/** The query without its stop words, which would raise documents that share only those. All of it when it has no others. */
-async function telling(words: string, lancedb: typeof Lance): Promise<string> {
-  const { withPosition: _, blockSize: __, ...split } = FULL_TEXT;
-  // The index stems the words itself.
-  const kept = await lancedb.tokenize(words, { ...split, stem: false, removeStopWords: true });
-  return kept.map((token) => token.text).join(" ") || words;
-}
-
 /**
  * A search for these words. Each quoted run is a phrase every match must hold, and the other
  * words raise its score. Undefined when there is no word to look for.
  */
-async function fullText(
-  text: string,
-  lancedb: typeof Lance,
-): Promise<Lance.FullTextQuery | undefined> {
+function fullText(text: string, lancedb: typeof Lance): Lance.FullTextQuery | undefined {
   const { phrases, words: rest } = queryText(text);
   const { BooleanQuery, MatchQuery, Occur, PhraseQuery } = lancedb;
-  const words = rest ? new MatchQuery(await telling(rest, lancedb), "_searchText") : undefined;
+  const told = tellingWords(rest);
+  const words = told ? new MatchQuery(told, "_searchText") : undefined;
   if (phrases.length === 0) return words;
   return new BooleanQuery([
     ...phrases.map((p): [Lance.Occur, Lance.FullTextQuery] => [
       Occur.Must,
-      new PhraseQuery(p, "_searchText"),
+      new PhraseQuery(plainWords(p), "_searchText"),
     ]),
     ...(words ? ([[Occur.Should, words]] as [Lance.Occur, Lance.FullTextQuery][]) : []),
   ]);
@@ -1131,7 +1121,7 @@ export class LanceStore implements Store {
         viewKind: r.viewKind,
         viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
         text: r.text ?? null,
-        _searchText: r.searchText ?? r.text ?? null,
+        _searchText: plainWords(r.searchText ?? r.text ?? "") || null,
         provenance: r.provenance ? JSON.stringify(r.provenance) : null,
         // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
         metadata: r.sidecar
@@ -1367,7 +1357,7 @@ export class LanceStore implements Store {
       const found = (await vq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
-      const search = await fullText(q.text, this.m.lancedb);
+      const search = fullText(q.text, this.m.lancedb);
       if (search === undefined) return [];
       checkDeadline();
       let fq = t
