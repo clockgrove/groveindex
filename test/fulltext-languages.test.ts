@@ -22,6 +22,7 @@ const DOCS = [
   { id: "resume", markdown: "Send your résumé to Nestlé" },
   { id: "rice", markdown: "ผมชอบกินข้าวผัด" },
   { id: "hi", markdown: "नमस्ते दुनिया" },
+  { id: "fa", markdown: "من می‌خواهم بروم" },
   { id: "tokyo", markdown: "東京都の明日の天気はどうですか" },
 ];
 
@@ -52,6 +53,8 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids("อากาศ"), ["th"]);
         assert.deepEqual(await ids("ข้าว"), ["rice"]);
         assert.deepEqual(await ids("नमस्ते"), ["hi"]);
+        assert.deepEqual(await ids("می‌خواهم"), ["fa"]);
+        assert.deepEqual(await ids("می"), []);
       } finally {
         index.close();
       }
@@ -99,7 +102,7 @@ for (const kind of ["a folder", "memory"] as const) {
       const { index, ids } = await open(kind);
       try {
         assert.deepEqual(await ids("résumé"), ["resume"]);
-        assert.deepEqual(await ids("Nestlé"), ["resume"]);
+        assert.deepEqual(await ids("resume nestle"), ["resume"]);
       } finally {
         index.close();
       }

@@ -21,17 +21,25 @@ const COMMON = new Set(
 
 /**
  * Text as full text reads it: letters and digits, with a space for all else, so that "song" finds
- * `song.mp3`. Both what is searched and the query go through it.
+ * `song.mp3`. Latin letters lose their accents here, before the index stems, so that "ecole" finds
+ * "école". A joiner between two letters is part of the word, as in Persian. Both what is searched
+ * and the query go through it.
  */
 export const plainWords = (text: string): string =>
   text
+    .normalize("NFD")
+    .replace(/(\p{Script=Latin})\p{Mn}+/gu, "$1")
     .normalize("NFC")
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .replace(
+      /(?:(?<![\p{L}\p{M}])[\u200c\u200d]|[\u200c\u200d](?!\p{L})|[^\p{L}\p{M}\p{N}\u200c\u200d])+/gu,
+      " ",
+    )
     .trim();
 
 /** The words of a query that tell documents apart, or all of them when every one is common. */
 export function tellingWords(query: string): string {
-  const words = query.replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}]+(?:'\p{L}+)*/gu) ?? [];
+  const words =
+    query.replaceAll("\u2019", "'").match(/[\p{L}\p{M}\p{N}\u200c\u200d]+(?:'\p{L}+)*/gu) ?? [];
   const telling = words.filter((word) => !COMMON.has(word.toLowerCase()));
   return plainWords((telling.length ? telling : words).join(" "));
 }
