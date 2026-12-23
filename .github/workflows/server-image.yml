@@ -84,7 +84,7 @@ jobs:
           ../../node_modules/.bin/tsc --project .
           npx wrangler deploy --dry-run
           grep -qx "FROM full" Dockerfile
-          sed -i 's|"GROVEINDEX_EMBEDDER": ""|"GROVEINDEX_EMBEDDER": "openai/openai/text-embedding-3-small"|' wrangler.jsonc
+          sed -i 's|// "GROVEINDEX_EMBEDDER": ""|"GROVEINDEX_EMBEDDER": "openai/openai/text-embedding-3-small"|' wrangler.jsonc
           npx wrangler deploy --dry-run
           grep -qx "FROM slim" Dockerfile
 

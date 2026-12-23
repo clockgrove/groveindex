@@ -24,6 +24,14 @@ test("a container that is not up yet costs a read a retry and nothing else", asy
   await assert.rejects(client.remove(["doc"]), { code: "unavailable" });
 });
 
+test("a container that Cloudflare has not provided yet is said to take a while", async () => {
+  const text = "There is no Container instance available at this time.";
+  const { error } = (await (await answered(new Response(text, { status: 503 }))).json()) as {
+    error: { hint: string };
+  };
+  assert.match(error.hint, /15 minutes/);
+});
+
 test("the server's own answers pass through", async () => {
   for (const response of [
     Response.json({ error: { code: "internal", message: "x" } }, { status: 500 }),
