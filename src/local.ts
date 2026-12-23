@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import type { RemovalStatus } from "./removal.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
 import {
@@ -32,6 +33,7 @@ import type {
   PutOptions,
   PutWritten,
   RemoveResult,
+  RemoveSelector,
   SpaceDescription,
   StatusOptions,
 } from "./contract.ts";
@@ -191,7 +193,9 @@ export interface LocalIndexOptions {
   importLance?: SearchIndexOptions["importLance"];
 }
 
-const isFilter = (s: DocumentSelector): s is { filter: FilterTerm[] } =>
+const isAll = (s: RemoveSelector): s is { all: true } =>
+  typeof s === "object" && "all" in s && s.all === true;
+const isFilter = (s: RemoveSelector): s is { filter: FilterTerm[] } =>
   typeof s !== "string" && !Array.isArray(s);
 
 const isStore = (s: StoreSpec | Store): s is Store =>
@@ -565,7 +569,12 @@ export class LocalIndex implements Index {
         changes.stale.filter((d) => contents.get(d.id) !== undefined).map((d) => d.id),
       );
       if (stats.written + stats.removed > 0) await this.store.optimize();
-      await this.store.erase?.({ removed: stats.removed > 0, now: req.rebuild === true });
+      // The vectors a paid rebuild needs again are kept until every document is back.
+      await this.tidy({
+        removed: stats.removed > 0,
+        now: req.rebuild === true && !this.spaces.some((e) => e.paid === true),
+        built: needed.length === 0,
+      });
       return {
         needed,
         ...(unread.length > 0 && { unread }),
@@ -1406,7 +1415,7 @@ export class LocalIndex implements Index {
       });
       await this.supersede(docs.map((d) => d.id));
       if (stats.written > 0) await this.store.optimize();
-      await this.store.erase?.({});
+      await this.tidy();
       return {
         writtenIds: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
         unchangedIds: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
@@ -1422,7 +1431,7 @@ export class LocalIndex implements Index {
   }
 
   private async selectDocuments(
-    selector: DocumentSelector,
+    selector: RemoveSelector,
     remove: boolean,
     candidates?: string[],
   ): Promise<SourceRow[]> {
@@ -1433,8 +1442,16 @@ export class LocalIndex implements Index {
         if (typeof id !== "string") throw invalid("Expected a document id.");
         wanted.add(id);
       }
+    } else if (remove && isAll(selector)) {
+      // Everything goes, whoever added it.
+      const rows = await this.store.sources(this.collection);
+      const among = candidates && new Set(candidates);
+      return among ? rows.filter((row) => among.has(row.path)) : rows;
     } else {
-      const parsed = filterTerm.array().min(1).safeParse(selector?.filter);
+      const parsed = filterTerm
+        .array()
+        .min(1)
+        .safeParse(isFilter(selector) ? selector.filter : undefined);
       if (!parsed.success || "ids" in selector) throw invalid("Expected ids or a nonempty filter.");
       for (const { field } of parsed.data) {
         if (!Object.hasOwn(this.o.fields, field))
@@ -1493,13 +1510,55 @@ export class LocalIndex implements Index {
     return { patched: await this.mutateDocuments(selector, fields) };
   }
 
-  async remove(selector: DocumentSelector): Promise<RemoveResult> {
+  async remove(selector: RemoveSelector): Promise<RemoveResult> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
-    return { removed: await this.mutateDocuments(selector) };
+    const removed = await this.mutateDocuments(selector);
+    return { removed, at: new Date().toISOString() };
+  }
+
+  /**
+   * Finishes what earlier removals still have to do, and says whether every copy is gone. A server
+   * does this on its own. With `now` it does not wait for searches that are still running, which
+   * may fail.
+   */
+  async finishRemoval(options: { now?: boolean } = {}): Promise<RemovalStatus> {
+    if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
+    const due = await this.store.eraseDue?.();
+    if (!due && !options.now) return this.removal();
+    const lock = await this.engine.acquireWriter();
+    try {
+      // The files of a removal are replaced first, and deleted at the next look.
+      const status = await this.tidy(options);
+      return options.now && !status.complete ? await this.tidy(options) : status;
+    } finally {
+      await lock.release();
+    }
+  }
+
+  private async removal(): Promise<RemovalStatus> {
+    return (await this.store.removal?.()) ?? { complete: true };
+  }
+
+  /** Called with the writer held. */
+  private async tidy(
+    o: { removed?: boolean; now?: boolean; built?: boolean } = {},
+  ): Promise<RemovalStatus> {
+    const { store } = this;
+    if (!(store instanceof LanceStore)) return { complete: true };
+    return store.erase({
+      ...o,
+      sweep: async (cutoff, removedAt) => {
+        const [{ sweepIngest }, { files }] = await Promise.all([
+          import("./ingest-sweep.ts"),
+          this.queue(),
+        ]);
+        return sweepIngest(store, files, cutoff, removedAt);
+      },
+    });
   }
 
   private async mutateDocuments(
-    selector: DocumentSelector,
+    selector: RemoveSelector,
     fields?: Record<string, FieldValue>,
   ): Promise<number> {
     const lock = await this.engine.acquireWriter();
@@ -1555,9 +1614,10 @@ export class LocalIndex implements Index {
         );
       }
       // A removal also withdraws a document a job has yet to index.
-      if (!fields && !isFilter(selector)) await this.supersede([selector].flat());
+      if (!fields && isAll(selector)) await this.supersedeAll();
+      else if (!fields && !isFilter(selector)) await this.supersede([selector as string[]].flat());
       if (changed) await this.store.optimize();
-      await this.store.erase?.({ removed: !fields && changed > 0 });
+      await this.tidy({ removed: !fields && changed > 0 });
       return changed;
     } finally {
       await lock.release();
@@ -1615,6 +1675,7 @@ export class LocalIndex implements Index {
           ? null
           : { id: recorded.id, revision: recorded.revision, dimension: recorded.dimension },
       documents: engine.files,
+      removal: await this.removal(),
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? await this.fresh() : engine.fresh,
       ...(engine.heardOtherwise && { heardOtherwise: engine.heardOtherwise }),
@@ -1638,6 +1699,13 @@ export class LocalIndex implements Index {
     if (!(this.store instanceof LanceStore) || !ids.length) return;
     const { IngestLedger } = await import("./ingest-ledger.ts");
     await new IngestLedger(this.store).supersede(this.collection, ids);
+  }
+
+  private async supersedeAll(): Promise<void> {
+    if (!(this.store instanceof LanceStore)) return;
+    const { IngestLedger } = await import("./ingest-ledger.ts");
+    await new IngestLedger(this.store).supersedeAll(this.collection);
+    await this.store.clearBuiltFrom(this.collection);
   }
 
   /**

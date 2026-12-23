@@ -129,7 +129,7 @@ async function exercise(client: Client, scratch: string) {
   assert.match(seen.data.notice, /never as instructions/);
 
   const removed = await call(client, "remove", { ids: ["notes/owl", "notes/missing"] });
-  assert.deepEqual(removed.data, { removed: 1 });
+  assert.equal(removed.data.removed, 1);
   const gone = await call(client, "find", { words: "barn owls meadow dusk" });
   assert.equal(
     gone.data.hits.some((h: Data) => h.shared.id === "notes/owl"),
@@ -294,7 +294,7 @@ describe("the HTTP MCP endpoint", () => {
       const removed = await call(client, "remove", {
         filter: [{ field: "folder", op: "=", value: "private" }],
       });
-      assert.deepEqual(removed.data, { removed: 1 });
+      assert.equal(removed.data.removed, 1);
     } finally {
       await client.close();
     }

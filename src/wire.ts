@@ -206,7 +206,7 @@ const update = {
   fields: z.record(z.string(), fieldValue).refine((fields) => Object.keys(fields).length > 0),
 };
 const patch = z.union([byIds.extend(update), byFilter.extend(update)]);
-const remove = z.union([byIds, byFilter]);
+const remove = z.union([byIds, byFilter, z.strictObject({ all: z.literal(true) })]);
 
 export interface RequestBodies {
   warm: Budget;

@@ -120,7 +120,7 @@ describe("put and remove over loopback HTTP", () => {
       const body = (await response.json()) as { error: { code: string } };
       assert.equal(body.error.code, "invalid_input");
     }
-    assert.deepEqual(await remote.remove({ filter }), { removed: 1 });
+    assert.equal((await remote.remove({ filter })).removed, 1);
     assert.deepEqual(
       (await remote.list()).documents.map((doc) => doc.id),
       ["b"],

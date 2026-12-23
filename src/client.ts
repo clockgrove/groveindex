@@ -32,6 +32,7 @@ import type {
   RankRequest,
   RankResult,
   RemoveResult,
+  RemoveSelector,
   SyncContent,
   SyncDocument,
   SyncRequest,
@@ -61,7 +62,7 @@ export { toBase64, waitForJob } from "./portable.ts";
 export { mintToken, type TokenOptions } from "./token.ts";
 export type { FieldValue, FilterOp, FilterTerm, Scalar } from "./store.ts";
 
-function selection(selector: DocumentSelector) {
+function selection(selector: RemoveSelector) {
   return typeof selector === "string" || Array.isArray(selector)
     ? { ids: [selector].flat() }
     : selector;
@@ -409,7 +410,7 @@ export class GroveIndexClient implements Index {
     return this.call("patch", { ...selection(selector), fields });
   }
 
-  remove(selector: DocumentSelector): Promise<RemoveResult> {
+  remove(selector: RemoveSelector): Promise<RemoveResult> {
     return this.call("remove", selection(selector));
   }
 

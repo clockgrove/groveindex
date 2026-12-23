@@ -1,6 +1,7 @@
 /**
  * The index contract uses plain JSON data except for library-only cancellation signals.
  */
+import type { RemovalStatus } from "./removal.ts";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
 import type { Providers } from "./device.ts";
@@ -419,6 +420,8 @@ export interface IngestJobStatus {
 
 export type IngestJobAction = "pause" | "resume" | "cancel";
 
+export type { RemovalStatus } from "./removal.ts";
+
 /** Document ids, or a nonempty conjunction of declared field filters. */
 export type DocumentSelector = string | string[] | { filter: FilterTerm[] };
 
@@ -426,8 +429,13 @@ export interface PatchResult {
   patched: number;
 }
 
+/** The documents to remove. `all` takes the whole collection, whoever added its documents. */
+export type RemoveSelector = DocumentSelector | { all: true };
+
 export interface RemoveResult {
   removed: number;
+  /** When they were removed. Every copy is gone once `status().removal` is complete, or names a later time. */
+  at: string;
 }
 
 /** One place in a document that matched. */
@@ -605,6 +613,8 @@ export interface IndexStatus {
   localEndpoint?: LocalEndpoint & { dimension: number };
   recordedEmbedder: { id: string; revision: string; dimension: number } | null;
   documents: number;
+  /** Whether every copy of removed documents is gone from the store. */
+  removal?: RemovalStatus;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**
@@ -668,8 +678,12 @@ export interface Index {
   controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
-  /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
-  remove(selector: DocumentSelector): Promise<RemoveResult>;
+  /**
+   * Removes matching pushed documents, or the whole collection. Refuses explicit ids of another
+   * origin. Both mutations skip unknown ids. Searches stop finding the documents at once, and every
+   * copy goes some minutes later: `status().removal` says when.
+   */
+  remove(selector: RemoveSelector): Promise<RemoveResult>;
 }
 
 const signalKey = (s: Signal): string => `${s.signal}:${s.space ?? ""}:${s.example ?? ""}`;

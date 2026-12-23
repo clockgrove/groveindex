@@ -67,12 +67,32 @@ For [built-in web capture](server.md#web-capture), the server fetches the main d
 
 Standalone local conversion and browser capture, and MCP over stdio on macOS and Windows, run outside this sandbox. During standalone capture a web page can load additional resources.
 
+## Removed documents
+
+`remove` takes documents out of search before it returns. The copies in the store go in two steps, at least 2 minutes apart, so that a search already running can finish:
+
+1. Every file and index that held the documents is written again without them. A folder does this with the removal itself.
+2. The replaced files are deleted.
+
+Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. A document replaced by a new version goes the same way.
+
+`index.status()` reports it in `removal`. `{ complete: true }` means no copy of any removed document is left. Otherwise `since` is when the oldest removal with copies left was made. `remove` returns the time `at` of the removal, so that removal is complete once `removal.complete` is true or `since` is later than `at`. `gidx status` shows the same.
+
+- **A server** does both steps on its own and looks every 30 seconds, so it takes about 5 minutes. One that [sleeps](deploy.md) when idle continues after it wakes; asking it for its status keeps it awake.
+- **In code or at the command line**, a later write does them, or `index.finishRemoval()`. `gidx erase` does both at once, without waiting for searches, which can then fail.
+
+To compare an index with your own records, `index.list({ limit: 1000, offset })` returns every document's id in pages. To ask about a few ids, use `index.list({ filter: [{ field: "id", op: "in", value: ids }] })`: an id it does not return is not stored.
+
+A rebuild with a paid embedder keeps the vectors it needs again until it ends, for up to a day. What they came from counts as removed only after that.
+
+Backups, snapshots, undelete tools and a bucket's own versioning are outside GroveIndex's reach.
+
 ## Deleted files
 
 Search stops finding a deleted file at the next `gidx index`. Its text leaves the disk in two steps:
 
 - **The conversion**, in the [state directory](cli.md#global-options), is deleted by that `gidx index`, or by a later one if it is less than 10 minutes old.
-- **The index**, `<folder>/.gidx`, is rewritten without the text by that `gidx index`. The replaced files stay at least 10 minutes, for searches still reading them, and the next `gidx index` after that deletes them.
+- **The index**, `<folder>/.gidx`, is rewritten without the text by that `gidx index`. The replaced files stay at least 2 minutes, for searches still reading them, and the next `gidx index` after that deletes them. `gidx erase` does it at once.
 
 The old text of an edited file goes the same way, but its index files may be rewritten one `gidx index` later.
 
@@ -81,7 +101,5 @@ To remove both at once, run `gidx index --rebuild`. It embeds every file again, 
 Some things stay:
 
 - When a folder is found empty, its conversions stay until `--rebuild`, in case its drive is not mounted. Those of a folder that no longer exists stay 30 days from the first `gidx index` of another folder that finds it gone, and go at the next one after that.
-- Cached vectors of deleted files stay in the index. They hold numbers, not text.
 - Captured web pages and the podcast cache stay in the state directory.
-- In [object storage](server.md), replaced files stay.
 - Backups, snapshots and undelete tools are outside GroveIndex's reach.

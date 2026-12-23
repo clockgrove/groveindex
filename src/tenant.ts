@@ -99,6 +99,8 @@ export interface TenantOptions
 /** This many documents in one put make a job. */
 export const LARGE_PUT = 64;
 
+const REMOVAL_LOOK_MS = 30_000;
+
 export const queuedPut = (job: string): PutResult => ({ job });
 
 function known(status: IngestJobStatus | undefined): IngestJobStatus {
@@ -130,6 +132,7 @@ export class Tenant {
   private readonly pending: Array<() => Promise<void>> = [];
   private draining?: Promise<void>;
   private stopped = false;
+  private erasing?: NodeJS.Timeout;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
   private readonly working = new Map<Index, IngestJobs>();
@@ -233,11 +236,27 @@ export class Tenant {
         },
         { timeoutMs: o.documentTimeoutMs },
       );
+      tenant.finishRemovals();
       return tenant;
     } catch (error) {
       await tenant.close();
       throw error;
     }
+  }
+
+  /** Looks now and then for copies of removed documents that can go, without waiting for a write. */
+  private finishRemovals() {
+    const index = [...this.indexes.values()].find((i) => i instanceof LocalIndex && i.durable);
+    if (!(index instanceof LocalIndex)) return;
+    const again = () => {
+      this.erasing = setTimeout(async () => {
+        // A refusal, as while another server is the writer, waits for the next look.
+        await this.queued(() => index.finishRemoval(), index).catch(() => undefined);
+        if (!this.stopped) again();
+      }, REMOVAL_LOOK_MS);
+      this.erasing.unref();
+    };
+    again();
   }
 
   private admit() {
@@ -286,6 +305,7 @@ export class Tenant {
 
   stop() {
     this.stopped = true;
+    clearTimeout(this.erasing);
     if (!this.reads) this.idle.resolve();
   }
 

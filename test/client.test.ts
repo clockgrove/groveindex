@@ -123,7 +123,7 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
           const { job } = await client.sync({ documents: [{ ...listed, content }] });
           out.job = (await waitForJob(client, job)).outcome;
           out.found = (await client.find({ words: "red lantern", deadlineMs: 20000 })).hits[0].id;
-          out.removed = await client.remove("bytes");
+          out.removed = (await client.remove("bytes")).removed;
           out.collections = (await client.collections()).map((c) => [c.name, c.documents]);
           try {
             await client.put({ id: "bad", document: {} });
@@ -148,7 +148,7 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
     needed: ["listed"],
     job: "committed",
     found: "hash",
-    removed: { removed: 1 },
+    removed: 1,
     collections: [["default", 2]],
     error: [true, "invalid_input", "bad"],
   });

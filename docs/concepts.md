@@ -193,7 +193,7 @@ A space's vectors are compared one by one until it holds 10,000 of them. The nex
 - Rows the index does not cover yet, so a new document is found at once. In a filesystem store each batch adds them to the index. In object storage the index is built again when they pass a quarter of those it covers, or 1,000.
 - The rows of a search filtered to named ids or hashes.
 
-LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 10 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. LanceDB leaves deleted rows in their file, so a write that removes documents rewrites the files that held them. [Deleted files](privacy.md#deleted-files) says when their text is gone. In object storage, replaced versions stay.
+LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 2 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, replaced versions are deleted after every 25 writes. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
 
 ### The ingest ledger
 

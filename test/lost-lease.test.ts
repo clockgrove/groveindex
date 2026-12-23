@@ -76,7 +76,7 @@ test("a write that loses the lease after its first batch says so, and sending it
   const left = (await store.sources("default")).length;
   assert.ok(left > 0 && left < ids.length, `${left} left`);
 
-  assert.deepEqual(await client.remove(ids), { removed: left });
+  assert.equal((await client.remove(ids)).removed, left);
   assert.deepEqual(await store.sources("default"), []);
   assert.deepEqual(await store.query({ limit: 1 }), []);
   await server.close();

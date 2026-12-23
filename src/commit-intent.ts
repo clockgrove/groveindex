@@ -12,7 +12,7 @@ import {
 } from "./index-format.ts";
 import { GroveIndexError } from "./errors.ts";
 import { type S3Lease, s3Root } from "./lease.ts";
-import { putS3Object, readS3Object } from "./s3-request.ts";
+import { dropS3Object, listS3Objects, putS3Object, readS3Object } from "./s3-request.ts";
 
 const maxBytes = 64 * 1024 * 1024;
 const head = "_groveindex/checkpoint.json";
@@ -304,12 +304,14 @@ export class CommitJournal {
   }
 
   /**
-   * Merges a table's small files and extends its indexes. No data depends on it, so it has no
-   * intent, and nothing that goes wrong here fails the write before it, a lost lease included. The
-   * next write restores a table left part way, and a later one tries again.
+   * Changes how a table is stored and no data: merges small files, extends indexes, and rewrites or
+   * deletes the files of removed documents. It has no intent, and what goes wrong in it does not
+   * fail the write before it, a lost lease included. The next write restores a table left part way,
+   * and a later one tries again.
    */
   private async upkeep(state: Checkpoint, steps: CommitStep[]) {
     let changed = false;
+    let failure: { cause: unknown } | undefined;
     for (const operation of steps) {
       const name = operation.table;
       const known = state.versions[name];
@@ -327,7 +329,8 @@ export class CommitJournal {
       };
       try {
         await capped(this.lease.upkeepMs, () => this.apply(operation, guard));
-      } catch {
+      } catch (cause) {
+        failure = { cause };
         break;
       } finally {
         clearInterval(beat);
@@ -339,6 +342,7 @@ export class CommitJournal {
       changed = true;
     }
     if (changed) await this.save(state);
+    if (failure) throw failure.cause;
   }
 
   private async verifyCreation(name: string, payload: CommitStep["payload"]) {
@@ -485,6 +489,56 @@ export class CommitJournal {
     return this.commit([]);
   }
 
+  /** Under the lease: drops the journal's own objects from before `cutoff` that nothing reads. */
+  async sweep(cutoff: number) {
+    await this.lease.beforeStep(this.epoch);
+    const { pending } = await this.load();
+    const needed = pending && `_groveindex/payloads/${pending.batchId}/`;
+    for await (const { key, at } of listS3Objects(this.root, "_groveindex/payloads/")) {
+      if (at >= cutoff || (needed && key.startsWith(needed))) continue;
+      await this.lease.beforeStep(this.epoch);
+      await dropS3Object(this.root, key);
+    }
+  }
+
+  /** The fragments of a table with rows marked as deleted, in any version still kept. */
+  async marked(name: string) {
+    const files: string[] = [];
+    for await (const { key } of listS3Objects(this.root, `${name}.lance/_deletions/`))
+      files.push(key.slice(key.lastIndexOf("/") + 1));
+    return files;
+  }
+
+  /** Loads the record, and first finishes what an interrupted writer left. */
+  private async ready(): Promise<Checkpoint> {
+    await this.lease.confirm(this.epoch);
+    await this.lease.beforeStep(this.epoch);
+    // Recovery can itself restore or replay tables. Refuse incompatible roots first.
+    if (this.readFormat) await this.stagingRead(this.readFormat);
+    const state = await this.load();
+    if (state.epoch !== this.epoch) {
+      state.epoch = this.epoch;
+      await this.save(state);
+    }
+    await this.reconcile(state);
+    await this.replay(state);
+    return state;
+  }
+
+  /** Under the lease: runs upkeep the caller waits for. Unlike after a write, a failure is its own. */
+  async finish(steps: CommitStep[]) {
+    if (this.active) throw new Error("Concurrent journal access");
+    this.active = true;
+    try {
+      await this.upkeep(await this.ready(), z.array(step).parse(steps));
+    } catch (error) {
+      this.destroy();
+      throw error;
+    } finally {
+      this.active = false;
+    }
+  }
+
   async commit(steps: CommitStep[], mode: "acquire" | "held" = "acquire", origin?: CommitLayout) {
     if (this.active) throw new Error("Concurrent journal access");
     this.active = true;
@@ -494,17 +548,7 @@ export class CommitJournal {
         z.array(step).parse(steps.filter(({ kind }) => (kind === "upkeep") === later)),
       );
       if (mode === "acquire") this.epoch = await this.lease.acquire();
-      await this.lease.confirm(this.epoch);
-      await this.lease.beforeStep(this.epoch);
-      // Recovery can itself restore or replay tables. Refuse incompatible roots first.
-      if (this.readFormat) await this.stagingRead(this.readFormat);
-      const state = await this.load();
-      if (state.epoch !== this.epoch) {
-        state.epoch = this.epoch;
-        await this.save(state);
-      }
-      await this.reconcile(state);
-      await this.replay(state);
+      const state = await this.ready();
       if (!work.length) return await this.upkeep(state, upkeep).catch(() => {});
       if (this.readFormat) {
         const format = formatStep(await this.stagingRead(this.readFormat));
