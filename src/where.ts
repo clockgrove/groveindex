@@ -234,6 +234,23 @@ export function compareVersions(a: string, b: string): number {
   return a.localeCompare(b, "en", { numeric: true });
 }
 
+/** Whether a value meets a term. `below` orders two values of one type. */
+export function meetsTerm(
+  v: unknown,
+  t: FilterTerm,
+  below: (a: string | number, b: string | number) => boolean = (a, b) => a < b,
+): boolean {
+  if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
+  if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
+  if (t.access && v === undefined) return false;
+  if (t.op === "=") return v === t.value;
+  if (t.op === "!=") return v !== t.value;
+  if (v === undefined) return false;
+  const [a, b] = [v as string | number, t.value as string | number];
+  if (t.op === "<" || t.op === ">") return t.op === "<" ? below(a, b) : below(b, a);
+  return t.op === "<=" ? !below(b, a) : !below(a, b);
+}
+
 /** Whether a row meets these terms on ordered versions, which no store can compare. */
 export const meetsOrder = (values: SidecarFields, terms: FilterTerm[]): boolean =>
   terms.every(({ field, op, value }) => {

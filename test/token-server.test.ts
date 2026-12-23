@@ -302,6 +302,7 @@ test("patch hides a document from a filtered token on the lease holder and the n
     assert.equal((await request(token, "get", { id })).id, id);
   assert.deepEqual(await holder(bearer, "patch", { ids: id, fields: { state: "private" } }), {
     patched: 1,
+    queued: 0,
   });
   for (const request of [holder, reader]) {
     assert.equal(await request(token, "get", { id }), null);

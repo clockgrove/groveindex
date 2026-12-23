@@ -157,7 +157,10 @@ it("remote put splits an oversized encoded intent without separating documents f
     if (row.id !== "original") assert.deepEqual(row.metadata, { data, i: Number(row.id) });
   }
 
-  assert.deepEqual(await index.patch(ids, { access: "private" }), { patched: ids.length });
+  assert.deepEqual(await index.patch(ids, { access: "private" }), {
+    patched: ids.length,
+    queued: 0,
+  });
   const patched = await store.query({
     limit: expected.length * 2 + 1,
     filter: [{ field: "access", op: "=", value: "private" }],
