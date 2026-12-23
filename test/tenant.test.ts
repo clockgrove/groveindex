@@ -245,13 +245,14 @@ it("batches S3 writes under one lease and passes it between supplied collection 
   const leases = () => puts.filter((p) => p.key.endsWith("lease.json")).map((p) => p.status);
   try {
     const index = tenant.served(first);
-    assert.deepEqual(await Promise.all([index.remove("x"), index.remove("y")]), [
-      { removed: 0 },
-      { removed: 0 },
-    ]);
+    const both = await Promise.all([index.remove("x"), index.remove("y")]);
+    assert.deepEqual(
+      both.map((r) => r.removed),
+      [0, 0],
+    );
     assert.deepEqual(leases(), [200]);
     assert.equal((await tenant.served(second).find({})).fresh, false);
-    assert.deepEqual(await tenant.served(second).remove("z"), { removed: 0 });
+    assert.equal((await tenant.served(second).remove("z")).removed, 0);
     assert.deepEqual(leases(), [200, 200, 200]);
   } finally {
     await tenant.close();
@@ -316,7 +317,7 @@ it("recovers an interrupted reset through a supplied collection with different f
       { code: "unavailable" },
     );
     assert.deepEqual(await writer.builtFrom("first"), saved);
-    assert.deepEqual(await tenant.served(second).remove("absent"), { removed: 0 });
+    assert.equal((await tenant.served(second).remove("absent")).removed, 0);
     assert.equal(await writer.builtFrom("first"), undefined);
   } finally {
     await tenant.close();

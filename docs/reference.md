@@ -22,7 +22,7 @@ class GroveIndexClient implements Index {
   job(id: string, options?: ReadOptions): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
-  remove(selector: DocumentSelector): Promise<RemoveResult>;
+  remove(selector: RemoveSelector): Promise<RemoveResult>;
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
@@ -641,8 +641,12 @@ interface Index {
   controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
-  /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
-  remove(selector: DocumentSelector): Promise<RemoveResult>;
+  /**
+   * Removes matching pushed documents, or the whole collection. Refuses explicit ids of another
+   * origin. Both mutations skip unknown ids. Searches stop finding the documents at once, and every
+   * copy goes some minutes later: `status().removal` says when.
+   */
+  remove(selector: RemoveSelector): Promise<RemoveResult>;
 }
 ```
 
@@ -740,6 +744,8 @@ interface IndexStatus {
     dimension: number;
   } | null;
   documents: number;
+  /** Whether every copy of removed documents is gone from the store. */
+  removal?: RemovalStatus;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**
@@ -1040,7 +1046,20 @@ interface ReadOptions {
 ```ts
 interface RemoveResult {
   removed: number;
+  /** When they were removed. Every copy is gone once `status().removal` is complete, or names a later time. */
+  at: string;
 }
+```
+
+### RemoveSelector
+
+```ts
+/** The documents to remove. `all` takes the whole collection, whoever added its documents. */
+type RemoveSelector =
+  | DocumentSelector
+  | {
+      all: true;
+    };
 ```
 
 ### Signal
@@ -2947,6 +2966,17 @@ interface EmbedderRecord {
 }
 ```
 
+### EraseOptions
+
+```ts
+interface EraseOptions {
+  removed?: boolean;
+  now?: boolean;
+  built?: boolean;
+  sweep?: (cutoff: number, removedAt: number) => Promise<boolean>;
+}
+```
+
 ### FieldType
 
 ```ts
@@ -3097,6 +3127,17 @@ interface Provenance {
 }
 ```
 
+### RemovalStatus
+
+```ts
+/** Whether every copy of removed documents is gone. */
+interface RemovalStatus {
+  complete: boolean;
+  /** When the oldest removal with a copy left was made. Every earlier one is complete. */
+  since?: string;
+}
+```
+
 ### Row
 
 ```ts
@@ -3219,9 +3260,9 @@ interface Store {
   removeSources(tree: string, paths: string[]): Promise<void>;
   /**
    * Drops every row, source, built-from and the embedder record, and the vector cache and job
-   * ledger unless `keepVectors`. The caller holds the write lock.
+   * ledger unless `keepVectors`, for building `tree` again. The caller holds the write lock.
    */
-  reset(o: { keepVectors: boolean }): Promise<void>;
+  reset(o: { keepVectors: boolean; tree?: string }): Promise<void>;
   /**
    * Drops one tree's rows, sources and built-from, and the vector cache and job ledger unless `keepVectors`;
    * other trees and the embedder record stay. The caller holds the write lock.
@@ -3272,11 +3313,18 @@ interface Store {
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
   /**
-   * Rewrites the files that still hold deleted text, and deletes the replaced ones once no read can
-   * be using them: after a delay, or at once with `now`. `removed` says the write just made removed
-   * documents, so their files are rewritten without waiting. The caller holds the write lock.
+   * Rewrites the files that still hold what was deleted, and deletes the replaced ones once no read
+   * can be using them: after a delay, or at once with `now`. `removed` says the write just made
+   * removed documents, so their files are rewritten without waiting. `built` says it completed the
+   * collection, which counts as `now` when that ends a rebuild. `sweep`
+   * drops the queue's own files and says whether all of them went. The caller holds the
+   * write lock.
    */
-  erase?(o: { removed?: boolean; now?: boolean }): Promise<void>;
+  erase?(o: EraseOptions): Promise<RemovalStatus>;
+  /** Whether every copy of deleted documents is gone. */
+  removal?(): Promise<RemovalStatus>;
+  /** Whether `erase` has something to do now. */
+  eraseDue?(): Promise<boolean>;
 }
 ```
 

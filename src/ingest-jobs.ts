@@ -27,6 +27,7 @@ import {
   widenedRecords,
 } from "./indexer.ts";
 import type { IngestFiles } from "./ingest-files.ts";
+import { inputName } from "./ingest-sweep.ts";
 import { type Exclusive, type IngestItem, IngestLedger } from "./ingest-ledger.ts";
 import { type IngestObjects, resultLimit } from "./ingest-objects.ts";
 import {
@@ -173,8 +174,6 @@ type Output = {
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value));
 const decode = <T>(bytes: Uint8Array) => JSON.parse(Buffer.from(bytes).toString()) as T;
 
-const inputName = (collection: string, sha256: string) =>
-  `inputs/${sha256Hex(collection)}/${sha256}`;
 const spanName = (key: string, versions: object) =>
   `spans/${sha256Hex(JSON.stringify([key, versions]))}`;
 
@@ -294,6 +293,10 @@ export class IngestJobs {
       errors: status.errors.map(({ id, error }) => ({ id, error: error! })),
       ...(blocked && { blocked }),
     };
+  }
+
+  get files(): IngestFiles {
+    return this.o.files;
   }
 
   /** The state of the store's whole queue, for every collection. */
@@ -848,12 +851,13 @@ export class IngestJobs {
 
 const payloadsOf = (rows: IngestItem[]) =>
   rows.flatMap(({ details }) => {
-    const work = details as Work;
-    return "payload" in work ? [work.payload] : [];
+    // The record of a removed document holds nothing of it.
+    const work = details as Work | undefined;
+    return work && "payload" in work ? [work.payload] : [];
   });
 
 /** A ledger row as it was submitted: the queue keeps its own state around the details. */
 const input = (row: IngestItem): IngestItem => ({
   ...row,
-  details: (row.details as { input: unknown }).input,
+  details: (row.details as { input?: unknown }).input ?? {},
 });

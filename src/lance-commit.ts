@@ -51,9 +51,12 @@ export class LanceCommit {
     this.turn = undefined;
   }
 
-  private enqueue(work: () => Promise<void>) {
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
     const done = this.tail.then(work);
-    this.tail = done.catch(() => {});
+    this.tail = done.then(
+      () => {},
+      () => {},
+    );
     return done;
   }
 
@@ -85,6 +88,23 @@ export class LanceCommit {
         batch.open = false;
       }
       if (batch.steps.length) await commit(batch.steps);
+    });
+  }
+
+  /** Runs one errand with the journal while no batch is open. */
+  errand<T>(run: (journal: CommitJournal) => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      this.owner ??= await this.create();
+      const { journal } = this.owner;
+      try {
+        // Also takes the lease again when it ran out since the last write.
+        await journal.recover();
+        return await run(journal);
+      } catch (error) {
+        journal.destroy();
+        this.owner = undefined;
+        throw error;
+      }
     });
   }
 

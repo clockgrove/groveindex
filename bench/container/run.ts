@@ -213,8 +213,12 @@ async function main() {
     return (path === "/metrics" ? text : JSON.parse(text)) as T;
   };
 
-  /** Deploys the server at a size, and the caller the first time. */
+  /**
+   * Deploys the server at a size, and the caller. The last size goes first: while Cloudflare swaps
+   * one container for another, the old one answers and then fails.
+   */
   async function deploy(image: Image, size: string) {
+    if (driver) await removeAll();
     const template = await readFile(join(root, "deploy/cloudflare/wrangler.jsonc"), "utf8");
     const config = serverConfig(template, {
       size,
@@ -244,7 +248,6 @@ async function main() {
     };
     await writeFile(join(dir, "secrets.json"), JSON.stringify(secrets), { mode: 0o600 });
     wrangler(["deploy", "--secrets-file", "secrets.json"]);
-    if (driver) return;
     const bindings = {
       name: DRIVER,
       main: join(import.meta.dirname, "src/index.ts"),
@@ -337,7 +340,7 @@ async function main() {
       if (errors[0] !== undefined) throw new Error(errors[0]);
       const spent = perSearch(before, await call<string>("/metrics"));
       const cells = [...STAGES.map((s) => spent.stages[s]), spent.server];
-      details.push(
+      explained(
         `| \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} | ${concurrency === 1 ? spent.requests.toFixed(1) : ""} |`,
       );
     }
@@ -353,6 +356,11 @@ async function main() {
     `|${" --- |".repeat(STAGES.length + 6)}`,
   ];
   const report: string[] = [];
+  /** Printed at once too: a later size that fails must not take it along. */
+  const explained = (line: string) => {
+    details.push(line);
+    console.log(line);
+  };
   const say = (line: string) => {
     report.push(line);
     console.log(line);
@@ -371,9 +379,9 @@ async function main() {
         await ready();
         if (size === SIZES[kind][0]) {
           const done = Object.entries(await call<Record<string, string>>("/put"));
-          puts.push(
-            `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`,
-          );
+          const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
+          puts.push(line);
+          console.log(line);
         }
         const words = await timed("words");
         // The slim image's hosted embedder takes words alone.

@@ -163,7 +163,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `find`           | a `FindQuery`                                        | `FindResult`                                                                                 |
 | `put`            | `{ documents, client?, transcriber?, job?, runId? }` | `PutResult`: written (200), or `{ job }` (202) when [queued](#ingest-jobs)                   |
 | `patch`          | `{ ids, fields }` or `{ filter, fields }`            | `{ patched }`                                                                                |
-| `remove`         | `{ ids }` or `{ filter }`                            | `{ removed }`                                                                                |
+| `remove`         | `{ ids }`, `{ filter }` or `{ all: true }`           | `{ removed, at }`                                                                            |
 | `get`            | `{ id, where?, filter?, text? }`                     | Stored document or `null`                                                                    |
 | `list`           | `{ limit?, offset?, where?, filter? }`               | `{ documents, nextOffset? }`                                                                 |
 | `media`          | `{ sha256, filter? }`                                | Raw bytes from the blob source                                                               |
@@ -253,7 +253,7 @@ For example, in a collection with a declared string field `state`, to make all d
 }
 ```
 
-`patch` sets only the declared fields supplied in `fields`, without receiving media, converting or embedding. Send just the selector to `remove`. An undeclared field in a filter or update fails with `invalid_input`.
+`patch` sets only the declared fields supplied in `fields`, without receiving media, converting or embedding. Send just the selector to `remove`, or `{ "all": true }` to remove every document of the collection, whoever added it. [Removed documents](privacy.md#removed-documents) says how to learn when every copy is gone. An undeclared field in a filter or update fails with `invalid_input`.
 
 ## Put and files
 

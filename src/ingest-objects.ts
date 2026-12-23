@@ -1,14 +1,20 @@
 import { createHash, randomUUID } from "node:crypto";
-import { DeleteObjectCommand, HeadObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
+import { HeadObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { z } from "zod";
 import { s3Root } from "./lease.ts";
-import { putS3Object, readS3Object, repeatable } from "./s3-request.ts";
+import {
+  dropS3Object,
+  listS3Objects,
+  putS3Object,
+  readS3Object,
+  repeatable,
+} from "./s3-request.ts";
 
 export const resultLimit = 64 * 1024 * 1024;
 const record = z.object({ token: z.uuid(), expiresAt: z.int().positive() });
 export type IngestClaim = Readonly<z.infer<typeof record> & { shard: string; etag: string }>;
 
-function identity(value: string) {
+export function identity(value: string) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
@@ -89,9 +95,12 @@ export class IngestObjects {
   }
 
   async drop(name: string) {
-    const { client, target } = this.root;
-    const command = new DeleteObjectCommand(target(`ingest/${name}`));
-    await repeatable((abortSignal) => client.send(command, { abortSignal }));
+    await dropS3Object(this.root, `ingest/${name}`);
+  }
+
+  async *list() {
+    for await (const { key, at } of listS3Objects(this.root, "ingest/"))
+      yield { name: key.slice("ingest/".length), at };
   }
 
   async stage(item: string, token: string, bytes: Uint8Array) {

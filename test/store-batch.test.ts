@@ -97,7 +97,7 @@ it("put recovers rows and sources before another origin can claim the path", {
 
   const successor = await LocalIndex.open({ dir, embedder, store, fields: {} });
   t.after(() => successor.close());
-  assert.deepEqual(await successor.remove("a"), { removed: 1 });
+  assert.equal((await successor.remove("a")).removed, 1);
   const removed = await f.checkpoint();
   assert.notEqual(removed.versions[sources].batchId, pending.batchId);
   assert.equal(removed.versions[rows].batchId, removed.versions[sources].batchId);

@@ -69,7 +69,8 @@ Each command that opens the local index also adds the CLAP audio space and the c
 | `gidx put [file]`        | Index documents you hand over, by id                                |
 | `gidx job <id>`          | Follow, pause, resume or cancel an ingest job                       |
 | `gidx patch [ids...]`    | Set declared fields on documents of any origin                      |
-| `gidx remove [ids...]`   | Remove documents you put                                            |
+| `gidx remove [ids...]`   | Remove documents you put, or the whole collection                   |
+| `gidx erase`             | Delete every copy of removed documents now                          |
 | `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
 | `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
 | `gidx keys new`          | Create a bearer key and server entry                                |
@@ -437,9 +438,14 @@ Sets the declared fields in the JSON object without converting or embedding. For
 ```sh
 gidx remove notes/1 notes/2
 gidx remove --where sensitivityLabel=expired
+gidx remove --all
 ```
 
-Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `conflict`. Prints `removed: <n>`.
+Removes documents you put. An unknown id is skipped. A filter skips documents from other origins. Giving their ids explicitly fails with `conflict`. `--all` removes every document of the collection, indexed files included. Prints `removed: <n>`.
+
+### gidx erase
+
+Search no longer finds a removed document, but its text stays in the store [for some minutes](privacy.md#removed-documents). This deletes every copy now. A search running at that moment can fail. A server does it on its own, so the command refuses one.
 
 ### gidx public
 

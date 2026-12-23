@@ -32,11 +32,29 @@ export type IngestPatch = Partial<
   state?: Exclude<IngestItem["state"], "committed" | "superseded">;
 };
 
+const ACTIVE = ["queued", "converting", "embedded"] as const;
+
+/** A settled item is never read again, so it keeps nothing of its document but where that came from. */
+function kept({ state, details }: IngestItem): unknown {
+  if (ACTIVE.some((active) => active === state)) return details;
+  const {
+    input,
+    output: _output,
+    ...rest
+  } = (details ?? {}) as {
+    input?: { kind?: string; origin?: string; payload?: string };
+    output?: string;
+  };
+  if (!input) return details;
+  const { kind, origin, payload } = input;
+  return { ...rest, input: { kind, origin, ...(payload && { payload }) } };
+}
+
 function encode(item: IngestItem) {
   return {
     ...item,
     sha256: item.sha256 ?? null,
-    details: JSON.stringify(item.details) ?? null,
+    details: JSON.stringify(kept(item)) ?? null,
     error: JSON.stringify(item.error) ?? null,
   };
 }
@@ -53,8 +71,6 @@ function decode(row: Record<string, unknown>): IngestItem {
 
 /** Runs a write when no other handle on the same root is writing. */
 export type Exclusive = <T>(work: () => Promise<T>) => Promise<T>;
-
-const ACTIVE = ["queued", "converting", "embedded"] as const;
 
 export class IngestLedger {
   private readonly store: LanceStore;
@@ -99,15 +115,26 @@ export class IngestLedger {
         })
       ).map(decode);
       for (let j = 0; j < rows.length; j += INGEST_BATCH_SIZE) {
-        await this.store.batch(() =>
-          this.store.putIngest(
+        await this.store.batch(async () => {
+          await this.store.putIngest(
             rows
               .slice(j, j + INGEST_BATCH_SIZE)
               .map((row) => encode({ ...row, state: "superseded" })),
-          ),
-        );
+          );
+          await this.store.withdrawn();
+        });
       }
     }
+  }
+
+  /** As `supersede`, for every document of a collection. */
+  async supersedeAll(collection: string) {
+    const items = await this.open(collection, true);
+    for (let i = 0; i < items.length; i += INGEST_BATCH_SIZE)
+      await this.supersede(
+        collection,
+        items.slice(i, i + INGEST_BATCH_SIZE).map(({ id }) => id),
+      );
   }
 
   private write(size: number, stage: () => Promise<IngestItem[]>): Promise<IngestItem[]> {

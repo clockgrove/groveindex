@@ -678,11 +678,17 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "remove",
     {
-      description: "Remove documents you put, by ids or a filter on declared fields.",
-      inputSchema: selection,
+      description:
+        "Remove documents you put, by ids or a filter on declared fields, or with `all` every document of the collection. `status` says when every copy is gone.",
+      inputSchema: selection.extend({ all: z.literal(true).optional() }),
       outputSchema: loose,
     },
-    (args) => run(async () => ({ ...(await (await index()).remove(selector(args))) })),
+    ({ all, ...args }) =>
+      run(async () => {
+        if (all && (args.ids !== undefined || args.filter !== undefined))
+          throw new GroveIndexError("invalid_input", "Give `all` alone.");
+        return { ...(await (await index()).remove(all ? { all } : selector(args))) };
+      }),
   );
 
   server.registerTool(

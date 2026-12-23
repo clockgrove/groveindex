@@ -125,7 +125,7 @@ test("a new remote writer completes the interrupted reset before staging more wo
     { code: "unavailable" },
   );
   const partial = await f.checkpoint();
-  assert.deepEqual(partial.pending.tables, [f.name, "embedders"]);
+  assert.deepEqual(partial.pending.tables, ["removals", f.name, "embedders"]);
   assert.equal(partial.pending.next, 0);
   assert.deepEqual(await f.versions(), [before[0] + 1, before[1]]);
   const successor = await f.open();

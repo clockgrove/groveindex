@@ -638,7 +638,7 @@ export async function startOver(
   await writeBatch(store, async () => {
     const built = await store.embedders();
     if (built.length > 0 && !sameEmbedders(built, current)) {
-      await store.reset({ keepVectors });
+      await store.reset({ keepVectors, tree });
     } else if (store.resetOrigin) {
       await store.resetOrigin(tree, origin, { keepVectors });
     } else {

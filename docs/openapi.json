@@ -2450,6 +2450,18 @@
             "minimum": 0,
             "maximum": 9007199254740991
           },
+          "removal": {
+            "type": "object",
+            "properties": {
+              "complete": {
+                "type": "boolean"
+              },
+              "since": {
+                "type": "string"
+              }
+            },
+            "required": ["complete"]
+          },
           "builtFrom": {
             "anyOf": [
               {
@@ -5212,9 +5224,12 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "at": {
+            "type": "string"
           }
         },
-        "required": ["removed"]
+        "required": ["removed", "at"]
       },
       "RemoveRequest": {
         "anyOf": [
@@ -5288,6 +5303,17 @@
               }
             },
             "required": ["filter"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "all": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": ["all"],
             "additionalProperties": false
           }
         ]

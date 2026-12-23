@@ -1030,15 +1030,20 @@ export function build(io: Io): Command {
       .description(
         operation === "patch"
           ? "set declared fields on documents of any origin"
-          : "remove documents you put",
+          : "remove documents you put, or the whole collection",
       )
       .argument("[ids...]", "document ids")
       .option("--where <expr>", "a declared field filter instead of ids (repeatable)", collect);
     if (operation === "patch") command.requiredOption("--fields <json>", "declared fields to set");
+    else command.option("--all", "every document of the collection, indexed files included");
     command.action(
-      async (ids: string[], o: { where?: string[]; fields?: string }, cmd: Command) => {
-        if (ids.length > 0 === (o.where !== undefined))
-          throw invalid("Give either document ids or --where.");
+      async (ids: string[], o: { where?: string[]; fields?: string; all?: true }, cmd: Command) => {
+        if ([ids.length > 0, o.where !== undefined, o.all === true].filter(Boolean).length !== 1)
+          throw invalid(
+            operation === "patch"
+              ? "Give either document ids or --where."
+              : "Give document ids, --where or --all.",
+          );
         const g = globals(cmd);
         const index = await openSurfaceIndex(g);
         try {
@@ -1049,7 +1054,7 @@ export function build(io: Io): Command {
             const r = await index.patch(selector, parseJsonOption("--fields", o.fields));
             print(g, r, `patched: ${r.patched}`);
           } else {
-            const r = await index.remove(selector);
+            const r = await index.remove(o.all ? { all: true } : selector);
             print(g, r, `removed: ${r.removed}`);
           }
         } finally {
@@ -1058,6 +1063,21 @@ export function build(io: Io): Command {
       },
     );
   }
+
+  sub("erase")
+    .description("delete every copy of removed documents now, without waiting for running searches")
+    .action(async (_o, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g);
+      try {
+        if (!(index instanceof LocalIndex))
+          throw invalid("A server does this on its own; `gidx status` says when it is done.");
+        const r = await index.finishRemoval({ now: true });
+        print(g, r, r.complete ? "every copy is gone" : `copies are left from ${r.since}`);
+      } finally {
+        await closeIndex(index);
+      }
+    });
 
   sub("get")
     .description("read a stored document by id")
@@ -1337,6 +1357,9 @@ export function build(io: Io): Command {
               : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
+            ...(s.removal?.since
+              ? [`copies left of what was removed since ${s.removal.since}`]
+              : []),
             `fresh: ${s.fresh}`,
             ...(s.hidden
               ? [

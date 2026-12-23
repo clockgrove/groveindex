@@ -202,7 +202,7 @@ describe("put and remove", () => {
     });
     const selector = { filter: [{ field: "access", op: "=" as const, value: "private" }] };
     assert.deepEqual(await index.patch("a", { access: "private" }), { patched: 1 });
-    assert.deepEqual(await index.remove(selector), { removed: 0 });
+    assert.equal((await index.remove(selector)).removed, 0);
     await assert.rejects(index.remove("a"), code("conflict", "archive"));
     assert.deepEqual(await index.patch(selector, { access: "public" }), { patched: 1 });
     assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "public" });
@@ -248,7 +248,7 @@ describe("put and remove", () => {
         assert.deepEqual((await index.get({ id: "b" }))?.fields, { access: "hidden" });
         assert.equal((await store.sourcesByPaths("default", ["b"]))[0]?.version, "newer");
       } else {
-        assert.deepEqual(await index.remove(selector), { removed: 1 });
+        assert.equal((await index.remove(selector)).removed, 1);
         assert.equal(await index.get({ id: "b" }), null);
       }
       assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "private" });
@@ -271,15 +271,13 @@ describe("put and remove", () => {
     await assert.rejects(index.remove(unknown), code("invalid_input"));
     await assert.rejects(index.patch(unknown, { rating: 2 }), code("invalid_input"));
     await assert.rejects(index.remove({ filter: [] }), code("invalid_input"));
-    assert.deepEqual(
-      await index.remove({
-        filter: [
-          { field: "access", op: "!=", value: "public" },
-          { field: "rating", op: "<", value: 2 },
-        ],
-      }),
-      { removed: 2 },
-    );
+    const { removed } = await index.remove({
+      filter: [
+        { field: "access", op: "!=", value: "public" },
+        { field: "rating", op: "<", value: 2 },
+      ],
+    });
+    assert.equal(removed, 2);
     assert.deepEqual(
       (await index.list()).documents.map((d) => d.id),
       ["b", "c", "d"],
@@ -292,10 +290,10 @@ describe("put and remove", () => {
       { id: "a", markdown: "lantern porch" },
       { id: "b", markdown: "crystal cave" },
     ]);
-    assert.deepEqual(await index.remove("a"), { removed: 1 });
+    assert.equal((await index.remove("a")).removed, 1);
     assert.equal((await index.status()).documents, 1);
     assert.ok(!(await index.find({ words: "lantern" })).hits.some((h) => h.id === "a"));
-    assert.deepEqual(await index.remove(["nope", "zip"]), { removed: 0 });
+    assert.equal((await index.remove(["nope", "zip"])).removed, 0);
   });
 
   it("refuses a media type it cannot read and accepts image and audio", async () => {
