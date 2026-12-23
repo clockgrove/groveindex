@@ -28,6 +28,7 @@ import type { IngestJobs } from "./ingest-jobs.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
+import { defaultDocumentLimit } from "./memory.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
 import type { Fields } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
@@ -190,7 +191,7 @@ export class Tenant {
             rerankWith: o.rerankWith,
             embedWords: o.embedWords,
           },
-          { store, fields: o.fields },
+          { store, fields: o.fields, bodyLimit: defaultDocumentLimit() },
         );
       }
       for (const index of tenant.owned ? [tenant.owned] : o.indexes!) {

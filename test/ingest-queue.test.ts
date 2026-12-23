@@ -377,6 +377,10 @@ it("isolates repeated expiry from healthy neighbours and discards folded output"
     ],
   );
   assert.equal(rows[0]!.error?.code, "deadline_exceeded");
+  assert.match(
+    rows[0]!.error!.message,
+    /stopped or stalled 3 times while it worked on this document/,
+  );
   for (const row of rows) assert.ok(!Object.hasOwn(row.details as object, "output"));
 });
 
