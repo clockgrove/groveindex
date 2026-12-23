@@ -1026,12 +1026,13 @@ export class LocalIndex implements Index {
     }
     const filter = await this.storeTerms(request);
     checkDeadline();
-    const found = await leading({ store: this.store, filter }, this.o.fields);
+    const asked = { store: this.store, filter };
+    const found = await leading(asked, this.o.fields);
     checkDeadline();
     if (found.size === 0) await this.engine.assertNotElsewhere();
     const unique = [...found.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const end = offset + limit;
-    const documents = (await named(this.store, unique.slice(offset, end))).map((row) => ({
+    const documents = (await named(asked, unique.slice(offset, end), this.o.fields)).map((row) => ({
       id: row.id,
       uri: row.uri,
       fields: { ...row.fields, ...row.sidecar },

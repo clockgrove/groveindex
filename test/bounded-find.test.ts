@@ -103,7 +103,7 @@ for (const name of ["LanceDB", "memory"]) {
       assert.equal(first.hits.at(-1)?.id, "00256");
       assert.equal(first.hits.at(-1)?.media, "image");
       assert.equal(first.hits.at(-1)?.text, "stone");
-      assert.equal(visited, 4097);
+      assert.equal(visited, 4097 + 256, "every name, then the listed rows");
       if (name === "LanceDB") {
         // One read of every row's name, then the listed rows alone.
         assert.equal(plans.length, 2);
@@ -122,7 +122,7 @@ for (const name of ["LanceDB", "memory"]) {
           ["04093", "04094", "04095"],
         );
       }
-      assert.equal(visited, 3 * 4097);
+      assert.equal(visited, 3 * 4097 + 256 + 3);
 
       candidates = 0;
       largest = 0;

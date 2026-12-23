@@ -464,17 +464,22 @@ export async function* namesOf(s: Searched, fields: Fields): AsyncIterable<RowNa
   for await (const page of pages(s, fields)) yield page.map(({ row }) => row);
 }
 
-/** Reads the rows of these names, in their order. One removed since is left out. */
-export async function named(store: Store, names: RowName[]): Promise<StoredRow[]> {
+/**
+ * Reads the rows of these names, in their order. One removed since is left out, and so is one
+ * replaced since that the filter no longer matches.
+ */
+export async function named(
+  { store, filter }: Searched,
+  names: RowName[],
+  fields: Fields,
+): Promise<StoredRow[]> {
   const byKey = new Map<string, StoredRow>();
   for (let at = 0; at < names.length; at += PAGE_SIZE) {
     checkDeadline();
     const value = names.slice(at, at + PAGE_SIZE).map((n) => n.key);
-    const found = await store.query({
-      filter: [{ field: "key", op: "in", value }],
-      limit: value.length,
-    });
-    for (const { row } of found) byKey.set(row.key, row);
+    const these: FilterTerm[] = [...filter, { field: "key", op: "in", value }];
+    for await (const page of pages({ store, filter: these }, fields))
+      for (const { row } of page) byKey.set(row.key, row);
   }
   return names.flatMap(({ key }) => byKey.get(key) ?? []);
 }
@@ -502,7 +507,7 @@ async function filtered(
   limit: number,
   documentIds?: Set<string>,
 ): Promise<Hit[]> {
-  const kept = new Map<string, { row: RowName; store: Store }>();
+  const kept = new Map<string, { row: RowName; from: Searched }>();
   for (const s of asked) {
     const found = [...(await leading(s, fields))].sort(([, a], [, b]) => (a.key < b.key ? -1 : 1));
     for (const [doc, row] of found) {
@@ -510,7 +515,7 @@ async function filtered(
       const had = kept.get(doc);
       // A view in a later store names where a document is better than its own text row.
       if (!had || (isDocumentTextRow(had.row) && !isDocumentTextRow(row)))
-        kept.set(doc, { row, store: s.store });
+        kept.set(doc, { row, from: s });
     }
     const first = [...kept.values()].slice(0, limit);
     if (!documentIds && first.length === limit && !first.some((h) => isDocumentTextRow(h.row)))
@@ -518,9 +523,9 @@ async function filtered(
   }
   const first = [...kept.values()].slice(0, limit);
   const rows = new Map<RowName, StoredRow>();
-  for (const { store } of asked) {
-    const names = first.filter((h) => h.store === store).map((h) => h.row);
-    const read = new Map((await named(store, names)).map((row) => [row.key, row]));
+  for (const s of asked) {
+    const names = first.filter((h) => h.from === s).map((h) => h.row);
+    const read = new Map((await named(s, names, fields)).map((row) => [row.key, row]));
     for (const name of names) {
       const row = read.get(name.key);
       if (row) rows.set(name, row);
