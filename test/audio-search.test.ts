@@ -39,7 +39,7 @@ describe("audio search over a folder", () => {
       spaces: [new ScriptedAudioEmbedder(512)],
       transcriber: new ScriptedTranscriber({ segmentS: 2 }),
       fields: FOLDER_FIELDS,
-      store: new MemoryStore(FOLDER_FIELDS),
+      store: new MemoryStore(),
       source,
     });
     locals.push(local);

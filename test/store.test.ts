@@ -47,7 +47,7 @@ async function rowsFor(): Promise<Row[]> {
 }
 
 async function filled() {
-  const store = new MemoryStore(FIELDS);
+  const store = new MemoryStore();
   await store.upsert(await rowsFor());
   return store;
 }
@@ -142,7 +142,10 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
         ]);
         assert.deepEqual(await ids([{ field: "widthPx", op: "<=", value: 64 }]), [lantern]);
         assert.deepEqual(await ids([{ field: "widthPx", op: ">", value: 64 }]), [crystal]);
-        assert.deepEqual(await ids([{ field: "widthPx", op: "!=", value: 64 }]), [crystal]);
+        assert.deepEqual(
+          (await ids([{ field: "widthPx", op: "!=", value: 64 }])).sort(),
+          [crystal, "stone bridge at dawn"].sort(),
+        );
         assert.deepEqual(await ids([{ field: "tags", op: "has", value: "gem" }]), [crystal]);
         assert.deepEqual(await ids([{ field: "tags", op: "has", value: "nothing" }]), []);
         assert.deepEqual(await ids([{ field: "kind", op: "in", value: ["tile", "nothing"] }]), [
@@ -402,7 +405,7 @@ describe("LanceDB store, spaces whose ids differ only in punctuation", () => {
 });
 
 suite("memory store, declared fields", async () => ({
-  store: new MemoryStore(FIELDS),
+  store: new MemoryStore(),
   close: async () => {},
 }));
 

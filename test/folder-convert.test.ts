@@ -51,7 +51,7 @@ async function openLocal(): Promise<LocalIndex> {
     dir: await scratch("idx"),
     embedder: new ScriptedEmbedder(),
     fields: FOLDER_FIELDS,
-    store: new MemoryStore(FOLDER_FIELDS),
+    store: new MemoryStore(),
   });
 }
 

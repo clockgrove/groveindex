@@ -6,7 +6,6 @@ import type {
   CollectionRecord,
   JobRecord,
   EmbedderRecord,
-  Fields,
   FilterTerm,
   Hit,
   Row,
@@ -32,11 +31,11 @@ function valueOf(row: Row, field: string): unknown {
     : row.fields[field];
 }
 
-function matches(row: Row, t: FilterTerm, fields: Fields): boolean {
+function matches(row: Row, t: FilterTerm): boolean {
   const v = valueOf(row, t.field);
   if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
   if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
-  if ((t.access || fields[t.field] === "number") && v === undefined) return false;
+  if (t.access && v === undefined) return false;
   switch (t.op) {
     case "=":
       return v === t.value;
@@ -64,11 +63,6 @@ export class MemoryStore implements Store {
   private vectors = new Map<string, Float32Array>();
   private jobLedger = new Map<string, JobRecord>();
   private records: EmbedderRecord[] = [];
-  private readonly fields: Fields;
-
-  constructor(fields: Fields = {}) {
-    this.fields = fields;
-  }
 
   async ready(): Promise<boolean> {
     return true;
@@ -102,7 +96,7 @@ export class MemoryStore implements Store {
   async *scan(filter: FilterTerm[]): AsyncIterable<Hit[]> {
     let page: Hit[] = [];
     for (const row of this.rows.values()) {
-      if (!filter.every((t) => matches(row, t, this.fields))) continue;
+      if (!filter.every((t) => matches(row, t))) continue;
       page.push({ row, score: 0 });
       if (page.length === 256) {
         yield page;
@@ -125,7 +119,7 @@ export class MemoryStore implements Store {
     };
     for (const row of this.rows.values()) {
       if (q.kinds && !q.kinds.includes(row.viewKind)) continue;
-      if (q.filter && !q.filter.every((t) => matches(row, t, this.fields))) continue;
+      if (q.filter && !q.filter.every((t) => matches(row, t))) continue;
       let score = 0;
       if (q.vector) {
         const v = row.vectors[q.vector.space];

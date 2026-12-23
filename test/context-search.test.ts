@@ -12,9 +12,7 @@ for (const backend of ["LanceDB", "memory"]) {
     const fields = { title: "string" } as const;
     const embedders = [new ScriptedEmbedder()];
     const store =
-      backend === "memory"
-        ? new MemoryStore(fields)
-        : await LanceStore.open(dir, { fields, embedders });
+      backend === "memory" ? new MemoryStore() : await LanceStore.open(dir, { fields, embedders });
     t.after(async () => {
       if (store instanceof LanceStore) store.close();
       await cleanup(dir);
@@ -85,9 +83,7 @@ for (const backend of ["LanceDB", "memory"]) {
     const fields = {};
     const embedders = [new ScriptedEmbedder()];
     const store =
-      backend === "memory"
-        ? new MemoryStore(fields)
-        : await LanceStore.open(dir, { fields, embedders });
+      backend === "memory" ? new MemoryStore() : await LanceStore.open(dir, { fields, embedders });
     t.after(async () => {
       if (store instanceof LanceStore) store.close();
       await cleanup(dir);

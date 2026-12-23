@@ -173,7 +173,7 @@ describe("a podcast feed source", () => {
       spaces: [new ScriptedAudioEmbedder(512)],
       transcriber: t,
       fields: FEED_FIELDS,
-      ...(at === undefined && { store: new MemoryStore(FEED_FIELDS) }),
+      ...(at === undefined && { store: new MemoryStore() }),
     });
     locals.push(local);
     return local;

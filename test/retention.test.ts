@@ -59,7 +59,7 @@ describe("embedder retention in the record", () => {
   for (const kind of ["memory", "lance"] as const) {
     it(`records, widens and keeps provider terms (${kind} store)`, async () => {
       const dir = await scratch("ret");
-      const memory = new MemoryStore({});
+      const memory = new MemoryStore();
       const run = async (retention: Retention) => {
         const index = await LocalIndex.open({
           dir,
@@ -87,7 +87,7 @@ describe("embedder retention in the record", () => {
 
   it("widens the record before a query is embedded under provider terms", async () => {
     const dir = await scratch("ret-query");
-    const memory = new MemoryStore({});
+    const memory = new MemoryStore();
     const open = (retention: Retention, readOnly = false) =>
       LocalIndex.open({
         dir,
@@ -134,7 +134,7 @@ describe("embedder retention in the record", () => {
       dir: await scratch("ret"),
       embedder: new ScriptedEmbedder(16),
       fields: {},
-      store: new MemoryStore({}),
+      store: new MemoryStore(),
     });
     try {
       await syncSource(index, source);
@@ -204,7 +204,7 @@ describe("converter retention", () => {
       dir: await scratch("idx"),
       embedder: new ScriptedEmbedder(),
       fields: FOLDER_FIELDS,
-      store: new MemoryStore(FOLDER_FIELDS),
+      store: new MemoryStore(),
     });
   const folderWith = async () => {
     const folder = await scratch("docs");

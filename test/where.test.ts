@@ -112,7 +112,7 @@ test("compileFilter emits IN for a list, and a term matching nothing for an empt
 });
 
 test("the memory store matches in, and resolveOrdered orders values as versions", async () => {
-  const store = new MemoryStore(FIELDS);
+  const store = new MemoryStore();
   const row = (key: string, source: "pick" | "candidate" | "folder", release: string) => ({
     key,
     tree: "t",
@@ -158,7 +158,7 @@ test("the memory store matches in, and resolveOrdered orders values as versions"
 });
 
 test("measured dimensions parse as numbers and unavailable dimensions never satisfy inequality", async () => {
-  const store = new MemoryStore(FIELDS);
+  const store = new MemoryStore();
   await store.upsert(
     [2, 10, undefined].map((width, i) => ({
       key: String(i),
@@ -179,7 +179,7 @@ test("measured dimensions parse as numbers and unavailable dimensions never sati
     ["width>2", ["1"]],
     ["width>=2", ["0", "1"]],
     ["width=10", ["1"]],
-    ["width!=10", ["0"]],
+    ["width!=10", ["0", "2"]],
     ["width>-1", ["0", "1"]],
   ] as Array<[string, string[]]>) {
     const parsed = parseWhere(filter, FIELDS);
@@ -189,7 +189,10 @@ test("measured dimensions parse as numbers and unavailable dimensions never sati
       expected,
     );
   }
-  assert.equal(compileFilter(parseWhere("width!=10", FIELDS), FIELDS), "`width` != 10");
+  assert.equal(
+    compileFilter(parseWhere("width!=10", FIELDS), FIELDS),
+    "(`width` IS NULL OR `width` != 10)",
+  );
   for (const invalid of ["width=Infinity", "height=NaN", "width=", "width=2px", "release<=v3"])
     assert.throws(() => parseWhere(invalid, FIELDS), { code: "invalid_input" });
 });

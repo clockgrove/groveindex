@@ -85,7 +85,7 @@ describe("a hosted space stores a canary and reports drift only when asked", () 
     );
     const paid = new ScriptedEmbedder(16, { paid: true, inputs: ["text"] });
     const fields = {};
-    const store = new MemoryStore(fields);
+    const store = new MemoryStore();
     const index = await LocalIndex.open({
       dir,
       collection: "c",

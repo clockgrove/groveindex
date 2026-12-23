@@ -64,7 +64,7 @@ describe("a gated transcriber", () => {
   async function open(transcriber: Transcriber, extra: { source?: Source } = {}) {
     const dir = await tempDir("gate");
     dirs.push(dir);
-    const store = new MemoryStore(MEDIA_FIELDS);
+    const store = new MemoryStore();
     const local = await LocalIndex.open({
       dir,
       embedder: new ScriptedEmbedder(768),
@@ -246,7 +246,7 @@ describe("a gated transcriber", () => {
       dir,
       embedder: new ScriptedEmbedder(768),
       fields: MEDIA_FIELDS,
-      store: new MemoryStore(MEDIA_FIELDS),
+      store: new MemoryStore(),
       source: folderSource(dir, { env: { PATH: dir } }),
     });
     locals.push(local);
@@ -265,7 +265,7 @@ describe("a gated transcriber", () => {
       dir,
       embedder: new ScriptedEmbedder(768),
       fields: MEDIA_FIELDS,
-      store: new MemoryStore(MEDIA_FIELDS),
+      store: new MemoryStore(),
     });
     locals.push(local);
     assert.equal((await local.status()).decoders, undefined);

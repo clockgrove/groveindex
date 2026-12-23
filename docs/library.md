@@ -176,6 +176,8 @@ const result = await index.find({
 | `limit`       | The most hits per page. Default 20, or 10 with `context`, or the server maximum if smaller.                                                                                  |
 | `embedQuery`  | Embed the query with a paid or hosted embedder. Without it no request is made.                                                                                               |
 
+In a caller's `filter`, a document without the field matches `!=` for every field type. In a key's or token's base filter a missing value fails every comparison, `!=` included; see [base filters](access.md#base-filters).
+
 | Example              | Means                                             |
 | -------------------- | ------------------------------------------------- |
 | `{ id }`             | An indexed document with an image or audio view   |

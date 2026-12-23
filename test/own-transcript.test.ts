@@ -94,7 +94,7 @@ describe("a document that brings its own transcript", () => {
       spaces: [new ScriptedAudioEmbedder(512)],
       transcriber: t,
       fields: MEDIA_FIELDS,
-      store: new MemoryStore(MEDIA_FIELDS),
+      store: new MemoryStore(),
     });
     locals.push(local);
     return local;

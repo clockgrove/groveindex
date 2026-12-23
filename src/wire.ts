@@ -28,38 +28,45 @@ const vectorsBySpace = z.record(z.string(), vector);
 
 /** An anchor: where a passage lies in its document. */
 export const anchor = z.union([
-  z.object({ startS: z.number(), endS: z.number() }),
-  z.object({
+  z.strictObject({ startS: z.number(), endS: z.number() }),
+  z.strictObject({
     page: z.number(),
     bbox: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
   }),
-  z.object({ section: z.array(z.string()) }),
-  z.object({ sheet: z.string(), range: z.string() }),
-  z.object({ slide: z.number() }),
-  z.object({ fragment: z.string() }),
+  z.strictObject({ section: z.array(z.string()) }),
+  z.strictObject({ sheet: z.string(), range: z.string() }),
+  z.strictObject({ slide: z.number() }),
+  z.strictObject({ fragment: z.string() }),
 ]);
 
-const syncDocument = z.object({
+const syncDocument = z.strictObject({
   id: z.string(),
   uri: z.string(),
   version: z.string(),
   text: z.string().optional(),
+  textInViews: z.boolean().optional(),
+  passageTitle: z.string().optional(),
   fields: z.record(z.string(), fieldValue).optional(),
   sidecar: z.record(z.string(), fieldValue.or(z.boolean())).optional(),
   provenance: z
-    .object({
+    .strictObject({
+      via: z.string().optional(),
+      sourceUri: z.string().optional(),
+      retrievedAt: z.string().optional(),
+      pushedAt: z.string().optional(),
+      client: z.strictObject({ name: z.string(), version: z.string() }).optional(),
       sourcePath: z.string().optional(),
       sha256: z.string().optional(),
       size: z.number().optional(),
       mediaType: z.string().optional(),
-      converter: z.object({ id: z.string(), revision: z.string() }).optional(),
+      converter: z.strictObject({ id: z.string(), revision: z.string() }).optional(),
     })
     .optional(),
   content: z
-    .object({
+    .strictObject({
       sha256: z.string(),
       views: z.array(
-        z.object({
+        z.strictObject({
           view: z.string(),
           kind: z.enum(["image", "audio", "video", "transcript", "text"]).optional(),
           anchor: anchor.optional(),
@@ -81,26 +88,26 @@ const syncDocument = z.object({
     .optional(),
 });
 
-const syncRequest = z.object({
+const syncRequest = z.strictObject({
   documents: z.array(syncDocument),
   head: z.string().optional(),
   rebuild: z.boolean().optional(),
-  vectorsBy: z.array(z.object({ id: z.string(), revision: z.string() })).optional(),
+  vectorsBy: z.array(z.strictObject({ id: z.string(), revision: z.string() })).optional(),
   origin: z.string().optional(),
   transcriber: z.string().optional(),
 });
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const example = z.union([
-  z.object({ sha256: hash }),
-  z.object({ id: z.string() }),
-  z.object({ uri: z.string() }),
-  z.object({ image: z.string() }),
-  z.object({ audio: z.string() }),
-  z.object({ vector, space: z.string().optional() }),
+  z.strictObject({ sha256: hash }),
+  z.strictObject({ id: z.string() }),
+  z.strictObject({ uri: z.string() }),
+  z.strictObject({ image: z.string() }),
+  z.strictObject({ audio: z.string() }),
+  z.strictObject({ vector, space: z.string().optional() }),
 ]);
 
-const filterField = z.object({ field: z.string(), access: z.boolean().optional() });
+const filterField = z.strictObject({ field: z.string() });
 export const filterTerm = z.union([
   filterField.extend({
     op: z.enum(["=", "!=", "<", ">", "<=", ">=", "has"]),
@@ -109,13 +116,16 @@ export const filterTerm = z.union([
   filterField.extend({ op: z.literal("in"), value: z.array(scalar) }),
 ]);
 
-const findQuery = z.object({
+const findQuery = z.strictObject({
   merge: z
-    .object({
+    .strictObject({
       limit: z.number().int().positive().optional(),
       examples: z.array(z.number().int().nonnegative()),
     })
-    .optional(),
+    .optional()
+    .describe(
+      "Internal: set by findAcross when it merges indexes. Outside the 1.x promise; it may change or go in any release.",
+    ),
   words: z.string().optional(),
   like: z.union([example, z.array(example)]).optional(),
   where: z.union([z.string(), z.array(z.string())]).optional(),
@@ -132,23 +142,23 @@ const findQuery = z.object({
 
 const budget = { deadlineMs: z.number().int().nonnegative().optional() };
 type Budget = { deadlineMs?: number };
-const statusOptions = z.object({ checkDrift: z.boolean().optional() });
-const heldViews = z.object({
+const statusOptions = z.strictObject({ checkDrift: z.boolean().optional() });
+const heldViews = z.strictObject({
   views: z.array(z.string()),
   kind: z.enum(["image", "audio", "video"]).optional(),
 });
-const exampleVector = z.object({
+const exampleVector = z.strictObject({
   example,
   filter: z.array(filterTerm).optional(),
   space: z.string().optional(),
   embedQuery: z.boolean().optional(),
 });
 const read = findQuery.pick({ where: true, filter: true }).extend(budget);
-const rank = z.object({ ids: z.array(z.string()), filter: z.array(filterTerm).optional() });
+const rank = z.strictObject({ ids: z.array(z.string()), filter: z.array(filterTerm).optional() });
 
 /** A document put over the wire: the server reads no path, so it has no `file`. */
 export const putDocument = z
-  .object({
+  .strictObject({
     id: z.string(),
     markdown: z.string().optional(),
     bytes: z.string().optional(),
@@ -179,9 +189,9 @@ const urlDocument = hashDocument
   .extend({ url: z.url({ protocol: /^https$/ }) });
 const httpDocument = z.union([putDocument, hashDocument, urlDocument]);
 type HttpDocument = PutDocument | z.infer<typeof hashDocument> | z.infer<typeof urlDocument>;
-const put = z.object({
+const put = z.strictObject({
   documents: z.union([httpDocument, z.array(httpDocument)]),
-  client: z.object({ name: z.string(), version: z.string() }).optional(),
+  client: z.strictObject({ name: z.string(), version: z.string() }).optional(),
   transcriber: z.string().optional(),
   job: z.boolean().optional(),
   requestId: z.string().optional(),
@@ -230,8 +240,8 @@ export const FIND_SCHEMA: z.ZodType<FindQuery & { collections: string[] }> = fin
 });
 
 export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } = {
-  warm: z.object(budget),
-  describe: z.object(budget),
+  warm: z.strictObject(budget),
+  describe: z.strictObject(budget),
   status: statusOptions.extend(budget),
   sync: syncRequest,
   pending: syncRequest.extend(budget),
@@ -242,7 +252,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   get: read.extend({
     id: z.string(),
     text: z
-      .object({
+      .strictObject({
         view: z.string().optional(),
         offset: z.number().int().nonnegative().optional(),
         limit: z.number().int().min(1).max(200_000).optional(),
@@ -253,7 +263,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
     limit: z.number().int().positive().optional(),
     offset: z.number().int().nonnegative().optional(),
   }),
-  media: z.object({ ...budget, sha256: hash, filter: z.array(filterTerm).optional() }),
+  media: z.strictObject({ ...budget, sha256: hash, filter: z.array(filterTerm).optional() }),
   put,
   patch,
   remove,

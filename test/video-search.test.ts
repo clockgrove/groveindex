@@ -70,7 +70,7 @@ describe("video search over a folder", () => {
       ...(audioSpace && { spaces: [new ScriptedAudioEmbedder(512)] }),
       transcriber,
       fields: FOLDER_FIELDS,
-      store: new MemoryStore(FOLDER_FIELDS),
+      store: new MemoryStore(),
       source,
     });
     locals.push(local);

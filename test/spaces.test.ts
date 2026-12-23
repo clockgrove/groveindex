@@ -121,7 +121,7 @@ for (const backend of ["local", "json", "server"] as const) {
     });
 
     it("records one embedder per space in its store", async () => {
-      const store = new MemoryStore(MEDIA_FIELDS);
+      const store = new MemoryStore();
       const { index } = await open("media", store);
       await syncSource(index, mediaSource().source);
       const records = await store.embedders();
