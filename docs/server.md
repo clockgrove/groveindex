@@ -150,9 +150,11 @@ Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: {
 | `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
 | `maxCollections`     |       8 | Collections per `find`                                                  |
 | `maxFilterTerms`     |      64 | Terms in `where` and `filter` together                                  |
+| `maxFilterValues`    |   10000 | Values in the `in` lists of a filter                                    |
+| `maxRankIds`         |    1000 | Ids in one `rank`                                                       |
 | `maxConcurrentReads` |      16 | Reads in progress across the tenant's collections                       |
 
-A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
+The filter caps hold for every read that takes a filter. A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
 
 ## Routes
 

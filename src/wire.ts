@@ -272,3 +272,68 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   patch,
   remove,
 };
+
+/** The issues of an invalid body that its answer names. */
+const NAMED_ISSUES = 10;
+/** The entries of a list or a record that are checked one by one, stopping at the first bad one. */
+const LARGE = 100;
+
+/** The parts of a schema's definition that hold others. */
+interface Definition {
+  type: string;
+  shape?: Record<string, z.ZodType>;
+  element?: z.ZodType;
+  valueType?: z.ZodType;
+  innerType?: z.ZodType;
+  options?: z.ZodType[];
+}
+
+/**
+ * The first bad entry of a long list or record in a body, or undefined. Zod reports every bad entry,
+ * and a report takes hundreds of times the memory of the entry.
+ */
+function badEntry(schema: z.ZodType, value: unknown, path: PropertyKey[]): z.core.$ZodIssue[] {
+  const def = schema._zod.def as unknown as Definition;
+  if (def.innerType) return badEntry(def.innerType, value, path);
+  if (def.options) {
+    const found = def.options.map((option) => badEntry(option, value, path));
+    const bad = found.find((issues) => issues.length > 0);
+    // What is bad for one option can be right for another, which is then cheap to check.
+    const fits = (option: z.ZodType, i: number) =>
+      found[i]!.length === 0 && option.safeParse(value).success;
+    return bad && !def.options.some(fits) ? bad : [];
+  }
+  if (typeof value !== "object" || value === null) return [];
+  if (def.shape) {
+    if (Array.isArray(value)) return [];
+    for (const [key, inner] of Object.entries(def.shape)) {
+      const issues = badEntry(inner, (value as Record<string, unknown>)[key], [...path, key]);
+      if (issues.length > 0) return issues;
+    }
+    return [];
+  }
+  const inner = def.type === "array" ? def.element : def.valueType;
+  if (!inner || Array.isArray(value) !== (def.type === "array")) return [];
+  const keys = Object.keys(value);
+  for (const key of keys) {
+    const entry = (value as Record<string, unknown>)[key];
+    const at = [...path, def.type === "array" ? Number(key) : key];
+    const issues = badEntry(inner, entry, at);
+    if (issues.length > 0) return issues;
+    if (keys.length <= LARGE) continue;
+    const { error } = inner.safeParse(entry);
+    if (error) return error.issues.map((issue) => ({ ...issue, path: [...at, ...issue.path] }));
+  }
+  return [];
+}
+
+/** A request's body checked against its schema, or the first of its issues. */
+export function checkBody<T>(
+  schema: z.ZodType<T>,
+  json: unknown,
+): { data: T; issues?: undefined } | { issues: z.core.$ZodIssue[] } {
+  const bad = badEntry(schema, json, []);
+  if (bad.length > 0) return { issues: bad.slice(0, NAMED_ISSUES) };
+  const { data, error } = schema.safeParse(json);
+  return error ? { issues: error.issues.slice(0, NAMED_ISSUES) } : { data: data as T };
+}

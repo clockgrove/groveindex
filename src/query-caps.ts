@@ -8,6 +8,10 @@ export interface QueryCaps {
   maxLikeBytes: number;
   maxCollections: number;
   maxFilterTerms: number;
+  /** Values in the `in` lists of one request's filter. */
+  maxFilterValues: number;
+  /** Ids one `rank` compares. */
+  maxRankIds: number;
   maxConcurrentReads: number;
 }
 
@@ -18,6 +22,8 @@ export function queryCaps(options?: Partial<QueryCaps>): QueryCaps {
     maxLikeBytes: 8 * 1024 * 1024,
     maxCollections: 8,
     maxFilterTerms: 64,
+    maxFilterValues: 10_000,
+    maxRankIds: 1_000,
     maxConcurrentReads: 16,
     ...options,
   };
@@ -66,10 +72,21 @@ export function checkedQuery(caps: QueryCaps, query: FindQuery, collections = 1)
   }
   if (query.like) checkLike(caps, query.like);
   check(caps, "maxCollections", collections);
-  const where = typeof query.where === "string" ? 1 : (query.where?.length ?? 0);
-  check(caps, "maxFilterTerms", where + (query.filter?.length ?? 0));
+  checkFilter(caps, query);
   return { ...query, limit };
 }
+
+export function checkFilter(caps: QueryCaps, o: Pick<FindQuery, "where" | "filter"> = {}) {
+  const where = typeof o.where === "string" ? 1 : (o.where?.length ?? 0);
+  check(caps, "maxFilterTerms", where + (o.filter?.length ?? 0));
+  check(
+    caps,
+    "maxFilterValues",
+    o.filter?.reduce((sum, { value }) => sum + (Array.isArray(value) ? value.length : 0), 0) ?? 0,
+  );
+}
+
+export const checkRank = (caps: QueryCaps, ids: string[]) => check(caps, "maxRankIds", ids.length);
 
 export interface ExampleSearch {
   findWithExamples<T>(

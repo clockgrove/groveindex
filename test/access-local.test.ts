@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { PNG } from "pngjs";
+import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
@@ -77,4 +78,51 @@ it("returns typed sidecar fields with declared fields in get and list", async (t
   const stored = { id, uri: id, fields: { ...fields, ...sidecar } };
   assert.deepEqual(await index.get({ id }), stored);
   assert.deepEqual(await index.list(), { documents: [stored] });
+});
+
+it("never returns the text of a version the caller may not read, saved during its search", async (t) => {
+  const dir = await tempDir("access-race");
+  const store = await LanceStore.open(dir, {
+    embedders: [new ScriptedEmbedder()],
+    fields: { group: "string", since: "version" },
+  });
+  const index = await LocalIndex.open({
+    dir,
+    store,
+    embedder: new ScriptedEmbedder(),
+    fields: { group: "string", since: "version" },
+  });
+  t.after(async () => {
+    index.close();
+    await cleanup(dir);
+  });
+  const shown = { id: "memo", markdown: "public lantern", fields: { group: "a", since: "1" } };
+  const hidden = { id: "memo", markdown: "PRIVATE lantern", fields: { group: "b", since: "10" } };
+  const query = store.query.bind(store);
+  for (const filter of [
+    [{ field: "group", op: "=", value: "a", access: true }],
+    [{ field: "group", op: "=", value: "a" }],
+    [{ field: "since", op: "<", value: "9", access: true }],
+  ] as FilterTerm[][])
+    for (const read of [
+      () => index.find({ words: "lantern", mode: "keyword", filter, context: 1000 }),
+      () => index.find({ words: "lantern", mode: "keyword", filter, include: ["documentText"] }),
+      () => index.get({ id: "memo", filter, text: {} }),
+    ]) {
+      await index.put(shown);
+      assert.match(JSON.stringify(await read()), /public lantern/);
+      let replaced = false;
+      store.query = async (q) => {
+        // The read of the document's whole text, after it was found.
+        if (!replaced && q.kinds?.join() === "text,transcript" && !q.vector && !q.text) {
+          replaced = true;
+          await index.put(hidden);
+        }
+        return query(q);
+      };
+      const answer = JSON.stringify(await read());
+      store.query = query;
+      assert.ok(replaced);
+      assert.doesNotMatch(answer, /PRIVATE/);
+    }
 });

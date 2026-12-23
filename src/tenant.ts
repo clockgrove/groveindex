@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
 import {
   checkedQuery,
+  checkFilter,
   checkLike,
+  checkRank,
   type ExampleSearch,
   queryCaps,
-  resolveExamples,
   type QueryCaps,
+  resolveExamples,
 } from "./query-caps.ts";
 import {
   findAcross,
@@ -381,11 +383,13 @@ export class Tenant {
       heldViews: (request) => read(() => index.heldViews(request)),
       get: (request) =>
         read(async () => {
+          checkFilter(this.caps, request);
           const found = await index.get(request);
           return found && withoutPaths(found);
         }),
       list: (request) =>
         read(async () => {
+          checkFilter(this.caps, request);
           const { documents, ...rest } = await index.list(request);
           return { ...rest, documents: documents.map((found) => withoutPaths(found)) };
         }),
@@ -403,11 +407,14 @@ export class Tenant {
       exampleVector: (...args) =>
         read(() => {
           checkLike(this.caps, args[0]);
+          checkFilter(this.caps, args[2]);
           return index.exampleVector(...args);
         }),
       rank: (request) =>
         read(() => {
           operation()?.add("queries", 1);
+          checkFilter(this.caps, request);
+          checkRank(this.caps, request.ids);
           return index.rank(request);
         }),
       sync: async (request) => {

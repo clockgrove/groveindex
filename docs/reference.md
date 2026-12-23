@@ -4183,6 +4183,10 @@ interface QueryCaps {
   maxLikeBytes: number;
   maxCollections: number;
   maxFilterTerms: number;
+  /** Values in the `in` lists of one request's filter. */
+  maxFilterValues: number;
+  /** Ids one `rank` compares. */
+  maxRankIds: number;
   maxConcurrentReads: number;
 }
 ```
