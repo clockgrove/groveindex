@@ -69,7 +69,9 @@ it("refuses a request past the body budget with quota_exceeded and when to retry
   const body = JSON.stringify({ collections: ["notes"], words: "x".repeat(600 - words.length) });
   const refused = await post(url, body);
   assert.equal(refused.status, 429);
-  const { error } = (await refused.json()) as { error: { code: string; details: any } };
+  const { error } = (await refused.json()) as {
+    error: { code: string; details: { retryAfterMs: number } };
+  };
   assert.equal(error.code, "quota_exceeded");
   assert.ok(error.details.retryAfterMs > 0);
   assert.ok(Number(refused.headers.get("retry-after")) > 0);
