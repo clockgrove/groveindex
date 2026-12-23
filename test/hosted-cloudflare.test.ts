@@ -356,3 +356,76 @@ describe("Cloudflare Workers AI", () => {
     });
   }
 });
+
+describe("a vendor's model through Cloudflare AI Gateway", () => {
+  const vendorModel = { ...options, retention: "provider-terms" } as const;
+  const openai = { ...vendorModel, vendor: "openai", model: "text-embedding-3-large" };
+  const google = { ...vendorModel, vendor: "google", model: "gemini-embedding-2" };
+  const at = "https://gateway.ai.cloudflare.com/v1/acct/test-gw";
+
+  it("sends the vendor's request to its address, with the Cloudflare token only", async () => {
+    const values = (n: number) => [n, ...Array(767).fill(0)];
+    const { calls, fetch } = replay(
+      {
+        status: 200,
+        body: { data: [0, 1].map((index) => ({ index, embedding: [3, ...Array(255).fill(4)] })) },
+      },
+      { status: 200, body: { embeddings: [{ values: values(1) }, { values: values(2) }] } },
+      { status: 200, body: { embedding: { values: values(3) } } },
+    );
+    const large = hostedEmbedder({ ...openai, dimension: 256, fetch });
+    assert.equal((await large.embedTexts(["a", "b"])).length, 2);
+    const gemini = hostedEmbedder({ ...google, dimension: 768, fetch });
+    assert.equal((await gemini.embedTexts(["a", "b"])).length, 2);
+    const image = media(replies["gemma-image"].request.media);
+    assert.equal((await gemini.embedImages!([image]))[0]!.length, 768);
+    assert.deepEqual(
+      calls.map((c) => c.url),
+      [
+        `${at}/openai/embeddings`,
+        `${at}/google-ai-studio/v1beta/models/gemini-embedding-2:batchEmbedContents`,
+        `${at}/google-ai-studio/v1beta/models/gemini-embedding-2:embedContent`,
+      ],
+    );
+    for (const call of calls) {
+      assert.equal(call.redirect, "error");
+      assert.equal(call.headers.get("cf-aig-authorization"), "Bearer fixture-token");
+      assert.equal(call.headers.has("authorization"), false);
+      assert.equal(call.headers.has("x-goog-api-key"), false);
+    }
+    // biome-ignore lint/suspicious/noExplicitAny: request bodies are free-form JSON
+    const [text, , picture]: any[] = await Promise.all(calls.map((c) => c.json()));
+    assert.equal(text.dimensions, 256);
+    assert.deepEqual(text.input, ["a", "b"]);
+    assert.equal(picture.content.parts[0].inlineData.data, image.toString("base64"));
+  });
+
+  it("needs provider terms, said before anything is sent", () => {
+    for (const model of [openai, google]) {
+      assert.throws(() => hostedEmbedder({ ...model, retention: undefined }), {
+        code: "invalid_input",
+        details: { option: "retention", route: "cloudflare" },
+      });
+    }
+  });
+
+  it("says why the gateway or the vendor refused", async () => {
+    const message = "Insufficient unified billing balance for this request.";
+    const { calls, fetch } = replay(
+      { status: 402, body: { success: false, error: [{ code: 2052, message }] } },
+      { status: 401, body: { error: { message: "Incorrect API key provided" } } },
+    );
+    const client = hostedEmbedder({ ...openai, fetch });
+    await assert.rejects(client.embedTexts(["a"]), {
+      code: "remote_failed",
+      message: `Cloudflare AI Gateway refused the request: ${message}`,
+      details: { status: 402, code: 2052 },
+      hint: "store your openai key in the gateway's Provider Keys, or load AI Gateway credits",
+    });
+    await assert.rejects(client.embedTexts(["a"]), {
+      code: "credential_missing",
+      hint: /TOKEN.*check the openai key stored in the gateway/,
+    });
+    assert.equal(calls.length, 2);
+  });
+});

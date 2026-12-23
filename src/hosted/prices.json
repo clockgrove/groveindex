@@ -421,5 +421,50 @@
     "unit": "1M tokens",
     "usd": 0.0017,
     "source": "https://developers.cloudflare.com/workers-ai/models/embeddinggemma-2/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "openai",
+    "model": "text-embedding-3-large",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.13,
+    "source": "https://openai.com/api/pricing/"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "text",
+    "unit": "1M tokens",
+    "usd": 0.2,
+    "source": "https://ai.google.dev/gemini-api/docs/pricing"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "image",
+    "unit": "image",
+    "usd": 0.00012,
+    "source": "https://ai.google.dev/gemini-api/docs/pricing"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "audio",
+    "unit": "audio second",
+    "usd": 0.00016,
+    "source": "https://ai.google.dev/gemini-api/docs/pricing"
+  },
+  {
+    "route": "cloudflare",
+    "vendor": "google",
+    "model": "gemini-embedding-2",
+    "input": "video",
+    "unit": "video second",
+    "usd": "unknown",
+    "source": "https://ai.google.dev/gemini-api/docs/pricing"
   }
 ]

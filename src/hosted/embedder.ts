@@ -64,7 +64,7 @@ export interface HostedOptions {
   /**
    * `"zero"` (default) asks the cloudflare, gateway and openrouter routes for zero data retention; a model with no such host fails with its typed error.
    * `"provider-terms"` omits that request, so inputs go under the serving host's own retention terms (openrouter pins the catalog's retaining host where it has one).
-   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`.
+   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`, as do OpenAI's and Google's own models on the cloudflare route.
    */
   retention?: Retention;
   /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
@@ -247,9 +247,19 @@ class Hosted implements HostedEmbedder {
         );
       }
       this.#contextTokens = known.contextTokens;
+      if (known.vendorPath !== undefined && retention !== "provider-terms") {
+        throw new GroveIndexError(
+          "invalid_input",
+          `${vendor}/${model} on the cloudflare route runs at ${vendor} under its retention terms; give retention: "provider-terms"`,
+          { details: { option: "retention", route }, hint: 'retention: "provider-terms"' },
+        );
+      }
       const rows = pricesFor(route, vendor, model);
       for (const input of options.inputs ?? known.inputs) {
-        if (!rows.some((r) => r.input === input && typeof r.usd === "number")) {
+        if (
+          known.vendorPath === undefined &&
+          !rows.some((r) => r.input === input && typeof r.usd === "number")
+        ) {
           throw new GroveIndexError(
             "invalid_input",
             `${model} has no cloudflare price for ${input}`,
@@ -435,14 +445,15 @@ class Hosted implements HostedEmbedder {
     const status = statusFrom(err);
     const where = { route: o.route, vendor: o.vendor, model: o.model };
     if (keyRejected(err)) {
+      const vendorPath = catalogModel(o.route, o.vendor, o.model)?.vendorPath;
       // The SDK's own text names its default variable, not the caller's, so it is not passed on.
       const named =
         "keyEnv" in o.key ? `the key in ${o.key.keyEnv}` : `the AWS profile ${o.key.profile}`;
       return new GroveIndexError("credential_missing", `the ${o.route} route rejected ${named}`, {
         hint:
           "keyEnv" in o.key
-            ? o.route === "cloudflare" && status === 401
-              ? `set ${o.key.keyEnv} to a valid Cloudflare API token with the AI Gateway Run permission`
+            ? o.route === "cloudflare" && (status === 401 || vendorPath !== undefined)
+              ? `set ${o.key.keyEnv} to a valid Cloudflare API token with the AI Gateway Run permission${vendorPath === undefined ? "" : `, and check the ${o.vendor} key stored in the gateway`}`
               : `set ${o.key.keyEnv} to a valid ${o.route} API key`
             : `refresh the credentials of the AWS profile ${o.key.profile}`,
         details: { ...where, ...o.key, ...(status === undefined ? {} : { status }) },

@@ -125,7 +125,11 @@ export function maxInputsFor(
     if (own !== undefined) return own;
   }
   if (route === "cloudflare" && model !== undefined && isBge(model)) return CLOUDFLARE_BATCH;
-  if (route === "gateway" || route === "openrouter") {
+  if (
+    route === "gateway" ||
+    route === "openrouter" ||
+    (model !== undefined && catalogModel(route, vendor, model)?.vendorPath !== undefined)
+  ) {
     return GATEWAY_LIMITS[vendor] ?? ROUTES[route].maxInputs;
   }
   return ROUTES[route].maxInputs;
@@ -149,6 +153,8 @@ export interface CatalogModel {
   provider?: string;
   /** The OpenRouter provider slug pinned under `retention: "provider-terms"`, where it differs from `provider`. */
   retainingProvider?: string;
+  /** Cloudflare AI Gateway's path to the vendor's own API, for a model the vendor serves under its own retention terms. */
+  vendorPath?: string;
 }
 
 const m = (
@@ -218,6 +224,21 @@ export const CATALOG: readonly CatalogModel[] = [
       [128, 256, 512],
     ),
     contextTokens: 8192,
+  },
+  {
+    ...m("cloudflare", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
+    vendorPath: "openai",
+  },
+  {
+    ...m(
+      "cloudflare",
+      "google",
+      "gemini-embedding-2",
+      3072,
+      ["text", "image", "audio", "video"],
+      [768, 1536],
+    ),
+    vendorPath: "google-ai-studio/v1beta",
   },
   m("openai", "openai", "text-embedding-3-large", 3072, ["text"], [256, 1024]),
   m(
