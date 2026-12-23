@@ -98,6 +98,8 @@ Each search and each write makes many requests to the bucket, so run the Contain
 
 `regions` is under `constraints` in `wrangler.jsonc`. A bucket keeps the region it was created in, and Cloudflare takes `--location` as a wish. To see where it is, run `npx wrangler r2 bucket info groveindex`.
 
+Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
+
 The button below makes the bucket in the region nearest to you. After it, look where the bucket is, set `regions` to match in the repository it made, and deploy again.
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)

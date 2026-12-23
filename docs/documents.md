@@ -17,7 +17,7 @@ Every document `put` into an index is a canonical document, as GroveConvert defi
 ## How a document arrives
 
 - `document`: canonical JSON, as GroveConvert makes it. Text inside raw HTML blocks in its markdown is not searched: GroveConvert turns such blocks into Markdown, so send HTML-bearing Markdown as `markdown`. The JSON is checked against the schema and its cross-references: segment offsets lie inside the markdown and the anchor ids exist. A failure is `invalid_input` naming the path.
-- `markdown`: converted by GroveConvert, as a Markdown file in a folder is.
+- `markdown`: converted by GroveConvert, as a Markdown file in a folder is. A picture embedded as `data:` stays in the text with all of its data, and a server can refuse a document with tens of megabytes of it with `decode_failed`. Send pictures as documents of their own.
 - `bytes` with `mediaType`, or a `file`: converted by GroveConvert, whose [formats](https://github.com/clockgrove/groveconvert/blob/main/docs/formats.md) say what each kind of file becomes. The bytes tell most types; the media type tells text formats apart. The document's id plays no part. A `file` needs no media type: its bytes and name tell it.
 
 Image and audio bodies are indexed as the media itself. The bytes of extracted assets ride in `assetBytes` (`{ [assetId]: base64 }`).
