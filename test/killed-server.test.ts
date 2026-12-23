@@ -28,13 +28,20 @@ class Expected {
   readonly known = new Map<string, number>();
   readonly asked = new Map<string, Set<number>>();
   readonly jobs = new Map<string, string[]>();
+  /**
+   * What was written without an answer since the last answered write. The next writer finishes what a
+   * killed one had begun, so a search can show such a write only after another one is answered.
+   */
+  private readonly open = new Set<string>();
 
   async write(ids: string[], version: number, run: () => Promise<unknown>) {
     for (const id of ids) {
       const asked = this.asked.get(id) ?? new Set();
       this.asked.set(id, asked.add(version));
+      this.open.add(id);
     }
     await run();
+    this.open.clear();
     for (const id of ids) {
       this.known.set(id, version);
       this.asked.delete(id);
@@ -70,7 +77,7 @@ class Expected {
         assert.equal(found.length, v === version ? 1 : 0, `${id}: version ${v} of ${version}`);
       }
       this.known.set(id, version);
-      this.asked.delete(id);
+      if (!this.open.has(id)) this.asked.delete(id);
     }
   }
 }
