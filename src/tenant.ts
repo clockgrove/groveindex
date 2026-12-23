@@ -25,6 +25,7 @@ import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
+import type { Fields } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, type Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
@@ -71,7 +72,6 @@ export interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
-    | "fields"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in
@@ -86,6 +86,8 @@ export interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /** Fields the store's collection declares besides the built-in ones. */
+  fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
   blobSource?: BlobSourceSettings;
   /** Serves /mcp behind the same authentication and body limit. */
@@ -181,9 +183,8 @@ export class Tenant {
             convertWith: o.convertWith,
             reranker: o.reranker,
             rerankWith: o.rerankWith,
-            fields: o.fields,
           },
-          { store },
+          { store, fields: o.fields },
         );
       }
       for (const index of tenant.owned ? [tenant.owned] : o.indexes!) {

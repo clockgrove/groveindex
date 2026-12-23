@@ -1748,8 +1748,6 @@ interface SurfaceOptions {
   rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
   convertWith?: string[];
-  /** Fields the collection declares besides the built-in ones. */
-  fields?: Fields;
 }
 ```
 
@@ -4055,7 +4053,6 @@ interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
-    | "fields"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in
@@ -4068,6 +4065,8 @@ interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /** Fields the store's collection declares besides the built-in ones. */
+  fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
   blobSource?: BlobSourceSettings;
   /** Serves /mcp behind the same authentication and body limit. */

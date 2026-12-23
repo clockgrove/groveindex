@@ -99,8 +99,6 @@ export interface SurfaceOptions {
   rerankWith?: Reranker;
   /** The collection's settings: ids of the converters that convert its documents, in addition to those a call names. */
   convertWith?: string[];
-  /** Fields the collection declares besides the built-in ones. */
-  fields?: Fields;
 }
 
 export { defaultModelsDir, defaultStateDir };
@@ -239,11 +237,17 @@ export async function openSurfaceIndex(
   {
     readOnly,
     store,
+    fields: own = {},
     load = loadEmbedder,
-  }: { readOnly?: boolean; store?: StoreSpec; load?: typeof loadEmbedder } = {},
+  }: {
+    readOnly?: boolean;
+    store?: StoreSpec;
+    fields?: Fields;
+    load?: typeof loadEmbedder;
+  } = {},
 ): Promise<Index> {
   const collection = o.collection ?? "default";
-  const fields = declaredFields(o.fields ?? {});
+  const fields = declaredFields(own);
   if (o.server !== undefined) {
     return openIndex({
       backend: "server",
