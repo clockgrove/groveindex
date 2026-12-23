@@ -180,7 +180,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 
 `GET /v1/capabilities` answers `{ "version": string, "resolvesHashes": boolean }`: the server's GroveIndex version, and whether it has a blob source. `/mcp` serves the MCP tools over Streamable HTTP when the server has an MCP handler.
 
-An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit` is 413 with `payload_too_large`, naming the limit. A body that would take the server past its [body budget](operations.md#memory) is 429 with `quota_exceeded`, `details.retryAfterMs` and a `Retry-After` header.
+An unknown collection, operation or route is 404 with `not_found`. A body that is not valid JSON, or does not match the operation's schema, is 400. A body over `bodyLimit`, or over the [body budget](operations.md#memory) when that is smaller, is 413 with `payload_too_large`, naming the smaller of the two. A body that would take the server past its [body budget](operations.md#memory) is 429 with `quota_exceeded`, `details.retryAfterMs` and a `Retry-After` header.
 
 Writes (`sync`, `put`, `patch`, `remove` and the commits of a job) run one at a time within the tenant. The queue groups waiting requests into batches and each request gets its own result. Reads run alongside writes and keep checking table versions.
 

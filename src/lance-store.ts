@@ -99,8 +99,7 @@ export function setCacheLimit(bytes: number | undefined): void {
 export const cacheLimit = (): number => limitSetting ?? defaultCacheLimit();
 
 /** One session for the process: three quarters of the limit for the index cache, the rest for metadata. */
-function sharedSession(lancedb: typeof Lance): Lance.Session | undefined {
-  if (typeof lancedb.Session !== "function") return undefined;
+function sharedSession(lancedb: typeof Lance): Lance.Session {
   const limit = cacheLimit();
   if (shared?.limit !== limit || shared.lancedb !== lancedb) {
     const index = Math.floor((limit * 3) / 4);
@@ -113,10 +112,9 @@ function sharedSession(lancedb: typeof Lance): Lance.Session | undefined {
   return shared.session;
 }
 
-const sessionOption = (lancedb: typeof Lance): { session?: Lance.Session } => {
-  const session = sharedSession(lancedb);
-  return session ? { session } : {};
-};
+const sessionOption = (lancedb: typeof Lance): { session: Lance.Session } => ({
+  session: sharedSession(lancedb),
+});
 
 const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
 const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
