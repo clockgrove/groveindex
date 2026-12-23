@@ -26,7 +26,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields)  |
 | `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`               |
 | `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                  |
-| `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                                  |
+| `GROVEINDEX_EMBEDDER_DIMENSION`                        | no     | Its vector length, for a model GroveIndex does not know                                  |
 | `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                 |
 | `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers), and its key       |
 | `GROVEINDEX_EMBED_WORDS`                               | no     | `false` stops a search from sending its words to a hosted embedder                       |

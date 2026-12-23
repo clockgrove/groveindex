@@ -484,7 +484,9 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
             .object({ file: z.string() })
             .strict()
             .optional()
-            .describe("an image or audio file in the server's folder; it never leaves the machine"),
+            .describe(
+              "an image or audio file in the server's folder; it leaves the machine only with embedQuery and a hosted embedder",
+            ),
           providers: z.array(z.string()).optional(),
           licences: z.array(z.string()).optional(),
           limit: z.number().int().min(0).optional(),

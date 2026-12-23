@@ -3424,13 +3424,6 @@ const WEB_FIELDS: Fields;
 const WEB_ORIGIN = "web";
 ```
 
-### pageTiles
-
-```ts
-/** The full-page PNG cut top to bottom into tiles of `height` pixels (the last may be shorter), at most `max`; each a PNG. */
-function pageTiles(fullPage: Uint8Array, height: number, max?: number): Uint8Array[];
-```
-
 ### playwrightCapture
 
 ```ts
@@ -3638,13 +3631,6 @@ const SITE_LICENCES: readonly ["unsplash", "pexels", "pixabay"];
 function commonsProvider(o?: CommonsOptions): PublicProvider;
 ```
 
-### credentialMissing
-
-```ts
-/** The error for a named provider whose API key is not set. */
-function credentialMissing(provider: string, variable: string): GroveIndexError;
-```
-
 ### fusePublic
 
 ```ts
@@ -3657,13 +3643,6 @@ function fusePublic(indexHits: IndexHit[], publicHits: PublicHit[], limit?: numb
 ```ts
 /** True for a known licence code, a site licence or "unknown". */
 const isLicence: (s: string) => s is PublicLicence;
-```
-
-### mediaOf
-
-```ts
-/** The kinds of media a provider searches. */
-const mediaOf: (p: PublicProvider) => readonly PublicMedia[];
 ```
 
 ### normaliseLicence
@@ -3713,13 +3692,6 @@ function providerFetch(
 ```ts
 /** Every provider GroveIndex knows. Keyed and paid ones are called only when named. */
 function publicProviders(o?: { env?: NodeJS.ProcessEnv }): PublicProvider[];
-```
-
-### requireCredential
-
-```ts
-/** Throws credentialMissing when the provider is keyed and its key is absent. */
-function requireCredential(p: PublicProvider): void;
 ```
 
 ### savePublic

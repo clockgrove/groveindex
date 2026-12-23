@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import type { Command } from "commander";
-import { build } from "../src/cli.ts";
+import { build, main } from "../src/cli.ts";
 
 const root = join(import.meta.dirname, "..");
 /** Each command that does something, with its options. */
@@ -53,4 +53,23 @@ it("docs/cli.md lists every command with every option it takes, and no others", 
     ))
       if (!known.has(option)) problems.push(`gidx ${command} has no ${option}`);
   assert.deepEqual(problems, []);
+});
+
+const failure = async (...args: string[]) => {
+  let stderr = "";
+  const io = { stdout: () => {}, stderr: (text: string) => void (stderr += text) };
+  assert.equal(await main([...args, "--json"], io), 1);
+  return JSON.parse(stderr).error;
+};
+
+it("says to give a command when there is none", async () => {
+  for (const args of [[], ["keys"]]) {
+    const { code, message } = await failure(...args);
+    assert.deepEqual([code, message], ["invalid_input", "Give a command."]);
+  }
+});
+
+it("names the variable of a server's key that is not set", async () => {
+  const { code, details } = await failure("status", "--server", "http://x", "--key-env", "UNSET");
+  assert.deepEqual([code, details], ["credential_missing", { keyEnv: "UNSET" }]);
 });

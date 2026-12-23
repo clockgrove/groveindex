@@ -59,8 +59,8 @@ Optional restrictions are `collections`, `baseFilter` with the same field typing
 After authenticating a user, the app looks up their group in its own records. For a member of group `g7`, it can issue a two-minute token like this. Derive the filter on the backend and never accept it from the user.
 
 ```sh
-credential=$(gidx token --private-key signing.pem --kid "$(jq -r '.signingKeys[0].keyId' server.json)" \
-  --exp "$(($(date +%s) + 120))" --sub u42 \
+credential=$(gidx token --private-key signing.pem --key-id "$(jq -r '.signingKeys[0].keyId' server.json)" \
+  --expires-at "$(($(date +%s) + 120))" --sub u42 \
   --filter '[{"field":"groupId","op":"=","value":"g7"}]' | jq -r .token)
 ```
 

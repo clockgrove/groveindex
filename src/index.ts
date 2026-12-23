@@ -140,14 +140,11 @@ export type { SavedPublic, SavePublicOptions } from "./public/save.ts";
 export {
   LICENCES,
   SITE_LICENCES,
-  credentialMissing,
-  requireCredential,
   isLicence,
   normaliseLicence,
   PUBLIC_USER_AGENT,
   providerFetch,
   PUBLIC_MEDIA,
-  mediaOf,
 } from "./public/provider.ts";
 export type {
   KnownLicence,
@@ -171,7 +168,6 @@ export {
   type CaptureOptions,
   type CapturedPage,
   type Viewport,
-  pageTiles,
 } from "./web/capture.ts";
 export { playwrightCapture, type PlaywrightCaptureOptions } from "./web/playwright.ts";
 export { ScriptedCapture } from "./web/scripted-capture.ts";

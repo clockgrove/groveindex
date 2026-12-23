@@ -42,7 +42,7 @@
     "GROVEINDEX_BLOB_REGION": "",
     // A hosted embedder, <route>/<vendor>/<model>. Empty: the full image's local models.
     "GROVEINDEX_EMBEDDER": "",
-    "GROVEINDEX_DIMENSION": "",
+    "GROVEINDEX_EMBEDDER_DIMENSION": "",
     // A second, text space from a hosted embedder.
     "GROVEINDEX_SPACE": "",
     "GROVEINDEX_SPACE_DIMENSION": "",

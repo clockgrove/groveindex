@@ -213,9 +213,9 @@ export function publicSurface(
 export function serverKey(variable: string = DEFAULT_KEY_VARIABLE): string {
   const key = process.env[variable];
   if (key) return key;
-  throw new GroveIndexError("invalid_input", "No API key for the GroveIndex server.", {
+  throw new GroveIndexError("credential_missing", "No API key for the GroveIndex server.", {
     hint: `Set the environment variable ${variable} to the server's API key.`,
-    details: { keyVariable: variable },
+    details: { keyEnv: variable },
   });
 }
 

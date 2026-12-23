@@ -31,7 +31,7 @@ Check [what leaves the machine](privacy.md) before using another host. This rout
 
 ## Choose one
 
-GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-large`) with exactly one of `--embedder-key-env <NAME>`, the variable that holds its key, and `--embedder-profile <name>`, the AWS profile for a `bedrock` embedder, and optionally `--dimension <n>` and `--region <region>` (required for `bedrock`); a find sends its words to it unless you turn that off (see [What a search sends](#what-a-search-sends)). From TypeScript:
+GroveIndex can also embed through a hosted service, a paid embedder that only the caller names. On the command line it is `--embedder <route>/<vendor>/<model>` (for example `openai/openai/text-embedding-3-large`) with exactly one of `--embedder-key-env <NAME>`, the variable that holds its key, and `--embedder-profile <name>`, the AWS profile for a `bedrock` embedder, and optionally `--embedder-dimension <n>` and `--embedder-region <region>` (required for `bedrock`); a find sends its words to it unless you turn that off (see [What a search sends](#what-a-search-sends)). From TypeScript:
 
 ```ts
 import { hostedEmbedder } from "@clockgrove/groveindex";
