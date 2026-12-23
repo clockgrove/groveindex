@@ -19,11 +19,10 @@ function typeOf(field: string, fields: Fields): FieldType | undefined {
 }
 
 function bad(filter: unknown, why: string, fields: Fields): GroveIndexError {
-  return new GroveIndexError(
-    "invalid_input",
-    `${why}. Allowed fields: ${allowedFields(fields).join(", ")}.`,
-    { details: { filter } },
-  );
+  return new GroveIndexError("invalid_input", `${why}.`, {
+    hint: `Allowed fields: ${allowedFields(fields).join(", ")}.`,
+    details: { filter },
+  });
 }
 
 function parts(raw: string, fields: Fields) {

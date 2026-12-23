@@ -1109,7 +1109,7 @@ export class LanceStore implements Store {
       if (held.get(name) !== wanted.get(name))
         throw new GroveIndexError(
           "invalid_input",
-          `The field "${name}" is declared as ${layout.fields[name]}, but the index at ${this.dir} holds it as ${
+          `The field "${name}" is declared as ${layout.fields[name]}, but the index holds it as ${
             { Utf8: "a string", Float64: "a number" }[held.get(name)!] ?? "strings"
           }.`,
           { hint: "Declare it with that type, or give the new field another name." },
