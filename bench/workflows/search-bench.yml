@@ -73,12 +73,7 @@ jobs:
       # The pinned model, each file checked against the hash GroveIndex records.
       - name: Download the pinned model
         if: inputs.step == 'bench' || inputs.step == 'relevance'
-        run: >-
-          node --input-type=module -e
-          "const { setupModel, pinnedDownload } = await import('./src/index.ts');
-          const modelsDir = process.env.RUNNER_TEMP + '/models';
-          const out = await setupModel({ modelsDir, download: pinnedDownload(modelsDir) });
-          console.log('installed', out.dir);"
+        run: node bench/setup.ts --models "$RUNNER_TEMP/models"
 
       - name: Pool the candidates of each written query
         if: inputs.step == 'relevance'
