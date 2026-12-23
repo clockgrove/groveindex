@@ -277,7 +277,7 @@ for (const item of fusePublic(own.hits, pub.hits, 10)) {
 }
 ```
 
-Every public hit carries its licence and an attribution line built from what the provider reported. `pub.calls` lists each HTTP request made, and `pub.paidCalls` counts those that cost money. To keep a hit, `savePublic(hit, { folder, providers })` copies it into the folder with a sidecar of its licence and attribution; the next `gidx index` or `syncSource` with `folderSource` makes those fields searchable. `gidx save` does both in one step ([command line](cli.md#gidx-save)).
+Every public hit carries its licence and an attribution line built from what the provider reported. `pub.calls` lists each HTTP request made, and `pub.paidCalls` counts those that cost money. To keep a hit, `savePublic(hit, { folder, providers })` copies it into the folder with a sidecar of its licence and attribution; the next `gidx index` or `syncSource` with `folderSource` makes those fields searchable. `gidx save-public` does both in one step ([command line](cli.md#gidx-save-public)).
 
 ## Find the odd one out
 

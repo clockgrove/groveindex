@@ -388,7 +388,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   await server.close();
 }
 
-/** One hit from a file or stdin: as `gidx public --json` prints it, or as find_public returns it (text under `shared`). */
+/** One hit from a file or stdin: as `gidx find-public --json` prints it, or as find_public returns it (text under `shared`). */
 async function hitFromFile(file: string): Promise<PublicHit> {
   let text: string;
   try {
@@ -405,7 +405,7 @@ async function hitFromFile(file: string): Promise<PublicHit> {
   } catch {
     throw invalid(
       `"${file}" is not JSON.`,
-      "Give one element of `hits` from `gidx public --json`.",
+      "Give one element of `hits` from `gidx find-public --json`.",
     );
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -1210,7 +1210,7 @@ export function build(io: Io): Command {
       },
     );
 
-  sub("public")
+  sub("find-public")
     .description(
       "search public images, sounds and videos by words, ranked here; keyed and paid providers only when named with --provider",
     )
@@ -1286,13 +1286,13 @@ export function build(io: Io): Command {
       },
     );
 
-  sub("save")
+  sub("save-public")
     .description(
       "copy a public hit into the folder with its licence and attribution, then index it",
     )
     .argument(
       "<hit>",
-      "a JSON file holding one hit as `gidx public --json` prints it, or - for stdin",
+      "a JSON file holding one hit as `gidx find-public --json` prints it, or - for stdin",
     )
     .action(async (file: string, _o, cmd: Command) => {
       const g = globals(cmd);

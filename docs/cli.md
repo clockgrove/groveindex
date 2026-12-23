@@ -57,30 +57,30 @@ Each command that opens the local index also adds the CLAP audio space and the c
 
 ## Commands
 
-| Command                  | What it does                                                        |
-| ------------------------ | ------------------------------------------------------------------- |
-| `gidx setup`             | Install and verify the whole local baseline                         |
-| `gidx index [folder]`    | Bring the index up to date with the folder                          |
-| `gidx find [words...]`   | Find documents by words, example files, indexed documents, or a mix |
-| `gidx rank <ids...>`     | Order documents by distance from the rest, most distant first       |
-| `gidx warm`              | Open existing tables and load query models                          |
-| `gidx status`            | Show the index's state                                              |
-| `gidx collections`       | List the collections in a store                                     |
-| `gidx put [file]`        | Index documents you hand over, by id                                |
-| `gidx job <id>`          | Follow, pause, resume or cancel an ingest job                       |
-| `gidx patch [ids...]`    | Set declared fields on documents of any origin                      |
-| `gidx remove [ids...]`   | Remove documents you put, or the whole collection                   |
-| `gidx erase`             | Delete every copy of removed documents now                          |
-| `gidx public <words...>` | Search public images, sounds and videos, ranked on this machine     |
-| `gidx save <hit>`        | Copy one public hit into the folder, then index it                  |
-| `gidx keys new`          | Create a bearer key and server entry                                |
-| `gidx signing-keys new`  | Create an Ed25519 pair                                              |
-| `gidx metrics-keys new`  | Create a credential for a server's [metrics](operations.md#metrics) |
-| `gidx token`             | Mint a [signed read token](access.md#signed-tokens) offline         |
-| `gidx get <id>`          | Read one stored document                                            |
-| `gidx list`              | Page through stored documents                                       |
-| `gidx serve`             | Serve a folder or object store over HTTP, with MCP at `/mcp`        |
-| `gidx mcp`               | Run the MCP server over stdio                                       |
+| Command                       | What it does                                                        |
+| ----------------------------- | ------------------------------------------------------------------- |
+| `gidx setup`                  | Install and verify the whole local baseline                         |
+| `gidx index [folder]`         | Bring the index up to date with the folder                          |
+| `gidx find [words...]`        | Find documents by words, example files, indexed documents, or a mix |
+| `gidx rank <ids...>`          | Order documents by distance from the rest, most distant first       |
+| `gidx warm`                   | Open existing tables and load query models                          |
+| `gidx status`                 | Show the index's state                                              |
+| `gidx collections`            | List the collections in a store                                     |
+| `gidx put [file]`             | Index documents you hand over, by id                                |
+| `gidx job <id>`               | Follow, pause, resume or cancel an ingest job                       |
+| `gidx patch [ids...]`         | Set declared fields on documents of any origin                      |
+| `gidx remove [ids...]`        | Remove documents you put, or the whole collection                   |
+| `gidx erase`                  | Delete every copy of removed documents now                          |
+| `gidx find-public <words...>` | Search public images, sounds and videos, ranked on this machine     |
+| `gidx save-public <hit>`      | Copy one public hit into the folder, then index it                  |
+| `gidx keys new`               | Create a bearer key and server entry                                |
+| `gidx signing-keys new`       | Create an Ed25519 pair                                              |
+| `gidx metrics-keys new`       | Create a credential for a server's [metrics](operations.md#metrics) |
+| `gidx token`                  | Mint a [signed read token](access.md#signed-tokens) offline         |
+| `gidx get <id>`               | Read one stored document                                            |
+| `gidx list`                   | Page through stored documents                                       |
+| `gidx serve`                  | Serve a folder or object store over HTTP, with MCP at `/mcp`        |
+| `gidx mcp`                    | Run the MCP server over stdio                                       |
 
 ### gidx setup
 
@@ -170,11 +170,11 @@ Each remaining non-hidden file in the folder and its subfolders is a document:
 - Its id is its path relative to the folder, `/`-separated, such as `lamps/lantern.png`.
 - Its fields are `folder` (the subfolder, `""` at the top), `name`, `ext` (lower case, no dot), `size` (bytes) and `media` (`image`, `audio` or `video`). There is nothing to configure.
 - Files and folders whose names start with a dot are left out, and `gidx status` counts them. What a counted folder holds is not looked at.
-- A file [`gidx save`](#gidx-save) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
+- A file [`gidx save-public`](#gidx-save-public) wrote also has the fields `provider`, `licence`, `licenceVersion`, `licenceUrl`, `attribution`, `landing`, `creator` and `mediaUrl`, read from the hidden sidecar `.<file>.public.json` beside it, and a saved video's poster has `media` `video`. Each is present only when the hit reported it.
 - Its text is its string fields, so words in a path match.
 - Its version is its size and modification time, plus a hash of the sidecar contents when present.
 
-To add fields to any file, put a JSON object beside it in `.<file>.public.json`, including the full filename and extension after the leading dot. This is the same rule [`gidx save`](#gidx-save) uses. For example, beside `desk.png` put `.desk.png.public.json` containing:
+To add fields to any file, put a JSON object beside it in `.<file>.public.json`, including the full filename and extension after the leading dot. This is the same rule [`gidx save-public`](#gidx-save-public) uses. For example, beside `desk.png` put `.desk.png.public.json` containing:
 
 ```json
 { "tempo": 120, "tag": ["desk", "lamp"], "available": false, "colour": "red" }
@@ -184,7 +184,7 @@ Run `gidx index` in that folder, then `gidx find desk --where 'tempo>=100' --whe
 
 Field names start with an ASCII letter and continue with letters, digits or underscores. Fixed columns and the `vec_` prefix are reserved. Sidecars cannot replace `folder`, `name`, `ext`, `size` or `media`. The file and its valid fields are still indexed. In `gidx index --json`, `leftOut` lists each omission by file `id`, `field` when applicable and `reason` (`invalid_json`, `invalid_value`, `invalid_field` or `reserved_field`).
 
-A saved poster keeps `media` set to `video` while it stays under `public/<provider>/` and its sidecar matches the exact JSON format written by `gidx save`. For every provider, `gidxPoster` must match the poster filename, including its extension. If the marker is missing or mismatched, or you reformat the JSON or add fields, the next index run reports `reserved_field` for `media` and uses the poster file’s own media type. Save an older hit without the marker again to restore video classification.
+A saved poster keeps `media` set to `video` while it stays under `public/<provider>/` and its sidecar matches the exact JSON format written by `gidx save-public`. For every provider, `gidxPoster` must match the poster filename, including its extension. If the marker is missing or mismatched, or you reformat the JSON or add fields, the next index run reports `reserved_field` for `media` and uses the poster file’s own media type. Save an older hit without the marker again to restore video classification.
 
 A file with an audio extension (`wav`, `mp3`, `flac`, `ogg`, `oga`, `opus`, `m4a`, `aac`, `wma`, `aif`, `aiff`, `mka`, `caf`) is audio. It is cut into 10-second mono windows at 48 kHz, one `audio` view each, anchored by start and end. With the audio models installed, CLAP embeds each window, and the speech model hears the whole recording and turns its speech into `transcript` views; without them, an audio file is found only by its text and fields. GroveConvert reads WAV itself and every other format through FFmpeg, run as a child process with fixed arguments. Without FFmpeg, such a file is indexed by its text and fields, and is decoded at the next `gidx index` once FFmpeg is found.
 
@@ -447,17 +447,17 @@ Removes documents you put. An unknown id is skipped. A filter skips documents fr
 
 Search no longer finds a removed document, but its text stays in the store [for some minutes](privacy.md#removed-documents). This deletes every copy now. A search running at that moment can fail. A server does it on its own, so the command refuses one.
 
-### gidx public
+### gidx find-public
 
 ```sh
-gidx public red lantern --licence by --licence cc0 --limit 5
-gidx public red lantern --like photo.png --provider commons
-gidx public rain on a tin roof --media audio --like rain.wav
-gidx public lantern festival --media video
-gidx public red lantern --provider unsplash --provider pexels --dry-run
+gidx find-public red lantern --licence by --licence cc0 --limit 5
+gidx find-public red lantern --like photo.png --provider commons
+gidx find-public rain on a tin roof --media audio --like rain.wav
+gidx find-public lantern festival --media video
+gidx find-public red lantern --provider unsplash --provider pexels --dry-run
 ```
 
-Searches public images, sounds and videos live and ranks the hits here. Images are ranked by their thumbnails in the image space. Sounds (`--media audio`, Openverse) are ranked by embedding each hit's preview clip in the audio–text space, which needs `gidx setup`; previews that are not WAV need FFmpeg. Videos (`--media video`, Commons) are ranked by their poster in the image space and by their title and description. Nothing enters the index; [`gidx save`](#gidx-save) copies a hit in. Thumbnails, previews and vectors are kept for the query only.
+Searches public images, sounds and videos live and ranks the hits here. Images are ranked by their thumbnails in the image space. Sounds (`--media audio`, Openverse) are ranked by embedding each hit's preview clip in the audio–text space, which needs `gidx setup`; previews that are not WAV need FFmpeg. Videos (`--media video`, Commons) are ranked by their poster in the image space and by their title and description. Nothing enters the index; [`gidx save-public`](#gidx-save-public) copies a hit in. Thumbnails, previews and vectors are kept for the query only.
 
 | Provider    | Key variable                           | Called          | Rules                                                                                                                            |
 | ----------- | -------------------------------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -487,7 +487,7 @@ Each hit prints its provider, title, licence and version, duration in seconds wh
    made using Openverse
 ```
 
-A provider call that failed adds a `note:` line. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx public` runs only on this machine, so `--server` is refused.
+A provider call that failed adds a `note:` line. Openverse is anonymous by default; set `OPENVERSE_CLIENT_ID` and `OPENVERSE_CLIENT_SECRET` to raise its rate limits. `gidx find-public` runs only on this machine, so `--server` is refused.
 
 `--dry-run` still checks that each named provider's key is set. It prints one line per provider, then the total. Each provider is asked for up to 20 candidates, so up to 20 thumbnails, or with `--media audio` up to 20 previews and no thumbnails:
 
@@ -504,15 +504,15 @@ planned calls: 21
 
 With `--json`, the result has `hits`, `calls`, `providers` (each with its `paid` flag and `rules`), `paidCalls`, `planned`, `plannedCalls` and `dryRun`.
 
-### gidx save
+### gidx save-public
 
 ```sh
-gidx public red lantern --provider unsplash --json > hits.json
+gidx find-public red lantern --provider unsplash --json > hits.json
 jq '.hits[0]' hits.json > hit.json
-gidx save hit.json --folder ~/photos
+gidx save-public hit.json --folder ~/photos
 ```
 
-Takes one hit as `gidx public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the hit to `<folder>/public/<provider>/<id>.<ext>` (an image hit's image, an audio hit's clip, a video hit's poster image), writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, plus `mediaUrl` (the image, clip or video's own URL) and, for a video, `media: video` and the poster filename in `gidxPoster`, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
+Takes one hit as `gidx find-public --json` prints it, from a file or from standard input with `-`. It runs the provider's own save step (Unsplash's `download_location`), downloads the hit to `<folder>/public/<provider>/<id>.<ext>` (an image hit's image, an audio hit's clip, a video hit's poster image), writes the hidden sidecar `.<file>.public.json` beside it with the hit's provider, licence, attribution, landing page and creator, plus `mediaUrl` (the image, clip or video's own URL) and, for a video, `media: video` and the poster filename in `gidxPoster`, then indexes the folder. The sidecar's values become the file's fields, so `--where licence=unsplash` or `--where provider=commons` finds saved hits.
 
 ```text
 saved public/unsplash/<id>.jpg
@@ -521,7 +521,7 @@ licence: unsplash
 indexed: 1 written, 0 removed
 ```
 
-A keyed provider whose key is not set is refused with `credential_missing`. `gidx save` writes into this machine's folder, so `--server` is refused.
+A keyed provider whose key is not set is refused with `credential_missing`. `gidx save-public` writes into this machine's folder, so `--server` is refused.
 
 ### gidx get
 
@@ -638,20 +638,20 @@ Runs the MCP server over stdio. `--public` adds the `find_public` and `save_publ
 
 ## Environment variables
 
-| Variable                                                                                                                           | Read by                          | What it holds                                                                             |
-| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------------- |
-| `GROVEINDEX_API_KEY`                                                                                                               | `--server`                       | The server's API key (rename with `--server-key-env`)                                     |
-| `GROVEINDEX_<FLAG>`                                                                                                                | `serve`                          | Any flag of `serve`, such as `GROVEINDEX_STORE_ENDPOINT` ([settings](deploy.md#settings)) |
-| `GROVEINDEX_MODELS`                                                                                                                | every command                    | The model folder, when `--models` is not given                                            |
-| `GROVEINDEX_DEVICE`                                                                                                                | local inference                  | Device mode when `--device` is absent (`auto` or `cpu`)                                   |
-| `GROVEINDEX_STATE`                                                                                                                 | every command                    | The state directory, when `--state` is not given                                          |
-| `GROVEINDEX_FFMPEG`                                                                                                                | commands that decode audio       | The FFmpeg binary, when `--ffmpeg` is not given                                           |
-| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                   | `public`, `mcp --public`         | Openverse app credentials, for higher rate limits                                         |
-| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                                                         | `public`, `save`, `mcp --public` | The key of each keyed provider, read only when it is named                                |
-| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `public`, `save`, `mcp --public` | Other endpoints for the providers, such as a test server                                  |
-| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                                                  | `serve`                          | Default S3 store credentials                                                              |
-| the names given to `--store-credential`                                                                                            | `serve`, `collections`           | Explicit S3 store credentials                                                             |
-| the names given to `--blob-credential`                                                                                             | `serve`                          | `s3://` blob source credentials                                                           |
+| Variable                                                                                                                           | Read by                                      | What it holds                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `GROVEINDEX_API_KEY`                                                                                                               | `--server`                                   | The server's API key (rename with `--server-key-env`)                                     |
+| `GROVEINDEX_<FLAG>`                                                                                                                | `serve`                                      | Any flag of `serve`, such as `GROVEINDEX_STORE_ENDPOINT` ([settings](deploy.md#settings)) |
+| `GROVEINDEX_MODELS`                                                                                                                | every command                                | The model folder, when `--models` is not given                                            |
+| `GROVEINDEX_DEVICE`                                                                                                                | local inference                              | Device mode when `--device` is absent (`auto` or `cpu`)                                   |
+| `GROVEINDEX_STATE`                                                                                                                 | every command                                | The state directory, when `--state` is not given                                          |
+| `GROVEINDEX_FFMPEG`                                                                                                                | commands that decode audio                   | The FFmpeg binary, when `--ffmpeg` is not given                                           |
+| `OPENVERSE_CLIENT_ID`, `OPENVERSE_CLIENT_SECRET`                                                                                   | `find-public`, `mcp --public`                | Openverse app credentials, for higher rate limits                                         |
+| `UNSPLASH_ACCESS_KEY`, `PEXELS_API_KEY`, `PIXABAY_API_KEY`                                                                         | `find-public`, `save-public`, `mcp --public` | The key of each keyed provider, read only when it is named                                |
+| `GROVEINDEX_OPENVERSE_URL`, `GROVEINDEX_COMMONS_URL`, `GROVEINDEX_UNSPLASH_URL`, `GROVEINDEX_PEXELS_URL`, `GROVEINDEX_PIXABAY_URL` | `find-public`, `save-public`, `mcp --public` | Other endpoints for the providers, such as a test server                                  |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`                                                                  | `serve`                                      | Default S3 store credentials                                                              |
+| the names given to `--store-credential`                                                                                            | `serve`, `collections`                       | Explicit S3 store credentials                                                             |
+| the names given to `--blob-credential`                                                                                             | `serve`                                      | `s3://` blob source credentials                                                           |
 
 ## Output and errors
 

@@ -752,7 +752,7 @@ describe("gidx hosted embedder credentials", () => {
   test("public search refuses a hosted embedder without --embed-query, before any request", async () => {
     const r = await gidx(
       [
-        "public",
+        "find-public",
         "red",
         "--embedder",
         "cohere/cohere/embed-v5.0-pro",
