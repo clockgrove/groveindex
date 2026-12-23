@@ -936,7 +936,10 @@ export class LanceStore implements Store {
     return this.readSources(`tree = ${sqlString(tree)}`);
   }
 
-  /** The last answers of `hasOthers`, each true of one version of the sources table. */
+  /**
+   * The last answers of `hasOthers`, each true of one version of the sources table. Kept for a bucket
+   * alone: its tables are never made anew, as a local rebuild's are, whose versions start again.
+   */
   private readonly others = new Map<string, { version: number; answer: boolean }>();
 
   async hasOthers(tree: string, origin: string, heardBy?: string): Promise<boolean> {
@@ -954,12 +957,12 @@ export class LanceStore implements Store {
           ]),
     ].join(" AND ");
     // Read before the rows: a write between the two is then asked about again.
-    const version = await t.version();
+    const version = this.remote && (await t.version());
     checkDeadline();
     const known = this.others.get(where);
-    if (known?.version === version) return known.answer;
+    if (known && known.version === version) return known.answer;
     const answer = (await t.query().where(where).select(["origin"]).limit(1).toArray()).length > 0;
-    this.others.set(where, { version, answer });
+    if (version !== undefined) this.others.set(where, { version, answer });
     return answer;
   }
 
