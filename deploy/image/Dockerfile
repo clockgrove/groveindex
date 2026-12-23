@@ -4,14 +4,17 @@
 # Build with `node scripts/image.ts`, which packs GroveIndex and names its optional packages.
 
 FROM ubuntu:26.04 AS base
+# A build takes the security fixes that the base image does not have yet, and leaves out the base
+# image's own service manager, which nothing here runs.
 # bubblewrap and util-linux run the parser sandbox. The libraries and fonts are the headless browser's.
 RUN apt-get update \
+  && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends \
     bubblewrap ca-certificates fontconfig fonts-liberation fonts-noto-color-emoji util-linux \
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
     libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libstdc++6 \
     libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* /usr/bin/pebble
 ENV PATH=/opt/node/bin:/opt/groveindex/node_modules/.bin:$PATH
 
 FROM base AS build

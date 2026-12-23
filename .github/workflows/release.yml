@@ -4,7 +4,9 @@ name: Release
 # Linux, macOS and Windows that it installs and runs (`pnpm check` and `pnpm test`, whose test/package.test.ts installs
 # that very tarball into a fresh project). A pushed `v*` tag matching package.json's version, which must be x.y.z, then
 # publishes it to npm with provenance through npm trusted publishing (OIDC, no npm token), only after the owner approves
-# in the `npm-release` environment. A run by hand packs, attests and verifies, and publishes nothing.
+# in the `npm-release` environment, and pushes and attests the server images made from it. A server image with a fixable
+# high or critical vulnerability stops the release. A run by hand packs, attests, verifies and scans, and publishes
+# nothing.
 on:
   push:
     tags: ["v*"]
@@ -133,10 +135,54 @@ jobs:
           GROVEINDEX_TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
         run: corepack pnpm test
 
+  # Before anything is published. The full image adds only models to the slim one.
+  scan:
+    name: scan the server image
+    needs: pack
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Download the tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tarball
+          path: ${{ runner.temp }}/tarball
+
+      - name: Build
+        id: build
+        env:
+          TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
+        run: |
+          node scripts/image.ts slim --tarball "$TARBALL"
+          echo "image=ghcr.io/clockgrove/groveindex:$(node -p 'require("./package.json").version')-slim" >> "$GITHUB_OUTPUT"
+
+      - name: Scan for vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.build.outputs.image }}
+          only-fixed: true
+          fail-build: false # the next step does
+          output-format: json
+          output-file: ${{ runner.temp }}/findings.json
+
+      - name: Refuse a fixable high or critical vulnerability
+        run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"
+
   publish:
     name: publish to npm
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [pack, verify]
+    needs: [pack, verify, scan]
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     environment: npm-release
@@ -227,10 +273,15 @@ jobs:
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
 
       - name: Build
+        id: build
         env:
           IMAGE: ${{ matrix.image }}
           TARBALL: ${{ runner.temp }}/tarball/${{ needs.pack.outputs.tarball }}
-        run: node scripts/image.ts "$IMAGE" --tarball "$TARBALL"
+        run: |
+          node scripts/image.ts "$IMAGE" --tarball "$TARBALL"
+          tag="ghcr.io/clockgrove/groveindex:$(node -p 'require("./package.json").version')"
+          if [ "$IMAGE" = slim ]; then tag="$tag-slim"; fi
+          echo "image=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Let containers make user namespaces
         run: |
@@ -242,6 +293,27 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: node scripts/prove-image.ts "$IMAGE"
+
+      - name: List what is in it
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ steps.build.outputs.image }}
+          format: spdx-json
+          output-file: ${{ runner.temp }}/${{ matrix.image }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Scan for vulnerabilities
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ steps.build.outputs.image }}
+          only-fixed: true
+          fail-build: false # the next step does
+          output-format: json
+          output-file: ${{ runner.temp }}/findings.json
+
+      - name: Refuse a fixable high or critical vulnerability
+        run: node scripts/image-findings.ts "$RUNNER_TEMP/findings.json"
 
       - name: Push
         env:
@@ -263,10 +335,67 @@ jobs:
           path: ${{ matrix.image }}.txt
           if-no-files-found: error
 
+      - name: Keep the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.image }}
+          path: ${{ runner.temp }}/${{ matrix.image }}.spdx.json
+          if-no-files-found: error
+
+  # Signs the pushed images, in a job of its own so that nothing the build runs can sign.
+  attest:
+    name: attest the ${{ matrix.image }} server image
+    needs: images
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [slim, full]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the digest and the SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*-${{ matrix.image }}"
+          merge-multiple: true
+          path: ${{ runner.temp }}/image
+
+      - name: Read the digest
+        id: image
+        env:
+          FILE: ${{ runner.temp }}/image/${{ matrix.image }}.txt
+        run: echo "digest=$(cut -d@ -f2 "$FILE")" >> "$GITHUB_OUTPUT"
+
+      - name: Attest where it was built
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/clockgrove/groveindex
+          subject-digest: ${{ steps.image.outputs.digest }}
+
+      - name: Attest what is in it
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/clockgrove/groveindex
+          subject-digest: ${{ steps.image.outputs.digest }}
+          sbom-path: ${{ runner.temp }}/image/${{ matrix.image }}.spdx.json
+
+      - name: Verify both, as docs/deploy.md says
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          for predicate in https://slsa.dev/provenance/v1 https://spdx.dev/Document/v2.3; do
+            gh attestation verify "oci://ghcr.io/clockgrove/groveindex@$DIGEST" --repo clockgrove/groveindex \
+              --signer-workflow clockgrove/groveindex/.github/workflows/release.yml --predicate-type "$predicate"
+          done
+
   # Points both templates at the images just published, in a pull request.
   templates:
     name: name the images in the templates
-    needs: images
+    needs: attest
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
