@@ -71,6 +71,28 @@ export function perSearch(before: string, after: string) {
   };
 }
 
+/** The median time of a table read since the server started, estimated within its histogram's step. */
+export function bucketRead(metrics: string): number | undefined {
+  const steps = new Map<number, number>();
+  const line =
+    /^groveindex_store_request_duration_seconds_bucket\{(?=.*operation="get")(?=.*client="tables").*le="([^"]+)".*\} (\d+)$/gm;
+  for (const [, le, n] of metrics.matchAll(line)) {
+    const step = le === "+Inf" ? Number.POSITIVE_INFINITY : Number(le);
+    steps.set(step, (steps.get(step) ?? 0) + Number(n));
+  }
+  const sorted = [...steps].sort(([a], [b]) => a - b);
+  const half = (sorted.at(-1)?.[1] ?? 0) / 2;
+  if (!half) return;
+  let [below, before] = [0, 0];
+  for (const [step, n] of sorted) {
+    if (n >= half)
+      return Number.isFinite(step)
+        ? Math.round((below + ((step - below) * (half - before)) / (n - before)) * 1000)
+        : Math.round(below * 1000);
+    [below, before] = [step, n];
+  }
+}
+
 export interface Row {
   image: Image;
   size: string;
@@ -417,6 +439,13 @@ async function main() {
     "| Size | Words p50 | Words p95 | Put p50 | Put p95 | Found p50 | Found p95 | Puts |",
     "| --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
+  const placed = [
+    "",
+    "Times compare only between servers that are about as far from their bucket.",
+    "",
+    "| Size | Container | Bucket | Median bucket read |",
+    "| --- | --- | --- | --- |",
+  ];
   const rows: Row[] = [];
   const puts: string[] = [];
   const details = [
@@ -437,7 +466,7 @@ async function main() {
     console.log(line);
   };
   /** Where Cloudflare runs the container and keeps the bucket: a long way between them costs time. */
-  async function places() {
+  async function place(size: string) {
     const listed = wrangler(["containers", "list", "--per-page", "100", "--json"]);
     const all: { id: string; name: string }[] = JSON.parse(listed.slice(listed.indexOf("[")));
     const id = all.find((c) => c.name.startsWith(SERVER))?.id;
@@ -448,9 +477,10 @@ async function main() {
       { headers: { authorization: `Bearer ${token}` } },
     );
     const { result } = (await answer.json()) as { result?: { location?: string } };
-    say(
-      `The container is in ${at.join(", ") || "an unknown place"}, the bucket in ${result?.location ?? "an unknown place"}.`,
-    );
+    const read = bucketRead(await call<string>("/metrics"));
+    const line = `| \`${size}\` | ${at.join(", ") || "unknown"} | ${result?.location ?? "unknown"} | ${read === undefined ? "" : `${read} ms`} |`;
+    placed.push(line);
+    console.log(line);
   }
 
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
@@ -460,7 +490,6 @@ async function main() {
     await deploy("slim", size, prefix);
     try {
       await ready();
-      await places();
       const client = new GroveIndexClient({
         url: driver,
         key: writer.secret,
@@ -526,6 +555,8 @@ async function main() {
         });
         for (const line of verdict(samples)) say(line);
       }
+      await place(size);
+      for (const line of placed) say(line);
     } finally {
       await removeAll();
       await objects.empty();
@@ -546,7 +577,6 @@ async function main() {
         await deploy(kind, size);
         await ready();
         if (size === SIZES[kind][0]) {
-          await places();
           const done = Object.entries(await call<Record<string, string>>("/put"));
           const line = `Put into the ${kind} image: ${done.map((entry) => entry.join(" ")).join(", ")}`;
           puts.push(line);
@@ -564,6 +594,7 @@ async function main() {
         await explain("words", size);
         if (like) await explain("like", size);
         await whileAdding(size);
+        await place(size);
         // A request sent again makes its search slow, so the times above are read with this count.
         const again = /^groveindex_embed_retries_total (\d+)$/m.exec(
           await call<string>("/metrics"),
@@ -572,7 +603,7 @@ async function main() {
       }
     }
     say("");
-    for (const line of [...puts, ...details, ...adds]) say(line);
+    for (const line of [...puts, ...placed, ...details, ...adds]) say(line);
 
     say("");
     say("| Image | Size | From sleep p50 | Worst | After `warm` p50 | Worst |");
