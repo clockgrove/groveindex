@@ -16,6 +16,9 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const WORD = "zebrafishpassphrase";
 
+/** A real bucket answers each of the many requests of these tests more slowly. */
+const timeout = process.env.BENCH_REMOTE_BUCKET ? 3_600_000 : 600_000;
+
 /** Vectors with no two numbers alike, so a part of one is found in no other. */
 class DenseEmbedder extends ScriptedEmbedder {
   override async embedTexts(texts: string[]) {
@@ -128,7 +131,7 @@ const ordinary = Array.from({ length: 30 }, (_, i) => ({
 
 for (const kind of ["a folder", "a bucket"]) {
   test(`a removal in ${kind} completes by itself once no search can be reading`, {
-    timeout: 600_000,
+    timeout,
   }, async (t) => {
     const { index, everything } = await place(t, kind);
     await index.put([...ordinary, { id: "gone", markdown: WORD }]);
@@ -154,7 +157,7 @@ for (const kind of ["a folder", "a bucket"]) {
   });
 
   test(`removed documents and collections leave no copy in ${kind}`, {
-    timeout: 600_000,
+    timeout,
   }, async (t) => {
     const { index, everything } = await place(t, kind);
     const texts = [`${WORD}one`, `${WORD}two`, `${WORD}three`, `${WORD}four`];
