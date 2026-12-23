@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { lstat, mkdtemp, open, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { basename, extname, join, posix, resolve, sep } from "node:path";
@@ -149,7 +150,16 @@ export const neverStarted = (error: unknown): boolean =>
   error.details.started === false;
 
 /** The parent supplies a trusted binary, input bytes and optionally an empty private frame directory. */
-export async function runSandbox(command: string, args: string[], options: Options = {}) {
+export const runSandbox = (command: string, args: string[], options: Options = {}) =>
+  launch(command, args, options, (argv, filter) => execute(argv, options, filter));
+
+/** Lays out the sandbox's folder for `run`, and removes it when that is done. */
+async function launch<T>(
+  command: string,
+  args: string[],
+  options: Options,
+  run: (argv: string[], filter: number) => Promise<T>,
+): Promise<T> {
   if (process.platform !== "linux" || !process.getuid?.()) {
     throw failure("requires a non-root Linux user", undefined, false);
   }
@@ -271,7 +281,7 @@ export async function runSandbox(command: string, args: string[], options: Optio
     await writeFile(path, filter, { mode: 0o600 });
     const rules = await open(path, "r");
     try {
-      return await execute(argv, options, rules.fd);
+      return await run(argv, rules.fd);
     } finally {
       await rules.close();
     }
@@ -281,6 +291,124 @@ export async function runSandbox(command: string, args: string[], options: Optio
     throw failure("could not start", cause, false);
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const notStarted = (code: number | null, stderr: string) =>
+  !!code && /^(prlimit|unshare|bwrap|\/env):/.test(stderr);
+
+/** The most of its diagnostics a sandbox that stays open keeps. */
+const KEPT_DIAGNOSTICS = 64 * 1024;
+
+/**
+ * A sandbox that stays open and answers one question after the other, so that only the first waits
+ * for a process to start. A question is a line with an id of its own and base64 of its JSON, and the
+ * answer a line with the same id and JSON. Anything else it writes closes it: an answer must never
+ * reach another question. Once closed it refuses every question. It does not keep the server's
+ * process alive.
+ */
+export class OpenSandbox {
+  /** The questions it has answered. */
+  answered = 0;
+  closed = false;
+  private child: ReturnType<typeof spawn> | undefined;
+  private waiting: (PromiseWithResolvers<unknown> & { id: string }) | undefined;
+  private readonly start: (line: string, answer: Promise<unknown>) => void;
+
+  constructor(command: string, args: string[], options: Options) {
+    this.start = (line, answer) => {
+      launch(command, args, options, async (argv, filter) => {
+        this.spawn(argv, filter).stdin!.write(line);
+        // Everything it opens at its start is open once it answers.
+        await answer.catch(() => {});
+      }).catch((error) => this.fail(error));
+    };
+  }
+
+  private spawn(argv: string[], filter: number) {
+    const child = spawn("/usr/bin/prlimit", argv, {
+      env: {},
+      stdio: ["pipe", "pipe", "pipe", filter],
+    });
+    this.child = child;
+    let line: Buffer[] = [];
+    let size = 0;
+    let stderr = "";
+    let broken: unknown;
+    child.stdout!.on("data", (chunk: Buffer) => {
+      if (this.closed) return;
+      const { waiting } = this;
+      if (!waiting) return this.fail(failure("wrote without a question"));
+      const end = chunk.indexOf(10);
+      size += chunk.length;
+      if (size > 512 * MiB) return this.fail(failure("output limit exceeded"));
+      line.push(end < 0 ? chunk : chunk.subarray(0, end));
+      if (end < 0) return;
+      const reply = Buffer.concat(line).toString("utf8");
+      line = [];
+      size = 0;
+      const id = `${waiting.id} `;
+      if (end !== chunk.length - 1 || !reply.startsWith(id))
+        return this.fail(failure("wrote something other than its answer"));
+      let value: unknown;
+      try {
+        value = JSON.parse(reply.slice(id.length));
+      } catch (cause) {
+        return this.fail(failure("answered with no JSON", cause));
+      }
+      this.answered++;
+      this.waiting = undefined;
+      waiting.resolve(value);
+    });
+    child.stderr!.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString("utf8")).slice(-KEPT_DIAGNOSTICS);
+    });
+    child.stdin!.on("error", () => {});
+    child.on("error", (cause) => {
+      broken = cause;
+    });
+    child.on("close", (code, signal) =>
+      this.fail(
+        broken || notStarted(code, stderr)
+          ? failure("could not start", broken ?? stderr, false)
+          : failure(`terminated (${signal ?? code})`, { stderr }),
+      ),
+    );
+    child.unref();
+    for (const stream of [child.stdin, child.stdout, child.stderr])
+      (stream as unknown as { unref(): void }).unref();
+    if (this.closed) child.kill("SIGKILL");
+    return child;
+  }
+
+  private fail(error: unknown) {
+    this.closed = true;
+    this.child?.kill("SIGKILL");
+    const { waiting } = this;
+    this.waiting = undefined;
+    waiting?.reject(error);
+  }
+
+  /** One question at a time. */
+  async ask(question: unknown, timeoutMs = 600_000): Promise<unknown> {
+    if (this.closed || this.waiting) throw failure("is not free");
+    const answer = { ...Promise.withResolvers<unknown>(), id: randomUUID() };
+    // In base64 nothing in the question ends the line.
+    const line = `${answer.id} ${Buffer.from(JSON.stringify(question)).toString("base64")}\n`;
+    this.waiting = answer;
+    // The timer also keeps the server's process alive until the answer is here.
+    const timer = setTimeout(() => this.fail(failure("timed out")), timeoutMs);
+    try {
+      if (this.child) this.child.stdin!.write(line);
+      else this.start(line, answer.promise);
+      return await answer.promise;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  close() {
+    this.fail(failure("was closed"));
   }
 }
 
@@ -373,7 +501,7 @@ function execute(argv: string[], options: Options, filterFd: number) {
         const stdoutBytes = output.reduce((size, chunk) => size + chunk.length, 0);
         return reject(failure(`terminated (${signal ?? code})`, { stderr, stdoutBytes }));
       }
-      if (code && /^(prlimit|unshare|bwrap|\/env):/.test(stderr)) {
+      if (notStarted(code, stderr)) {
         return reject(failure("could not start", stderr, false));
       }
       accept({ code, stdout: Buffer.concat(output), stderr });

@@ -30,7 +30,14 @@ import { GroveIndexError } from "./errors.ts";
 import { checkCanonical } from "./canonical.ts";
 import type { Cut } from "./cut.ts";
 import type { Measure, ModelSpec, PassageModel } from "./passages.ts";
-import { documentTimeout, inServer, neverStarted, nodeRuntime, runSandbox } from "./sandbox.ts";
+import {
+  documentTimeout,
+  inServer,
+  neverStarted,
+  nodeRuntime,
+  OpenSandbox,
+  runSandbox,
+} from "./sandbox.ts";
 
 const ext = extname(import.meta.filename);
 
@@ -70,27 +77,75 @@ export function runtime(tokenizer?: string) {
   if (tokenizer === undefined) return modules;
   return { ...modules, files: [...modules.files, [tokenizer, "/tokenizer"] as [string, string]] };
 }
+// Limit Wasm reservations to 4096 pages (256 MiB) so Node can load
+// TypeScript and start the GroveConvert worker within RLIMIT_AS.
+const WORKER = [
+  "--disable-wasm-trap-handler",
+  "--wasm-max-mem-pages=4096",
+  "--v8-pool-size=1",
+  "/app/src/parser-worker" + ext,
+];
+
+/** How long the sandbox for texts stays open with nothing to do. */
+const IDLE_MS = 60_000;
+/** The sandbox for texts that is open and free, with the timer that closes it, by its tokenizer. */
+const free = new Map<string, { sandbox: OpenSandbox; idle: NodeJS.Timeout }>();
+
+/**
+ * Asks a sandbox that stays open. Texts read at the same time each get one. When one that has read
+ * other texts fails, they may have used it up, so the text is tried once more in a new process, in
+ * the time it has left.
+ */
+async function askOpen(question: { request: Request; text: string }, tokenizer?: string) {
+  const key = tokenizer ?? "";
+  const until = Date.now() + (documentTimeout() ?? 600_000);
+  const ask = async (sandbox: OpenSandbox) => {
+    try {
+      return await sandbox.ask(question, until - Date.now());
+    } finally {
+      if (!sandbox.closed && !free.has(key)) {
+        const idle = setTimeout(() => {
+          free.delete(key);
+          sandbox.close();
+        }, IDLE_MS).unref();
+        free.set(key, { sandbox, idle });
+      } else sandbox.close();
+    }
+  };
+  const held = free.get(key);
+  free.delete(key);
+  clearTimeout(held?.idle);
+  if (held && !held.sandbox.closed)
+    try {
+      return await ask(held.sandbox);
+    } catch (error) {
+      if (Date.now() >= until) throw error;
+    }
+  return ask(
+    new OpenSandbox(process.execPath, [...WORKER, "texts"], { runtime: runtime(tokenizer) }),
+  );
+}
+
+async function askOnce(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<string> {
+  const { stdout, stderr, code } = await runSandbox(process.execPath, WORKER, {
+    input: bytes,
+    stdin: Buffer.from(JSON.stringify(request)),
+    timeoutMs: documentTimeout(),
+    runtime: runtime(tokenizer),
+  });
+  if (code !== 0) throw new Error(stderr);
+  return Buffer.from(stdout).toString();
+}
+
 async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<T> {
   try {
-    // Limit Wasm reservations to 4096 pages (256 MiB) so Node can load
-    // TypeScript and start the GroveConvert worker within RLIMIT_AS.
-    const { stdout, stderr, code } = await runSandbox(
-      process.execPath,
-      [
-        "--disable-wasm-trap-handler",
-        "--wasm-max-mem-pages=4096",
-        "--v8-pool-size=1",
-        "/app/src/parser-worker" + ext,
-      ],
-      {
-        input: bytes,
-        stdin: Buffer.from(JSON.stringify(request)),
-        timeoutMs: documentTimeout(),
-        runtime: runtime(tokenizer),
-      },
-    );
-    if (code !== 0) throw new Error(stderr);
-    const reply = JSON.parse(Buffer.from(stdout).toString());
+    // Reading a text runs no format's parser, so the texts of a server share a process.
+    const text = request.op === "markdown" || request.op === "canonical";
+    const reply = (
+      text
+        ? await askOpen({ request, text: Buffer.from(bytes).toString("utf8") }, tokenizer)
+        : JSON.parse(await askOnce(bytes, request, tokenizer))
+    ) as { value: T; error?: { kind: string; code: never; message: string; details: never } };
     if (reply.error) {
       const { kind, code, message, details } = reply.error;
       if (kind === "convert") throw new ConvertError(code, message, details);
