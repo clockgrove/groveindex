@@ -1748,13 +1748,6 @@ type ViewKind = "image" | "audio" | "video" | "transcript" | "text";
 
 ## Folders and the state folder
 
-### defaultModelsDir
-
-```ts
-/** The models folder, where `gidx setup` installs the baseline: GROVEINDEX_MODELS, else `<state>/models`. */
-function defaultModelsDir(env?: NodeJS.ProcessEnv): string;
-```
-
 ### defaultStateDir
 
 ```ts

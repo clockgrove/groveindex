@@ -174,7 +174,6 @@ export { ScriptedCapture } from "./web/scripted-capture.ts";
 export { webSource, type WebSourceOptions, WEB_FIELDS, WEB_ORIGIN } from "./web/source.ts";
 export { defaultStateDir, folderStatus, indexFolder, pendingFolder } from "./surface.ts";
 export type { ConversionOptions } from "./conversion.ts";
-export { defaultModelsDir } from "./paths.ts";
 export {
   setupWeb,
   readBrowserChoice,
