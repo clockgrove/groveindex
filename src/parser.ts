@@ -30,7 +30,14 @@ import { GroveIndexError } from "./errors.ts";
 import { checkCanonical } from "./canonical.ts";
 import type { Cut } from "./cut.ts";
 import type { Measure, ModelSpec, PassageModel } from "./passages.ts";
-import { documentTimeout, inServer, neverStarted, nodeRuntime, runSandbox } from "./sandbox.ts";
+import {
+  documentTimeout,
+  inServer,
+  neverStarted,
+  nodeRuntime,
+  OpenSandbox,
+  runSandbox,
+} from "./sandbox.ts";
 
 const ext = extname(import.meta.filename);
 
@@ -70,27 +77,147 @@ export function runtime(tokenizer?: string) {
   if (tokenizer === undefined) return modules;
   return { ...modules, files: [...modules.files, [tokenizer, "/tokenizer"] as [string, string]] };
 }
+// Limit Wasm reservations to 4096 pages (256 MiB) so Node can load
+// TypeScript and start the GroveConvert worker within RLIMIT_AS.
+const WORKER = [
+  "--disable-wasm-trap-handler",
+  "--wasm-max-mem-pages=4096",
+  "--v8-pool-size=1",
+  "/app/src/parser-worker" + ext,
+];
+
+/** How long a sandbox for texts stays open with nothing to do. */
+const IDLE_MS = 60_000;
+
+/** The open sandboxes for texts that share a tokenizer. */
+class TextSandboxes {
+  private free: { sandbox: OpenSandbox; idle: NodeJS.Timeout } | undefined;
+  /** How many are starting, or are with a text that took less than a start so far. */
+  private quick = 0;
+  /** Each is given a free sandbox, or nothing when it is to open one. */
+  private readonly waiting: ((sandbox?: OpenSandbox) => void)[] = [];
+  /** What it took to start the last one. */
+  private startMs = 0;
+  private readonly tokenizer: string | undefined;
+
+  constructor(tokenizer?: string) {
+    this.tokenizer = tokenizer;
+  }
+
+  /**
+   * Asks a sandbox that stays open. A text takes far less than a new process, so one waits for its
+   * turn, unless the text before it takes longer than a start. When a sandbox that has read other
+   * texts fails, they may have used it up, so the text is tried once more in a new one, in the time
+   * it has left.
+   */
+  async ask(question: { request: Request; text: string }) {
+    const held = await this.next();
+    const until = Date.now() + (documentTimeout() ?? 600_000);
+    if (held)
+      try {
+        return await this.put(held, question, until);
+      } catch (error) {
+        if (Date.now() >= until) throw error;
+        this.quick++;
+      }
+    const opened = new OpenSandbox(process.execPath, [...WORKER, "texts"], {
+      runtime: runtime(this.tokenizer),
+    });
+    return this.put(opened, question, until);
+  }
+
+  private async next(): Promise<OpenSandbox | undefined> {
+    const { free } = this;
+    if (free) {
+      this.free = undefined;
+      clearTimeout(free.idle);
+    }
+    if (this.quick && !free) return new Promise((resolve) => this.waiting.push(resolve));
+    this.quick++;
+    return free?.sandbox.closed ? undefined : free?.sandbox;
+  }
+
+  /** Gives the next text its turn. */
+  private wake(sandbox?: OpenSandbox) {
+    const next = this.waiting.shift();
+    if (!next) return false;
+    this.quick++;
+    next(sandbox);
+    return true;
+  }
+
+  private async put(
+    sandbox: OpenSandbox,
+    question: { request: Request; text: string },
+    until: number,
+  ) {
+    let quick = true;
+    const slow = () => {
+      quick = false;
+      if (!--this.quick) this.wake();
+    };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      if (!sandbox.answered) {
+        // Without a text, so that this is the time of a start alone. No text is Markdown, but no document.
+        const began = performance.now();
+        const request = { ...question.request, op: "markdown" };
+        await sandbox.ask({ request, text: "" }, until - Date.now());
+        this.startMs = performance.now() - began;
+      }
+      timer = setTimeout(slow, this.startMs);
+      return await sandbox.ask(question, until - Date.now());
+    } finally {
+      clearTimeout(timer);
+      if (quick) this.quick--;
+      this.release(sandbox);
+    }
+  }
+
+  private release(sandbox: OpenSandbox) {
+    if (sandbox.closed) {
+      if (!this.quick) this.wake();
+      return;
+    }
+    if (this.wake(sandbox)) return;
+    if (this.free) return sandbox.close();
+    const idle = setTimeout(() => {
+      this.free = undefined;
+      sandbox.close();
+    }, IDLE_MS).unref();
+    this.free = { sandbox, idle };
+  }
+}
+
+const texts = new Map<string | undefined, TextSandboxes>();
+function textsWith(tokenizer?: string): TextSandboxes {
+  const known = texts.get(tokenizer);
+  if (known) return known;
+  const opened = new TextSandboxes(tokenizer);
+  texts.set(tokenizer, opened);
+  return opened;
+}
+
+async function askOnce(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<string> {
+  const { stdout, stderr, code } = await runSandbox(process.execPath, WORKER, {
+    input: bytes,
+    stdin: Buffer.from(JSON.stringify(request)),
+    timeoutMs: documentTimeout(),
+    runtime: runtime(tokenizer),
+  });
+  if (code !== 0) throw new Error(stderr);
+  return Buffer.from(stdout).toString();
+}
+
 async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<T> {
   try {
-    // Limit Wasm reservations to 4096 pages (256 MiB) so Node can load
-    // TypeScript and start the GroveConvert worker within RLIMIT_AS.
-    const { stdout, stderr, code } = await runSandbox(
-      process.execPath,
-      [
-        "--disable-wasm-trap-handler",
-        "--wasm-max-mem-pages=4096",
-        "--v8-pool-size=1",
-        "/app/src/parser-worker" + ext,
-      ],
-      {
-        input: bytes,
-        stdin: Buffer.from(JSON.stringify(request)),
-        timeoutMs: documentTimeout(),
-        runtime: runtime(tokenizer),
-      },
-    );
-    if (code !== 0) throw new Error(stderr);
-    const reply = JSON.parse(Buffer.from(stdout).toString());
+    // Reading a text runs no format's parser, so the texts of a server share a process.
+    const text = request.op === "markdown" || request.op === "canonical";
+    const reply = (
+      text
+        ? await textsWith(tokenizer).ask({ request, text: Buffer.from(bytes).toString("utf8") })
+        : JSON.parse(await askOnce(bytes, request, tokenizer))
+    ) as { value: T; error?: { kind: string; code: never; message: string; details: never } };
     if (reply.error) {
       const { kind, code, message, details } = reply.error;
       if (kind === "convert") throw new ConvertError(code, message, details);

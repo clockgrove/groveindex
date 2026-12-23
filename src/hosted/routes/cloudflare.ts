@@ -1,4 +1,6 @@
+import { readOptions } from "../../deadline.ts";
 import { GroveIndexError } from "../../errors.ts";
+import { operation } from "../../telemetry.ts";
 import { audioFormat, base64, dataUri, imageMime, videoMime } from "../media.ts";
 import {
   type HostedInput,
@@ -6,6 +8,11 @@ import {
   RejectedKeyError,
   type RouteFactory,
 } from "../route.ts";
+import { isBge } from "../catalog.ts";
+import { MAX_RETRIES, realSleep, waitMs } from "./retry.ts";
+
+/** A failure of the service is mostly over at once, and a search waits for it. */
+const FAILURE_WAIT_MS = 200;
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -43,7 +50,7 @@ export const cloudflare: RouteFactory = (ctx) => {
       const gemma = ctx.model === "embeddinggemma-2";
       const item = items[0]!;
       const body = !gemma
-        ? { text: items }
+        ? { text: items, ...(isBge(ctx.model) && { pooling: "cls" }) }
         : typeof item === "string"
           ? { input: items, dimensions: ctx.dimension }
           : {
@@ -51,12 +58,21 @@ export const cloudflare: RouteFactory = (ctx) => {
               dimensions: ctx.dimension,
             };
       const serialized = JSON.stringify(body);
-      const res = await ctx.fetch(url, {
-        method: "POST",
-        headers,
-        redirect: "error",
-        body: serialized,
-      });
+      const send = () =>
+        ctx.fetch(url, { method: "POST", headers, redirect: "error", body: serialized });
+      let res = await send();
+      for (let tries = 0; tries < MAX_RETRIES; tries++) {
+        const limited = res.status === 429;
+        if (!limited && res.status < 500) break;
+        const wait = limited ? waitMs(res.headers) : waitMs(res.headers, FAILURE_WAIT_MS);
+        // A caller that would have given up by then gets the service's answer now.
+        if (wait >= (readOptions().deadlineMs ?? Infinity)) break;
+        await res.body?.cancel();
+        await realSleep(wait);
+        res = await send();
+        const op = operation();
+        if (op) op.retries++;
+      }
       const bodyJson: unknown = await res.json().catch(() => null);
       const reply = record(bodyJson) ? bodyJson : {};
       if (!res.ok || reply.success === false) {
@@ -87,20 +103,20 @@ export const cloudflare: RouteFactory = (ctx) => {
       }
       const result = record(reply.result) ? reply.result : {};
       const rows = result.data;
-      const row: unknown = Array.isArray(rows) ? rows[0] : undefined;
-      const vector = gemma ? (record(row) ? row.embedding : undefined) : row;
+      const vectors: unknown[] = (Array.isArray(rows) ? rows : []).map((row: unknown) =>
+        gemma ? (record(row) ? row.embedding : undefined) : row,
+      );
       if (
-        !Array.isArray(rows) ||
-        rows.length !== 1 ||
-        !Array.isArray(vector) ||
-        !vector.every(Number.isFinite)
+        vectors.length !== items.length ||
+        !vectors.every((v): v is number[] => Array.isArray(v) && v.every(Number.isFinite))
       ) {
         throw new GroveIndexError("remote_failed", "invalid Workers AI embedding response");
       }
-      if (vector.length === ctx.dimension) ctx.recordCloudflare?.(serialized, vector);
+      if (vectors.length === 1 && vectors[0]!.length === ctx.dimension)
+        ctx.recordCloudflare?.(serialized, vectors[0]!);
       const promptTokens = record(result.usage) ? result.usage.prompt_tokens : undefined;
       return {
-        vectors: [vector],
+        vectors,
         ...(typeof promptTokens === "number" &&
           Number.isSafeInteger(promptTokens) &&
           promptTokens >= 0 && { usage: { promptTokens } }),

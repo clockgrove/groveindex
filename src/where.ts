@@ -19,11 +19,10 @@ function typeOf(field: string, fields: Fields): FieldType | undefined {
 }
 
 function bad(filter: unknown, why: string, fields: Fields): GroveIndexError {
-  return new GroveIndexError(
-    "invalid_input",
-    `${why}. Allowed fields: ${allowedFields(fields).join(", ")}.`,
-    { details: { filter } },
-  );
+  return new GroveIndexError("invalid_input", `${why}.`, {
+    hint: `Allowed fields: ${allowedFields(fields).join(", ")}.`,
+    details: { filter },
+  });
 }
 
 function parts(raw: string, fields: Fields) {
@@ -183,8 +182,15 @@ function literal(value: unknown, filter: FilterTerm): string {
   });
 }
 
-/** SQL for LanceDB; every column is quoted, so a camelCase declared name keeps its case. */
-export function compileFilter(terms: FilterTerm[], fields: Fields): string | undefined {
+/**
+ * SQL for LanceDB; every column is quoted, so a camelCase declared name keeps its case. No row has
+ * a value for the `missing` fields, which have no column.
+ */
+export function compileFilter(
+  terms: FilterTerm[],
+  fields: Fields,
+  missing: string[] = [],
+): string | undefined {
   if (terms.length === 0) return undefined;
   return terms
     .map((t) => {
@@ -198,6 +204,7 @@ export function compileFilter(terms: FilterTerm[], fields: Fields): string | und
             details: { filter: t },
           });
         }
+        if (missing.includes(t.field)) return "1 = 0";
         return `array_has(${col}, ${literal(t.value, t)})`;
       }
       if (t.op === "has") {
@@ -207,10 +214,12 @@ export function compileFilter(terms: FilterTerm[], fields: Fields): string | und
       }
       if (t.op === "in") {
         // An empty list keeps no row; SQL has no empty IN list.
+        if (missing.includes(t.field)) return "1 = 0";
         if (t.value.length === 0) return `(${col} IS NULL AND ${col} IS NOT NULL)`;
         return `${col} IN (${t.value.map((v) => literal(v, t)).join(", ")})`;
       }
       const lit = literal(t.value, t);
+      if (missing.includes(t.field)) return t.op === "!=" && !t.access ? "1 = 1" : "1 = 0";
       if (t.op === "!=" && !t.access) return `(${col} IS NULL OR ${col} != ${lit})`;
       return `${col} ${t.op} ${lit}`;
     })
@@ -224,6 +233,33 @@ export function compileFilter(terms: FilterTerm[], fields: Fields): string | und
 export function compareVersions(a: string, b: string): number {
   return a.localeCompare(b, "en", { numeric: true });
 }
+
+/** Whether a value meets a term. `below` orders two values of one type. */
+export function meetsTerm(
+  v: unknown,
+  t: FilterTerm,
+  below: (a: string | number, b: string | number) => boolean = (a, b) => a < b,
+): boolean {
+  if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
+  if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
+  if (t.access && v === undefined) return false;
+  if (t.op === "=") return v === t.value;
+  if (t.op === "!=") return v !== t.value;
+  if (v === undefined) return false;
+  const [a, b] = [v as string | number, t.value as string | number];
+  if (t.op === "<" || t.op === ">") return t.op === "<" ? below(a, b) : below(b, a);
+  return t.op === "<=" ? !below(b, a) : !below(a, b);
+}
+
+/** Whether a row meets these terms on ordered versions, which no store can compare. */
+export const meetsOrder = (values: SidecarFields, terms: FilterTerm[]): boolean =>
+  terms.every(({ field, op, value }) => {
+    const v = values[field];
+    return (
+      typeof v === "string" &&
+      Math.sign(compareVersions(v, String(value))) === (op === "<" ? -1 : 1)
+    );
+  });
 
 export const versionOrder = (t: FilterTerm, fields: Fields): boolean =>
   (t.op === "<" || t.op === ">") && fields[t.field] === "version";

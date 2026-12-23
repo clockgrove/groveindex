@@ -71,7 +71,9 @@ it("stops waiting for requests in progress after the stop timeout", async (t) =>
   await running;
 });
 
-it("exits with code 0 on SIGTERM", async (t) => {
+// Windows has no such signal: a process sent one is ended at once.
+const skip = process.platform === "win32" && "Windows ends the process itself";
+it("exits with code 0 on SIGTERM", { skip }, async (t) => {
   const { child, closed } = await serveProcess(t, [], {});
   child.kill("SIGTERM");
   const [code] = await Promise.race([

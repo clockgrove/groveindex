@@ -51,6 +51,19 @@ jobs:
       - name: Lint and type-check
         run: corepack pnpm check
 
+      # Ubuntu's runners forbid the user namespaces the parser sandbox needs. The test jobs keep that,
+      # as a server must also work there, so the sandbox's own tests run here.
+      - name: Let the parser sandbox start
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test the parser sandbox
+        run: node --test test/open-sandbox.test.ts test/sandbox-cut.test.ts
+        env:
+          GROVEINDEX_TEST_SANDBOX: "1"
+
   test:
     name: test ${{ matrix.part }}
     strategy:
@@ -76,6 +89,8 @@ jobs:
         run: corepack pnpm install --frozen-lockfile
 
       - name: Test
+        env:
+          GROVEINDEX_TEST_PROOFS: ${{ github.event_name == 'schedule' && '1' || '' }}
         run: corepack pnpm test:part ${{ matrix.part }} "test/**/*.test.ts"
 
   ci:

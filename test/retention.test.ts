@@ -110,8 +110,9 @@ describe("embedder retention in the record", () => {
       await assert.rejects(readOnly.find({ words: "red", embedQuery: true }), {
         code: "invalid_input",
       });
-      // a query embedded only by local spaces sends nothing and records nothing
-      await readOnly.find({ words: "red" });
+      // a plain find leaves the space out rather than refuse, and records nothing
+      const plain = await readOnly.find({ words: "red" });
+      assert.deepEqual(plain.spacesLeftOut, [{ space: id, input: "words", reason: "read_only" }]);
       assert.deepEqual((await readOnly.status()).retention, [
         { kind: "embedder", id, retention: "zero" },
       ]);

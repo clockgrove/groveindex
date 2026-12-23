@@ -3,12 +3,25 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import { build } from "../bench/container/build.ts";
+import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { build, restore } from "../bench/container/build.ts";
 import { blended, collection, queries, sentences } from "../bench/container/collection.ts";
-import { percentile, perSearch, remove, serverConfig, smallest } from "../bench/container/run.ts";
+import {
+  bucketRead,
+  percentile,
+  perSearch,
+  remove,
+  serverConfig,
+  smallest,
+} from "../bench/container/run.ts";
 import driver, { type DriverEnv, type Timings } from "../bench/container/src/index.ts";
 import { cosine } from "../src/embedder.ts";
 import { createKey, createMetricsKey, createSigningKeyPair } from "../src/keys.ts";
+import type { LocalIndexOptions } from "../src/local.ts";
+import { openIndex } from "../src/open-index.ts";
+import { withServerHttp } from "../src/open-store.ts";
+import { SURFACE_FIELDS } from "../src/surface.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveEnv } from "./helpers/serve.ts";
@@ -59,8 +72,8 @@ it("names the smallest size that meets the ceiling", () => {
     190,
   );
   const rows = [
-    { image: "full" as const, size: "standard-2", words: 200, like: 400 },
-    { image: "full" as const, size: "standard-3", words: 150, like: 300 },
+    { image: "full" as const, size: "standard-2", words: 200, like: 600 },
+    { image: "full" as const, size: "standard-3", words: 150, like: 500 },
   ];
   assert.equal(smallest(rows, "full"), "standard-3");
   assert.equal(smallest(rows, "slim"), undefined);
@@ -72,7 +85,9 @@ it("deploys the template with its own name, size, bucket and settings", async ()
     size: "basic",
     bucket: "b",
     vars: { SLEEP_AFTER: "1m" },
+    region: "ENAM",
   });
+  assert.deepEqual(config.containers[0].constraints, { regions: ["ENAM"] });
   assert.equal(config.containers[0].instance_type, "basic");
   assert.equal(config.r2_buckets[0].bucket_name, "b");
   assert.equal(config.vars.SLEEP_AFTER, "1m");
@@ -129,7 +144,9 @@ it("times searches of a server through the caller's Worker", async (t) => {
       fetch: (input, init) =>
         fetch(String(input).replace("https://groveindex.internal", url), init),
     },
-    SERVER: { getByName: () => ({ getState: async () => ({ status: "stopped" }) }) },
+    SERVER: {
+      getByName: () => ({ getState: async () => ({ status: "stopped" }), destroy: async () => {} }),
+    },
     BENCH_KEY: "bench",
     SIGNING_KEY_ID: signing.entry.keyId,
     SIGNING_KEY: signing.secret,
@@ -168,6 +185,13 @@ it("times searches of a server through the caller's Worker", async (t) => {
   assert.match(put.Markdown!, /^\d+ ms$/);
   // Only a machine that can start the sandbox reads files.
   assert.match(put.CSV!, /^(\d+ ms$|decode_failed: )/);
+  const added = (await (await call("/add", { id: "bench-added-0" })).json()) as {
+    put: number;
+    found: number;
+  };
+  assert.ok(added.put > 0 && added.found >= added.put);
+  const removed = await (await call("/remove", { ids: ["bench-added-0"] })).json();
+  assert.equal((removed as { removed: number }).removed, 1);
   env.SIGNING_KEY_ID = "unknown";
   const refused = await call("/find", { queries: [{ words: "x" }], concurrency: 1, retries: 0 });
   assert.match(
@@ -175,4 +199,47 @@ it("times searches of a server through the caller's Worker", async (t) => {
     /^unauthorized: .* The server's clock is -?[\d.]+ s ahead\.$/,
   );
   assert.match(await (await call("/metrics")).text(), /groveindex_find_store_requests/);
+});
+
+it("restores a collection built in a folder into a bucket, where it is searched and written", async (t) => {
+  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+  const folder = join(dir, "restored");
+  await build({ store: { dir: folder }, spaces: [new ScriptedEmbedder()], documents: 50 });
+  const client = new S3Client({ endpoint, region, credentials, forcePathStyle: true });
+  t.after(() => client.destroy());
+  await client.send(new PutObjectCommand({ Bucket: bucket, Key: "index/stale", Body: "old" }));
+  assert.ok((await restore(folder, client, bucket, "index")) > 5);
+  const index = await openIndex({
+    backend: "local",
+    dir: join(dir, "restored-work"),
+    fields: SURFACE_FIELDS,
+    embedder: new ScriptedEmbedder(),
+    store: withServerHttp({
+      uri: `s3://${bucket}/index`,
+      options: { endpoint, region },
+      env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+      credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    }) as LocalIndexOptions["store"],
+  });
+  t.after(() => index.close?.());
+  assert.equal((await index.list({ limit: 1000 })).documents.length, 50);
+  assert.ok((await index.find(queries("words", 1, lines)[0]!)).hits.length > 0);
+  await index.put({ id: "after", markdown: "a quillon ferry" });
+  const { hits } = await index.find({ words: "quillon", mode: "keyword" });
+  assert.deepEqual(
+    hits.map(({ id }) => id),
+    ["after"],
+  );
+});
+
+it("the median bucket read is taken from the server's histogram", () => {
+  const line = (client: string, le: string, n: number, operation = "get") =>
+    `groveindex_store_request_duration_seconds_bucket{operation="${operation}",client="${client}",le="${le}"} ${n}`;
+  const metrics = [
+    ...[line("tables", "0.05", 20), line("tables", "0.1", 80), line("tables", "+Inf", 80)],
+    line("control", "0.05", 900),
+    line("tables", "0.05", 900, "put"),
+  ].join("\n");
+  assert.equal(bucketRead(metrics), 67);
+  assert.equal(bucketRead(""), undefined);
 });

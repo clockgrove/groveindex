@@ -55,7 +55,13 @@ A collection declares its fields up front, each with a type:
 
 A field name starts with a letter and holds only letters, digits and `_`. It cannot start with `vec_` or reuse a fixed column (`key`, `tree`, `id`, `uri`, `path`, `sha256`, `view`, `viewKind`, `viewAnchor`, `text`, `fields`, `provenance`, `metadata`). Besides your fields, a filter can name `id`, `uri`, `path` and `view`. The `in` operator exists only in structured terms, not in `where` expressions.
 
-A document with an undeclared field, or a value of the wrong type, is refused with `invalid_input`. A collection keeps the declaration it was indexed with. Opened with another, it refuses reads and writes with [`index_format_unsupported`](errors.md). To change the declaration, open the index with the new one and rebuild it from its source: `sync({ …, rebuild: true })`. Documents added with `put` are not carried over, so put them again.
+A document with an undeclared field, or a value of the wrong type, is refused with `invalid_input`. The declaration can change. Open the index with the new one:
+
+- **An added field** has no value until a document sets it, with `put`, `patch` or a sync. Nothing is embedded again.
+- **A field no longer declared** is ignored. Its values are there again when it is declared again, except on documents written or patched in between.
+- **A field declared with another type** is refused with [`invalid_input`](errors.md), which names it. Give the new field another name.
+
+Other embedders need the documents again: `sync({ …, rebuild: true })`. Documents added with `put` are not carried over, so put them again.
 
 ## Collections
 
@@ -75,20 +81,21 @@ The default local index uses [MiniLM](models.md) for text and transcripts. It em
 
 GroveIndex pins these local models and checks each download by hash.
 
-| Model                                                             | Loader          | Role                                                          | Installed by                                 |
-| ----------------------------------------------------------------- | --------------- | ------------------------------------------------------------- | -------------------------------------------- |
-| SigLIP2 base (`siglip2-base`, 768 dimensions)                     | `loadSiglip2`   | `embedder`: images and word queries for images                | `gidx setup`                                 |
-| MiniLM (`all-MiniLM-L6-v2`, 384 dimensions)                       | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries   | `gidx setup`                                 |
-| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten fused hits                       | `gidx setup`                                 |
-| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)         | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound   | `gidx setup`                                 |
-| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech`    | `transcriber`: speech to `transcript` views, one per sentence | `gidx setup`                                 |
-| Whisper large-v3-turbo (`whisper-large-v3-turbo`)                 | `loadSpeech`    | `transcriber`: speech to `transcript` views                   | `gidx setup --speech whisper-large-v3-turbo` |
+| Model                                                             | Loader          | Role                                                                                                      | Installed by                                 |
+| ----------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| SigLIP2 base (`siglip2-base`, 768 dimensions)                     | `loadSiglip2`   | `embedder`: images and word queries for images                                                            | `gidx setup`                                 |
+| MiniLM (`all-MiniLM-L6-v2`, 384 dimensions)                       | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries                                               | `gidx setup`                                 |
+| BGE base (`bge-base-en-v1.5`, 768 dimensions, English)            | none            | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images                            |
+| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten fused hits                                                                   | `gidx setup`                                 |
+| CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)         | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound                                               | `gidx setup`                                 |
+| Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech`    | `transcriber`: speech to `transcript` views, one per sentence                                             | `gidx setup`                                 |
+| Whisper large-v3-turbo (`whisper-large-v3-turbo`)                 | `loadSpeech`    | `transcriber`: speech to `transcript` views                                                               | `gidx setup --speech whisper-large-v3-turbo` |
 
 The default `gidx` index requires MiniLM. Rebuild indexes created without it. `gidx` adds CLAP and the chosen speech model by itself once all of their files are installed. In code you pass them, as the [library reference](library.md#embedders-and-transcribers) shows. Without them, audio is found only by its name and fields. [Recordings are taken to be in English](models.md#the-language-of-recordings), or another European language, unless you choose Whisper, which transcribes in the collection's `language` or detects each recording's. Parakeet cuts audio into speech spans with Silero VAD first, so audio with no speech yields no transcript. A video's frames are image views and its audio track goes through the same audio and speech paths. An index built before an audio model was added has different embedders, so it needs a rebuild. You can also pass your own embedder (with `embedAudio`) or transcriber. `ScriptedEmbedder`, `ScriptedAudioEmbedder` and `ScriptedTranscriber` are deterministic stand-ins for tests.
 
 Two flags guard cost and privacy:
 
-- An embedder marked `paid` embeds nothing at query time unless the query asks (`embedQuery: true`). Otherwise words rank by full text, and an example image is found by its content hash.
+- A find embeds its words in every space, a hosted one included, unless the request says `embedQuery: false` or the index or server turns it off (`embedWords: false`). An example picture or recording goes to a hosted space only with `embedQuery: true`; otherwise it is found by its content hash. Each space left out is named in `spacesLeftOut`.
 - The first sync or put that writes with a hosted space embeds one fixed text in it and keeps the vector with the space's cached vectors. `pending()` counts that text while it is missing, and the sync that embeds it counts it in `embeddedTexts`. `status({ checkDrift: true })` embeds the text again and reports the cosine of the two vectors per hosted space, so a model that changed behind the same name shows as a cosine below 1.
 - A transcriber marked `paid` or `leavesMachine` runs only when the sync or put names it (`transcriber: "<id>"`). Otherwise the request fails with `invalid_input` and `details.reason: "transcriber_not_named"`, before anything is written. `pending()` reports its `transcribeS` first, so you can see the work before you allow it.
 
@@ -116,9 +123,7 @@ Each ranking first reads its best passages: four times the limit, at least 100. 
 
 In full text, words in quotes are a phrase: a match holds them next to each other, in that order, ignoring case. The query's other words then raise its score. Quotes narrow the full-text signal alone, so in the default mode another signal can still bring in a document without the phrase. Use `mode: "keyword"` for documents that hold it. Other punctuation is ignored.
 
-A new index's full-text index splits words with ICU word segmentation, then at punctuation, so words in languages written without spaces, such as Chinese, Japanese and Thai, are found, as are the parts of a file name or path ("song" finds `song.mp3`), as are Korean words as written between spaces (a particle attached to a Korean word stays part of it). It ignores case and accents, stems English words (a search for "run" finds "running") and keeps stop words, so a query made only of words like "the who" finds the documents that hold them. In the LanceDB store, a query that holds another word ignores the words the earlier English filter dropped, such as "the", "of" and "who", so they find documents only when the query is made of nothing else. The memory store splits words the same way, without stemming; it drops no word and scores by the share of the query's words a text holds.
-
-These settings are saved with the table when it is made. An index made before this version keeps its earlier settings, with words split at spaces and punctuation and English stop words dropped, until it is rebuilt with `gidx index --rebuild` in a filesystem store. In object storage an existing index keeps its settings, since a rebuild there deletes rows but keeps the table, until the index is made in an empty store. A later change to a default in LanceDB or GroveIndex does not change an existing index.
+Full text splits words by language and at punctuation, so it finds words in Chinese, Japanese and Thai, which are written without spaces, and "song" finds `song.mp3`. A Korean word is found as it stands between spaces, with its particle. Full text matches forms of English words, such as "lanterns" and "lantern", and ignores accents and Thai tone marks. Common words such as "the" count only in a search made of nothing else, or in quotes. Vector search works in the languages its [model](models.md) knows.
 
 The original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
 
@@ -180,28 +185,31 @@ Each tenant has one write queue across its collections. A filesystem writer wait
 
 ### LanceDB indexes
 
-The full-text index and a B-tree on each of these columns are built by the first write to a table in a filesystem store. In object storage the B-trees wait until the table holds 1,000 rows.
+The full-text index and a B-tree on each of these columns are built by the first write to a table in a filesystem store. In object storage, and for the ingest jobs, the B-trees wait until the table holds 1,000 rows.
 
 | Table                          | Columns                                      |
 | ------------------------------ | -------------------------------------------- |
 | Document views                 | `tree`, `key`, `id`, `uri`, `path`, `sha256` |
 | Sources                        | `tree`, `path`, `origin`                     |
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
+| Ingest jobs                    | `job`, `sequence`, `id`, `state`, `open`     |
 
-A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
+A source lookup combines the collection (`tree`) and path. A cache lookup combines the collection, embedder and content hash, then selects the requested view. The same content in two collections is embedded once for each. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
 
 In object storage a write saves its rows and is then done. It updates the indexes only once enough rows wait for it, and a search reads the waiting rows one by one, so every saved document is found at once. Index work that fails or takes more than 10 minutes is dropped without losing the write, and a later write tries again.
 
-A space's vectors are compared one by one until it holds 10,000 of them. The next batch written then builds a vector index, one for each space, which groups near vectors so that a search reads the nearest groups. It can miss a match; the [store bench](bench.md#store) says how often. Some rows are always compared one by one, so nothing is missed among them:
+In a filesystem store, a space's vectors are compared one by one until it holds 10,000 of them. In object storage that ends at 256, because a search would read every vector from the bucket each time. The next batch written then builds a vector index, one for each space, which a search keeps in memory while it fits in [LanceDB's cache](operations.md), unlike the column. A search compares every vector in it, so no match is missed; the [store bench](bench.md#store) says how that was checked. Some rows are compared outside the index:
 
-- Rows the index does not cover yet, so a new document is found at once. In a filesystem store each batch adds them to the index. In object storage the index is built again when they pass a quarter of those it covers, or 1,000.
+- Rows the index does not cover yet, so a new document is found at once. In a filesystem store each batch adds them to the index. In object storage they are added when the table's files are merged, and once 256 wait, or 1 for every 128 the index covers if that is more, also while a job runs.
 - The rows of a search filtered to named ids or hashes.
 
-LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 10 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. LanceDB leaves deleted rows in their file, so a write that removes documents rewrites the files that held them. [Deleted files](privacy.md#deleted-files) says when their text is gone. In object storage, replaced versions stay.
+LanceDB writes a new version of a table for each change. In a filesystem store, a write also merges small data files and deletes the versions replaced more than 2 minutes before, so disk use follows the size of the index. Reads already running keep the version they started on. In object storage, the files of a table are merged after 8 writes, after more as it grows, and after 32 from about 130,000 rows. Each merge writes the table's text and scalar indexes again, so beyond that size the work per write grows with the table. Replaced versions are deleted after every 25 writes. A server answers a write to a bucket as soon as the document can be found, and does this upkeep after it; a write that comes meanwhile waits for one table at most when versions are deleted. Until the upkeep has run, a search reads the new rows without the help of the indexes, and finds the same. LanceDB leaves deleted rows in their file, so the files that held removed documents are written again without them. [Removed documents](privacy.md#removed-documents) says when every copy is gone.
 
 ### The ingest ledger
 
 The `ingest` table holds one row per document of each [ingest job](library.md#ingest-jobs), with its state and its place in the order of writes. It is the queue itself, shared by the collections of the store. Workers claim documents through files under `ingest/` in the store root, so only the writer that holds the store changes tables.
+
+A step of a job takes up to 64 documents. It reads their records, and only the state of the job's others. The results wait under `ingest/` until a commit has them, and are then deleted. A job's records are dropped 30 days after it was sent, once it has ended, when a later job ends. They stay while an earlier job is still open.
 
 ### Index format
 
@@ -211,7 +219,7 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 | Field               | Meaning                                       |
 | ------------------- | --------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 1.  |
+| `formatVersion`     | The index format. GroveIndex reads format 2.  |
 | `groveIndexVersion` | The last writer's GroveIndex version.         |
 | `lanceVersion`      | The last writer's `@lancedb/lancedb` version. |
 

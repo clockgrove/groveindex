@@ -32,6 +32,7 @@ import type {
   RankRequest,
   RankResult,
   RemoveResult,
+  RemoveSelector,
   SyncContent,
   SyncDocument,
   SyncRequest,
@@ -61,7 +62,7 @@ export { toBase64, waitForJob } from "./portable.ts";
 export { mintToken, type TokenOptions } from "./token.ts";
 export type { FieldValue, FilterOp, FilterTerm, Scalar } from "./store.ts";
 
-function selection(selector: DocumentSelector) {
+function selection(selector: RemoveSelector) {
   return typeof selector === "string" || Array.isArray(selector)
     ? { ids: [selector].flat() }
     : selector;
@@ -94,6 +95,8 @@ export interface GroveIndexClientOptions {
   embedder?: Embedder;
   /** Further spaces after `embedder`; with `embedder`, the caller's spaces must equal the server's. */
   spaces?: Embedder[];
+  /** false: a find whose query leaves `embedQuery` out asks the server to embed none of it; true when absent. */
+  embedWords?: boolean;
 }
 
 /** A document to put: with its content, or by `url` or `sha256` for the server to read. */
@@ -181,6 +184,7 @@ export class GroveIndexClient implements Index {
   private readonly spaces: Embedder[];
   private readonly fetcher: typeof fetch;
   private readonly retries: number;
+  private readonly embedWords: boolean;
   private description: Promise<IndexDescription> | undefined;
 
   constructor(o: GroveIndexClientOptions) {
@@ -197,6 +201,7 @@ export class GroveIndexClient implements Index {
     this.spaces = o.embedder === undefined ? [] : [o.embedder, ...(o.spaces ?? [])];
     this.fetcher = o.fetch ?? globalThis.fetch;
     this.retries = o.retries ?? 3;
+    this.embedWords = o.embedWords !== false;
     if (!Number.isSafeInteger(this.retries) || this.retries < 0)
       throw new GroveIndexError("invalid_input", "retries must be a nonnegative integer.");
   }
@@ -409,7 +414,7 @@ export class GroveIndexClient implements Index {
     return this.call("patch", { ...selection(selector), fields });
   }
 
-  remove(selector: DocumentSelector): Promise<RemoveResult> {
+  remove(selector: RemoveSelector): Promise<RemoveResult> {
     return this.call("remove", selection(selector));
   }
 
@@ -430,12 +435,19 @@ export class GroveIndexClient implements Index {
   }
 
   find(query: FindQuery): Promise<FindResult> {
-    return this.found(query);
+    return this.found(this.withEmbedWords(query));
   }
 
   /** One query over several of the server's collections, ranked together. */
   findCollections(collections: string[], query: FindQuery): Promise<FindResult> {
-    return this.found({ ...query, collections }, FIND_PATH);
+    return this.found({ ...this.withEmbedWords(query), collections }, FIND_PATH);
+  }
+
+  /** With `embedWords: false`, a query that leaves `embedQuery` out says false. */
+  private withEmbedWords(query: FindQuery): FindQuery {
+    return this.embedWords || query.embedQuery !== undefined
+      ? query
+      : { ...query, embedQuery: false };
   }
 
   /**

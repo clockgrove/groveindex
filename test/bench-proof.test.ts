@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { describe, test, type TestContext } from "node:test";
+import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import { filtered, killed, loaded, removal, type Deployed } from "../bench/container/proof.ts";
+import { growing, type Sample, soak, watched } from "../bench/container/soak.ts";
+import { GroveIndexClient } from "../src/client.ts";
+import { createKey, createMetricsKey } from "../src/keys.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { serveEnv } from "./helpers/serve.ts";
+
+/** A server on a bucket that starts again when it is killed, as a container does. */
+async function deployed(t: TestContext): Promise<Deployed> {
+  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+  const key = createKey({ scope: "write", label: "" });
+  const metricsKey = createMetricsKey();
+  const start = () =>
+    serveEnv(t, {
+      GROVEINDEX_EMBEDDER: "scripted",
+      GROVEINDEX_PORT: "0",
+      GROVEINDEX_STORE: `s3://${bucket}/index`,
+      GROVEINDEX_STORE_ENDPOINT: endpoint,
+      GROVEINDEX_STORE_REGION: region,
+      GROVEINDEX_CONFIG_JSON: JSON.stringify({
+        keys: [key.entry],
+        metricsKeys: [metricsKey.entry],
+        fields: { group: "string" },
+      }),
+      AWS_ACCESS_KEY_ID: credentials.accessKeyId,
+      AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
+      AWS_SESSION_TOKEN: undefined,
+    });
+  let server = await start();
+  const s3 = new S3Client({ endpoint, region, credentials, forcePathStyle: true });
+  t.after(() => s3.destroy());
+  return {
+    client: new GroveIndexClient({
+      url: "http://server",
+      key: key.secret,
+      fetch: (input, init) => fetch(String(input).replace("http://server", server.url), init),
+    }),
+    kill: async () => {
+      server.child.kill("SIGKILL");
+      await server.closed;
+      server = await start();
+    },
+    names: async () => {
+      const page = await s3.send(new ListObjectsV2Command({ Bucket: bucket }));
+      return (page.Contents ?? []).map((o) => o.Key!);
+    },
+    read: async (Key) => {
+      const { Body } = await s3.send(new GetObjectCommand({ Bucket: bucket, Key }));
+      return Buffer.from(await Body!.transformToByteArray());
+    },
+    metrics: async () =>
+      (
+        await fetch(`${server.url}/metrics`, {
+          headers: { authorization: `Bearer ${metricsKey.secret}` },
+        })
+      ).text(),
+    log: (line) => t.diagnostic(line),
+  };
+}
+
+// Each has a server of its own, so they run together. They take five minutes: a removal waits on purpose.
+const skip = !process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_TEST_PROOFS=1";
+describe("proved through a server", { concurrency: true, timeout: 900_000, skip }, () => {
+  test("a removed document leaves the bucket", async (t) => {
+    t.diagnostic(await removal(await deployed(t)));
+  });
+  test("a filter is right while documents change", async (t) => {
+    t.diagnostic(await filtered(await deployed(t), 0.3, 12));
+  });
+  test("a load says where its time went", async (t) => {
+    const lines: string[] = [];
+    const o = { ...(await deployed(t)), log: (line: string) => lines.push(line) };
+    assert.match(await loaded(o, 70), /^Load: 70 notes/);
+    assert.ok(lines.some((line) => line.includes("embed_duration_seconds")));
+    for (const line of lines) t.diagnostic(line);
+  });
+  test("a kill loses no answered write", async (t) => {
+    t.diagnostic(await killed(await deployed(t), 1));
+  });
+});
+
+const sample = (minute: number, memory: number): Sample => ({
+  ...{ minute, memory, objects: 10, bytes: 10, versions: 10, find: 10, write: 10, errors: 0 },
+  parts: { heap_used: 1, array_buffers: 1, native: 1, files: 1 },
+  cache: 0,
+  cpu: 0,
+  embed: 0,
+});
+
+test("a long run names what keeps growing", () => {
+  const over = (at: (minute: number) => number) =>
+    growing(Array.from({ length: 240 }, (_, i) => sample(i, at(i))));
+  assert.deepEqual(
+    over((m) => 500 + 5 * m),
+    ["memory"],
+  );
+  assert.deepEqual(
+    over((m) => 500 + Math.min(m, 40) * 10),
+    [],
+    "it filled its caches, then stayed",
+  );
+  assert.deepEqual(
+    over((m) => 500 + (m % 30) * 10),
+    [],
+    "it swings between clean-ups",
+  );
+});
+
+test("a long run keeps the number of documents and samples the server", {
+  timeout: 300_000,
+}, async (t) => {
+  const { client } = await deployed(t);
+  const samples = await soak({
+    client,
+    metrics: async () =>
+      'process_resident_memory_bytes 5\ngroveindex_memory_bytes{kind="native"} 3\n',
+    stored: async () => ({ objects: 1, bytes: 1, versions: 1 }),
+    minutes: 0.2,
+    documents: 20,
+    every: 6,
+    log: () => {},
+  });
+  assert.ok(samples.length >= 2);
+  assert.ok(samples.every((s) => s.memory === 5 && s.parts.native === 3 && s.errors === 0));
+  const { documents } = await client.list({ limit: 1000 });
+  assert.equal(documents.length, 20);
+});
+
+test("a long run logs a failed attempt with what the server answered", async () => {
+  const lines: string[] = [];
+  const fetch = watched(
+    async () =>
+      new Response("The container is not running.", {
+        status: 500,
+        headers: { "Server-Timing": "embed;dur=4.0, total;dur=9.0" },
+      }),
+    (line) => lines.push(line),
+  );
+  await fetch("https://index.example.com/v1/indexes/a/find");
+  const { at, ms, ...logged } = JSON.parse(lines[0]!.replace("REQUEST ", ""));
+  assert.ok(Date.parse(at) > 0 && ms >= 0);
+  assert.deepEqual(logged, {
+    ...{ kind: "search", operation: "find", status: 500, requestId: null },
+    timing: "embed;dur=4.0, total;dur=9.0",
+    body: "The container is not running.",
+  });
+});

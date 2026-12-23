@@ -1,6 +1,6 @@
 {
   "name": "@clockgrove/groveindex",
-  "version": "0.6.0",
+  "version": "0.7.2",
   "description": "Search any media library by words or by example: images, audio, video, documents and web pages, for people and agents. Runs entirely on your machine by default; a shared index, a server and hosted models only when you choose them.",
   "license": "MIT",
   "repository": {
@@ -47,7 +47,7 @@
     "build": "tsc -p tsconfig.build.json && node scripts/copy-tokenizers.ts",
     "prepack": "tsc -p tsconfig.build.json && node scripts/copy-tokenizers.ts",
     "format": "biome format --write .",
-    "test": "node --test --test-concurrency=2 \"test/**/*.test.ts\"",
+    "test": "node scripts/test.ts",
     "test:part": "node --test --test-concurrency=2 --test-shard",
     "pin-model": "node scripts/pin-model.ts",
     "openapi": "node scripts/openapi.ts && biome format --write docs/openapi.json",
@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1194.0",
-    "@clockgrove/groveconvert": "^1.7.0",
+    "@clockgrove/groveconvert": "^1.7.1",
     "@clockgrove/grovestore": "^1.0.1",
     "@hono/node-server": "2.1.13",
     "@huggingface/tokenizers": "0.2.0",

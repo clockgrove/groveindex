@@ -1,6 +1,7 @@
 /**
  * The index contract uses plain JSON data except for library-only cancellation signals.
  */
+import type { RemovalStatus } from "./removal.ts";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { checkDeadline, readOptions, type ReadOptions, withDeadline } from "./deadline.ts";
 import type { Providers } from "./device.ts";
@@ -54,6 +55,8 @@ export interface EmbedderIdentity {
 /** One vector space of an index: its embedder and what it takes in. */
 export type SpaceDescription = EmbedderIdentity & {
   inputs: EmbedderInput[];
+  /** Present when a hosted space embeds a search's words with a local copy of its model. */
+  localQueries?: true;
   /** A hosted space's route, model, key variable name (never the key) and published prices. */
   hosted?: HostedDescriptor & { prices: Pick<PriceRow, "input" | "unit" | "usd" | "source">[] };
 };
@@ -308,7 +311,12 @@ export interface FindQuery extends ReadOptions {
   where?: string | string[];
   filter?: FilterTerm[];
   limit?: number;
-  /** Embed the query with a hosted embedder, which sends it to that service; off by default. */
+  /**
+   * `true`: every space embeds the words and any example picture or recording, sending them to a
+   * hosted service. `false`: no hosted (paid) space embeds anything at query time. Absent: every
+   * space embeds the words unless the index's `embedWords` is false; an example picture or
+   * recording is never sent to a hosted space, which answers from a stored vector found by content hash.
+   */
   embedQuery?: boolean;
 }
 
@@ -419,15 +427,28 @@ export interface IngestJobStatus {
 
 export type IngestJobAction = "pause" | "resume" | "cancel";
 
+export type { RemovalStatus } from "./removal.ts";
+
 /** Document ids, or a nonempty conjunction of declared field filters. */
 export type DocumentSelector = string | string[] | { filter: FilterTerm[] };
 
 export interface PatchResult {
+  /** The indexed documents it changed. */
   patched: number;
+  /** The documents of jobs, not indexed yet, that get the fields once they are. */
+  queued: number;
 }
 
+/** The documents to remove. `all` takes the whole collection, whoever added its documents. */
+export type RemoveSelector = DocumentSelector | { all: true };
+
 export interface RemoveResult {
+  /** The indexed documents it removed. */
   removed: number;
+  /** The documents of jobs, not indexed yet, that it took back. */
+  queued: number;
+  /** When they were removed. Every copy is gone once `status().removal` is complete, or names a later time. */
+  at: string;
 }
 
 /** One place in a document that matched. */
@@ -487,6 +508,14 @@ export interface IndexFreshness {
   spaces?: { id: string; revision: string }[];
 }
 
+/** A space that ranked nothing for part of a search, and why. */
+export interface SpaceLeftOut {
+  space: string;
+  input: "words" | "example";
+  /** `query`: the query said `embedQuery: false`; `setting`: the index or server turned off embedding a search's words; `not_asked`: an example picture or recording is sent to a hosted space only with `embedQuery: true`, and the space holds no vector for it; `read_only`: the space sends under retention "provider-terms" and this read-only index cannot record that. */
+  reason: "query" | "setting" | "not_asked" | "read_only";
+}
+
 export interface FindResult {
   /** Internal paging information for findAcross. Only unranked results have a total. */
   merge?: { limit: number; total?: number };
@@ -494,6 +523,8 @@ export interface FindResult {
   hits: IndexHit[];
   /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
   reranked?: { by: string; error?: string };
+  /** Spaces that ranked nothing for part of the search; absent when none was left out. */
+  spacesLeftOut?: SpaceLeftOut[];
   fresh: boolean;
   indexes: IndexFreshness[];
 }
@@ -605,6 +636,8 @@ export interface IndexStatus {
   localEndpoint?: LocalEndpoint & { dimension: number };
   recordedEmbedder: { id: string; revision: string; dimension: number } | null;
   documents: number;
+  /** Whether every copy of removed documents is gone from the store. */
+  removal?: RemovalStatus;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**
@@ -668,8 +701,12 @@ export interface Index {
   controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
-  /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
-  remove(selector: DocumentSelector): Promise<RemoveResult>;
+  /**
+   * Removes matching pushed documents, or the whole collection. Refuses explicit ids of another
+   * origin. Both mutations skip unknown ids. Searches stop finding the documents at once, and every
+   * copy goes some minutes later: `status().removal` says when.
+   */
+  remove(selector: RemoveSelector): Promise<RemoveResult>;
 }
 
 const signalKey = (s: Signal): string => `${s.signal}:${s.space ?? ""}:${s.example ?? ""}`;
@@ -861,6 +898,11 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
   );
   const fresh = results.every((r) => r.fresh);
   const freshness = results.flatMap((r) => r.indexes);
+  const leftOut = new Map<string, SpaceLeftOut>();
+  for (const r of results)
+    for (const l of r.spacesLeftOut ?? [])
+      leftOut.set(JSON.stringify([l.space, l.input, l.reason]), l);
+  const left = leftOut.size > 0 ? { spacesLeftOut: [...leftOut.values()] } : {};
 
   if (query.limit === undefined) {
     const effective = Math.min(limit, ...results.map((r) => r.merge?.limit ?? limit));
@@ -899,6 +941,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
             results.slice(at + 1).some((r) => r.hits.length);
           return {
             hits,
+            ...left,
             fresh,
             indexes: freshness,
             ...(more && { nextCursor: String(page.offset + hits.length) }),
@@ -912,7 +955,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
         });
       }
     }
-    return { hits, fresh, indexes: freshness };
+    return { hits, ...left, fresh, indexes: freshness };
   }
 
   const all = results.flatMap((r, at) => r.hits.map((hit) => ({ hit, at })));
@@ -950,7 +993,7 @@ async function searchIndexes(indexes: Index[], query: FindQuery): Promise<FindRe
         };
       });
     }
-    return { ...found, fresh, indexes: freshness };
+    return { ...found, ...left, fresh, indexes: freshness };
   };
   const ranked = (hits: IndexHit[]): IndexHit[] => hits.map((h, i) => ({ ...h, rank: i + 1 }));
 

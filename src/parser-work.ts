@@ -15,8 +15,15 @@ import { cutDocument } from "./cut.ts";
 import { measuredModel } from "./passages.ts";
 import type { Request, CutRequest } from "./parser.ts";
 
+/** The model of the text before: a process that reads many loads its tokenizer once. */
+let last: { key: string; model: ReturnType<typeof measuredModel> } | undefined;
+function loaded(spec: NonNullable<CutRequest["model"]>) {
+  const key = JSON.stringify(spec);
+  if (last?.key !== key) last = { key, model: measuredModel(spec) };
+  return last.model;
+}
 const cut = async (document: CanonicalDocument, { id, model }: CutRequest) =>
-  cutDocument(document, id, model && (await measuredModel(model)));
+  cutDocument(document, id, model && (await loaded(model)));
 
 export async function run(request: Request, bytes: Uint8Array) {
   const { name } = request;

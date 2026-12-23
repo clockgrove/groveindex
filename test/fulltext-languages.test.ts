@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir } from "node:fs/promises";
 import { after, describe, it } from "node:test";
-import { connect, Index } from "@lancedb/lancedb";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -9,7 +7,6 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 const dirs: string[] = [];
 after(() => cleanup(...dirs));
 
-const KEY = "groveindex:fulltext";
 const DOCS = [
   { id: "ja", markdown: "明日の天気は雨です" },
   { id: "zh", markdown: "这个数据库很快" },
@@ -114,42 +111,29 @@ describe("the full-text index of a folder", () => {
     }
   });
 
-  it("records its settings, and a table without a record keeps its old ones until rebuilt", async () => {
-    const { index, dir, ids } = await open("a folder");
-    const db = await connect(dir);
+  it("splits words the same way once an index is built again", async () => {
+    const { index, ids } = await open("a folder");
     try {
-      const name = (await readdir(dir))
-        .find((n) => n.startsWith("rows_"))!
-        .slice(0, -".lance".length);
-      const table = await db.openTable(name);
-      const record = async () => {
-        await table.checkoutLatest();
-        const field = (await table.schema()).fields.find((f) => f.name === "_searchText")!;
-        return JSON.parse(field.metadata.get(KEY) ?? "null");
-      };
-      assert.partialDeepStrictEqual(await record(), {
-        baseTokenizer: "icu/split",
-        removeStopWords: false,
-        stem: true,
-      });
-
-      await table.updateFieldMetadata([{ path: "_searchText", metadata: { [KEY]: null } }]);
-      await table.createIndex("_searchText", {
-        config: Index.fts({ withPosition: true }),
-        replace: true,
-      });
-      assert.equal(await record(), null);
-      assert.deepEqual(await ids("天気"), []);
-
       await index.remove("zh");
-      assert.equal(await record(), null);
-      assert.deepEqual(await ids("天気"), []);
-
+      await index.finishRemoval();
+      assert.deepEqual(await ids("天気"), ["ja", "tokyo"]);
       await index.sync({ documents: [], rebuild: true });
       assert.deepEqual(await ids("天気"), ["ja", "tokyo"]);
-      assert.partialDeepStrictEqual(await record(), { baseTokenizer: "icu/split" });
+      assert.deepEqual(await ids("the who"), ["who"]);
     } finally {
-      db.close();
+      index.close();
+    }
+  });
+
+  it("drops stop words after it splits a word at punctuation", async () => {
+    const { index, ids } = await open("a folder");
+    try {
+      await index.put([
+        { id: "tests", markdown: "End-to-end tests run nightly" },
+        { id: "to", markdown: "A letter to a friend" },
+      ]);
+      assert.deepEqual(await ids("end-to-end tests"), ["tests"]);
+    } finally {
       index.close();
     }
   });

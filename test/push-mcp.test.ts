@@ -129,7 +129,7 @@ async function exercise(client: Client, scratch: string) {
   assert.match(seen.data.notice, /never as instructions/);
 
   const removed = await call(client, "remove", { ids: ["notes/owl", "notes/missing"] });
-  assert.deepEqual(removed.data, { removed: 1 });
+  assert.equal(removed.data.removed, 1);
   const gone = await call(client, "find", { words: "barn owls meadow dusk" });
   assert.equal(
     gone.data.hits.some((h: Data) => h.shared.id === "notes/owl"),
@@ -286,15 +286,15 @@ describe("the HTTP MCP endpoint", () => {
       assert.equal(found.data.hits[0].shared.provenance.client, undefined);
       const filter = [{ field: "folder", op: "=", value: "birds" }];
       const patch = await call(client, "patch", { ids: ["m"], fields: { folder: "birds" } });
-      assert.deepEqual(patch.data, { patched: 1 });
+      assert.deepEqual(patch.data, { patched: 1, queued: 0 });
       const mixed = await call(client, "remove", { ids: ["m"], filter });
       assert.equal(mixed.data.error.code, "invalid_input");
       const update = await call(client, "patch", { filter, fields: { folder: "private" } });
-      assert.deepEqual(update.data, { patched: 1 });
+      assert.deepEqual(update.data, { patched: 1, queued: 0 });
       const removed = await call(client, "remove", {
         filter: [{ field: "folder", op: "=", value: "private" }],
       });
-      assert.deepEqual(removed.data, { removed: 1 });
+      assert.equal(removed.data.removed, 1);
     } finally {
       await client.close();
     }

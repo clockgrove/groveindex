@@ -22,7 +22,7 @@ class GroveIndexClient implements Index {
   job(id: string, options?: ReadOptions): Promise<IngestJobStatus>;
   controlJob(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
-  remove(selector: DocumentSelector): Promise<RemoveResult>;
+  remove(selector: RemoveSelector): Promise<RemoveResult>;
   pending(request: SyncRequest & ReadOptions): Promise<PendingResult>;
   heldViews(request: HeldViewsRequest): Promise<HeldViewsResult>;
   get(request: GetRequest): Promise<StoredDocument | null>;
@@ -87,6 +87,8 @@ interface GroveIndexClientOptions {
   embedder?: Embedder;
   /** Further spaces after `embedder`; with `embedder`, the caller's spaces must equal the server's. */
   spaces?: Embedder[];
+  /** false: a find whose query leaves `embedQuery` out asks the server to embed none of it; true when absent. */
+  embedWords?: boolean;
 }
 ```
 
@@ -143,6 +145,8 @@ interface LocalIndexOptions {
   collection?: string;
   /** The image-text space: the first of the index's spaces. */
   embedder: Embedder;
+  /** Whether a find whose query leaves `embedQuery` out embeds its words in hosted spaces; true when absent. */
+  embedWords?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
   /** Rescore the leading fused documents for local words-only queries. */
@@ -485,7 +489,12 @@ interface FindQuery extends ReadOptions {
   where?: string | string[];
   filter?: FilterTerm[];
   limit?: number;
-  /** Embed the query with a hosted embedder, which sends it to that service; off by default. */
+  /**
+   * `true`: every space embeds the words and any example picture or recording, sending them to a
+   * hosted service. `false`: no hosted (paid) space embeds anything at query time. Absent: every
+   * space embeds the words unless the index's `embedWords` is false; an example picture or
+   * recording is never sent to a hosted space, which answers from a stored vector found by content hash.
+   */
   embedQuery?: boolean;
 }
 ```
@@ -506,6 +515,8 @@ interface FindResult {
     by: string;
     error?: string;
   };
+  /** Spaces that ranked nothing for part of the search; absent when none was left out. */
+  spacesLeftOut?: SpaceLeftOut[];
   fresh: boolean;
   indexes: IndexFreshness[];
 }
@@ -630,8 +641,12 @@ interface Index {
   controlJob?(id: string, action: IngestJobAction): Promise<IngestJobStatus>;
   /** Sets declared fields on matching documents of any origin without converting or embedding. */
   patch(selector: DocumentSelector, fields: Record<string, FieldValue>): Promise<PatchResult>;
-  /** Removes matching pushed documents. Refuses explicit ids of another origin. Both mutations skip unknown ids. */
-  remove(selector: DocumentSelector): Promise<RemoveResult>;
+  /**
+   * Removes matching pushed documents, or the whole collection. Refuses explicit ids of another
+   * origin. Both mutations skip unknown ids. Searches stop finding the documents at once, and every
+   * copy goes some minutes later: `status().removal` says when.
+   */
+  remove(selector: RemoveSelector): Promise<RemoveResult>;
 }
 ```
 
@@ -729,6 +744,8 @@ interface IndexStatus {
     dimension: number;
   } | null;
   documents: number;
+  /** Whether every copy of removed documents is gone from the store. */
+  removal?: RemovalStatus;
   builtFrom: BuiltFrom | null;
   fresh: boolean;
   /**
@@ -876,7 +893,10 @@ interface Passage {
 
 ```ts
 interface PatchResult {
+  /** The indexed documents it changed. */
   patched: number;
+  /** The documents of jobs, not indexed yet, that get the fields once they are. */
+  queued: number;
 }
 ```
 
@@ -1028,8 +1048,24 @@ interface ReadOptions {
 
 ```ts
 interface RemoveResult {
+  /** The indexed documents it removed. */
   removed: number;
+  /** The documents of jobs, not indexed yet, that it took back. */
+  queued: number;
+  /** When they were removed. Every copy is gone once `status().removal` is complete, or names a later time. */
+  at: string;
 }
+```
+
+### RemoveSelector
+
+```ts
+/** The documents to remove. `all` takes the whole collection, whoever added its documents. */
+type RemoveSelector =
+  | DocumentSelector
+  | {
+      all: true;
+    };
 ```
 
 ### Signal
@@ -1098,6 +1134,8 @@ type SourceSyncResult = SyncWritten | SourceSyncQueued;
 /** One vector space of an index: its embedder and what it takes in. */
 type SpaceDescription = EmbedderIdentity & {
   inputs: EmbedderInput[];
+  /** Present when a hosted space embeds a search's words with a local copy of its model. */
+  localQueries?: true;
   /** A hosted space's route, model, key variable name (never the key) and published prices. */
   hosted?: HostedDescriptor & {
     prices: Pick<PriceRow, "input" | "unit" | "usd" | "source">[];
@@ -1113,6 +1151,18 @@ interface SpaceDrift {
   space: string;
   /** Cosine between the stored canary and a fresh embedding of it; null when no canary is stored. */
   cosine: number | null;
+}
+```
+
+### SpaceLeftOut
+
+```ts
+/** A space that ranked nothing for part of a search, and why. */
+interface SpaceLeftOut {
+  space: string;
+  input: "words" | "example";
+  /** `query`: the query said `embedQuery: false`; `setting`: the index or server turned off embedding a search's words; `not_asked`: an example picture or recording is sent to a hosted space only with `embedQuery: true`, and the space holds no vector for it; `read_only`: the space sends under retention "provider-terms" and this read-only index cannot record that. */
+  reason: "query" | "setting" | "not_asked" | "read_only";
 }
 ```
 
@@ -1793,6 +1843,8 @@ type FolderOptions = Pick<
 /** What the command line and the MCP server share: opening the index of a plain folder and the few verbs on it. UI-free. */
 interface SurfaceOptions {
   folder: string;
+  /** False: a search's words go to a hosted embedder only when the request asks. */
+  embedWords?: boolean;
   /** The local index's folder; `<folder>/.gidx` when absent. */
   index?: string;
   /** The collection's name; "default" when absent, whatever the paths. */
@@ -1981,6 +2033,8 @@ interface Embedder {
   readonly dimension: number;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
+  /** True when a hosted space embeds a search's words with a local copy of its model: they go nowhere and cost nothing. */
+  readonly localQueries?: boolean;
   readonly localEndpoint?: LocalEndpoint;
   /** What the embedder takes; when absent, the inputs whose methods it has. */
   readonly inputs?: readonly EmbedderInput[];
@@ -2704,6 +2758,7 @@ class MemoryStore implements Store {
   upsert(rows: Row[]): Promise<void>;
   remove(keys: string[]): Promise<void>;
   removePaths(tree: string, paths: string[]): Promise<void>;
+  replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void>;
   scan(filter: FilterTerm[]): AsyncIterable<Hit[]>;
   query(q: StoreQuery): Promise<Hit[]>;
   clearBuiltFrom(tree: string): Promise<void>;
@@ -2922,6 +2977,19 @@ interface EmbedderRecord {
 }
 ```
 
+### EraseOptions
+
+```ts
+interface EraseOptions {
+  /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
+  pause?: () => boolean;
+  removed?: boolean;
+  now?: boolean;
+  built?: boolean;
+  sweep?: (cutoff: number, removedAt: number) => Promise<boolean>;
+}
+```
+
 ### FieldType
 
 ```ts
@@ -3072,6 +3140,17 @@ interface Provenance {
 }
 ```
 
+### RemovalStatus
+
+```ts
+/** Whether every copy of removed documents is gone. */
+interface RemovalStatus {
+  complete: boolean;
+  /** When the oldest removal with a copy left was made. Every earlier one is complete. */
+  since?: string;
+}
+```
+
 ### Row
 
 ```ts
@@ -3146,6 +3225,11 @@ interface SourceRow {
 
 ```ts
 interface Store {
+  /** The bytes of the index files searches rank with, when they were last loaded. */
+  readonly indexBytes?: {
+    text: number;
+    vectors: number;
+  };
   /** Open existing tables without creating any. */
   warm?(signal?: AbortSignal): Promise<void>;
   /** Probe the store root on each call. */
@@ -3167,6 +3251,8 @@ interface Store {
   remove(keys: string[]): Promise<void>;
   /** Removes every row of these paths in one tree. */
   removePaths(tree: string, paths: string[]): Promise<void>;
+  /** Puts these rows in the place of every row of these paths, in one commit: a read finds the old ones or the new. */
+  replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void>;
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
@@ -3194,9 +3280,9 @@ interface Store {
   removeSources(tree: string, paths: string[]): Promise<void>;
   /**
    * Drops every row, source, built-from and the embedder record, and the vector cache and job
-   * ledger unless `keepVectors`. The caller holds the write lock.
+   * ledger unless `keepVectors`, for building `tree` again. The caller holds the write lock.
    */
-  reset(o: { keepVectors: boolean }): Promise<void>;
+  reset(o: { keepVectors: boolean; tree?: string }): Promise<void>;
   /**
    * Drops one tree's rows, sources and built-from, and the vector cache and job ledger unless `keepVectors`;
    * other trees and the embedder record stay. The caller holds the write lock.
@@ -3247,11 +3333,18 @@ interface Store {
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
   /**
-   * Rewrites the files that still hold deleted text, and deletes the replaced ones once no read can
-   * be using them: after a delay, or at once with `now`. `removed` says the write just made removed
-   * documents, so their files are rewritten without waiting. The caller holds the write lock.
+   * Rewrites the files that still hold what was deleted, and deletes the replaced ones once no read
+   * can be using them: after a delay, or at once with `now`. `removed` says the write just made
+   * removed documents, so their files are rewritten without waiting. `built` says it completed the
+   * collection, which counts as `now` when that ends a rebuild. `sweep`
+   * drops the queue's own files and says whether all of them went. The caller holds the
+   * write lock.
    */
-  erase?(o: { removed?: boolean; now?: boolean }): Promise<void>;
+  erase?(o: EraseOptions): Promise<RemovalStatus>;
+  /** Whether every copy of deleted documents is gone. */
+  removal?(): Promise<RemovalStatus>;
+  /** Whether `erase` has something to do now. */
+  eraseDue?(): Promise<boolean>;
 }
 ```
 
@@ -3269,8 +3362,18 @@ interface StoreQuery {
   /** Rank by full-text match against `text`. */
   text?: string;
   filter?: FilterTerm[];
-  /** Read the rows' vectors too. Without it, a row may come back with none. */
+  /**
+   * Read what writing the rows again takes: their vectors and `searchText`. Without it, a row may
+   * come back with neither.
+   */
   vectors?: boolean;
+  /**
+   * Rank without reading what the rows hold: a store may then return only what names each row
+   * (`RowName`). A ranking reads many more rows than a search answers with.
+   */
+  names?: boolean;
+  /** The declared fields that `names` returns too. */
+  fields?: string[];
   limit: number;
 }
 ```
@@ -4107,6 +4210,10 @@ interface QueryCaps {
   maxLikeBytes: number;
   maxCollections: number;
   maxFilterTerms: number;
+  /** Values in the `in` lists of one request's filter. */
+  maxFilterValues: number;
+  /** Ids one `rank` compares. */
+  maxRankIds: number;
   maxConcurrentReads: number;
 }
 ```
@@ -4161,6 +4268,7 @@ interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
+    | "embedWords"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in

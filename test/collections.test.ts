@@ -88,7 +88,8 @@ describe("listCollections", () => {
     )) as LanceStore;
     await fill(folder, { notes: 2 });
     await new Promise((r) => setTimeout(r, 20));
-    const plain = (await openStore({ dir: two }, { embedder, fields: {} })) as LanceStore;
+    const other = Object.assign(new ScriptedEmbedder(), { revision: "2" });
+    const plain = (await openStore({ dir: two }, { embedder: other, fields: {} })) as LanceStore;
     await fill(plain, { notes: 1 });
     try {
       const counts = (records: { name: string; documents: number }[]) =>

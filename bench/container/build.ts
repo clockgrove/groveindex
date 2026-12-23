@@ -3,12 +3,19 @@
  * `node bench/container/build.ts --image full|slim [--documents 100000] [--models dir]`.
  * The bucket comes from the `BENCH_REMOTE_*` variables, as in `bench/remote.ts`.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  DeleteObjectsCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { loadClap } from "../../src/clap.ts";
 import { syncSource } from "../../src/contract.ts";
+import { FORMAT_VERSION } from "../../src/index-format.ts";
 import type { Embedder } from "../../src/embedder.ts";
 import { hostedEmbedder, listCollections, openIndex, type StoreSpec } from "../../src/index.ts";
 import { loadSiglip2 } from "../../src/siglip2.ts";
@@ -23,13 +30,13 @@ export type Image = "full" | "slim";
 /** The slim image's hosted embedder. */
 export const HOSTED = {
   route: "cloudflare",
-  vendor: "qwen",
-  model: "qwen3-embedding-0.6b",
+  vendor: "baai",
+  model: "bge-base-en-v1.5",
 } as const;
 
-/** The prefix the collection for an image lives under, kept from one run to the next. */
+/** The prefix the collection for an image lives under, kept from one run to the next of an index format. */
 export const prefixOf = (image: Image, documents: number) =>
-  `groveindex-bench/${image}-${documents}`;
+  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-format-${FORMAT_VERSION}`;
 
 /** The spaces the image's server loads. */
 export async function spacesOf(image: Image, models: string): Promise<Embedder[]> {
@@ -60,6 +67,36 @@ export async function build(o: { store: StoreSpec; spaces: Embedder[]; documents
   return true;
 }
 
+/**
+ * Puts a folder's index into a bucket as docs/operations.md restores a backup: nothing under the
+ * prefix first, then every file. Writing the documents to the bucket itself would take hours.
+ */
+export async function restore(folder: string, client: S3Client, Bucket: string, prefix: string) {
+  let ContinuationToken: string | undefined;
+  do {
+    const page = await client.send(
+      new ListObjectsV2Command({ Bucket, Prefix: `${prefix}/`, ContinuationToken }),
+    );
+    const Objects = (page.Contents ?? []).map(({ Key }) => ({ Key }));
+    if (Objects.length)
+      await client.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects } }));
+    ContinuationToken = page.NextContinuationToken;
+  } while (ContinuationToken);
+  const files = (await readdir(folder, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name));
+  const left = files.values();
+  await Promise.all(
+    Array.from({ length: 16 }, async () => {
+      for (const file of left) {
+        const Key = `${prefix}/${relative(folder, file).replaceAll("\\", "/")}`;
+        await client.send(new PutObjectCommand({ Bucket, Key, Body: await readFile(file) }));
+      }
+    }),
+  );
+  return files.length;
+}
+
 if (import.meta.main) {
   const { values } = parseArgs({
     options: {
@@ -70,9 +107,33 @@ if (import.meta.main) {
   });
   const image = values.image as Image;
   const documents = Number(values.documents);
-  const store = storeSpec(targetFromEnv(process.env), prefixOf(image, documents));
-  const start = performance.now();
-  const built = await build({ store, spaces: await spacesOf(image, values.models), documents });
-  const seconds = Math.round((performance.now() - start) / 1000);
-  console.log(built ? `Built ${documents} documents in ${seconds} s` : "Already built");
+  const target = targetFromEnv(process.env);
+  const prefix = prefixOf(image, documents);
+  const since = (start: number) => `${Math.round((performance.now() - start) / 1000)} s`;
+  const there = await listCollections(storeSpec(target, prefix)).catch(() => []);
+  if (there.some((c) => c.name === "default" && c.documents === documents)) {
+    console.log("Already built");
+    process.exit();
+  }
+  const folder = await mkdtemp(join(tmpdir(), "container-index-"));
+  try {
+    const start = performance.now();
+    await build({
+      store: { dir: folder },
+      spaces: await spacesOf(image, values.models),
+      documents,
+    });
+    console.log(`Built ${documents} documents in a folder in ${since(start)}`);
+    const client = new S3Client({
+      endpoint: target.endpoint,
+      region: target.region ?? "auto",
+      forcePathStyle: true,
+    });
+    const copying = performance.now();
+    const files = await restore(folder, client, target.bucket, prefix);
+    client.destroy();
+    console.log(`Restored its ${files} files into the bucket in ${since(copying)}`);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 }

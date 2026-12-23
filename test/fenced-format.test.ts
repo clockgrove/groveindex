@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { GetObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { connect } from "@lancedb/lancedb";
-import { FORMAT_TABLE, initializeFormat } from "../src/index-format.ts";
+import { FORMAT_TABLE, FORMAT_VERSION, initializeFormat } from "../src/index-format.ts";
 import { builtTableName, LanceStore } from "../src/lance-store.ts";
 import { s3Root } from "../src/lease.ts";
 import { stealLease } from "./helpers/steal-lease.ts";
@@ -49,7 +49,7 @@ async function fixture(t: TestContext) {
     /** Gives the lease away once this table has a new version. */
     steal: (name: string) =>
       stealLease(t, { puts, client, lease: target("_groveindex/lease.json") }, name),
-    built: builtTableName(embedders, {}),
+    built: builtTableName(embedders),
     read: async (key = "_groveindex/checkpoint.json") => {
       const { Body } = await client.send(new GetObjectCommand(target(key)));
       return JSON.parse(await Body!.transformToString());
@@ -147,7 +147,7 @@ test("unsupported format stops takeover before restoring a newer build version",
   await writer.releaseLease();
   const format = await f.table(FORMAT_TABLE);
   const built = await f.table(f.built);
-  await format.update({ values: { formatVersion: 2 } });
+  await format.update({ values: { formatVersion: FORMAT_VERSION + 1 } });
   await built.delete("true");
   const before = await built.version();
   const next = await f.open();

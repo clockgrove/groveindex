@@ -380,7 +380,9 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         embedQuery: z
           .boolean()
           .optional()
-          .describe("embed the query with a hosted embedder (sends it to that service)"),
+          .describe(
+            "true also sends an example picture or recording to a hosted embedder; false sends nothing to one; absent, the words are sent unless the server turned that off",
+          ),
       }),
       outputSchema: loose,
     },
@@ -394,7 +396,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           ...(words !== undefined && { words }),
           context: CONTEXT,
           ...rest,
-          ...(embedQuery === true && { embedQuery }),
+          ...(embedQuery !== undefined && { embedQuery }),
         };
         const r = !like?.length
           ? await target.find(query)
@@ -409,6 +411,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           fresh: r.fresh,
           ...(r.reranked !== undefined && { reranked: r.reranked }),
           ...(r.nextCursor !== undefined && { nextCursor: r.nextCursor }),
+          ...(r.spacesLeftOut !== undefined && { spacesLeftOut: r.spacesLeftOut }),
           hits: r.hits.map((h) => ({
             rank: h.rank,
             score: h.score,
@@ -675,11 +678,17 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "remove",
     {
-      description: "Remove documents you put, by ids or a filter on declared fields.",
-      inputSchema: selection,
+      description:
+        "Remove documents you put, by ids or a filter on declared fields, or with `all` every document of the collection. `status` says when every copy is gone.",
+      inputSchema: selection.extend({ all: z.literal(true).optional() }),
       outputSchema: loose,
     },
-    (args) => run(async () => ({ ...(await (await index()).remove(selector(args))) })),
+    ({ all, ...args }) =>
+      run(async () => {
+        if (all && (args.ids !== undefined || args.filter !== undefined))
+          throw new GroveIndexError("invalid_input", "Give `all` alone.");
+        return { ...(await (await index()).remove(all ? { all } : selector(args))) };
+      }),
   );
 
   server.registerTool(

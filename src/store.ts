@@ -1,4 +1,5 @@
 /** The store interface: one place for the vector database vendor. */
+import type { RemovalStatus } from "./removal.ts";
 import type { LocalEndpoint } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { IndexFormat } from "./index-format.ts";
@@ -121,8 +122,18 @@ export interface StoreQuery {
   /** Rank by full-text match against `text`. */
   text?: string;
   filter?: FilterTerm[];
-  /** Read the rows' vectors too. Without it, a row may come back with none. */
+  /**
+   * Read what writing the rows again takes: their vectors and `searchText`. Without it, a row may
+   * come back with neither.
+   */
   vectors?: boolean;
+  /**
+   * Rank without reading what the rows hold: a store may then return only what names each row
+   * (`RowName`). A ranking reads many more rows than a search answers with.
+   */
+  names?: boolean;
+  /** The declared fields that `names` returns too. */
+  fields?: string[];
   limit: number;
 }
 
@@ -214,7 +225,18 @@ export async function readForWrite<T>(store: Store, read: () => Promise<T>): Pro
   return result;
 }
 
+export interface EraseOptions {
+  /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
+  pause?: () => boolean;
+  removed?: boolean;
+  now?: boolean;
+  built?: boolean;
+  sweep?: (cutoff: number, removedAt: number) => Promise<boolean>;
+}
+
 export interface Store {
+  /** The bytes of the index files searches rank with, when they were last loaded. */
+  readonly indexBytes?: { text: number; vectors: number };
   /** Open existing tables without creating any. */
   warm?(signal?: AbortSignal): Promise<void>;
   /** Probe the store root on each call. */
@@ -236,6 +258,8 @@ export interface Store {
   remove(keys: string[]): Promise<void>;
   /** Removes every row of these paths in one tree. */
   removePaths(tree: string, paths: string[]): Promise<void>;
+  /** Puts these rows in the place of every row of these paths, in one commit: a read finds the old ones or the new. */
+  replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void>;
   /** With neither vector nor text, returns filtered rows in JavaScript key order. Internal filters include key > and key in. */
   query(q: StoreQuery): Promise<Hit[]>;
   /** Visit matching rows once, in storage order, in pages of at most 256 hits. */
@@ -263,9 +287,9 @@ export interface Store {
   removeSources(tree: string, paths: string[]): Promise<void>;
   /**
    * Drops every row, source, built-from and the embedder record, and the vector cache and job
-   * ledger unless `keepVectors`. The caller holds the write lock.
+   * ledger unless `keepVectors`, for building `tree` again. The caller holds the write lock.
    */
-  reset(o: { keepVectors: boolean }): Promise<void>;
+  reset(o: { keepVectors: boolean; tree?: string }): Promise<void>;
   /**
    * Drops one tree's rows, sources and built-from, and the vector cache and job ledger unless `keepVectors`;
    * other trees and the embedder record stay. The caller holds the write lock.
@@ -290,11 +314,18 @@ export interface Store {
   /** Compacts and indexes after a batch of writes; a writer calls it under the write lock. */
   optimize(): Promise<void>;
   /**
-   * Rewrites the files that still hold deleted text, and deletes the replaced ones once no read can
-   * be using them: after a delay, or at once with `now`. `removed` says the write just made removed
-   * documents, so their files are rewritten without waiting. The caller holds the write lock.
+   * Rewrites the files that still hold what was deleted, and deletes the replaced ones once no read
+   * can be using them: after a delay, or at once with `now`. `removed` says the write just made
+   * removed documents, so their files are rewritten without waiting. `built` says it completed the
+   * collection, which counts as `now` when that ends a rebuild. `sweep`
+   * drops the queue's own files and says whether all of them went. The caller holds the
+   * write lock.
    */
-  erase?(o: { removed?: boolean; now?: boolean }): Promise<void>;
+  erase?(o: EraseOptions): Promise<RemovalStatus>;
+  /** Whether every copy of deleted documents is gone. */
+  removal?(): Promise<RemovalStatus>;
+  /** Whether `erase` has something to do now. */
+  eraseDue?(): Promise<boolean>;
 }
 
 /** A failed write can leave searchable rows without a source. Only another origin's ledger entry protects a path. */

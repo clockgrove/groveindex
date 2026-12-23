@@ -16,6 +16,7 @@ import { sha256Hex } from "../src/source.ts";
 import { bearer, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { gidx } from "./helpers/gidx.ts";
+import { serveEnv } from "./helpers/serve.ts";
 
 /** The package is CommonJS without types; its default export is the binary's path. */
 const workerd: string = createRequire(import.meta.url)("workerd").default;
@@ -123,7 +124,7 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
           const { job } = await client.sync({ documents: [{ ...listed, content }] });
           out.job = (await waitForJob(client, job)).outcome;
           out.found = (await client.find({ words: "red lantern", deadlineMs: 20000 })).hits[0].id;
-          out.removed = await client.remove("bytes");
+          out.removed = (await client.remove("bytes")).removed;
           out.collections = (await client.collections()).map((c) => [c.name, c.documents]);
           try {
             await client.put({ id: "bad", document: {} });
@@ -148,10 +149,60 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
     needed: ["listed"],
     job: "committed",
     found: "hash",
-    removed: { removed: 1 },
+    removed: 1,
     collections: [["default", 2]],
     error: [true, "invalid_input", "bad"],
   });
+});
+
+it("replaces a document from inside workerd in a gidx serve process", async (t) => {
+  const dir = await tempDir("client-serve");
+  t.after(() => cleanup(dir));
+  const server = await serveEnv(t, {
+    GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys, fields: { state: "string" } }),
+    GROVEINDEX_STORE: join(dir, "store"),
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_PORT: "0",
+  });
+  const { outputFiles } = await bundle({
+    stdin: `
+      import { GroveIndexClient } from "../src/client.ts";
+      export default {
+        async fetch(request) {
+          const client = new GroveIndexClient(await request.json());
+          const find = async (query) =>
+            (await client.find({ mode: "keyword", ...query })).hits.map((h) => [h.id, h.text, h.fields.state, h.metadata]);
+          const state = (value) => [{ field: "state", op: "=", value }];
+          const versions = [
+            { id: "a", markdown: "A red lantern.", fields: { state: "draft" }, metadata: { v: 1, old: true } },
+            { id: "a", markdown: "A stone bridge.", fields: { state: "final" }, metadata: { v: 2 } },
+          ];
+          const out = [];
+          for (const version of versions) {
+            await client.put(version);
+            out.push({
+              lantern: await find({ words: "lantern" }),
+              bridge: await find({ words: "bridge" }),
+              draft: await find({ words: "a red stone", filter: state("draft") }),
+              documents: (await client.collections())[0].documents,
+            });
+          }
+          return Response.json(out);
+        },
+      };`,
+  });
+  const response = await fetch(await runWorker(t, outputFiles[0]!.text), {
+    method: "POST",
+    body: JSON.stringify({ url: server.url, key: bearer }),
+  });
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  const first = [["a", "A red lantern.", "draft", { v: 1, old: true }]];
+  const second = [["a", "A stone bridge.", "final", { v: 2 }]];
+  assert.deepEqual(JSON.parse(text), [
+    { lantern: first, bridge: [], draft: first, documents: 1 },
+    { lantern: [], bridge: second, draft: [], documents: 1 },
+  ]);
 });
 
 it("reaches a server through a service binding, which needs no address", async (t) => {

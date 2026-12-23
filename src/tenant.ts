@@ -4,11 +4,14 @@ import { join } from "node:path";
 import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob-source.ts";
 import {
   checkedQuery,
+  checkFilter,
+  checkOrder,
   checkLike,
+  checkRank,
   type ExampleSearch,
   queryCaps,
-  resolveExamples,
   type QueryCaps,
+  resolveExamples,
 } from "./query-caps.ts";
 import {
   findAcross,
@@ -19,20 +22,27 @@ import {
   type IngestJobStatus,
   type PutResult,
   type Provenance,
+  type RemoveSelector,
 } from "./contract.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
+import { defaultDocumentLimit } from "./memory.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
 import type { Fields } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
-import { carried, type Operation, operation, recordTableRequests } from "./telemetry.ts";
+import { carried, operate, Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
 export type Mcp = {
   (request: Request): Promise<Response>;
   forTenant?: (index: Index, state: string) => Mcp;
+};
+
+const checkSelector = (selector: RemoveSelector) => {
+  if (typeof selector === "object" && !Array.isArray(selector) && "filter" in selector)
+    checkOrder(selector);
 };
 
 const used = (documents: number) => operation()?.add("documents", documents);
@@ -72,6 +82,7 @@ export interface TenantOptions
     | "convertWith"
     | "reranker"
     | "rerankWith"
+    | "embedWords"
   > {
   queryCaps?: Partial<QueryCaps>;
   /** How long a job waits for a worker that stopped answering before another takes over, in
@@ -98,6 +109,8 @@ export interface TenantOptions
 
 /** This many documents in one put make a job. */
 export const LARGE_PUT = 64;
+
+const REMOVAL_LOOK_MS = 30_000;
 
 export const queuedPut = (job: string): PutResult => ({ job });
 
@@ -130,6 +143,7 @@ export class Tenant {
   private readonly pending: Array<() => Promise<void>> = [];
   private draining?: Promise<void>;
   private stopped = false;
+  private erasing?: NodeJS.Timeout;
   private readonly idle = Promise.withResolvers<void>();
   private readonly stores = new Set<LanceStore>();
   private readonly working = new Map<Index, IngestJobs>();
@@ -175,8 +189,9 @@ export class Tenant {
             convertWith: o.convertWith,
             reranker: o.reranker,
             rerankWith: o.rerankWith,
+            embedWords: o.embedWords,
           },
-          { store, fields: o.fields },
+          { store, fields: o.fields, bodyLimit: defaultDocumentLimit() },
         );
       }
       for (const index of tenant.owned ? [tenant.owned] : o.indexes!) {
@@ -233,11 +248,64 @@ export class Tenant {
         },
         { timeoutMs: o.documentTimeoutMs },
       );
+      tenant.tend();
       return tenant;
     } catch (error) {
       await tenant.close();
       throw error;
     }
+  }
+
+  /**
+   * The upkeep of a bucket or folder, in turn with the writes and never beside one. What a write
+   * leaves to do follows it. Every so often it looks for copies of removed documents and for old
+   * versions that can go; while writes wait, one table of that is done between them.
+   */
+  private tend() {
+    const pause = () => this.stopped || this.waiting > 0;
+    // An operation of its own, so that a search beside it does not count its requests.
+    const tended = (index: LocalIndex, o: Parameters<LocalIndex["tend"]>[0]) =>
+      operate(new Operation(), () => index.tend(o));
+    for (const index of this.indexes.values()) {
+      if (!(index instanceof LocalIndex) || !index.leasedStore) continue;
+      let due = false;
+      const soon = () => {
+        if (due) return;
+        due = true;
+        const work = () => {
+          due = false;
+          return tended(index, { written: true, pause });
+        };
+        // The write stands. What goes wrong here, a later one does.
+        this.queued(work, index).then(
+          (left) => {
+            if (left && !this.stopped) soon();
+          },
+          () => {
+            due = false;
+          },
+        );
+      };
+      index.afterWrite = soon;
+    }
+    // Collections opened apart each count the writes that went through them.
+    const kept = new Map<unknown, LocalIndex>();
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex && index.durable)
+        kept.set(index.leasedStore ?? "folder", index);
+    if (!kept.size) return;
+    const again = (ms: number) => {
+      this.erasing = setTimeout(async () => {
+        let left = false;
+        // A refusal, as while another server is the writer, waits for the next look.
+        for (const index of kept.values())
+          left =
+            (await this.queued(() => tended(index, { pause }), index).catch(() => false)) || left;
+        if (!this.stopped) again(left ? 0 : REMOVAL_LOOK_MS);
+      }, ms);
+      this.erasing.unref();
+    };
+    again(REMOVAL_LOOK_MS);
   }
 
   private admit() {
@@ -286,6 +354,9 @@ export class Tenant {
 
   stop() {
     this.stopped = true;
+    clearTimeout(this.erasing);
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex) index.afterWrite = undefined;
     if (!this.reads) this.idle.resolve();
   }
 
@@ -311,6 +382,16 @@ export class Tenant {
     const [jobs] = this.working.values();
     const [lease, backlog] = await Promise.all([store?.lease(), jobs?.backlog()]);
     return { lease, backlog };
+  }
+
+  /** The files of the indexes searches rank with, over every collection. */
+  indexBytes() {
+    const sum = { text: 0, vectors: 0 };
+    for (const { indexBytes } of this.stores) {
+      sum.text += indexBytes?.text ?? 0;
+      sum.vectors += indexBytes?.vectors ?? 0;
+    }
+    return sum;
   }
 
   /** The queue a write to this collection goes through; none for a store that keeps no ledger. */
@@ -359,15 +440,21 @@ export class Tenant {
       heldViews: (request) => read(() => index.heldViews(request)),
       get: (request) =>
         read(async () => {
+          checkFilter(this.caps, request);
           const found = await index.get(request);
           return found && withoutPaths(found);
         }),
       list: (request) =>
         read(async () => {
+          checkFilter(this.caps, request);
           const { documents, ...rest } = await index.list(request);
           return { ...rest, documents: documents.map((found) => withoutPaths(found)) };
         }),
-      hasMedia: (request) => read(() => index.hasMedia?.(request) ?? Promise.resolve(false)),
+      hasMedia: (request) =>
+        read(async () => {
+          checkFilter(this.caps, request);
+          return (await index.hasMedia?.(request)) ?? false;
+        }),
       findWithExamples: (query, examples, resolve) =>
         read(async () => {
           const q = checkedQuery(this.caps, query);
@@ -381,11 +468,14 @@ export class Tenant {
       exampleVector: (...args) =>
         read(() => {
           checkLike(this.caps, args[0]);
+          checkFilter(this.caps, args[2]);
           return index.exampleVector(...args);
         }),
       rank: (request) =>
         read(() => {
           operation()?.add("queries", 1);
+          checkFilter(this.caps, request);
+          checkRank(this.caps, request.ids);
           return index.rank(request);
         }),
       sync: async (request) => {
@@ -415,11 +505,13 @@ export class Tenant {
       job: async (id) => known(await this.job(id, collection())),
       controlJob: async (id, action) => known(await this.job(id, collection(), action)),
       patch: async (selector, fields) => {
+        checkSelector(selector);
         const result = await this.queued(() => index.patch(selector, fields), index);
         used(result.patched);
         return result;
       },
       remove: async (selector) => {
+        checkSelector(selector);
         const result = await this.queued(() => index.remove(selector), index);
         used(result.removed);
         return result;

@@ -200,7 +200,9 @@ for (const backend of ["local", "json", "server"] as const) {
           fields: { kind: "photo" },
           content: {
             sha256: sha,
-            views: [{ view: "", sha256: sha, image: toBase64(Buffer.from(sha)) }],
+            views: [
+              { view: "", sha256: sha256Hex(Buffer.from(sha)), image: toBase64(Buffer.from(sha)) },
+            ],
           },
         },
       ];
@@ -247,7 +249,7 @@ for (const backend of ["local", "json", "server"] as const) {
       assert.equal((await p.index.describe()).embedder.paid, true);
 
       paid.reset();
-      const byWords = await p.index.find({ words: LANTERN });
+      const byWords = await p.index.find({ words: LANTERN, embedQuery: false });
       assert.equal(byWords.hits[0]?.id, "pick/lantern");
       const names = new Set(byWords.hits.flatMap((h) => h.signals.map((s) => s.signal)));
       assert.deepEqual([...names], ["words-fulltext"]);
@@ -547,7 +549,7 @@ for (const backend of ["local", "json", "server"] as const) {
       );
     });
 
-    it("embeds on sync, and sends words to the space only when asked", async () => {
+    it("embeds on sync, and sends words to the space unless told not to", async () => {
       const { index } = await open("find");
       route.sent.length = 0;
       await syncSource(index, hostedSource);
@@ -555,10 +557,10 @@ for (const backend of ["local", "json", "server"] as const) {
       assert.ok(route.texts().includes("an old stone bridge"));
 
       route.sent.length = 0;
-      await index.find({ words: "quiet harbour at dusk" });
+      await index.find({ words: "quiet harbour at dusk", embedQuery: false });
       assert.equal(route.sent.length, 0);
 
-      const found = await index.find({ words: "quiet harbour at dusk", embedQuery: true });
+      const found = await index.find({ words: "quiet harbour at dusk" });
       assert.deepEqual(route.texts(), ["quiet harbour at dusk"]);
       const space = hostedId(await index.describe());
       assert.ok(found.hits.some((h) => h.signals.some((s) => s.space === space)));

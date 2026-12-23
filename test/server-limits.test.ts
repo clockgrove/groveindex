@@ -37,8 +37,8 @@ const post = (url: string, body: string) =>
 
 const find = JSON.stringify({ collection: "notes", pad: "x".repeat(550) });
 
-/** Sends the head and half of a body of 600 bytes, and holds the request open until `finish`. */
-function hold(url: string) {
+/** Sends the head and the first bytes of a body of 600, and holds the request open until `finish`. */
+function hold(url: string, sent = 500) {
   const { port } = new URL(url);
   const req = request({
     port,
@@ -52,10 +52,10 @@ function hold(url: string) {
   });
   req.on("error", () => {});
   const done = new Promise<void>((resolve) => req.on("close", resolve));
-  req.write("{".padEnd(300, " "));
+  req.write("{".padEnd(sent, " "));
   return {
     finish: () => {
-      req.end("}".padStart(300, " "));
+      req.end("}".padStart(600 - sent, " "));
       return done;
     },
   };
@@ -126,4 +126,63 @@ it("sets the cache limit and rejects one that is not a positive integer", async 
     await assert.rejects(startServer({ indexes: [], keys, cacheLimit: bad, listen: false }), {
       code: "invalid_input",
     });
+});
+
+it("a body holds the budget only for the bytes it sent", async (t) => {
+  const url = await serve(t, { bodyBudget: 1000 });
+  const held = [hold(url, 1), hold(url, 1), hold(url, 1)];
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal((await post(url, JSON.stringify({ collections: ["notes"] }))).status, 200);
+  await Promise.all(held.map(({ finish }) => finish()));
+});
+
+it("answers a long invalid body briefly, naming its first bad entry", async (t) => {
+  const url = await serve(t, {});
+  const many = <T>(value: T) => Array.from({ length: 20_000 }, () => value);
+  const bodies: [object, (string | number)[]][] = [
+    [{ filter: [...many({ field: "id", op: "=", value: "a" }), 0] }, ["filter", 20_000]],
+    [
+      { filter: [{ field: "id", op: "in", value: [...many("a"), {}] }] },
+      ["filter", 0, "value", 20_000],
+    ],
+    [{ filter: [{ field: "id", op: "=", value: many({}) }] }, ["filter", 0, "value", 0]],
+    [{ where: [...many("id=a"), 0] }, ["where", 20_000]],
+    [{ like: many({ id: 0 }) }, ["like", 0]],
+  ];
+  for (const [body, path] of bodies) {
+    const response = await post(url, JSON.stringify({ collections: ["notes"], ...body }));
+    const text = await response.text();
+    assert.equal(response.status, 400);
+    assert.ok(text.length < 5_000, `${path}: ${text.length}`);
+    const { error } = JSON.parse(text) as { error: { details: { issues: { path: unknown[] }[] } } };
+    assert.deepEqual(error.details.issues[0]!.path.slice(0, path.length), path.slice(0, 4));
+  }
+  const fine = { filter: [{ field: "id", op: "in", value: many("a").slice(0, 5_000) }] };
+  assert.equal((await post(url, JSON.stringify({ collections: ["notes"], ...fine }))).status, 200);
+});
+
+it("takes no document too large for its memory", async (t) => {
+  t.mock.method(process, "constrainedMemory", () => 128 * 2 ** 20);
+  const dir = await tempDir("server-memory");
+  const server = await startServer({ store: { dir }, embedder: "scripted", keys });
+  t.after(async () => {
+    await server.close();
+    await cleanup(dir);
+  });
+  for (const job of [false, true]) {
+    const put = async (bytes: number) => {
+      const response = await fetch(`${server.url}/v1/indexes/default/put`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+        body: JSON.stringify({ documents: [{ id: "a", markdown: "a ".repeat(bytes / 2) }], job }),
+      });
+      return [
+        response.status,
+        ((await response.json()) as { error?: { details: { limit: number } } }).error?.details
+          .limit,
+      ];
+    };
+    assert.deepEqual(await put(3 * 2 ** 20), [413, 2 * 2 ** 20]);
+    assert.deepEqual(await put(1000), [job ? 202 : 200, undefined]);
+  }
 });

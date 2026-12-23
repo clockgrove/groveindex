@@ -111,6 +111,15 @@ const find: z.ZodType<FindResult> = z.object({
   hits: z.array(hit),
   nextCursor: z.string().optional(),
   reranked: z.object({ by: z.string(), error: z.string().optional() }).optional(),
+  spacesLeftOut: z
+    .array(
+      z.object({
+        space: z.string(),
+        input: z.enum(["words", "example"]),
+        reason: z.enum(["query", "setting", "not_asked", "read_only"]),
+      }),
+    )
+    .optional(),
   fresh: z.boolean(),
   indexes: z.array(indexFreshness),
   merge: z
@@ -225,6 +234,7 @@ export const ANSWERS = {
     embedder,
     recordedEmbedder: revision.extend({ dimension: count }).nullable(),
     documents: count,
+    removal: z.object({ complete: z.boolean(), since: z.string().optional() }).optional(),
     builtFrom,
     fresh: z.boolean(),
     heardOtherwise: z
@@ -291,8 +301,8 @@ export const ANSWERS = {
     nextOffset: count.optional(),
   }) as z.ZodType<ListResult>,
   put: z.union([putWritten, queued]) as z.ZodType<PutResult>,
-  patch: z.object({ patched: count }) as z.ZodType<PatchResult>,
-  remove: z.object({ removed: count }) as z.ZodType<RemoveResult>,
+  patch: z.object({ patched: count, queued: count }) as z.ZodType<PatchResult>,
+  remove: z.object({ removed: count, queued: count, at: z.string() }) as z.ZodType<RemoveResult>,
 } satisfies Record<Exclude<Operation, "media">, z.ZodType>;
 
 export const JOB_ANSWER = job;

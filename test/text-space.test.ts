@@ -182,10 +182,11 @@ describe("a hosted text space beside a local image-text space", () => {
       );
   });
 
-  it("sends the query to the hosted space only when asked", async () => {
+  it("sends the query to the hosted space unless the request says not to", async () => {
     const before = vendor.asking(QUERY).length;
-    const plain = await index.find({ words: QUERY });
+    const plain = await index.find({ words: QUERY, embedQuery: false });
     assert.equal(vendor.asking(QUERY).length, before);
+    assert.deepEqual(plain.spacesLeftOut, [{ space: HOSTED_ID, input: "words", reason: "query" }]);
     for (const h of plain.hits) {
       for (const s of h.signals) assert.notEqual(s.space, HOSTED_ID);
     }
@@ -225,7 +226,7 @@ describe("a hosted text space beside a local image-text space", () => {
     );
     assert.equal(fulltextFirst?.id, "carving");
 
-    const alone = await index.find({ words: QUERY });
+    const alone = await index.find({ words: QUERY, embedQuery: false });
     assert.equal(alone.hits[0]?.id, "carving");
     assert.notEqual(alone.hits[0]?.id, "workshop");
   });

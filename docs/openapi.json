@@ -1861,6 +1861,26 @@
             },
             "required": ["by"]
           },
+          "spacesLeftOut": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "space": {
+                  "type": "string"
+                },
+                "input": {
+                  "type": "string",
+                  "enum": ["words", "example"]
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": ["query", "setting", "not_asked", "read_only"]
+                }
+              },
+              "required": ["space", "input", "reason"]
+            }
+          },
           "fresh": {
             "type": "boolean"
           },
@@ -2429,6 +2449,18 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "removal": {
+            "type": "object",
+            "properties": {
+              "complete": {
+                "type": "boolean"
+              },
+              "since": {
+                "type": "string"
+              }
+            },
+            "required": ["complete"]
           },
           "builtFrom": {
             "anyOf": [
@@ -5061,9 +5093,14 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "queued": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
           }
         },
-        "required": ["patched"]
+        "required": ["patched", "queued"]
       },
       "PatchRequest": {
         "anyOf": [
@@ -5192,9 +5229,17 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "queued": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "at": {
+            "type": "string"
           }
         },
-        "required": ["removed"]
+        "required": ["removed", "queued", "at"]
       },
       "RemoveRequest": {
         "anyOf": [
@@ -5268,6 +5313,17 @@
               }
             },
             "required": ["filter"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "all": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": ["all"],
             "additionalProperties": false
           }
         ]

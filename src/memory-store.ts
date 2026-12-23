@@ -1,5 +1,5 @@
 import { queryText } from "./portable.ts";
-import { cosine } from "./embedder.ts";
+import { cachePrefix, cosine } from "./embedder.ts";
 import type {
   BuiltFrom,
   CachedVector,
@@ -15,6 +15,7 @@ import type {
   StoreQuery,
 } from "./store.ts";
 import { FIXED_COLUMNS, resetOriginPaths } from "./store.ts";
+import { meetsTerm } from "./where.ts";
 
 const FIXED = FIXED_COLUMNS.filter(
   (c) =>
@@ -31,26 +32,7 @@ function valueOf(row: Row, field: string): unknown {
     : row.fields[field];
 }
 
-function matches(row: Row, t: FilterTerm): boolean {
-  const v = valueOf(row, t.field);
-  if (t.op === "has") return Array.isArray(v) && v.includes(String(t.value));
-  if (t.op === "in") return v !== undefined && t.value.includes(v as Scalar);
-  if (t.access && v === undefined) return false;
-  switch (t.op) {
-    case "=":
-      return v === t.value;
-    case "!=":
-      return v !== t.value;
-    case "<":
-      return v !== undefined && (v as string | number) < t.value;
-    case "<=":
-      return v !== undefined && (v as string | number) <= t.value;
-    case ">=":
-      return v !== undefined && (v as string | number) >= t.value;
-    case ">":
-      return v !== undefined && (v as string | number) > t.value;
-  }
-}
+const matches = (row: Row, t: FilterTerm): boolean => meetsTerm(valueOf(row, t.field), t);
 
 // Word segmentation, not a regex alone, so Chinese, Japanese and Thai text (no spaces) splits into
 // words; each word then splits at punctuation, so "song" finds song.mp3.
@@ -97,6 +79,11 @@ export class MemoryStore implements Store {
   async removePaths(tree: string, paths: string[]): Promise<void> {
     const gone = new Set(paths);
     for (const [k, r] of this.rows) if (r.tree === tree && gone.has(r.path)) this.rows.delete(k);
+  }
+
+  async replacePaths(tree: string, paths: string[], rows: Row[]): Promise<void> {
+    await this.removePaths(tree, paths);
+    await this.upsert(rows);
   }
 
   async *scan(filter: FilterTerm[]): AsyncIterable<Hit[]> {
@@ -282,10 +269,9 @@ export class MemoryStore implements Store {
 
   private async clearBuild(tree: string, o: { keepVectors: boolean }): Promise<void> {
     await this.clearBuiltFrom(tree);
-    if (!o.keepVectors) {
-      this.vectors.clear();
-      this.jobLedger.clear();
-    }
+    if (!o.keepVectors)
+      for (const held of [this.vectors, this.jobLedger])
+        for (const key of held.keys()) if (key.startsWith(cachePrefix(tree))) held.delete(key);
   }
 
   async optimize(): Promise<void> {}

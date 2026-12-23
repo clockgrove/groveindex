@@ -2,12 +2,12 @@
 
 Each release publishes the [GroveIndex server](server.md) as a container image. Run it [on a Docker host](#on-a-docker-host) or [on Cloudflare](#on-cloudflare). Both read the same settings, and neither needs a file edited or an image rebuilt to choose an embedder, a store or a key.
 
-| Image                                          | Local models                                               | Without a configured embedder         |
-| ---------------------------------------------- | ---------------------------------------------------------- | ------------------------------------- |
-| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet | Uses the local models                 |
-| `ghcr.io/clockgrove/groveindex:<version>-slim` | None                                                       | Refuses to start, naming the settings |
+| Image                                          | Local models                                                                  | Without a configured embedder         |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
+| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet                    | Uses the local models                 |
+| `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
 
-Neither image calls a paid provider unless you name one. The slim image refuses a local model with `model_missing`, naming the full image. Images are for x64 Linux.
+Neither image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
 
 ## Make a key
 
@@ -29,6 +29,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                                  |
 | `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                 |
 | `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers), and its key       |
+| `GROVEINDEX_EMBED_WORDS`                               | no     | `false` stops a search from sending its words to a hosted embedder                       |
 | `GROVEINDEX_SPEECH`                                    | no     | The [speech model](#the-language-of-recordings)                                          |
 | `GROVEINDEX_STORE`                                     | no     | Where the index lives: `/data` in the image, or an `s3://` root                          |
 | `GROVEINDEX_STORE_ENDPOINT`, `GROVEINDEX_STORE_REGION` | no     | The bucket's endpoint and region, for a store other than AWS                             |
@@ -37,6 +38,17 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory) |
 | `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)              |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                     |
+
+## Choose an embedder
+
+On Cloudflare, `GROVEINDEX_EMBEDDER=cloudflare/baai/bge-base-en-v1.5` gives the fastest text searches with the small image: the server [embeds the words of a search itself](hosted.md#words-embedded-on-the-server). It also needs `GROVEINDEX_EMBEDDER_KEY`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`.
+
+That model is for English only. For other languages, set these before you load documents:
+
+- `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
+- `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
+
+The local models of the full image search texts in English best as well. Full text finds words in other languages too, also in Chinese, Japanese and Thai.
 
 ## The language of recordings
 
@@ -74,19 +86,69 @@ Every setting above is a variable in `wrangler.jsonc`, and every secret is liste
 
 ```sh
 npm install
+npx wrangler r2 bucket create groveindex --location enam   # see "Choose a region"
 cp .dev.vars.example secrets.env   # then fill it in
 npx wrangler deploy --secrets-file secrets.env
 ```
 
-The deploy creates the bucket, the Durable Object and the Container. It needs no dashboard, and running it again updates them.
+The deploy creates the Durable Object and the Container. It needs no dashboard, and running it again updates them.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
+The Worker checks the key or token of every request before it passes it on, so only their holders can start the Container and keep it up. Without one the answer is 401.
+
+### Choose a region
+
+Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names eastern North America. For another region, change both before the first deploy:
+
+| Region                | Bucket's `--location` | Container's `regions` |
+| --------------------- | --------------------- | --------------------- |
+| Eastern North America | `enam`                | `["ENAM"]`            |
+| Western North America | `wnam`                | `["WNAM"]`            |
+| Western Europe        | `weur`                | `["WEUR"]`            |
+| Eastern Europe        | `eeur`                | `["EEUR"]`            |
+| Asia-Pacific          | `apac`                | `["APAC"]`            |
+
+`regions` is under `constraints` in `wrangler.jsonc`. A bucket keeps the region it was created in, and Cloudflare takes `--location` as a wish. To see where it is, run `npx wrangler r2 bucket info groveindex`.
+
+Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
+
+### With the button
+
+The button needs no terminal, except to [make a key](#make-a-key).
+
+1. In the Cloudflare dashboard, open **R2**, then **Manage API tokens**, and create an Account API token with **Object Read & Write** on all buckets. Keep the page open: it shows the token's two keys and the S3 endpoint once.
+2. Press the button and choose the account and a name for the repository it makes.
+
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
+
+3. Fill in these four, and leave the rest as they are. If you do rename the bucket, name it in `GROVEINDEX_STORE` too: `s3://<bucket>/index`.
+
+   | Field                                        | Value                                                            |
+   | -------------------------------------------- | ---------------------------------------------------------------- |
+   | `GROVEINDEX_STORE_ENDPOINT`                  | The S3 endpoint, `https://<account id>.r2.cloudflarestorage.com` |
+   | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The token's two keys                                             |
+   | `GROVEINDEX_CONFIG_JSON`                     | `{"keys": [<entry>]}`, with the key's `entry`                    |
+
+4. Deploy. The server answers at the `workers.dev` address the page ends with. After a first deploy, Cloudflare can take about 15 minutes to provide the Container. Until then every request with a key is 503 `unavailable`.
+
+The button makes the bucket in the region nearest to you. Look where it is, set `regions` to match in the repository it made, and deploy again.
+
+### The Container
 
 Three settings are about the Container:
 
 - `instance_type`: `standard-2` by default, which holds the full image. The slim image also fits `basic`.
 - `SLEEP_AFTER`: how long the Container stays up after its last request, `10m` by default. The next request starts it again and waits for it. An [ingest job](server.md#ingest-jobs) stops while the Container sleeps and continues when it wakes, so poll a job until it ends.
 - `max_instances`: 1. One server writes one index.
+
+The size also sets the largest document the server takes, because reading a large text takes about ten times its size in memory:
+
+| `instance_type` | Memory | Largest document in a put | In a job |
+| --------------- | -----: | ------------------------: | -------: |
+| `basic`         |   1 GB |                     16 MB |    16 MB |
+| `standard-1`    |   4 GB |                     64 MB |    64 MB |
+| `standard-2`    |   6 GB |                     96 MB |    64 MB |
+| `standard-3`    |   8 GB |                    128 MB |    64 MB |
+| `standard-4`    |  12 GB |                    192 MB |    64 MB |
 
 The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise. To update, pull the template's new image digests and deploy again.
 
@@ -112,8 +174,8 @@ const { hits } = await client.find({ words: "red lantern" });
 ## Check it
 
 ```sh
-curl -s https://index.example.com/healthz -o /dev/null -w '%{http_code}\n'
+curl -s https://index.example.com/healthz -H "Authorization: Bearer $GROVEINDEX_API_KEY" -o /dev/null -w '%{http_code}\n'
 npx @clockgrove/groveindex --server https://index.example.com find "red lantern"
 ```
 
-The command line reads the key from `GROVEINDEX_API_KEY`.
+The command line reads the key from `GROVEINDEX_API_KEY` too. On Cloudflare every request needs a key or a token, `/healthz` and `/readyz` included.

@@ -77,6 +77,7 @@ export type {
   CachedVector,
   CollectionRecord,
   EmbedderRecord,
+  EraseOptions,
   Fields,
   FieldType,
   FieldValue,

@@ -3,6 +3,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { type PutDocument, syncSource } from "../src/contract.ts";
+import { sha256Hex } from "../src/source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { canonicalizePut } from "../src/push.ts";
@@ -168,9 +169,10 @@ describe("put and remove", () => {
     const image = t.mock.method(embedder, "embedImages");
     assert.deepEqual(await index.patch(["a", "missing", "a"], { access: "private" }), {
       patched: 1,
+      queued: 0,
     });
     const selector = { filter: [{ field: "access", op: "=" as const, value: "private" }] };
-    assert.deepEqual(await index.patch(selector, { rating: 4 }), { patched: 1 });
+    assert.deepEqual(await index.patch(selector, { rating: 4 }), { patched: 1, queued: 0 });
     assert.equal(text.mock.callCount(), 0);
     assert.equal(image.mock.callCount(), 0);
     assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "private", rating: 4 });
@@ -195,16 +197,16 @@ describe("put and remove", () => {
           version: "1",
           content: {
             sha256: "a",
-            views: [{ kind: "text", view: "main", sha256: "a", text: "lantern" }],
+            views: [{ kind: "text", view: "main", sha256: sha256Hex("lantern"), text: "lantern" }],
           },
         },
       ],
     });
     const selector = { filter: [{ field: "access", op: "=" as const, value: "private" }] };
-    assert.deepEqual(await index.patch("a", { access: "private" }), { patched: 1 });
-    assert.deepEqual(await index.remove(selector), { removed: 0 });
+    assert.deepEqual(await index.patch("a", { access: "private" }), { patched: 1, queued: 0 });
+    assert.equal((await index.remove(selector)).removed, 0);
     await assert.rejects(index.remove("a"), code("conflict", "archive"));
-    assert.deepEqual(await index.patch(selector, { access: "public" }), { patched: 1 });
+    assert.deepEqual(await index.patch(selector, { access: "public" }), { patched: 1, queued: 0 });
     assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "public" });
     assert.equal((await index.find({ words: "lantern" })).hits[0]?.provenance.origin, "archive");
   });
@@ -244,11 +246,14 @@ describe("put and remove", () => {
         await work(true);
       };
       if (operation === "patch") {
-        assert.deepEqual(await index.patch(selector, { access: "hidden" }), { patched: 1 });
+        assert.deepEqual(await index.patch(selector, { access: "hidden" }), {
+          patched: 1,
+          queued: 0,
+        });
         assert.deepEqual((await index.get({ id: "b" }))?.fields, { access: "hidden" });
         assert.equal((await store.sourcesByPaths("default", ["b"]))[0]?.version, "newer");
       } else {
-        assert.deepEqual(await index.remove(selector), { removed: 1 });
+        assert.equal((await index.remove(selector)).removed, 1);
         assert.equal(await index.get({ id: "b" }), null);
       }
       assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "private" });
@@ -271,15 +276,13 @@ describe("put and remove", () => {
     await assert.rejects(index.remove(unknown), code("invalid_input"));
     await assert.rejects(index.patch(unknown, { rating: 2 }), code("invalid_input"));
     await assert.rejects(index.remove({ filter: [] }), code("invalid_input"));
-    assert.deepEqual(
-      await index.remove({
-        filter: [
-          { field: "access", op: "!=", value: "public" },
-          { field: "rating", op: "<", value: 2 },
-        ],
-      }),
-      { removed: 2 },
-    );
+    const { removed } = await index.remove({
+      filter: [
+        { field: "access", op: "!=", value: "public" },
+        { field: "rating", op: "<", value: 2 },
+      ],
+    });
+    assert.equal(removed, 2);
     assert.deepEqual(
       (await index.list()).documents.map((d) => d.id),
       ["b", "c", "d"],
@@ -292,10 +295,10 @@ describe("put and remove", () => {
       { id: "a", markdown: "lantern porch" },
       { id: "b", markdown: "crystal cave" },
     ]);
-    assert.deepEqual(await index.remove("a"), { removed: 1 });
+    assert.equal((await index.remove("a")).removed, 1);
     assert.equal((await index.status()).documents, 1);
     assert.ok(!(await index.find({ words: "lantern" })).hits.some((h) => h.id === "a"));
-    assert.deepEqual(await index.remove(["nope", "zip"]), { removed: 0 });
+    assert.equal((await index.remove(["nope", "zip"])).removed, 0);
   });
 
   it("refuses a media type it cannot read and accepts image and audio", async () => {
@@ -446,6 +449,25 @@ describe("put and remove", () => {
       code("invalid_input"),
     );
     await index.put({ id: "a", markdown: "x", collection: "mine" });
+  });
+
+  it("keeps the data of a picture in Markdown out of the text, and indexes the picture", async () => {
+    const data = Buffer.from("a red card").toString("base64");
+    const { loaded } = await canonicalizePut(
+      { id: "a", markdown: `The lantern.\n\n![A card](data:image/png;base64,${data})\n` },
+      FOLDER_FIELDS,
+    );
+    const [text, image] = ["text", "image"].map((kind) =>
+      loaded.views.filter((view) => view.kind === kind),
+    );
+    assert.deepEqual(
+      text!.map((view) => view.text),
+      ["The lantern.\n\n![A card](image1.png)"],
+    );
+    assert.deepEqual(
+      image!.map((view) => Buffer.from(view.image!).toString()),
+      ["a red card"],
+    );
   });
 
   it("makes anchored hits of a canonical document", async () => {

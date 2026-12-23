@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import type { RemovalStatus } from "./removal.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
 import {
@@ -21,6 +22,7 @@ import type {
   Example,
   FindQuery,
   FindResult,
+  SpaceLeftOut,
   HeldViewsRequest,
   HeldViewsResult,
   Index,
@@ -32,6 +34,7 @@ import type {
   PutOptions,
   PutWritten,
   RemoveResult,
+  RemoveSelector,
   SpaceDescription,
   StatusOptions,
 } from "./contract.ts";
@@ -63,13 +66,16 @@ import {
   fromBase64,
 } from "./contract.ts";
 import {
+  cacheKey,
   type Embedder,
   type EmbedderInput,
   hostedOf,
   indexedInputs,
   inputsOf,
   passageModelOf,
+  paidWords,
 } from "./embedder.ts";
+import { meets, patchIndexed } from "./edits.ts";
 import { damaged, GroveIndexError } from "./errors.ts";
 import { unsupportedFormat } from "./index-format.ts";
 import { mediaSeconds } from "./hosted/media.ts";
@@ -79,7 +85,8 @@ import {
   deepRankedLists,
   documentOf,
   fuseInputs,
-  hitRow,
+  hitRows,
+  readRows,
   leading,
   named,
   namesOf,
@@ -100,7 +107,6 @@ import {
 import {
   sourceBatches,
   sourceChanges,
-  embedderKey,
   modalityOf,
   type Changes,
   heardBy,
@@ -110,10 +116,12 @@ import {
   publishCheckpoint,
   SOURCE_BATCH,
   recordQueryTerms,
+  spacesNeedingTerms,
   TEXT_VIEW,
   VECTOR_TAG,
 } from "./indexer.ts";
 import type { IngestJobs, JobOptions } from "./ingest-jobs.ts";
+import type { IngestItem, QueuedFields } from "./ingest-ledger.ts";
 import { LanceStore } from "./lance-store.ts";
 import { canonicalizePut, DEFAULT_BODY_LIMIT, readPut } from "./push.ts";
 import { openStore, storeLocation, type StoreSpec } from "./open-store.ts";
@@ -136,10 +144,12 @@ import { filterTerm } from "./wire.ts";
 import {
   readForWrite,
   writeBatch,
+  type EraseOptions,
   type FieldValue,
   type SourceRow,
   type Fields,
   type FilterTerm,
+  type Scalar,
   type Hit,
   type Row,
   type Store,
@@ -160,6 +170,8 @@ export interface LocalIndexOptions {
   collection?: string;
   /** The image-text space: the first of the index's spaces. */
   embedder: Embedder;
+  /** Whether a find whose query leaves `embedQuery` out embeds its words in hosted spaces; true when absent. */
+  embedWords?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
   /** Rescore the leading fused documents for local words-only queries. */
@@ -191,7 +203,9 @@ export interface LocalIndexOptions {
   importLance?: SearchIndexOptions["importLance"];
 }
 
-const isFilter = (s: DocumentSelector): s is { filter: FilterTerm[] } =>
+const isAll = (s: RemoveSelector): s is { all: true } =>
+  typeof s === "object" && "all" in s && s.all === true;
+const isFilter = (s: RemoveSelector): s is { filter: FilterTerm[] } =>
   typeof s !== "string" && !Array.isArray(s);
 
 const isStore = (s: StoreSpec | Store): s is Store =>
@@ -311,6 +325,11 @@ export class LocalIndex implements Index {
         spaces: encoders.map((space) => space.id),
       });
     }
+    if (o.collection !== undefined && !o.collection.isWellFormed())
+      throw invalid("The collection name is not well-formed text.", {});
+    // A cached vector's key begins with "/" and its collection.
+    const rooted = [o.embedder, ...(o.spaces ?? [])].find(({ id }) => id.startsWith("/"));
+    if (rooted) throw invalid('An embedder id must not begin with "/".', { id: rooted.id });
     const spec = o.store ?? { dir: o.dir };
     const store = isStore(spec)
       ? spec
@@ -401,6 +420,7 @@ export class LocalIndex implements Index {
       return {
         ...this.identity(e),
         inputs: [...indexedInputs(e, this.spaces)],
+        ...(e.localQueries === true && { localQueries: true as const }),
         ...(hosted && {
           hosted: {
             ...hosted,
@@ -485,6 +505,18 @@ export class LocalIndex implements Index {
           const seconds = mediaSeconds(fromBase64(v[kind]));
           if (seconds !== undefined) view.seconds = seconds;
         }
+        // What is cached under a hash is what has that hash.
+        const sent =
+          kind === "text"
+            ? (v.plain ?? v.text ?? "")
+            : withImages && v[kind] !== undefined
+              ? fromBase64(v[kind])
+              : undefined;
+        if (sent !== undefined && sha256Hex(sent) !== v.sha256)
+          throw invalid(`View "${v.view}" of "${id}" does not match its sha256.`, {
+            id,
+            view: v.view,
+          });
         if (kind === "text") {
           view.text = v.text ?? "";
           if (v.plain !== undefined) view.plain = v.plain;
@@ -565,7 +597,12 @@ export class LocalIndex implements Index {
         changes.stale.filter((d) => contents.get(d.id) !== undefined).map((d) => d.id),
       );
       if (stats.written + stats.removed > 0) await this.store.optimize();
-      await this.store.erase?.({ removed: stats.removed > 0, now: req.rebuild === true });
+      // The vectors a paid rebuild needs again are kept until every document is back.
+      await this.tidyAfterWrite({
+        removed: stats.removed > 0,
+        now: req.rebuild === true && !this.spaces.some((e) => e.paid === true),
+        built: needed.length === 0,
+      });
       return {
         needed,
         ...(unread.length > 0 && { unread }),
@@ -663,7 +700,7 @@ export class LocalIndex implements Index {
     const add = (space: string, sha256: string, view: string, vec: number[]) => {
       const e = this.spaces.find((x) => x.id === space);
       if (e === undefined) return;
-      const key = embedderKey(e);
+      const key = cacheKey(this.collection, e);
       rows.set(key, [...(rows.get(key) ?? []), { sha256, view, vec: Float32Array.from(vec) }]);
     };
     for (const d of req.documents) {
@@ -705,7 +742,7 @@ export class LocalIndex implements Index {
     for (const space of taking) {
       checkDeadline();
       const hits = await this.store.cachedVectors(
-        embedderKey(space),
+        cacheKey(this.collection, space),
         hashes.map((sha256) => ({ sha256, view: VECTOR_TAG[kind] })),
       );
       const here = new Set(hits.map((h) => h.sha256));
@@ -729,7 +766,7 @@ export class LocalIndex implements Index {
         const modality = modalityOf(v.kind);
         if (modality === "text" || v[modality] !== undefined) continue;
         for (const space of this.spaces.filter((e) => inputsOf(e).includes(modality))) {
-          const [hit] = await store.cachedVectors(embedderKey(space), [
+          const [hit] = await store.cachedVectors(cacheKey(this.collection, space), [
             { sha256: v.sha256, view: VECTOR_TAG[modality] },
           ]);
           if (!hit) {
@@ -950,6 +987,7 @@ export class LocalIndex implements Index {
     position: number,
     embedQuery: boolean,
     filter: FilterTerm[],
+    left?: Map<string, SpaceLeftOut>,
   ): Promise<ExampleVector[]> {
     const spaces = "vector" in ex ? [this.spaceNamed(ex.space)] : this.spaces;
     const out: ExampleVector[] = [];
@@ -957,6 +995,14 @@ export class LocalIndex implements Index {
       checkDeadline();
       const value = await this.vectorIn(ex, space, embedQuery, filter);
       if (value !== null) out.push({ space: space.id, value, example: position });
+      else if (!embedQuery && space.paid === true && ("image" in ex || "audio" in ex)) {
+        if (inputsOf(space).includes("image" in ex ? "image" : "audio"))
+          left?.set(`${space.id}\0example`, {
+            space: space.id,
+            input: "example",
+            reason: "not_asked",
+          });
+      }
     }
     if (out.length > 0) return out;
     const media = "image" in ex ? "image" : "audio" in ex ? "audio" : undefined;
@@ -982,15 +1028,23 @@ export class LocalIndex implements Index {
     ];
   }
 
+  /**
+   * The terms as a store can compare them: a term on an ordered version names the values it allows
+   * among the matching rows. The store still checks each row's own value as it reads it.
+   */
   private async storeTerms(q: Pick<FindQuery, "filter" | "where">): Promise<FilterTerm[]> {
     const filter = await this.terms(q);
     const fields = this.o.fields;
-    if (!filter.some((term) => versionOrder(term, fields))) return filter;
-    const keys: string[] = [];
-    for await (const page of namesOf({ store: this.store, filter }, fields)) {
-      for (const { key } of page) keys.push(key);
-    }
-    return [{ field: "key", op: "in", value: keys }];
+    const allowed = new Map<FilterTerm, Set<Scalar>>();
+    for (const term of filter) if (versionOrder(term, fields)) allowed.set(term, new Set());
+    if (allowed.size === 0) return filter;
+    for await (const page of pages({ store: this.store, filter }, fields))
+      for (const { row } of page)
+        for (const [{ field }, values] of allowed) values.add(row.fields[field] as Scalar);
+    return filter.map((term) => {
+      const values = allowed.get(term);
+      return values ? { ...term, op: "in" as const, value: [...values] } : term;
+    });
   }
 
   async get(request: GetRequest): Promise<StoredDocument | null> {
@@ -999,7 +1053,7 @@ export class LocalIndex implements Index {
       const filter: FilterTerm[] = [...(request.filter ?? []), { field: "id", op: "=", value: id }];
       const [found] = (await this.readList({ where, filter, limit: 1 })).documents;
       if (!found || text === undefined) return found ?? null;
-      const terms = await this.storeTerms({ where, filter });
+      const terms = await this.terms({ where, filter });
       checkDeadline();
       const rows = await textRows(this.store, { tree: this.collection, id }, this.o.fields, terms);
       checkDeadline();
@@ -1024,7 +1078,7 @@ export class LocalIndex implements Index {
     ) {
       throw invalid("Expected a non-negative offset and a limit from 1 to 1000.");
     }
-    const filter = await this.storeTerms(request);
+    const filter = await this.terms(request);
     checkDeadline();
     const asked = { store: this.store, filter };
     const found = await leading(asked, this.o.fields);
@@ -1083,9 +1137,26 @@ export class LocalIndex implements Index {
     checkDeadline();
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
+    const left = new Map<string, SpaceLeftOut>();
     if (words !== "" && mode !== "keyword") {
-      const free = this.spaces.filter((e) => e.paid !== true || q.embedQuery === true);
-      await this.recordQueryTerms(free);
+      const paid = this.spaces.filter(paidWords);
+      const asked =
+        q.embedQuery === true || (q.embedQuery === undefined && this.o.embedWords !== false);
+      const reason = q.embedQuery === false ? "query" : "setting";
+      let skipped: Embedder[] = asked ? [] : paid;
+      let skipReason: SpaceLeftOut["reason"] = reason;
+      let free = this.spaces.filter((e) => !paidWords(e) || asked);
+      if (asked && q.embedQuery !== true && this.o.readOnly === true) {
+        const blocked = await spacesNeedingTerms(this.store, free.filter(paidWords));
+        if (blocked.length > 0) {
+          skipped = blocked;
+          skipReason = "read_only";
+          free = free.filter((e) => !blocked.includes(e));
+        }
+      }
+      for (const e of skipped)
+        left.set(`${e.id}\0words`, { space: e.id, input: "words", reason: skipReason });
+      await this.recordQueryTerms(free.filter(paidWords));
       checkDeadline();
       const embedded = await staged("embed", () =>
         Promise.all(
@@ -1109,7 +1180,13 @@ export class LocalIndex implements Index {
         await staged("embed", () =>
           Promise.all(
             examples.map((ex, i) =>
-              this.exampleVectors(ex, q.merge?.examples[i] ?? i, q.embedQuery === true, access),
+              this.exampleVectors(
+                ex,
+                q.merge?.examples[i] ?? i,
+                q.embedQuery === true,
+                access,
+                left,
+              ),
             ),
           ),
         )
@@ -1201,23 +1278,39 @@ export class LocalIndex implements Index {
     const resolved = new Map<Hit, Hit["row"]>();
     let reranked: FindResult["reranked"];
     if (classify) {
-      const groups = await staged("rows", () =>
-        Promise.all(
-          documents.slice(0, reads).map(async (hit) => {
-            const row = await hitRow([this.store], hit.row);
-            const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
-            const more = bestWithin(own, perDocument)
-              .map((h) => h.row)
-              .filter((r) => r.key !== row.key && r.text !== undefined)
-              .slice(0, perDocument - 1);
-            return [row, ...more].map((row, i) => {
-              const own = i === 0 ? hit : { ...hit, row };
-              resolved.set(own, row);
-              return { hit: own, media: row.viewKind, text: row.text };
-            });
-          }),
-        ),
-      );
+      const groups = await staged("rows", async () => {
+        const ranked = documents.slice(0, reads);
+        const others = ranked.map((hit) => {
+          const own = lists.map((list) => list.filter((h) => documentOf(h) === documentOf(hit)));
+          return bestWithin(own, perDocument)
+            .map((h) => h.row)
+            .filter((row) => row.key !== hit.row.key);
+        });
+        const [rows, passages] = await Promise.all([
+          hitRows(
+            asked,
+            ranked.map((hit) => hit.row),
+            fields,
+          ),
+          readRows(asked, others.flat(), fields),
+        ]);
+        const byKey = new Map(passages.flatMap((row) => (row ? [[row.key, row]] : [])));
+        const read = ranked.flatMap((hit, i) => {
+          const row = rows[i];
+          const more = others[i]!.flatMap((name) => byKey.get(name.key) ?? []);
+          return row ? [{ hit, row, more }] : [];
+        });
+        // A document that is gone since it was ranked gives its place to the next.
+        documents.splice(0, ranked.length, ...read.map(({ hit }) => hit));
+        return read.map(({ hit, row, more }) => {
+          const texts = more.filter((r) => r.text !== undefined).slice(0, perDocument - 1);
+          return [row, ...texts].map((row, i) => {
+            const own = i === 0 ? hit : { ...hit, row };
+            resolved.set(own, row);
+            return { hit: own, media: row.viewKind, text: row.text };
+          });
+        });
+      });
       checkDeadline();
       if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
         try {
@@ -1237,12 +1330,24 @@ export class LocalIndex implements Index {
     }
     const { hits: top, ...continuation } = page.slice(documents);
     const overlaps = this.passageModel !== undefined;
+    // The whole text of a hit is wider than its view, but never than what the caller may read.
+    const readable = terms.filter((term) => term.access || term.field !== "view");
     checkDeadline();
-    const hits = await staged("rows", () =>
-      Promise.all(
-        top.map(async (candidate, i): Promise<IndexHit> => {
+    const hits = await staged("rows", async () => {
+      const unread = top.filter((hit) => !resolved.has(hit));
+      const rows = await hitRows(
+        asked,
+        unread.map((hit) => hit.row),
+        fields,
+      );
+      unread.forEach((hit, i) => {
+        if (rows[i]) resolved.set(hit, rows[i]);
+      });
+      const there = top.filter((hit) => resolved.has(hit));
+      return Promise.all(
+        there.map(async (candidate, i): Promise<IndexHit> => {
           const { score } = candidate;
-          const row = resolved.get(candidate) ?? (await hitRow([this.store], candidate.row));
+          const row = resolved.get(candidate)!;
           checkDeadline();
           const hit: IndexHit = {
             collection: this.collection,
@@ -1279,21 +1384,21 @@ export class LocalIndex implements Index {
               });
             }
             if (q.context) {
-              const rows = await textRows(this.store, row, fields);
+              const rows = await textRows(this.store, row, fields, readable);
               const best = matched.slice(0, CONTEXT_PASSAGES).map((h) => h.row);
               const context = contextOf(rows, best, words, q.context, overlaps);
               if (context.length > 0) hit.context = context;
             }
           }
           if (q.include?.includes("documentText")) {
-            const documentText = await wholeText(this.store, row, fields, overlaps);
+            const documentText = await wholeText(this.store, row, fields, readable, overlaps);
             if (documentText !== undefined) hit.documentText = documentText;
           }
           if (row.metadata !== undefined) hit.metadata = row.metadata;
           return hit;
         }),
-      ),
-    );
+      );
+    });
     const fresh = await freshness;
     // A build that never finished still holds what a source wrote; `put` alone writes none.
     const fromSource = !fresh && builtFrom === null && (await this.fromElsewhere());
@@ -1307,6 +1412,7 @@ export class LocalIndex implements Index {
       }),
       hits,
       ...(reranked && { reranked }),
+      ...(left.size > 0 && { spacesLeftOut: [...left.values()] }),
       fresh,
       indexes: [
         {
@@ -1405,8 +1511,7 @@ export class LocalIndex implements Index {
         partly: unread,
       });
       await this.supersede(docs.map((d) => d.id));
-      if (stats.written > 0) await this.store.optimize();
-      await this.store.erase?.({});
+      await this.upkeep(stats.written > 0);
       return {
         writtenIds: docs.filter((d) => stale.has(d.id)).map((d) => d.id),
         unchangedIds: docs.filter((d) => !stale.has(d.id)).map((d) => d.id),
@@ -1422,7 +1527,7 @@ export class LocalIndex implements Index {
   }
 
   private async selectDocuments(
-    selector: DocumentSelector,
+    selector: RemoveSelector,
     remove: boolean,
     candidates?: string[],
   ): Promise<SourceRow[]> {
@@ -1433,8 +1538,16 @@ export class LocalIndex implements Index {
         if (typeof id !== "string") throw invalid("Expected a document id.");
         wanted.add(id);
       }
+    } else if (remove && isAll(selector)) {
+      // Everything goes, whoever added it.
+      const rows = await this.store.sources(this.collection);
+      const among = candidates && new Set(candidates);
+      return among ? rows.filter((row) => among.has(row.path)) : rows;
     } else {
-      const parsed = filterTerm.array().min(1).safeParse(selector?.filter);
+      const parsed = filterTerm
+        .array()
+        .min(1)
+        .safeParse(isFilter(selector) ? selector.filter : undefined);
       if (!parsed.success || "ids" in selector) throw invalid("Expected ids or a nonempty filter.");
       for (const { field } of parsed.data) {
         if (!Object.hasOwn(this.o.fields, field))
@@ -1490,75 +1603,182 @@ export class LocalIndex implements Index {
       if (!matchesFieldType(value, this.o.fields[field]))
         throw invalid(`Invalid or undeclared field "${field}".`, { field });
     }
-    return { patched: await this.mutateDocuments(selector, fields) };
+    const { changed, queued } = await this.mutateDocuments(selector, fields);
+    return { patched: changed, queued };
   }
 
-  async remove(selector: DocumentSelector): Promise<RemoveResult> {
+  async remove(selector: RemoveSelector): Promise<RemoveResult> {
     if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
-    return { removed: await this.mutateDocuments(selector) };
+    const { changed, queued } = await this.mutateDocuments(selector);
+    return { removed: changed, queued, at: new Date().toISOString() };
+  }
+
+  /**
+   * Finishes what earlier removals still have to do, and says whether every copy is gone. A server
+   * does this on its own. With `now` it does not wait for searches that are still running, which
+   * may fail.
+   */
+  async finishRemoval(options: { now?: boolean } = {}): Promise<RemovalStatus> {
+    if (this.o.readOnly) throw invalid("This index is read-only and never writes.");
+    const due = await this.store.eraseDue?.();
+    if (!due && !options.now) return this.removal();
+    const lock = await this.engine.acquireWriter();
+    try {
+      // The files of a removal are replaced first, and deleted at the next look.
+      const status = await this.tidy(options);
+      return options.now && !status.complete ? await this.tidy(options) : status;
+    } finally {
+      await lock.release();
+    }
+  }
+
+  /** Set by a server that calls `tend` after each write to a bucket, so that the write is answered first. */
+  afterWrite?: () => void;
+
+  /** Whether a server does the upkeep after the answer. It is told that there is some when `changed`. */
+  private tendsLater(changed: boolean): boolean {
+    if (!this.afterWrite || !this.leasedStore) return false;
+    if (changed) {
+      this.leasedStore.tendSoon();
+      this.afterWrite();
+    }
+    return true;
+  }
+
+  /** Called with the writer held. */
+  private async upkeep(changed: boolean, o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
+    if (this.tendsLater(changed)) return;
+    if (changed) await this.store.optimize();
+    await this.tidyAfterWrite(o);
+  }
+
+  /**
+   * A server's upkeep between writes: with `written` it merges small files and extends the indexes,
+   * else it goes on with removals and old versions. Stops between two tables when `pause` says so,
+   * and answers whether some is left to do.
+   */
+  async tend(o: { written?: boolean; pause: () => boolean }): Promise<boolean> {
+    const { store } = this;
+    if (!(store instanceof LanceStore) || !(o.written || (await store.eraseDue()))) return false;
+    const lock = await this.engine.acquireWriter();
+    try {
+      if (o.written) return await store.upkeep(o.pause);
+      await this.tidy({ pause: o.pause });
+      return store.pruningLeft;
+    } finally {
+      await lock.release();
+    }
+  }
+
+  private async removal(): Promise<RemovalStatus> {
+    return (await this.store.removal?.()) ?? { complete: true };
+  }
+
+  /**
+   * The write before it stands, so what goes wrong here does not fail it: `status().removal` still
+   * says that copies are left, and the next look or `finishRemoval` goes on.
+   */
+  private async tidyAfterWrite(o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
+    await this.tidy(o).catch(() => {});
+  }
+
+  /** Called with the writer held. */
+  private async tidy(o: Omit<EraseOptions, "sweep"> = {}): Promise<RemovalStatus> {
+    const { store } = this;
+    if (!(store instanceof LanceStore)) return { complete: true };
+    return store.erase({
+      ...o,
+      sweep: async (cutoff, removedAt) => {
+        const [{ sweepIngest }, { files }] = await Promise.all([
+          import("./ingest-sweep.ts"),
+          this.queue(),
+        ]);
+        return sweepIngest(store, files, cutoff, removedAt);
+      },
+    });
+  }
+
+  /**
+   * The indexed documents a write is for, and the open items of jobs that hold such a document. An
+   * item is judged by what was sent with it, and the write comes after it.
+   */
+  private async selectWrites(
+    selector: RemoveSelector,
+    remove: boolean,
+    candidates?: string[],
+  ): Promise<{ rows: SourceRow[]; items: IngestItem[] }> {
+    const rows = await this.selectDocuments(selector, remove, candidates);
+    // A removal by id, or of all, withdraws items whether or not it can say what they hold.
+    if (!(this.store instanceof LanceStore) || (remove && (isAll(selector) || !isFilter(selector))))
+      return { rows, items: [] };
+    const { IngestLedger } = await import("./ingest-ledger.ts");
+    const ids = isFilter(selector) ? candidates : (candidates ?? [selector as string[]].flat());
+    const open = await new IngestLedger(this.store).open(this.collection, ids && { ids });
+    const items = open.filter(({ operation, details }) => {
+      const { origin, fields } = (details as { input: QueuedFields }).input;
+      if (operation !== "put" || (remove && origin !== PUSH_ORIGIN)) return false;
+      if (!isFilter(selector)) return true;
+      return !!fields && meets(fields, selector.filter, this.o.fields);
+    });
+    if (!remove) return { rows, items };
+    // A document whose last write goes is gone, whatever the version before it held.
+    const last = new Map(open.map(({ id, sequence }) => [id, sequence]));
+    const listed = new Set(rows.map(({ path }) => path));
+    const gone = items.filter(
+      (item) => last.get(item.id) === item.sequence && !listed.has(item.id),
+    );
+    for await (const { held } of sourceBatches(this.store, this.collection, gone, ({ id }) => id))
+      rows.push(...[...held.values()].filter(({ origin }) => origin === PUSH_ORIGIN));
+    return { rows, items };
   }
 
   private async mutateDocuments(
-    selector: DocumentSelector,
+    selector: RemoveSelector,
     fields?: Record<string, FieldValue>,
-  ): Promise<number> {
+  ): Promise<{ changed: number; queued: number }> {
     const lock = await this.engine.acquireWriter();
     try {
-      const selected = await readForWrite(this.store, () =>
-        this.selectDocuments(selector, !fields),
-      );
-      if (selected.length === 0) await this.engine.assertNotElsewhere();
+      const selected = await readForWrite(this.store, () => this.selectWrites(selector, !fields));
+      const ids = [
+        ...new Set([
+          ...selected.rows.map(({ path }) => path),
+          ...selected.items.map(({ id }) => id),
+        ]),
+      ];
+      if (ids.length === 0) await this.engine.assertNotElsewhere();
+      const { IngestLedger } = await import("./ingest-ledger.ts");
       let changed = 0;
-      for (let i = 0; i < selected.length; i += SOURCE_BATCH) {
-        await publishCheckpoint(
-          i,
-          Math.min(i + SOURCE_BATCH, selected.length),
-          async (from, end) => {
-            let batch = selected.slice(from, end);
-            await writeBatch(this.store, async (recovered) => {
-              // Another writer may have changed both the match and its source since preflight.
-              if (recovered) {
-                batch = await this.selectDocuments(
-                  selector,
-                  !fields,
-                  batch.map((row) => row.path),
-                );
-              }
-              if (!batch.length) return;
-              const paths = batch.map((row) => row.path);
-              if (!fields) {
-                await this.store.removePaths(this.collection, paths);
-                await this.store.removeSources(this.collection, paths);
-                return;
-              }
-              const filter: FilterTerm[] = [
-                { field: "tree", op: "=", value: this.collection },
-                { field: "id", op: "in", value: paths },
-              ];
-              // The old digest includes the original fields. A subsequent put or sync must recheck them.
-              await this.store.putSources(
-                batch.map((source) => ({ ...source, meta: markOf(source.meta) })),
-              );
-              for await (const page of pages({ store: this.store, filter }, this.o.fields, {
-                vectors: true,
-              })) {
-                await this.store.upsert(
-                  page.map(({ row }) => ({
-                    ...(row as Row),
-                    fields: { ...row.fields, ...fields },
-                  })),
-                );
-              }
-            });
-            changed += batch.length;
-          },
-        );
+      let queued = 0;
+      for (let i = 0; i < ids.length; i += SOURCE_BATCH) {
+        await publishCheckpoint(i, Math.min(i + SOURCE_BATCH, ids.length), async (from, end) => {
+          const part = new Set(ids.slice(from, end));
+          let rows = selected.rows.filter(({ path }) => part.has(path));
+          let items = selected.items.filter(({ id }) => part.has(id));
+          await writeBatch(this.store, async (recovered) => {
+            // Another writer may have changed both the match and its source since preflight.
+            if (recovered)
+              ({ rows, items } = await this.selectWrites(selector, !fields, [...part]));
+            if (rows.length && !fields) {
+              const paths = rows.map((row) => row.path);
+              await this.store.removePaths(this.collection, paths);
+              await this.store.removeSources(this.collection, paths);
+            } else if (rows.length && fields)
+              await patchIndexed(this.store, this.collection, rows, fields, this.o.fields);
+            // In the same batch: a job would bring back what only one of the two had changed.
+            if (this.store instanceof LanceStore)
+              await new IngestLedger(this.store).amend(items, fields);
+          });
+          changed += rows.length;
+          queued += new Set(items.map(({ id }) => id)).size;
+        });
       }
+      if (queued) (await this.opened)?.stir();
       // A removal also withdraws a document a job has yet to index.
-      if (!fields && !isFilter(selector)) await this.supersede([selector].flat());
-      if (changed) await this.store.optimize();
-      await this.store.erase?.({ removed: !fields && changed > 0 });
-      return changed;
+      if (!fields && isAll(selector)) queued += await this.supersedeAll();
+      else if (!fields && !isFilter(selector))
+        queued += await this.supersede([selector as string[]].flat());
+      await this.upkeep(changed > 0, { removed: !fields && changed + queued > 0 });
+      return { changed, queued };
     } finally {
       await lock.release();
     }
@@ -1615,6 +1835,7 @@ export class LocalIndex implements Index {
           ? null
           : { id: recorded.id, revision: recorded.revision, dimension: recorded.dimension },
       documents: engine.files,
+      removal: await this.removal(),
       builtFrom: engine.builtFrom,
       fresh: this.o.source === undefined ? await this.fresh() : engine.fresh,
       ...(engine.heardOtherwise && { heardOtherwise: engine.heardOtherwise }),
@@ -1634,10 +1855,21 @@ export class LocalIndex implements Index {
   }
 
   /** A write outside a job comes after everything jobs have yet to index for the same documents. */
-  private async supersede(ids: string[]): Promise<void> {
-    if (!(this.store instanceof LanceStore) || !ids.length) return;
+  private async supersede(ids: string[]): Promise<number> {
+    if (!(this.store instanceof LanceStore) || !ids.length) return 0;
     const { IngestLedger } = await import("./ingest-ledger.ts");
-    await new IngestLedger(this.store).supersede(this.collection, ids);
+    const queued = await new IngestLedger(this.store).supersede(this.collection, ids);
+    (await this.opened)?.stir();
+    return queued;
+  }
+
+  private async supersedeAll(): Promise<number> {
+    if (!(this.store instanceof LanceStore)) return 0;
+    const { IngestLedger } = await import("./ingest-ledger.ts");
+    const queued = await new IngestLedger(this.store).supersedeAll(this.collection);
+    (await this.opened)?.stir();
+    await this.store.clearBuiltFrom(this.collection);
+    return queued;
   }
 
   /**
@@ -1708,6 +1940,9 @@ export class LocalIndex implements Index {
         },
         assertSameEmbedder: () => this.engine.assertSameEmbedder(),
         startOver: (origin) => startOver(store, this.spaces, this.collection, origin),
+        upkeep: async (done) => {
+          if (!this.tendsLater(true) && done) await store.optimize();
+        },
         originOf: (request) => this.originOf(request),
         checkSync: (request) => {
           this.documents(request);

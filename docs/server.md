@@ -35,7 +35,7 @@ A collection the server opens declares the built-in fields, such as `title`, `fo
 }
 ```
 
-Documents can then carry them, and filters, [access filters](access.md) and `patch` can use them. A built-in field keeps its type. The collection keeps the declaration it was indexed with: to add or change a field later, serve a new collection and put the documents into it. An entry the server does not know stops the start.
+Documents can then carry them, and filters, [access filters](access.md) and `patch` can use them. A built-in field keeps its type. You can [add a field later](concepts.md#fields): change the file and restart the server. Documents have no value for it until they are put or patched. An entry the server does not know stops the start.
 
 ### From code
 
@@ -82,7 +82,7 @@ A server without a key fails to start with `invalid_input`. There are no account
 
 A hosted space reads its key from the server's environment variable named by `keyEnv` (`--space-key-env`). `describe` shows the variable's name, never the key. A client sends only the server's API key, no vendor key.
 
-Hosted embedders run only when named. A words or example query reaches a hosted space only with `embedQuery` (`--embed-query`), and `example-vector` takes the same `embedQuery` flag. `pending` returns each space's `pixels` and `seconds` and its `price`, and the total, as a local index does. `status` with `checkDrift` has the server re-embed each hosted space's canary.
+Hosted embedders run only when named. A `find` sends its words to a hosted space unless the body says `embedQuery: false` or the server runs with `GROVEINDEX_EMBED_WORDS=false` (`--no-embed-words`); `mode: "keyword"` sends nothing. An example picture or recording is sent only with `embedQuery: true`, otherwise it is found by its content hash among stored vectors, and `example-vector` takes the same `embedQuery` flag. The answer's `spacesLeftOut` is `[{ space, input: "words" | "example", reason }]`, with `reason` `query`, `setting`, `not_asked` or `read_only`. `pending` returns each space's `pixels` and `seconds` and its `price`, and the total, as a local index does. `status` with `checkDrift` has the server re-embed each hosted space's canary.
 
 ## Call it
 
@@ -97,7 +97,7 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
 
 The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`, or `"passages": 3` for up to three [matching passages](concepts.md#passages) of each document, or `"context": 4000` for the [text around the matches](concepts.md#context).
 
-No answer names a file's path. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`.
+No answer names a file's path. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`. A filter compares `uri` and `path` only with `=` and `!=` there.
 
 The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller.
 
@@ -150,9 +150,11 @@ Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: {
 | `maxLikeBytes`       | 8388608 | Total example bytes, including decoded media, UTF-8 strings and vectors |
 | `maxCollections`     |       8 | Collections per `find`                                                  |
 | `maxFilterTerms`     |      64 | Terms in `where` and `filter` together                                  |
+| `maxFilterValues`    |   10000 | Values in the `in` lists of a filter                                    |
+| `maxRankIds`         |    1000 | Ids in one `rank`                                                       |
 | `maxConcurrentReads` |      16 | Reads in progress across the tenant's collections                       |
 
-A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
+The filter caps hold for every read that takes a filter. A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
 
 ## Routes
 
@@ -162,8 +164,8 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | ---------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `find`           | a `FindQuery`                                        | `FindResult`                                                                                 |
 | `put`            | `{ documents, client?, transcriber?, job?, runId? }` | `PutResult`: written (200), or `{ job }` (202) when [queued](#ingest-jobs)                   |
-| `patch`          | `{ ids, fields }` or `{ filter, fields }`            | `{ patched }`                                                                                |
-| `remove`         | `{ ids }` or `{ filter }`                            | `{ removed }`                                                                                |
+| `patch`          | `{ ids, fields }` or `{ filter, fields }`            | `{ patched, queued }`                                                                        |
+| `remove`         | `{ ids }`, `{ filter }` or `{ all: true }`           | `{ removed, queued, at }`                                                                    |
 | `get`            | `{ id, where?, filter?, text? }`                     | Stored document or `null`                                                                    |
 | `list`           | `{ limit?, offset?, where?, filter? }`               | `{ documents, nextOffset? }`                                                                 |
 | `media`          | `{ sha256, filter? }`                                | Raw bytes from the blob source                                                               |
@@ -219,7 +221,7 @@ Each action answers with the new status. A key limited to some collections uses 
 
 A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plus `needed` while content is still wanted); a written answer is 200. Sending the same `runId` and documents again returns the same job while its result stands; a new `runId` runs again, and fetches URLs again. `runId` is not an idempotency key. `requestId` is only the id in the request log and the `X-Request-Id` header. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
 
-The `ingest` table in the store is the queue and the record; no other database or queue service is involved. If a process dies while it works on a document, the next one waits up to 60 seconds for the claim to expire. Set `startServer`'s `jobClaimMs` to change that.
+The `ingest` table in the store is the queue and the record; no other database or queue service is involved. A job's status can be read for at least 30 days after it was sent. If a process dies while it works on a document, the next one waits up to 60 seconds for the claim to expire. Set `startServer`'s `jobClaimMs` to change that.
 
 ## Errors
 
@@ -253,7 +255,7 @@ For example, in a collection with a declared string field `state`, to make all d
 }
 ```
 
-`patch` sets only the declared fields supplied in `fields`, without receiving media, converting or embedding. Send just the selector to `remove`. An undeclared field in a filter or update fails with `invalid_input`.
+`patch` sets only the declared fields supplied in `fields`, without receiving media, converting or embedding. Send just the selector to `remove`, or `{ "all": true }` to remove every document of the collection, whoever added it. [Removed documents](privacy.md#removed-documents) says how to learn when every copy is gone. An undeclared field in a filter or update fails with `invalid_input`.
 
 ## Put and files
 
@@ -277,7 +279,7 @@ FFmpeg may open only files, and only as one of a fixed list of media containers,
 
 HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites](#ffmpeg-sandbox) for built-in document parsing. The server starts a separate non-root Node process for folder media type checks, built-in conversion estimates and built-in GroveConvert conversions, for the files of a folder and for pushed files. Local OCR runs inside the conversion process. The worker gets the input bytes, an empty environment, a private temporary directory and read-only access to its runtime and parser dependencies. Keep secrets outside those directories. The worker has no network access.
 
-Everything done with a pushed document's content up to its passages runs in this sandbox, in one process under the same limits. A file's bytes are converted by GroveConvert and the result cut into passages there. Text sent as `markdown` is read by GroveConvert's Markdown converter and cut there, and a canonical document sent as `document` is checked against the schema and cut there. The sandbox cuts with the index's passage model as the measure: for a local text model it binds the model's folder read-only and loads its tokenizer, hosted embedders count characters and a local endpoint counts bytes, so the passages are the same as those cut in the server's process. An application's own embedder whose passage model does not say what it counts is cut in the server's process. Markdown already extracted from a web page is not converted again. Folder, feed and web sources are still cut in the server's process.
+Everything done with a pushed document's content up to its passages runs in this sandbox, under the same limits. A file has a process of its own. Texts, sent as `markdown` or as a canonical `document`, are read one after the other by a process that stays open between them, so that a short note does not wait for a process to start, which takes about a second. Texts sent at the same time wait their turn. When one takes longer than a process takes to start, the next gets a new process. An open one ends after a minute without a text. When a text runs past its limits, its process is stopped, and the next text gets a new one. A text that took over the open process could read or change the texts that come after it, until the process ends. Give people who do not trust each other a server each. A file's bytes are converted by GroveConvert and the result cut into passages there. Text sent as `markdown` is read by GroveConvert's Markdown converter and cut there, and a canonical document sent as `document` is checked against the schema and cut there. The sandbox cuts with the index's passage model as the measure: for a local text model it binds the model's folder read-only and loads its tokenizer, hosted embedders count characters and a local endpoint counts bytes, so the passages are the same as those cut in the server's process. An application's own embedder whose passage model does not say what it counts is cut in the server's process. Markdown already extracted from a web page is not converted again. Folder, feed and web sources are still cut in the server's process.
 
 Each job has a ten-minute deadline, for reading and cutting together (`documentTimeoutMs` changes it). A document over the limit fails the put with `decode_failed`, as a file does, and the server keeps answering other requests. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
 

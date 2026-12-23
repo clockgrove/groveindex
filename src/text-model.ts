@@ -51,7 +51,7 @@ export async function loadTextModel(
     tjs.AutoModel.from_pretrained(dir, { ...options, device }),
   );
   await session.ready();
-  const bge = id === "bge-small-en-v1.5";
+  const bge = id.startsWith("bge-");
   const e5 = id === "multilingual-e5-small";
   const queryPrefix = bge
     ? "Represent this sentence for searching relevant passages: "

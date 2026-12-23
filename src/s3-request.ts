@@ -1,7 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   type S3Client,
   S3ServiceException,
@@ -97,6 +99,33 @@ export async function readS3Object(
       abortSignal.removeEventListener("abort", abort);
     }
   }, closed);
+}
+
+type Root = { client: S3Client; target: (key: string) => Target };
+
+/** The objects whose keys start with `prefix`, named below the root, and when each was written. */
+export async function* listS3Objects(
+  { client, target }: Root,
+  prefix: string,
+): AsyncIterable<{ key: string; at: number }> {
+  const { Bucket, Key } = target(prefix);
+  const above = Key.length - prefix.length;
+  let ContinuationToken: string | undefined;
+  do {
+    const page = await repeatable((abortSignal) =>
+      client.send(new ListObjectsV2Command({ Bucket, Prefix: Key, ContinuationToken }), {
+        abortSignal,
+      }),
+    );
+    for (const { Key: key, LastModified } of page.Contents ?? [])
+      if (key && LastModified) yield { key: key.slice(above), at: LastModified.getTime() };
+    ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (ContinuationToken);
+}
+
+export async function dropS3Object({ client, target }: Root, key: string): Promise<void> {
+  const command = new DeleteObjectCommand(target(key));
+  await repeatable((abortSignal) => client.send(command, { abortSignal }));
 }
 
 /**

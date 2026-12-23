@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { execFile, spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import { setTimeout as pause } from "node:timers/promises";
+import { promisify } from "node:util";
+import { convert } from "@clockgrove/groveconvert";
+import { readDocument } from "../src/parser.ts";
+import { OpenSandbox, serverScope } from "../src/sandbox.ts";
+
+// CI's `check` job allows the sandbox and sets this, so there it must start.
+const required = process.env.GROVEINDEX_TEST_SANDBOX === "1";
+const starts =
+  spawnSync("unshare", [
+    ...["--user", "--map-current-user", "--net", "bwrap", "--unshare-user", "--disable-userns"],
+    ...["--ro-bind", "/", "/", "true"],
+  ]).status === 0;
+const skip = starts || required ? false : "this machine does not let the sandbox start";
+const read = (markdown: string, id = "note", timeoutMs?: number) =>
+  serverScope(() => readDocument({ markdown }, id), { timeoutMs });
+
+const LONG = "word ".repeat(10_000);
+
+/** Holds the answers to long texts back until `gate` opens, as if each took that long. */
+function hold(t: TestContext) {
+  const gate = Promise.withResolvers<void>();
+  const { ask } = OpenSandbox.prototype;
+  const asked = t.mock.method(
+    OpenSandbox.prototype,
+    "ask",
+    async function (this: OpenSandbox, ...args: Parameters<typeof ask>) {
+      const answer = await ask.apply(this, args);
+      const { text } = args[0] as { text: string };
+      if (text.length >= LONG.length) await gate.promise;
+      // A start, which asks without a text. It takes longer than a short text, however busy the machine is.
+      if (!text) await pause(1_000);
+      return answer;
+    },
+  );
+  return { gate, asked };
+}
+
+test("texts share a sandbox, and one that fails fails alone", { skip }, async (t) => {
+  const { gate, asked } = hold(t);
+  const used = () => new Set(asked.mock.calls.map((call) => call.this)).size;
+  const odd = "a\u2028b\u2029c";
+  const { cut } = await read(`# One\n\nfirst ${odd}`, odd);
+  assert.ok(cut?.views.some((view) => view.text?.includes("first")));
+  assert.ok((await read("second")).cut);
+  assert.equal(used(), 1, "the second text waits for no process");
+
+  await assert.rejects(read("word ".repeat(500_000), "long", 1), {
+    code: "decode_failed",
+    message: /timed out/,
+  });
+  assert.ok((await read("third")).cut);
+  assert.equal(used(), 2, "the one that was stopped is replaced");
+
+  // Its process is gone by the time the next text comes, or goes while it is asked.
+  const last = asked.mock.calls.at(-1)!.this as unknown as { child: { kill(s: string): void } };
+  last.child.kill("SIGKILL");
+  assert.ok((await read("fourth")).cut);
+
+  const before = used();
+  const together = await Promise.all(["a", "b", "c"].map((text) => read(`text ${text}`)));
+  for (const [i, { cut: made }] of together.entries())
+    assert.ok(made?.views.some((view) => view.text?.includes(`text ${"abc"[i]}`)));
+  assert.equal(used(), before, "texts sent together start no process");
+
+  const long = read(LONG, "long");
+  await Promise.all(["d", "e"].map((text) => read(text)));
+  gate.resolve();
+  await long;
+  assert.equal(used(), before + 1, "the texts a long one held up share a new process");
+});
+
+test("a long text that starts the sandbox holds no other up", { skip }, async (t) => {
+  const { gate, asked } = hold(t);
+  // Ends the process an earlier test left open.
+  await assert.rejects(read("word ".repeat(500_000), "ended", 1), { code: "decode_failed" });
+  asked.mock.resetCalls();
+  const long = ["first", "second"].map((id) => read(LONG, id));
+  await read("short");
+  gate.resolve();
+  await Promise.all(long);
+  assert.equal(new Set(asked.mock.calls.map((call) => call.this)).size, 3);
+});
+
+test("a canonical document can be the text that starts the sandbox", { skip }, async () => {
+  // Ends the process an earlier test left open.
+  await assert.rejects(read("word ".repeat(500_000), "ended", 1), { code: "decode_failed" });
+  const canonical = await convert(Buffer.from("A red lantern."), { name: "note.md" });
+  const { cut } = await serverScope(() => readDocument({ canonical }, "note"));
+  assert.ok(cut?.views.some((view) => view.text?.includes("lantern")));
+});
+
+test("an answer never reaches another text", { skip }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "stray-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const open = async (stray: string) => {
+    const worker = join(dir, "worker.mjs");
+    await writeFile(
+      worker,
+      `import { createInterface } from "node:readline";
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      let asked = 0;
+      for await (const line of createInterface({ input: process.stdin })) {
+        const [id, question] = line.split(" ");
+        const text = JSON.parse(Buffer.from(question, "base64").toString());
+        const answer = id + " " + JSON.stringify("answer to " + text) + "\\n";
+        if (++asked === 1) process.stdout.write(answer);
+        else { ${stray} }
+      }`,
+    );
+    return new OpenSandbox(process.execPath, ["/worker.mjs"], {
+      runtime: { files: [[worker, "/worker.mjs"]], links: [] },
+    });
+  };
+  for (const [what, stray] of Object.entries({
+    "a line before its answer": `process.stdout.write("stray\\n"); await wait(100); process.stdout.write(answer);`,
+    "a line with its answer": `process.stdout.write(answer + "stray\\n");`,
+    "a line after its answer": `process.stdout.write(answer); await wait(20); process.stdout.write("stray\\n");`,
+    "an answer to another": `process.stdout.write(answer.replace(id, crypto.randomUUID()));`,
+    "an answer that is no JSON": `process.stdout.write(id + " {\\n");`,
+  })) {
+    const sandbox = await open(stray);
+    assert.equal(await sandbox.ask("A"), "answer to A");
+    const answers = [];
+    for (const text of ["B", "C", "D"]) {
+      const answer = await sandbox.ask(text).catch(() => undefined);
+      assert.ok(answer === undefined || answer === `answer to ${text}`, `${what}: ${answer}`);
+      answers.push(answer);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert.ok(sandbox.closed, `${what} closes it`);
+    assert.equal(answers.at(-1), undefined, what);
+  }
+});
+
+test("an open sandbox does not keep a process alive", { skip, timeout: 60_000 }, async () => {
+  const script = `
+    const { readDocument } = await import("./src/parser.ts");
+    const { serverScope } = await import("./src/sandbox.ts");
+    const { cut } = await serverScope(() => readDocument({ markdown: "text" }, "note"));
+    console.log(cut.views.length);
+  `;
+  const began = Date.now();
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    "--input-type=module",
+    "-e",
+    script,
+  ]);
+  assert.match(stdout, /^\d+\n$/);
+  assert.ok(Date.now() - began < 50_000, "it would close after a minute");
+});

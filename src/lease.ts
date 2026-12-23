@@ -93,6 +93,7 @@ export class S3Lease {
   private readonly root: ReturnType<typeof s3Root>;
   private held?: Held;
   private busy = false;
+  private since = 0;
   private readonly closed = new AbortController();
 
   constructor(
@@ -113,6 +114,11 @@ export class S3Lease {
     this.stepMs = stepMs;
     this.upkeepMs = upkeepMs;
     this.root = s3Root(uri, options);
+  }
+
+  /** Since when, by `performance.now()`, nobody else could write; undefined while others can. */
+  get heldSince(): number | undefined {
+    return this.held && this.remainingMs(this.held.epoch) > 0 ? this.since : undefined;
   }
 
   remainingMs(epoch: number) {
@@ -201,6 +207,7 @@ export class S3Lease {
       if (next.expiresAt - Date.now() <= this.stepMs) throw locked(next.expiresAt);
       this.closed.signal.throwIfAborted();
       this.held = next;
+      this.since = performance.now();
       return next.epoch;
     });
   }

@@ -35,7 +35,15 @@ const SECTIONS: [title: string, places: string[]][] = [
   ["Audio and video", ["media"]],
   [
     "Stores and collections",
-    ["store", "memory-store", "open-store", "collections", "blob-source", "index-format"],
+    [
+      "store",
+      "memory-store",
+      "open-store",
+      "collections",
+      "blob-source",
+      "index-format",
+      "removal",
+    ],
   ],
   ["Web pages", ["web/"]],
   ["Public search", ["public/"]],

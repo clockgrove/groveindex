@@ -343,6 +343,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     convertWith: o.convertWith,
     reranker: o.reranker,
     rerankWith: o.rerankWith,
+    embedWords: o.embedWords,
     keys: config.keys,
     signingKeys: config.signingKeys,
     metricsKeys: config.metricsKeys,
@@ -509,6 +510,10 @@ export function build(io: Io): Command {
     .option(
       "--allow-retention",
       "let hosted embedders and converters send data under their service's own retention terms (retention: provider-terms)",
+    )
+    .option(
+      "--no-embed-words",
+      "never send a search's words to a hosted embedder unless the request asks (--embed-query)",
     )
     .option("--json", "print JSON")
     .exitOverride()
@@ -1025,15 +1030,20 @@ export function build(io: Io): Command {
       .description(
         operation === "patch"
           ? "set declared fields on documents of any origin"
-          : "remove documents you put",
+          : "remove documents you put, or the whole collection",
       )
       .argument("[ids...]", "document ids")
       .option("--where <expr>", "a declared field filter instead of ids (repeatable)", collect);
     if (operation === "patch") command.requiredOption("--fields <json>", "declared fields to set");
+    else command.option("--all", "every document of the collection, indexed files included");
     command.action(
-      async (ids: string[], o: { where?: string[]; fields?: string }, cmd: Command) => {
-        if (ids.length > 0 === (o.where !== undefined))
-          throw invalid("Give either document ids or --where.");
+      async (ids: string[], o: { where?: string[]; fields?: string; all?: true }, cmd: Command) => {
+        if ([ids.length > 0, o.where !== undefined, o.all === true].filter(Boolean).length !== 1)
+          throw invalid(
+            operation === "patch"
+              ? "Give either document ids or --where."
+              : "Give document ids, --where or --all.",
+          );
         const g = globals(cmd);
         const index = await openSurfaceIndex(g);
         try {
@@ -1042,10 +1052,10 @@ export function build(io: Io): Command {
             : ids;
           if (operation === "patch") {
             const r = await index.patch(selector, parseJsonOption("--fields", o.fields));
-            print(g, r, `patched: ${r.patched}`);
+            print(g, r, `patched: ${r.patched}${r.queued ? `, and ${r.queued} still queued` : ""}`);
           } else {
-            const r = await index.remove(selector);
-            print(g, r, `removed: ${r.removed}`);
+            const r = await index.remove(o.all ? { all: true } : selector);
+            print(g, r, `removed: ${r.removed}${r.queued ? `, and ${r.queued} still queued` : ""}`);
           }
         } finally {
           await closeIndex(index);
@@ -1053,6 +1063,21 @@ export function build(io: Io): Command {
       },
     );
   }
+
+  sub("erase")
+    .description("delete every copy of removed documents now, without waiting for running searches")
+    .action(async (_o, cmd: Command) => {
+      const g = globals(cmd);
+      const index = await openSurfaceIndex(g);
+      try {
+        if (!(index instanceof LocalIndex))
+          throw invalid("A server does this on its own; `gidx status` says when it is done.");
+        const r = await index.finishRemoval({ now: true });
+        print(g, r, r.complete ? "every copy is gone" : `copies are left from ${r.since}`);
+      } finally {
+        await closeIndex(index);
+      }
+    });
 
   sub("get")
     .description("read a stored document by id")
@@ -1105,7 +1130,11 @@ export function build(io: Io): Command {
     .option("--limit <n>", "the most hits to return")
     .option("--passages <n>", "print up to this many matching passages per hit, 1 to 20")
     .option("--context <n>", "print up to this many characters of text around each hit's matches")
-    .option("--embed-query", "embed the query with a hosted embedder (sends it to that service)")
+    .option(
+      "--embed-query",
+      "also send an example image or recording to a hosted embedder (the words go by default)",
+    )
+    .option("--no-embed-query", "send nothing of this search to a hosted embedder")
     .action(
       async (
         words: string[],
@@ -1135,11 +1164,11 @@ export function build(io: Io): Command {
           ...(o.limit !== undefined && { limit: parseCount("--limit", o.limit) }),
           ...(o.passages !== undefined && { passages: parseCount("--passages", o.passages) }),
           ...(o.context !== undefined && { context: parseCount("--context", o.context) }),
-          ...(o.embedQuery && { embedQuery: true }),
+          ...(o.embedQuery !== undefined && { embedQuery: o.embedQuery }),
         };
         // a query sent under "provider-terms" is recorded in the index, so the index opens writable
         const index = await openSurfaceIndex(g, {
-          readOnly: !(o.embedQuery === true && g.allowRetention === true),
+          readOnly: !(o.embedQuery !== false && g.allowRetention === true),
         });
         try {
           const r = await index.find(query);
@@ -1162,6 +1191,10 @@ export function build(io: Io): Command {
           // Only an index a source writes to can be brought up to date by `gidx index`.
           if (r.indexes.some((i) => !i.fresh && (i.builtFrom !== null || i.fromSource === true)))
             lines.push("note: the index is stale; run `gidx index`.");
+          for (const s of r.spacesLeftOut ?? [])
+            lines.push(
+              `note: ${s.space} left out of the ${s.input === "words" ? "words" : "example"} (${s.reason})`,
+            );
           print(g, r, lines.join("\n"));
         } finally {
           await closeIndex(index);
@@ -1324,6 +1357,9 @@ export function build(io: Io): Command {
               : []),
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
+            ...(s.removal?.since
+              ? [`copies left of what was removed since ${s.removal.since}`]
+              : []),
             `fresh: ${s.fresh}`,
             ...(s.hidden
               ? [

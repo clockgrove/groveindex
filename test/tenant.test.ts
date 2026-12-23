@@ -5,6 +5,7 @@ import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import type { LanceCommit } from "../src/lance-commit.ts";
 import { LocalIndex } from "../src/local.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -245,13 +246,14 @@ it("batches S3 writes under one lease and passes it between supplied collection 
   const leases = () => puts.filter((p) => p.key.endsWith("lease.json")).map((p) => p.status);
   try {
     const index = tenant.served(first);
-    assert.deepEqual(await Promise.all([index.remove("x"), index.remove("y")]), [
-      { removed: 0 },
-      { removed: 0 },
-    ]);
+    const both = await Promise.all([index.remove("x"), index.remove("y")]);
+    assert.deepEqual(
+      both.map((r) => r.removed),
+      [0, 0],
+    );
     assert.deepEqual(leases(), [200]);
     assert.equal((await tenant.served(second).find({})).fresh, false);
-    assert.deepEqual(await tenant.served(second).remove("z"), { removed: 0 });
+    assert.equal((await tenant.served(second).remove("z")).removed, 0);
     assert.deepEqual(leases(), [200, 200, 200]);
   } finally {
     await tenant.close();
@@ -316,9 +318,160 @@ it("recovers an interrupted reset through a supplied collection with different f
       { code: "unavailable" },
     );
     assert.deepEqual(await writer.builtFrom("first"), saved);
-    assert.deepEqual(await tenant.served(second).remove("absent"), { removed: 0 });
+    assert.equal((await tenant.served(second).remove("absent")).removed, 0);
     assert.equal(await writer.builtFrom("first"), undefined);
   } finally {
     await tenant.close();
   }
+});
+
+it("answers a put in a bucket before its upkeep, and lets a waiting one through", {
+  timeout: 120_000,
+}, async (t) => {
+  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+  const dir = await tempDir("tenant-upkeep");
+  const store = withServerHttp({
+    uri: `s3://${bucket}/index`,
+    options: { endpoint, region },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+  });
+  const open = () =>
+    LocalIndex.open({
+      collection: "notes",
+      dir,
+      store,
+      fields: {},
+      embedder: new ScriptedEmbedder(),
+      source: { list: async () => [], load: async () => assert.fail("empty source") },
+    });
+  const first = await open();
+  const tenant = await Tenant.open({ indexes: [first] });
+  t.after(async () => {
+    first.close();
+    await cleanup(dir);
+  });
+  const index = tenant.served(first);
+  const lance = first.leasedStore!;
+  const optimize = lance.optimize.bind(lance);
+  const gate = Promise.withResolvers<void>();
+  const begun = Promise.withResolvers<void>();
+  let runs = 0;
+  lance.optimize = async () => {
+    runs++;
+    await optimize();
+  };
+  const upkeep = lance.upkeep.bind(lance);
+  lance.upkeep = async (pause) => {
+    runs++;
+    begun.resolve();
+    await gate.promise;
+    return upkeep(pause);
+  };
+  const found = async (query: string) => (await index.find({ words: query })).hits[0]?.id;
+
+  await index.put([{ id: "a", markdown: "red lanterns" }]);
+  assert.equal(await found("lanterns"), "a");
+  await begun.promise;
+  // One that comes during the upkeep waits for it, never beside it.
+  let answered = false;
+  let left = 0;
+  const next = index.put([{ id: "b", markdown: "blue kettles" }]).then(() => {
+    answered = true;
+    left = lance["untended"].size;
+  });
+  await setImmediate();
+  assert.equal(answered, false);
+  gate.resolve();
+  await next;
+  assert.equal(await found("kettles"), "b");
+  assert.ok(left > 0, "it waits for one table, not for all of them");
+  while (lance["untended"].size) await tenant.queued(async () => {}, first);
+  assert.ok(runs > 1);
+
+  // Pruning stops after a table while a write waits, and goes on after it.
+  let waits = true;
+  let looks = 1;
+  const pause = () => waits;
+  assert.equal(await tenant.queued(() => first.tend({ pause }), first), true);
+  await index.put([{ id: "c", markdown: "green ladders" }]);
+  assert.equal(await found("ladders"), "c");
+  while (await tenant.queued(() => first.tend({ pause }), first)) looks++;
+  assert.ok(looks > 1);
+  waits = false;
+  assert.equal(await tenant.queued(() => first.tend({ pause }), first), false);
+
+  // A server that stops starts no upkeep that still waits, and gives the lease back.
+  await index.put([{ id: "d", markdown: "white fences" }]);
+  const turn = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const busy = tenant.queued(() => {
+    turn.resolve();
+    return release.promise;
+  });
+  await turn.promise;
+  const before = runs;
+  first.afterWrite!();
+  const closed = tenant.close();
+  release.resolve();
+  await Promise.all([busy, closed]);
+  assert.equal(runs, before);
+  // Written directly again, the index does its own upkeep.
+  const direct = runs;
+  await first.put([{ id: "f", markdown: "purple doors" }]);
+  assert.equal(runs, direct + 1);
+  await lance.releaseLease();
+  const again = await open();
+  t.after(() => again.close());
+  await again.put([{ id: "e", markdown: "yellow boats" }]);
+  assert.equal((await again.find({ words: "fences" })).hits[0]?.id, "d");
+});
+
+it("prunes for each collection that was opened apart, and goes on after one that fails", {
+  timeout: 120_000,
+}, async (t) => {
+  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+  const dir = await tempDir("tenant-prune");
+  const store = withServerHttp({
+    uri: `s3://${bucket}/index`,
+    options: { endpoint, region },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+  });
+  const open = (collection: string) =>
+    LocalIndex.open({
+      collection,
+      dir,
+      store,
+      fields: {},
+      embedder: new ScriptedEmbedder(),
+      source: { list: async () => [], load: async () => assert.fail("empty source") },
+    });
+  const [first, second] = [await open("first"), await open("second")];
+  const looks = [first, second].map((index) => t.mock.method(index, "tend", async () => false));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const tenant = await Tenant.open({ indexes: [first, second] });
+  t.mock.timers.tick(30_000);
+  t.mock.timers.reset();
+  t.after(async () => {
+    first.close();
+    second.close();
+    await cleanup(dir);
+  });
+  while (!looks[1]!.mock.callCount()) await setImmediate();
+  assert.equal(looks[0]!.mock.callCount(), 1);
+  for (const look of looks) look.mock.restore();
+  const pause = () => false;
+  const due = () => second.leasedStore!.eraseDue();
+  await tenant.served(second).put([{ id: "a", markdown: "red lanterns" }]);
+  assert.equal(await due(), true);
+  const remote = Reflect.get(second.leasedStore!, "remote") as LanceCommit;
+  const errand = t.mock.method(remote, "errand", async () => {
+    throw new Error("no");
+  });
+  const tend = () => tenant.queued(() => second.tend({ pause }), second);
+  await assert.rejects(tend(), /no/);
+  errand.mock.restore();
+  assert.equal(await due(), false, "a pruning that failed waits for more writes");
+  await tenant.close();
 });

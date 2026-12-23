@@ -22,7 +22,7 @@ async function setup(t: TestContext, initial: Fields = {}) {
   const { client, target } = s3Root(uri, storageOptions);
   t.after(() => client.destroy());
   const embedders = [{ id: "local", revision: "1", dimension: 3 }];
-  const name = builtTableName(embedders, initial);
+  const name = builtTableName(embedders);
   async function open(fields = initial) {
     const store = await LanceStore.open(uri, {
       remote: true,
@@ -125,7 +125,7 @@ test("a new remote writer completes the interrupted reset before staging more wo
     { code: "unavailable" },
   );
   const partial = await f.checkpoint();
-  assert.deepEqual(partial.pending.tables, [f.name, "embedders"]);
+  assert.deepEqual(partial.pending.tables, ["removals", f.name, "embedders"]);
   assert.equal(partial.pending.next, 0);
   assert.deepEqual(await f.versions(), [before[0] + 1, before[1]]);
   const successor = await f.open();
@@ -197,6 +197,36 @@ test("remote writes and deletes accept reordered field declarations", {
   );
 });
 
+test("the next writer finishes an interrupted change of the declared fields", {
+  timeout: 60_000,
+}, async (t) => {
+  const f = await setup(t, { label: "string" });
+  await f.writer.upsert([{ ...row("old"), fields: { label: "before" } }]);
+  await f.writer.releaseLease();
+  const more: Fields = { label: "string", rank: "number", tags: "strings" };
+  const next = await f.open(more);
+  await assert.rejects(
+    next.batch(async () => {
+      await next.upsert([{ ...row("new"), fields: { rank: 2, tags: ["a"] } }]);
+      f.steal(rowsTableName(f.embedders));
+    }),
+    { code: "unavailable" },
+  );
+  assert.equal((await f.checkpoint()).pending.steps[0].kind, "fields");
+  // The next writer declares fewer fields, and still finishes the write as it was sent.
+  const successor = await f.open({ label: "string" });
+  await successor.upsert([{ ...row("last"), fields: { label: "after" } }]);
+  await successor.releaseLease();
+  const found = async (store: LanceStore) =>
+    (await store.query({ limit: 9 })).map(({ row }) => [row.path, row.fields]);
+  assert.deepEqual(await found(await f.open(more)), [
+    ["last", { label: "after" }],
+    ["new", { rank: 2, tags: ["a"] }],
+    ["old", { label: "before" }],
+  ]);
+  assert.equal((await found(next)).length, 3);
+});
+
 test("a bucket gets its text index at once, and the others and later rows as they gather", {
   timeout: 60_000,
 }, async (t) => {
@@ -207,7 +237,7 @@ test("a bucket gets its text index at once, and the others and later rows as the
     await f.writer.optimize();
   };
   const covered = async () => {
-    const table = await f.db.openTable(rowsTableName(f.embedders, {}));
+    const table = await f.db.openTable(rowsTableName(f.embedders));
     try {
       const found: Record<string, number | undefined> = {};
       for (const { name, columns } of await table.listIndices())
@@ -226,7 +256,7 @@ test("a bucket gets its text index at once, and the others and later rows as the
   assert.deepEqual(await covered(), { _searchText: 1 });
   await write(1, 1000);
   assert.ok(await finds(999), "found before an index covers it");
-  const scalar = ["tree", "key", "id", "uri", "path", "sha256"];
+  const scalar = ["tree", "key", "id", "uri", "path", "sha256", "viewKind"];
   assert.deepEqual(Object.keys(await covered()).sort(), ["_searchText", ...scalar].sort());
   await write(1000, 2100);
   assert.deepEqual(
@@ -263,7 +293,7 @@ test("takeover replays a single document larger than the checkpoint", {
   await assert.rejects(
     next.batch(async () => {
       await next.upsert([{ ...row("large"), metadata: { value } }]);
-      f.steal(rowsTableName(f.embedders, {}));
+      f.steal(rowsTableName(f.embedders));
     }),
     { code: "unavailable" },
   );

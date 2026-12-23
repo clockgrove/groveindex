@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { LanceStore, rowsTableName, sourcesTableName } from "../src/lance-store.ts";
+import { sha256Hex } from "../src/source.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -12,8 +13,8 @@ test("LanceDB builds B-trees on first write and covers later writes", async () =
   const store = await LanceStore.open(dir, { embedders, fields: {} });
   const db = await connect(dir);
   const tables = new Map([
-    [rowsTableName(embedders, {}), ["tree", "key", "id", "uri", "path", "sha256"]],
-    [sourcesTableName(embedders, {}), ["tree", "path", "origin"]],
+    [rowsTableName(embedders), ["tree", "key", "id", "uri", "path", "sha256"]],
+    [sourcesTableName(embedders), ["tree", "path", "origin"]],
     ["vectors", ["embedder", "sha256"]],
     ["jobs", ["embedder", "sha256"]],
   ]);
@@ -82,13 +83,15 @@ test("version-only sync keeps all source B-trees current", async (t) => {
     uri: "doc:a",
     content: {
       sha256: "same",
-      views: [{ kind: "text" as const, view: "main", text: "unchanged", sha256: "same" }],
+      views: [
+        { kind: "text" as const, view: "main", text: "unchanged", sha256: sha256Hex("unchanged") },
+      ],
     },
   };
   assert.equal((await index.sync({ documents: [{ ...doc, version: "1" }] })).written, 1);
   assert.equal((await index.sync({ documents: [{ ...doc, version: "2" }] })).written, 0);
   assert.equal((await store.sourcesByPaths("default", ["a"]))[0]?.version, "2");
-  const table = await db.openTable(sourcesTableName([embedder], {}));
+  const table = await db.openTable(sourcesTableName([embedder]));
   try {
     const indexes = await table.listIndices();
     for (const column of ["tree", "origin", "path"]) {

@@ -32,6 +32,8 @@ export class LanceCommit {
     apply: ConstructorParameters<typeof CommitJournal>[4],
     readFormat: () => Promise<IndexFormat | undefined>,
     layout: CommitLayout,
+    restored: (name: string) => void,
+    apart: (name: string) => boolean,
   ) {
     this.layout = layout;
     this.create = async () => {
@@ -39,7 +41,10 @@ export class LanceCommit {
       const db = await connection();
       if (this.closed) throw new Error("Closed Lance store");
       const lease = new S3Lease(uri, options);
-      return { lease, journal: new CommitJournal(uri, options, lease, db, apply, readFormat) };
+      return {
+        lease,
+        journal: new CommitJournal(uri, options, lease, db, apply, readFormat, restored, apart),
+      };
     };
   }
 
@@ -51,11 +56,17 @@ export class LanceCommit {
     this.turn = undefined;
   }
 
-  private enqueue(work: () => Promise<void>) {
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
     const done = this.tail.then(work);
-    this.tail = done.catch(() => {});
+    this.tail = done.then(
+      () => {},
+      () => {},
+    );
     return done;
   }
+
+  /** How many batches changed data. */
+  commits = 0;
 
   batch(work: (steps: CommitStep[]) => Promise<void>): Promise<void> {
     const current = this.context.getStore();
@@ -85,6 +96,24 @@ export class LanceCommit {
         batch.open = false;
       }
       if (batch.steps.length) await commit(batch.steps);
+      if (batch.steps.some((s) => s.kind !== "upkeep")) this.commits++;
+    });
+  }
+
+  /** Runs one errand with the journal while no batch is open. */
+  errand<T>(run: (journal: CommitJournal) => Promise<T>): Promise<T> {
+    return this.enqueue(async () => {
+      this.owner ??= await this.create();
+      const { journal } = this.owner;
+      try {
+        // Also takes the lease again when it ran out since the last write.
+        await journal.recover();
+        return await run(journal);
+      } catch (error) {
+        journal.destroy();
+        this.owner = undefined;
+        throw error;
+      }
     });
   }
 
@@ -109,6 +138,10 @@ export class LanceCommit {
         this.owner = undefined;
       }
     });
+  }
+
+  get heldSince() {
+    return this.owner?.lease.heldSince;
   }
 
   get holder() {

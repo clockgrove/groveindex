@@ -4,6 +4,11 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { main } from "../src/cli.ts";
+import { syncSource } from "../src/contract.ts";
+import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
+import type { LocalIndex } from "../src/local.ts";
+import { openIndex } from "../src/open-index.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const HOUR = 60 * 60_000;
@@ -169,4 +174,41 @@ test("the conversions of a missing folder go 30 days after it is first found mis
   await rename(other, away);
   assert.equal(await kept(31), 1);
   assert.equal(await kept(31), 0);
+});
+
+test("a rebuild that takes long keeps the vectors it paid for until it is built", async (t) => {
+  const [folder, dir] = [await tempDir("erase"), await tempDir("erase-paid")];
+  t.after(() => cleanup(folder, dir));
+  await writeFile(join(folder, "a.md"), "# A\n\nA lantern by the lake.");
+  await writeFile(join(folder, "b.md"), "# B\n\nA kettle on the stove.");
+  const embedder = Object.assign(new ScriptedEmbedder(), { paid: true });
+  const index = (await openIndex({
+    backend: "local",
+    dir,
+    embedder,
+    fields: FOLDER_FIELDS,
+  })) as LocalIndex;
+  t.after(() => index.close());
+  const source = folderSource(folder);
+  await syncSource(index, source);
+  await rm(join(folder, "b.md"));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  // A server looks for removals between the calls of a rebuild.
+  const sync = index.sync.bind(index);
+  let calls = 0;
+  index.sync = async (request) => {
+    const result = await sync(request);
+    if (++calls === 1) {
+      t.mock.timers.tick(10 * 60_000);
+      assert.equal((await index.finishRemoval()).complete, false);
+    }
+    return result;
+  };
+  const rebuilt = await syncSource(index, source, { rebuild: true });
+  assert.ok(calls > 1);
+  assert.deepEqual([rebuilt.written, rebuilt.embeddedTexts], [1, 0]);
+  // Once it is built, what no document uses any more goes.
+  assert.equal((await index.finishRemoval()).complete, true);
+  await writeFile(join(folder, "b.md"), "# B\n\nA kettle on the stove.");
+  assert.ok((await syncSource(index, source)).embeddedTexts > 0);
 });

@@ -333,16 +333,9 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which reads the groups of vectors nearest the query and not every vector. Measured on 2026-12-23 against comparing every vector, with 102,887 passages embedded by the default text model and 400 questions: the bench's 200 document questions over its own passages, and 200 that come with the other passages, which are two public data sets of finance and medical questions. The machine has 4 vCPUs.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. A search of the index compares every vector in it.
 
-|                                 | Every vector | Vector index |
-| ------------------------------- | -----------: | -----------: |
-| Same 10 nearest passages        |         100% |         100% |
-| Same 100 nearest passages       |         100% |       99.99% |
-| Median time, document questions |        57 ms |        14 ms |
-| Median time, the others         |        74 ms |        13 ms |
-
-With a filter that keeps 10% or 1% of the passages, the index still found the same 10, and filled every list. Building it took 1.4 seconds and 250 MB of memory. During the build, the slowest 5% of vector searches took 50 ms and more, against 21 ms otherwise.
+It was checked against comparing every vector on 2026-12-23, with 100,000 short texts, mostly image captions. 400 questions without a filter found the same 10 and the same 100. So did 150 questions, for their 10, with each of these filters: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one.
 
 ## Remote store round trip
 
@@ -371,10 +364,18 @@ The workflow `.github/workflows/search-remote.yml` runs this round trip by hand 
 `.github/workflows/container-bench.yml` measures the [Cloudflare template](deploy.md#on-cloudflare) on Cloudflare, by hand. It has not been run yet, so there are no numbers here.
 
 - **Collection.** 100,000 documents in R2: 60,000 texts of three passages and 40,000 images, so 180,000 text and 40,000 image vectors. Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. An image's vector lies between those of two of 64 drawn pictures. The rankings mean nothing; the sizes and the work are those of a real collection. `node bench/container/build.ts` builds it once and keeps it for later runs.
-- **Spaces.** The full image loads SigLIP 2, MiniLM and CLAP, and embeds the queries itself. The slim image embeds words through `cloudflare/qwen/qwen3-embedding-0.6b`.
-- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. Each container size runs words, then one image `like`. The ceiling is a p95 of 300 ms, and the smallest size within it is the one to use.
+- **Spaces.** The full image loads SigLIP 2, MiniLM and CLAP, and embeds the queries itself. The slim image runs as `cloudflare/baai/bge-base-en-v1.5`: Cloudflare embeds the documents, and [the image's copy of the model](hosted.md#words-embedded-on-the-server) the words of a search. The run first compares the vectors of both copies for the same texts, and stops when they differ (`node bench/container/same-model.ts`).
+- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. Each container size runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
+- **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note.
 - **Cold starts.** The container sleeps after a minute without requests. Five times it is woken by a search, and five times by `warm`, which is followed by a search once `/readyz` answers.
 - **Commits.** `node scripts/measure-commit.ts` times each commit of one table of 100,000 rows with their vectors. The longest must stay under the writer lease's 60 seconds.
+
+With `storage_only` the workflow starts no container. It removes documents and collections from the bucket and looks for their text, ids and vectors in every object that is left (`test/erase-canary.test.ts`), fails if the bucket holds an unfinished upload, and times single writes and a load of 200 documents (`bench/write-time.ts`). It then deletes all it wrote.
+
+Two more runs of the workflow check a deployed slim server in place of its speed, on an index of their own that they remove:
+
+- **`proof`.** A document is removed, and once the server says that is complete, every object in the bucket is read for its text. Then searches with a filter run while documents move in and out of it. Then the container is killed in writes, in a patch, in an index build and in a removal, and every write it answered must be there when it is back. Last, requests without a valid key must not wake the container or keep it awake.
+- **`soak_minutes`.** Searches, puts, replacements and removals run together that long, with the number of documents staying the same. The run records the server's memory and what it is made of, the bucket's objects and bytes, the table versions and the times each minute, and fails if one of them keeps growing. That takes three hours to tell. `node bench/container/soak.ts` does the same against a server on this machine.
 
 The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). The gateway needs credits, unless the run measures the `full` image alone (`images`). It keeps the collections in a bucket it creates, `groveindex-bench`, and uses the token as the bucket's S3 credentials. The run removes both Workers and the server's container when it starts and when it ends. If a run is cut off, run the workflow with `remove_only`: a container left behind keeps billing.
 

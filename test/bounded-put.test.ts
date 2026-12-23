@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { sourceDocument } from "../src/portable.ts";
-import { documentMeta } from "../src/source.ts";
+import { documentMeta, sha256Hex } from "../src/source.ts";
 import { isDocumentTextRow } from "../src/indexer.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import type { Row } from "../src/store.ts";
@@ -75,7 +75,7 @@ it("sync checks freshness and ownership before reading the next source batch", a
         version: "1",
         content: {
           sha256: "a",
-          views: [{ kind: "text", view: "main", sha256: "a", text: "word" }],
+          views: [{ kind: "text", view: "main", sha256: sha256Hex("word"), text: "word" }],
         },
       },
     ],
@@ -157,7 +157,10 @@ it("remote put splits an oversized encoded intent without separating documents f
     if (row.id !== "original") assert.deepEqual(row.metadata, { data, i: Number(row.id) });
   }
 
-  assert.deepEqual(await index.patch(ids, { access: "private" }), { patched: ids.length });
+  assert.deepEqual(await index.patch(ids, { access: "private" }), {
+    patched: ids.length,
+    queued: 0,
+  });
   const patched = await store.query({
     limit: expected.length * 2 + 1,
     filter: [{ field: "access", op: "=", value: "private" }],

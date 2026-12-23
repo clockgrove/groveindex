@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import { connect } from "@lancedb/lancedb";
 import { PNG } from "pngjs";
+import { FORMAT_VERSION } from "../src/index-format.ts";
 import { flattenPng } from "../src/flatten.ts";
 import { MemoryStore } from "../src/memory-store.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder } from "../src/scripted.ts";
@@ -203,37 +205,37 @@ function suite(name: string, open: () => Promise<{ store: Store; close: () => Pr
           { sha256: "a", view: "#video" },
           { sha256: "b", view: "#audio" },
         ];
-        assert.deepEqual(await store.jobs("e@1", []), []);
-        await store.recordJobs("e@1", []);
-        assert.deepEqual(await store.jobs("e@1", keys), []);
+        assert.deepEqual(await store.jobs("/t/e@1", []), []);
+        await store.recordJobs("/t/e@1", []);
+        assert.deepEqual(await store.jobs("/t/e@1", keys), []);
         const ready = {
           sha256: "a",
           view: "#video",
           job: "j2",
           segments: [{ startS: 0, endS: 6 }, {}],
         };
-        await store.recordJobs("e@1", [{ sha256: "a", view: "", job: "j1" }, ready]);
+        await store.recordJobs("/t/e@1", [{ sha256: "a", view: "", job: "j1" }, ready]);
         const byView = async (e: string) =>
           (await store.jobs(e, keys)).sort((x, y) => x.view.localeCompare(y.view));
-        assert.deepEqual(await byView("e@1"), [{ sha256: "a", view: "", job: "j1" }, ready]);
-        assert.deepEqual(await byView("e@2"), []);
-        await store.recordJobs("e@1", [{ sha256: "a", view: "", job: "j3" }]);
+        assert.deepEqual(await byView("/t/e@1"), [{ sha256: "a", view: "", job: "j1" }, ready]);
+        assert.deepEqual(await byView("/t/e@2"), []);
+        await store.recordJobs("/t/e@1", [{ sha256: "a", view: "", job: "j3" }]);
         assert.deepEqual(
-          (await store.jobs("e@1", [keys[0] as (typeof keys)[0]])).map((j) => j.job),
+          (await store.jobs("/t/e@1", [keys[0] as (typeof keys)[0]])).map((j) => j.job),
           ["j3"],
         );
-        await store.removeJobs("e@1", []);
-        await store.removeJobs("e@1", [keys[0] as (typeof keys)[0]]);
-        assert.deepEqual(await byView("e@1"), [ready]);
+        await store.removeJobs("/t/e@1", []);
+        await store.removeJobs("/t/e@1", [keys[0] as (typeof keys)[0]]);
+        assert.deepEqual(await byView("/t/e@1"), [ready]);
         await store.reset({ keepVectors: true });
-        assert.deepEqual(await byView("e@1"), [ready]);
+        assert.deepEqual(await byView("/t/e@1"), [ready]);
         await store.resetTree("t", { keepVectors: true });
-        assert.deepEqual(await byView("e@1"), [ready]);
+        assert.deepEqual(await byView("/t/e@1"), [ready]);
         await store.resetTree("t", { keepVectors: false });
-        assert.deepEqual(await byView("e@1"), []);
-        await store.recordJobs("e@1", [ready]);
+        assert.deepEqual(await byView("/t/e@1"), []);
+        await store.recordJobs("/t/e@1", [ready]);
         await store.reset({ keepVectors: false });
-        assert.deepEqual(await byView("e@1"), []);
+        assert.deepEqual(await byView("/t/e@1"), []);
       } finally {
         await close();
       }
@@ -434,7 +436,7 @@ describe("LanceDB store tables", () => {
     try {
       assert.equal(await store.format(), undefined);
       await store.upsert(await rowsFor());
-      assert.equal((await store.format())?.formatVersion, 1);
+      assert.equal((await store.format())?.formatVersion, FORMAT_VERSION);
       assert.equal(await readFile(file, "utf8"), "report");
     } finally {
       store.close();
@@ -465,7 +467,7 @@ describe("LanceDB store tables", () => {
     try {
       await writer.upsert(await rowsFor());
       assert.ok(observed);
-      assert.equal((await reader.format())?.formatVersion, 1);
+      assert.equal((await reader.format())?.formatVersion, FORMAT_VERSION);
     } finally {
       db.close();
       reader.close();
@@ -486,7 +488,7 @@ describe("LanceDB store tables", () => {
       await store.upsert(await rowsFor());
       const { default: pkg } = await import("../package.json", { with: { type: "json" } });
       const expected = {
-        formatVersion: 1,
+        formatVersion: FORMAT_VERSION,
         groveIndexVersion: pkg.version,
         lanceVersion: pkg.dependencies["@lancedb/lancedb"],
       };
@@ -497,7 +499,7 @@ describe("LanceDB store tables", () => {
       assert.deepEqual(await store.format(), { ...expected, ...old });
       await store.remove(["obsolete"]);
       assert.deepEqual(await store.format(), expected);
-      await table.update({ values: { formatVersion: 2 } });
+      await table.update({ values: { formatVersion: FORMAT_VERSION + 1 } });
       await assert.rejects(store.reset({ keepVectors: false }), {
         code: "index_format_unsupported",
       });
@@ -510,6 +512,63 @@ describe("LanceDB store tables", () => {
       db.close();
       await cleanup(dir);
     }
+  });
+
+  it("splits words for the text index the same way whatever LanceDB's defaults are", async (t) => {
+    const dir = await tempDir("text-index");
+    t.after(() => cleanup(dir));
+    const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    await s.upsert(await rowsFor());
+    await s.optimize();
+    const [table] = (await readdir(dir)).filter((name) => name.startsWith("rows_"));
+    const db = await connect(dir);
+    const rows = await db.openTable(table!.replace(/\.lance$/, ""));
+    const index = (await rows.listIndices()).find((i) => i.columns.includes("_searchText"));
+    assert.deepEqual(index?.indexDetails, {
+      lance_tokenizer: "text",
+      base_tokenizer: "simple",
+      language: "English",
+      with_position: true,
+      max_token_length: 40,
+      lower_case: true,
+      stem: true,
+      remove_stop_words: true,
+      custom_stop_words: null,
+      ascii_folding: true,
+      min_ngram_length: 3,
+      max_ngram_length: 3,
+      prefix_only: false,
+      block_size: 128,
+      split_identifiers: false,
+      split_on_numerics: false,
+      preserve_original: false,
+      index_operators: false,
+    });
+  });
+
+  it("finds rows of a kind through an index, and reads a row's search words only to write it again", async (t) => {
+    const dir = await tempDir("kinds");
+    t.after(() => cleanup(dir));
+    const s = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
+    const [first, ...rest] = await rowsFor();
+    await s.upsert([{ ...first!, searchText: "a harbour at night" }, ...rest]);
+    await s.optimize();
+    const [table] = (await readdir(dir)).filter((name) => name.startsWith("rows_"));
+    const db = await connect(dir);
+    t.after(() => db.close());
+    const rows = await db.openTable(table!.replace(/\.lance$/, ""));
+    const plan = await rows.query().where("viewKind IN ('image', 'text')").explainPlan(true);
+    assert.match(plan, /ScalarIndexQuery.*viewKind/);
+    assert.equal((await s.query({ limit: 9, kinds: ["image"] })).length, 3);
+
+    const query = { text: "harbour", limit: 1 };
+    const [found] = await s.query(query);
+    assert.equal(found?.row.key, first!.key);
+    assert.equal(found?.row.searchText, undefined);
+    const [whole] = await s.query({ ...query, vectors: true });
+    assert.equal(whole?.row.searchText, "a harbour at night");
+    await s.upsert([whole!.row as Row]);
+    assert.equal((await s.query(query))[0]?.row.key, first!.key);
   });
 
   it("keeps recorded jobs when the store is reopened", async () => {
@@ -527,7 +586,7 @@ describe("LanceDB store tables", () => {
     }
   });
 
-  it("keeps two declarations in different tables, so a changed declaration starts empty", async () => {
+  it("shares its rows between two declarations, each reading the fields it knows", async () => {
     const dir = await tempDir("lance");
     const a = await LanceStore.open(dir, { embedders: [emb], fields: FIELDS });
     const b = await LanceStore.open(dir, {
@@ -537,10 +596,14 @@ describe("LanceDB store tables", () => {
     try {
       await a.upsert(await rowsFor());
       assert.equal((await a.query({ limit: 10 })).length, 3);
-      assert.deepEqual(await b.query({ limit: 10 }), []);
-      await b.upsert((await rowsFor()).slice(0, 1));
+      assert.equal((await b.query({ limit: 10 })).length, 3);
+      const first = (await rowsFor())[0]!;
+      await b.upsert([{ ...first, fields: { ...first.fields, extra: "yes" } }]);
+      const read = async (store: LanceStore) =>
+        (await store.query({ limit: 10 })).find((h) => h.row.key === first.key)?.row.fields;
+      assert.deepEqual(await read(a), first.fields);
+      assert.deepEqual(await read(b), { ...first.fields, extra: "yes" });
       assert.equal((await a.query({ limit: 10 })).length, 3);
-      assert.equal((await b.query({ limit: 10 })).length, 1);
     } finally {
       a.close();
       b.close();

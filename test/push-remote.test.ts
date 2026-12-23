@@ -102,9 +102,12 @@ describe("put and remove over loopback HTTP", () => {
       { id: "a", markdown: "one" },
       { id: "b", markdown: "two" },
     ]);
-    assert.deepEqual(await remote.patch("a", { folder: "draft" }), { patched: 1 });
+    assert.deepEqual(await remote.patch("a", { folder: "draft" }), { patched: 1, queued: 0 });
     const filter = [{ field: "folder", op: "=" as const, value: "draft" }];
-    assert.deepEqual(await remote.patch({ filter }, { name: "changed" }), { patched: 1 });
+    assert.deepEqual(await remote.patch({ filter }, { name: "changed" }), {
+      patched: 1,
+      queued: 0,
+    });
     assert.equal((await remote.get({ id: "a" }))?.fields.name, "changed");
     for (const op of ["patch", "remove"]) {
       const response = await fetch(server.url + "/v1/indexes/default/" + op, {
@@ -120,7 +123,7 @@ describe("put and remove over loopback HTTP", () => {
       const body = (await response.json()) as { error: { code: string } };
       assert.equal(body.error.code, "invalid_input");
     }
-    assert.deepEqual(await remote.remove({ filter }), { removed: 1 });
+    assert.equal((await remote.remove({ filter })).removed, 1);
     assert.deepEqual(
       (await remote.list()).documents.map((doc) => doc.id),
       ["b"],

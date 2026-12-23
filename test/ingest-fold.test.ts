@@ -55,7 +55,7 @@ it("folds the tombstone before late updates and publishes a reclaimed item once"
     const { Body } = await client.send(new GetObjectCommand(target("_groveindex/checkpoint.json")));
     const { pending, versions } = JSON.parse(await Body!.transformToString());
     assert.equal(pending, undefined);
-    const rows = versions[rowsTableName(embedders, {})];
+    const rows = versions[rowsTableName(embedders)];
     assert.ok(rows.batchId);
     assert.equal(rows.batchId, versions.ingest.batchId);
     return rows;

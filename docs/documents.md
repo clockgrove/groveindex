@@ -17,7 +17,7 @@ Every document `put` into an index is a canonical document, as GroveConvert defi
 ## How a document arrives
 
 - `document`: canonical JSON, as GroveConvert makes it. Text inside raw HTML blocks in its markdown is not searched: GroveConvert turns such blocks into Markdown, so send HTML-bearing Markdown as `markdown`. The JSON is checked against the schema and its cross-references: segment offsets lie inside the markdown and the anchor ids exist. A failure is `invalid_input` naming the path.
-- `markdown`: converted by GroveConvert, as a Markdown file in a folder is.
+- `markdown`: converted by GroveConvert, as a Markdown file in a folder is. A picture embedded as `data:` stays in the text with all of its data, and a server can refuse a document with tens of megabytes of it with `decode_failed`. Send pictures as documents of their own.
 - `bytes` with `mediaType`, or a `file`: converted by GroveConvert, whose [formats](https://github.com/clockgrove/groveconvert/blob/main/docs/formats.md) say what each kind of file becomes. The bytes tell most types; the media type tells text formats apart. The document's id plays no part. A `file` needs no media type: its bytes and name tell it.
 
 Image and audio bodies are indexed as the media itself. The bytes of extracted assets ride in `assetBytes` (`{ [assetId]: base64 }`).
@@ -30,7 +30,8 @@ A hit's text is Markdown. What is embedded is its plain text, in which each row 
 
 - Segments anchored in time become `transcript` views.
 - Segments anchored to a sheet become record `text` views.
-- Image assets become `image` views, anchored where the markdown first names the asset. They carry bytes, or only the `sha256`: such a view takes the vector already embedded for an image with that hash, in each space that has one, and has none until that image is embedded.
+- A picture embedded in Markdown or HTML as a `data:` URL becomes an image asset. The text names it, as in `![A card](image1.png)`, and leaves its data out.
+- Image assets become `image` views, anchored where the markdown first names the asset. They carry bytes, or only the `sha256`: such a view takes the vector the collection already has for an image with that hash, in each space that has one, and has none until that image is embedded.
 
 The whole markdown stays the document's full text.
 

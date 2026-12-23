@@ -16,6 +16,7 @@ import type {
   SyncResult,
 } from "./contract.ts";
 import { CANARY_VIEW } from "./canary.ts";
+import { patchIndexed } from "./edits.ts";
 import { type Embedder, embedderKey } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
@@ -27,7 +28,13 @@ import {
   widenedRecords,
 } from "./indexer.ts";
 import type { IngestFiles } from "./ingest-files.ts";
-import { type Exclusive, type IngestItem, IngestLedger } from "./ingest-ledger.ts";
+import { inputName } from "./ingest-sweep.ts";
+import {
+  type Exclusive,
+  type IngestItem,
+  IngestLedger,
+  type QueuedFields,
+} from "./ingest-ledger.ts";
 import { type IngestObjects, resultLimit } from "./ingest-objects.ts";
 import {
   type Counts,
@@ -49,9 +56,10 @@ import {
   type UnreadDocument,
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
-import type { CachedVector, Fields, Row, SourceRow, Store } from "./store.ts";
-import { operate, Operation, operation } from "./telemetry.ts";
-import { heardOtherwise, hearing, type Transcriber } from "./transcriber.ts";
+import { several } from "./several.ts";
+import type { CachedVector, FieldValue, Fields, Row, SourceRow, Store } from "./store.ts";
+import { failureOf, operate, Operation, operation } from "./telemetry.ts";
+import { heardOtherwise, hearing, markOf, type Transcriber } from "./transcriber.ts";
 
 /** Bumped when a staged result's layout or the conversion of a document changes. */
 const FORMAT = "2";
@@ -73,13 +81,14 @@ const later = ({ failures }: Turn): Turn => ({
 
 type Named = { transcriber?: string };
 type Work =
-  | ({ kind: "sync"; origin: string; payload: string; version: string; meta: string } & Pick<
+  | ({ kind: "sync"; payload: string; version: string; meta: string } & Pick<
       SyncRequest,
       "vectorsBy"
     > &
-      Named)
-  | ({ kind: "put"; origin: string; payload: string; sourcePath?: string } & PutOptions)
-  | ({ kind: "fetch"; origin: string; document: SourceReference } & PutOptions)
+      Named &
+      QueuedFields)
+  | ({ kind: "put"; payload: string; sourcePath?: string } & PutOptions & QueuedFields)
+  | ({ kind: "fetch"; document: SourceReference } & PutOptions & QueuedFields)
   | { kind: "remove"; origin: string };
 
 /** What a job does last: record what the collection was built from, when a sync completes it. */
@@ -108,6 +117,8 @@ export interface JobHost {
   writing<T>(work: () => Promise<T>): Promise<T>;
   assertSameEmbedder(): Promise<void>;
   startOver(origin: string): Promise<void>;
+  /** After each commit of a job, and once it is `done`: merges small files and extends the indexes. */
+  upkeep(done: boolean): Promise<void>;
   originOf(request: SyncRequest): string;
   checkSync(request: SyncRequest): void;
   /** Splits a listing into what the index already has, what it needs and what was sent. */
@@ -173,10 +184,8 @@ type Output = {
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value));
 const decode = <T>(bytes: Uint8Array) => JSON.parse(Buffer.from(bytes).toString()) as T;
 
-const inputName = (collection: string, sha256: string) =>
-  `inputs/${sha256Hex(collection)}/${sha256}`;
-const spanName = (key: string, versions: object) =>
-  `spans/${sha256Hex(JSON.stringify([key, versions]))}`;
+const spanName = (collection: string, key: string, versions: object) =>
+  `spans/${sha256Hex(JSON.stringify([collection, key, versions]))}`;
 
 /** The sources as they stand once every open item commits, so a resend is compared with its last state. */
 function pendingView(store: Store, open: IngestItem[]): Store {
@@ -189,7 +198,8 @@ function pendingView(store: Store, open: IngestItem[]): Store {
       const work = item.details as Work;
       if (work.kind === "remove") held.delete(path);
       else {
-        const { version, meta } = work.kind === "sync" ? work : { version: "", meta: "" };
+        const { version, meta } =
+          work.kind === "sync" && !work.patch ? work : { version: "", meta: "" };
         held.set(path, { tree, path, origin: work.origin, version, meta, sha256: "" });
       }
     }
@@ -224,6 +234,9 @@ export class IngestJobs {
   private readonly stopping = new AbortController();
   private readonly waiting = new Map<string, Turn>();
   private readonly blocked = new Map<string, IngestJobStatus["blocked"]>();
+  /** Jobs with nothing left to do until a later write of the same documents has ended. */
+  private readonly held = new Set<string>();
+  private stirred = 0;
   private readonly canaries: StagedWrites["vectors"] = new Map();
   private readonly spent = new Set<string>();
   private wakeup = Promise.withResolvers<void>();
@@ -239,6 +252,7 @@ export class IngestJobs {
       ...(o.objects && { objects: o.objects }),
       ...(o.exclusive && { exclusive: o.exclusive }),
       ...(o.claimMs !== undefined && { ttlMs: o.claimMs }),
+      beatMs: Math.max(1, (o.claimMs ?? 60_000) / 3),
       signal: this.stopping.signal,
     });
     const { transcriber } = host;
@@ -250,7 +264,7 @@ export class IngestJobs {
       versions: this.versions,
       check: () => host.assertSameEmbedder(),
       price: (items) => this.price(items),
-      process: (item, renew) => this.process(item, renew),
+      process: (item) => this.process(item),
       publish: (results) => this.publish(results),
       finish: (finish, items) => this.finish(finish as Finish, items),
     };
@@ -271,17 +285,19 @@ export class IngestJobs {
 
   private async recover() {
     if (await this.queue.idle()) return;
-    for (const job of await this.queue.recover()) {
-      if (
-        !this.waiting.has(job) &&
-        (await this.queue.status(job)).collection === this.host.collection
-      )
-        this.waiting.set(job, { at: 0, failures: 0 });
-    }
+    for (const job of await this.queue.recover(this.host.collection))
+      if (!this.waiting.has(job)) this.waiting.set(job, { at: 0, failures: 0 });
   }
 
   async status(job: string): Promise<IngestJobStatus> {
-    const { nextAt: _nextAt, price, counts, unread, ...status } = await this.queue.status(job);
+    const {
+      nextAt: _nextAt,
+      waits: _waits,
+      price,
+      counts,
+      unread,
+      ...status
+    } = await this.queue.status(job);
     const blocked = status.outcome === "running" ? this.blocked.get(job) : undefined;
     return {
       ...status,
@@ -296,6 +312,10 @@ export class IngestJobs {
     };
   }
 
+  get files(): IngestFiles {
+    return this.o.files;
+  }
+
   /** The state of the store's whole queue, for every collection. */
   backlog() {
     return this.host.store.ingestBacklog();
@@ -303,13 +323,15 @@ export class IngestJobs {
 
   /** As `status`, or undefined when there is no such job. */
   async known(job: string): Promise<IngestJobStatus | undefined> {
-    return (await this.ledger.read(job)).length ? this.status(job) : undefined;
+    return (await this.ledger.head(job)) ? this.status(job) : undefined;
   }
 
   async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
     await this.queue.control(job, action);
-    if (action === "cancel")
+    if (action === "cancel") {
+      this.stir();
       await this.exclusive(async () => this.dropPayloads((await this.ledger.read(job)).map(input)));
+    }
     const status = await this.status(job);
     if (status.outcome === "running") this.wake(job);
     return status;
@@ -353,7 +375,13 @@ export class IngestJobs {
         this.host.checkPut(doc.mediaType, options);
         works.push({
           id: doc.id,
-          work: { kind: "fetch", origin: PUSH_ORIGIN, document: doc, ...options },
+          work: {
+            kind: "fetch",
+            origin: PUSH_ORIGIN,
+            document: doc,
+            fields: doc.fields ?? {},
+            ...options,
+          },
         });
         continue;
       }
@@ -365,6 +393,7 @@ export class IngestJobs {
           kind: "put",
           origin: PUSH_ORIGIN,
           payload: this.payload(payloads, doc.id, read.doc),
+          fields: read.doc.fields ?? {},
           ...(read.sourcePath !== undefined && { sourcePath: read.sourcePath }),
           ...options,
         },
@@ -408,6 +437,7 @@ export class IngestJobs {
           payload: this.payload(payloads, doc.id, whole),
           version: doc.version,
           meta: documentMeta(doc, host.fields),
+          fields: doc.fields ?? {},
           ...(request.vectorsBy && { vectorsBy: request.vectorsBy }),
           ...(request.transcriber !== undefined && { transcriber: request.transcriber }),
         },
@@ -431,16 +461,30 @@ export class IngestJobs {
   }
 
   /** A direct write, made under the caller's writer, is later than every open item for its documents. */
-  supersede(ids: string[]): Promise<void> {
+  supersede(ids: string[]): Promise<number> {
     return this.ledger.supersede(this.host.collection, ids);
+  }
+
+  /** Looks again at the jobs that wait for a later write: a job ended, or items were withdrawn. */
+  stir() {
+    this.stirred++;
+    if (!this.held.size) return;
+    for (const job of this.held)
+      if (this.waiting.has(job)) this.waiting.set(job, { at: 0, failures: 0 });
+    this.held.clear();
+    this.drive();
   }
 
   private payload(payloads: Map<string, Uint8Array>, id: string, value: unknown): string {
     const bytes = encode(value);
-    if (bytes.byteLength > resultLimit)
+    const limit = Math.min(resultLimit, this.host.bodyLimit);
+    if (bytes.byteLength > limit)
       throw new GroveIndexError("payload_too_large", `Document "${id}" is too large for a job.`, {
-        hint: "Give its https URL, or its hash from the blob source.",
-        details: { id, size: bytes.byteLength, limit: resultLimit },
+        hint:
+          limit < resultLimit
+            ? "Split it, or give the server more memory."
+            : "Give its https URL, or its hash from the blob source.",
+        details: { id, size: bytes.byteLength, limit },
       });
     const sha256 = sha256Hex(bytes);
     payloads.set(sha256, bytes);
@@ -469,37 +513,43 @@ export class IngestJobs {
       if (await this.stands(rows)) return rows[0]!.job;
       request = `${request ?? ""}#${rows[0]!.sequence}`;
     }
-    for (const [sha256, bytes] of payloads)
-      await files.save(inputName(this.host.collection, sha256), bytes);
+    await several(payloads, ([sha256, bytes]) =>
+      files.save(inputName(this.host.collection, sha256), bytes),
+    );
     const job = await this.queue.submit(inputs, request, finish);
     // A job finishing meanwhile may have dropped a payload the ledger did not name yet.
-    for (const [sha256, bytes] of payloads) {
-      if (!(await files.load(inputName(this.host.collection, sha256))))
+    await several(payloads, async ([sha256, bytes]) => {
+      if (!(await files.has(inputName(this.host.collection, sha256))))
         await files.save(inputName(this.host.collection, sha256), bytes);
-    }
+    });
     this.wake(job);
     return job;
   }
 
   private async stands(rows: IngestItem[]): Promise<boolean> {
     if (rows.some((row) => ["failed", "cancelled", "superseded"].includes(row.state))) return false;
-    if ((await this.superseded(rows)).size) return false;
+    if ((await this.later(rows)).size) return false;
+    if (rows.some((row) => (input(row).details as { patch?: unknown } | undefined)?.patch))
+      return false;
     const settled = rows.filter((row) => row.state === "committed");
-    const held = new Set<string>();
+    const held = new Map<string, SourceRow>();
     for (let i = 0; i < settled.length; i += 256) {
       const paths = settled.slice(i, i + 256).map((row) => row.id);
       for (const row of await this.host.store.sourcesByPaths(this.host.collection, paths))
-        held.add(row.path);
+        held.set(row.path, row);
     }
-    return settled.every((row) => held.has(row.id) === (row.operation === "put"));
+    // A patch wipes the digest: what was sent then is no longer what is there.
+    return settled.every((row) =>
+      row.operation === "put" ? held.get(row.id)?.meta.split(":", 1)[0] : !held.has(row.id),
+    );
   }
 
-  private async superseded(rows: IngestItem[]): Promise<Set<number>> {
-    const stale = new Set<number>();
+  private async later(rows: IngestItem[]) {
+    const later = new Map<number, "replaced" | "waits">();
     for (let i = 0; i < rows.length; i += 256)
-      for (const sequence of await this.ledger.superseded(rows.slice(i, i + 256)))
-        stale.add(sequence);
-    return stale;
+      for (const [sequence, state] of await this.ledger.later(rows.slice(i, i + 256)))
+        later.set(sequence, state);
+    return later;
   }
 
   private wake(job: string) {
@@ -557,11 +607,25 @@ export class IngestJobs {
   private async work(job: string, turn: Turn) {
     let next: Turn | undefined;
     try {
-      const { outcome, nextAt } = await this.queue.step(job, this.processor);
+      const { stirred } = this;
+      const { outcome, nextAt, waits } = await this.queue.step(job, this.processor);
       this.blocked.delete(job);
+      if (outcome !== "running") this.stir();
+      if (waits) {
+        this.held.add(job);
+        this.blocked.set(job, {
+          code: "conflict",
+          message: "Its documents were written again since. It waits to see how those writes end.",
+        });
+      }
       for (const name of this.spent) await this.o.files.drop(name);
       this.spent.clear();
-      if (outcome === "running") next = { at: nextAt ?? 0, failures: 0 };
+      // `stir` looks sooner. A later write can also end long before its job does.
+      if (outcome === "running")
+        next = {
+          at: waits && this.stirred === stirred ? Date.now() + RETRY_MS : (nextAt ?? 0),
+          failures: 0,
+        };
     } catch (error) {
       next = later(turn);
       const reason = shown(
@@ -574,6 +638,7 @@ export class IngestJobs {
       if (op) {
         op.outcome = reason.code;
         op.pauses++;
+        if (!(error instanceof GroveIndexError)) op.failure = failureOf(error);
       }
     }
     // A control or a resend during the step asked for another look at once.
@@ -593,6 +658,7 @@ export class IngestJobs {
       const { bytes } = await resolveIngestSource(
         url === undefined ? { sha256: sha256! } : { url },
         this.o.blobs,
+        { maxBytes: Math.min(resultLimit, host.bodyLimit) },
       );
       return this.canonical({ ...rest, bytes: Buffer.from(bytes).toString("base64") }, work);
     }
@@ -643,39 +709,34 @@ export class IngestJobs {
     return { usd };
   }
 
-  private async process(item: IngestItem, renew: () => Promise<void>) {
+  private async process(item: IngestItem) {
     const work = item.details as Work;
     if (work.kind === "remove") return Buffer.alloc(0);
-    // Extend the claim while a conversion or an embedder keeps this document busy.
-    let renewing: Promise<unknown> = Promise.resolve();
-    const beat = setInterval(
-      () => {
-        renewing = renewing.then(renew).catch(() => clearInterval(beat));
-      },
-      Math.max(1, (this.o.claimMs ?? 60_000) / 3),
-    );
     const began = performance.now();
     try {
-      return await this.embed(work);
+      return await this.embed(work, item);
     } finally {
       const op = operation();
       if (op) op.computeMs += performance.now() - began;
-      clearInterval(beat);
-      await renewing;
     }
   }
 
-  private async embed(work: Exclude<Work, { kind: "remove" }>) {
+  private async embed(work: Exclude<Work, { kind: "remove" }>, item: IngestItem) {
     const { host } = this;
     const { store: base, collection: tree, fields } = host;
     const { doc, loaded, seed, warnings = [] } = await this.read(work);
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
+    // In this order: a removal leaves the index before the queue calls it committed, so one that
+    // ends in between is either still open here or gone from there.
+    const removedBefore = await this.ledger.removedBefore(item);
     const [held] = await base.sourcesByPaths(tree, [doc.path]);
     checkOwner(doc.id, held, work.origin);
     if (
       held?.version === doc.version &&
       held.meta.split(":", 1)[0] === documentMeta(doc, fields) &&
-      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language))
+      !heardOtherwise(held.meta, host.transcriber && hearing(host.transcriber, host.language)) &&
+      // What is there now may be gone when this is committed.
+      !removedBefore
     )
       return { bytes: Buffer.alloc(0), counts: {}, unread };
 
@@ -716,7 +777,7 @@ export class IngestJobs {
     );
     if (spans.length > 1) {
       for (const { key, views } of spans) {
-        const name = spanName(key, this.versions);
+        const name = spanName(tree, key, this.versions);
         kept.push(name);
         const done = await this.o.files.load(name);
         if (done) {
@@ -770,6 +831,7 @@ export class IngestJobs {
     const paths: string[] = [];
     const gone: string[] = [];
     const outputs: Output[] = [];
+    const patched: [SourceRow, Record<string, FieldValue>][] = [];
     for (const { item, bytes } of results) {
       try {
         checkOwner(item.id, held.get(item.id), (item.details as Work).origin);
@@ -779,43 +841,64 @@ export class IngestJobs {
       }
       if (item.operation === "remove") {
         if (held.has(item.id)) gone.push(item.id);
-      } else if (bytes.byteLength) {
+        continue;
+      }
+      const { patch } = item.details as Exclude<Work, { kind: "remove" }>;
+      if (bytes.byteLength) {
         const output = decode<Output>(bytes);
+        if (patch) {
+          output.source.meta = markOf(output.source.meta);
+          for (const row of output.rows) row.fields = { ...row.fields, ...patch };
+        }
         for (const name of output.spans) this.spent.add(name);
         outputs.push(output);
         paths.push(item.id);
-      }
+      } else if (patch && held.has(item.id)) patched.push([held.get(item.id)!, patch]);
     }
-    if (!paths.length && !gone.length) return failures;
+    for (const [source, patch] of patched)
+      await patchIndexed(store, tree, [source], patch, this.host.fields);
+    if (!paths.length && !gone.length) {
+      if (patched.length) await this.host.upkeep(false);
+      return failures;
+    }
     await store.clearBuiltFrom(tree);
-    for (const { vectors } of outputs)
-      for (const [embedder, cached] of unpackVectors(vectors))
-        if (cached.length) await store.cacheVectors(embedder, cached);
-    await store.removePaths(tree, [...paths, ...gone]);
+    // One write for them all. Documents that hold the same picture or passage share its vector.
+    const vectors = new Map<string, Map<string, CachedVector>>();
+    for (const output of outputs)
+      for (const [embedder, cached] of unpackVectors(output.vectors)) {
+        const held = vectors.get(embedder) ?? new Map<string, CachedVector>();
+        vectors.set(embedder, held);
+        for (const vector of cached) held.set(`${vector.sha256}\0${vector.view}`, vector);
+      }
+    for (const [embedder, held] of vectors)
+      if (held.size) await store.cacheVectors(embedder, [...held.values()]);
+    await store.replacePaths(
+      tree,
+      [...paths, ...gone],
+      outputs.flatMap(({ rows }) =>
+        rows.map((row) => ({
+          ...row,
+          vectors: Object.fromEntries(
+            Object.entries(row.vectors).map(([space, vec]) => [space, unpack(vec)]),
+          ),
+        })),
+      ),
+    );
     if (gone.length) await store.removeSources(tree, gone);
     if (outputs.length) {
-      await store.upsert(
-        outputs.flatMap(({ rows }) =>
-          rows.map((row) => ({
-            ...row,
-            vectors: Object.fromEntries(
-              Object.entries(row.vectors).map(([space, vec]) => [space, unpack(vec)]),
-            ),
-          })),
-        ),
-      );
       await store.putSources(outputs.map(({ source }) => source));
       const recorded = await store.embedders();
       const current = spaces.map(embedderRecord);
       const records = recorded.length ? widenedRecords(recorded, current) : current;
       if (records) await store.recordEmbedders(records);
     }
+    await this.host.upkeep(false);
     return failures;
   }
 
   private async finish(finish: Finish, items: IngestItem[]): Promise<void> {
     await this.recordBuilt(finish, items[0]!.sequence, items);
-    await this.host.store.optimize();
+    await this.host.upkeep(true);
     await this.dropPayloads(items);
   }
 
@@ -826,19 +909,23 @@ export class IngestJobs {
     const wanted = new Set(
       payloadsOf((await this.ledger.open(collection)).map(input).filter((r) => r.job !== job)),
     );
-    for (const payload of new Set(payloadsOf(items)))
+    await several(new Set(payloadsOf(items)), async (payload) => {
       if (!wanted.has(payload)) await this.o.files.drop(inputName(collection, payload));
+    });
   }
 
-  /** Recorded only when every earlier item of the origin has settled in the index's favour. */
+  /**
+   * Recorded only when every item of the origin up to here has settled in the index's favour. One
+   * that a later write replaced leaves the record to that write.
+   */
   private async recordBuilt({ origin, head }: Finish, before: number, own: IngestItem[] = []) {
     if (head === undefined) return;
-    if (own.some((item) => item.state === "failed")) return;
-    const earlier = (await this.ledger.open(this.host.collection, true)).filter(
+    if (own.some(({ state }) => state === "failed" || state === "superseded")) return;
+    const earlier = (await this.ledger.open(this.host.collection, { failed: true })).filter(
       (item) => item.sequence < before && (input(item).details as Work).origin === origin,
     );
-    const stale = await this.superseded(earlier);
-    if (earlier.some((item) => !stale.has(item.sequence))) return;
+    const later = await this.later(earlier);
+    if (earlier.some((item) => later.get(item.sequence) !== "replaced")) return;
     await this.host.store.recordBuiltFrom(this.host.collection, {
       head,
       at: new Date().toISOString(),
@@ -848,12 +935,13 @@ export class IngestJobs {
 
 const payloadsOf = (rows: IngestItem[]) =>
   rows.flatMap(({ details }) => {
-    const work = details as Work;
-    return "payload" in work ? [work.payload] : [];
+    // The record of a removed document holds nothing of it.
+    const work = details as Work | undefined;
+    return work && "payload" in work ? [work.payload] : [];
   });
 
 /** A ledger row as it was submitted: the queue keeps its own state around the details. */
 const input = (row: IngestItem): IngestItem => ({
   ...row,
-  details: (row.details as { input: unknown }).input,
+  details: (row.details as { input?: unknown }).input ?? {},
 });

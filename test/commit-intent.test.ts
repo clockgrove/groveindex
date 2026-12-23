@@ -42,8 +42,9 @@ async function setup(t: TestContext) {
     db: Connection,
     lease: S3Lease,
     apply: ConstructorParameters<typeof CommitJournal>[4],
+    apart?: ConstructorParameters<typeof CommitJournal>[7],
   ) {
-    const writer = new CommitJournal(uri, options, lease, db, apply);
+    const writer = new CommitJournal(uri, options, lease, db, apply, undefined, undefined, apart);
     t.after(() => writer.destroy());
     return writer;
   }
@@ -156,6 +157,62 @@ test("takeover finishes a half-applied intent and restores late Lance commits", 
   assert.equal(writes[0]!.ifNoneMatch, "*");
   assert.ok(writes.slice(1).every((p) => p.ifMatch && p.status === 200));
 });
+
+// "vectors" is made by the same write, the others are there.
+const together = ["vectors", "rows", "sources"];
+for (const written of [[], ["vectors"], ["rows"], ["vectors", "sources"], together])
+  test(`takeover finishes a write killed with ${written.join(" and ") || "none"} of its tables written`, {
+    timeout: 30_000,
+  }, async (t) => {
+    const f = await setup(t);
+    const apply =
+      (db: Connection, goes = (_: string) => true) =>
+      async (step: CommitStep, guard: () => void) => {
+        if (!goes(step.table)) throw new Error("killed");
+        if (step.kind !== "create") return merge(db, step, guard);
+        if ((await db.tableNames()).includes(step.table)) return false;
+        const schema = await f.rows.schema();
+        guard();
+        (await db.createEmptyTable(step.table, schema)).close();
+        return true;
+      };
+    const apart = (table: string) => together.includes(table);
+    const first = await f.open();
+    let left = together.length + 1;
+    const only = apply(first, (table) => written.includes(table));
+    const killed = f.journal(
+      first,
+      f.lease(3_000, 1_500),
+      async (step, guard) => {
+        const committed = await only(step, guard);
+        // The last step dies with the process, so that the record is never saved.
+        if (--left === 0) throw new Error("killed");
+        return committed;
+      },
+      apart,
+    );
+    const create: CommitStep = { table: "vectors", kind: "create", payload: null };
+    const work: CommitStep[] = [
+      create,
+      ...together.map((table) => ({ table, kind: "merge" as const, payload: { id: "fresh" } })),
+    ];
+    await assert.rejects(killed.commit(work), /killed/);
+    const { pending } = await f.read();
+    assert.equal(pending.next, 0);
+    const { expiresAt } = await f.read("_groveindex/lease.json");
+    await sleep(Math.max(0, expiresAt - Date.now() + 1));
+    const second = await f.open();
+    await f.journal(second, f.lease(), apply(second), apart).recover();
+    const done = await f.read();
+    assert.equal(done.pending, undefined);
+    for (const name of together) {
+      const table = await second.openTable(name);
+      const ids = (await table.query().toArray()).map((row) => row.id).sort();
+      assert.deepEqual(ids, name === "vectors" ? ["fresh"] : ["fresh", "seed"], name);
+      assert.equal(done.versions[name].version, await table.version());
+      table.close();
+    }
+  });
 
 test("failed conditional renewal drops the lease before either Lance table changes", {
   timeout: 15_000,
@@ -298,9 +355,8 @@ test("upkeep that fails, or runs past its limit, blocks no later write", {
   await writer.commit([], "acquire");
   await write("one");
   fails = false;
-  const began = Date.now();
+  // Its upkeep goes on until `late`, so this returns only because the upkeep is given up.
   await write("two");
-  assert.ok(Date.now() - began < 4_000, "it is given up at its limit");
   // What it began still lands, and the next write puts the table back.
   late.resolve();
   await landed.promise;

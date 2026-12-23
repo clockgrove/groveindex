@@ -159,7 +159,7 @@ function suite(
       const hits = await find("badger setts");
       assert.equal(hits.find((h) => h.id === "j/file")?.provenance.origin, "push");
       const removed = await run(["remove", "j/one", "j/two", "--json"]);
-      assert.deepEqual(JSON.parse(removed.stdout), { removed: 2 });
+      assert.equal(JSON.parse(removed.stdout).removed, 2);
     });
 
     test("--format maps a firecrawl scrape and crawl, and a workiq result, to found documents", async () => {
@@ -285,7 +285,7 @@ test("gidx patch and remove select by ids or declared fields", async (t) => {
   const put = await run(["put", "--id", "note"], "A kestrel");
   assert.equal(put.code, 0, put.stderr);
   const patch = await run(["patch", "note", "--fields", '{"folder":"birds"}']);
-  assert.deepEqual(JSON.parse(patch.stdout), { patched: 1 });
+  assert.deepEqual(JSON.parse(patch.stdout), { patched: 1, queued: 0 });
   const mixed = await run(["remove", "note", "--where", "folder=birds"]);
   assert.equal(JSON.parse(mixed.stderr).error.code, "invalid_input");
   const update = await run([
@@ -295,9 +295,9 @@ test("gidx patch and remove select by ids or declared fields", async (t) => {
     "--fields",
     '{"folder":"private"}',
   ]);
-  assert.deepEqual(JSON.parse(update.stdout), { patched: 1 });
+  assert.deepEqual(JSON.parse(update.stdout), { patched: 1, queued: 0 });
   const removed = await run(["remove", "--where", "folder=private"]);
-  assert.deepEqual(JSON.parse(removed.stdout), { removed: 1 });
+  assert.equal(JSON.parse(removed.stdout).removed, 1);
 });
 
 suite("gidx put and remove on a local index", async (dir) => ({

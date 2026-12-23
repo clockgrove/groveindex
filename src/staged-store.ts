@@ -53,6 +53,10 @@ export function stagedStore(
     async upsert(rows) {
       staged.rows.push(...rows);
     },
+    async replacePaths(tree, paths, rows) {
+      await store.removePaths(tree, paths);
+      await store.upsert(rows);
+    },
     async putSources(rows) {
       staged.source = rows.at(-1);
     },
