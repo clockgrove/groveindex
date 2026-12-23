@@ -1,6 +1,6 @@
 {
   "name": "@clockgrove/groveindex",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Search any media library by words or by example: images, audio, video, documents and web pages, for people and agents. Runs entirely on your machine by default; a shared index, a server and hosted models only when you choose them.",
   "license": "MIT",
   "repository": {
