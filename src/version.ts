@@ -1,5 +1,5 @@
 /** The package's version, as in package.json. A constant, so it loads in any runtime. */
-export const packageVersion = "0.6.0";
+export const packageVersion = "0.7.0";
 
 /** Carries the sender's package version, on each request a client makes and each answer to it. */
 export const VERSION_HEADER = "groveindex-version";
