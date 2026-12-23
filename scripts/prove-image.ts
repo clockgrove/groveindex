@@ -44,7 +44,15 @@ try {
   const written = docker("exec", server, "touch", "/home/groveindex/written");
   assert.match(written.stderr, /Read-only file system/);
   const proof = [join(root, "scripts/prove-server.ts"), `http://${address}`, secret];
-  const { status } = spawnSync(process.execPath, proof, { stdio: "inherit" });
+  let { status } = spawnSync(process.execPath, proof, { stdio: "inherit" });
+  if (status === 0) {
+    const dist = "/opt/groveindex/node_modules/@clockgrove/groveindex/dist";
+    const node = ["node", "--input-type=module-typescript", "-", dist];
+    ({ status } = spawnSync("docker", ["exec", "--interactive", server, ...node], {
+      input: readFileSync(join(root, "scripts/prove-media.ts")),
+      stdio: ["pipe", "inherit", "inherit"],
+    }));
+  }
   if (status !== 0) {
     // The parser sandbox's own steps, to show which one the host refuses.
     const sandbox = "unshare --user --map-current-user --net bwrap --unshare-user --disable-userns";

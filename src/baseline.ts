@@ -241,13 +241,15 @@ export async function baselineReadiness(
     path: modelFolder(modelsDir, first),
   };
   const ff = pins.ffmpeg.builds[key];
-  const ffPath = installedFfmpegPath(modelsDir, options.platform, pins);
+  const pinnedPath = installedFfmpegPath(modelsDir, options.platform, pins);
+  const named = namedFfmpeg(options, pinnedPath);
+  const ffPath = named ?? pinnedPath;
   pieces.ffmpeg = {
-    installed: ff !== undefined && (await sizeOf(ffPath)) === ff.bytes,
-    version: pins.ffmpeg.release,
-    bytes: ff?.bytes ?? 0,
+    installed: named !== undefined || (ff !== undefined && (await sizeOf(ffPath)) === ff.bytes),
+    version: named ? "not pinned" : pins.ffmpeg.release,
+    bytes: (named ? await sizeOf(ffPath) : ff?.bytes) ?? 0,
     title: BASELINE_TITLES.ffmpeg,
-    hosts: ["github.com", "release-assets.githubusercontent.com"],
+    hosts: named ? [] : ["github.com", "release-assets.githubusercontent.com"],
     path: ffPath,
   };
   const br = pins.browser.builds[key];
@@ -276,6 +278,13 @@ export async function baselineReadiness(
         ...(options.ffmpeg !== undefined && { ffmpeg: options.ffmpeg }),
       }) !== null);
   return { ready, pieces };
+}
+
+/** The FFmpeg the caller or GROVEINDEX_FFMPEG names, when it is there and is not the pinned build at `pinned`. */
+function namedFfmpeg(options: BaselineReadinessOptions, pinned: string): string | undefined {
+  const named = options.ffmpeg ?? process.env.GROVEINDEX_FFMPEG;
+  if (!named || named === pinned) return undefined;
+  return resolveFfmpeg({ ffmpeg: named }) ?? undefined;
 }
 
 async function setupFfmpeg(
@@ -390,8 +399,9 @@ export async function setupBaseline(options: SetupBaselineOptions): Promise<Base
       });
     }
   }
-  say(`ffmpeg: ${BASELINE_TITLES.ffmpeg}`);
-  await setupFfmpeg(modelsDir, pins, download, options.platform);
+  const named = namedFfmpeg(options, installedFfmpegPath(modelsDir, options.platform, pins));
+  say(`ffmpeg: ${named ?? BASELINE_TITLES.ffmpeg}`);
+  if (named === undefined) await setupFfmpeg(modelsDir, pins, download, options.platform);
   say(`browser: ${BASELINE_TITLES.browser}`);
   await setupBrowser(
     modelsDir,

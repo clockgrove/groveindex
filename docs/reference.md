@@ -308,7 +308,7 @@ function waitForJob(
 interface BaselinePiece {
   /** Present with its pinned size; not hashed. */
   installed: boolean;
-  /** The pinned version. */
+  /** The pinned version, or `not pinned` for an FFmpeg the caller names. */
   version: string;
   /** Pinned size on disk once installed. */
   bytes: number;

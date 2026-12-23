@@ -131,6 +131,22 @@ describe("baseline", () => {
     assert.equal(calls.length, 1);
   });
 
+  it("uses a named FFmpeg in place of the pinned one", async () => {
+    const base = await start();
+    const p = await pins(base);
+    const dir = await tmp();
+    const { ready, pieces } = await setupBaseline({
+      modelsDir: dir,
+      platform: PLATFORM,
+      pins: p,
+      ffmpeg: process.execPath,
+      installBrowser: installer([]),
+    });
+    assert.equal(ready, true);
+    assert.equal(pieces.ffmpeg.path, process.execPath);
+    assert.ok(!hits.includes("/ffmpeg-linux-x64.gz"));
+  });
+
   it("re-downloads a corrupted file", async () => {
     const base = await start();
     const p = await pins(base);

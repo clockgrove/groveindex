@@ -166,6 +166,8 @@ Each command fails unless this repository's release workflow signed that digest.
 
 The list has the system and npm packages, Node.js and FFmpeg. It does not have the models or the headless browser.
 
+The image's FFmpeg is built from the [FFmpeg release](https://ffmpeg.org/releases/) that `deploy/image/Dockerfile` names, under the LGPL 2.1 or later. It has the containers and codecs GroveIndex reads, and no network access.
+
 ## Update
 
 An image is named by its version and its digest. The version says which release it is; the digest decides what runs, so change both together.
