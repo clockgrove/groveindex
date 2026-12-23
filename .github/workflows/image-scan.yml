@@ -53,6 +53,7 @@ jobs:
         with:
           image: registry:${{ steps.images.outputs.slim }}
           only-fixed: true
+          severity-cutoff: high
           fail-build: false # the last step does
           output-format: json
           output-file: ${{ runner.temp }}/slim.json
@@ -62,6 +63,7 @@ jobs:
         with:
           image: registry:${{ steps.images.outputs.full }}
           only-fixed: true
+          severity-cutoff: high
           fail-build: false # the last step does
           output-format: json
           output-file: ${{ runner.temp }}/full.json

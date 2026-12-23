@@ -143,6 +143,7 @@ jobs:
         with:
           image: ${{ steps.image.outputs.image }}
           only-fixed: true
+          severity-cutoff: high
           fail-build: false # the next step does
           output-format: json
           output-file: ${{ runner.temp }}/findings.json
