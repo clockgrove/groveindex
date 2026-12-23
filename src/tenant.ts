@@ -25,6 +25,7 @@ import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
+import type { Fields } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
 import { carried, type Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
@@ -85,6 +86,8 @@ export interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /** Fields the store's collection declares besides the built-in ones. */
+  fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
   blobSource?: BlobSourceSettings;
   /** Serves /mcp behind the same authentication and body limit. */
@@ -153,6 +156,9 @@ export class Tenant {
     if ((o.indexes === undefined) === (o.store === undefined)) {
       throw new GroveIndexError("invalid_input", "Supply either indexes or a store.");
     }
+    if (o.fields !== undefined && o.store === undefined) {
+      throw new GroveIndexError("invalid_input", "An open index has declared its fields already.");
+    }
     const tenant = new Tenant(
       queryCaps(o.queryCaps),
       o.blobSource && (await openBlobSource(serverStore(o.blobSource))),
@@ -178,7 +184,7 @@ export class Tenant {
             reranker: o.reranker,
             rerankWith: o.rerankWith,
           },
-          { store },
+          { store, fields: o.fields },
         );
       }
       for (const index of tenant.owned ? [tenant.owned] : o.indexes!) {

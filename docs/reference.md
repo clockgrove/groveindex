@@ -4065,6 +4065,8 @@ interface TenantOptions
   indexes?: Index[];
   /** The store whose selected collection the server opens and closes. */
   store?: StoreSpec;
+  /** Fields the store's collection declares besides the built-in ones. */
+  fields?: Fields;
   /** The content-addressed source byte-less views are read from: `<root>/sha256/<hex>`. */
   blobSource?: BlobSourceSettings;
   /** Serves /mcp behind the same authentication and body limit. */
