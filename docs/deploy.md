@@ -86,7 +86,7 @@ Every setting above is a variable in `wrangler.jsonc`, and every secret is liste
 
 ```sh
 npm install
-npx wrangler r2 bucket create groveindex --location enam   # see "Choose a region"
+npx wrangler r2 bucket create groveindex --location wnam   # see "Choose a region"
 cp .dev.vars.example secrets.env   # then fill it in
 npx wrangler deploy --secrets-file secrets.env
 ```
@@ -97,12 +97,12 @@ The Worker checks the key or token of every request before it passes it on, so o
 
 ### Choose a region
 
-Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names eastern North America. For another region, change both before the first deploy:
+Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names western North America. Run what calls the server there too, since each search also travels between the two. For another region, change both before the first deploy:
 
 | Region                | Bucket's `--location` | Container's `regions` |
 | --------------------- | --------------------- | --------------------- |
-| Eastern North America | `enam`                | `["ENAM"]`            |
 | Western North America | `wnam`                | `["WNAM"]`            |
+| Eastern North America | `enam`                | `["ENAM"]`            |
 | Western Europe        | `weur`                | `["WEUR"]`            |
 | Eastern Europe        | `eeur`                | `["EEUR"]`            |
 | Asia-Pacific          | `apac`                | `["APAC"]`            |

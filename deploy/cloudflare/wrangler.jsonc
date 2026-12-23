@@ -15,7 +15,7 @@
       // The full image needs standard-2. The slim image also fits basic.
       "instance_type": "standard-2",
       // Where the Container runs. Name the region the bucket is in.
-      "constraints": { "regions": ["ENAM"] },
+      "constraints": { "regions": ["WNAM"] },
       // One server writes one index.
       "max_instances": 1
     }
