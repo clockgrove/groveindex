@@ -56,6 +56,8 @@ it("vectors copied whole make the table LanceDB makes of them", async () => {
     new Field("fixed", new FixedSizeList(2, item), true),
     new Field("list", new List(item), false),
     new Field("tags", new List(new Field("item", new Utf8(), true)), true),
+    new Field("undeclared", new Utf8(), true),
+    new Field("undeclared vector", new FixedSizeList(2, item), true),
   ]);
   const records = Array.from({ length: 10 }, (_, i) => ({
     key: `k${i}`,
@@ -70,6 +72,8 @@ it("vectors copied whole make the table LanceDB makes of them", async () => {
   }));
   const made = await arrowTable(lancedb, records, schema);
   const rows = (table: arrow.Table) => JSON.stringify(table.toArray());
-  assert.equal(rows(made), rows(lancedb.makeArrowTable(plain, { schema }) as arrow.Table));
+  const expected = lancedb.makeArrowTable(plain, { schema }) as arrow.Table;
+  assert.equal(String(made.schema), String(expected.schema));
+  assert.equal(rows(made), rows(expected));
   assert.equal(made.batches.length, 1);
 });

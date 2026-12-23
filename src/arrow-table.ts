@@ -55,6 +55,8 @@ export async function arrowTable(
   const columns: Record<string, Arrow.Vector> = {};
   for (const field of schema.fields) {
     const values = records.map((r) => r[field.name]);
+    // LanceDB leaves out a column that no record has, such as that of a field no longer declared.
+    if (values.every((value) => value === undefined)) continue;
     columns[field.name] =
       vectorColumn(arrow, field, values) ??
       lancedb
@@ -65,5 +67,6 @@ export async function arrowTable(
         .getChildAt(0)!;
     await setImmediate();
   }
-  return new arrow.Table(schema, columns);
+  const fields = schema.fields.filter(({ name }) => name in columns);
+  return new arrow.Table(new arrow.Schema(fields, schema.metadata), columns);
 }
