@@ -270,13 +270,8 @@ export class IngestJobs {
 
   private async recover() {
     if (await this.queue.idle()) return;
-    for (const job of await this.queue.recover()) {
-      if (
-        !this.waiting.has(job) &&
-        (await this.queue.status(job)).collection === this.host.collection
-      )
-        this.waiting.set(job, { at: 0, failures: 0 });
-    }
+    for (const job of await this.queue.recover(this.host.collection))
+      if (!this.waiting.has(job)) this.waiting.set(job, { at: 0, failures: 0 });
   }
 
   async status(job: string): Promise<IngestJobStatus> {
@@ -306,7 +301,7 @@ export class IngestJobs {
 
   /** As `status`, or undefined when there is no such job. */
   async known(job: string): Promise<IngestJobStatus | undefined> {
-    return (await this.ledger.read(job)).length ? this.status(job) : undefined;
+    return (await this.ledger.head(job)) ? this.status(job) : undefined;
   }
 
   async control(job: string, action: "pause" | "resume" | "cancel"): Promise<IngestJobStatus> {
@@ -791,9 +786,16 @@ export class IngestJobs {
     }
     if (!paths.length && !gone.length) return failures;
     await store.clearBuiltFrom(tree);
-    for (const { vectors } of outputs)
-      for (const [embedder, cached] of unpackVectors(vectors))
-        if (cached.length) await store.cacheVectors(embedder, cached);
+    // One write for them all. Documents that hold the same picture or passage share its vector.
+    const vectors = new Map<string, Map<string, CachedVector>>();
+    for (const output of outputs)
+      for (const [embedder, cached] of unpackVectors(output.vectors)) {
+        const held = vectors.get(embedder) ?? new Map<string, CachedVector>();
+        vectors.set(embedder, held);
+        for (const vector of cached) held.set(`${vector.sha256}\0${vector.view}`, vector);
+      }
+    for (const [embedder, held] of vectors)
+      if (held.size) await store.cacheVectors(embedder, [...held.values()]);
     await store.removePaths(tree, [...paths, ...gone]);
     if (gone.length) await store.removeSources(tree, gone);
     if (outputs.length) {

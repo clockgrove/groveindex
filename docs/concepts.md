@@ -176,13 +176,14 @@ Each tenant has one write queue across its collections. A filesystem writer wait
 
 ### LanceDB indexes
 
-The full-text index and a B-tree on each of these columns are built by the first write to a table in a filesystem store. In object storage the B-trees wait until the table holds 1,000 rows.
+The full-text index and a B-tree on each of these columns are built by the first write to a table in a filesystem store. In object storage, and for the ingest jobs, the B-trees wait until the table holds 1,000 rows.
 
 | Table                          | Columns                                      |
 | ------------------------------ | -------------------------------------------- |
 | Document views                 | `tree`, `key`, `id`, `uri`, `path`, `sha256` |
 | Sources                        | `tree`, `path`, `origin`                     |
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
+| Ingest jobs                    | `job`, `sequence`, `id`, `state`, `open`     |
 
 A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
 
@@ -198,6 +199,8 @@ LanceDB writes a new version of a table for each change. In a filesystem store, 
 ### The ingest ledger
 
 The `ingest` table holds one row per document of each [ingest job](library.md#ingest-jobs), with its state and its place in the order of writes. It is the queue itself, shared by the collections of the store. Workers claim documents through files under `ingest/` in the store root, so only the writer that holds the store changes tables.
+
+A step of a job takes up to 64 documents. It reads their records, and only the state of the job's others. The results wait under `ingest/` until a commit has them, and are then deleted. A job's records are dropped 30 days after it was sent, once it has ended, when a later job ends. They stay while an earlier job is still open.
 
 ### Index format
 

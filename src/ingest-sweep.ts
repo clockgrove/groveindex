@@ -1,13 +1,9 @@
-import type { IngestFiles } from "./ingest-files.ts";
-import { identity } from "./ingest-objects.ts";
+import { type IngestFiles, itemName } from "./ingest-files.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { sha256Hex } from "./source.ts";
 
 export const inputName = (collection: string, sha256: string) =>
   `inputs/${sha256Hex(collection)}/${sha256}`;
-
-/** What the ledger's details say of the documents a row was given, sent or yet to be sent. */
-type Held = { input?: { payload?: string }; header?: { pending?: { details?: Held["input"] }[] } };
 
 /**
  * Deletes the queue's files from before `cutoff` that no open item needs: documents as they were
@@ -27,10 +23,11 @@ export async function sweepIngest(
   const staged = new Set<string>();
   let since = Number.POSITIVE_INFINITY;
   for (const row of rows) {
-    const { input, header } = JSON.parse((row.details as string | null) ?? "{}") as Held;
-    for (const given of [input, ...(header?.pending ?? []).map((item) => item.details)])
-      if (given?.payload) inputs.add(inputName(row.collection as string, given.payload));
-    staged.add(identity(String(row.sequence)));
+    const { input } = JSON.parse((row.details as string | null) ?? "{}") as {
+      input?: { payload?: string };
+    };
+    if (input?.payload) inputs.add(inputName(row.collection as string, input.payload));
+    staged.add(itemName(String(row.sequence)));
     since = Math.min(since, row.createdAt as number);
   }
   let clear = true;

@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { HeadObjectCommand, S3ServiceException } from "@aws-sdk/client-s3";
 import { z } from "zod";
+import { type IngestResults, itemName, resultName } from "./ingest-files.ts";
 import { s3Root } from "./lease.ts";
 import {
   dropS3Object,
@@ -14,15 +15,11 @@ export const resultLimit = 64 * 1024 * 1024;
 const record = z.object({ token: z.uuid(), expiresAt: z.int().positive() });
 export type IngestClaim = Readonly<z.infer<typeof record> & { shard: string; etag: string }>;
 
-export function identity(value: string) {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
 function resultKey(item: string, token: string) {
-  return `ingest/staging/${identity(item)}/${z.uuid().parse(token)}`;
+  return `ingest/${resultName(item, z.uuid().parse(token))}`;
 }
 
-export class IngestObjects {
+export class IngestObjects implements IngestResults {
   private readonly root: ReturnType<typeof s3Root>;
   private readonly now: () => number;
 
@@ -70,7 +67,7 @@ export class IngestObjects {
     held?: IngestClaim,
   ): Promise<IngestClaim | undefined> {
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0) throw new RangeError("Invalid claim duration");
-    const key = `ingest/claims/${identity(shard)}`;
+    const key = `ingest/claims/${itemName(shard)}`;
     const current = held ?? (await this.read(key, 4096));
     const now = this.now();
     if (current && "bytes" in current) {
@@ -108,7 +105,6 @@ export class IngestObjects {
     return !!(await this.write(resultKey(item, token), bytes));
   }
 
-  /** The size of a result that was written, without reading it. */
   async staged(item: string, token: string) {
     const { client, target } = this.root;
     try {
@@ -125,5 +121,9 @@ export class IngestObjects {
 
   async result(item: string, token: string) {
     return (await this.read(resultKey(item, token), resultLimit))?.bytes;
+  }
+
+  async discard(item: string, token: string) {
+    await dropS3Object(this.root, resultKey(item, token));
   }
 }
