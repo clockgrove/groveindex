@@ -843,8 +843,10 @@ export class LanceStore implements Store {
     if (name === layout.rowsName)
       for (const column of await this.vectorsDue(t, layout))
         await make(column, { config: this.vectorIndex(), replace: true });
-    const { numSmallFragments } = (await t.stats()).fragmentStats;
-    let due = numSmallFragments > SMALL_FILES;
+    const files = async () => (await t.stats()).fragmentStats.numFragments;
+    // Merged files count as small too, so what counts is how many came since the last merge.
+    const merged = this.mergedFiles.get(name) ?? Math.ceil(count / FRAGMENT_ROWS);
+    let due = (await files()) > merged + SMALL_FILES;
     for (const { name: index } of due ? [] : await t.listIndices()) {
       const stats = await t.indexStats(index);
       due ||= stats !== undefined && behind(stats);
@@ -852,7 +854,11 @@ export class LanceStore implements Store {
     if (!due) return;
     guard();
     await compact(t, false, this.remote ? 0 : undefined);
+    this.mergedFiles.set(name, await files());
   }
+
+  /** How many files each table had after its last merge, as far as this process knows. */
+  private readonly mergedFiles = new Map<string, number>();
 
   private mergeColumns(name: string, layout = this.layout): string | string[] {
     if (name === layout.rowsName) return "key";
