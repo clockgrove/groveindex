@@ -111,9 +111,26 @@ Each search and each write makes many requests to the bucket, so run the Contain
 
 Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
 
-The button below makes the bucket in the region nearest to you. After it, look where the bucket is, set `regions` to match in the repository it made, and deploy again.
+### With the button
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
+The button needs no terminal, except to [make a key](#make-a-key).
+
+1. In the Cloudflare dashboard, open **R2**, then **Manage API tokens**, and create an Account API token with **Object Read & Write** on all buckets. Keep the page open: it shows the token's two keys and the S3 endpoint once.
+2. Press the button and choose the account and a name for the repository it makes.
+
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
+
+3. Fill in these four, and leave the rest as they are. If you do rename the bucket, name it in `GROVEINDEX_STORE` too: `s3://<bucket>/index`.
+
+   | Field                                        | Value                                                            |
+   | -------------------------------------------- | ---------------------------------------------------------------- |
+   | `GROVEINDEX_STORE_ENDPOINT`                  | The S3 endpoint, `https://<account id>.r2.cloudflarestorage.com` |
+   | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The token's two keys                                             |
+   | `GROVEINDEX_CONFIG_JSON`                     | `{"keys": [<entry>]}`, with the key's `entry`                    |
+
+4. Deploy. The server answers at the `workers.dev` address the page ends with. After a first deploy, Cloudflare can take about 15 minutes to provide the Container. Until then every request with a key is 503 `unavailable`.
+
+The button makes the bucket in the region nearest to you. Look where it is, set `regions` to match in the repository it made, and deploy again.
 
 ### The Container
 
