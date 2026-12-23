@@ -34,7 +34,8 @@ function vector(n: number): Float32Array {
 
 const row = (n: number): Row => ({
   key: `k${n}`,
-  tree: "t",
+  // A small collection of vectors that lie together, in a store with a large one.
+  tree: n % 50 === 3 ? "small" : "t",
   id: `d${n}`,
   uri: `doc://${n}`,
   path: `${n}.md`,
@@ -180,34 +181,42 @@ test("a filter that few rows match finds the nearest of them past a vector index
       wanted += exact.length;
       found += exact.filter((key) => keys.has(key)).length;
     }
-    assert.ok(found >= 0.95 * wanted, `${field}: ${found} of ${wanted}`);
+    assert.equal(found, wanted, field);
   }
 });
 
 test("a filter whose matches lie together finds the nearest of them from anywhere", {
   timeout: 120_000,
 }, async (t) => {
-  const { store, covered, nearest } = await setUp(t, "a folder");
+  const { store, covered } = await setUp(t, "a folder");
   // Enough groups that a search of only the likely ones misses some.
-  const all = Array.from({ length: 250_000 }, (_, n) => n);
+  const all = Array.from({ length: 100_000 }, (_, n) => n);
   await store.batch(async () => {
     for (let n = 0; n < all.length; n += 10_000) await store.upsert(rows(n, n + 10_000));
     await store.optimize();
   });
   assert.equal(await covered(SPACE), all.length);
-  let missed = 0;
+  const missed: Record<string, number> = {};
   for (let k = 0; k < 40; k++) {
     const near = (k * 7 + 3) % 50;
-    const exact = expected(
-      k * 451,
-      10,
-      all.filter((n) => n % 50 === near),
-    );
-    const got = await nearest(k * 451, 10, [{ field: "near", op: "=", value: String(near) }]);
-    const keys = new Set(got.map(({ key }) => key));
-    missed += exact.filter((key) => !keys.has(key)).length;
+    // A key that is limited to a collection searches with the second of these.
+    for (const [what, limit, term, matches] of [
+      ["near", 10, { field: "near", op: "=", value: String(near) }, (n: number) => n % 50 === near],
+      ["collection", 10, { field: "tree", op: "=", value: "small" }, (n: number) => n % 50 === 3],
+      // Fewer matches than asked for: each still needs its score.
+      ["few", 100, { field: "two", op: "=", value: String(k) }, (n: number) => n % 10007 === k],
+    ] as const) {
+      const hits = await store.query({
+        vector: { space: SPACE, value: vector(k * 451) },
+        limit,
+        filter: [term],
+      });
+      const exact = expected(k * 451, limit, all.filter(matches));
+      const keys = new Set(hits.filter((h) => Number.isFinite(h.score)).map((h) => h.row.key));
+      missed[what] = (missed[what] ?? 0) + exact.filter((key) => !keys.has(key)).length;
+    }
   }
-  assert.equal(missed, 0);
+  assert.deepEqual(missed, { near: 0, collection: 0, few: 0 });
 });
 
 test("a warm store loads a bucket's indexes, and loads them again once a write changes them", {

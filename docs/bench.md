@@ -333,12 +333,12 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory, unlike the column. Measured on 2026-12-23 against comparing every vector, with 102,887 passages embedded by the default text model and 400 questions: the bench's 200 document questions over its own passages, and 200 that come with the other passages, which are two public data sets of finance and medical questions. The machine has 4 vCPUs.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. Measured on 2026-12-23 against comparing every vector, with 102,887 passages embedded by the default text model and 400 questions: the bench's 200 document questions over its own passages, and 200 that come with the other passages, which are two public data sets of finance and medical questions. The machine has 4 vCPUs.
 
 |                                 | Every vector | Vector index |
 | ------------------------------- | -----------: | -----------: |
 | Same 10 nearest passages        |         100% |         100% |
-| Same 100 nearest passages       |         100% |       99.99% |
+| Same 100 nearest passages       |         100% |         100% |
 | Median time, document questions |        57 ms |        14 ms |
 | Median time, the others         |        74 ms |        13 ms |
 
