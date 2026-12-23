@@ -76,6 +76,7 @@ import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
   bestViewPerDocument,
+  deepRankedLists,
   documentOf,
   fuseInputs,
   hitRow,
@@ -85,7 +86,6 @@ import {
   poolFor,
   type QueryVectors,
   rankAcross,
-  rankedLists,
   bestWithin,
   rowsWithin,
   rankingsFor,
@@ -1150,10 +1150,29 @@ export class LocalIndex implements Index {
       if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
-      lists = await rankedLists(asked, rankings, fields);
+      // A page's order must not depend on how deep it reads, so each level only appends
+      // after the documents the shallower level placed.
+      const step = candidateLimit + 1;
+      const needed = page.offset + candidateLimit + 1;
+      const canonical: Hit[] = [];
+      const seen = new Set<string>();
+      let deep: Awaited<ReturnType<typeof deepRankedLists>> | undefined;
+      for (let target = step; ; target *= 2) {
+        deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
+        const finished = (): boolean => canonical.length >= needed || (deep?.done ?? true);
+        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
+          const doc = documentOf(hit);
+          if (seen.has(doc)) continue;
+          if (canonical.length >= target && !finished()) break;
+          seen.add(doc);
+          canonical.push(hit);
+        }
+        if (finished()) break;
+      }
+      lists = deep.lists;
       // The deeper rows only give a reranker passages: the ranking is the same with or without one.
-      const leading = lists.map((list) => list.slice(0, pool));
-      ranked = fuseInputs(leading, rankings);
+      const leading = deep.leading;
+      ranked = canonical;
       leading.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {

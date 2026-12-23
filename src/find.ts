@@ -228,7 +228,7 @@ export interface Searched {
   filter: FilterTerm[];
 }
 
-/** Each ranking's pool: four times the limit, at least 100. */
+/** Each ranking's first pool: four times the limit, at least 100. */
 export const poolFor = (limit: number): number => Math.max(4 * limit, 100);
 
 /**
@@ -467,6 +467,67 @@ async function filtered(
   return kept;
 }
 
+/** The most passages one ranking reads while it looks for enough different documents. */
+export const MAX_POOL = 10_000;
+
+/**
+ * Each ranking read as in `rankedLists`, then read deeper, doubling its pool up to
+ * `MAX_POOL`, until its leading passages hold `documents` different documents or it has no
+ * more matches. `leading` is each ranking's final pool; `lists` may be deeper.
+ */
+export async function deepRankedLists(
+  asked: Searched[],
+  rankings: Ranking[],
+  fields: Fields,
+  { pool, documents }: { pool: number; documents: number },
+  from?: { lists: Hit[][]; depths: number[]; fetched: number[] },
+): Promise<{
+  lists: Hit[][];
+  leading: Hit[][];
+  depths: number[];
+  fetched: number[];
+  done: boolean;
+}> {
+  const lists = from ? [...from.lists] : await rankedLists(asked, rankings, fields);
+  const leading: Hit[][] = [];
+  const depths: number[] = [];
+  const fetchedTo: number[] = [];
+  await Promise.all(
+    rankings.map(async (ranking, i) => {
+      let depth = from?.depths[i] ?? pool;
+      let fetched = from?.fetched[i] ?? ranking.query.limit;
+      let list = lists[i] as Hit[];
+      for (;;) {
+        const lead = list.slice(0, depth);
+        if (
+          lead.length < depth ||
+          depth >= MAX_POOL ||
+          new Set(lead.map(documentOf)).size >= documents
+        )
+          break;
+        depth = Math.min(MAX_POOL, depth * 2);
+        if (depth > fetched) {
+          fetched = depth;
+          [list] = (await rankedLists(
+            asked,
+            [{ ...ranking, query: { ...ranking.query, limit: depth } }],
+            fields,
+          )) as [Hit[]];
+        }
+      }
+      lists[i] = list;
+      leading[i] = list.slice(0, depth);
+      depths[i] = depth;
+      fetchedTo[i] = fetched;
+    }),
+  );
+  const done = rankings.every(
+    (_, i) =>
+      (leading[i] as Hit[]).length < (depths[i] as number) || (depths[i] as number) >= MAX_POOL,
+  );
+  return { lists, leading, depths, fetched: fetchedTo, done };
+}
+
 /**
  * Merge each ranking across stores by score, fuse rankings within each input, then fuse the
  * input lists with equal weight. With no ranking, the first matching documents, local first.
@@ -481,8 +542,11 @@ export async function rankAcross(
   const rankings = rankingsFor(spaces, q.words?.trim() ?? "", vectors, poolFor(q.limit));
   checkDeadline();
   if (rankings.length === 0) return filtered(asked, fields, q.limit, q.documentIds);
-  const merged = await rankedLists(asked, rankings, fields);
-  return fuseInputs(merged, rankings);
+  const { leading } = await deepRankedLists(asked, rankings, fields, {
+    pool: poolFor(q.limit),
+    documents: q.limit,
+  });
+  return fuseInputs(leading, rankings);
 }
 
 /**
