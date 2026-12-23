@@ -146,6 +146,29 @@ describe("a GroveIndex server with a blob source", () => {
     };
   }
 
+  it("gives media by hash within the limits of every other filter", async () => {
+    const index = await local();
+    const server = await serve(index, { uri: await folderRoot({ [HASH]: BYTES }) });
+    const image = BYTES.toString("base64");
+    const content = { sha256: HASH, views: [{ view: "", sha256: HASH, image }] };
+    const document = { id: "porch", uri: "doc://porch", version: "1", content };
+    await index.sync({ documents: [document] });
+    const media = async (...filter: object[]) => {
+      const response = await fetch(`${server.url}${operationPath("c", "media")}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${KEY}` },
+        body: JSON.stringify({ sha256: HASH, filter }),
+      });
+      await response.arrayBuffer();
+      return response.status;
+    };
+    assert.equal(await media({ field: "uri", op: "=", value: "doc://porch" }), 200);
+    assert.equal(await media({ field: "uri", op: "=", value: "doc://other" }), 404);
+    assert.equal(await media({ field: "uri", op: ">", value: "doc://a" }), 400);
+    const many = Array.from({ length: 10_001 }, (_, i) => `${i}`);
+    assert.equal(await media({ field: "id", op: "in", value: many }), 400);
+  });
+
   it("indexes a view sent by hash as if its bytes were sent", async () => {
     const root = await folderRoot({ [HASH]: BYTES });
     const byHash = await local();

@@ -5,6 +5,7 @@ import { type BlobSource, type BlobSourceSettings, openBlobSource } from "./blob
 import {
   checkedQuery,
   checkFilter,
+  checkOrder,
   checkLike,
   checkRank,
   type ExampleSearch,
@@ -21,6 +22,7 @@ import {
   type IngestJobStatus,
   type PutResult,
   type Provenance,
+  type RemoveSelector,
 } from "./contract.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
 import { GroveIndexError } from "./errors.ts";
@@ -35,6 +37,11 @@ import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts"
 export type Mcp = {
   (request: Request): Promise<Response>;
   forTenant?: (index: Index, state: string) => Mcp;
+};
+
+const checkSelector = (selector: RemoveSelector) => {
+  if (typeof selector === "object" && !Array.isArray(selector) && "filter" in selector)
+    checkOrder(selector);
 };
 
 const used = (documents: number) => operation()?.add("documents", documents);
@@ -393,7 +400,11 @@ export class Tenant {
           const { documents, ...rest } = await index.list(request);
           return { ...rest, documents: documents.map((found) => withoutPaths(found)) };
         }),
-      hasMedia: (request) => read(() => index.hasMedia?.(request) ?? Promise.resolve(false)),
+      hasMedia: (request) =>
+        read(async () => {
+          checkFilter(this.caps, request);
+          return (await index.hasMedia?.(request)) ?? false;
+        }),
       findWithExamples: (query, examples, resolve) =>
         read(async () => {
           const q = checkedQuery(this.caps, query);
@@ -444,11 +455,13 @@ export class Tenant {
       job: async (id) => known(await this.job(id, collection())),
       controlJob: async (id, action) => known(await this.job(id, collection(), action)),
       patch: async (selector, fields) => {
+        checkSelector(selector);
         const result = await this.queued(() => index.patch(selector, fields), index);
         used(result.patched);
         return result;
       },
       remove: async (selector) => {
+        checkSelector(selector);
         const result = await this.queued(() => index.remove(selector), index);
         used(result.removed);
         return result;

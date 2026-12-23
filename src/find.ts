@@ -968,7 +968,7 @@ export class SearchIndex {
     this.checkEmbedders(await this.store.embedders());
     throw new GroveIndexError(
       "embedder_changed",
-      `The collection "${this.tree}" at ${this.dir} was indexed with other embedders.`,
+      `The collection "${this.tree}" was indexed with other embedders.`,
       { hint: "Rebuild the index: `gidx index --rebuild`, or index({ rebuild: true })." },
     );
   }
@@ -982,7 +982,7 @@ export class SearchIndex {
     if (built.length === 0 || sameEmbedders(built, current)) return;
     throw new GroveIndexError(
       "embedder_changed",
-      `The index at ${this.dir} was built by ${labels(built).join(", ")} and this request uses ${labels(current).join(", ")}.`,
+      `The index was built by ${labels(built).join(", ")} and this request uses ${labels(current).join(", ")}.`,
       {
         hint: "Rebuild the index: `gidx index --rebuild`, or index({ rebuild: true }).",
         details: { built, current },

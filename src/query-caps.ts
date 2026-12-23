@@ -84,6 +84,19 @@ export function checkFilter(caps: QueryCaps, o: Pick<FindQuery, "where" | "filte
     "maxFilterValues",
     o.filter?.reduce((sum, { value }) => sum + (Array.isArray(value) ? value.length : 0), 0) ?? 0,
   );
+  checkOrder(o);
+}
+
+/** A server's answers name no file path, so nobody orders by one. A key's own filter still may. */
+export function checkOrder({ where = [], filter = [] }: Pick<FindQuery, "where" | "filter">) {
+  if (
+    [where].flat().some((term) => /^\s*(uri|path)\s*[<>]/.test(term)) ||
+    filter.some(({ field, op, access }) => !access && /^(uri|path)$/.test(field) && /[<>]/.test(op))
+  )
+    throw new GroveIndexError(
+      "invalid_input",
+      "A server compares uri and path only with = and !=.",
+    );
 }
 
 export const checkRank = (caps: QueryCaps, ids: string[]) => check(caps, "maxRankIds", ids.length);

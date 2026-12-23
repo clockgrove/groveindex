@@ -97,7 +97,7 @@ curl -s http://127.0.0.1:7700/v1/indexes/default/find \
 
 The [library and client](library.md#find) use the same query and result. `mode` defaults to `hybrid` (BM25 and vectors fused by reciprocal rank). Use `keyword` for BM25 alone with words and no `like` examples. Use `vector` for vectors alone with words, examples or both. `minScore` drops hits below the given score. A hit's `text` is the matched passage when available. Add `"include": ["documentText"]` for the full text in `documentText`, or `"passages": 3` for up to three [matching passages](concepts.md#passages) of each document, or `"context": 4000` for the [text around the matches](concepts.md#context).
 
-No answer names a file's path. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`.
+No answer names a file's path. Where a document's `uri` is a `file:` address, a server gives its `id` as the `uri`, and it leaves out the file paths in `provenance`. Name such a document by `id`. A filter compares `uri` and `path` only with `=` and `!=` there.
 
 The response contains `hits`, `fresh` and `indexes`. When it also has `nextCursor`, repeat the request with that value as `cursor`. Keep the query, including `limit`, and indexed data unchanged. Each ranking contributes up to `max(100, 4 * limit)` candidate rows. Pages traverse that fixed result set with continuous ranks. `limit` defaults to 20 or the configured maximum if smaller.
 
