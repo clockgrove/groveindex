@@ -169,17 +169,6 @@ async function capped<T>(ms: number, operation: () => Promise<T>): Promise<T> {
 
 type Apply = (step: CommitStep, guard: () => number, layout?: CommitLayout) => Promise<boolean>;
 
-/**
- * One instance per serialized writer. The adopter validates payloads against its
- * schema and applies exactly one idempotent mutation per step, or any number of versions that change
- * no data in an "upkeep" step. Only the format record is created populated.
- *
- * The checkpoint is saved with the intent and at the end. Until then a crash leaves tables ahead of it: the next writer restores those and replays from
- * the step it names.
- * Call guard immediately before native dispatch, after any awaits. Return true
- * for a committed version and false for a no-op.
- * Abandon the instance on failure: an uncancellable native commit may still land.
- */
 /** The error when the lease goes after some of a write is saved: unlike `store_locked`, not safe to send again unseen. */
 export const savedInPart = (then: string, cause: GroveIndexError) =>
   new GroveIndexError("unavailable", "The write lease was lost during a write.", {
@@ -187,6 +176,17 @@ export const savedInPart = (then: string, cause: GroveIndexError) =>
     cause,
   });
 
+/**
+ * One instance per serialized writer. The adopter validates payloads against its
+ * schema and applies exactly one idempotent mutation per step, or any number of versions that change
+ * no data in an "upkeep" step. Only the format record is created populated.
+ *
+ * The checkpoint is saved with the intent and at the end. In between, a crash leaves tables ahead of
+ * it. The next writer restores those and replays the steps.
+ * Call guard immediately before native dispatch, after any awaits. Return true
+ * for a committed version and false for a no-op.
+ * Abandon the instance on failure: an uncancellable native commit may still land.
+ */
 export class CommitJournal {
   private readonly root: ReturnType<typeof s3Root>;
   private readonly lease: S3Lease;
@@ -305,8 +305,8 @@ export class CommitJournal {
 
   /**
    * Merges a table's small files and extends its indexes. No data depends on it, so it has no
-   * intent. One that fails or runs out of time is dropped, and the next write restores a table it
-   * left part way. A later write tries again.
+   * intent, and nothing that goes wrong here fails the write before it, a lost lease included. The
+   * next write restores a table left part way, and a later one tries again.
    */
   private async upkeep(state: Checkpoint, steps: CommitStep[]) {
     let changed = false;
@@ -505,7 +505,7 @@ export class CommitJournal {
       }
       await this.reconcile(state);
       await this.replay(state);
-      if (!work.length) return await this.upkeep(state, upkeep);
+      if (!work.length) return await this.upkeep(state, upkeep).catch(() => {});
       if (this.readFormat) {
         const format = formatStep(await this.stagingRead(this.readFormat));
         if (format) work.unshift(format);
@@ -530,7 +530,7 @@ export class CommitJournal {
       own = state.pending;
       await this.replay(state);
       own = undefined;
-      await this.upkeep(state, upkeep);
+      await this.upkeep(state, upkeep).catch(() => {});
     } catch (error) {
       if (!(error instanceof CheckpointTooLarge)) this.destroy();
       if (own && error instanceof GroveIndexError && error.code === "store_locked")

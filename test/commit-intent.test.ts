@@ -314,6 +314,30 @@ test("upkeep that fails, or runs past its limit, blocks no later write", {
   assert.equal((await f.read()).versions.rows.version, await f.rows.version());
 });
 
+test("a lease lost during upkeep does not fail the write before it", async (t) => {
+  const f = await setup(t);
+  const db = await f.open();
+  const writer = f.journal(db, f.lease(), async (step, guard) => {
+    if (step.kind === "merge") return merge(db, step, guard);
+    await f.steal(0);
+    return true;
+  });
+  await writer.commit([], "acquire");
+  const payload = { id: "saved" };
+  const upkeep = (table: string): CommitStep => ({ table, kind: "upkeep", payload: null });
+  await writer.commit(
+    [
+      { table: "rows", kind: "merge", payload },
+      { table: "sources", kind: "merge", payload },
+      upkeep("rows"),
+      upkeep("sources"),
+    ],
+    "held",
+  );
+  assert.equal((await f.read()).pending, undefined);
+  await assert.rejects(writer.commit([], "held"), { code: "store_locked" });
+});
+
 test("a create no-op cannot claim a delayed version from a former holder", {
   timeout: 20_000,
 }, async (t) => {
