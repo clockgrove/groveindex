@@ -2129,7 +2129,7 @@ export class LanceStore implements Store {
     const { tables } = this.pruning;
     while (tables.length) {
       const some = pause ? tables.slice(0, 1) : [...tables];
-      await remote.errand((journal) =>
+      await this.pruneStep((journal) =>
         journal.finish(
           some.map((table) => ({ table, kind: "upkeep", payload: { prune: cutoff } })),
         ),
@@ -2137,9 +2137,19 @@ export class LanceStore implements Store {
       tables.splice(0, some.length);
       if (pause?.()) return false;
     }
-    await remote.errand((journal) => journal.sweep(cutoff));
+    await this.pruneStep((journal) => journal.sweep(cutoff));
     this.pruning = undefined;
     return true;
+  }
+
+  private async pruneStep(run: Parameters<LanceCommit["errand"]>[0]) {
+    try {
+      await this.remote!.errand(run);
+    } catch (error) {
+      // A failure gives up the lease unreleased, so the next pruning waits for more writes.
+      this.pruning = undefined;
+      throw error;
+    }
   }
 
   /** A bucket's pruning that is under way: the tables still to do. */

@@ -278,12 +278,18 @@ export class Tenant {
         });
       };
     }
-    const index = [...this.indexes.values()].find((i) => i instanceof LocalIndex && i.durable);
-    if (!(index instanceof LocalIndex)) return;
+    // Collections opened apart each count the writes that went through them.
+    const kept = new Map<unknown, LocalIndex>();
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex && index.durable)
+        kept.set(index.leasedStore ?? "folder", index);
+    if (!kept.size) return;
     const again = (ms: number) => {
       this.erasing = setTimeout(async () => {
+        let left = false;
         // A refusal, as while another server is the writer, waits for the next look.
-        const left = await this.queued(() => index.tend({ pause }), index).catch(() => false);
+        for (const index of kept.values())
+          left = (await this.queued(() => index.tend({ pause }), index).catch(() => false)) || left;
         if (!this.stopped) again(left ? 0 : REMOVAL_LOOK_MS);
       }, ms);
       this.erasing.unref();
@@ -338,6 +344,8 @@ export class Tenant {
   stop() {
     this.stopped = true;
     clearTimeout(this.erasing);
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex) index.afterWrite = undefined;
     if (!this.reads) this.idle.resolve();
   }
 

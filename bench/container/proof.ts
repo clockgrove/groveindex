@@ -239,9 +239,11 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     const next = ++version;
     const some = attempt ? Array.from({ length: 60 }, (_, i) => `note-${i}`) : ids;
     const parts = attempt ? 18 : 3;
-    return once("an index build", seen, () =>
-      expected.write(some, next, () => client.put(some.map((id) => note(id, next, parts)))),
-    );
+    return once("an index build", seen, async () => {
+      await expected.write(some, next, () => client.put(some.map((id) => note(id, next, parts))));
+      // The server answers first and builds after it.
+      await sleep(10_000);
+    });
   }, "an index build");
   for (let kill = 0; kill < kills; kill++)
     await until((attempt) => {
