@@ -359,9 +359,14 @@ it("answers a put in a bucket before its upkeep, and lets a waiting one through"
   let runs = 0;
   lance.optimize = async () => {
     runs++;
+    await optimize();
+  };
+  const upkeep = lance.upkeep.bind(lance);
+  lance.upkeep = async (pause) => {
+    runs++;
     begun.resolve();
     await gate.promise;
-    await optimize();
+    return upkeep(pause);
   };
   const found = async (query: string) => (await index.find({ words: query })).hits[0]?.id;
 
@@ -370,16 +375,19 @@ it("answers a put in a bucket before its upkeep, and lets a waiting one through"
   await begun.promise;
   // One that comes during the upkeep waits for it, never beside it.
   let answered = false;
+  let left = 0;
   const next = index.put([{ id: "b", markdown: "blue kettles" }]).then(() => {
     answered = true;
+    left = lance["untended"].size;
   });
   await setImmediate();
   assert.equal(answered, false);
   gate.resolve();
   await next;
   assert.equal(await found("kettles"), "b");
-  await tenant.queued(async () => {}, first);
-  assert.equal(runs, 2);
+  assert.ok(left > 0, "it waits for one table, not for all of them");
+  while (lance["untended"].size) await tenant.queued(async () => {}, first);
+  assert.ok(runs > 1);
 
   // Pruning stops after a table while a write waits, and goes on after it.
   let waits = true;
@@ -397,7 +405,7 @@ it("answers a put in a bucket before its upkeep, and lets a waiting one through"
   const before = runs;
   await index.put([{ id: "d", markdown: "white fences" }]);
   await tenant.close();
-  assert.ok(runs - before <= 1);
+  assert.ok(runs - before <= 2);
   // Written directly again, the index does its own upkeep.
   const direct = runs;
   await first.put([{ id: "f", markdown: "purple doors" }]);

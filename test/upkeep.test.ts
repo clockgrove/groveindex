@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { connect } from "@lancedb/lancedb";
 import { LanceStore } from "../src/lance-store.ts";
+import { openStore, withServerHttp } from "../src/open-store.ts";
+import { ScriptedEmbedder } from "../src/scripted.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 it("does not merge a large table's files again at each small write", {
@@ -48,4 +51,53 @@ it("does not merge a large table's files again at each small write", {
   }
   assert.ok((await files()) < most);
   assert.equal(await table.countRows(), count);
+});
+
+it("brings a bucket's indexes up to date in small steps, and seldom builds a vector index again", {
+  timeout: 300_000,
+}, async (t) => {
+  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+  const embedder = new ScriptedEmbedder(8);
+  const store = (await openStore(
+    withServerHttp({
+      uri: `s3://${bucket}/index`,
+      options: { endpoint, region },
+      credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+      env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+    }),
+    { embedder, fields: {} },
+  )) as LanceStore;
+  let count = 0;
+  const add = async (n: number) => {
+    const texts = Array.from({ length: n }, () => `note ${count++}`);
+    const vectors = await embedder.embedTexts(texts);
+    await store.upsert(
+      texts.map((text, i) => ({
+        ...{ key: text, tree: "t", id: text, uri: text, path: text, sha256: text, view: "" },
+        ...{ viewKind: "text" as const, text, fields: {}, vectors: { [embedder.id]: vectors[i]! } },
+      })),
+    );
+    await store.cacheVectors(
+      "e",
+      texts.map((sha256, i) => ({ sha256, view: "", vec: vectors[i]! })),
+    );
+    store.tendSoon();
+    while (await store.upkeep(() => true));
+  };
+  const vector = async () => {
+    const table = (await store["table"](store["layout"].rowsName, "read"))!;
+    const { name } = (await table.listIndices()).find((i) => i.columns[0]!.startsWith("vec_"))!;
+    return (await table.indexStats(name))!;
+  };
+  await add(300);
+  assert.equal((await vector()).numIndices, 1);
+  for (let parts = 2; parts <= 4; parts++) {
+    await add(257);
+    const { numIndices, numUnindexedRows } = await vector();
+    assert.deepEqual({ numIndices, numUnindexedRows }, { numIndices: parts, numUnindexedRows: 0 });
+  }
+  const asked = [{ sha256: "note 7", view: "" }];
+  const [cached] = await store.cachedVectors("e", [...asked, { sha256: "none", view: "" }]);
+  assert.deepEqual(cached!.vec, (await embedder.embedTexts(["note 7"]))[0]);
+  store.close();
 });

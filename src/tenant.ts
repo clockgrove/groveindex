@@ -265,7 +265,7 @@ export class Tenant {
     for (const index of this.indexes.values()) {
       if (!(index instanceof LocalIndex) || !index.leasedStore) continue;
       let due = false;
-      index.afterWrite = () => {
+      const soon = () => {
         if (due) return;
         due = true;
         const work = () => {
@@ -273,10 +273,16 @@ export class Tenant {
           return index.tend({ written: true, pause });
         };
         // The write stands. What goes wrong here, a later one does.
-        this.queued(work, index).catch(() => {
-          due = false;
-        });
+        this.queued(work, index).then(
+          (left) => {
+            if (left && !this.stopped) soon();
+          },
+          () => {
+            due = false;
+          },
+        );
       };
+      index.afterWrite = soon;
     }
     // Collections opened apart each count the writes that went through them.
     const kept = new Map<unknown, LocalIndex>();

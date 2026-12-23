@@ -1616,12 +1616,19 @@ export class LocalIndex implements Index {
   /** Set by a server that calls `tend` after each write to a bucket, so that the write is answered first. */
   afterWrite?: () => void;
 
+  /** Whether a server does the upkeep after the answer. It is told that there is some when `changed`. */
+  private tendsLater(changed: boolean): boolean {
+    if (!this.afterWrite || !this.leasedStore) return false;
+    if (changed) {
+      this.leasedStore.tendSoon();
+      this.afterWrite();
+    }
+    return true;
+  }
+
   /** Called with the writer held. */
   private async upkeep(changed: boolean, o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
-    if (this.afterWrite && this.leasedStore) {
-      if (changed) this.afterWrite();
-      return;
-    }
+    if (this.tendsLater(changed)) return;
     if (changed) await this.store.optimize();
     await this.tidyAfterWrite(o);
   }
@@ -1636,9 +1643,9 @@ export class LocalIndex implements Index {
     if (!(store instanceof LanceStore) || !(o.written || (await store.eraseDue()))) return false;
     const lock = await this.engine.acquireWriter();
     try {
-      if (o.written) await store.optimize();
-      else await this.tidy({ pause: o.pause });
-      return !o.written && store.pruningLeft;
+      if (o.written) return await store.upkeep(o.pause);
+      await this.tidy({ pause: o.pause });
+      return store.pruningLeft;
     } finally {
       await lock.release();
     }
@@ -1914,6 +1921,9 @@ export class LocalIndex implements Index {
         },
         assertSameEmbedder: () => this.engine.assertSameEmbedder(),
         startOver: (origin) => startOver(store, this.spaces, this.collection, origin),
+        upkeep: async (done) => {
+          if (!this.tendsLater(true) && done) await store.optimize();
+        },
         originOf: (request) => this.originOf(request),
         checkSync: (request) => {
           this.documents(request);
