@@ -125,10 +125,18 @@ export class IngestLedger {
     return this.store.openIngestJobs();
   }
 
-  /** Whether a removal of this item's document, sent before it, has yet to be committed. */
-  async removedBefore({ collection, id, sequence }: IngestItem) {
-    const rows = await this.store.ingestRows({ collection, ids: [id], states: [...ACTIVE] });
-    return rows.map(decode).some((row) => row.operation === "remove" && row.sequence < sequence);
+  /**
+   * For each of these items of one collection, whether a removal of its document, sent before it, has
+   * yet to be committed.
+   */
+  async removedBefore(items: Pick<IngestItem, "collection" | "id" | "sequence">[]) {
+    const ids = [...new Set(items.map(({ id }) => id))];
+    const { collection } = items[0]!;
+    const rows = await this.store.ingestRows({ collection, ids, states: [...ACTIVE] });
+    const removals = rows.map(decode).filter(({ operation }) => operation === "remove");
+    return items.map(({ id, sequence }) =>
+      removals.some((row) => row.id === id && row.sequence < sequence),
+    );
   }
 
   /** Items of one collection that have not settled, with the failed ones when asked. */

@@ -793,9 +793,14 @@ export class LocalIndex implements Index {
     return { needed: [], ...work, ...this.priced(work) };
   }
 
-  private pendingOf(source: Source, changes: Changes, rebuild?: boolean): Promise<PendingWork> {
+  private pendingOf(
+    source: Source,
+    changes: Changes,
+    rebuild?: boolean,
+    store: Store = this.store,
+  ): Promise<PendingWork> {
     return pendingWork({
-      store: this.store,
+      store,
       embedders: this.spaces,
       ...this.listening(),
       source,
@@ -1864,11 +1869,13 @@ export class LocalIndex implements Index {
           if (t && gated(t) && transcriber !== t.id && mediaType?.startsWith("audio/"))
             throw transcriberNotNamed(t, "put");
         },
-        price: async (doc, loaded) =>
+        price: async (doc, loaded, view) =>
           this.priced(
             await this.pendingOf(
               { list: async () => [doc], load: async () => loaded },
               { stale: [doc], previous: new Map() },
+              undefined,
+              view,
             ),
           ).price,
       },

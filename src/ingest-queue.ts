@@ -18,7 +18,7 @@ import { publishCheckpoint } from "./indexer.ts";
 import { type IngestResults, localResults } from "./ingest-files.ts";
 import type { IngestClaim, IngestObjects } from "./ingest-objects.ts";
 import type { LanceStore } from "./lance-store.ts";
-import { several } from "./several.ts";
+import { AT_ONCE, several } from "./several.ts";
 import { operation } from "./telemetry.ts";
 
 type Input = Omit<IngestInput, "job">;
@@ -59,6 +59,8 @@ export interface IngestProcessor {
   /** Called inside the ledger batch. Only stage replay-safe store mutations here.
    * Returns the items that can no longer be published, by sequence. */
   publish(results: { item: IngestItem; bytes: Uint8Array }[]): Promise<IngestFailures | void>;
+  /** Whether these items, which nobody has tried, may be processed some at a time. */
+  together?(items: IngestItem[]): boolean;
   /** Called once inside the ledger batch after every item has settled, with the same rules. */
   finish?(finish: unknown, items: IngestItem[]): Promise<void>;
 }
@@ -508,6 +510,12 @@ export class IngestQueue {
   ) {
     const first = selected[0]!;
     const recovering = first.state === "converting";
+    // Only items no worker has tried: one that ends the process must be found, and charged, by itself.
+    const together =
+      !recovering &&
+      selected.every((row) => !row.attempts && !row.error) &&
+      new Set(selected.map(({ id }) => id)).size === selected.length &&
+      processor.together?.(selected.map(original)) === true;
     const token = claim?.token ?? randomUUID();
     const adopted = new Map<number, number>();
     if (recovering) {
@@ -578,8 +586,11 @@ export class IngestQueue {
           const size = adopted.get(row.sequence);
           if (size !== undefined) {
             stage(row, size, this.now());
-          } else if (recovering && row.sequence !== active) release(row);
-          else if (row.attempts >= attempts) {
+          } else if (recovering && row.sequence !== active) {
+            release(row);
+            // Any of them may have stopped that worker. An item with an error is tried by itself.
+            row.error = typed(new GroveIndexError("deadline_exceeded", "Ingest claim expired."));
+          } else if (row.attempts >= attempts) {
             failure(
               row,
               new GroveIndexError("deadline_exceeded", "Ingest claim expired."),
@@ -606,8 +617,7 @@ export class IngestQueue {
         { size: number; counts?: Counts; unread?: UnreadDocument[] } | { error: unknown };
       const results = new Map<number, Result>();
       let recorded = this.now();
-      for (const [i, item] of reserved.entries()) {
-        if (this.now() >= expiresAt) return;
+      const convert = async (item: IngestItem, i: number) => {
         const { sequence } = item;
         let result: Result;
         try {
@@ -628,12 +638,20 @@ export class IngestQueue {
             if (op.outcome === "rate_limited") op.pauses++;
           }
         }
+        results.set(sequence, result);
+      };
+      const size = together ? AT_ONCE : 1;
+      for (let from = 0; from < reserved.length; from += size) {
+        await several(reserved.slice(from, from + size).entries(), async ([i, item]) => {
+          if (this.now() < expiresAt && !(i && this.signal?.aborted)) await convert(item, from + i);
+        });
         if (this.now() >= expiresAt) return;
         // After a pause of the process the beat may be late.
         if (claim && expiresAt - this.now() < this.ttl / 2) await renew();
-        results.set(sequence, result);
         const more =
-          i + 1 < reserved.length && !this.signal?.aborted && this.now() + this.ttl / 2 < expiresAt;
+          from + size < reserved.length &&
+          !this.signal?.aborted &&
+          this.now() + this.ttl / 2 < expiresAt;
         if (more && this.now() - recorded < recordMs) continue;
         // The writer can keep this waiting, and refuses it once the claim has run out.
         if (claim) await renew();

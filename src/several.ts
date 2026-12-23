@@ -1,5 +1,5 @@
-/** How many requests to a store a job makes at once. */
-const AT_ONCE = 8;
+/** How many requests to a store a job makes at once, and how many documents it converts at once. */
+export const AT_ONCE = 8;
 
 /**
  * Does `work` for each item, some at a time, and answers in their order. After a failure nothing new

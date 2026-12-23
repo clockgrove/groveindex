@@ -16,7 +16,7 @@ import type {
   SyncResult,
 } from "./contract.ts";
 import { CANARY_VIEW } from "./canary.ts";
-import { type Embedder, embedderKey } from "./embedder.ts";
+import { type Embedder, embedderKey, hostedOf } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   checkOwner,
@@ -51,6 +51,7 @@ import {
 } from "./source.ts";
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, Fields, Row, SourceRow, Store } from "./store.ts";
+import { mergedReads } from "./merged-reads.ts";
 import { several } from "./several.ts";
 import { operate, Operation, operation } from "./telemetry.ts";
 import { heardOtherwise, hearing, type Transcriber } from "./transcriber.ts";
@@ -58,6 +59,10 @@ import { heardOtherwise, hearing, type Transcriber } from "./transcriber.ts";
 /** Bumped when a staged result's layout or the conversion of a document changes. */
 const FORMAT = "2";
 const RETRY_MS = 60_000;
+/** Told the size of a submitted document, and holds it back until there is room. */
+type Admit = (bytes: number) => Promise<void>;
+/** Documents in memory together are no larger than this in all. */
+const CONVERT_BYTES = 64 * 1024 * 1024;
 const COUNTED = [
   "embeddedImages",
   "embeddedTexts",
@@ -120,7 +125,7 @@ export interface JobHost {
   /** Refuses a put whose audio would run a gated transcriber the caller did not name. */
   checkPut(mediaType: string | undefined, options: Named): void;
   hosted: boolean;
-  price(doc: SourceDocument, loaded: LoadedDocument): Promise<Price>;
+  price(doc: SourceDocument, loaded: LoadedDocument, store: Store): Promise<Price>;
 }
 
 export interface JobOptions {
@@ -218,6 +223,7 @@ export class IngestJobs {
   private readonly host: JobHost;
   private readonly o: JobOptions;
   private readonly ledger: IngestLedger;
+  private readonly reads: ReturnType<typeof mergedReads<LanceStore>>;
   private readonly queue: IngestQueue;
   private readonly versions: { format: string; embedder: string };
   private readonly processor: IngestProcessor;
@@ -238,6 +244,7 @@ export class IngestJobs {
     this.host = host;
     this.o = o;
     this.ledger = new IngestLedger(host.store, o.exclusive);
+    this.reads = mergedReads(host.store, this.ledger, host.collection);
     this.queue = new IngestQueue(host.store, {
       ...(o.objects && { objects: o.objects }),
       ...(o.exclusive && { exclusive: o.exclusive }),
@@ -255,6 +262,7 @@ export class IngestJobs {
       check: () => host.assertSameEmbedder(),
       price: (items) => this.price(items),
       process: (item) => this.process(item),
+      together: (items) => this.together(items),
       publish: (results) => this.publish(results),
       finish: (finish, items) => this.finish(finish as Finish, items),
     };
@@ -619,7 +627,7 @@ export class IngestJobs {
     else this.waiting.delete(job);
   }
 
-  private async read(work: Exclude<Work, { kind: "remove" }>): Promise<Prepared> {
+  private async read(work: Exclude<Work, { kind: "remove" }>, admit?: Admit): Promise<Prepared> {
     const { host } = this;
     if (work.kind === "fetch") {
       const { document } = work;
@@ -635,6 +643,7 @@ export class IngestJobs {
     }
     const bytes = await this.o.files.load(inputName(host.collection, work.payload));
     if (!bytes) throw new GroveIndexError("unavailable", "The submitted document is missing.");
+    await admit?.(bytes.byteLength);
     if (work.kind === "put") return this.canonical(decode<PutDocument>(bytes), work);
     const seed: SyncRequest = {
       documents: [decode<SyncDocument>(bytes)],
@@ -662,45 +671,92 @@ export class IngestJobs {
 
   private async price(items: IngestItem[]): Promise<Price> {
     if (!this.host.hosted) return { usd: 0 };
-    let usd = 0;
-    for (const item of items) {
-      const work = item.details as Work;
-      if (work.kind === "remove") continue;
-      let price: Price;
-      try {
-        const { doc, loaded } = await this.read(work);
-        price = await this.host.price(doc, loaded);
-      } catch {
-        // The item itself fails with this error, or succeeds at a price not known now.
-        return "unknown";
-      }
-      if (price === "unknown") return price;
-      usd += price.usd;
+    const works = items
+      .map((item) => item.details as Work)
+      .filter((work) => work.kind !== "remove");
+    const priced = async (work: (typeof works)[number], admit: Admit) => {
+      const { doc, loaded } = await this.read(work, admit);
+      const price = await this.host.price(doc, loaded, this.reads.store);
+      if (price === "unknown") throw new Error("No known price.");
+      return price.usd;
+    };
+    try {
+      let usd = 0;
+      // The size of a document that is yet to be fetched is not known.
+      const size = works.some(({ kind }) => kind === "fetch") ? 1 : works.length;
+      for (let from = 0; from < works.length; from += size)
+        for (const one of await several(works.slice(from, from + size), (work) =>
+          this.admitted((admit) => priced(work, admit)),
+        ))
+          usd += one;
+      return { usd };
+    } catch {
+      // An item that cannot be read fails with this error itself, or succeeds at a price not known now.
+      return "unknown";
     }
-    return { usd };
   }
+
+  /**
+   * Whether documents may be converted some at a time: only where that mostly waits. A model in this
+   * process has no use for it. Two documents with one recording would each start a vendor's job, and
+   * the size of a document that is yet to be fetched is not known.
+   */
+  private together(items: IngestItem[]) {
+    const { spaces, transcriber } = this.host;
+    return (
+      !transcriber &&
+      spaces.every((space) => hostedOf(space) !== undefined && !space.jobs) &&
+      items.every(({ details }) => (details as Work).kind !== "fetch")
+    );
+  }
+
+  /** The bytes of the submitted documents in memory, as they were sent. */
+  private loaded = 0;
+  private room = Promise.withResolvers<void>();
+
+  /** Runs `work`, which waits in `admit` until the document it loaded fits beside the others. */
+  private async admitted<T>(work: (admit: Admit) => Promise<T>): Promise<T> {
+    let size = 0;
+    try {
+      return await work(async (bytes) => {
+        // One that is too large goes alone.
+        while (this.loaded && this.loaded + bytes > CONVERT_BYTES) await this.room.promise;
+        size = bytes;
+        this.loaded += size;
+      });
+    } finally {
+      this.loaded -= size;
+      this.room.resolve();
+      this.room = Promise.withResolvers();
+    }
+  }
+
+  /** The documents being converted, and when the first of them began. */
+  private readonly converting = { count: 0, began: 0 };
 
   private async process(item: IngestItem) {
     const work = item.details as Work;
     if (work.kind === "remove") return Buffer.alloc(0);
-    const began = performance.now();
+    const { converting } = this;
+    if (!converting.count++) converting.began = performance.now();
     try {
-      return await this.embed(work, item);
+      return await this.admitted((admit) => this.embed(work, item, admit));
     } finally {
       const op = operation();
-      if (op) op.computeMs += performance.now() - began;
+      if (!--converting.count && op) op.computeMs += performance.now() - converting.began;
     }
   }
 
-  private async embed(work: Exclude<Work, { kind: "remove" }>, item: IngestItem) {
-    const { host } = this;
-    const { store: base, collection: tree, fields } = host;
-    const { doc, loaded, seed, warnings = [] } = await this.read(work);
+  private async embed(work: Exclude<Work, { kind: "remove" }>, item: IngestItem, admit: Admit) {
+    const { host, reads } = this;
+    const { collection: tree, fields } = host;
+    const base = reads.store;
+    const { doc, loaded, seed, warnings = [] } = await this.read(work, admit);
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
     // In this order: a removal leaves the index before the queue calls it committed, so one that
     // ends in between is either still open here or gone from there.
-    const removedBefore = await this.ledger.removedBefore(item);
-    const [held] = await base.sourcesByPaths(tree, [doc.path]);
+    const removedBefore = await reads.removedBefore(item);
+    const held = await reads.sourceOf(doc.path);
     checkOwner(doc.id, held, work.origin);
     if (
       held?.version === doc.version &&

@@ -722,3 +722,109 @@ it("keeps a result whose document is sent again between the look and the commit"
   assert.equal((await queue.step(earlier, processor)).committed, 1);
   assert.deepEqual(published, ["staged"]);
 });
+
+it("tries items together once, and after a crash one by one until the one behind it has failed", {
+  timeout: 60_000,
+}, async (t) => {
+  const store = await localStore(t);
+  let now = 1000;
+  const open = () => new IngestQueue(store, { now: () => now, ttlMs: 1000 });
+  const ids = Array.from({ length: 12 }, (_, i) => `d${i}`);
+  const job = await open().submit(ids.map(input));
+  let running = 0;
+  let most = 0;
+  const tried: string[] = [];
+  // A worker that dies on d3: what it had begun never ends, and what had ended is stored.
+  const worker = () => {
+    const died = Promise.withResolvers<never>();
+    let dead = false;
+    const processor: IngestProcessor = {
+      price: async () => "unknown",
+      together: () => true,
+      async process(item) {
+        tried.push(item.id);
+        most = Math.max(most, ++running);
+        await setTimeout(item.id === "d3" ? 20 : 5);
+        if (item.id === "d3") {
+          dead = true;
+          running = 0;
+          died.reject(new Error("died"));
+        }
+        if (dead) return new Promise<never>(() => {});
+        running--;
+        return Buffer.from(item.id);
+      },
+      publish: async () => {},
+    };
+    return { processor, died: died.promise };
+  };
+  const step = async () => {
+    const { processor, died } = worker();
+    await Promise.race([open().step(job, processor), died]).catch((error) => {
+      assert.equal(error.message, "died");
+      now += 1001;
+    });
+  };
+  await step();
+  assert.equal(most, 8);
+  assert.deepEqual(tried.toSorted(), ids.slice(0, 8));
+  most = 0;
+  for (let i = 0; i < 40 && (await open().status(job)).outcome === "running"; i++) {
+    await step();
+    now += 10;
+  }
+  const status = await open().status(job);
+  assert.equal(most, 1);
+  assert.deepEqual([status.committed, status.failed], [11, 1]);
+  assert.deepEqual(
+    status.errors.map(({ id }) => id),
+    ["d3"],
+  );
+  assert.equal(tried.filter((id) => id === "d3").length, 3);
+});
+
+it("pauses between groups of items, and charges only those it began", async (t) => {
+  const store = await localStore(t);
+  let now = 1000;
+  const queue = new IngestQueue(store, { now: () => now });
+  const job = await queue.submit(Array.from({ length: 10 }, (_, i) => input(`d${i}`)));
+  const status = await queue.step(job, {
+    price: async () => "unknown",
+    together: () => true,
+    async process(item) {
+      if (item.id === "d0") {
+        await queue.control(job, "pause");
+        // Results are recorded together for ten seconds, and a pause is seen as they are.
+        now += 10_000;
+      }
+      return Buffer.from(item.id);
+    },
+    publish: async () => assert.fail("published while paused"),
+  });
+  assert.deepEqual([status.outcome, status.embedded], ["paused", 8]);
+  assert.deepEqual(
+    (await new IngestLedger(store).read(job)).map(({ attempts }) => attempts),
+    [1, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+  );
+});
+
+it("prices a job again when the process ended while it did", async (t) => {
+  const store = await localStore(t);
+  const job = await new IngestQueue(store).submit([input("a")]);
+  const began = Promise.withResolvers<void>();
+  const process = async () => Buffer.from("a");
+  void new IngestQueue(store).step(job, {
+    process,
+    publish: async () => {},
+    price: () => {
+      began.resolve();
+      return new Promise<never>(() => {});
+    },
+  });
+  await began.promise;
+  const queue = new IngestQueue(store);
+  assert.equal((await queue.status(job)).price, undefined);
+  await queue.step(job, { process, publish: async () => {}, price: async () => ({ usd: 2 }) });
+  const { price, embedded } = await queue.status(job);
+  assert.deepEqual([price, embedded], [{ usd: 2 }, 1]);
+});
