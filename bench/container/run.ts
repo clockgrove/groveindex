@@ -23,7 +23,7 @@ export const SIZES: Record<Image, string[]> = {
   slim: ["basic", "standard-1", "standard-2"],
 };
 /** Warm searches: the slowest 95 of 100 end to end, at `CONCURRENCY` at a time. */
-export const CEILING_MS = 1000;
+export const CEILING_MS = 300;
 const CONCURRENCY = 4;
 const SERVER = "groveindex-bench-server";
 const DRIVER = "groveindex-bench-driver";

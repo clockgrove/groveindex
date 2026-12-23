@@ -174,7 +174,7 @@ Each tenant has one write queue across its collections. A filesystem writer wait
 
 ### LanceDB indexes
 
-The first write to each table builds a B-tree on each of these columns.
+The full-text index and a B-tree on each of these columns are built by the first write to a table in a filesystem store. In object storage the B-trees wait until the table holds 1,000 rows.
 
 | Table                          | Columns                                      |
 | ------------------------------ | -------------------------------------------- |
@@ -182,7 +182,9 @@ The first write to each table builds a B-tree on each of these columns.
 | Sources                        | `tree`, `path`, `origin`                     |
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
 
-A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.
+A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
+
+In object storage a write saves its rows and is then done. It updates the indexes only once enough rows wait for it, and a search reads the waiting rows one by one, so every saved document is found at once. Index work that fails or takes more than 10 minutes is dropped without losing the write, and a later write tries again.
 
 A space's vectors are compared one by one until it holds 10,000 of them. The next batch written then builds a vector index, one for each space, which groups near vectors so that a search reads the nearest groups. It can miss a match; the [store bench](bench.md#store) says how often. Some rows are always compared one by one, so nothing is missed among them:
 
