@@ -97,7 +97,8 @@ jobs:
     timeout-minutes: 350
     env:
       DOCUMENTS: ${{ inputs.documents }}
-      BENCH_NAME: groveindex-${{ inputs.name || (inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
+      # Of this run alone, so that no other run deploys over it. A run that only removes takes the name it is given.
+      BENCH_NAME: ${{ inputs.remove_only && inputs.name || format('groveindex-{0}-{1}', inputs.name || 'bench', github.run_id) }}
       SHORT: ${{ inputs.short && '--short --queries 40 --wakes 1' || '' }}
       REGION: ${{ inputs.region != 'any' && inputs.region || '' }}
       # The full image needs no gateway.
@@ -122,7 +123,7 @@ jobs:
         run: corepack pnpm install --frozen-lockfile
 
       - name: Remove what an earlier run left
-        if: ${{ !inputs.storage_only }}
+        if: ${{ inputs.remove_only }}
         run: node bench/container/run.ts --remove
 
       - name: Prepare the account and its bucket
@@ -191,6 +192,11 @@ jobs:
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
           SIZE: ${{ inputs.size }}
         run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
+
+      # A cancelled run stops before it removes its server.
+      - name: Remove the server
+        if: always() && !inputs.remove_only && !inputs.storage_only
+        run: node bench/container/run.ts --remove
 
       - name: Show the rows
         if: always() && !inputs.remove_only && !inputs.storage_only

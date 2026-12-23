@@ -83,7 +83,17 @@ describe("proved through a server", { concurrency: true, timeout: 900_000, skip 
 });
 
 const sample = (minute: number, memory: number): Sample => ({
-  ...{ minute, memory, objects: 10, bytes: 10, versions: 10, find: 10, write: 10, errors: 0 },
+  ...{
+    minute,
+    memory,
+    objects: 10,
+    bytes: 10,
+    versions: 10,
+    find: 10,
+    write: 10,
+    found: 10,
+    errors: 0,
+  },
   parts: { heap_used: 1, array_buffers: 1, native: 1, files: 1 },
   cache: 0,
   cpu: 0,
