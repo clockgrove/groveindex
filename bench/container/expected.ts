@@ -51,17 +51,30 @@ export class Expected {
       for (const id of ids) this.known.set(id, 1);
     }
     this.jobs.clear();
-    const { documents } = await remote.list({ limit: 1000 });
-    const there = new Set(documents.map(({ id }) => id));
-    assert.equal(there.size, documents.length, "a document is listed twice");
-    for (const id of new Set([...this.known.keys(), ...this.asked.keys()])) {
+    const listed = async () => {
+      const { documents } = await remote.list({ limit: 1000 });
+      const there = new Set(documents.map(({ id }) => id));
+      assert.equal(there.size, documents.length, "a document is listed twice");
+      return there;
+    };
+    const there = await listed();
+    const checkOne = async (id: string, again = true): Promise<void> => {
       const stored = await remote.get({ id });
       const version = Number((stored?.metadata as { version?: number } | undefined)?.version ?? 0);
       const allowed = [this.known.get(id) ?? 0, ...(this.asked.get(id) ?? [])];
       assert.ok(allowed.includes(version), `${id} holds ${version}, not one of ${allowed}`);
       // A job whose submission got no answer can still be running.
-      if (id.startsWith("job-") && this.asked.has(id)) continue;
-      assert.equal(there.has(id), version > 0, `${id} in the list`);
+      if (id.startsWith("job-") && this.asked.has(id)) return;
+      if (there.has(id) !== version > 0) {
+        // The new server can finish a write without an answer between the list and this read.
+        assert.ok(again && this.open.has(id), `${id} in the list`);
+        const now = await listed();
+        for (const other of this.open) {
+          if (now.has(other)) there.add(other);
+          else there.delete(other);
+        }
+        return checkOne(id, false);
+      }
       for (const v of new Set([...allowed, version])) {
         if (!v) continue;
         const { hits } = await remote.find({ words: word(id, v), mode: "keyword" });
@@ -70,7 +83,10 @@ export class Expected {
       }
       this.known.set(id, version);
       if (!this.open.has(id)) this.asked.delete(id);
-    }
+    };
+    const ids = [...new Set([...this.known.keys(), ...this.asked.keys()])];
+    for (let i = 0; i < ids.length; i += 8)
+      await Promise.all(ids.slice(i, i + 8).map((id) => checkOne(id)));
   }
 }
 
