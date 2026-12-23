@@ -30,14 +30,17 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
     return { ...server, remote };
   };
   /**
-   * Kills the server when a write makes a file under `folder`, so that the write gets no answer. A
-   * system can report a file only once the write is answered. Then the next write gets its turn.
+   * Kills the server when a write makes a file under `folder`. The write can be answered by then: a
+   * bucket's upkeep follows the answer, and a system can report a file late. When no file came, the
+   * next write gets its turn.
    */
   const during = async (
     folder: string,
     server: Awaited<ReturnType<typeof start>>,
     write: () => Promise<unknown>,
     prepare?: () => Promise<unknown>,
+    /** How long the file may come after the answer. */
+    laterMs = 0,
   ) => {
     let hit = false;
     for (let attempt = 0; attempt < 20 && !hit; attempt++) {
@@ -50,6 +53,7 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
       await write().catch((error) => {
         if (!hit) throw error;
       });
+      for (const until = Date.now() + laterMs; !hit && Date.now() < until; ) await sleep(20);
       stop();
     }
     assert.ok(hit, `no kill fell while a write was under ${folder}`);
@@ -64,7 +68,8 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
     );
   };
   const first = await start();
-  await during("/_indices/", first, () => put(first.remote));
+  // A bucket's server answers before it builds.
+  await during("/_indices/", first, () => put(first.remote), undefined, 10_000);
   const second = await start();
   await during(
     "/_deletions/",

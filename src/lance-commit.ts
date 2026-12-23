@@ -64,6 +64,9 @@ export class LanceCommit {
     return done;
   }
 
+  /** How many batches changed data. */
+  commits = 0;
+
   batch(work: (steps: CommitStep[]) => Promise<void>): Promise<void> {
     const current = this.context.getStore();
     if (current?.open) return work(current.steps);
@@ -92,6 +95,7 @@ export class LanceCommit {
         batch.open = false;
       }
       if (batch.steps.length) await commit(batch.steps);
+      if (batch.steps.some((s) => s.kind !== "upkeep")) this.commits++;
     });
   }
 

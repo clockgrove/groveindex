@@ -699,7 +699,6 @@ export class LanceStore implements Store {
     };
     if (!this.remote) return run();
     await this.remote.batch(() => run(true));
-    this.unpruned++;
   }
 
   /** Where the bucket's other objects live, when the store is one. */
@@ -1899,7 +1898,11 @@ export class LanceStore implements Store {
   }
 
   async eraseDue(): Promise<boolean> {
-    return this.pruneDue() || (await this.notRebuilding(await this.removals())).some(this.ripe);
+    return (
+      this.pruning !== undefined ||
+      this.pruneDue() ||
+      (await this.notRebuilding(await this.removals())).some(this.ripe)
+    );
   }
 
   /**
@@ -1924,10 +1927,13 @@ export class LanceStore implements Store {
         }
       });
     }
-    const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
+    const cutoff = o.now
+      ? Date.now() + 1_000
+      : (this.pruning?.cutoff ?? Date.now() - KEEP_VERSIONS_MS);
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
-    if (done.length === 0 && !o.now && !this.pruneDue()) return removalStatus(held);
-    await this.prune(cutoff);
+    if (done.length === 0 && !o.now && !this.pruning && !this.pruneDue())
+      return removalStatus(held);
+    if (!(await this.prune(cutoff, o.pause))) return removalStatus(held);
     const swept = (await o.sweep?.(cutoff, done.at(-1)?.at ?? 0)) ?? true;
     if (!swept || done.length === 0) return removalStatus(held);
     await this.batch(() => this.unrecordRemovals(done));
@@ -2136,26 +2142,62 @@ export class LanceStore implements Store {
     return column.startsWith("vec_") ? this.vectorIndex() : Index.btree();
   }
 
-  /** Deletes every table version replaced before `cutoff`, and the files only they used. */
-  private async prune(cutoff: number): Promise<void> {
-    const names = await this.tablesHeld();
-    if (this.remote) {
-      this.unpruned = 0;
-      await this.remote.errand(async (journal) => {
-        await journal.finish(
-          names.map((table) => ({ table, kind: "upkeep", payload: { prune: cutoff } })),
-        );
-        await journal.sweep(cutoff);
-      });
-    } else for (const name of names) await pruneTable((await this.table(name, "read"))!, cutoff);
+  /**
+   * Deletes every table version replaced before `cutoff`, and the files only they used. Answers
+   * whether it is through: with `pause` a bucket's tables can be spread over several calls.
+   */
+  private async prune(cutoff: number, pause?: () => boolean): Promise<boolean> {
+    const { remote } = this;
+    if (!remote) {
+      for (const name of await this.tablesHeld())
+        await pruneTable((await this.table(name, "read"))!, cutoff);
+      return true;
+    }
+    const held = await this.tablesHeld();
+    if (this.pruning?.cutoff !== cutoff) {
+      this.pruning = { cutoff, tables: held };
+      this.prunedAt = remote.commits;
+    } else this.pruning.tables = this.pruning.tables.filter((name) => held.includes(name));
+    const { tables } = this.pruning;
+    while (tables.length) {
+      const some = pause ? tables.slice(0, 1) : [...tables];
+      await this.pruneStep((journal) =>
+        journal.finish(
+          some.map((table) => ({ table, kind: "upkeep", payload: { prune: cutoff } })),
+        ),
+      );
+      tables.splice(0, some.length);
+      if (pause?.()) return false;
+    }
+    await this.pruneStep((journal) => journal.sweep(cutoff));
+    this.pruning = undefined;
+    return true;
+  }
+
+  private async pruneStep(run: Parameters<LanceCommit["errand"]>[0]) {
+    try {
+      await this.remote!.errand(run);
+    } catch (error) {
+      // A failure gives up the lease unreleased, so the next pruning waits for more writes.
+      this.pruning = undefined;
+      throw error;
+    }
+  }
+
+  /** A bucket's pruning that is under way: the tables still to do. */
+  private pruning: { cutoff: number; tables: string[] } | undefined;
+
+  /** Whether a pruning was left part way. */
+  get pruningLeft(): boolean {
+    return this.pruning !== undefined;
   }
 
   /** A folder prunes with each write. A bucket gathers replaced versions, so it does now and then. */
   private pruneDue(): boolean {
-    return this.unpruned >= PRUNE_WRITES;
+    return this.remote !== undefined && this.remote.commits - this.prunedAt >= PRUNE_WRITES;
   }
-  /** The batches committed to a bucket since its last pruning. A new process does not know, so it prunes early. */
-  private unpruned = PRUNE_WRITES - 1;
+  /** How many batches a bucket had taken at its last pruning. A new process does not know, so it prunes early. */
+  private prunedAt = 1 - PRUNE_WRITES;
 
   async reset(o: { keepVectors: boolean; tree?: string }): Promise<void> {
     if (!this.remote) await this.guard("modify");
