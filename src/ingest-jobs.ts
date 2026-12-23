@@ -851,7 +851,10 @@ export class IngestJobs {
     }
     for (const [source, patch] of patched)
       await patchIndexed(store, tree, [source], patch, this.host.fields);
-    if (!paths.length && !gone.length) return failures;
+    if (!paths.length && !gone.length) {
+      if (patched.length) await this.host.upkeep(false);
+      return failures;
+    }
     await store.clearBuiltFrom(tree);
     // One write for them all. Documents that hold the same picture or passage share its vector.
     const vectors = new Map<string, Map<string, CachedVector>>();

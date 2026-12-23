@@ -1614,8 +1614,10 @@ export class LanceStore implements Store {
     const columns = ["sha256", "view", "vec"];
     let found: Record<string, unknown>[] = await t.takeRowIds(ids).select(columns).toArray();
     // A merge in between moves rows, and an id that no longer stands is left out.
-    if (found.length < ids.length)
+    if (found.length < ids.length) {
+      checkDeadline();
       found = (await t.query().where(where).select(columns).toArray()).filter(asked);
+    }
     return found.map((o) => ({
       sha256: o.sha256 as string,
       view: o.view as string,
@@ -1845,7 +1847,8 @@ export class LanceStore implements Store {
 
   /** Does the upkeep that is due, one table at a time. Stops when `pause` says so, and answers whether some is left. */
   async upkeep(pause: () => boolean): Promise<boolean> {
-    const names = await (await this.connection()).tableNames();
+    if (!this.untended.size) return false;
+    const names = await this.tableNames();
     for (const table of this.untended) {
       this.untended.delete(table);
       if (names.includes(table))
