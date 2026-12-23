@@ -52,10 +52,13 @@ function matches(row: Row, t: FilterTerm): boolean {
   }
 }
 
-// Word segmentation, not a regex, so Chinese, Japanese and Thai text (no spaces) splits into words.
+// Word segmentation, not a regex alone, so Chinese, Japanese and Thai text (no spaces) splits into
+// words; each word then splits at punctuation, so "song" finds song.mp3.
 const segmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 const words = (s: string): string[] =>
-  [...segmenter.segment(s.toLowerCase())].filter((g) => g.isWordLike).map((g) => g.segment);
+  [...segmenter.segment(s.toLowerCase())]
+    .filter((g) => g.isWordLike)
+    .flatMap((g) => g.segment.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
 
 /** An exact in-memory store: flat cosine search, term-count full text. For tests and tiny collections. */
 export class MemoryStore implements Store {

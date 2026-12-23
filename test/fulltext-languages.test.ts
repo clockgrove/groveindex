@@ -20,6 +20,8 @@ const DOCS = [
   { id: "run", markdown: "She was running home" },
   { id: "wifi", markdown: "Our guest wifi password is on a fridge." },
   { id: "wifi2", markdown: "Wifi for each guest is slow." },
+  { id: "file", markdown: "Attached: song.mp3 and plans/harbour.txt" },
+  { id: "tokyo", markdown: "東京都の明日の天気はどうですか" },
 ];
 
 async function open(kind: "a folder" | "memory") {
@@ -42,7 +44,7 @@ for (const kind of ["a folder", "memory"] as const) {
     it("finds Chinese, Japanese, Korean and Thai words", async () => {
       const { index, ids } = await open(kind);
       try {
-        assert.deepEqual(await ids("天気"), ["ja"]);
+        assert.deepEqual(await ids("天気"), ["ja", "tokyo"]);
         assert.deepEqual(await ids("雨"), ["ja"]);
         assert.deepEqual(await ids("数据库"), ["zh"]);
         assert.deepEqual(await ids("날씨"), ["ko"]);
@@ -58,6 +60,32 @@ for (const kind of ["a folder", "memory"] as const) {
         assert.deepEqual(await ids("to be or not to be"), ["be"]);
         assert.deepEqual(await ids("the who"), ["who"]);
         if (kind === "a folder") assert.deepEqual(await ids("the wifi"), ["wifi", "wifi2"]);
+      } finally {
+        index.close();
+      }
+    });
+
+    it("keeps a long unspaced clause beside another word", async () => {
+      const { index, ids } = await open(kind);
+      try {
+        assert.deepEqual(await ids("東京都の明日の天気はどうですか 雨"), ["ja", "tokyo"]);
+        assert.deepEqual(await ids("東京都の明日の天気はどうですか wifi"), [
+          "ja",
+          "tokyo",
+          "wifi",
+          "wifi2",
+        ]);
+      } finally {
+        index.close();
+      }
+    });
+
+    it("finds the words of a dotted file name or path, as before", async () => {
+      const { index, ids } = await open(kind);
+      try {
+        assert.deepEqual(await ids("song"), ["file"]);
+        assert.deepEqual(await ids("mp3"), ["file"]);
+        assert.deepEqual(await ids("harbour"), ["file"]);
       } finally {
         index.close();
       }
@@ -100,7 +128,7 @@ describe("the full-text index of a folder", () => {
         return JSON.parse(field.metadata.get(KEY) ?? "null");
       };
       assert.partialDeepStrictEqual(await record(), {
-        baseTokenizer: "icu",
+        baseTokenizer: "icu/split",
         removeStopWords: false,
         stem: true,
       });
@@ -118,8 +146,8 @@ describe("the full-text index of a folder", () => {
       assert.deepEqual(await ids("天気"), []);
 
       await index.sync({ documents: [], rebuild: true });
-      assert.deepEqual(await ids("天気"), ["ja"]);
-      assert.partialDeepStrictEqual(await record(), { baseTokenizer: "icu" });
+      assert.deepEqual(await ids("天気"), ["ja", "tokyo"]);
+      assert.partialDeepStrictEqual(await record(), { baseTokenizer: "icu/split" });
     } finally {
       db.close();
       index.close();

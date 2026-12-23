@@ -188,10 +188,14 @@ function tableLayout({ embedders, fields }: CommitLayout) {
 /** The field metadata key that records how a rows table's full-text index is built. */
 const FULL_TEXT_KEY = "groveindex:fulltext";
 
-/** The full-text index of new rows tables: ICU finds CJK and Thai words, and stop words stay so "the who" matches. */
+/**
+ * The full-text index of new rows tables: ICU finds CJK and Thai words, its split variant also
+ * splits at punctuation as `simple` did (so "song" finds song.mp3), and stop words stay so
+ * "the who" matches.
+ */
 const FULL_TEXT: Partial<Lance.FtsOptions> = {
   withPosition: true,
-  baseTokenizer: "icu",
+  baseTokenizer: "icu/split",
   language: "English",
   maxTokenLength: 40,
   lowercase: true,
@@ -221,9 +225,11 @@ async function fullTextIndex(t: Lance.Table, lancedb: typeof Lance): Promise<Lan
 
 // Stop words are indexed so a query made only of them is found. In a query with other words, the
 // words the earlier English filter dropped are ignored, as they were, so they do not raise
-// documents that share only them.
+// documents that share only them. The old filter's length limit is lifted here, so a long unspaced
+// run (a Japanese clause is one `simple` token) counts as a word, not as a stop word.
 async function withoutStopWords(words: string, lancedb: typeof Lance): Promise<string> {
-  const { withPosition: _, ...legacy } = LEGACY_FULL_TEXT;
+  const { withPosition: _, ...old } = LEGACY_FULL_TEXT;
+  const legacy = { ...old, maxTokenLength: 2 ** 31 - 1 };
   const tokens = words.split(/\s+/).filter(Boolean);
   const isStop = await Promise.all(
     tokens.map(async (t) =>
