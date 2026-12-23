@@ -164,8 +164,8 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | ---------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `find`           | a `FindQuery`                                        | `FindResult`                                                                                 |
 | `put`            | `{ documents, client?, transcriber?, job?, runId? }` | `PutResult`: written (200), or `{ job }` (202) when [queued](#ingest-jobs)                   |
-| `patch`          | `{ ids, fields }` or `{ filter, fields }`            | `{ patched }`                                                                                |
-| `remove`         | `{ ids }`, `{ filter }` or `{ all: true }`           | `{ removed, at }`                                                                            |
+| `patch`          | `{ ids, fields }` or `{ filter, fields }`            | `{ patched, queued }`                                                                        |
+| `remove`         | `{ ids }`, `{ filter }` or `{ all: true }`           | `{ removed, queued, at }`                                                                    |
 | `get`            | `{ id, where?, filter?, text? }`                     | Stored document or `null`                                                                    |
 | `list`           | `{ limit?, offset?, where?, filter? }`               | `{ documents, nextOffset? }`                                                                 |
 | `media`          | `{ sha256, filter? }`                                | Raw bytes from the blob source                                                               |

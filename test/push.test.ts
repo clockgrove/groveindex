@@ -168,9 +168,10 @@ describe("put and remove", () => {
     const image = t.mock.method(embedder, "embedImages");
     assert.deepEqual(await index.patch(["a", "missing", "a"], { access: "private" }), {
       patched: 1,
+      queued: 0,
     });
     const selector = { filter: [{ field: "access", op: "=" as const, value: "private" }] };
-    assert.deepEqual(await index.patch(selector, { rating: 4 }), { patched: 1 });
+    assert.deepEqual(await index.patch(selector, { rating: 4 }), { patched: 1, queued: 0 });
     assert.equal(text.mock.callCount(), 0);
     assert.equal(image.mock.callCount(), 0);
     assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "private", rating: 4 });
@@ -201,10 +202,10 @@ describe("put and remove", () => {
       ],
     });
     const selector = { filter: [{ field: "access", op: "=" as const, value: "private" }] };
-    assert.deepEqual(await index.patch("a", { access: "private" }), { patched: 1 });
+    assert.deepEqual(await index.patch("a", { access: "private" }), { patched: 1, queued: 0 });
     assert.equal((await index.remove(selector)).removed, 0);
     await assert.rejects(index.remove("a"), code("conflict", "archive"));
-    assert.deepEqual(await index.patch(selector, { access: "public" }), { patched: 1 });
+    assert.deepEqual(await index.patch(selector, { access: "public" }), { patched: 1, queued: 0 });
     assert.deepEqual((await index.get({ id: "a" }))?.fields, { access: "public" });
     assert.equal((await index.find({ words: "lantern" })).hits[0]?.provenance.origin, "archive");
   });
@@ -244,7 +245,10 @@ describe("put and remove", () => {
         await work(true);
       };
       if (operation === "patch") {
-        assert.deepEqual(await index.patch(selector, { access: "hidden" }), { patched: 1 });
+        assert.deepEqual(await index.patch(selector, { access: "hidden" }), {
+          patched: 1,
+          queued: 0,
+        });
         assert.deepEqual((await index.get({ id: "b" }))?.fields, { access: "hidden" });
         assert.equal((await store.sourcesByPaths("default", ["b"]))[0]?.version, "newer");
       } else {

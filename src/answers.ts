@@ -301,8 +301,8 @@ export const ANSWERS = {
     nextOffset: count.optional(),
   }) as z.ZodType<ListResult>,
   put: z.union([putWritten, queued]) as z.ZodType<PutResult>,
-  patch: z.object({ patched: count }) as z.ZodType<PatchResult>,
-  remove: z.object({ removed: count, at: z.string() }) as z.ZodType<RemoveResult>,
+  patch: z.object({ patched: count, queued: count }) as z.ZodType<PatchResult>,
+  remove: z.object({ removed: count, queued: count, at: z.string() }) as z.ZodType<RemoveResult>,
 } satisfies Record<Exclude<Operation, "media">, z.ZodType>;
 
 export const JOB_ANSWER = job;
