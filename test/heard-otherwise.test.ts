@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, it } from "node:test";
+import { after, it, type TestContext } from "node:test";
+import { LanceStore } from "../src/lance-store.ts";
 import { folderSource } from "../src/folder.ts";
 import { syncSource } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import type { AudioInput } from "../src/transcriber.ts";
+import { openStore, type StoreSpec, withServerHttp } from "../src/open-store.ts";
+import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
@@ -33,19 +36,34 @@ class Model extends ScriptedTranscriber {
   }
 }
 
-async function setUp() {
+const FIELDS = {
+  folder: "string",
+  name: "string",
+  ext: "string",
+  size: "number",
+  media: "string",
+} as const;
+
+async function setUp(store?: StoreSpec) {
   const folder = await temp("heard");
   await writeFile(join(folder, "talk.wav"), spokenWav("copper lantern"));
   await writeFile(join(folder, "notes.md"), "# Notes\n\nA granite bridge.\n");
   const dir = await temp("heard-index");
-  const open = (transcriber?: ScriptedTranscriber, language?: string) =>
+  const open = async (transcriber?: ScriptedTranscriber, language?: string) =>
     LocalIndex.open({
       dir,
+      ...(store && {
+        store: await openStore(store, {
+          embedder: new ScriptedEmbedder(),
+          spaces: [new ScriptedAudioEmbedder(512)],
+          fields: FIELDS,
+        }),
+      }),
       embedder: new ScriptedEmbedder(),
       spaces: [new ScriptedAudioEmbedder(512)],
       ...(transcriber && { transcriber }),
       ...(language !== undefined && { language }),
-      fields: { folder: "string", name: "string", ext: "string", size: "number", media: "string" },
+      fields: FIELDS,
     });
   const words = async (index: LocalIndex, id: string) =>
     (await index.find({ words: "copper lantern", passages: 5 })).hits
@@ -54,6 +72,16 @@ async function setUp() {
       .filter((p) => p.media === "transcript")
       .map((p) => p.text);
   return { open, words, source: () => folderSource(folder) };
+}
+
+async function bucketStore(t: TestContext): Promise<StoreSpec> {
+  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
+  return withServerHttp({
+    uri: `s3://${bucket}/index`,
+    options: { endpoint, region },
+    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
+    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
+  });
 }
 
 it("another speech model hears the recordings again, and nothing else is read again", async () => {
@@ -137,4 +165,47 @@ it("names the pushed recordings another model heard, and putting one again repla
   assert.equal(done.outcome, "committed");
   assert.deepEqual(await words(third, "pushed"), ["copper lantern third"]);
   third.close();
+});
+
+for (const place of ["a folder", "a bucket"]) {
+  it(`a search of ${place} says whether it is fresh without reading every record, and sees each write`, async (t) => {
+    const { open, source } = await setUp(place === "a bucket" ? await bucketStore(t) : undefined);
+    const [first, second] = [new Model("first"), new Model("second")];
+    // Each stays open while another writes, as servers over one bucket do.
+    const writer = await open(first);
+    const same = await open(first);
+    const other = await open(second);
+    const all = t.mock.method(LanceStore.prototype, "sources");
+    const search = async (index: LocalIndex) => {
+      const before = all.mock.callCount();
+      const { fresh, indexes } = await index.find({ words: "lantern" });
+      assert.equal(all.mock.callCount(), before, "a search read every record");
+      return [fresh, indexes[0]!.fromSource];
+    };
+    await writer.put({ id: "note", markdown: "A red lantern." });
+    for (const index of [same, other]) assert.deepEqual(await search(index), [false, undefined]);
+    await syncSource(writer, source());
+    for (let again = 0; again < 2; again++) {
+      assert.deepEqual(await search(same), [true, undefined]);
+      assert.deepEqual(await search(other), [false, undefined]);
+    }
+    await writer.leasedStore?.releaseLease();
+    writer.close();
+    await syncSource(other, source());
+    assert.deepEqual(await search(same), [false, undefined]);
+    assert.deepEqual(await search(other), [true, undefined]);
+    for (const index of [same, other]) index.close();
+  });
+}
+
+it("a search of a build that never finished names its source without reading every record", async (t) => {
+  const { open, source } = await setUp();
+  const index = await open();
+  const recorded = t.mock.method(LanceStore.prototype, "recordBuiltFrom", async () => {});
+  await syncSource(index, source());
+  assert.ok(recorded.mock.callCount() > 0);
+  const all = t.mock.method(LanceStore.prototype, "sources");
+  const { fresh, indexes } = await index.find({ words: "lantern" });
+  assert.deepEqual([fresh, indexes[0]!.fromSource, all.mock.callCount()], [false, true, 0]);
+  index.close();
 });

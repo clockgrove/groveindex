@@ -40,6 +40,7 @@ export function stagedStore(
     builtFrom: (tree) => base.builtFrom(tree),
     query: (q) => base.query(q),
     sources: (tree) => base.sources(tree),
+    ...(base.hasOthers && { hasOthers: base.hasOthers.bind(base) }),
     ...(base.sourcesByPaths && { sourcesByPaths: base.sourcesByPaths.bind(base) }),
     // The writer records the embedders and optimizes when it publishes.
     recordEmbedders: none,
