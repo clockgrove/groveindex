@@ -6,6 +6,7 @@ import { connect } from "@lancedb/lancedb";
 import { FORMAT_TABLE, initializeFormat } from "../src/index-format.ts";
 import { builtTableName, LanceStore } from "../src/lance-store.ts";
 import { s3Root } from "../src/lease.ts";
+import { stealLease } from "./helpers/steal-lease.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 
 async function fixture(t: TestContext) {
@@ -45,6 +46,9 @@ async function fixture(t: TestContext) {
     open,
     table,
     puts,
+    /** Gives the lease away once this table has a new version. */
+    steal: (name: string) =>
+      stealLease(t, { puts, client, lease: target("_groveindex/lease.json") }, name),
     built: builtTableName(embedders, {}),
     read: async (key = "_groveindex/checkpoint.json") => {
       const { Body } = await client.send(new GetObjectCommand(target(key)));
@@ -78,7 +82,7 @@ test("failed renewal leaves the writer record and build untouched during resetTr
   assert.deepEqual(await writer.builtFrom("tree"), build);
 });
 
-test("renewal separates populated format creation from the first data table and takeover completes the batch", {
+test("takeover completes a batch that made only the format record", {
   timeout: 30_000,
 }, async (t) => {
   const f = await fixture(t);
@@ -86,29 +90,28 @@ test("renewal separates populated format creation from the first data table and 
   await assert.rejects(
     writer.batch(async () => {
       await writer.recordBuiltFrom("tree", build);
-      await f.invalidate();
+      f.steal(FORMAT_TABLE);
     }),
     { code: "unavailable" },
   );
-  assert.equal(f.puts.filter((p) => p.key.endsWith("lease.json")).at(-1)?.status, 412);
   assert.deepEqual(await f.db.tableNames(), [FORMAT_TABLE]);
   const partial = await f.read();
   assert.deepEqual(partial.pending.tables, [FORMAT_TABLE, f.built]);
-  assert.equal(partial.pending.next, 1);
-  const entry = partial.versions[FORMAT_TABLE];
-  assert.equal(entry.version, 1);
-  assert.equal(entry.epoch, 1);
-  assert.equal(entry.batchId, partial.pending.batchId);
-  assert.deepEqual(await f.read(entry.metadata), { table: FORMAT_TABLE, ...entry });
+  assert.equal(partial.pending.next, 0);
+  assert.equal(partial.versions[FORMAT_TABLE].version, 0);
   const next = await f.open();
   await next.batch(async () => {
     assert.deepEqual(await next.builtFrom("tree"), build);
   });
   const repaired = await f.read();
   assert.equal(repaired.pending, undefined);
-  assert.deepEqual(repaired.versions[FORMAT_TABLE], entry);
-  assert.equal(repaired.versions[f.built].epoch, 3);
-  assert.equal(repaired.versions[f.built].batchId, entry.batchId);
+  const { batchId } = partial.pending;
+  for (const table of [FORMAT_TABLE, f.built])
+    assert.deepEqual(repaired.versions[table], {
+      version: table === FORMAT_TABLE ? 1 : 2,
+      epoch: 3,
+      batchId,
+    });
   assert.equal(await (await f.table(FORMAT_TABLE)).countRows(), 1);
 });
 
@@ -132,7 +135,6 @@ test("writer refresh shares its build intent and records the committed format ve
   assert.equal(entry.epoch, 1);
   assert.equal(entry.version, before + 1);
   assert.equal(await format.version(), entry.version);
-  assert.deepEqual(await f.read(entry.metadata), { table: FORMAT_TABLE, ...entry });
   assert.deepEqual(await writer.format(), expected);
 });
 

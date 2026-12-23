@@ -112,6 +112,8 @@ For a words-only search on a single default local index, the MiniLM cross-encode
 
 When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With one input and several rankings, the score is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
+Each ranking first reads its best passages: four times the limit, at least 100. A document counts once in a ranking however many of its passages match. When those passages hold fewer different documents than the page needs (the hits before it and on it, and one more to tell whether there is a next page), the ranking reads twice as many, and again, until it holds enough documents or has no more matches, up to 10,000 passages per ranking. Past that bound a ranking stops, and paging can end before every matching document. A search whose first passages already hold enough documents reads nothing more. The documents the first passages hold keep their order, and documents that only a deeper read finds follow them in their fused order, so their scores need not fall below those before them.
+
 In full text, words in quotes are a phrase: a match holds them next to each other, in that order, ignoring case. The query's other words then raise its score. Quotes narrow the full-text signal alone, so in the default mode another signal can still bring in a document without the phrase. Use `mode: "keyword"` for documents that hold it. Other punctuation is ignored.
 
 The original signal ranks determine which view a hit reports. If full text locates the words in a text or transcript view and ranks the document at least as high as any other signal, the hit keeps that view and its anchor, even when an example lifts the document.
@@ -174,7 +176,7 @@ Each tenant has one write queue across its collections. A filesystem writer wait
 
 ### LanceDB indexes
 
-The first write to each table builds a B-tree on each of these columns.
+The full-text index and a B-tree on each of these columns are built by the first write to a table in a filesystem store. In object storage the B-trees wait until the table holds 1,000 rows.
 
 | Table                          | Columns                                      |
 | ------------------------------ | -------------------------------------------- |
@@ -182,7 +184,9 @@ The first write to each table builds a B-tree on each of these columns.
 | Sources                        | `tree`, `path`, `origin`                     |
 | Cached vectors and vendor jobs | `embedder`, `sha256`                         |
 
-A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. After a batch changes documents or sources, the writer updates the scalar indexes and the full-text index on searchable text. This includes a sync that updates only a source version while the content stays the same.
+A source lookup combines the collection (`tree`) and path. A cache lookup combines the embedder and content hash, then selects the requested view. In a filesystem store, a cache lookup also scans the entries its index does not cover yet, at most a quarter of those it covers or 1,000. In a filesystem store, a batch that changes documents or sources also updates the B-trees and the full-text index. This includes a sync that updates only a source version while the content stays the same.
+
+In object storage a write saves its rows and is then done. It updates the indexes only once enough rows wait for it, and a search reads the waiting rows one by one, so every saved document is found at once. Index work that fails or takes more than 10 minutes is dropped without losing the write, and a later write tries again.
 
 A space's vectors are compared one by one until it holds 10,000 of them. The next batch written then builds a vector index, one for each space, which groups near vectors so that a search reads the nearest groups. It can miss a match; the [store bench](bench.md#store) says how often. Some rows are always compared one by one, so nothing is missed among them:
 

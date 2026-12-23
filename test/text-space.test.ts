@@ -152,17 +152,19 @@ describe("a hosted text space beside a local image-text space", () => {
       ],
     );
 
-    const rows = (await store.query({ limit: Number.MAX_SAFE_INTEGER })).map((h) => h.row);
+    const rows = (await store.query({ vectors: true, limit: Number.MAX_SAFE_INTEGER })).map(
+      (h) => h.row,
+    );
     const images = rows.filter((r) => r.viewKind === "image");
     const texts = rows.filter((r) => r.viewKind === "transcript" || r.viewKind === "text");
     assert.equal(images.length, 1);
     assert.ok(texts.length >= 6);
     for (const r of images) {
-      assert.ok(r.vectors.scripted, "an image has a vector in the local space");
-      assert.equal(r.vectors[HOSTED_ID], undefined);
+      assert.ok(r.vectors?.scripted, "an image has a vector in the local space");
+      assert.equal(r.vectors?.[HOSTED_ID], undefined);
     }
     for (const r of texts) {
-      assert.equal(r.vectors[HOSTED_ID]?.length, DIMENSION, `${r.id}/${r.view}`);
+      assert.equal(r.vectors?.[HOSTED_ID]?.length, DIMENSION, `${r.id}/${r.view}`);
     }
 
     assert.ok(vendor.requests.length > 0);

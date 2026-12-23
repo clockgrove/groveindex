@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { S3Client } from "@aws-sdk/client-s3";
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
@@ -9,6 +8,7 @@ import { setImmediate } from "node:timers/promises";
 import { LocalIndex } from "../src/local.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
+import { stealLease } from "./helpers/steal-lease.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { mcpHttpHandler } from "../src/mcp.ts";
 import { DEFAULT_BODY_LIMIT } from "../src/push.ts";
@@ -261,7 +261,7 @@ it("batches S3 writes under one lease and passes it between supplied collection 
 });
 
 it("recovers an interrupted reset through a supplied collection with different fields", async (t) => {
-  const { bucket, endpoint, region, credentials, collide, puts } = await startConditionalS3(t);
+  const { bucket, endpoint, region, credentials, puts } = await startConditionalS3(t);
   const dir = await tempDir("tenant-replay");
   const store = withServerHttp({
     uri: `s3://${bucket}/index`,
@@ -308,28 +308,13 @@ it("recovers an interrupted reset through a supplied collection with different f
       first,
     );
 
-    // Replace the lease just as the holder renews between the sources and built deletes.
-    let committed = false;
-    let replacement: Promise<unknown> | undefined;
-    collide((key) => {
-      if (key.includes("/commits/sources_")) committed = true;
-      if (!committed || !key.endsWith("/lease.json")) return false;
-      replacement ??= client.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: key,
-          Body: JSON.stringify({ holder: randomUUID(), epoch: 2, expiresAt: 0 }),
-        }),
-        { abortSignal: AbortSignal.timeout(5000) },
-      );
-      return true;
-    });
+    // The lease goes between the sources and built deletes.
+    const lease = { Bucket: bucket, Key: "index/_groveindex/lease.json" };
+    stealLease(t, { puts, client, lease }, "sources_");
     await assert.rejects(
       tenant.queued(() => writer.reset({ keepVectors: true }), first),
       { code: "unavailable" },
     );
-    await replacement;
-    assert.equal(puts.filter((p) => p.key.includes("/commits/built_")).length, 2);
     assert.deepEqual(await writer.builtFrom("first"), saved);
     assert.deepEqual(await tenant.served(second).remove("absent"), { removed: 0 });
     assert.equal(await writer.builtFrom("first"), undefined);

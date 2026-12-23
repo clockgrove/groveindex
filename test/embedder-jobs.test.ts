@@ -128,7 +128,7 @@ describe("embedder jobs", () => {
     );
     assert.ok(rows.every((r) => r.viewKind === "video"));
     assert.deepEqual(Object.keys(rows[0]?.vectors ?? {}), ["jobs"]);
-    assert.deepEqual([...(rows[1]!.vectors.jobs as Float32Array)], [1, 1]);
+    assert.deepEqual([...(rows[1]!.vectors!.jobs as Float32Array)], [1, 1]);
   });
 
   it("records the job id before the first poll", async () => {
@@ -271,7 +271,7 @@ describe("embedder jobs", () => {
     const own = (await store.query({ limit: 100 }))
       .map((h) => h.row)
       .find((r) => r.view === "clip" && r.viewKind === "video");
-    assert.deepEqual([...(own!.vectors.jobs as Float32Array)], [0, 1]);
+    assert.deepEqual([...(own!.vectors!.jobs as Float32Array)], [0, 1]);
     assert.deepEqual(
       await store.jobs("jobs@1", [{ sha256: await hashOf("film"), view: "#video" }]),
       [],

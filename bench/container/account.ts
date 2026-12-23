@@ -3,19 +3,23 @@
  * later steps read to `$GITHUB_ENV`. R2 takes an API token as S3 credentials: the token's id is the
  * access key, and the SHA-256 of its value is the secret key. When `IMAGES` names the slim image, it
  * also embeds one word through the AI Gateway, so a token or gateway that cannot do that stops the
- * run here.
+ * run here. Cloudflare can refuse a word for want of credits (2021) while the gateway bills Workers AI
+ * the standard way, so that answer is asked for again a few times and each one is logged.
  */
 import { createHash } from "node:crypto";
 import { appendFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { HOSTED } from "./build.ts";
 
 const API = "https://api.cloudflare.com/client/v4";
 export const BUCKET = "groveindex-bench";
+const EMBED_TRIES = 5;
 const NEEDED = ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_GATEWAY_ID"] as const;
 
 export async function prepare(
   env: Record<string, string | undefined>,
   fetcher: typeof fetch = fetch,
+  waitMs = 60_000,
 ): Promise<Record<string, string>> {
   const missing = NEEDED.filter((name) => !env[name]);
   if (missing.length > 0) {
@@ -38,6 +42,8 @@ export async function prepare(
       status: response.status,
       id: response.ok ? result?.id : undefined,
       failure: `${response.status}${why}`,
+      noCredits: (errors ?? []).some((e) => e.code === 2021),
+      ray: response.headers.get("cf-ray"),
     };
   };
 
@@ -58,7 +64,17 @@ export async function prepare(
   if (env.IMAGES === undefined || env.IMAGES.split(" ").includes("slim")) {
     const model = `@cf/${HOSTED.vendor}/${HOSTED.model}`;
     const gateway = { "cf-aig-gateway-id": env.CLOUDFLARE_GATEWAY_ID as string };
-    const embedded = await call(`${account}/ai/run/${model}`, { text: ["lantern"] }, gateway);
+    const embed = () => call(`${account}/ai/run/${model}`, { text: ["lantern"] }, gateway);
+    console.log(`The gateway is named default: ${env.CLOUDFLARE_GATEWAY_ID === "default"}`);
+    let embedded = await embed();
+    for (let tried = 1; embedded.noCredits && tried <= EMBED_TRIES; tried++) {
+      console.log(`${new Date().toISOString()} ${embedded.failure} cf-ray ${embedded.ray}`);
+      if (tried === EMBED_TRIES) break;
+      await sleep(waitMs);
+      embedded = await embed();
+      if (embedded.status === 200)
+        console.log(`${new Date().toISOString()} 200 cf-ray ${embedded.ray}`);
+    }
     if (embedded.status !== 200) {
       throw new Error(
         `Embedding through the AI Gateway failed with ${embedded.failure}: the token needs AI Gateway run, and the gateway must exist`,

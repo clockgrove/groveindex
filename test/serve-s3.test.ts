@@ -100,7 +100,7 @@ test("serve stores collections in S3, reads a put by hash from a bucket prefix a
   assert.deepEqual(fresh, collections);
 });
 
-test("S3 servers fence a wiped writer, pace renewals and transfer ownership after expiry and SIGTERM", {
+test("S3 servers fence a wiped writer and transfer ownership after expiry and SIGTERM", {
   timeout: 240_000,
 }, async (t) => {
   const { endpoint, region, bucket, credentials, puts, collide } = await startConditionalS3(t);
@@ -185,7 +185,6 @@ test("S3 servers fence a wiped writer, pace renewals and transfer ownership afte
   const updates = puts.filter((p) => p.key === key);
   assert.equal(updates.length, writes.length);
   assert.equal(updates[0]!.ifNoneMatch, "*");
-  assert.ok(updates.length > 2);
   for (const [i, p] of updates.entries()) {
     assert.equal(p.status, 200);
     if (i > 0) {

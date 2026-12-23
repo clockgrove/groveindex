@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { bestViewPerDocument, RRF_K, rrf } from "../src/find.ts";
 import { GroveIndexError } from "../src/errors.ts";
-import type { Hit, Row } from "../src/store.ts";
+import type { Hit, Row, StoredRow } from "../src/store.ts";
 import { compareVersions } from "../src/where.ts";
 import { cleanup, COLLECTION, fixtureRepo, openIndex, tempDir } from "./helpers/fixture.ts";
 import { FIELDS, folderSource } from "./helpers/source.ts";
@@ -10,7 +10,7 @@ import { FIELDS, folderSource } from "./helpers/source.ts";
 /** `<` and `>` order version fields ("2" before "10") and every other field as strings. */
 const precedes = (field: string, a: string, b: string): boolean =>
   (FIELDS as Record<string, string>)[field] === "version" ? compareVersions(a, b) < 0 : a < b;
-const valueOf = (row: Row, field: string): string | undefined =>
+const valueOf = (row: StoredRow, field: string): string | undefined =>
   (field in row ? (row as unknown as Record<string, unknown>)[field] : row.fields[field]) as
     | string
     | undefined;

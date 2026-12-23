@@ -13,7 +13,8 @@ import { mkdir, mkdtemp, opendir, readdir, rename, rm, stat } from "node:fs/prom
 import { join } from "node:path";
 import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
-import { isDamage } from "./errors.ts";
+import { GroveIndexError, isDamage } from "./errors.ts";
+import { defaultCacheLimit } from "./memory.ts";
 import { queryText } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { LanceCommit } from "./lance-commit.ts";
@@ -33,6 +34,7 @@ import {
   checkFields,
   FIXED_COLUMNS,
   type FilterTerm,
+  type RowName,
   resetOriginPaths,
   VECTOR_COLUMN_PREFIX,
 } from "./store.ts";
@@ -49,6 +51,7 @@ import type {
   Hit,
   Row,
   SourceRow,
+  StoredRow,
   Store,
   StoreQuery,
 } from "./store.ts";
@@ -76,6 +79,43 @@ export interface LanceStoreOptions {
 const importLanceDefault = async (): Promise<LanceModules> => ({
   lancedb: await import("@lancedb/lancedb"),
   arrow: await import("apache-arrow"),
+});
+
+let limitSetting: number | undefined;
+let shared: { limit: number; lancedb: typeof Lance; session: Lance.Session } | undefined;
+
+/** Sets the bytes LanceDB's caches may hold in this process, shared by every store opened after; undefined restores the default (defaultCacheLimit()). */
+export function setCacheLimit(bytes: number | undefined): void {
+  if (bytes !== undefined && !(Number.isSafeInteger(bytes) && bytes > 0))
+    throw new GroveIndexError(
+      "invalid_input",
+      "The cache limit must be a positive whole number of bytes.",
+      {
+        details: { bytes },
+      },
+    );
+  limitSetting = bytes;
+}
+
+/** The limit in force now. */
+export const cacheLimit = (): number => limitSetting ?? defaultCacheLimit();
+
+/** One session for the process: three quarters of the limit for the index cache, the rest for metadata. */
+function sharedSession(lancedb: typeof Lance): Lance.Session {
+  const limit = cacheLimit();
+  if (shared?.limit !== limit || shared.lancedb !== lancedb) {
+    const index = Math.floor((limit * 3) / 4);
+    shared = {
+      limit,
+      lancedb,
+      session: new lancedb.Session(BigInt(index), BigInt(limit - index)),
+    };
+  }
+  return shared.session;
+}
+
+const sessionOption = (lancedb: typeof Lance): { session: Lance.Session } => ({
+  session: sharedSession(lancedb),
 });
 
 const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
@@ -178,6 +218,12 @@ const VECTOR_INDEX_ROWS = 10_000;
  * one of the ten nearest for 400 questions (docs/bench.md), and takes little longer than less.
  */
 const SEARCH_EFFORT = 0.9;
+
+/** A smaller table of a bucket is read whole faster than through an index of ids. */
+const SCALAR_INDEX_ROWS = 1000;
+
+/** How many small files a table of a bucket gathers before they are merged. Each write adds one. */
+const SMALL_FILES = 32;
 
 /** Each write to a folder adds a part to a vector index. A search reads them all, so past this many it is built again. */
 const INDEX_PARTS = 32;
@@ -416,6 +462,7 @@ export class LanceStore implements Store {
     // Strong consistency: every read sees what another process committed.
     this.db ??= await this.m.lancedb.connect(this.dir, {
       readConsistencyInterval: 0,
+      ...sessionOption(this.m.lancedb),
       ...(this.storageOptions && { storageOptions: this.storageOptions }),
     });
     checkDeadline();
@@ -451,7 +498,7 @@ export class LanceStore implements Store {
     await mkdir(this.dir, { recursive: true });
     const staging = await mkdtemp(join(this.dir, ".format-"));
     try {
-      const db = await this.m.lancedb.connect(staging);
+      const db = await this.m.lancedb.connect(staging, sessionOption(this.m.lancedb));
       let record: IndexFormat;
       try {
         record = await initializeFormat(db);
@@ -565,6 +612,8 @@ export class LanceStore implements Store {
   ): Promise<boolean> {
     const { table: name, kind, payload } = step;
     const db = await this.connection();
+    // An interrupted write can have made the table already.
+    if (kind === "create" && (await db.tableNames()).includes(name)) return false;
     if (name === FORMAT_TABLE) return applyFormat(db, step, guard);
     // Another collection can take over this tenant while the original batch is pending.
     const layout = origin ? tableLayout(origin) : this.layout;
@@ -597,20 +646,8 @@ export class LanceStore implements Store {
         guard();
         // Lance commits a version even when no rows match.
         await t.delete(payload);
-      } else if (kind === "index" && typeof payload === "string") {
-        const fts = name === layout.rowsName && payload === "_searchText";
-        const vector = name === layout.rowsName && layout.spaces.some((s) => s.column === payload);
-        if (!fts && !vector && !this.scalarColumns(name, layout).includes(payload))
-          throw new Error("Unknown Lance index");
-        if (!(await t.countRows())) return false;
-        const { Index } = this.m.lancedb;
-        const config = fts
-          ? Index.fts({ withPosition: true })
-          : vector
-            ? this.vectorIndex()
-            : Index.btree();
-        guard();
-        await t.createIndex(payload, { config, replace: true });
+      } else if (kind === "upkeep") {
+        await this.maintain(t, name, guard, layout);
       } else throw new Error("Invalid Lance commit operation");
       return true;
     } finally {
@@ -622,30 +659,60 @@ export class LanceStore implements Store {
     return this.m.lancedb.Index.ivfFlat({ distanceType: "cosine" });
   }
 
-  /**
-   * The vector columns of the rows that are due an index: a first one, or one that covers more.
-   * `staged` are records about to be written, which `t` does not hold yet.
-   */
-  private async vectorsDue(
-    t: Lance.Table | undefined,
-    staged: Record<string, unknown>[] = [],
-  ): Promise<string[]> {
-    if (((await t?.countRows()) ?? 0) + staged.length < VECTOR_INDEX_ROWS) return [];
-    const indices = (await t?.listIndices()) ?? [];
+  /** The vector columns of the rows that are due an index: a first one, or one built again. */
+  private async vectorsDue(t: Lance.Table, layout = this.layout): Promise<string[]> {
+    if ((await t.countRows()) < VECTOR_INDEX_ROWS) return [];
+    const indices = await t.listIndices();
     const due: string[] = [];
-    for (const { column } of this.layout.spaces) {
-      const added = staged.filter((o) => o[column]).length;
+    for (const { column } of layout.spaces) {
       const index = indices.find((i) => i.columns.includes(column));
-      const stats = index && (await t?.indexStats(index.name));
+      const stats = index && (await t.indexStats(index.name));
       if (
         stats
-          ? (stats.numIndices ?? 1) > INDEX_PARTS ||
-            behind({ ...stats, numUnindexedRows: stats.numUnindexedRows + staged.length })
-          : added + ((await t?.countRows(`${column} IS NOT NULL`)) ?? 0) >= VECTOR_INDEX_ROWS
+          ? (stats.numIndices ?? 1) > INDEX_PARTS || behind(stats)
+          : (await t.countRows(`${column} IS NOT NULL`)) >= VECTOR_INDEX_ROWS
       )
         due.push(column);
     }
     return due;
+  }
+
+  /**
+   * Makes the indexes a table of a bucket lacks, and brings the others up to date and merges its
+   * small files once enough of either has gathered. It never deletes a version: a write that was
+   * interrupted goes back to the one before it.
+   */
+  private async maintain(
+    t: Lance.Table,
+    name: string,
+    guard: () => void,
+    layout = this.layout,
+  ): Promise<void> {
+    const count = await t.countRows();
+    if (!count) return;
+    const { Index } = this.m.lancedb;
+    const make: Lance.Table["createIndex"] = (...args) => {
+      guard();
+      return t.createIndex(...args);
+    };
+    const have = new Set((await t.listIndices()).flatMap((i) => i.columns));
+    if (name === layout.rowsName && !have.has("_searchText"))
+      await make("_searchText", { config: Index.fts({ withPosition: true }) });
+    if (count >= SCALAR_INDEX_ROWS)
+      for (const column of this.scalarColumns(name, layout))
+        if (!have.has(column)) await make(column, { config: Index.btree() });
+    if (name === layout.rowsName)
+      for (const column of await this.vectorsDue(t, layout))
+        await make(column, { config: this.vectorIndex(), replace: true });
+    const { numSmallFragments } = (await t.stats()).fragmentStats;
+    let due = numSmallFragments > SMALL_FILES;
+    for (const { name: index } of due ? [] : await t.listIndices()) {
+      const stats = await t.indexStats(index);
+      due ||= stats !== undefined && behind(stats);
+    }
+    if (!due) return;
+    guard();
+    await compact(t, false, 0);
   }
 
   private mergeColumns(name: string, layout = this.layout): string | string[] {
@@ -665,16 +732,6 @@ export class LanceStore implements Store {
         if (!t && !steps.some((s) => s.table === name && s.kind === "create"))
           steps.push({ table: name, kind: "create", payload: null });
         steps.push({ table: name, kind: "merge", payload: records as CommitStep["payload"] });
-        const columns = this.scalarColumns(name);
-        if (!columns.length) return;
-        const have = new Set((await t?.listIndices())?.flatMap((i) => i.columns));
-        for (const column of columns) {
-          if (
-            (!have.has(column) || name === "vectors" || name === "jobs") &&
-            !steps.some((s) => s.table === name && s.kind === "index" && s.payload === column)
-          )
-            steps.push({ table: name, kind: "index", payload: column });
-        }
       });
     const on = this.mergeColumns(name);
     const t = (await this.table(name, "write")) as Lance.Table;
@@ -754,7 +811,7 @@ export class LanceStore implements Store {
     );
   }
 
-  private toRow(o: Record<string, unknown>): Row {
+  private toRow(o: Record<string, unknown>): StoredRow {
     checkDeadline();
     const list = (v: unknown) => (v as { toArray(): ArrayLike<unknown> }).toArray();
     const present = (v: unknown) => v !== null && v !== undefined;
@@ -788,12 +845,14 @@ export class LanceStore implements Store {
         r.sidecar = stored[1];
       } else r.metadata = stored;
     }
-    const vectors: Record<string, Float32Array> = {};
-    for (const s of this.layout.spaces) {
-      if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
+    if (this.layout.spaces.some((s) => o[s.column] !== undefined)) {
+      const vectors: Record<string, Float32Array> = {};
+      for (const s of this.layout.spaces) {
+        if (present(o[s.column])) vectors[s.id] = Float32Array.from(list(o[s.column]) as number[]);
+      }
+      r.vectors = vectors;
     }
-    r.vectors = vectors;
-    return r as unknown as Row;
+    return r as unknown as StoredRow;
   }
 
   async sidecars(tree: string): Promise<Map<string, SidecarFields>> {
@@ -813,13 +872,50 @@ export class LanceStore implements Store {
     return byId;
   }
 
-  async *scan(filter: NonNullable<StoreQuery["filter"]>): AsyncIterable<Hit[]> {
+  async *scan(
+    filter: NonNullable<StoreQuery["filter"]>,
+    o: Pick<StoreQuery, "vectors"> = {},
+  ): AsyncIterable<Hit[]> {
     const t = await this.table(this.layout.rowsName, "read");
-    if (t) yield* this.scanRows(t, compileFilter(filter, this.layout.fields));
+    if (t) yield* this.scanRows(t, compileFilter(filter, this.layout.fields), o.vectors);
   }
 
-  private async *scanRows(t: Lance.Table, where?: string): AsyncIterable<Hit[]> {
-    const query = where ? t.query().where(where) : t.query();
+  async *names(filter: FilterTerm[]): AsyncIterable<RowName[]> {
+    const t = await this.table(this.layout.rowsName, "read");
+    if (!t) return;
+    const where = compileFilter(filter, this.layout.fields);
+    const query = t.query().select(["key", "tree", "id", "path", "view", "viewKind"]);
+    for await (const batch of where ? query.where(where) : query) {
+      checkDeadline();
+      const column = (name: string) => batch.getChild(name)?.toArray() as unknown as string[];
+      const all = {
+        key: column("key"),
+        tree: column("tree"),
+        id: column("id"),
+        path: column("path"),
+        view: column("view"),
+        viewKind: column("viewKind"),
+      };
+      yield Array.from({ length: batch.numRows }, (_, i) => ({
+        key: all.key[i] as string,
+        tree: all.tree[i] as string,
+        id: all.id[i] as string,
+        path: all.path[i] as string,
+        view: all.view[i] as string,
+        viewKind: all.viewKind[i] as RowName["viewKind"],
+      }));
+    }
+  }
+
+  /** The columns a read of rows takes: the vectors only when it asked for them. */
+  private columns(vectors = false): string[] {
+    const names = this.schemas(this.layout.rowsName).fields.map((f) => f.name);
+    return vectors ? names : names.filter((n) => !n.startsWith(VECTOR_COLUMN_PREFIX));
+  }
+
+  private async *scanRows(t: Lance.Table, where?: string, vectors?: boolean): AsyncIterable<Hit[]> {
+    const all = t.query().select(this.columns(vectors));
+    const query = where ? all.where(where) : all;
     let page: Hit[] = [];
     for await (const batch of query) {
       for (const row of batch) {
@@ -852,6 +948,7 @@ export class LanceStore implements Store {
         .vectorSearch(Array.from(q.vector.value))
         .column(space.column)
         .distanceType("cosine")
+        .select([...this.columns(q.vectors), "_distance"])
         .limit(q.limit);
       // A filter that leaves too few matches in the nearest partitions reads further ones.
       if (named(q.filter)) vq = vq.bypassVectorIndex();
@@ -861,27 +958,31 @@ export class LanceStore implements Store {
       hits = found.map((o) => ({ row: this.toRow(o), score: 1 - (o._distance as number) }));
     } else if (q.text !== undefined) {
       const search = fullText(q.text, this.m.lancedb);
-      if (search === undefined || !(await this.hasIndex(t, "_searchText"))) return [];
+      if (search === undefined) return [];
       checkDeadline();
-      let fq = t.query().fullTextSearch(search).limit(q.limit);
+      let fq = t
+        .query()
+        .fullTextSearch(search)
+        .select([...this.columns(q.vectors), "_score"])
+        .limit(q.limit);
       if (where) fq = fq.where(where);
       const found = (await fq.toArray()) as Record<string, unknown>[];
       hits = found.map((o) => ({ row: this.toRow(o), score: o._score as number }));
     } else {
       hits = [];
-      for await (const page of this.scanRows(t, where)) {
-        hits.push(...page);
+      const first = () => {
         hits.sort((a, b) => byKey(a.row, b.row));
         if (hits.length > q.limit) hits.length = q.limit;
+      };
+      for await (const page of this.scanRows(t, where, q.vectors)) {
+        hits.push(...page);
+        if (hits.length > 2 * q.limit + 1024) first();
       }
+      first();
       return hits;
     }
     // Ties break by key, so equal stores answer in equal order.
     return hits.sort((a, b) => b.score - a.score || byKey(a.row, b.row));
-  }
-
-  private async hasIndex(t: Lance.Table, column: string): Promise<boolean> {
-    return (await t.listIndices()).some((i) => i.columns.includes(column));
   }
 
   async embedders(): Promise<EmbedderRecord[]> {
@@ -1300,30 +1401,20 @@ export class LanceStore implements Store {
    * Refresh indexes after a batch. Filesystem writers also compact each table.
    */
   async optimize(): Promise<void> {
-    // Native optimize can publish multiple versions in a single call.
     if (this.remote)
       return this.remote.batch(async (steps) => {
-        for (const name of [this.layout.rowsName, this.layout.sourcesName, "vectors", "jobs"]) {
-          const table = await this.table(name, "read");
-          const merging = steps.some((s) => s.table === name && s.kind === "merge");
-          if (!merging && !(await table?.countRows())) continue;
-          const indices = (await table?.listIndices()) ?? [];
-          const columns = this.scalarColumns(name);
-          if (name === this.layout.rowsName) columns.push("_searchText");
-          for (const column of columns) {
-            if (steps.some((s) => s.table === name && s.kind === "index" && s.payload === column))
-              continue;
-            const index = indices.find((i) => i.columns.includes(column));
-            if (!merging && index && (await table?.indexStats(index.name))?.numUnindexedRows === 0)
-              continue;
-            steps.push({ table: name, kind: "index", payload: column });
-          }
-          if (name !== this.layout.rowsName) continue;
-          const staged = steps.flatMap((s) =>
-            s.table === name && s.kind === "merge" ? (s.payload as Record<string, unknown>[]) : [],
-          );
-          for (const column of await this.vectorsDue(table, staged))
-            steps.push({ table: name, kind: "index", payload: column });
+        const names = await (await this.connection()).tableNames();
+        for (const table of [
+          this.layout.rowsName,
+          this.layout.sourcesName,
+          "vectors",
+          "jobs",
+          "ingest",
+          this.layout.builtName,
+        ]) {
+          if (steps.some((s) => s.table === table && s.kind === "upkeep")) continue;
+          if (names.includes(table) || steps.some((s) => s.table === table && s.kind === "create"))
+            steps.push({ table, kind: "upkeep", payload: null });
         }
       });
     await this.guard("modify");

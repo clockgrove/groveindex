@@ -4,6 +4,7 @@ import { sourceDocument } from "../src/portable.ts";
 import { documentMeta } from "../src/source.ts";
 import { isDocumentTextRow } from "../src/indexer.ts";
 import { LanceStore } from "../src/lance-store.ts";
+import type { Row } from "../src/store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -21,11 +22,16 @@ it("one put reads just its own source row in a large LanceDB collection", async 
 
   await index.put({ id: "first", markdown: "original" });
   const [source] = await store.sources("default");
-  const [hit] = await store.query({ limit: 1 });
+  const [hit] = await store.query({ vectors: true, limit: 1 });
   assert.ok(source && hit);
   const paths = Array.from({ length: 4096 }, (_, i) => `doc-${i}`);
   await store.upsert(
-    paths.map((path) => ({ ...hit.row, key: hit.row.key.replace("first", path), path, id: path })),
+    paths.map((path) => ({
+      ...(hit.row as Row),
+      key: hit.row.key.replace("first", path),
+      path,
+      id: path,
+    })),
   );
   await store.putSources(paths.map((path) => ({ ...source, path })));
   await store.optimize();

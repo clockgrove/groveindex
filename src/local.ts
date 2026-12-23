@@ -77,16 +77,19 @@ import { mediaSeconds } from "./hosted/media.ts";
 import { pricesFor, priceOf, type Units } from "./hosted/prices.ts";
 import {
   bestViewPerDocument,
+  deepRankedLists,
   documentOf,
   fuseInputs,
   hitRow,
+  leading,
+  named,
+  namesOf,
   type ExampleVector,
   pages,
   outliers,
   poolFor,
   type QueryVectors,
   rankAcross,
-  rankedLists,
   bestWithin,
   rowsWithin,
   rankingsFor,
@@ -140,6 +143,7 @@ import {
   type Fields,
   type FilterTerm,
   type Hit,
+  type Row,
   type Store,
 } from "./store.ts";
 import {
@@ -894,6 +898,7 @@ export class LocalIndex implements Index {
             { field: "sha256", op: "=", value: sha256Hex(bytes) },
           ],
           kinds: [modality],
+          vectors: true,
           limit: 1000,
         });
         return storedVector(found, space.id) ?? null;
@@ -912,6 +917,7 @@ export class LocalIndex implements Index {
         ...filter,
         { field, op: "=", value },
       ],
+      vectors: true,
       limit: 1000,
     });
     return storedVector(found, space.id) ?? null;
@@ -994,8 +1000,8 @@ export class LocalIndex implements Index {
     const fields = this.o.fields;
     if (!filter.some((term) => versionOrder(term, fields))) return filter;
     const keys: string[] = [];
-    for await (const page of pages({ store: this.store, filter }, fields)) {
-      for (const hit of page) keys.push(hit.row.key);
+    for await (const page of namesOf({ store: this.store, filter }, fields)) {
+      for (const { key } of page) keys.push(key);
     }
     return [{ field: "key", op: "in", value: keys }];
   }
@@ -1033,14 +1039,13 @@ export class LocalIndex implements Index {
     }
     const filter = await this.storeTerms(request);
     checkDeadline();
-    const rows = await this.store.query({ filter, limit: Number.MAX_SAFE_INTEGER });
+    const asked = { store: this.store, filter };
+    const found = await leading(asked, this.o.fields);
     checkDeadline();
-    if (rows.length === 0) await this.engine.assertNotElsewhere();
-    const unique = bestViewPerDocument(rows).sort(({ row: a }, { row: b }) =>
-      a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-    );
+    if (found.size === 0) await this.engine.assertNotElsewhere();
+    const unique = [...found.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const end = offset + limit;
-    const documents = unique.slice(offset, end).map(({ row }) => ({
+    const documents = (await named(asked, unique.slice(offset, end), this.o.fields)).map((row) => ({
       id: row.id,
       uri: row.uri,
       fields: { ...row.fields, ...row.sidecar },
@@ -1186,10 +1191,34 @@ export class LocalIndex implements Index {
       if (documentIds) total = (q.minScore ?? 0) > 0 ? 0 : documentIds.size;
       ranked = bestViewPerDocument(rows).map((h) => ({ row: h.row, score: 0 }));
     } else {
-      lists = await rankedLists(asked, rankings, fields);
+      // The first pool's order stands as it always was. Documents only deeper reads find follow
+      // it, each level appending after the shallower ones, so a page's order does not depend
+      // on how deep it reads. A reranker reorders the leading `reads` documents, so with one
+      // every page builds the order at least that far and reranks the same window.
+      const step = candidateLimit + 1;
+      const needed = Math.max(page.offset + candidateLimit + 1, classify ? reads : 0);
+      const canonical: Hit[] = [];
+      const seen = new Set<string>();
+      let deep = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });
+      for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
+        seen.add(documentOf(hit));
+        canonical.push(hit);
+      }
+      for (let target = step; canonical.length < needed && !deep.done; target *= 2) {
+        deep = await deepRankedLists(asked, rankings, fields, { pool, documents: target }, deep);
+        const finished = (): boolean => canonical.length >= needed || deep.done;
+        for (const hit of bestViewPerDocument(fuseInputs(deep.leading, rankings))) {
+          const doc = documentOf(hit);
+          if (seen.has(doc)) continue;
+          if (canonical.length >= target && !finished()) break;
+          seen.add(doc);
+          canonical.push(hit);
+        }
+      }
+      lists = deep.lists;
       // The deeper rows only give a reranker passages: the ranking is the same with or without one.
-      const leading = lists.map((list) => list.slice(0, pool));
-      ranked = fuseInputs(leading, rankings);
+      const leading = deep.leading;
+      ranked = canonical;
       leading.forEach((list, li) => {
         const name = rankings[li] as (typeof rankings)[number];
         bestViewPerDocument(list).forEach((h, i) => {
@@ -1261,7 +1290,7 @@ export class LocalIndex implements Index {
             media: row.viewKind,
             fields: { ...row.fields, ...row.sidecar },
             provenance: row.provenance ?? { origin: DEFAULT_ORIGIN },
-            signals: signals.get(documentOf({ row, score })) ?? [],
+            signals: signals.get(documentOf({ row })) ?? [],
           };
           if (row.anchor !== undefined) hit.anchor = row.anchor;
           const text = passage(row, words);
@@ -1453,8 +1482,8 @@ export class LocalIndex implements Index {
         filter: parsed.data.map((term) => ({ ...term, access: true })),
       });
       if (candidates) filter.push({ field: "id", op: "in", value: candidates });
-      for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
-        for (const { row } of page) wanted.add(row.id);
+      for await (const page of namesOf({ store: this.store, filter }, this.o.fields)) {
+        for (const { id } of page) wanted.add(id);
       }
     }
     const selected: SourceRow[] = [];
@@ -1547,9 +1576,14 @@ export class LocalIndex implements Index {
               await this.store.putSources(
                 batch.map((source) => ({ ...source, meta: markOf(source.meta) })),
               );
-              for await (const page of pages({ store: this.store, filter }, this.o.fields)) {
+              for await (const page of pages({ store: this.store, filter }, this.o.fields, {
+                vectors: true,
+              })) {
                 await this.store.upsert(
-                  page.map(({ row }) => ({ ...row, fields: { ...row.fields, ...fields } })),
+                  page.map(({ row }) => ({
+                    ...(row as Row),
+                    fields: { ...row.fields, ...fields },
+                  })),
                 );
               }
             });
