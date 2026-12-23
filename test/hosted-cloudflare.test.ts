@@ -32,7 +32,7 @@ function replay(...responses: { body: unknown; status: number }[]) {
     assert.ok(response);
     return Response.json(response.body, {
       status: response.status,
-      headers: { "retry-after": "2" },
+      headers: { "retry-after": "0.02" },
     });
   };
   return { calls, fetch };
@@ -252,6 +252,19 @@ describe("Cloudflare Workers AI", () => {
     });
   });
 
+  it("tries again when the service fails, at most twice", async () => {
+    const down = { status: 500, body: null };
+    const { calls, fetch } = replay(down, replies["qwen-ok"], down, down, down);
+    const client = hostedEmbedder({ ...options, fetch });
+    assert.equal((await client.embedTexts(["x"])).length, 1);
+    assert.equal(calls.length, 2);
+    await assert.rejects(client.embedTexts(["x"]), {
+      code: "remote_failed",
+      details: { route: "cloudflare", vendor: "qwen", model: "qwen3-embedding-0.6b", status: 500 },
+    });
+    assert.equal(calls.length, 5);
+  });
+
   for (const [fixture, code] of [
     ["qwen-badinput", 3030],
     ["unknown-model", 7000],
@@ -281,8 +294,10 @@ describe("Cloudflare Workers AI", () => {
     ],
   ] as const) {
     const { status } = response;
-    it(`maps ${fixture} errors (HTTP ${status})`, async () => {
-      const { fetch } = replay(response);
+    it(`maps ${fixture} errors (HTTP ${status})`, async (t) => {
+      // Only a 429 is tried again.
+      const { calls, fetch } = replay(response, response, response);
+      t.after(() => assert.equal(calls.length, status === 429 ? 3 : 1));
       await assert.rejects(hostedEmbedder({ ...options, fetch }).embedTexts(["x"]), {
         code,
         ...(code === "credential_missing" && {
@@ -298,7 +313,7 @@ describe("Cloudflare Workers AI", () => {
             status,
           },
         }),
-        ...(status === 429 && { details: { retryAfterMs: 2000 } }),
+        ...(status === 429 && { details: { retryAfterMs: 20 } }),
       });
     });
   }

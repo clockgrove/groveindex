@@ -165,7 +165,7 @@ The `gateway`, `google`, `cohere`, `voyage` and `openai` routes go through the A
 - `jina`: `jina-embeddings-v4` (text, image; 2048, or 128, 256, 512 or 1024).
 - `gateway`, text only: OpenAI `text-embedding-3-large` and Google `gemini-embedding-2`. No Gateway host serves Voyage's models with zero data retention, so they are reached through the `voyage` route. The gateway route sends text only; whether the Gateway accepts image input for `gemini-embedding-2` is not verified.
 
-Each SDK retries a 429 twice, honouring `retry-after`. `embedder.spent()` returns what the requests cost; see [the library reference](library.md).
+Each SDK retries a 429 twice, honouring `retry-after`. So does the `cloudflare` route, which also retries when the service fails (HTTP 5xx). `embedder.spent()` returns what the requests cost; see [the library reference](library.md).
 
 ## OpenRouter
 

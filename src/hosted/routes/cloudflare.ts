@@ -6,6 +6,10 @@ import {
   RejectedKeyError,
   type RouteFactory,
 } from "../route.ts";
+import { MAX_RETRIES, realSleep, waitMs } from "./retry.ts";
+
+/** A failure of the service is mostly over at once, and a search waits for it. */
+const FAILURE_WAIT_MS = 200;
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -51,12 +55,16 @@ export const cloudflare: RouteFactory = (ctx) => {
               dimensions: ctx.dimension,
             };
       const serialized = JSON.stringify(body);
-      const res = await ctx.fetch(url, {
-        method: "POST",
-        headers,
-        redirect: "error",
-        body: serialized,
-      });
+      const send = () =>
+        ctx.fetch(url, { method: "POST", headers, redirect: "error", body: serialized });
+      let res = await send();
+      for (let tries = 0; tries < MAX_RETRIES; tries++) {
+        const limited = res.status === 429;
+        if (!limited && res.status < 500) break;
+        await res.body?.cancel();
+        await realSleep(limited ? waitMs(res.headers) : waitMs(res.headers, FAILURE_WAIT_MS));
+        res = await send();
+      }
       const bodyJson: unknown = await res.json().catch(() => null);
       const reply = record(bodyJson) ? bodyJson : {};
       if (!res.ok || reply.success === false) {
