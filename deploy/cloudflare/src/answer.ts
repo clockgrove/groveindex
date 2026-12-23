@@ -6,13 +6,16 @@
 export async function answered(response: Response): Promise<Response> {
   const text = response.headers.get("content-type")?.startsWith("text/plain");
   if (!text || (response.status < 500 && response.status !== 429)) return response;
-  console.error(`The container answered ${response.status}: ${await response.text()}`);
+  const said = await response.text();
+  console.error(`The container answered ${response.status}: ${said}`);
   return Response.json(
     {
       error: {
         code: "unavailable",
         message: "The server's container did not answer.",
-        hint: "It may be starting. Try again in a few seconds.",
+        hint: said.includes("no Container instance")
+          ? "Cloudflare has not provided the Container yet. After a deploy this can take about 15 minutes."
+          : "It may be starting. Try again in a few seconds.",
       },
     },
     { status: 503 },

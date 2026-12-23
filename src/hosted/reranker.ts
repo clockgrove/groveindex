@@ -41,6 +41,12 @@ export const HOSTED_RERANKERS = {
   },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
+/** Rerankers the document bench can score and nothing else can name, by `<route>/<vendor>/<model>`. */
+export const UNOFFERED_RERANKERS = {
+  "cloudflare/baai/bge-reranker-base": { kind: "reranking", zeroRetention: true },
+  "cloudflare/baai/bge-reranker-base-v2": { kind: "reranking", zeroRetention: true },
+} as const satisfies Record<string, HostedRerankerInfo>;
+
 /** Short names for two of them. */
 const SHORT_NAMES = {
   jev: "gateway/typesafe-ai/jev-1.16.0",
@@ -272,6 +278,22 @@ const cloudflare: Score = async (call, query, texts) => {
     fetch: call.fetch,
     baseUrl: ROUTES.cloudflare.baseUrl,
   };
+  if (call.kind === "reranking") {
+    // Workers AI takes the model in the path and refuses an empty text.
+    const body = JSON.stringify({
+      query,
+      contexts: texts.map((text) => ({ text: text || " " })),
+      top_k: texts.length,
+    });
+    const result = await runCloudflare(context, account, `run/@cf/${call.model}`, body);
+    const usage = result.usage as { prompt_tokens?: unknown } | undefined;
+    call.report(texts.length, { promptTokens: usage?.prompt_tokens });
+    const ranking = Array.isArray(result.response) ? result.response : [];
+    return inGivenOrder(
+      ranking.map(({ id, score }) => ({ index: id, score })),
+      texts.length,
+    );
+  }
   const scores = await Promise.all(
     withinContext(call.model, contextTokens, query, texts).map(async ({ body, count }) => {
       const result = await runCloudflare(context, account, "run", body);
@@ -296,7 +318,21 @@ export function hostedReranker(
     });
   }
   const id = name === "jev" || name === "voyage" ? SHORT_NAMES[name] : name;
-  const info: HostedRerankerInfo = HOSTED_RERANKERS[id];
+  return rerankerOn(id, HOSTED_RERANKERS[id], options);
+}
+
+/** As `hostedReranker`, and takes the unoffered ones too. */
+export function benchReranker(name: string, options: HostedRerankerOptions = {}): Reranker {
+  return Object.hasOwn(UNOFFERED_RERANKERS, name)
+    ? rerankerOn(name, UNOFFERED_RERANKERS[name as keyof typeof UNOFFERED_RERANKERS], options)
+    : hostedReranker(name as HostedRerankerName, options);
+}
+
+function rerankerOn(
+  id: string,
+  info: HostedRerankerInfo,
+  options: HostedRerankerOptions,
+): Reranker {
   const route = id.slice(0, id.indexOf("/")) as RerankerRoute;
   const model = id.slice(route.length + 1);
   const retention = options.retention ?? "zero";
@@ -307,7 +343,7 @@ export function hostedReranker(
     throw new GroveIndexError(
       "invalid_input",
       `${model} cannot be asked for zero retention on the ${route} route; give retention: "provider-terms"`,
-      { details: { option: "retention", reranker: name }, hint: 'retention: "provider-terms"' },
+      { details: { option: "retention", reranker: id }, hint: 'retention: "provider-terms"' },
     );
   }
   if (route === "cloudflare" && options.baseUrl !== undefined) {

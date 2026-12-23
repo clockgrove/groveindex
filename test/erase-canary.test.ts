@@ -42,7 +42,8 @@ async function place(t: TestContext, kind: string) {
   let everything: Everything = async () => {
     const found = [];
     for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile()) continue;
+      // The job queue takes and drops the lock meanwhile. It holds the number of a process.
+      if (!entry.isFile() || entry.name === "write.lock") continue;
       const name = join(entry.parentPath, entry.name);
       found.push({ name, bytes: await readFile(name) });
     }
@@ -125,11 +126,22 @@ async function holding(everything: Everything, texts: string[], vectors: Float32
     .map(({ name }) => name);
 }
 
-const ordinary = Array.from({ length: 30 }, (_, i) => ({
-  id: `note-${i}`,
-  markdown: `an ordinary note ${i} about bridges`,
-  fields: { owner: "ordinary" },
-}));
+const notes = (length: number) =>
+  Array.from({ length }, (_, i) => ({
+    id: `note-${i}`,
+    markdown: `an ordinary note ${i} about bridges`,
+    fields: { owner: "ordinary" },
+  }));
+const ordinary = notes(30);
+
+/** Whether the vectors have an index, which holds copies of them. */
+async function indexed(index: LocalIndex) {
+  const { store } = index as unknown as {
+    store: { layout: { rowsName: string }; table(name: string, mode: string): Promise<Table> };
+  };
+  const table = await store.table(store.layout.rowsName, "read");
+  return (await table.listIndices()).some(({ indexType }) => indexType === "IvfFlat");
+}
 
 for (const kind of ["a folder", "a bucket"]) {
   test(`a removal in ${kind} completes by itself once no search can be reading`, {
@@ -244,6 +256,47 @@ for (const kind of ["a folder", "a bucket"]) {
     assert.equal((await index.find({ words: "bridge" })).hits[0]?.id, "new");
   });
 }
+
+test("documents removed from a small collection in a bucket leave no copy in its vector index", {
+  timeout,
+}, async (t) => {
+  const { index, everything } = await place(t, "a bucket");
+  const texts = [`${WORD}one`, `${WORD}two`];
+  const vectors = await embedder.embedTexts(texts);
+  await index.put([...notes(300), ...texts.map((markdown, i) => ({ id: `gone-${i}`, markdown }))]);
+  assert.ok(await indexed(index));
+  assert.ok((await holding(everything, [], vectors)).some((name) => name.includes("/_indices/")));
+  // Fails before the vector index is built again, once.
+  const store = LanceStore.prototype as unknown as { rework(t: Table, step: object): unknown };
+  const { rework } = store;
+  const failing = t.mock.method(store, "rework", function (this: unknown, table, step, ...rest) {
+    if ("column" in step && String(step.column).startsWith("vec_")) throw new Error("interrupted");
+    return Reflect.apply(rework, this, [table, step, ...rest]);
+  } as typeof rework);
+  assert.equal((await index.remove("gone-0")).removed, 1);
+  await assert.rejects(index.finishRemoval({ now: true }), /interrupted/);
+  failing.mock.restore();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 61_000 });
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  assert.deepEqual(await holding(everything, texts.slice(0, 1), vectors.slice(0, 1)), []);
+  const nearest = async (query: string) =>
+    (await index.find({ words: query, mode: "vector", limit: 1 })).hits[0]?.id;
+  assert.equal(await nearest(texts[1]!), "gone-1");
+
+  // Down to a handful of documents, and to none.
+  const most = notes(300).map(({ id }) => id);
+  assert.equal((await index.remove([...most.slice(5), "gone-1"])).removed, 296);
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  assert.deepEqual(await holding(everything, texts, vectors), []);
+  assert.equal(await nearest(notes(5)[3]!.markdown), "note-3");
+  const [last] = await embedder.embedTexts([notes(5)[3]!.markdown]);
+  assert.ok((await holding(everything, [], [last!])).length > 0);
+  assert.equal((await index.remove({ all: true })).removed, 5);
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  assert.deepEqual(await holding(everything, ["bridges"], [last!]), []);
+  await index.put({ id: "new", markdown: "a new bridge" });
+  assert.equal(await nearest("a new bridge"), "new");
+});
 
 for (const kind of ["a folder", "a bucket"]) {
   test(`a removal in ${kind} that fails part way leaves the write done, and goes on later`, {

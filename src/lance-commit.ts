@@ -33,6 +33,7 @@ export class LanceCommit {
     readFormat: () => Promise<IndexFormat | undefined>,
     layout: CommitLayout,
     restored: (name: string) => void,
+    apart: (name: string) => boolean,
   ) {
     this.layout = layout;
     this.create = async () => {
@@ -42,7 +43,7 @@ export class LanceCommit {
       const lease = new S3Lease(uri, options);
       return {
         lease,
-        journal: new CommitJournal(uri, options, lease, db, apply, readFormat, restored),
+        journal: new CommitJournal(uri, options, lease, db, apply, readFormat, restored, apart),
       };
     };
   }
@@ -63,6 +64,9 @@ export class LanceCommit {
     );
     return done;
   }
+
+  /** How many batches changed data. */
+  commits = 0;
 
   batch(work: (steps: CommitStep[]) => Promise<void>): Promise<void> {
     const current = this.context.getStore();
@@ -92,6 +96,7 @@ export class LanceCommit {
         batch.open = false;
       }
       if (batch.steps.length) await commit(batch.steps);
+      if (batch.steps.some((s) => s.kind !== "upkeep")) this.commits++;
     });
   }
 

@@ -30,13 +30,13 @@ export type Image = "full" | "slim";
 /** The slim image's hosted embedder. */
 export const HOSTED = {
   route: "cloudflare",
-  vendor: "qwen",
-  model: "qwen3-embedding-0.6b",
+  vendor: "baai",
+  model: "bge-base-en-v1.5",
 } as const;
 
 /** The prefix the collection for an image lives under, kept from one run to the next of an index format. */
 export const prefixOf = (image: Image, documents: number) =>
-  `groveindex-bench/${image}-${documents}-format-${FORMAT_VERSION}`;
+  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-format-${FORMAT_VERSION}`;
 
 /** The spaces the image's server loads. */
 export async function spacesOf(image: Image, models: string): Promise<Embedder[]> {

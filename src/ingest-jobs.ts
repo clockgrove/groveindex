@@ -117,6 +117,8 @@ export interface JobHost {
   writing<T>(work: () => Promise<T>): Promise<T>;
   assertSameEmbedder(): Promise<void>;
   startOver(origin: string): Promise<void>;
+  /** After each commit of a job, and once it is `done`: merges small files and extends the indexes. */
+  upkeep(done: boolean): Promise<void>;
   originOf(request: SyncRequest): string;
   checkSync(request: SyncRequest): void;
   /** Splits a listing into what the index already has, what it needs and what was sent. */
@@ -855,7 +857,10 @@ export class IngestJobs {
     }
     for (const [source, patch] of patched)
       await patchIndexed(store, tree, [source], patch, this.host.fields);
-    if (!paths.length && !gone.length) return failures;
+    if (!paths.length && !gone.length) {
+      if (patched.length) await this.host.upkeep(false);
+      return failures;
+    }
     await store.clearBuiltFrom(tree);
     // One write for them all. Documents that hold the same picture or passage share its vector.
     const vectors = new Map<string, Map<string, CachedVector>>();
@@ -887,12 +892,13 @@ export class IngestJobs {
       const records = recorded.length ? widenedRecords(recorded, current) : current;
       if (records) await store.recordEmbedders(records);
     }
+    await this.host.upkeep(false);
     return failures;
   }
 
   private async finish(finish: Finish, items: IngestItem[]): Promise<void> {
     await this.recordBuilt(finish, items[0]!.sequence, items);
-    await this.host.store.optimize();
+    await this.host.upkeep(true);
     await this.dropPayloads(items);
   }
 

@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { it, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { GroveIndexError } from "../src/errors.ts";
-import { type HostedRerankerName, hostedReranker } from "../src/hosted/reranker.ts";
+import {
+  benchReranker,
+  HOSTED_RERANKERS,
+  type HostedRerankerName,
+  hostedReranker,
+  UNOFFERED_RERANKERS,
+} from "../src/hosted/reranker.ts";
 import { LocalIndex } from "../src/local.ts";
 import type { Reranker } from "../src/rerank.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
@@ -205,6 +212,54 @@ it("splits the passages over requests that each fit Jev's context on Cloudflare"
     80,
   );
   assert.deepEqual(usage[0], { ...usage[0], promptTokens: 426 });
+});
+
+it("lets only the bench ask a Workers AI reranking model, which keeps nothing", async () => {
+  // The documented schemas: https://developers.cloudflare.com/workers-ai/models/bge-reranker-base/.
+  const { sent, fetch } = service(() => ({
+    result: {
+      response: [
+        { id: 1, score: 0.7 },
+        { id: 0, score: 0.002 },
+      ],
+    },
+    success: true,
+    errors: [],
+    messages: [],
+  }));
+  const name = "cloudflare/baai/bge-reranker-base";
+  assert.throws(() => hostedReranker(name as HostedRerankerName, cloudflare), {
+    code: "invalid_input",
+  });
+  const score = benchReranker(name, { env: cloudflare.env, fetch });
+  assert.deepEqual(await score("q", ["a", ""]), [0.002, 0.7]);
+  assert.equal(
+    sent[0]?.url,
+    "https://api.cloudflare.com/client/v4/accounts/acct/ai/run/@cf/baai/bge-reranker-base",
+  );
+  assert.equal(sent[0]?.headers.get("cf-aig-gateway-id"), "gw");
+  assert.equal(sent[0]?.headers.get("cf-aig-collect-log"), "false");
+  assert.deepEqual(sent[0]?.body, {
+    query: "q",
+    contexts: [{ text: "a" }, { text: " " }],
+    top_k: 2,
+  });
+});
+
+it("scores every hosted reranker in the workflow, allowing retention only where it must", () => {
+  const url = new URL("../.github/workflows/reranker-bench.yml", import.meta.url);
+  const entries = readFileSync(url, "utf8").matchAll(
+    /- reranker: (\S+\/\S+)\n( +retention: allow)?/g,
+  );
+  assert.deepEqual(
+    Object.fromEntries(Array.from(entries, ([, name, allow]) => [name, allow === undefined])),
+    Object.fromEntries(
+      Object.entries({ ...HOSTED_RERANKERS, ...UNOFFERED_RERANKERS }).map(([name, info]) => [
+        name,
+        info.zeroRetention,
+      ]),
+    ),
+  );
 });
 
 for (const [name, options] of [

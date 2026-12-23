@@ -9,7 +9,7 @@ import type { LocalIndexOptions } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { withServerHttp } from "../src/open-store.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { bearer } from "./helpers/access.ts";
+import { bearer, configFile } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { serveProcess } from "./helpers/serve.ts";
@@ -20,8 +20,17 @@ const daily = !process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_
 /** Calls back at each new file of the store whose path holds one of the watched names. */
 type Watch = (seen: (path: string) => void) => () => void;
 
-/** Kills a server at its first file of an index, and another at its first file of a deletion. */
-async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv, watch: Watch) {
+/**
+ * Kills a server at its first file of an index, and another at its first file of a deletion. With
+ * `before` documents there already, that index is the first of their vectors.
+ */
+async function killedAt(
+  t: TestContext,
+  flags: string[],
+  env: NodeJS.ProcessEnv,
+  watch: Watch,
+  before = 0,
+) {
   const expected = new Expected();
   const start = async () => {
     const server = await serveProcess(t, [...flags, "--collection", "a"], env);
@@ -30,14 +39,17 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
     return { ...server, remote };
   };
   /**
-   * Kills the server when a write makes a file under `folder`, so that the write gets no answer. A
-   * system can report a file only once the write is answered. Then the next write gets its turn.
+   * Kills the server when a write makes a file under `folder`. The write can be answered by then: a
+   * bucket's upkeep follows the answer, and a system can report a file late. When no file came, the
+   * next write gets its turn.
    */
   const during = async (
     folder: string,
     server: Awaited<ReturnType<typeof start>>,
     write: () => Promise<unknown>,
     prepare?: () => Promise<unknown>,
+    /** How long the file may come after the answer. */
+    laterMs = 0,
   ) => {
     let hit = false;
     for (let attempt = 0; attempt < 20 && !hit; attempt++) {
@@ -50,6 +62,7 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
       await write().catch((error) => {
         if (!hit) throw error;
       });
+      for (const until = Date.now() + laterMs; !hit && Date.now() < until; ) await sleep(20);
       stop();
     }
     assert.ok(hit, `no kill fell while a write was under ${folder}`);
@@ -64,7 +77,11 @@ async function killedAt(t: TestContext, flags: string[], env: NodeJS.ProcessEnv,
     );
   };
   const first = await start();
-  await during("/_indices/", first, () => put(first.remote));
+  const there = Array.from({ length: before }, (_, i) => `there-${i}`);
+  if (before)
+    await expected.write(there, 1, () => first.remote.put(there.map((id) => note(id, 1))));
+  // A bucket's server answers before it builds.
+  await during("/_indices/", first, () => put(first.remote), undefined, 10_000);
   const second = await start();
   await during(
     "/_deletions/",
@@ -87,8 +104,12 @@ async function killedAgainAndAgain(
   const expected = new Expected();
   let version = 0;
   let answered = 0;
+  let patching = false;
+  let cut = 0;
+  const config = await configFile({ fields: { group: "string" } });
+  const settings = [...flags, "--collection", "a", "--config", config];
   for (let kill = 0; kill <= kills; kill++) {
-    const { url, child, closed } = await serveProcess(t, [...flags, "--collection", "a"], env);
+    const { url, child, closed } = await serveProcess(t, settings, env);
     const remote = new GroveIndexClient({ url, collection: "a", key: bearer });
     await expected.check(remote);
     if (kill === kills) break;
@@ -103,6 +124,10 @@ async function killedAgainAndAgain(
         const ids = [`note-${v % IDS}`, `note-${(v + 1) % IDS}`];
         await expected.write(ids, v, () => send(() => remote.put(ids.map((id) => note(id, v)))));
         writing.resolve();
+        answered++;
+        patching = true;
+        await expected.patch(ids, v, (fields) => send(() => remote.patch(ids, fields)));
+        patching = false;
         answered++;
         if (v % 3 === 0) {
           const id = `note-${(v + 2) % IDS}`;
@@ -131,9 +156,11 @@ async function killedAgainAndAgain(
     child.kill("SIGKILL");
     await closed;
     await ended;
+    if (patching) cut++;
+    patching = false;
   }
   assert.ok(answered >= kills);
-  t.diagnostic(`${kills} kills, ${answered} answered writes`);
+  t.diagnostic(`${kills} kills, ${answered} answered writes, ${cut} patches cut short`);
 }
 
 type S3 = Awaited<ReturnType<typeof startConditionalS3>>;
@@ -176,11 +203,15 @@ test("a server on a folder killed in an index build or a removal recovers", {
 test("a server on a bucket killed in an index build or a removal recovers", {
   timeout: 600_000,
 }, async (t) => {
-  const s3 = await startConditionalS3(t);
-  await killedAt(t, ...bucketServer(s3), (seen) => {
-    s3.onPut(seen);
-    return () => s3.onPut(undefined);
-  });
+  // A note makes four rows, so the two after these 62 reach the 256 that get a vector index.
+  for (const before of [0, 62]) {
+    const s3 = await startConditionalS3(t);
+    const watch: Watch = (seen) => {
+      s3.onPut(seen);
+      return () => s3.onPut(undefined);
+    };
+    await killedAt(t, ...bucketServer(s3), watch, before);
+  }
 });
 
 for (const place of ["folder", "bucket"] as const)

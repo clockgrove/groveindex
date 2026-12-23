@@ -4,7 +4,7 @@
  * current table with `fresh: false` and writes nothing.
  */
 import { checkDeadline } from "./deadline.ts";
-import { cacheKey, type Embedder, indexedInputs } from "./embedder.ts";
+import { cacheKey, type Embedder, indexedInputs, paidWords } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   embedderKey,
@@ -99,13 +99,27 @@ export interface FindResult {
 export const documentOf = (h: { row: Pick<Row, "tree" | "id"> }): string =>
   `${h.row.tree}\0${h.row.id}`;
 
-/**
- * The row each hit answers at. A document's own text row is named after its first view; the hit
- * takes that view's kind as its media, and no anchor, since the whole text matched.
- */
-export async function hitRows(stores: Store[], rows: StoredRow[]): Promise<StoredRow[]> {
+/** Whether a row was read whole, and not only named by a ranking. */
+const isRead = (row: StoredRow) => row.sha256 !== undefined;
+
+/** These rows read whole, in their order, without those that are gone or left the filter since. */
+export async function readRows(
+  asked: Searched[],
+  rows: StoredRow[],
+  fields: Fields,
+): Promise<(StoredRow | undefined)[]> {
+  const read = new Map<string, StoredRow>();
+  for (const s of asked) {
+    const left = rows.filter((row) => !isRead(row) && !read.has(row.key));
+    if (!left.length) break;
+    for (const row of await named(s, left, fields)) read.set(row.key, row);
+  }
+  return rows.map((row) => (isRead(row) ? row : read.get(row.key)));
+}
+
+/** The kind of the first view of the documents whose own text row is among these, by `viewOf`. */
+async function firstViews(stores: Store[], rows: StoredRow[]) {
   const kinds = new Map<string, Row["viewKind"]>();
-  const named = (row: Pick<Row, "tree" | "id" | "view">) => `${documentOf({ row })}\0${row.view}`;
   let left = rows.filter(isDocumentTextRow);
   for (const store of stores) {
     for (const [tree, some] of Map.groupBy(left, (row) => row.tree)) {
@@ -116,17 +130,40 @@ export async function hitRows(stores: Store[], rows: StoredRow[]): Promise<Store
           { field: "id", op: "in", value: some.map((row) => row.id) },
           { field: "view", op: "in", value: [...new Set(some.map((row) => row.view))] },
         ],
+        names: true,
         limit: Number.MAX_SAFE_INTEGER,
       });
       for (const { row } of found)
-        if (!isDocumentTextRow(row) && !kinds.has(named(row))) kinds.set(named(row), row.viewKind);
+        if (!isDocumentTextRow(row) && !kinds.has(viewOf(row)))
+          kinds.set(viewOf(row), row.viewKind);
     }
-    left = left.filter((row) => !kinds.has(named(row)));
+    left = left.filter((row) => !kinds.has(viewOf(row)));
     if (!left.length) break;
   }
-  return rows.map((row) => {
-    const viewKind = isDocumentTextRow(row) ? kinds.get(named(row)) : undefined;
-    return viewKind ? { ...row, viewKind } : row;
+  return kinds;
+}
+const viewOf = (row: Pick<Row, "tree" | "id" | "view">) => `${documentOf({ row })}\0${row.view}`;
+
+/**
+ * The row each hit answers at, read whole; undefined for one that is gone or left the filter since
+ * it was ranked. A document's own text row is named after its first view; the hit takes that
+ * view's kind as its media, and no anchor, since the whole text matched.
+ */
+export async function hitRows(
+  asked: Searched[],
+  rows: StoredRow[],
+  fields: Fields,
+): Promise<(StoredRow | undefined)[]> {
+  const [read, kinds] = await Promise.all([
+    readRows(asked, rows, fields),
+    firstViews(
+      asked.map((s) => s.store),
+      rows,
+    ),
+  ]);
+  return read.map((row) => {
+    const viewKind = row && isDocumentTextRow(row) ? kinds.get(viewOf(row)) : undefined;
+    return viewKind ? { ...(row as StoredRow), viewKind } : row;
   });
 }
 
@@ -376,7 +413,7 @@ export async function* pages(
 }
 
 const ranked = (store: Store, query: StoreQuery) =>
-  staged(query.vector ? "vectors" : "words", () => store.query(query));
+  staged(query.vector ? "vectors" : "words", () => store.query({ ...query, names: true }));
 
 async function rankStore(
   s: Searched,
@@ -402,7 +439,12 @@ async function rankStore(
     ];
     await Promise.all(
       rankings.map(async ({ query }, i) => {
-        const hits = await ranked(s.store, { ...query, filter, limit: page.length });
+        const hits = await ranked(s.store, {
+          ...query,
+          filter,
+          limit: page.length,
+          fields: [...new Set(ordered.map((t) => t.field))],
+        });
         const list = lists[i] as Hit[];
         list.push(...hits.filter(({ row }) => meetsOrder(row.fields, ordered)));
         observePool?.(list.length);
@@ -444,7 +486,13 @@ export async function rowsWithin(
   const filter: FilterTerm[] = [...s.filter, { field: "id", op: "=", value: id }];
   const pooled = rankings.map((r) => ({ ...r, query: { ...r.query, limit: poolFor(limit) } }));
   const lists = await rankedLists([{ store: s.store, filter }], pooled, fields);
-  return bestWithin(lists, limit);
+  const best = bestWithin(lists, limit);
+  const rows = await readRows(
+    [{ store: s.store, filter }],
+    best.map((h) => h.row),
+    fields,
+  );
+  return best.flatMap(({ score }, i) => (rows[i] ? [{ row: rows[i], score }] : []));
 }
 
 /** `rowsWithin` for lists already read, each holding one document's rows. */
@@ -607,7 +655,8 @@ export async function deepRankedLists(
 
 /**
  * Merge each ranking across stores by score, fuse rankings within each input, then fuse the
- * input lists with equal weight. With no ranking, the first matching documents, local first.
+ * input lists with equal weight. With no ranking, the first matching documents, local first. The
+ * hits of a ranking may only name their rows: `hitRows` reads them.
  */
 export async function rankAcross(
   asked: Searched[],
@@ -1136,8 +1185,8 @@ export class SearchIndex {
     const words = q.words?.trim() ?? "";
     const vectors: QueryVectors = {};
     if (words !== "") {
-      const free = this.embedders.filter((e) => e.paid !== true || q.embedQuery === true);
-      await this.recordQueryTerms(free);
+      const free = this.embedders.filter((e) => !paidWords(e) || q.embedQuery === true);
+      await this.recordQueryTerms(free.filter(paidWords));
       const embedded = await Promise.all(
         free.map((e) =>
           embedding("text", [{}], async () => e.embedQueries?.([words]) ?? e.embedTexts([words])),
@@ -1159,13 +1208,12 @@ export class SearchIndex {
       ];
     }
 
+    const asked = indexes.map((ix) => ({
+      store: ix.store,
+      filter: q.allTrees ? terms : [...terms, { field: "tree", op: "=" as const, value: ix.tree }],
+    }));
     const ranked = await rankAcross(
-      indexes.map((ix) => ({
-        store: ix.store,
-        filter: q.allTrees
-          ? terms
-          : [...terms, { field: "tree", op: "=" as const, value: ix.tree }],
-      })),
+      asked,
       { words, limit },
       vectors,
       this.o.fields,
@@ -1174,10 +1222,11 @@ export class SearchIndex {
     // One row per document already after fusion.
     const best = bestViewPerDocument(ranked).slice(0, limit);
     const rows = await hitRows(
-      indexes.map((ix) => ix.store),
+      asked,
       best.map((h) => h.row),
+      this.o.fields,
     );
-    const top = best.map(({ score }, i) => ({ row: rows[i]!, score }));
+    const top = best.flatMap(({ score }, i) => (rows[i] ? [{ row: rows[i], score }] : []));
     const hits = top.map(
       ({ row, score }, i): FindHit => ({
         id: row.id,

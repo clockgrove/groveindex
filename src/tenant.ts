@@ -32,7 +32,7 @@ import { defaultDocumentLimit } from "./memory.ts";
 import { type StoreSpec, storeLocation, withServerHttp } from "./open-store.ts";
 import type { Fields } from "./store.ts";
 import { serverScope } from "./sandbox.ts";
-import { carried, type Operation, operation, recordTableRequests } from "./telemetry.ts";
+import { carried, operate, Operation, operation, recordTableRequests } from "./telemetry.ts";
 import { closeIndex, openSurfaceIndex, type SurfaceOptions } from "./surface.ts";
 
 export type Mcp = {
@@ -248,7 +248,7 @@ export class Tenant {
         },
         { timeoutMs: o.documentTimeoutMs },
       );
-      tenant.finishRemovals();
+      tenant.tend();
       return tenant;
     } catch (error) {
       await tenant.close();
@@ -256,19 +256,56 @@ export class Tenant {
     }
   }
 
-  /** Looks now and then for copies of removed documents that can go, without waiting for a write. */
-  private finishRemovals() {
-    const index = [...this.indexes.values()].find((i) => i instanceof LocalIndex && i.durable);
-    if (!(index instanceof LocalIndex)) return;
-    const again = () => {
+  /**
+   * The upkeep of a bucket or folder, in turn with the writes and never beside one. What a write
+   * leaves to do follows it. Every so often it looks for copies of removed documents and for old
+   * versions that can go; while writes wait, one table of that is done between them.
+   */
+  private tend() {
+    const pause = () => this.stopped || this.waiting > 0;
+    // An operation of its own, so that a search beside it does not count its requests.
+    const tended = (index: LocalIndex, o: Parameters<LocalIndex["tend"]>[0]) =>
+      operate(new Operation(), () => index.tend(o));
+    for (const index of this.indexes.values()) {
+      if (!(index instanceof LocalIndex) || !index.leasedStore) continue;
+      let due = false;
+      const soon = () => {
+        if (due) return;
+        due = true;
+        const work = () => {
+          due = false;
+          return tended(index, { written: true, pause });
+        };
+        // The write stands. What goes wrong here, a later one does.
+        this.queued(work, index).then(
+          (left) => {
+            if (left && !this.stopped) soon();
+          },
+          () => {
+            due = false;
+          },
+        );
+      };
+      index.afterWrite = soon;
+    }
+    // Collections opened apart each count the writes that went through them.
+    const kept = new Map<unknown, LocalIndex>();
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex && index.durable)
+        kept.set(index.leasedStore ?? "folder", index);
+    if (!kept.size) return;
+    const again = (ms: number) => {
       this.erasing = setTimeout(async () => {
+        let left = false;
         // A refusal, as while another server is the writer, waits for the next look.
-        await this.queued(() => index.finishRemoval(), index).catch(() => undefined);
-        if (!this.stopped) again();
-      }, REMOVAL_LOOK_MS);
+        for (const index of kept.values())
+          left =
+            (await this.queued(() => tended(index, { pause }), index).catch(() => false)) || left;
+        if (!this.stopped) again(left ? 0 : REMOVAL_LOOK_MS);
+      }, ms);
       this.erasing.unref();
     };
-    again();
+    again(REMOVAL_LOOK_MS);
   }
 
   private admit() {
@@ -318,6 +355,8 @@ export class Tenant {
   stop() {
     this.stopped = true;
     clearTimeout(this.erasing);
+    for (const index of this.indexes.values())
+      if (index instanceof LocalIndex) index.afterWrite = undefined;
     if (!this.reads) this.idle.resolve();
   }
 
@@ -343,6 +382,16 @@ export class Tenant {
     const [jobs] = this.working.values();
     const [lease, backlog] = await Promise.all([store?.lease(), jobs?.backlog()]);
     return { lease, backlog };
+  }
+
+  /** The files of the indexes searches rank with, over every collection. */
+  indexBytes() {
+    const sum = { text: 0, vectors: 0 };
+    for (const { indexBytes } of this.stores) {
+      sum.text += indexBytes?.text ?? 0;
+      sum.vectors += indexBytes?.vectors ?? 0;
+    }
+    return sum;
   }
 
   /** The queue a write to this collection goes through; none for a store that keeps no ledger. */

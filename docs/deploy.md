@@ -2,12 +2,12 @@
 
 Each release publishes the [GroveIndex server](server.md) as a container image. Run it [on a Docker host](#on-a-docker-host) or [on Cloudflare](#on-cloudflare). Both read the same settings, and neither needs a file edited or an image rebuilt to choose an embedder, a store or a key.
 
-| Image                                          | Local models                                               | Without a configured embedder         |
-| ---------------------------------------------- | ---------------------------------------------------------- | ------------------------------------- |
-| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet | Uses the local models                 |
-| `ghcr.io/clockgrove/groveindex:<version>-slim` | None                                                       | Refuses to start, naming the settings |
+| Image                                          | Local models                                                                  | Without a configured embedder         |
+| ---------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
+| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet                    | Uses the local models                 |
+| `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
 
-Neither image calls a paid provider unless you name one. The slim image refuses a local model with `model_missing`, naming the full image. Images are for x64 Linux.
+Neither image calls a paid provider unless you name one. The slim image refuses to run on local models, with `model_missing`, naming the full image. Images are for x64 Linux.
 
 ## Make a key
 
@@ -38,6 +38,17 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_CACHE_LIMIT`, `GROVEINDEX_BODY_BUDGET`     | no     | Bytes for the caches and for request bodies held at once. [Memory](operations.md#memory) |
 | `GROVEINDEX_STOP_TIMEOUT`                              | no     | Milliseconds to finish requests on stop. [Stopping](operations.md#stopping)              |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`           | yes    | The credentials of the `s3://` store and blob source                                     |
+
+## Choose an embedder
+
+On Cloudflare, `GROVEINDEX_EMBEDDER=cloudflare/baai/bge-base-en-v1.5` gives the fastest text searches with the small image: the server [embeds the words of a search itself](hosted.md#words-embedded-on-the-server). It also needs `GROVEINDEX_EMBEDDER_KEY`, `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID`.
+
+That model is for English only. For other languages, set these before you load documents:
+
+- `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
+- `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
+
+The local models of the full image search texts in English best as well. Full text does not divide Chinese, Japanese or Thai into words, so searches there rely on the embedder.
 
 ## The language of recordings
 
@@ -100,9 +111,26 @@ Each search and each write makes many requests to the bucket, so run the Contain
 
 Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
 
-The button below makes the bucket in the region nearest to you. After it, look where the bucket is, set `regions` to match in the repository it made, and deploy again.
+### With the button
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
+The button needs no terminal, except to [make a key](#make-a-key).
+
+1. In the Cloudflare dashboard, open **R2**, then **Manage API tokens**, and create an Account API token with **Object Read & Write** on all buckets. Keep the page open: it shows the token's two keys and the S3 endpoint once.
+2. Press the button and choose the account and a name for the repository it makes.
+
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/clockgrove/groveindex/tree/main/deploy/cloudflare)
+
+3. Fill in these four, and leave the rest as they are. If you do rename the bucket, name it in `GROVEINDEX_STORE` too: `s3://<bucket>/index`.
+
+   | Field                                        | Value                                                            |
+   | -------------------------------------------- | ---------------------------------------------------------------- |
+   | `GROVEINDEX_STORE_ENDPOINT`                  | The S3 endpoint, `https://<account id>.r2.cloudflarestorage.com` |
+   | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The token's two keys                                             |
+   | `GROVEINDEX_CONFIG_JSON`                     | `{"keys": [<entry>]}`, with the key's `entry`                    |
+
+4. Deploy. The server answers at the `workers.dev` address the page ends with. After a first deploy, Cloudflare can take about 15 minutes to provide the Container. Until then every request with a key is 503 `unavailable`.
+
+The button makes the bucket in the region nearest to you. Look where it is, set `regions` to match in the repository it made, and deploy again.
 
 ### The Container
 

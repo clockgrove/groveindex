@@ -122,7 +122,8 @@ for (const name of ["LanceDB", "memory"]) {
           ["04093", "04094", "04095"],
         );
       }
-      assert.equal(visited, 3 * 4097 + 256 + 3);
+      // LanceDB ranks on names, so the search with words reads its hits too.
+      assert.equal(visited, 3 * 4097 + 256 + 3 + (name === "LanceDB" ? 3 : 0));
 
       candidates = 0;
       largest = 0;

@@ -13,10 +13,10 @@ after(async () => {
   for (const dir of directories) await cleanup(dir);
 });
 
-export async function configFile() {
+export async function configFile(settings: object = {}) {
   const dir = await tempDir("server-config");
   directories.push(dir);
   const file = join(dir, "server.json");
-  await writeFile(file, JSON.stringify({ keys }));
+  await writeFile(file, JSON.stringify({ keys, ...settings }));
   return file;
 }

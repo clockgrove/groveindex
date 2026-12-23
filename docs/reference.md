@@ -1134,6 +1134,8 @@ type SourceSyncResult = SyncWritten | SourceSyncQueued;
 /** One vector space of an index: its embedder and what it takes in. */
 type SpaceDescription = EmbedderIdentity & {
   inputs: EmbedderInput[];
+  /** Present when a hosted space embeds a search's words with a local copy of its model. */
+  localQueries?: true;
   /** A hosted space's route, model, key variable name (never the key) and published prices. */
   hosted?: HostedDescriptor & {
     prices: Pick<PriceRow, "input" | "unit" | "usd" | "source">[];
@@ -2031,6 +2033,8 @@ interface Embedder {
   readonly dimension: number;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
+  /** True when a hosted space embeds a search's words with a local copy of its model: they go nowhere and cost nothing. */
+  readonly localQueries?: boolean;
   readonly localEndpoint?: LocalEndpoint;
   /** What the embedder takes; when absent, the inputs whose methods it has. */
   readonly inputs?: readonly EmbedderInput[];
@@ -3022,6 +3026,8 @@ interface EmbedderRecord {
 
 ```ts
 interface EraseOptions {
+  /** Asked between two tables of a bucket's pruning. When true, the rest waits for the next call. */
+  pause?: () => boolean;
   removed?: boolean;
   now?: boolean;
   built?: boolean;
@@ -3264,6 +3270,11 @@ interface SourceRow {
 
 ```ts
 interface Store {
+  /** The bytes of the index files searches rank with, when they were last loaded. */
+  readonly indexBytes?: {
+    text: number;
+    vectors: number;
+  };
   /** Open existing tables without creating any. */
   warm?(signal?: AbortSignal): Promise<void>;
   /** Probe the store root on each call. */
@@ -3396,8 +3407,18 @@ interface StoreQuery {
   /** Rank by full-text match against `text`. */
   text?: string;
   filter?: FilterTerm[];
-  /** Read the rows' vectors too. Without it, a row may come back with none. */
+  /**
+   * Read what writing the rows again takes: their vectors and `searchText`. Without it, a row may
+   * come back with neither.
+   */
   vectors?: boolean;
+  /**
+   * Rank without reading what the rows hold: a store may then return only what names each row
+   * (`RowName`). A ranking reads many more rows than a search answers with.
+   */
+  names?: boolean;
+  /** The declared fields that `names` returns too. */
+  fields?: string[];
   limit: number;
 }
 ```
