@@ -1,0 +1,40 @@
+/** The app of docs/deploy.md in a Worker with a cron trigger and a Durable Object of its own. */
+import { DurableObject } from "cloudflare:workers";
+import app from "./index.ts";
+
+export { GroveIndexRouter, GroveIndexServer } from "./server.js";
+
+/** Counts the runs of the host's own cron trigger. */
+export class Own extends DurableObject {
+  add() {
+    this.ctx.storage.kv.put("runs", this.runs() + 1);
+  }
+
+  runs() {
+    return this.ctx.storage.kv.get("runs") ?? 0;
+  }
+}
+
+export default {
+  async scheduled(event, env, ctx) {
+    if (event.cron === "* * * * *") return app.scheduled(event, env, ctx);
+    await env.OWN.getByName("own").add();
+  },
+
+  async fetch(request, env, ctx) {
+    const { pathname } = new URL(request.url);
+    if (!pathname.startsWith("/bench/")) return app.fetch(request, env, ctx);
+    if (request.headers.get("authorization") !== `Bearer ${env.BENCH_KEY}`)
+      return new Response(null, { status: 401 });
+    const near = { locationHint: env.GROVEINDEX_SETTINGS.SERVER_LOCATION };
+    // Only reads: asking which server serves would start one, and the cron trigger must do that.
+    const route = await env.GROVEINDEX_ROUTER.getByName("router", near).route();
+    const server = route && env.GROVEINDEX_SERVER.getByName(route.serving, near);
+    if (pathname === "/bench/kill") await server.kill();
+    return Response.json({
+      ownRuns: await env.OWN.getByName("own").runs(),
+      route,
+      server: await server?.state(),
+    });
+  },
+};

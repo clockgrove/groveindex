@@ -7,33 +7,47 @@ export interface Plan {
   settings: Record<string, string>;
 }
 
-type Env = Record<string, unknown>;
+type Env = object;
 
-/** The values the server gets. */
+/** What this Worker writes itself, and the key of a caller in it. */
+const NOT_SERVERS = new Set(["GROVEINDEX_SETTINGS", "GROVEINDEX_API_KEY"]);
+
+/** The values the server gets. Other `CLOUDFLARE_*` ones, such as a token, are the Worker's own. */
 export function values(env: Env): [string, string][] {
   return Object.entries(env)
     .filter(
-      (entry): entry is [string, string] =>
-        /^(GROVEINDEX|AWS|CLOUDFLARE)_/.test(entry[0]) &&
-        typeof entry[1] === "string" &&
-        entry[1] !== "",
+      ([name, value]) =>
+        /^(GROVEINDEX_|AWS_|CLOUDFLARE_(ACCOUNT|GATEWAY)_ID$)/.test(name) &&
+        !NOT_SERVERS.has(name) &&
+        ["string", "number", "boolean"].includes(typeof value) &&
+        value !== "",
     )
+    .map(([name, value]): [string, string] => [name, String(value)])
     .sort(([a], [b]) => (a < b ? -1 : 1));
 }
 
-/**
- * Whether a value is written under `vars` in wrangler.jsonc, which the deploy passes on. Any other
- * value counts as a secret, also one that a secret of the same name has replaced.
- */
+/** The settings that are written in wrangler.jsonc, of which a Durable Object may keep a copy. */
+function written(env: Env): Record<string, unknown> {
+  const { GROVEINDEX_SETTINGS: settings = {} } = env as { GROVEINDEX_SETTINGS?: unknown };
+  return typeof settings === "string"
+    ? JSON.parse(settings || "{}")
+    : (settings as Record<string, unknown>);
+}
+
+/** The Worker's values, and with them the settings that only `GROVEINDEX_SETTINGS` holds. */
+export const withSettings = (env: Env): Record<string, unknown> => ({ ...written(env), ...env });
+
+/** Any value that is not as it is written counts as a secret, also one that a secret has replaced. */
 function open(env: Env): (entry: [string, string]) => boolean {
-  const written = JSON.parse(String(env.OPEN_SETTINGS || "{}")) as Record<string, string>;
-  return ([name, value]) => written[name] === value;
+  const settings = written(env);
+  return ([name, value]) => name in settings && String(settings[name]) === value;
 }
 
 /** What the deploy that is in force would run. */
 export async function deployed(env: Env, image: string): Promise<Plan> {
-  const all = values(env);
-  const size = env.SERVER_SIZE;
+  const given = withSettings(env);
+  const all = values(given);
+  const size = given.SERVER_SIZE;
   const bytes = new TextEncoder().encode(JSON.stringify([image, size, all]));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return {
@@ -47,6 +61,6 @@ export async function deployed(env: Env, image: string): Promise<Plan> {
 /** The plan's own settings, and the secrets as they are now: a plan does not keep them. */
 export function plannedValues(plan: Plan, env: Env): Record<string, string> {
   const isOpen = open(env);
-  const secrets = values(env).filter((entry) => !isOpen(entry));
+  const secrets = values(withSettings(env)).filter((entry) => !isOpen(entry));
   return { ...Object.fromEntries(secrets), ...plan.settings };
 }

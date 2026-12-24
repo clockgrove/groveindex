@@ -104,7 +104,12 @@ describe("published tarball", { timeout: 600_000 }, () => {
         assert.ok(file.endsWith(".d.ts"), `TypeScript source in dist: ${file}`);
       }
     }
-    for (const required of ["dist/index.js", "dist/index.d.ts", "dist/cli.js"]) {
+    for (const required of [
+      "dist/index.js",
+      "dist/index.d.ts",
+      "dist/cli.js",
+      "dist/cloudflare/server.js",
+    ]) {
       assert.ok(files.includes(required), `${required} missing`);
     }
   });

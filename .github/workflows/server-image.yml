@@ -1,11 +1,12 @@
 name: Server image
 
 # Builds the slim server image from this checkout, runs it from the Compose recipe behind its TLS
-# proxy, and packs the Cloudflare template onto it. A run by hand also builds, runs and scans the full image.
+# proxy, and packs the Cloudflare template onto it, and the app of docs/deploy.md that has the server in
+# its own Worker. A run by hand also builds, runs and scans the full image.
 # Not a required check. The release builds both images, proves them and publishes them (release.yml).
 on:
   pull_request:
-    paths: ["deploy/**", "src/**", "scripts/image.ts", "scripts/prove-*.ts", "package.json", "pnpm-lock.yaml", ".github/workflows/server-image.yml"]
+    paths: ["deploy/**", "docs/deploy.md", "bench/container/host.ts", "bench/container/src/**", "src/**", "scripts/image.ts", "scripts/prove-*.ts", "package.json", "tsconfig*.json", "pnpm-lock.yaml", ".github/workflows/server-image.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -87,6 +88,9 @@ jobs:
           sed -i 's|// "GROVEINDEX_EMBEDDER": ""|"GROVEINDEX_EMBEDDER": "openai/openai/text-embedding-3-small"|' wrangler.jsonc
           npx wrangler deploy --dry-run
           grep -qx "FROM slim" Dockerfile
+
+      - name: Check and dry-run the app of docs/deploy.md that runs the server in its own Worker
+        run: node bench/container/host.ts --dry-run
 
   full:
     name: full image

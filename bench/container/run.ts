@@ -46,10 +46,10 @@ export const CEILING_MS = 500;
 const CONCURRENCY = 4;
 // Runs of different kinds go side by side, and each removes only what it deployed.
 const NAME = process.env.BENCH_NAME || "groveindex-bench";
-const SERVER = `${NAME}-server`;
+export const SERVER = `${NAME}-server`;
 const DRIVER = `${NAME}-driver`;
 /** Where a run keeps an index of its own. container-bench.yml writes the storage check's there too. */
-const PREFIX = `groveindex-bench/proof-${NAME}`;
+export const PREFIX = `groveindex-bench/proof-${NAME}`;
 /** The always-on check's own bucket, beside the ones that keep the collections. */
 const AWAKE_BUCKET = `${NAME}-awake`;
 
@@ -149,22 +149,29 @@ export function redacted(text: string, account = process.env.CLOUDFLARE_ACCOUNT_
   return clean;
 }
 
-function run(cwd: string, command: string, args: string[], input?: string): string {
+export function run(cwd: string, command: string, args: string[], input?: string): string {
   const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: "utf8", input });
   if (status !== 0)
     throw new Error(redacted(`${command} ${args[0]} failed:\n${stdout}\n${stderr}`));
   return stdout;
 }
 
-function required(name: string): string {
+export function required(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`Set ${name}`);
   return value;
 }
 
+/** The images of a Worker in Cloudflare's registry, each with its tag, oldest first. */
+export function images(wrangler: (args: string[]) => string, worker: string): string[] {
+  const listed = wrangler(["containers", "images", "list", "--filter", worker, "--json"]);
+  const all: { name: string; tags: string[] }[] = JSON.parse(listed.slice(listed.indexOf("[")));
+  return all.flatMap(({ name, tags }) => tags.map((tag) => `${name}:${tag}`)).sort();
+}
+
 /**
  * Deletes both Workers, then the server's container application, which outlives its Worker and bills
- * while it runs. The Worker goes first, as its cron trigger and its Durable Object's alarm would start the
+ * while it runs, and its images. The Worker goes first, as its cron trigger and its Durable Object's alarm would start the
  * container again. The Workers go through the API, as `wrangler delete` also needs access to KV.
  */
 export async function remove(
@@ -203,10 +210,17 @@ export async function remove(
       await sleep(o.waitMs ?? 5_000);
     }
   });
+  // The registry keeps what each deploy pushed, and an account holds 50 GB.
+  await attempt("The images", async () => {
+    for (const image of images(wrangler, SERVER))
+      await attempt(`The image ${image}`, () =>
+        wrangler(["containers", "images", "delete", image, "-y"]),
+      );
+  });
   return failures;
 }
 
-const newKey = (...args: string[]): { secret: string; entry: { keyId: string } } =>
+export const newKey = (...args: string[]): { secret: string; entry: { keyId: string } } =>
   JSON.parse(run(root, process.execPath, ["src/cli.ts", ...args, "--json"]));
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -391,8 +405,8 @@ async function main() {
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
         bindings: [
-          { name: "SERVER", class_name: "GroveIndexServer", script_name: SERVER },
-          { name: "ROUTER", class_name: "Router", script_name: SERVER },
+          { name: "GROVEINDEX_SERVER", class_name: "GroveIndexServer", script_name: SERVER },
+          { name: "GROVEINDEX_ROUTER", class_name: "GroveIndexRouter", script_name: SERVER },
         ],
       },
     };

@@ -200,6 +200,112 @@ A new size starts a new Container with a new disk. What was on the old disk is g
 
 The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise.
 
+### In your own Worker
+
+An app that is a Worker already can run the server itself, and call it without a second Worker or a public address. The package has the template's own Durable Objects, so [Always on](#always-on) and [Updates](#updates) hold here too. A deploy of your app replaces the server only when its image, size, settings or secrets changed.
+
+1. Install the package, and make a bucket in the [area](#choose-a-region) your app is used from:
+
+   ```sh
+   npm install @clockgrove/groveindex
+   npx wrangler r2 bucket create my-index --location wnam
+   npx wrangler r2 bucket info my-index   # the area it is in
+   ```
+
+2. Name the server's image in `groveindex/Dockerfile`, with the package's version and [that image's digest](#update):
+
+   ```dockerfile
+   FROM ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>
+   ```
+
+3. Add this to your `wrangler.jsonc`, beside what each list there has already:
+
+   ```jsonc
+   {
+     "triggers": { "crons": ["* * * * *"] },
+     "containers": [
+       {
+         "class_name": "GroveIndexServer",
+         "scheduling_policy": "durable_object",
+         "images": { "server": { "dockerfile": "./groveindex/Dockerfile" } },
+         "observability": { "enabled": true }
+       }
+     ],
+     "durable_objects": {
+       "bindings": [
+         { "name": "GROVEINDEX_SERVER", "class_name": "GroveIndexServer" },
+         { "name": "GROVEINDEX_ROUTER", "class_name": "GroveIndexRouter" }
+       ],
+       "code_update_strategy": { "mode": "immediate" }
+     },
+     "migrations": [
+       { "tag": "groveindex-1", "new_sqlite_classes": ["GroveIndexServer", "GroveIndexRouter"] }
+     ],
+     "version_metadata": { "binding": "GROVEINDEX_DEPLOY" },
+     "vars": {
+       "GROVEINDEX_SETTINGS": {
+         "SERVER_SIZE": "standard-2",
+         "SERVER_LOCATION": "wnam",
+         "GROVEINDEX_STORE": "s3://my-index/index",
+         "GROVEINDEX_STORE_ENDPOINT": "https://<account id>.r2.cloudflarestorage.com",
+         "GROVEINDEX_STORE_REGION": "auto"
+       }
+     }
+   }
+   ```
+
+   `SERVER_LOCATION` is the area the bucket is in. Every other [setting](#settings) that is not a secret goes beside it.
+
+4. Export the two classes from your main file, look after the server each minute, and call it where you need it:
+
+   ```ts
+   import { GroveIndexClient } from "@clockgrove/groveindex/client";
+   import { groveIndex } from "@clockgrove/groveindex/cloudflare";
+
+   export { GroveIndexRouter, GroveIndexServer } from "@clockgrove/groveindex/cloudflare";
+
+   export default {
+     async scheduled({ cron }, env) {
+       if (cron === "* * * * *") await groveIndex(env).scheduled();
+     },
+     async fetch(request, env) {
+       const { pathname, searchParams } = new URL(request.url);
+       if (pathname === "/search") {
+         const client = new GroveIndexClient({
+           url: "https://groveindex.internal", // any name: the request stays in this Worker
+           key: env.GROVEINDEX_API_KEY,
+           fetch: groveIndex(env).fetch,
+         });
+         return Response.json(await client.find({ words: searchParams.get("words") ?? "" }));
+       }
+       // For clients elsewhere, which need a key. Without this line the server has no public address.
+       if (pathname.startsWith("/v1/")) return groveIndex(env).fetch(request);
+       return new Response("Not found", { status: 404 });
+     },
+   } satisfies ExportedHandler<Env>;
+   ```
+
+5. Set the secrets with `npx wrangler secret put <name>`: `GROVEINDEX_CONFIG_JSON`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for the server, and `GROVEINDEX_API_KEY`, the `secret` of [a key](#make-a-key), for your app. Then run `npx wrangler types` and deploy as you always do.
+
+`code_update_strategy` holds for all Durable Objects of a Worker. Without it, the server's go on with the old code for up to 5 minutes after a deploy, and an update begins that much later.
+
+The server gets every `GROVEINDEX_*` and `AWS_*` value of your Worker, except `GROVEINDEX_API_KEY`. If your Worker has `AWS_*` keys or a `version_metadata` binding of its own, give the server its values under the names it knows:
+
+```ts
+import { GroveIndexServer as Server } from "@clockgrove/groveindex/cloudflare";
+
+export class GroveIndexServer extends Server {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, {
+      ...env,
+      AWS_ACCESS_KEY_ID: env.INDEX_ACCESS_KEY_ID,
+      AWS_SECRET_ACCESS_KEY: env.INDEX_SECRET_ACCESS_KEY,
+      GROVEINDEX_DEPLOY: env.VERSION,
+    });
+  }
+}
+```
+
 ### Call it from another Worker
 
 A Worker in the same account reaches the server through a service binding, with no public address:
@@ -242,12 +348,30 @@ The list has the system and npm packages, Node.js and FFmpeg. It does not have t
 
 The image's FFmpeg is built from the [FFmpeg release](https://ffmpeg.org/releases/) that `deploy/image/Dockerfile` names, under the LGPL 2.1 or later. It has the containers and codecs GroveIndex reads, and no network access. Its source and licence are in the image, in `/opt/ffmpeg`.
 
+## Back up
+
+The index is all there is to back up: the `index` volume on a Docker host, or everything under `GROVEINDEX_STORE` in a bucket. [Back up and restore](operations.md#back-up-and-restore) has the steps for a server you can stop.
+
+The server on Cloudflare always runs, so copy the bucket while nothing is written:
+
+1. **Stop sending documents**, and let the jobs you have sent end.
+2. **Copy everything** under the path to a new one, with the bucket's keys in the environment:
+
+   ```sh
+   aws s3 sync s3://my-index/index s3://my-index/backup-2026-01-05 --delete --copy-props none \
+     --endpoint-url https://<account id>.r2.cloudflarestorage.com --region auto
+   ```
+
+3. **Run the same command again.** If it prints nothing, the backup is whole. If it copies or deletes something, the server was still writing: repeat it.
+
+To restore, name the backup's path in `GROVEINDEX_STORE` and deploy. The server moves to it [without a gap](#updates), and from then on writes there, so copy it first if you want to keep the backup as it is.
+
 ## Update
 
 An image is named by its version and its digest. The version says which release it is; the digest decides what runs, so change both together.
 
 1. **Read the [release's notes](https://github.com/clockgrove/groveindex/releases).** They say when an index must be rebuilt.
-2. **[Back up the index](operations.md#back-up-and-restore).** An older version may not read an index a newer one has written.
+2. **[Back up the index](#back-up).** An older version may not read an index a newer one has written.
 3. **Get the new digest.** Add `-slim` to the version for the slim image:
 
    ```sh
@@ -258,9 +382,27 @@ An image is named by its version and its digest. The version says which release 
 5. **Name it and start it.**
    - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run `docker compose up --detach --wait`.
    - On Cloudflare, set the version and digest of both images in the template's `Dockerfile` and run `npm run deploy -- --secrets-file secrets.env`.
+   - In your own Worker, set them in `groveindex/Dockerfile`, install the same version of the package, and deploy.
 6. **[Check it](#check-it).**
+7. **[Remove old images](#remove-old-images)** on Cloudflare.
 
 To go back, name the old version and digest again. If that version refuses the index, restore the backup.
+
+### Remove old images
+
+Each deploy with a new digest puts a copy of that image in your Cloudflare account, which holds [50 GB](https://developers.cloudflare.com/containers/platform/limits/) of images. List the server's, oldest first:
+
+```sh
+npx wrangler containers images list --filter groveindexserver | sort
+```
+
+Keep the last two: the one that runs, and the one before it to go back to. Delete each older one by its name and tag:
+
+```sh
+npx wrangler containers images delete <repository>:<tag>
+```
+
+If you went back to an older version, keep its image too: a server whose image is gone cannot start again.
 
 ## Check it
 
