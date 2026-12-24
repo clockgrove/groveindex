@@ -328,6 +328,11 @@ export class LocalIndex implements Index {
     return this.o.readOnly !== true && this.store instanceof LanceStore;
   }
 
+  /** For a program that follows a copy: the tables of the folder were replaced. */
+  reopen(): void {
+    if (this.store instanceof LanceStore) this.store.reopen();
+  }
+
   sharesStore(other: Index): boolean {
     return other instanceof LocalIndex && this.root === other.root;
   }

@@ -21,7 +21,7 @@ import {
 } from "./bucket-copy.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
-import { FOLDER_FORMAT_VERSION } from "./index-format.ts";
+import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
@@ -32,8 +32,6 @@ export type CopySettings = ObjectStoreSettings & { env?: Record<string, string |
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
-/** In a folder from the start of an adopt until it is complete. */
-export const ADOPTING = "adopting";
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -124,12 +122,6 @@ export class FolderCopy {
    * reached, and catches up later.
    */
   static async open(dir: string, ledger: Ledger, settings: CopySettings): Promise<FolderCopy> {
-    if (existsSync(join(dir, ADOPTING)))
-      throw new GroveIndexError(
-        "store_settings_invalid",
-        `The folder ${dir} was not taken over completely: the adopt command ended early.`,
-        { hint: "Run `gidx adopt` on the folder again." },
-      );
     const own = new FolderCopy(dir, ledger, copyBucket(settings));
     const landed = () => ledger.marks().landed !== undefined;
     try {
@@ -381,13 +373,16 @@ export class Follower {
   }
 
   /**
-   * Makes the folder what the copy is now, then follows it. `ended` is told when the copy can no
-   * longer be followed in place, as after a reset: a new start then restores it.
+   * Makes the folder what the copy is now, then follows it. `reset` is told when a table of the
+   * folder was replaced by a new one of its name, or is gone, as after the writer's reset: a
+   * program that has the table open opens it again. `ended` is told when the copy can no longer
+   * be followed.
    */
   static async start(
     dir: string,
     settings: CopySettings,
     ended: (error: unknown) => void,
+    reset: () => void = () => {},
   ): Promise<Follower> {
     if (existsSync(join(dir, "ledger.db"))) throw noFolder(dir, "follow a copy");
     const follower = new Follower(copyBucket(settings));
@@ -398,11 +393,11 @@ export class Follower {
       follower.close();
       throw error;
     }
-    void follower.run(dir, ended);
+    void follower.run(dir, ended, reset);
     return follower;
   }
 
-  private async run(dir: string, ended: (error: unknown) => void) {
+  private async run(dir: string, ended: (error: unknown) => void, reset: () => void) {
     const { signal } = this.closed;
     const pause = () => sleep(LOOK_MS, undefined, { signal, ref: false }).catch(() => {});
     for (await pause(); !signal.aborted; await pause()) {
@@ -412,6 +407,7 @@ export class Follower {
         const now = performance.now();
         if (next) {
           this.applied = { record: next.record, etag: next.etag };
+          if (next.reset) reset();
           const unnamed = new Set(next.unnamed);
           for (const path of this.stale.keys()) if (!unnamed.has(path)) this.stale.delete(path);
           for (const path of unnamed) if (!this.stale.has(path)) this.stale.set(path, now);
@@ -423,7 +419,7 @@ export class Follower {
         }
       } catch (error) {
         if (signal.aborted) return;
-        // A bucket that cannot be reached is asked again. A copy that was set back ends it.
+        // A bucket that cannot be reached is asked again.
         if (error instanceof GroveIndexError && error.code !== "unavailable") return ended(error);
       }
     }

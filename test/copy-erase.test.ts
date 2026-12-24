@@ -13,8 +13,8 @@ import {
 } from "@aws-sdk/client-s3";
 import { adopt, type Current, restore } from "../src/bucket-copy.ts";
 import { normalize } from "../src/embedder.ts";
-import { ADOPTING, adoptCopy, copyBucket } from "../src/folder-copy.ts";
-import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
+import { adoptCopy, copyBucket, Follower } from "../src/folder-copy.ts";
+import { ADOPTING, FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
@@ -22,6 +22,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { ledgerOf } from "./helpers/copied-folder.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { until } from "./helpers/until.ts";
 
 const WORD = "zebrafishpassphrase";
 const timeout = 300_000;
@@ -80,6 +81,17 @@ async function place(t: TestContext) {
     const { store } = index as unknown as { store: LanceStore };
     return { index, store, published: () => store.copy!.reach(true) };
   };
+  /** The folder `at` opened to read, as a follower's is. */
+  const reader = async (at: string) =>
+    (await openIndex({
+      backend: "local",
+      dir: at,
+      store: { dir: at },
+      collection: "notes",
+      embedder,
+      fields: { owner: "string" },
+      readOnly: true,
+    })) as LocalIndex;
   /** Every object of the copy: its name and its bytes. */
   const objects = async () => {
     const page = await bucket.client.send(
@@ -104,7 +116,7 @@ async function place(t: TestContext) {
     await restore(bucket, to, { format });
     return to;
   };
-  return { s3, bucket, copy, dir, open, objects, current, restored };
+  return { s3, bucket, copy, dir, open, reader, objects, current, restored };
 }
 
 /** The forms bytes can take in a file: as they are, and in base64 at each of its three offsets. */
@@ -336,7 +348,7 @@ test("the copy deletes no object that is not its own, and starts in no place tha
 test("an adopt that ended early starts again, and finishes a removal the lost folder had not erased", {
   timeout,
 }, async (t) => {
-  const { bucket, copy, open, objects } = await place(t);
+  const { bucket, copy, open, reader, objects } = await place(t);
   const lost = await open();
   await lost.index.put([...ordinary.slice(0, 3), { id: "gone", markdown: `${WORD} gone` }]);
   // The removal is in the copy, and the files that held the document are too: the disk is lost
@@ -353,7 +365,9 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, ADOPTING), "");
   assert.ok(await adopt(bucket, dir, { format }));
+  // No program opens the folder, with the copy or without.
   await assert.rejects(open(dir), /was not taken over completely/);
+  await assert.rejects(reader(dir), { code: "store_settings_invalid", hint: /gidx adopt/ });
   await adoptCopy(dir, copy);
   assert.equal(existsSync(join(dir, ADOPTING)), false);
 
@@ -367,4 +381,34 @@ test("an adopt that ended early starts again, and finishes a removal the lost fo
     (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name),
     [],
   );
+});
+
+test("a follower goes on after the writer's reset, and answers from the new index", {
+  timeout,
+}, async (t) => {
+  const { copy, open, reader } = await place(t);
+  const { index, store, published } = await open();
+  t.after(() => index.close());
+  await index.put(ordinary.slice(0, 5));
+  assert.ok(await published());
+
+  const dir = await tempDir("copy-follower");
+  t.after(() => cleanup(dir));
+  const ended = Promise.withResolvers<unknown>();
+  let following: LocalIndex | undefined;
+  const follower = await Follower.start(dir, copy, ended.resolve, () => following?.reopen());
+  t.after(() => follower.close());
+  following = await reader(dir);
+  t.after(() => following.close());
+  const found = async () => (await following.find({ words: "bridges", limit: 50 })).hits.length;
+  assert.equal(await found(), 5);
+
+  await store.reset({ keepVectors: false });
+  await index.put(ordinary.slice(0, 2));
+  assert.ok(await published());
+  const done = until(async () => (await found().catch(() => -1)) === 2);
+  assert.equal(await Promise.race([done.then(() => "follows"), ended.promise]), "follows");
+  await index.put(ordinary.slice(2, 3));
+  assert.ok(await published());
+  await until(async () => (await found()) === 3);
 });
