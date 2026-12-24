@@ -91,12 +91,15 @@ const WORKER = [
 // processor, and glibc reserves 64 MiB for each thread. PDFium's allocator reserves 1 GiB at once.
 const ENV = { MALLOC_ARENA_MAX: "2", MIMALLOC_ARENA_RESERVE: "64MiB" };
 
-/** How long a sandbox for texts stays open with nothing to do. */
+/** How long a sandbox that has read texts stays open with nothing to do. A new one then takes its place. */
 const IDLE_MS = 60_000;
 
+type TextRequest = Extract<Request, { op: "markdown" | "canonical" }>;
+/** Without a text, it only starts the process. */
+type Question = { request: TextRequest; text?: string };
 /** The open sandboxes for texts that share a tokenizer. */
 class TextSandboxes {
-  private free: { sandbox: OpenSandbox; idle: NodeJS.Timeout } | undefined;
+  private free: { sandbox: OpenSandbox; idle?: NodeJS.Timeout } | undefined;
   /** How many are starting, or are with a text that took less than a start so far. */
   private quick = 0;
   /** Each is given a free sandbox, or nothing when it is to open one. */
@@ -115,7 +118,7 @@ class TextSandboxes {
    * texts fails, they may have used it up, so the text is tried once more in a new one, in the time
    * it has left.
    */
-  async ask(question: { request: Request; text: string }) {
+  async ask(question: Question) {
     const held = await this.next();
     const until = Date.now() + (documentTimeout() ?? 600_000);
     if (held)
@@ -125,11 +128,22 @@ class TextSandboxes {
         if (Date.now() >= until) throw error;
         this.quick++;
       }
-    const opened = new OpenSandbox(process.execPath, [...WORKER, "texts"], {
+    return this.put(this.start(), question, until);
+  }
+
+  /** Starts one ahead for the next text, unless one is there. When it cannot start, that text says so. */
+  async open({ model }: Omit<CutRequest, "id">) {
+    if (this.free || this.quick) return;
+    this.quick++;
+    const request = { op: "markdown", name: "", cut: { id: "", ...(model && { model }) } } as const;
+    await this.put(this.start(), { request }, Date.now() + 600_000).catch(() => {});
+  }
+
+  private start() {
+    return new OpenSandbox(process.execPath, [...WORKER, "texts"], {
       runtime: runtime(this.tokenizer),
       env: ENV,
     });
-    return this.put(opened, question, until);
   }
 
   private async next(): Promise<OpenSandbox | undefined> {
@@ -152,11 +166,7 @@ class TextSandboxes {
     return true;
   }
 
-  private async put(
-    sandbox: OpenSandbox,
-    question: { request: Request; text: string },
-    until: number,
-  ) {
+  private async put(sandbox: OpenSandbox, question: Question, until: number) {
     let quick = true;
     const slow = () => {
       quick = false;
@@ -171,25 +181,32 @@ class TextSandboxes {
         await sandbox.ask({ request, text: "" }, until - Date.now());
         this.startMs = performance.now() - began;
       }
+      if (question.text === undefined) return;
       timer = setTimeout(slow, this.startMs);
       return await sandbox.ask(question, until - Date.now());
     } finally {
       clearTimeout(timer);
       if (quick) this.quick--;
-      this.release(sandbox);
+      this.release(sandbox, question);
     }
   }
 
-  private release(sandbox: OpenSandbox) {
+  private release(sandbox: OpenSandbox, { request, text }: Question) {
     if (sandbox.closed) {
       if (!this.quick) this.wake();
       return;
     }
     if (this.wake(sandbox)) return;
     if (this.free) return sandbox.close();
+    // One that has read nothing waits as long as it takes.
+    if (text === undefined) {
+      this.free = { sandbox };
+      return;
+    }
     const idle = setTimeout(() => {
       this.free = undefined;
       sandbox.close();
+      void this.open(request.cut);
     }, IDLE_MS).unref();
     this.free = { sandbox, idle };
   }
@@ -443,6 +460,27 @@ const extra = (c: Converter): Converter[] => (builtins.includes(c) ? [] : [c]);
 export type PushedBody =
   { markdown: string } | { canonical: unknown } | { bytes: Uint8Array; hints: Hints };
 
+/** What the sandbox is asked to cut with, and the folder of the model's tokenizer. */
+function cutting(id: string, model?: PassageModel): { cut: CutRequest; tokenizer?: string } {
+  const measure: Measure | undefined = model?.measure;
+  if (!model || !measure) return { cut: { id } };
+  const { window, prefix } = model;
+  const local = typeof measure === "object";
+  const spec: ModelSpec = {
+    window,
+    ...(prefix !== undefined && { prefix }),
+    measure: local ? { tokenizer: "/tokenizer" } : measure,
+  };
+  return { cut: { id, model: spec }, ...(local && { tokenizer: measure.tokenizer }) };
+}
+
+/** Starts the process in which a server reads texts, so that its next text does not wait for one. */
+export async function openForTexts(model?: PassageModel): Promise<void> {
+  if (!inServer() || (model && !model.measure)) return;
+  const { cut, tokenizer } = cutting("", model);
+  await textsWith(tokenizer).open(cut);
+}
+
 /**
  * A pushed document read and cut into passages. A server does both in the sandbox, under its limits,
  * loading the model's tokenizer there; Markdown and canonical documents fall back to this process
@@ -467,18 +505,7 @@ export async function readDocument(
     return inServer() ? file() : turn(file);
   };
   if (!inServer() || (model && !model.measure)) return inProcess();
-  let spec: ModelSpec | undefined;
-  let tokenizer: string | undefined;
-  if (model?.measure) {
-    const measure: Measure = model.measure;
-    if (typeof measure === "object") tokenizer = measure.tokenizer;
-    spec = {
-      window: model.window,
-      ...(model.prefix !== undefined && { prefix: model.prefix }),
-      measure: typeof measure === "object" ? { tokenizer: "/tokenizer" } : measure,
-    };
-  }
-  const cut: CutRequest = { id, ...(spec && { model: spec }) };
+  const { cut, tokenizer } = cutting(id, model);
   if ("bytes" in body)
     return documentInSandbox(
       body.bytes,

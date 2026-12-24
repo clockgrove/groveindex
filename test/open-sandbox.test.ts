@@ -11,7 +11,7 @@ import { convert } from "@clockgrove/groveconvert";
 import type { MediaSource } from "@clockgrove/groveconvert/media";
 import { sandboxRunner } from "../src/media.ts";
 import { processMemory } from "../src/memory.ts";
-import { readDocument } from "../src/parser.ts";
+import { openForTexts, readDocument } from "../src/parser.ts";
 import { OpenSandbox, runSandbox, serverScope, turn } from "../src/sandbox.ts";
 import { pdf } from "./helpers/documents.ts";
 
@@ -46,6 +46,24 @@ function hold(t: TestContext) {
   );
   return { gate, asked };
 }
+
+test("a process opened ahead reads the next text, and a new one follows it after a quiet minute", {
+  skip,
+}, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const asked = t.mock.method(OpenSandbox.prototype, "ask");
+  const used = () => [...new Set(asked.mock.calls.map((call) => call.this as OpenSandbox))];
+  await serverScope(() => openForTexts());
+  assert.equal(used().length, 1);
+  await read("one");
+  await read("two");
+  assert.equal(used().length, 1, "no text waited for a process");
+  t.mock.timers.tick(60_000);
+  assert.equal(used()[0]?.closed, true, "one that has read texts ends");
+  await asked.mock.calls.at(-1)?.result;
+  await read("three");
+  assert.equal(used().length, 2, "the third text was read by the one that was waiting");
+});
 
 test("texts share a sandbox, and one that fails fails alone", { skip }, async (t) => {
   const { gate, asked } = hold(t);
