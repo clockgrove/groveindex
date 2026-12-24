@@ -10,6 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { CANARY_VIEW } from "./canary.ts";
+import { connectBucket, connectFolder, syncFolders } from "./durable.ts";
 import { cachePrefix } from "./embedder.ts";
 import { halfMade } from "./half-made.ts";
 import { s3Root } from "./lease.ts";
@@ -21,7 +22,8 @@ import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError, isDamage } from "./errors.ts";
 import { defaultCacheLimit } from "./memory.ts";
-import { queryText } from "./portable.ts";
+import { tellingWords } from "./common-words.ts";
+import { plainWords, queryText } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { ACTIVE, type IngestState, isOpen } from "./ingest-ledger.ts";
 import { LanceCommit } from "./lance-commit.ts";
@@ -132,10 +134,6 @@ function sharedSession(lancedb: typeof Lance): Lance.Session {
   return shared.session;
 }
 
-const sessionOption = (lancedb: typeof Lance): { session: Lance.Session } => ({
-  session: sharedSession(lancedb),
-});
-
 const sqlString = (s: string): string => `'${s.replaceAll("'", "''")}'`;
 const sqlList = (xs: string[]): string => xs.map(sqlString).join(", ");
 const byKey = (a: { key: string }, b: { key: string }): number =>
@@ -189,15 +187,19 @@ const EMBEDDER_TABLE = "embedders";
 
 type Mode = "read" | "modify" | "write";
 
-/** How the text index splits and matches words. Written out in full so an upgrade of LanceDB keeps it. */
+/**
+ * How the text index splits and matches words. Written out in full so an upgrade of LanceDB keeps it;
+ * an index keeps what it was built with. `icu` finds words in text without spaces. It reads text
+ * without punctuation (`plainWords`). Common words stay in, so that "the who" finds something.
+ */
 const FULL_TEXT = {
   withPosition: true,
-  baseTokenizer: "simple",
+  baseTokenizer: "icu",
   language: "English",
   maxTokenLength: 40,
   lowercase: true,
   stem: true,
-  removeStopWords: true,
+  removeStopWords: false,
   asciiFolding: true,
   blockSize: 128,
 } satisfies Partial<Lance.FtsOptions>;
@@ -219,12 +221,13 @@ function tableLayout({ embedders, fields }: CommitLayout) {
 function fullText(text: string, lancedb: typeof Lance): Lance.FullTextQuery | undefined {
   const { phrases, words: rest } = queryText(text);
   const { BooleanQuery, MatchQuery, Occur, PhraseQuery } = lancedb;
-  const words = rest ? new MatchQuery(rest, "_searchText") : undefined;
+  const told = tellingWords(rest);
+  const words = told ? new MatchQuery(told, "_searchText") : undefined;
   if (phrases.length === 0) return words;
   return new BooleanQuery([
     ...phrases.map((p): [Lance.Occur, Lance.FullTextQuery] => [
       Occur.Must,
-      new PhraseQuery(p, "_searchText"),
+      new PhraseQuery(plainWords(p), "_searchText"),
     ]),
     ...(words ? ([[Occur.Should, words]] as [Lance.Occur, Lance.FullTextQuery][]) : []),
   ]);
@@ -270,10 +273,10 @@ const VECTOR_INDEX_ROWS = 10_000;
  */
 const BUCKET_VECTOR_INDEX_ROWS = 256;
 /**
- * How much of a vector index a search reads, from 0 to 1. On 100,000 real passages this found every
- * one of the ten nearest for 400 questions (docs/bench.md), and takes little longer than less.
+ * How much of a vector index a search reads, from 0 to 1: every group. With less, a filter whose
+ * matches lie together, such as a topic, loses near ones when the search is about something else.
  */
-const SEARCH_EFFORT = 0.9;
+const SEARCH_EFFORT = 1;
 
 /** A smaller table of a bucket is read whole faster than through an index of ids. */
 const SCALAR_INDEX_ROWS = 1000;
@@ -619,13 +622,11 @@ export class LanceStore implements Store {
 
   private async connection(): Promise<Lance.Connection> {
     checkDeadline();
-    // Strong consistency: every read sees what another process committed.
-    this.db ??= await this.m.lancedb.connect(this.dir, {
-      // In a bucket every look costs a request, so `latest` decides when to.
-      ...(!this.remote && { readConsistencyInterval: 0 }),
-      ...sessionOption(this.m.lancedb),
-      ...(this.storageOptions && { storageOptions: this.storageOptions }),
-    });
+    const { lancedb } = this.m;
+    // In a bucket every look costs a request, so `latest` decides when to.
+    this.db ??= await (this.remote
+      ? connectBucket(lancedb, this.dir, this.storageOptions ?? {}, sharedSession(lancedb))
+      : connectFolder(lancedb, this.dir, sharedSession(lancedb)));
     checkDeadline();
     return this.db;
   }
@@ -671,7 +672,7 @@ export class LanceStore implements Store {
     await mkdir(this.dir, { recursive: true });
     const staging = await mkdtemp(join(this.dir, ".format-"));
     try {
-      const db = await this.m.lancedb.connect(staging, sessionOption(this.m.lancedb));
+      const db = await connectFolder(this.m.lancedb, staging, sharedSession(this.m.lancedb));
       let record: IndexFormat;
       try {
         record = await initializeFormat(db);
@@ -680,6 +681,8 @@ export class LanceStore implements Store {
       }
       const folder = `${FORMAT_TABLE}.lance`;
       await rename(join(staging, folder), join(this.dir, folder));
+      // The store's folder can be new, and those above it.
+      await syncFolders(this.dir);
       return record;
     } finally {
       await rm(staging, { recursive: true, force: true });
@@ -718,6 +721,8 @@ export class LanceStore implements Store {
         force: true,
       });
     }
+    // The removed tables are gone from the disk before new ones take their place.
+    await syncFolders(this.dir, this.dir);
     // A deleted store folder leaves the connection pointing at nothing; connect afresh.
     this.db = undefined;
     const t = await (await this.connection()).createEmptyTable(name, this.schemas(name), {
@@ -1116,7 +1121,7 @@ export class LanceStore implements Store {
         viewKind: r.viewKind,
         viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
         text: r.text ?? null,
-        _searchText: r.searchText ?? r.text ?? null,
+        _searchText: plainWords(r.searchText ?? r.text ?? "") || null,
         provenance: r.provenance ? JSON.stringify(r.provenance) : null,
         // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
         metadata: r.sidecar
@@ -1346,7 +1351,6 @@ export class LanceStore implements Store {
         .distanceType("cosine")
         .select([...columns, "_distance"])
         .limit(q.limit);
-      // A filter that leaves too few matches in the nearest partitions reads further ones.
       if (named(q.filter)) vq = vq.bypassVectorIndex();
       else vq = vq.searchEffort(SEARCH_EFFORT).maximumNprobes(0);
       if (where) vq = vq.where(where);
@@ -2403,6 +2407,7 @@ export class LanceStore implements Store {
       });
     if (await this.table(this.layout.rowsName, "read"))
       await this.forgetUnused(undefined, o.keepVectors ? o.tree : undefined);
+    let dropped = false;
     for (const name of names) {
       this.tables.get(name)?.close();
       this.tables.delete(name);
@@ -2415,8 +2420,11 @@ export class LanceStore implements Store {
       ) {
         await (await this.connection()).dropTable(name).catch(() => undefined);
         await rm(folder, { recursive: true, force: true });
+        dropped = true;
       }
     }
+    // Else a power cut can bring the tables back.
+    if (dropped) await syncFolders(this.dir, this.dir);
   }
 
   /**

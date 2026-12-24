@@ -335,6 +335,34 @@ interface BaselineReadiness {
 }
 ```
 
+### CaptureForecast
+
+```ts
+/** Pages a sync would have a service capture, counted without asking it. */
+interface CaptureForecast {
+  /** The service's id. */
+  service: string;
+  pages: number;
+  /** What the service charges for them. */
+  price: Price;
+  /** The ids of the documents that would be captured. */
+  ids: string[];
+}
+```
+
+### CaptureService
+
+```ts
+/** A service that captured web pages. */
+interface CaptureService {
+  id: string;
+  /** True when it was sent the pages' addresses. */
+  leavesMachine: boolean;
+  /** The terms under which it keeps what it is sent. */
+  retention?: Retention;
+}
+```
+
 ### ContextPiece
 
 ```ts
@@ -776,6 +804,8 @@ interface IndexStatus {
     id: string;
     retention: Retention;
   }[];
+  /** The services that captured web pages with this machine's state directory; added by the folder surfaces, absent when there are none. */
+  captureServices?: CaptureService[];
   /** One entry per hosted space, only when `checkDrift` was asked. */
   drift?: SpaceDrift[];
 }
@@ -926,6 +956,8 @@ interface PendingResult {
   fingerprint: string;
   /** Present when the source converts; counted before any conversion runs. */
   conversion?: ConversionForecast;
+  /** Present when a named service captures the source's pages. They are in `needed`; what embedding them takes is not counted, nor is this price part of `price`. */
+  capture?: CaptureForecast;
 }
 ```
 
@@ -1677,6 +1709,11 @@ interface Source {
     onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<SourceDocument[]>;
   load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument>;
+  /** For a source whose `list` captures pages with a service: what it lists without asking the service, and what is left to capture. */
+  forecastCaptures?(): Promise<{
+    docs: SourceDocument[];
+    capture: CaptureForecast;
+  }>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
   head?(): Promise<string>;
   /** Whether the source changed since `commit`. */
@@ -2475,17 +2512,40 @@ interface SetupOptions {
 ### HOSTED_RERANKERS
 
 ```ts
-/** The rerankers served through Vercel AI Gateway, by the name a setting gives. */
+/** The hosted rerankers, by `<route>/<vendor>/<model>`. */
 const HOSTED_RERANKERS: {
-    readonly jev: {
-        readonly model: "typesafe-ai/jev-1.16.0";
+    readonly "gateway/typesafe-ai/jev-1.16.0": {
         readonly kind: "decision";
         readonly zeroRetention: true;
     };
-    readonly voyage: {
-        readonly model: "voyage/rerank-3";
+    readonly "gateway/voyage/rerank-3": {
         readonly kind: "reranking";
         readonly zeroRetention: false;
+    };
+    readonly "openrouter/typesafe/jev-1.16": {
+        readonly kind: "decision";
+        readonly zeroRetention: true;
+        readonly provider: "typesafe";
+    };
+    readonly "openrouter/mongodb/rerank-3": {
+        readonly kind: "reranking";
+        readonly zeroRetention: false;
+        readonly provider: "voyageai";
+    };
+    readonly "openrouter/mongodb/rerank-3-lite": {
+        readonly kind: "reranking";
+        readonly zeroRetention: false;
+        readonly provider: "voyageai";
+    };
+    readonly "openrouter/cohere/rerank-5-pro": {
+        readonly kind: "reranking";
+        readonly zeroRetention: true;
+        readonly provider: "cohere";
+    };
+    readonly "openrouter/cohere/rerank-5-fast": {
+        readonly kind: "reranking";
+        readonly zeroRetention: true;
+        readonly provider: "cohere";
     };
 };
 ```
@@ -2500,7 +2560,7 @@ function hostedEmbedder(options: HostedOptions): HostedEmbedder;
 ### hostedReranker
 
 ```ts
-/** A reranker on Vercel AI Gateway: each words search sends it the query and the leading documents' passages. */
+/** A reranker on a hosted route: each words search sends it the query and the leading documents' passages. */
 function hostedReranker(name: HostedRerankerName, options?: HostedRerankerOptions): Reranker;
 ```
 
@@ -2586,7 +2646,7 @@ interface HostedOptions {
   /**
    * `"zero"` (default) asks the cloudflare, gateway and openrouter routes for zero data retention; a model with no such host fails with its typed error.
    * `"provider-terms"` omits that request, so inputs go under the serving host's own retention terms (openrouter pins the catalog's retaining host where it has one).
-   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`.
+   * Every direct vendor route follows the caller's own vendor account and requires `"provider-terms"`, as does Google's own model on the cloudflare route.
    */
   retention?: Retention;
   /** Called after each successful request with what it used and cost. An error it throws reaches the caller as thrown and stops the call; that request is already in `usage`. */
@@ -2597,24 +2657,38 @@ interface HostedOptions {
 ### HostedRerankerName
 
 ```ts
-type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
+type HostedRerankerName = keyof typeof HOSTED_RERANKERS | "jev" | "voyage";
 ```
 
 ### HostedRerankerOptions
 
 ```ts
 interface HostedRerankerOptions {
-  /** The environment variable holding the Vercel AI Gateway key; `AI_GATEWAY_API_KEY` when absent. */
+  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`. */
   keyEnv?: string;
-  /** `"zero"` (default) asks for zero data retention. Voyage offers none there and needs `"provider-terms"`. */
+  /** `"zero"` (default) asks for zero data retention. A model that cannot be asked for it on its route needs `"provider-terms"`. */
   retention?: Retention;
   /** How long to wait for the scores, in milliseconds; 5,000 when absent. */
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
+  /** Another address for the route. */
   baseUrl?: string;
-  /** Called after each request with the dollars the gateway reported, if it did. */
-  onUsage?: (usage: { model: string; count: number; usd?: number }) => void;
+  /** Called after each request with what the route reported: the tokens read and the dollars charged. */
+  onUsage?: (usage: HostedRerankerUsage) => void;
+}
+```
+
+### HostedRerankerUsage
+
+```ts
+interface HostedRerankerUsage {
+  /** `<vendor>/<model>`. */
+  model: string;
+  /** Passages in the request. */
+  count: number;
+  promptTokens?: number;
+  usd?: number;
 }
 ```
 
@@ -3412,7 +3486,7 @@ class ScriptedCapture implements Capture {
   constructor(options?: {
     fetch?: typeof fetch;
   });
-  capture(url: string, { viewport }: CaptureOptions): Promise<CapturedPage>;
+  capture(url: string, { viewport }: CaptureOptions): Promise<Required<CapturedPage>>;
 }
 ```
 
@@ -3515,10 +3589,10 @@ interface CapturedPage {
   /** The rendered DOM as HTML. */
   html: string;
   title: string;
-  /** PNG of the first viewport. */
-  viewport: Uint8Array;
-  /** PNG of the whole page. */
-  fullPage: Uint8Array;
+  /** PNG of the first viewport; cut from the top of `fullPage` when absent. */
+  viewport?: Uint8Array;
+  /** PNG of the whole page. With no picture at all, the page is indexed by its text. */
+  fullPage?: Uint8Array;
 }
 ```
 
@@ -3586,8 +3660,18 @@ interface WebSourceOptions {
   urls?: string[];
   urlFile?: string;
   sitemap?: string;
-  /** Renders changed pages; called at most once per listing, and only when a page needs capture. */
-  capture: () => Capture | Promise<Capture>;
+  /** Renders changed pages; called at most once per listing, and only when a page needs capture. Give this or `captureWith`. */
+  capture?: () => Capture | Promise<Capture>;
+  /**
+   * A service that captures changed pages in place of `capture`, such as GroveConvert's
+   * `contextDevCapture`. A page it is asked for has its address sent there and may cost money;
+   * `pendingSource` counts those pages first and asks it for none.
+   */
+  captureWith?: PageCapture;
+  /** "provider-terms" lets `captureWith` be sent addresses under its own retention terms; "zero" (the default) refuses such a service. */
+  retention?: Retention;
+  /** Whether the index holds a page. With it, a page the service was too slow for, never captured and not indexed, is left out; else that stops the run. */
+  isIndexed?: (url: string) => Promise<boolean>;
   /** GroveIndex's state directory; captures are kept under <stateDir>/web/pages. */
   stateDir: string;
   viewport?: Viewport;
@@ -3601,7 +3685,8 @@ interface WebSourceOptions {
   /**
    * Called for each URL left out or not captured this run, with why: "robots.txt" or "HTTP <status>"
    * when it is left out; "robots.txt unavailable" or "HTTP <5xx>" when the host failed, and then
-   * ", stored capture kept" when an earlier capture stays listed in its place.
+   * ", stored capture kept" when an earlier capture stays listed in its place. What `captureWith`
+   * says of a page is "<service>: <reason>".
    */
   onSkip?: (url: string, reason: string) => void;
 }

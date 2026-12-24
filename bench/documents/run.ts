@@ -10,6 +10,11 @@ import { localTextEmbedder, type LocalTextOptions } from "../../src/local-endpoi
 import { folderSource } from "../../src/folder.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
+import {
+  type HostedRerankerName,
+  type HostedRerankerUsage,
+  hostedReranker,
+} from "../../src/hosted/reranker.ts";
 import { loadReranker } from "../../src/text-model.ts";
 import { answered, type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
 
@@ -126,13 +131,17 @@ export async function run(
   const index = await openSurfaceIndex({
     // The search itself calls it, so what is measured is what a search does. Off, it keeps the order.
     ...(reranker && {
-      rerankWith: async (query: string, texts: string[]) => {
-        if (!reranking) return texts.map((_, i) => -i);
-        const start = performance.now();
-        const scores = await reranker(query, texts);
-        rerankMs += performance.now() - start;
-        return scores;
-      },
+      // Without `hosted`, so that a service that fails stops the run instead of leaving the order.
+      rerankWith: Object.assign(
+        async (query: string, texts: string[]) => {
+          if (!reranking) return texts.map((_, i) => -i);
+          const start = performance.now();
+          const scores = await reranker(query, texts);
+          rerankMs += performance.now() - start;
+          return scores;
+        },
+        { documents: reranker.documents, passages: reranker.passages },
+      ),
     }),
     folder,
     index: join(root, "index"),
@@ -217,12 +226,15 @@ export async function run(
 /** Every limit reranks the same passages, so each is scored once. */
 function remembering(reranker: Reranker): Reranker {
   const scores = new Map<string, Promise<number[]>>();
-  return (query, texts) => {
-    const key = JSON.stringify([query, texts]);
-    const known = scores.get(key) ?? reranker(query, texts);
-    scores.set(key, known);
-    return known;
-  };
+  return Object.assign(
+    (query: string, texts: string[]) => {
+      const key = JSON.stringify([query, texts]);
+      const known = scores.get(key) ?? reranker(query, texts);
+      scores.set(key, known);
+      return known;
+    },
+    { documents: reranker.documents, passages: reranker.passages },
+  );
 }
 
 export function benchOptions() {
@@ -231,6 +243,8 @@ export function benchOptions() {
       fixture: { type: "boolean", default: false },
       measure: { type: "boolean", default: false },
       context: { type: "boolean", default: false },
+      reranker: { type: "string" },
+      "allow-retention": { type: "boolean", default: false },
       "text-url": { type: "string" },
       "text-model": { type: "string" },
       "text-dimension": { type: "string" },
@@ -242,6 +256,8 @@ export function benchOptions() {
     fixture,
     measure,
     context,
+    reranker,
+    "allow-retention": allowRetention,
     "text-url": baseUrl,
     "text-model": model,
     "text-dimension": dimension,
@@ -259,11 +275,20 @@ export function benchOptions() {
       dimension: dimension === undefined ? undefined : Number(dimension),
     };
   }
-  return { fixture, measure, context, textEndpoint };
+  return { fixture, measure, context, textEndpoint, reranker, allowRetention };
 }
 
 if (import.meta.main) {
-  const { fixture, measure, context, textEndpoint } = benchOptions();
+  const { fixture, measure, context, textEndpoint, reranker, allowRetention } = benchOptions();
+  const usage: HostedRerankerUsage[] = [];
+  const hosted =
+    reranker === undefined
+      ? undefined
+      : hostedReranker(reranker as HostedRerankerName, {
+          retention: allowRetention ? "provider-terms" : "zero",
+          timeoutMs: 60_000,
+          onUsage: (request) => usage.push(request),
+        });
   const root = await mkdtemp(join(tmpdir(), "groveindex-documents-"));
   try {
     const folder = join(root, "documents");
@@ -274,12 +299,31 @@ if (import.meta.main) {
           : "scripted"
         : undefined,
       textEndpoint: fixture ? undefined : textEndpoint,
+      ...(hosted && { reranker: hosted }),
       ...(context && {
         contexts: CONTEXTS,
-        reranker: remembering(await loadReranker(defaultModelsDir())),
+        reranker: remembering(hosted ?? (await loadReranker(defaultModelsDir()))),
       }),
     });
-    console.log(JSON.stringify(report, null, 2));
+    const total = (of: "promptTokens" | "usd") =>
+      usage.every((request) => request[of] !== undefined)
+        ? usage.reduce((sum, request) => sum + (request[of] as number), 0)
+        : "unknown";
+    console.log(
+      JSON.stringify(
+        {
+          ...report,
+          ...(hosted && {
+            reranker,
+            requests: usage.length,
+            promptTokens: total("promptTokens"),
+            usd: total("usd"),
+          }),
+        },
+        null,
+        2,
+      ),
+    );
     if (!fixture && !measure && "quality" in report) {
       const failures = regressions(report.quality, await json<Report>("bars.json"));
       if (failures.length) throw new Error(failures.join("\n"));

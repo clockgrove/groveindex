@@ -116,6 +116,8 @@ it("records vectors by input and never falls back to live requests on replay", a
   );
   const { live, path, options } = await liveRecording(t);
   const expected = await live.embedder.embedTexts(["private input"]);
+  await live.embedder.embedTexts(["private input"]);
+  assert.equal(live.requests, 1);
   await live.save();
   await assert.rejects(
     cloudflareRow("search", { ...options, cloudflare: "live" }),

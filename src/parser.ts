@@ -159,9 +159,10 @@ class TextSandboxes {
     let timer: NodeJS.Timeout | undefined;
     try {
       if (!sandbox.answered) {
-        // Without a text, so that this is the time of a start alone.
+        // Without a text, so that this is the time of a start alone. No text is Markdown, but no document.
         const began = performance.now();
-        await sandbox.ask({ ...question, text: "" }, until - Date.now());
+        const request = { ...question.request, op: "markdown" };
+        await sandbox.ask({ request, text: "" }, until - Date.now());
         this.startMs = performance.now() - began;
       }
       timer = setTimeout(slow, this.startMs);

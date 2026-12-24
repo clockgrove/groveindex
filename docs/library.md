@@ -272,7 +272,7 @@ A PNG, JPEG, WebP or GIF image and any `audio/…` recording are indexed as them
 
 ### Ingest jobs
 
-A job indexes documents in the background and survives a crash or a restart. A local index kept in a folder or an S3 bucket has them:
+A job indexes documents in the background and survives a crash, a restart or a [power cut](concepts.md#what-saved-means). A local index kept in a folder or an S3 bucket has them:
 
 ```ts
 const jobs = await index.jobs();
@@ -375,17 +375,32 @@ await syncSource(
 );
 ```
 
-| Export                        | What it does                                                                                                                                                                                                                         |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `webSource(options)`          | The source. `WebSourceOptions`: `urls`, `urlFile`, `sitemap`, `capture` (a factory), `stateDir`, `viewport`, `robots`, `force`, `fetch`, `maxTiles` and `onSkip` (called with each skipped `{ url, reason }`).                       |
-| `WEB_FIELDS`, `WEB_ORIGIN`    | The fields (`title`, `host`, `finalUrl`, `capturedAt`) and the origin (`"web"`)                                                                                                                                                      |
-| `Capture`                     | The renderer contract: `id`, `capture(url, { viewport })` returning a `CapturedPage` (`finalUrl`, `status`, `headers`, `html`, `title`, a `viewport` PNG and a `fullPage` PNG), and an optional `close()`. Any renderer can plug in. |
-| `playwrightCapture(options)`  | A `Capture` on Playwright. Options: `channel`, `connect`, `connectOverCDP`, `timeoutMs`. A browser that cannot be launched or reached is `browser_missing`.                                                                          |
-| `ScriptedCapture`             | A `Capture` that renders nothing, for offline runs and tests                                                                                                                                                                         |
-| `pageTiles(png, height)`      | A full-page PNG cut into viewport-height tiles, at most 20                                                                                                                                                                           |
-| `setupWeb(options)`           | Installs the Chromium headless shell, or records a `channel`, `connect` or `connectOverCDP` choice, in `<stateDir>/web/browser.json`                                                                                                 |
-| `readBrowserChoice(stateDir)` | The recorded choice, `{}` when none                                                                                                                                                                                                  |
-| `defaultStateDir()`           | The state folder: `GROVEINDEX_STATE`, then `$XDG_CACHE_HOME/groveindex`, then `%LOCALAPPDATA%\groveindex` on Windows, then `~/.cache/groveindex`                                                                                     |
+To have a service capture the pages, name it with `captureWith` in place of `capture`. It takes any `PageCapture` of [GroveConvert](https://github.com/clockgrove/groveconvert/blob/main/docs/capture.md). `pendingSource` asks the service for nothing and reports the pages it would capture and their price, or `"unknown"`, in `capture`. [Capture pages with a service](cli.md#capture-pages-with-a-service) has the rules.
+
+```ts
+import { contextDevCapture } from "@clockgrove/groveconvert/capture";
+
+const source = webSource({
+  sitemap: "https://example.com/sitemap.xml",
+  stateDir: defaultStateDir(),
+  captureWith: contextDevCapture({ keyEnv: "CONTEXT_API_KEY" }),
+  retention: "provider-terms", // the service keeps what it is sent under its own terms
+});
+const { capture } = await pendingSource(index, source); // { service, pages, price, ids }
+await syncSource(index, source);
+```
+
+| Export                        | What it does                                                                                                                                                                                                                                                                     |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webSource(options)`          | The source. `WebSourceOptions`: `urls`, `urlFile`, `sitemap`, `capture` (a factory) or `captureWith` (a service) with its `retention` and `isIndexed`, `stateDir`, `viewport`, `robots`, `force`, `fetch`, `maxTiles` and `onSkip` (called with each skipped `{ url, reason }`). |
+| `WEB_FIELDS`, `WEB_ORIGIN`    | The fields (`title`, `host`, `finalUrl`, `capturedAt`) and the origin (`"web"`)                                                                                                                                                                                                  |
+| `Capture`                     | The renderer contract: `id`, `capture(url, { viewport })` returning a `CapturedPage` (`finalUrl`, `status`, `headers`, `html`, `title`, a `viewport` PNG and a `fullPage` PNG), and an optional `close()`. Any renderer can plug in.                                             |
+| `playwrightCapture(options)`  | A `Capture` on Playwright. Options: `channel`, `connect`, `connectOverCDP`, `timeoutMs`. A browser that cannot be launched or reached is `browser_missing`.                                                                                                                      |
+| `ScriptedCapture`             | A `Capture` that renders nothing, for offline runs and tests                                                                                                                                                                                                                     |
+| `pageTiles(png, height)`      | A full-page PNG cut into viewport-height tiles, at most 20                                                                                                                                                                                                                       |
+| `setupWeb(options)`           | Installs the Chromium headless shell, or records a `channel`, `connect` or `connectOverCDP` choice, in `<stateDir>/web/browser.json`                                                                                                                                             |
+| `readBrowserChoice(stateDir)` | The recorded choice, `{}` when none                                                                                                                                                                                                                                              |
+| `defaultStateDir()`           | The state folder: `GROVEINDEX_STATE`, then `$XDG_CACHE_HOME/groveindex`, then `%LOCALAPPDATA%\groveindex` on Windows, then `~/.cache/groveindex`                                                                                                                                 |
 
 Hosted capture services are not built in. Their output reaches GroveIndex through `put` (hand over the `markdown` and a `screenshot`) or by piping a tool's JSON into `gidx put`.
 

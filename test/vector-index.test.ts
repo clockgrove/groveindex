@@ -19,6 +19,7 @@ const fields = {
   ten: "string",
   two: "string",
   release: "version",
+  near: "string",
 } as const;
 
 /** A direction of its own for each number, near those of its cluster. */
@@ -33,7 +34,8 @@ function vector(n: number): Float32Array {
 
 const row = (n: number): Row => ({
   key: `k${n}`,
-  tree: "t",
+  // A small collection of vectors that lie together, in a store with a large one.
+  tree: n % 50 === 3 ? "small" : "t",
   id: `d${n}`,
   uri: `doc://${n}`,
   path: `${n}.md`,
@@ -49,6 +51,8 @@ const row = (n: number): Row => ({
     ten: String(n % 1009),
     two: String(n % 10007),
     release: String(n % 12),
+    // This one matches vectors that lie together.
+    near: String(n % 50),
   },
 });
 const rows = (from: number, to: number) =>
@@ -177,8 +181,42 @@ test("a filter that few rows match finds the nearest of them past a vector index
       wanted += exact.length;
       found += exact.filter((key) => keys.has(key)).length;
     }
-    assert.ok(found >= 0.95 * wanted, `${field}: ${found} of ${wanted}`);
+    assert.equal(found, wanted, field);
   }
+});
+
+test("a filter whose matches lie together finds the nearest of them from anywhere", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered } = await setUp(t, "a folder");
+  // Enough groups that a search of only the likely ones misses some.
+  const all = Array.from({ length: 100_000 }, (_, n) => n);
+  await store.batch(async () => {
+    for (let n = 0; n < all.length; n += 10_000) await store.upsert(rows(n, n + 10_000));
+    await store.optimize();
+  });
+  assert.equal(await covered(SPACE), all.length);
+  const missed: Record<string, number> = {};
+  for (let k = 0; k < 40; k++) {
+    const near = (k * 7 + 3) % 50;
+    // A key that is limited to a collection searches with the second of these.
+    for (const [what, limit, term, matches] of [
+      ["near", 10, { field: "near", op: "=", value: String(near) }, (n: number) => n % 50 === near],
+      ["collection", 10, { field: "tree", op: "=", value: "small" }, (n: number) => n % 50 === 3],
+      // Fewer matches than asked for: each still needs its score.
+      ["few", 100, { field: "two", op: "=", value: String(k) }, (n: number) => n % 10007 === k],
+    ] as const) {
+      const hits = await store.query({
+        vector: { space: SPACE, value: vector(k * 451) },
+        limit,
+        filter: [term],
+      });
+      const exact = expected(k * 451, limit, all.filter(matches));
+      const keys = new Set(hits.filter((h) => Number.isFinite(h.score)).map((h) => h.row.key));
+      missed[what] = (missed[what] ?? 0) + exact.filter((key) => !keys.has(key)).length;
+    }
+  }
+  assert.deepEqual(missed, { near: 0, collection: 0, few: 0 });
 });
 
 test("a warm store loads a bucket's indexes, and loads them again once a write changes them", {
@@ -259,7 +297,7 @@ test("a small collection in a bucket gets a vector index, and its searches miss 
     names.map(({ row }) => row.key),
     expected(3, 10, [...upTo(520), 1_100]),
   );
-  assert.ok(names.every(({ row }) => row.id && row.tree === "t" && row.viewKind === "text"));
+  assert.ok(names.every(({ row }) => row.id && row.tree && row.viewKind === "text"));
 });
 
 for (const place of ["a folder", "a bucket"]) {

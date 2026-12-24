@@ -5,6 +5,23 @@ import { GroveIndexError } from "./errors.ts";
 import type { SourceDocument, ViewKind } from "./source.ts";
 import type { Fields } from "./store.ts";
 
+/**
+ * Text as full text reads it: letters and digits, with a space for all else, so that "song" finds
+ * `song.mp3`. Latin letters lose their accents here, before the index stems, so that "ecole" finds
+ * "école". A joiner between two letters is part of the word, as in Persian. Both what is searched
+ * and the query go through it.
+ */
+export const plainWords = (text: string): string =>
+  text
+    .normalize("NFD")
+    .replace(/(\p{Script=Latin})\p{Mn}+/gu, "$1")
+    .normalize("NFC")
+    .replace(
+      /(?:(?<![\p{L}\p{M}])[\u200c\u200d]|[\u200c\u200d](?!\p{L})|[^\p{L}\p{M}\p{N}\u200c\u200d])+/gu,
+      " ",
+    )
+    .trim();
+
 /** A text query's quoted phrases, and its other words. Neither holds a run without a letter or digit. */
 export function queryText(text: string): { phrases: string[]; words: string } {
   const hasWord = (s: string) => /[\p{L}\p{N}]/u.test(s);
