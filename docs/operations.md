@@ -35,12 +35,18 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does 
 
 `server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`.
 
+## Disk space
+
+An index folder checks the free space of its disk before each batch of saves. `status()` and `gidx status` say when the disk is almost full: fewer bytes are free than the documents table takes, which its upkeep can need for a time. With still fewer, a save is refused with [`disk_full`](errors.md) before anything of it is written, while searches go on. A removal always goes through, and room is kept for writing the files again without what was removed. Make room, then send the refused saves again.
+
+The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine.
+
 ## Back up and restore
 
 An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
 1. **Stop the server** and wait until it has exited. A copy made while it writes can hold files from different moments, and may not open.
-2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. Include `_groveindex/`, `ingest/` and folders that start with a dot.
+2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. Include `_groveindex/`, `ingest/`, `queue/`, the `ledger.db` files and folders that start with a dot.
 3. **Start the server.**
 
 To restore:

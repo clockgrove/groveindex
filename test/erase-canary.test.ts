@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -42,10 +43,13 @@ async function place(t: TestContext, kind: string) {
   let everything: Everything = async () => {
     const found = [];
     for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
-      // The job queue takes and drops the lock meanwhile. It holds the number of a process.
-      if (!entry.isFile() || entry.name === "write.lock") continue;
+      if (!entry.isFile() || entry.name.endsWith(".lock")) continue;
       const name = join(entry.parentPath, entry.name);
-      found.push({ name, bytes: await readFile(name) });
+      // The ledger's files are read by another process: closing one here would drop its locks.
+      const bytes = entry.name.startsWith("ledger.db")
+        ? spawnSync("cat", [name], { maxBuffer: 1 << 30 }).stdout
+        : await readFile(name);
+      found.push({ name, bytes });
     }
     return found;
   };

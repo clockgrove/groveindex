@@ -1738,8 +1738,9 @@ export class LocalIndex implements Index {
   private async tidyAfterWrite(o?: Parameters<LocalIndex["tidy"]>[0]): Promise<void> {
     const { folderStore } = this;
     if (!folderStore) return void (await this.tidy(o).catch(() => {}));
-    // A folder's upkeep runs beside the saves. What a rebuild must erase now waits for the lock's release.
-    if (o?.now || o?.built) this.tidyNext = { ...this.tidyNext, ...o };
+    // A folder's upkeep runs beside the saves. What a sync removed, and what a rebuild must erase
+    // now, wait only for the lock's release.
+    if (o?.now || o?.built || o?.removed) this.tidyNext = { ...this.tidyNext, ...o };
     else folderStore.upkeepSoon();
   }
 

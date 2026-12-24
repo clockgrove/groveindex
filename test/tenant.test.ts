@@ -5,6 +5,7 @@ import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { lock } from "../src/ledger-lock.ts";
 import type { LanceCommit } from "../src/lance-commit.ts";
 import { LocalIndex } from "../src/local.ts";
 import { withServerHttp } from "../src/open-store.ts";
@@ -242,7 +243,8 @@ it("batches S3 writes under one lease and passes it between supplied collection 
     second.close();
     await cleanup(dir);
   });
-  await writeFile(join(dir, "write.lock"), String(process.pid));
+  const held = await lock(dir, "step");
+  t.after(() => held.release());
   const leases = () => puts.filter((p) => p.key.endsWith("lease.json")).map((p) => p.status);
   try {
     const index = tenant.served(first);

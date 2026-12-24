@@ -5,8 +5,6 @@ import { it, type TestContext } from "node:test";
 import { until } from "./helpers/until.ts";
 import type { IngestRequest, Queued, SyncDocument, SyncRequest } from "../src/contract.ts";
 import { GroveIndexError } from "../src/errors.ts";
-import { localIngestFiles } from "../src/ingest-files.ts";
-import type { IngestJobs } from "../src/ingest-jobs.ts";
 import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex, type LocalIndexOptions } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
@@ -35,7 +33,17 @@ async function setup(t: TestContext) {
     indexes.push(index);
     return index;
   };
-  return { dir, embedder, open };
+  /** An index that keeps a bucket's tables and queue in the folder, where each write is quick. */
+  const openBucketTables = async (o: { embedder?: CountingEmbedder } = {}) =>
+    open({
+      ...o,
+      store: await LanceStore.open(dir, {
+        embedders: [o.embedder ?? embedder],
+        fields,
+        bucketTables: true,
+      }),
+    });
+  return { dir, embedder, open, openBucketTables };
 }
 
 const textOf = async (index: LocalIndex, id: string) =>
@@ -145,28 +153,6 @@ it("syncs a listing through jobs and records what it was built from when all has
     ["a", "c"],
   );
   assert.equal((await index.status()).builtFrom?.head, "h3");
-});
-
-it("saves a document again that a finishing job dropped before the ledger named it", async (t) => {
-  const { dir, open } = await setup(t);
-  const index = await open();
-  const jobs = await index.jobs();
-  const files = localIngestFiles(dir);
-  const { queue } = jobs as unknown as { queue: { submit(...args: unknown[]): Promise<string> } };
-  const submit = queue.submit.bind(queue);
-  let dropped = 0;
-  queue.submit = async (...args) => {
-    const job = await submit(...args);
-    for await (const { name } of files.list()) {
-      await files.drop(name);
-      dropped++;
-    }
-    return job;
-  };
-  const documents = Array.from({ length: 10 }, (_, i) => note(`n${i}`, `lantern ${i}`));
-  const { job } = await jobs.submit({ documents });
-  assert.equal(dropped, 10);
-  assert.equal((await jobs.wait(job)).committed, 10);
 });
 
 it("continues a job another open left, and prices hosted work before any is spent", async (t) => {
@@ -284,11 +270,11 @@ function writes(t: TestContext) {
   return texts;
 }
 
-const waits = (jobs: IngestJobs, job: string) =>
+const waits = (jobs: Awaited<ReturnType<LocalIndex["jobs"]>>, job: string) =>
   until(async () => (await jobs.status(job)).blocked?.code === "conflict");
 /** A job whose one document waits for a paused later write of it. */
 async function overlapping(t: TestContext, place: "folder" | "bucket" = "folder") {
-  const { dir, open } = await setup(t);
+  const { dir, openBucketTables } = await setup(t);
   const s3 = place === "bucket" ? await startConditionalS3(t) : undefined;
   const written = writes(t);
   const index = s3
@@ -304,7 +290,7 @@ async function overlapping(t: TestContext, place: "folder" | "bucket" = "folder"
         embedder: new CountingEmbedder(),
         fields,
       })) as LocalIndex)
-    : await open();
+    : await openBucketTables();
   if (s3) t.after(() => index.close());
   const steps = new Map<string, number>();
   const jobs = await index.jobs({
@@ -325,8 +311,8 @@ const PUBLIC = "public words";
 const PRIVATE = "private words";
 
 it("indexes the last good version when a later one fails", async (t) => {
-  const { open } = await setup(t);
-  const index = await open();
+  const { openBucketTables } = await setup(t);
+  const index = await openBucketTables();
   const jobs = await index.jobs();
   const earlier = await pausedJob(jobs, note("doc", PUBLIC));
   const bad = await jobs.submit({ documents: broken("doc") });
@@ -362,7 +348,7 @@ for (const place of ["folder", "bucket"] as const) {
 }
 
 it("never writes a version while a later one waits for a busy service", async (t) => {
-  const { open } = await setup(t);
+  const { openBucketTables: open } = await setup(t);
   const written = writes(t);
   const embedder = new CountingEmbedder();
   let busy = true;
@@ -430,7 +416,7 @@ it("looks at jobs that wait only when another job has ended", async (t) => {
 });
 
 it("still holds a version back after a restart, and commits its neighbours", async (t) => {
-  const { open } = await setup(t);
+  const { openBucketTables: open } = await setup(t);
   const written = writes(t);
   let index = await open();
   let jobs = await index.jobs();

@@ -2797,8 +2797,8 @@ export class LanceStore implements Store {
     const due = free.filter((r) => !r.rewrittenAt);
     const rebuilt = options.built && due.some((r) => r.rebuilding !== undefined);
     const o = { ...options, now: options.now || rebuilt };
-    // A bucket-layout folder rewrites at once. A folder with a ledger lets removals gather.
-    const atOnce = o.removed && !this.remote && !this.layout.documents;
+    // A sync that removed documents from a folder rewrites its files at once.
+    const atOnce = o.removed && !this.remote;
     if (due.length > 0 && (o.now || atOnce || due.some(this.ripe))) {
       await this.forget(due);
       if (this.layout.documents) await this.settleLedger(due);

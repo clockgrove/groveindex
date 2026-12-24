@@ -267,7 +267,9 @@ export class FolderSaves {
       failed: counts.failed,
       superseded: counts.replaced,
       cancelled: counts.cancelled,
-      ...(details.price !== undefined && { price: details.price }),
+      ...(this.host.hosted
+        ? details.price !== undefined && { price: details.price }
+        : { price: { usd: 0 } }),
       ...(Object.fromEntries(COUNTED.map((name) => [name, details.counts?.[name] ?? 0])) as Pick<
         IngestJobStatus,
         (typeof COUNTED)[number]
@@ -690,14 +692,19 @@ export class FolderSaves {
   }
 
   private wake() {
+    this.woken = true;
     this.wakeup.resolve();
     this.drive();
   }
+
+  /** Whether there may be work that the running loop has not looked for yet. */
+  private woken = false;
 
   private drive() {
     if (this.stopping.signal.aborted) return;
     this.running ??= this.run().finally(() => {
       this.running = undefined;
+      if (this.woken) this.drive();
     });
   }
 
@@ -706,9 +713,10 @@ export class FolderSaves {
     let failures = 0;
     while (!this.stopping.signal.aborted) {
       this.wakeup = Promise.withResolvers<void>();
+      this.woken = false;
       let wait: number | undefined;
       try {
-        if (await this.step()) {
+        if ((await this.step()) || this.woken) {
           failures = 0;
           continue;
         }
@@ -760,6 +768,8 @@ export class FolderSaves {
         const made = new Map<number, Made | "unchanged">();
         for (const row of rows) {
           if (this.stopping.signal.aborted) break;
+          // Paused, cancelled or replaced since it was taken: nothing is spent on it.
+          if (!ledger.take(1, { only: [row.seq] }).length) continue;
           try {
             made.set(row.seq, await this.make(row, files));
           } catch (error) {
