@@ -3,7 +3,7 @@ import { type TestContext, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 import { connect, Index } from "@lancedb/lancedb";
 import { rankedLists } from "../src/find.ts";
-import { LanceStore, rowsTableName } from "../src/lance-store.ts";
+import { documentsTableName, LanceStore, rowsTableName } from "../src/lance-store.ts";
 import type { FilterTerm, Row } from "../src/store.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -84,10 +84,11 @@ async function setUp(t: TestContext, place: string) {
     store.close();
     await cleanup(folder);
   });
+  const rowsName = (storageOptions ? rowsTableName : documentsTableName)(embedders);
   /** What the index of a space holds, or undefined with none. */
   const stats = async (space: string) => {
     const db = await connect(dir, { ...(storageOptions && { storageOptions }) });
-    const table = await db.openTable(rowsTableName(embedders));
+    const table = await db.openTable(rowsName);
     try {
       const index = (await table.listIndices()).find((i) =>
         i.columns.some((c) => c.startsWith(`vec_${space}`)),
@@ -102,7 +103,7 @@ async function setUp(t: TestContext, place: string) {
   const parts = async (space: string) => (await stats(space))?.numIndices ?? 0;
   const rebuild = async (space: string) => {
     const db = await connect(dir);
-    const table = await db.openTable(rowsTableName(embedders));
+    const table = await db.openTable(rowsName);
     const { columns } = (await table.listIndices()).find((i) =>
       i.columns.some((c) => c.startsWith(`vec_${space}`)),
     )!;
@@ -149,6 +150,14 @@ test("documents without a vector are added beside a vector index", {
     await store.optimize();
   }
   assert.ok((await parts(SPACE)) <= 34, "small writes do not pile up in the index");
+  // A save can also write no part of a document at all, only what is recorded of one.
+  const source = { tree: "t", path: "1.md", origin: "o", version: "2", sha256: "h1", meta: "" };
+  await store.batch(async () => {
+    await store.putSources([source]);
+    await store.recordBuiltFrom("t", { head: "h", at: "now" });
+  });
+  await store.optimize();
+  assert.deepEqual(await store.sourcesByPaths("t", ["1.md"]), [source]);
   assert.equal((await store.query({ text: "20503", limit: 5 }))[0]?.row.key, "k20503");
 });
 
