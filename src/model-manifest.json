@@ -3,6 +3,7 @@
   "repo": "onnx-community/siglip2-base-patch16-224-ONNX",
   "revision": "ba1f3b0843f24bc5417d38e19c37b287d719b2f4",
   "dimension": 768,
+  "match": { "logitScale": 4.724453449249268, "logitBias": -16.771724700927734, "odds": 10 },
   "primaryBase": "https://huggingface.co",
   "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-siglip2-base",
   "files": [

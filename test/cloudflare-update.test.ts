@@ -43,6 +43,9 @@ async function cloudflare(t: TestContext) {
     image: "one",
     /** Images whose server never gets ready. */
     bad: new Set<string>(),
+    /** The image whose server does not answer, and the method no slot can be reached for. */
+    dead: "",
+    unreachable: "",
     /** How often the router did something that others can see, and before which of them it is lost. */
     acts: 0,
     lostAt: Number.POSITIVE_INFINITY,
@@ -126,6 +129,7 @@ async function cloudflare(t: TestContext) {
         });
       },
       async call(method: string, args: unknown[]) {
+        if (method === cf.unreachable) throw new Error("Network connection lost.");
         made ??= new Class(
           {
             blockConcurrencyWhile: (work: () => Promise<void>) => void work(),
@@ -195,7 +199,7 @@ interface On {
 const writes = (on: On) => !on.env.GROVEINDEX_FOLLOW || on.told === true;
 
 /** A Container whose server answers after 3 s, and is ready after 20 s. */
-function fake(cf: { image: string; bad: Set<string> }) {
+function fake(cf: { image: string; bad: Set<string>; dead: string }) {
   let end = (_: Error) => {};
   let ended = Promise.resolve();
   const container = {
@@ -230,7 +234,8 @@ function fake(cf: { image: string; bad: Set<string> }) {
       async fetch(url: string) {
         const { on } = container;
         const age = on ? Date.now() - on.since : 0;
-        if (!on || age < 3 * SECOND) throw new Error("The container is not listening");
+        if (!on || age < 3 * SECOND || on.image === cf.dead)
+          throw new Error("The container is not listening");
         if (url.endsWith("/writez")) return new Response(null, { status: writes(on) ? 200 : 503 });
         if (url.endsWith("/readyz"))
           return new Response(null, {
@@ -365,5 +370,40 @@ test("a deploy during an update takes its place", async (t) => {
   assert.deepEqual(
     cf.running().map(({ image }) => image),
     ["three"],
+  );
+});
+
+test("a request that waits for the old server gets its answer from the new one", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  cf.bad.add("two");
+  cf.dead = "one";
+  cf.deploy({ image: "two" });
+  await cf.pass(90 * SECOND);
+  const asked = cf.ask();
+  await cf.pass(5 * SECOND);
+  cf.bad.clear();
+  const from = Date.now();
+  let took = Number.POSITIVE_INFINITY;
+  void asked.then(() => {
+    took = Date.now() - from;
+  });
+  await cf.pass(40 * SECOND);
+  assert.equal((await asked).image, "two");
+  assert.ok(took <= 10 * SECOND, `${took} ms`);
+});
+
+test("a new server that can no longer be reached is given up too", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  cf.bad.add("two");
+  cf.deploy({ image: "two" });
+  await cf.pass(2 * MINUTE);
+  assert.equal(cf.running().length, 2);
+  cf.unreachable = "run";
+  await cf.pass(12 * MINUTE);
+  assert.deepEqual(
+    cf.running().map(({ image }) => image),
+    ["one"],
   );
 });

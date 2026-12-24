@@ -78,7 +78,9 @@ describe("two-level fusion in a single index", () => {
     const limit = Object.keys(FILES).length;
     const { hits } = await index.find({ words: "glowing lantern", like: { id: OAK }, limit });
     const top = hits.slice(0, 3).map((h) => h.id);
-    assert.deepEqual(top, ["lights/lantern-a", "trees/oak-autumn", OAK]);
+    // Each input's first, then the words' second: it ties with the example's second by rank and stands higher in the other list.
+    assert.deepEqual(top, ["lights/lantern-a", "trees/oak-autumn", "lights/lantern-d"]);
+    assert.equal(hits[3]?.id, OAK);
 
     for (const hit of hits) for (const s of hit.signals) assert.ok(s.rank >= 1);
     const lantern = hits.find((h) => h.id.startsWith("lights/lantern"));
@@ -88,10 +90,11 @@ describe("two-level fusion in a single index", () => {
     assert.ok(oak?.signals.some((s) => s.signal === "example" && s.example === 0));
   });
 
-  it("leaves a words-only query as the sum of its own signals", async () => {
+  it("scores a words-only query by the mix of its signals, not by their ranks", async () => {
     const { hits } = await index.find({ words: "glowing lantern", limit: 5 });
     const [first] = hits;
     assert.ok(first);
-    assert.ok(Math.abs(first.score - flat(first.signals)) < 1e-12);
+    assert.ok(first.score > flat(first.signals) && first.score <= 1);
+    assert.ok(hits.every((h, i) => i === 0 || h.score <= (hits[i - 1]?.score ?? 0)));
   });
 });

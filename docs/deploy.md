@@ -4,7 +4,7 @@ Each release publishes the [GroveIndex server](server.md) as a container image. 
 
 | Image                                          | Local models                                                                  | Without a configured embedder         |
 | ---------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------- |
-| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, MiniLM and its reranker, CLAP, Whisper, Parakeet                    | Uses the local models                 |
+| `ghcr.io/clockgrove/groveindex:<version>`      | SigLIP 2, Bekko, the MiniLM reranker, CLAP, Whisper, Parakeet                 | Uses the local models                 |
 | `ghcr.io/clockgrove/groveindex:<version>-slim` | BGE base, for [the words of a search](hosted.md#words-embedded-on-the-server) | Refuses to start, naming the settings |
 
 Each image is signed: [verify it](#verify-an-image) before you run it. A release does not publish an image with a known high or critical vulnerability, except those without a fixed version that [`accepted-findings.json`](https://github.com/clockgrove/groveindex/blob/main/deploy/image/accepted-findings.json) lists with a reason.
@@ -51,7 +51,7 @@ That model is for English only. For other languages, set these before you load d
 - `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` for texts. Each search then waits for a call to Cloudflare.
 - `GROVEINDEX_SPEECH=whisper-large-v3-turbo` for recordings, with the full image.
 
-The local models of the full image are for texts in English too. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
+The local text model of the full image reads other languages; its reranker reads English only. [Languages other than English](models.md#languages-other-than-english) gives the scores and the settings to use.
 
 ## The language of recordings
 
@@ -124,6 +124,10 @@ A deploy also cuts off the requests that are under way at that moment, even one 
 **An update that fails changes nothing.** When the new server is not ready within 10 minutes, it is stopped, and the old one goes on with its own image and settings, also after a restart. `status` then says when, in `server.failedUpdate`, and the Worker's log says why the new server stopped. Correct the cause and deploy again.
 
 The Durable Object keeps the image, the size and the `vars` its server was started with. It does not keep secrets: a restart always uses the ones that were deployed last. So if you deploy a wrong secret and the old server crashes before you correct it, it cannot come back.
+
+**API keys** are checked twice. The Worker uses the deployed ones at once, so a key you took out stops working with the deploy. The server learns new keys when it is replaced: until the switch, a new key can get 401.
+
+**To change the embedder,** change `GROVEINDEX_STORE` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index only works with the embedders it was built with: on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
 
 An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-2` that is 1 to 2 cents. The rest of the time there is only one.
 

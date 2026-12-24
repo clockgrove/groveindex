@@ -83,7 +83,7 @@ it("documentText is the text of a converted file, not its name", async () => {
 it("read shows the text around a hit's passage", async () => {
   const { hits } = await call("find", { words: "Clause 5 binds", mode: "keyword", limit: 1 });
   const { view, shared } = hits[0];
-  const read = await call("read", { id: "long.md", view, limit: 4_000 });
+  const read = await call("get", { id: "long.md", view, limit: 4_000 });
   assert.match(read.shared.text, /Clause 5 binds/);
   assert.ok(read.offset > 0 && read.shared.text.length === 4_000);
   assert.equal(LONG.slice(read.offset, read.offset + 4_000), read.shared.text);
@@ -93,9 +93,9 @@ it("read shows the text around a hit's passage", async () => {
 });
 
 it("read names what it cannot find", async () => {
-  assert.equal((await call("read", { id: "none" })).error.code, "not_found");
-  assert.equal((await call("read", { id: "long.md", view: "none" })).error.code, "not_found");
-  const both = await call("read", { id: "long.md", view: "m0", offset: 3 });
+  assert.equal((await call("get", { id: "none" })).error.code, "not_found");
+  assert.equal((await call("get", { id: "long.md", view: "none" })).error.code, "not_found");
+  const both = await call("get", { id: "long.md", view: "m0", offset: 3 });
   assert.equal(both.error.code, "invalid_input");
 });
 
@@ -127,7 +127,7 @@ it("find over MCP brings the text around the matches unless told not to", async 
   const usual = await context({});
   assert.ok(size(usual) > 1000 && size(usual) <= 8000);
   const [piece] = usual!;
-  const read = await call("read", { id: "long.md", offset: piece!.offset, limit: 100 });
+  const read = await call("get", { id: "long.md", offset: piece!.offset, limit: 100 });
   assert.equal(read.shared.text, piece!.text.slice(0, 100));
   const less = size(await context({ context: 500 }));
   assert.ok(less > 0 && less <= 500);

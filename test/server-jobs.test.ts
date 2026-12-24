@@ -49,11 +49,11 @@ async function served(t: TestContext) {
 
 it("answers a large put with its job, and shows and controls jobs only to a permitted key", async (t) => {
   const { url, call, reader, scoped } = await served(t);
-  const small = (await call("POST", "/v1/indexes/a/put", { documents: notes(2) })).json;
+  const small = (await call("POST", "/v1/collections/a/put", { documents: notes(2) })).json;
   assert.deepEqual((small as PutWritten).writtenIds, ["note-0", "note-1"]);
   assert.equal("job" in (small as PutResult), false);
 
-  const { job } = (await call("POST", "/v1/indexes/a/put", { documents: notes(64) }))
+  const { job } = (await call("POST", "/v1/collections/a/put", { documents: notes(64) }))
     .json as Queued;
   assert.ok(job);
   const paused = await call("POST", `/v1/jobs/${job}/pause`);
@@ -63,9 +63,9 @@ it("answers a large put with its job, and shows and controls jobs only to a perm
   for (const [path, key, status] of [
     [`/v1/jobs/${job}`, reader, 403],
     [`/v1/jobs/${job}`, scoped, 403],
-    [`/v1/indexes/a/jobs/${job}`, scoped, 200],
-    [`/v1/indexes/b/jobs/${job}`, scoped, 403],
-    [`/v1/indexes/b/jobs/${job}`, bearer, 404],
+    [`/v1/collections/a/jobs/${job}`, scoped, 200],
+    [`/v1/collections/b/jobs/${job}`, scoped, 403],
+    [`/v1/collections/b/jobs/${job}`, bearer, 404],
     [`/v1/jobs/unknown`, bearer, 404],
   ] as const)
     assert.equal((await call("GET", path, undefined, key)).status, status, path);
@@ -83,7 +83,7 @@ it("answers a large put with its job, and shows and controls jobs only to a perm
   await remote.controlJob(cancelled.job, "pause");
   assert.equal((await remote.controlJob(cancelled.job, "cancel")).outcome, "cancelled");
   assert.equal(await remote.get({ id: "late" }), null);
-  const refused = await call("POST", "/v1/indexes/a/put", {
+  const refused = await call("POST", "/v1/collections/a/put", {
     documents: { id: "x", url: "http://example.com/a.md", mediaType: "text/markdown" },
   });
   assert.equal(refused.status, 400);

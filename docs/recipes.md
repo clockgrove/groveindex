@@ -157,7 +157,7 @@ const index = await openIndex({
 });
 ```
 
-A credential variable that is not set fails with `store_settings_invalid` before anything is opened.
+A credential variable that is not set fails with `credential_missing` before anything is opened.
 
 ### One writer per tenant
 

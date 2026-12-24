@@ -125,8 +125,7 @@ export class Switch {
     }
 
     if (route.update) {
-      const next = this.#server(other(route.serving));
-      if ((await next.run(true)) === version && (await next.ready(version))) {
+      if (await this.#begun(other(route.serving), version)) {
         route = this.#decide({ serving: other(route.serving), version, stop: route.serving });
         console.log("Updated: the new server takes the requests.");
       } else if (Date.now() - route.update.since > READY_MS) {
@@ -148,6 +147,18 @@ export class Switch {
       route = this.#decide({ ...route, stop: undefined });
     if (route.update || route.stop) await this.#memory.setAlarm(Date.now() + STEP_MS);
     else await this.#memory.deleteAlarm();
+  }
+
+  /** Has the slot run this version, and says whether it is ready. One that cannot be reached is not. */
+  async #begun(slot: Slot, version: string): Promise<boolean> {
+    try {
+      const next = this.#server(slot);
+      // Beside the one that serves: it follows the index until it takes it over.
+      return (await next.run(true)) === version && (await next.ready(version));
+    } catch (error) {
+      console.error(`The new server could not be reached: ${error}`);
+      return false;
+    }
   }
 
   /**

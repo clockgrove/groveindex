@@ -253,7 +253,7 @@ function asked(path: string) {
   if (path === "/mcp") return { operation: "mcp" };
   if (path === FIND_PATH) return { operation: "find" };
   if (path === OPENAPI_PATH) return { operation: "openapi" };
-  const [, name, rest = ""] = /^\/v1\/(?:indexes\/([^/]+)\/)?(.+)$/.exec(path) ?? [];
+  const [, name, rest = ""] = /^\/v1\/(?:collections\/([^/]+)\/)?(.+)$/.exec(path) ?? [];
   const [op = "", , action] = rest.split("/");
   const collection = name === undefined ? undefined : decoded(name);
   if (op === "jobs")
@@ -452,11 +452,11 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     c.set("tenant", tenant);
     await serverScope(next, { timeoutMs: o.documentTimeoutMs });
   });
-  app.use("/v1/indexes/:collection/:op", async (c, next) => {
+  app.use("/v1/collections/:collection/:op", async (c, next) => {
     if (!permits(c.var.key, c.req.param("op"), c.req.param("collection"))) return forbidden();
     await next();
   });
-  app.use("/v1/indexes/:collection/jobs/*", async (c, next) => {
+  app.use("/v1/collections/:collection/jobs/*", async (c, next) => {
     if (!permits(c.var.key, "jobs", c.req.param("collection"))) return forbidden();
     await next();
   });
@@ -586,7 +586,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     );
     return found ? Response.json(found) : fail("not_found", "No such job.", 404, { job: id });
   };
-  for (const root of ["/v1/jobs/:id", "/v1/indexes/:collection/jobs/:id"] as const) {
+  for (const root of ["/v1/jobs/:id", "/v1/collections/:collection/jobs/:id"] as const) {
     app.get(root, (c) => jobs(c, c.req.param("id"), c.req.param("collection" as never)));
     app.post(`${root}/:action`, (c) =>
       jobs(c, c.req.param("id")!, c.req.param("collection" as never), c.req.param("action")!),
@@ -732,7 +732,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
     if (op) op.collections = collections;
     return answerRead(c, "find", collections, query);
   });
-  app.post("/v1/indexes/:collection/:op", async (c) => {
+  app.post("/v1/collections/:collection/:op", async (c) => {
     const collection = c.req.param("collection");
     const op = c.req.param("op");
     const tenant = c.var.tenant;

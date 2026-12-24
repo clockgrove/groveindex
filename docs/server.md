@@ -89,7 +89,7 @@ Hosted embedders run only when named. A `find` sends its words to a hosted space
 Except for the two health probes, every request needs `Authorization: Bearer <credential>` with an API key or [signed token](access.md#signed-tokens). A missing or invalid credential gets 401 `unauthorized`. An expired token gets 401 `token_expired`.
 
 ```sh
-curl -s http://127.0.0.1:7700/v1/indexes/default/find \
+curl -s http://127.0.0.1:7700/v1/collections/default/find \
   -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"words": "red lantern", "limit": 5, "deadlineMs": 500}'
@@ -130,7 +130,7 @@ Every answer carries the server's GroveIndex version in the `GroveIndex-Version`
 
 ## Warm-up and health
 
-Before sending traffic, call `POST /v1/indexes/{collection}/warm` with the API key and a body such as `{"deadlineMs":30000}` for each served collection. It opens existing tables and loads the query models its spaces use, then returns `{}`. It sends no paid query to a hosted embedder.
+Before sending traffic, call `POST /v1/collections/{collection}/warm` with the API key and a body such as `{"deadlineMs":30000}` for each served collection. It opens existing tables and loads the query models its spaces use, then returns `{}`. It sends no paid query to a hosted embedder.
 
 Both probes return an empty body and require no API key.
 
@@ -159,7 +159,7 @@ The filter caps hold for every read that takes a filter. A query over any size o
 
 ## Routes
 
-Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
+Each operation is `POST /v1/collections/{collection}/{operation}` with a JSON body. Bodies and answers are those of the [`Index` contract](library.md#the-index-contract).
 
 | Operation        | Body                                                 | Answer                                                                                       |
 | ---------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -203,7 +203,7 @@ A server whose store is a folder or a bucket indexes in durable jobs. The reques
 A smaller `put` of inline documents is indexed before the response, as are `patch` and `remove`.
 
 ```sh
-curl -s http://127.0.0.1:7700/v1/indexes/default/put \
+curl -s http://127.0.0.1:7700/v1/collections/default/put \
   -H "Authorization: Bearer $GROVEINDEX_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"documents": [{"id": "talk", "url": "https://example.com/talk.wav", "mediaType": "audio/wav"}]}'
@@ -218,7 +218,7 @@ The answer names the `job`. These routes need an unfiltered write key:
 | `POST /v1/jobs/{id}/resume` | Continues a paused job                                |
 | `POST /v1/jobs/{id}/cancel` | Ends the job. Documents already committed stay        |
 
-Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/indexes/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `not_found`.
+Each action answers with the new status. A key limited to some collections uses the same routes under the collection, such as `GET /v1/collections/{collection}/jobs/{id}`. An unknown job, or one of a collection the server does not serve, is 404 with `not_found`.
 
 A queued `put` or `sync` answers status 202 with only `{ job }` (for `sync`, plus `needed` while content is still wanted); a written answer is 200. Sending the same `runId` and documents again returns the same job while its result stands; a new `runId` runs again, and fetches URLs again. `runId` is not an idempotency key. `requestId` is only the id in the request log and the `X-Request-Id` header. [Ingest jobs](library.md#ingest-jobs) in the library reference covers sources, prices, retries and order. A client behind a small request limit can send large media by `url`, or by hash with a blob source.
 

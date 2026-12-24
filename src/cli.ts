@@ -578,7 +578,7 @@ export function build(io: Io): Command {
       "environment variable holding the hosted reranker's key (default AI_GATEWAY_API_KEY or OPENROUTER_API_KEY, by route)",
     )
     .option("--text-url <url>", "OpenAI-compatible local embeddings base URL, including /v1")
-    .option("--text-model <name>", "model served at --text-url instead of MiniLM")
+    .option("--text-model <name>", "model served at --text-url instead of Bekko")
     .option("--text-key-env <name>", "environment variable holding the text server's key")
     .option("--text-dimension <n>", "expected text vector length (default: probe the server)")
     .option("--allow-public-text", "allow sending text to a server outside the local network")

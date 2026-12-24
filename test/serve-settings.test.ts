@@ -117,7 +117,7 @@ test("a server starts with the Cloudflare template's settings, with and without 
     AWS_ACCESS_KEY_ID: credentials.accessKeyId,
     AWS_SECRET_ACCESS_KEY: credentials.secretAccessKey,
   };
-  assert.equal(filled.GROVEINDEX_SAVED_IN_COPY, "true");
+  assert.equal(vars.GROVEINDEX_SAVED_IN_COPY, "true");
   const media = {
     GROVEINDEX_BLOB_SOURCE: `s3://${bucket}/media`,
     GROVEINDEX_BLOB_ENDPOINT: endpoint,

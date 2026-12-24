@@ -150,6 +150,7 @@ function timedEmbedder(e: Embedder, t: Timings): Embedder {
     revision: e.revision,
     dimension: e.dimension,
     ...(e.paid !== undefined && { paid: e.paid }),
+    ...(e.match && { match: e.match }),
     ...(e.embedImages && {
       async embedImages(images: Uint8Array[]) {
         const t0 = performance.now();

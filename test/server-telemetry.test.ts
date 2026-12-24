@@ -104,7 +104,7 @@ it("logs one line for each request, naming the caller and its use but none of th
   const { call, lines, logged, reader, signer, token, metrics } = await served(t, { dir });
   const last = () => logged().at(-1)!;
 
-  const put = await call("/v1/indexes/a/put", {
+  const put = await call("/v1/collections/a/put", {
     documents: [
       { id: "secret-id-1", markdown: "a quiet cobalt harbour" },
       { id: "secret-id-2", markdown: "an amber hillside" },
@@ -117,14 +117,14 @@ it("logs one line for each request, naming the caller and its use but none of th
   assert.equal(last().requestId, put.headers.get("x-request-id"));
   assert.equal(last().keyId, keys[0]!.keyId);
 
-  await call("/v1/indexes/a/find", { words: "cobalt harbour" }, reader.secret);
+  await call("/v1/collections/a/find", { words: "cobalt harbour" }, reader.secret);
   assert.deepEqual(last().usage, { queries: 1, texts: 1 });
   assert.equal(last().hits, 2);
   assert.equal(last().keyId, reader.entry.keyId);
   assert.equal(last().outcome, "ok");
   assert.ok((last().latencyMs as number) >= 0);
 
-  await call("/v1/indexes/a/find", { words: "cobalt harbour" }, token);
+  await call("/v1/collections/a/find", { words: "cobalt harbour" }, token);
   const { kid, sub, jti, keyId, tenant, collection } = last();
   assert.deepEqual(
     { kid, sub, jti, keyId, tenant, collection },
@@ -139,11 +139,11 @@ it("logs one line for each request, naming the caller and its use but none of th
   );
 
   for (const [path, body, key, outcome] of [
-    ["/v1/indexes/a/find", { words: "cobalt" }, "gidx_default_nobody_cobalt", "unauthorized"],
-    ["/v1/indexes/a/put", { documents: [] }, reader.secret, "forbidden"],
-    ["/v1/indexes/cobalt/find", { words: "cobalt" }, bearer, "not_found"],
+    ["/v1/collections/a/find", { words: "cobalt" }, "gidx_default_nobody_cobalt", "unauthorized"],
+    ["/v1/collections/a/put", { documents: [] }, reader.secret, "forbidden"],
+    ["/v1/collections/cobalt/find", { words: "cobalt" }, bearer, "not_found"],
     ["/v1/cobalt/amber", {}, bearer, "not_found"],
-    ["/v1/indexes/a/find", { words: "cobalt", limit: "cobalt" }, bearer, "invalid_input"],
+    ["/v1/collections/a/find", { words: "cobalt", limit: "cobalt" }, bearer, "invalid_input"],
   ] as const) {
     const before = lines.length;
     await call(path, body, key);
@@ -152,7 +152,7 @@ it("logs one line for each request, naming the caller and its use but none of th
   }
 
   const { job } = (await (
-    await call("/v1/indexes/a/put", {
+    await call("/v1/collections/a/put", {
       job: true,
       documents: [{ id: "secret-id-3", markdown: "a cobalt lantern" }],
     })
@@ -188,8 +188,8 @@ it("opens /metrics to a metrics credential alone", async (t) => {
     assert.equal((await call("/metrics", undefined, key)).status, 401);
   assert.equal((await call("/v1/collections", undefined, metrics.secret)).status, 401);
 
-  await call("/v1/indexes/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
-  await call("/v1/indexes/a/find", { words: "cobalt" });
+  await call("/v1/collections/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
+  await call("/v1/collections/a/find", { words: "cobalt" });
   const response = await call("/metrics", undefined, metrics.secret);
   assert.match(response.headers.get("content-type")!, /^application\/openmetrics-text; version=1/);
   const text = await response.text();
@@ -256,7 +256,7 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   });
   const scrape = async () =>
     parse(await (await call("/metrics", undefined, metrics.secret)).text());
-  const found = await call("/v1/indexes/a/find", { words: "cobalt" });
+  const found = await call("/v1/collections/a/find", { words: "cobalt" });
   const timing = found.headers.get("server-timing")!;
   assert.match(timing, /^(\w+;dur=[\d.]+, )+total;dur=[\d.]+$/);
   assert.match(timing, /\bwords;dur=/);
@@ -265,7 +265,7 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   assert.ok(idle.get('groveindex_find_store_requests_sum{kind="get"}')! >= 1);
   assert.ok(!idle.has("groveindex_lease_epoch"));
 
-  await call("/v1/indexes/a/put", { job: true, documents: { id: "two", markdown: "amber" } });
+  await call("/v1/collections/a/put", { job: true, documents: { id: "two", markdown: "amber" } });
   const busy = await scrape();
   assert.equal(busy.get("groveindex_lease_held"), 1);
   assert.equal(busy.get("groveindex_lease_epoch"), 1);
@@ -304,7 +304,7 @@ it("logs where an unexpected error was thrown, without its message", async (t) =
     });
   });
   const { call, lines, logged } = await served(t, { dir });
-  const response = await call("/v1/indexes/a/outliers", { ids: ["lantern"] });
+  const response = await call("/v1/collections/a/outliers", { ids: ["lantern"] });
   assert.equal(response.status, 500);
   const { failure } = logged().at(-1)! as unknown as { failure: Failure };
   assert.equal(failure.error, "TypeError");

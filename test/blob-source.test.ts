@@ -267,9 +267,9 @@ describe("settings validation", () => {
     const secret = "super-secret-value";
     const e = await expectCode(
       () => openBlobSource({ uri: "s3://b", ...CREDS_ENV, env: { ID: secret } }),
-      "store_settings_invalid",
+      "credential_missing",
     );
-    assert.equal(e.details.variable, "SECRET");
+    assert.equal(e.details.keyEnv, "SECRET");
     assert.ok(!JSON.stringify([e.message, e.details, e.hint]).includes(secret));
   });
 

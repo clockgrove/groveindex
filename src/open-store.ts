@@ -31,14 +31,14 @@ const CREDENTIAL_KEYS: Record<
   ],
 };
 
-/** A settings fault: a scheme that cannot be opened, or a credential variable not named or not set. */
+/** A settings fault: a scheme that cannot be opened, or a credential field with no variable named. */
 export const settingsInvalid = (
   message: string,
   details: Record<string, unknown>,
 ): GroveIndexError =>
   new GroveIndexError("store_settings_invalid", message, {
     details,
-    hint: "Set the variables credentialsEnv names.",
+    hint: "Name a variable for each field in credentialsEnv, and use a supported scheme.",
   });
 
 /**
@@ -70,9 +70,10 @@ export function credentialValues(
     }
     const value = env[name];
     if (value === undefined || value === "") {
-      throw settingsInvalid(
+      throw new GroveIndexError(
+        "credential_missing",
         `The ${what} credential variable ${name} is not set in the environment.`,
-        { variable: name },
+        { hint: `Set ${name} in the environment.`, details: { keyEnv: name } },
       );
     }
     out[field] = value;
