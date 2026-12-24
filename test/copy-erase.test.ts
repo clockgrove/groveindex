@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdir, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
 import {
@@ -10,9 +11,9 @@ import {
   ListObjectsV2Command,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
-import { type Current, restore } from "../src/bucket-copy.ts";
+import { adopt, type Current, restore } from "../src/bucket-copy.ts";
 import { normalize } from "../src/embedder.ts";
-import { copyBucket } from "../src/folder-copy.ts";
+import { ADOPTING, adoptCopy, copyBucket } from "../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../src/index-format.ts";
 import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
@@ -67,11 +68,11 @@ async function place(t: TestContext) {
   t.after(() => bucket.close());
   const dir = await tempDir("copy-erase");
   t.after(() => cleanup(dir));
-  const open = async () => {
+  const open = async (at = dir, to = copy) => {
     const index = (await openIndex({
       backend: "local",
-      dir,
-      store: { dir, copy },
+      dir: at,
+      store: { dir: at, copy: to },
       collection: "notes",
       embedder,
       fields: { owner: "string" },
@@ -103,7 +104,7 @@ async function place(t: TestContext) {
     await restore(bucket, to, { format });
     return to;
   };
-  return { s3, bucket, dir, open, objects, current, restored };
+  return { s3, bucket, copy, dir, open, objects, current, restored };
 }
 
 /** The forms bytes can take in a file: as they are, and in base64 at each of its three offsets. */
@@ -283,4 +284,87 @@ test("the earlier version of a document saved again waits for a removal's rewrit
   await looks();
   assert.deepEqual(await holding(`${WORD}newer`), []);
   assert.equal((await index.find({ words: "bridges", limit: 50 })).hits.length, 31);
+});
+
+test("the copy deletes no object that is not its own, and starts in no place that holds one", {
+  timeout,
+}, async (t) => {
+  const { s3, bucket, copy, open, objects } = await place(t);
+  const theirs = ["copy/backups/monday.tar", "copy/their-report.pdf"];
+  const others = async () =>
+    (await objects()).map(({ name }) => name).filter((name) => theirs.includes(name));
+  const put = async () => {
+    for (const name of theirs)
+      await bucket.client.send(
+        new PutObjectCommand({ ...bucket.target(name.slice("copy/".length)), Body: "theirs" }),
+      );
+  };
+  await put();
+  await assert.rejects(open(), { code: "store_settings_invalid" });
+  assert.deepEqual(await others(), theirs);
+  await bucket.client.send(
+    new PutObjectCommand({ ...bucket.target("current"), Body: "not a copy" }),
+  );
+  await assert.rejects(open(), /no record of an index's copy/);
+
+  // Put there after the folder's first publish, they stay when the copy lets go of its own files.
+  const dir = await tempDir("copy-erase");
+  t.after(() => cleanup(dir));
+  const elsewhere = { ...copy, uri: `${copy.uri}/own` };
+  const { index, store } = await open(dir, elsewhere);
+  t.after(() => index.close());
+  // A save is counted until the copy has it, the first one included.
+  const held = Promise.withResolvers<void>();
+  s3.onPut(async (path) => {
+    if (path.endsWith("/current")) await held.promise;
+  });
+  await index.put(ordinary.slice(0, 3));
+  assert.equal(store.copy!.status().lacking, 3);
+  s3.onPut(undefined);
+  held.resolve();
+  assert.ok(await store.copy!.reach());
+  assert.equal(store.copy!.status().lacking, 0);
+  for (const name of ["own/their-report.pdf", "own/backups/monday.tar"])
+    await bucket.client.send(new PutObjectCommand({ ...bucket.target(name), Body: "theirs" }));
+  await index.remove(["note-0"]);
+  assert.deepEqual(await index.finishRemoval({ now: true }), { complete: true });
+  const left = (await objects()).map(({ name }) => name);
+  for (const name of ["copy/own/their-report.pdf", "copy/own/backups/monday.tar"])
+    assert.ok(left.includes(name), name);
+});
+
+test("an adopt that ended early starts again, and finishes a removal the lost folder had not erased", {
+  timeout,
+}, async (t) => {
+  const { bucket, copy, open, objects } = await place(t);
+  const lost = await open();
+  await lost.index.put([...ordinary.slice(0, 3), { id: "gone", markdown: `${WORD} gone` }]);
+  // The removal is in the copy, and the files that held the document are too: the disk is lost
+  // before the erase.
+  assert.equal((await lost.index.remove(["gone"])).job, undefined);
+  await lost.index.close();
+  const holding = async () =>
+    (await objects()).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name);
+  assert.ok((await holding()).length > 0);
+
+  // An adopt killed after its download and before its last record.
+  const dir = await tempDir("copy-erase");
+  t.after(() => cleanup(dir));
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, ADOPTING), "");
+  assert.ok(await adopt(bucket, dir, { format }));
+  await assert.rejects(open(dir), /was not taken over completely/);
+  await adoptCopy(dir, copy);
+  assert.equal(existsSync(join(dir, ADOPTING)), false);
+
+  const { index } = await open(dir);
+  t.after(() => index.close());
+  assert.equal((await index.find({ words: "bridges" })).hits.length, 3);
+  for (let looks = 0; !(await index.finishRemoval({ now: true })).complete; looks++)
+    assert.ok(looks < 5, "the removal completes");
+  assert.deepEqual(await holding(), []);
+  assert.deepEqual(
+    (await filesOf(dir)).filter(({ bytes }) => bytes.includes(WORD)).map(({ name }) => name),
+    [],
+  );
 });

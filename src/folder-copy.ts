@@ -6,15 +6,17 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { S3Client } from "@aws-sdk/client-s3";
 import { type Applied, adopt, type Bucket, BucketCopy, follow, Replaced } from "./bucket-copy.ts";
+import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FOLDER_FORMAT_VERSION } from "./index-format.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
+import { listS3Objects } from "./s3-request.ts";
 import type { Removal } from "./removal.ts";
 
 /** Where a folder's copy is kept: an `s3://bucket/prefix` address, its endpoint and credentials. */
@@ -22,6 +24,8 @@ export type CopySettings = ObjectStoreSettings & { env?: Record<string, string |
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
+/** In a folder from the start of an adopt until it is complete. */
+export const ADOPTING = "adopting";
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -105,24 +109,32 @@ export class FolderCopy {
   }
 
   /**
-   * Opens the copy of the folder `dir`. A folder that never published does so only into a bucket
-   * with no copy: one that holds a copy belongs to another folder, and is taken over by the adopt
-   * command alone, never by a start. A folder that has published starts also while the bucket
-   * cannot be reached, and catches up later.
+   * Opens the copy of the folder `dir`. A folder whose copy never landed publishes only into a
+   * place that holds nothing: a copy there belongs to another folder, and is taken over by the
+   * adopt command alone, never by a start, and other objects there would be deleted as files
+   * that nothing names. A folder that has published starts also while the bucket cannot be
+   * reached, and catches up later.
    */
   static async open(dir: string, ledger: Ledger, settings: CopySettings): Promise<FolderCopy> {
+    if (existsSync(join(dir, ADOPTING)))
+      throw new GroveIndexError(
+        "store_settings_invalid",
+        `The folder ${dir} was not taken over completely: the adopt command ended early.`,
+        { hint: "Run `gidx adopt` on the folder again." },
+      );
     const own = new FolderCopy(dir, ledger, copyBucket(settings));
+    const landed = () => ledger.marks().landed !== undefined;
     try {
       await own.connect();
     } catch (error) {
       const passes = !(error instanceof GroveIndexError) || error.code === "unavailable";
-      if (!passes || !ledger.copied()) {
+      if (!passes || !landed()) {
         own.close();
         throw error;
       }
       own.failure = error;
     }
-    if (own.replaced && !ledger.copied()) {
+    if (own.replaced && !landed()) {
       own.close();
       throw new GroveIndexError(
         "store_settings_invalid",
@@ -131,6 +143,25 @@ export class FolderCopy {
           hint: "To take the copy over after its writer is lost, run `gidx adopt` with an empty folder. To search it beside its writer, start the server with --follow.",
         },
       );
+    }
+    if (!landed()) {
+      try {
+        for await (const { key } of listS3Objects(own.bucket, "")) {
+          if (key.startsWith("probe/")) continue;
+          throw new GroveIndexError(
+            "store_settings_invalid",
+            `The place for the copy holds objects that are not this index's, such as ${key}.`,
+            {
+              hint: "Give --copy a prefix that holds nothing: the copy deletes what it does not name.",
+            },
+          );
+        }
+      } catch (error) {
+        own.close();
+        throw error;
+      }
+      // From here on every save is counted until the copy has it, the first one included.
+      if (!ledger.copied()) ledger.mark("base", randomUUID());
     }
     own.timer = setInterval(() => own.look(), LOOK_MS);
     own.timer.unref();
@@ -288,9 +319,16 @@ const noFolder = (dir: string, what: string) =>
  * copy over at the same moment.
  */
 export async function adoptCopy(dir: string, settings: CopySettings): Promise<Applied> {
-  if (existsSync(join(dir, "ledger.db"))) throw noFolder(dir, "take a copy over");
+  // The folder is adopted once the erasure below is recorded. Until then this file says that
+  // an adopt began, and the command starts again on such a folder.
+  const began = join(dir, ADOPTING);
+  if (existsSync(join(dir, "ledger.db")) && !existsSync(began))
+    throw noFolder(dir, "take a copy over");
   const bucket = copyBucket(settings);
   try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(began, "");
+    await syncFolders(dir, dir);
     const applied = await adopt(bucket, dir, { format: FOLDER_FORMAT_VERSION });
     if (!applied)
       throw new GroveIndexError(
@@ -304,9 +342,11 @@ export async function adoptCopy(dir: string, settings: CopySettings): Promise<Ap
       const id = randomUUID();
       const whole = { id, at: Date.now(), rewrittenAt: 0, vectors: [], media: [], unused: true };
       ledger.erasure(id, whole satisfies Removal);
+      ledger.checkpoint();
     } finally {
       ledger.close();
     }
+    await rm(began);
     return applied;
   } finally {
     bucket.close();

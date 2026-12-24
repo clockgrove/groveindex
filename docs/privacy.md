@@ -77,7 +77,7 @@ Standalone local conversion and browser capture, and MCP over stdio on macOS and
 1. Every file and index that held the documents is written again without them. A folder does this with the removal itself.
 2. The replaced files are deleted.
 
-Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. With a [copy in a bucket](operations.md#a-copy-in-a-bucket), that includes every object and unfinished upload there.
+Nothing of the documents is then left in the store: not their text, ids, fields, vectors or cached vectors, nor the copies a job kept. With a [copy in a bucket](operations.md#a-copy-in-a-bucket), that includes every object and unfinished upload of the copy there. A [replaced server](operations.md#a-copy-in-a-bucket) can upload a file after that; it goes when the next removal completes.
 
 This holds for a removal: `remove`, a document a sync removes, and a rebuild.
 

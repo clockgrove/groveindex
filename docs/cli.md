@@ -663,7 +663,7 @@ There is no TLS. Put the server behind your own TLS terminator before it leaves 
 gidx adopt --index /data --copy s3://bucket/index --copy-endpoint https://s3.example.com
 ```
 
-After a lost disk, makes the empty folder `--index` names the writer of the index's [copy in a bucket](operations.md#a-copy-in-a-bucket), and downloads the copy into it. Start the server on the folder afterwards. A server that still ran on the old folder stops taking saves. A folder that holds an index is refused, and nothing in it is changed. Takes `--copy`, `--copy-endpoint`, `--copy-region` and `--copy-credential`, as [`gidx serve`](#gidx-serve) does.
+After a lost disk, makes the empty folder `--index` names the writer of the index's [copy in a bucket](operations.md#a-copy-in-a-bucket), and downloads the copy into it. Start the server on the folder afterwards. A server that still ran on the old folder stops taking saves. A folder that holds an index is refused, and nothing in it is changed. If the command ends early, run it again on the same folder. Takes `--copy`, `--copy-endpoint`, `--copy-region` and `--copy-credential`, as [`gidx serve`](#gidx-serve) does.
 
 ### gidx mcp
 
