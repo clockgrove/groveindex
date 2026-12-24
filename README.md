@@ -498,7 +498,7 @@ Parakeet TDT 0.6B v3 by NVIDIA, licensed under CC BY 4.0 (https://creativecommon
 
 Setup also installs FFmpeg (46 to 83 MB, by platform) and a headless browser (221 to 339 MB): about 2.3 GB in all, or 4.6 GB with Whisper. [Command line](docs/cli.md#gidx-setup) lists each piece and where it downloads from.
 
-- Node 26 or later, on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
+- Node 26 or later (on an older one `gidx` says so and exits), on Linux, macOS on Apple silicon, and Windows: the platforms LanceDB and the ONNX runtime build for. On an Intel Mac, `gidx setup` refuses with `platform_unsupported`.
 - FFmpeg, for audio other than WAV and for video: installed by `gidx setup`, unless one is on `PATH` or named.
 - A browser for web pages: the headless shell `gidx setup` installs, or the one `--channel`, `--connect` or `--cdp` chooses.
 

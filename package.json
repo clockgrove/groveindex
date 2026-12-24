@@ -9,7 +9,7 @@
   },
   "type": "module",
   "bin": {
-    "gidx": "./src/cli.ts"
+    "gidx": "./src/gidx.ts"
   },
   "exports": {
     ".": "./src/index.ts",
@@ -25,7 +25,7 @@
   "publishConfig": {
     "access": "public",
     "bin": {
-      "gidx": "./dist/cli.js"
+      "gidx": "./dist/gidx.js"
     },
     "exports": {
       ".": {
