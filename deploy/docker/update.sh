@@ -8,39 +8,106 @@
 set -eu
 cd "$(dirname "$0")"
 
+flag=/run/groveindex/next
+lock=.update.lock
+phase=before
+
+say() { echo "$*" >&2; }
 compose() { docker compose --profile update "$@"; }
 in_proxy() { compose exec -T proxy "$@"; }
-start() { compose up --detach --no-deps --wait "$1"; }
-logs() { compose logs --no-log-prefix --tail 20 "$1" >&2; }
+container() { compose ps --all --quiet "$1" | head -n 1; }
 
-# Waits until the proxy has an answer to every request it gave this server.
-answered() {
-  while in_proxy wget -qO- http://127.0.0.1:2019/reverse_proxy/upstreams |
-    grep -Eq "\"address\":\"$1:7700\",\"num_requests\":[1-9]"; do sleep 1; done
+# The folder or volume of a server's index, and which index in it.
+place() {
+  docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}
+{{range .Config.Env}}{{println .}}{{end}}' "$1" | grep -E '^/|^GROVEINDEX_(STORE|COLLECTION)=.' | sort
 }
 
-remove_next() { compose rm --stop --force groveindex-next; }
+# Starts a server with what .env says now, and waits until it is ready. It must open the index of
+# the other server, which answers meanwhile.
+start() {
+  compose create "$1" || return 1
+  new=$(container "$1")
+  old=$(container "$2")
+  if [ -n "$old" ] && [ "$(place "$new")" != "$(place "$old")" ]; then
+    say "GROVEINDEX_DATA, GROVEINDEX_STORE or GROVEINDEX_COLLECTION in .env names another index."
+    say "An update keeps the index. docs/deploy.md says how to move one to another disk."
+    return 1
+  fi
+  # The start period in nanoseconds, then three failed checks 30 s apart.
+  period=$(docker inspect --format '{{printf "%d" .Config.Healthcheck.StartPeriod}}' "$new") || return 1
+  if ! compose up --detach --no-deps --wait --wait-timeout $((period / 1000000000 + 120)) "$1"; then
+    compose logs --no-log-prefix --tail 20 "$1" >&2
+    return 1
+  fi
+}
 
-# Set already when an earlier update was interrupted after the switch: this one goes on from there.
-if ! in_proxy test -e /run/groveindex/next; then
-  trap remove_next EXIT
-  trap 'exit 1' HUP INT TERM
-  if ! start groveindex-next; then
-    logs groveindex-next
-    echo "The new version did not get ready. Nothing changed: the server before it goes on answering." >&2
+# Waits until the proxy has an answer to every request it gave this server. Fails when the proxy
+# does not say.
+answered() {
+  while :; do
+    upstreams=$(in_proxy wget -qO- http://127.0.0.1:2019/reverse_proxy/upstreams) || return 1
+    case $upstreams in
+      *"\"address\":\"$1:7700\",\"num_requests\":"[1-9]*) sleep 1 ;;
+      *) return 0 ;;
+    esac
+  done
+}
+
+# The requests go to the first server before the second one goes.
+remove_next() {
+  in_proxy rm -f $flag || true
+  answered groveindex-next || true
+  compose rm --stop --force groveindex-next
+}
+
+leave() {
+  code=$?
+  trap '' HUP INT TERM
+  if [ $phase = starting ]; then remove_next || true; fi
+  if [ $phase = switched ]; then
+    say "The update is not finished: the second server answers. Run this again to finish it."
+  fi
+  rm -f $lock
+  exit $code
+}
+
+# One update at a time. The lock names the process that holds it, so a killed one's is taken over.
+if ! ln -s $$ $lock 2>/dev/null; then
+  holder=$(readlink $lock || true)
+  if [ -n "$holder" ] && ps -p "$holder" >/dev/null 2>&1; then
+    say "Another update runs, as process $holder. If that is another program, delete $lock."
     exit 1
   fi
-  in_proxy touch /run/groveindex/next
-  trap - EXIT HUP INT TERM
+  rm -f $lock
+  ln -s $$ $lock
+fi
+trap leave EXIT
+trap 'exit 1' HUP INT TERM
+
+# An earlier update was interrupted after the switch. This one goes on from there when the second
+# server still answers, and begins again when it does not.
+if in_proxy test -e $flag; then
+  next=$(container groveindex-next)
+  if [ -n "$next" ] && [ "$(docker inspect --format '{{.State.Health.Status}}' "$next")" = healthy ]; then
+    phase=switched
+  else
+    remove_next
+  fi
+fi
+
+if [ $phase = before ]; then
+  phase=starting
+  if ! start groveindex-next groveindex; then
+    say "The new version did not get ready. Nothing changed: the server before it goes on answering."
+    exit 1
+  fi
+  in_proxy touch $flag
+  phase=switched
 fi
 
 answered groveindex
-if ! start groveindex; then
-  logs groveindex
-  echo "The second server goes on answering. Correct .env, then run this again." >&2
-  exit 1
-fi
-in_proxy rm /run/groveindex/next
-answered groveindex-next
+start groveindex groveindex-next
 remove_next
+phase=done
 echo "Updated."

@@ -417,9 +417,15 @@ export class LocalIndex implements Index {
       async () =>
         this.spaces.every((space) => space.ready?.() ?? true) &&
         ((await this.store.ready?.()) ?? false) &&
-        // An index of a format this version cannot read fails here, as every request would.
-        (await this.store.format?.(), true),
+        (await this.usable()),
     );
+  }
+
+  /** Fails as every request would on an index of another format, or built by other embedders. */
+  private async usable(): Promise<true> {
+    await this.store.format?.();
+    await this.engine.assertSameEmbedder();
+    return true;
   }
 
   collections(options?: ReadOptions): Promise<CollectionInfo[]> {

@@ -58,7 +58,7 @@ Recordings are taken to be in English by default. The default speech model also 
 
 ## On a Docker host
 
-The recipe in [`deploy/docker`](https://github.com/clockgrove/groveindex/tree/main/deploy/docker) runs the image behind Caddy, which obtains and renews the TLS certificate. Point a DNS name at the host, open ports 80 and 443, then:
+The recipe in [`deploy/docker`](https://github.com/clockgrove/groveindex/tree/main/deploy/docker) runs the image behind Caddy, which obtains and renews the TLS certificate. It needs Docker Engine 25 or later with the Compose plugin. Point a DNS name at the host, open ports 80 and 443, then:
 
 ```sh
 cp .env.example .env   # then set the domain, the keys and any embedder
@@ -94,18 +94,30 @@ Searches and saves go on during the update:
 
 A search never waits for a server to start. A save can wait while the other server finishes its step. A document that a stopping server does not finish within 30 seconds is indexed again by the other one. With the index in a bucket, a save can fail with `store_locked` until the other server has stopped; send it again.
 
-A new version that does not get ready gets no request. The script shows its last log lines, removes it and ends with an error, while the server before it goes on answering. That is the case when the server exits, when its models do not load, and when it cannot read the [index format](concepts.md#index-format). A server has 10 minutes to load its models; set `GROVEINDEX_START_PERIOD` for longer, such as `20m`.
+A new version that does not get ready gets no request. The script shows its last log lines, removes it and ends with an error, while the server before it goes on answering. That is the case when the server exits, when its models do not load, when it cannot read the [index format](concepts.md#index-format), and when it [uses another embedder](#change-the-embedder) than the index was built with. A server has 10 minutes to get ready before the script gives it up; set `GROVEINDEX_START_PERIOD` to change that, such as `20m`.
 
 - **To go back**, name the old image in `.env` and run the script again. This works while both versions read the same index format. The release's notes say when an index must be rebuilt.
-- **After an interrupted update**, run the script again. It goes on from where it was.
+- **After an interrupted update**, run the script again: the second server may still be the one that answers. The script goes on from there.
+- **After a restart of the machine during an update**, the first server alone answers. It runs the old version or the new one, or does not run at all if the restart came while it was being replaced. Run the script again then too.
+- **The index stays the same.** The script refuses a changed `GROVEINDEX_DATA`, `GROVEINDEX_STORE` or `GROVEINDEX_COLLECTION`.
 - **The machine needs memory for two servers** during an update.
 - **The proxy's settings**, the domain and the ports, need `docker compose up --detach --wait`. That command also applies a new image, but nothing answers until the new server is ready.
+
+### Change the embedder
+
+An index holds the vectors of the embedders it was built with. A server with another embedder, or with one more space, is not ready, so `update.sh` refuses it. A release that changes a default model does the same; its notes say so. To change it on purpose, set it in `.env` and start the server without waiting for it to be ready:
+
+```sh
+docker compose up --detach --no-deps groveindex
+```
+
+Then send all documents again in a [`sync`](server.md#sync-modes) with `rebuild: true`. Searches fail with `embedder_changed` until then.
 
 ### Make the disk or the machine bigger
 
 The index, the disk and the machine are separate: either can grow, and the index stays.
 
-**The disk.** Keep the index on a volume of its own, which most providers can enlarge while it is in use. Mount it, for example at `/mnt/index`, and give the server a folder on it before the first start:
+**The disk.** Keep the index on a volume of its own, which most providers can enlarge while it is in use. Mount it, for example at `/mnt/index`, and list it in `/etc/fstab`, so that it is mounted before Docker starts after a restart. Give the server a folder on it before the first start:
 
 ```sh
 sudo install --directory --owner 10001 /mnt/index/data
@@ -121,7 +133,7 @@ sudo xfs_growfs /mnt/index       # XFS
 
 If the volume has a partition table, enlarge the partition first, with `sudo growpart /dev/sdb 1`. The server sees the new space at once and needs no restart. Some providers want the volume unmounted first: run `docker compose stop groveindex` before, and `docker compose up --detach --wait` after. A volume cannot be made smaller.
 
-To move an index from the `index` volume to such a folder, stop the server and copy it. The volume's name starts with the name of the recipe's folder, here `docker`; `docker volume ls` shows it.
+To move an index from the `index` volume to such a folder, finish an interrupted update first by running `./update.sh` again. Then stop the server and copy the index. The volume's name starts with the name of the recipe's folder, here `docker`; `docker volume ls` shows it.
 
 ```sh
 docker compose stop groveindex
@@ -129,6 +141,12 @@ sudo mkdir -p /mnt/index/data
 sudo cp -a "$(docker volume inspect --format '{{.Mountpoint}}' docker_index)/." /mnt/index/data/
 echo "GROVEINDEX_DATA=/mnt/index/data" >> .env
 docker compose up --detach --wait
+```
+
+The old volume still holds every document. Once the server answers from the new place, delete it:
+
+```sh
+docker volume rm docker_index
 ```
 
 **The machine.** Run `docker compose stop`, change the machine's size at the provider, start it, and run `docker compose up --detach --wait`. The server reads the memory and the processors it has at each start, and [sizes its caches](operations.md#memory) to them. Nothing answers while the machine is off.
@@ -263,7 +281,7 @@ An image is named by its version and its digest. The version says which release 
 
 4. **[Verify it](#verify-an-image).**
 5. **Name it and start it.**
-   - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run `docker compose up --detach --wait`.
+   - On a Docker host, set `GROVEINDEX_IMAGE` in `.env` to `ghcr.io/clockgrove/groveindex:<version>@sha256:<digest>` and run [`./update.sh`](#update-without-a-gap).
    - On Cloudflare, set the version and digest of both images in the template's `Dockerfile` and run `npx wrangler deploy --secrets-file secrets.env`.
 6. **[Check it](#check-it).**
 

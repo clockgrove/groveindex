@@ -85,6 +85,13 @@ jobs:
           docker compose up --detach --wait --wait-timeout 120
           GROVEINDEX_API_KEY=$secret node ../../src/cli.ts --server https://localhost:8443 find "red lantern" --json | grep -F doc:lantern
           docker compose exec -T groveindex ls /data/ledger.db
+          docker volume rm docker_index
+
+          # An update keeps the index: another place for it is refused.
+          sed -i 's|^GROVEINDEX_DATA=.*|GROVEINDEX_DATA=/mnt/index/other|' .env
+          sudo install --directory --owner 10001 /mnt/index/other
+          if ./update.sh; then exit 1; fi
+          docker compose exec -T groveindex ls /data/ledger.db
 
       - name: Show the servers' logs
         if: failure()

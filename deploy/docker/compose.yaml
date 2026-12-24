@@ -39,7 +39,7 @@ services:
     restart: unless-stopped
 
   # Runs only during an update, on the same index. A new version that cannot start is given up, and
-  # after a restart of the machine `groveindex` alone answers.
+  # a restart of the machine does not start this one again.
   groveindex-next:
     <<: *server
     profiles: [update]
