@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { setTimeout } from "node:timers/promises";
-import { connect, Index } from "@lancedb/lancedb";
+import { connect, Index, VectorQuery } from "@lancedb/lancedb";
 import { rankedLists } from "../src/find.ts";
 import { LanceStore, rowsTableName } from "../src/lance-store.ts";
 import type { FilterTerm, Row } from "../src/store.ts";
@@ -150,6 +150,28 @@ test("documents without a vector are added beside a vector index", {
   }
   assert.ok((await parts(SPACE)) <= 34, "small writes do not pile up in the index");
   assert.equal((await store.query({ text: "20503", limit: 5 }))[0]?.row.key, "k20503");
+});
+
+test("a search reads the nearest groups of a vector index, and all of it under a filter that keeps few rows", {
+  timeout: 120_000,
+}, async (t) => {
+  const { store, covered, nearest } = await setUp(t, "a folder");
+  await store.batch(async () => {
+    await store.upsert(rows(0, 12_000));
+    await store.optimize();
+  });
+  assert.equal(await covered(SPACE), 12_000);
+  const effort = t.mock.method(VectorQuery.prototype, "searchEffort");
+  const read = async (filter?: FilterTerm[]) => {
+    effort.mock.resetCalls();
+    assert.equal((await nearest(42, 10, filter)).length, 10);
+    return effort.mock.calls[0]?.arguments[0] as number;
+  };
+  const part = await read();
+  assert.ok(part > 0 && part < 1, "no filter");
+  // Three quarters of the rows, and one in a hundred.
+  assert.equal(await read([{ field: "release", op: ">", value: "2" }]), part);
+  assert.equal(await read([{ field: "group", op: "=", value: "77" }]), 1);
 });
 
 test("a filter that few rows match finds the nearest of them past a vector index", {
