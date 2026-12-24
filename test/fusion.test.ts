@@ -25,26 +25,26 @@ const FILES: Record<string, FixtureFile> = {
     "An old oak tree in a field in a storm.",
   ),
   "lights/lantern-a.png": file(
-    "glowing lantern hanging by a door",
+    "glowing lantern by a door",
     "Glowing lantern",
-    "A glowing lantern by a door.",
+    "A glowing lantern.",
   ),
   "lights/lantern-b.png": file(
-    "glowing lantern on a wooden porch",
+    "glowing lantern on a small wooden porch",
     "Porch lantern",
-    "A glowing lantern on a porch.",
+    "A glowing lantern on a small wooden porch.",
   ),
   "lights/lantern-c.png": file(
-    "glowing lantern carried through a cave",
+    "glowing lantern carried through a long dark cave",
     "Cave lantern",
-    "A glowing lantern in a cave.",
+    "A glowing lantern carried through a long dark cave.",
   ),
   "lights/lantern-d.png": file(
     "glowing lantern floating on a river",
     "River lantern",
     "A glowing lantern on a river.",
   ),
-  "misc/bridge.png": file("stone bridge over a river", "Stone bridge", "An old stone bridge."),
+  "misc/bridge.png": file("stone bridge over the river", "Stone bridge", "An old stone bridge."),
   "misc/crystal.png": file("blue crystal in a dark cave", "Crystal", "Blue crystals."),
 };
 const OAK = "trees/oak";
@@ -78,8 +78,9 @@ describe("two-level fusion in a single index", () => {
     const limit = Object.keys(FILES).length;
     const { hits } = await index.find({ words: "glowing lantern", like: { id: OAK }, limit });
     const top = hits.slice(0, 3).map((h) => h.id);
-    // Each input's first, then the words' second: it ties with the example's second by rank and stands higher in the other list.
-    assert.deepEqual(top, ["lights/lantern-a", "trees/oak-autumn", "lights/lantern-d"]);
+    // The words' first two and the example's near match. No two documents tie in a ranking but at 0:
+    // equal cosines can differ in their last bit from one processor to another.
+    assert.deepEqual(top, ["lights/lantern-a", "lights/lantern-d", "trees/oak-autumn"]);
     assert.equal(hits[3]?.id, OAK);
 
     for (const hit of hits) for (const s of hit.signals) assert.ok(s.rank >= 1);
