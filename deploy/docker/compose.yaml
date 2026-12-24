@@ -6,6 +6,8 @@ x-server: &server
   env_file: .env
   volumes:
     - ${GROVEINDEX_DATA:-index}:/data
+  # The server writes to the index and to /tmp only.
+  read_only: true
   tmpfs:
     - /tmp
   init: true

@@ -572,17 +572,19 @@ export class LanceStore implements Store {
   private async finishDrops(): Promise<void> {
     if (!this.layout.documents || !existsSync(join(this.dir, "ledger.db"))) return;
     const ledger = await this.bare();
-    const names = ledger.facts(DROPPING);
-    if (!names.length) return;
-    for (const name of names) {
-      this.tables.get(name)?.close();
-      this.tables.delete(name);
-      await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
-    }
-    await syncFolders(this.dir, this.dir);
-    this.db = undefined;
-    ledger.write(() => {
-      for (const name of names) ledger.fact(DROPPING + name, false);
+    if (!ledger.facts(DROPPING).length) return;
+    await this.quiet(async () => {
+      const names = ledger.facts(DROPPING);
+      for (const name of names) {
+        this.tables.get(name)?.close();
+        this.tables.delete(name);
+        await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
+      }
+      await syncFolders(this.dir, this.dir);
+      this.db = undefined;
+      ledger.write(() => {
+        for (const name of names) ledger.fact(DROPPING + name, false);
+      });
     });
   }
 
@@ -642,6 +644,8 @@ export class LanceStore implements Store {
     const { slot } = this;
     if (!slot) return;
     slot.held.release();
+    // Nothing is held while it waits.
+    slot.held = { release() {} };
     slot.held = await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs });
   }
 
@@ -1290,6 +1294,10 @@ export class LanceStore implements Store {
     const t = await this.table(name, records.length ? "write" : "modify");
     if (!t) return written();
     if (records.length) {
+      // The table is there, and from here a missing one is damage. Before the rows, or a kill
+      // after them would let a table lost later pass for an empty index. Read each time:
+      // another program may have reset it.
+      if (!ledger.facts(HAS).includes(name)) ledger.fact(HAS + name);
       // Before the first rows, so that no kill leaves rows that a search by words cannot find.
       // Rows are found outside the indexes until the upkeep takes them in.
       await this.addFields(t);
@@ -1324,8 +1332,6 @@ export class LanceStore implements Store {
     }
     // Only now: a merge that failed leaves its changes with the save.
     written();
-    // The table has a version with rows. Read each time: another program may have reset it.
-    if (records.length && !ledger.facts(HAS).includes(name)) ledger.fact(HAS + name);
   }
 
   /**
@@ -2612,13 +2618,32 @@ export class LanceStore implements Store {
   private async tendNow(): Promise<void> {
     await this.commit();
     await this.idle();
-    do await this.tend(true);
-    while (this.lostUpkeep);
+    await this.tend(true);
+    // Once more, alone, when a save won a conflict with it.
+    if (this.lostUpkeep) await this.tend(true);
   }
 
   /** Resolves once no upkeep is running. */
   async idle(): Promise<void> {
     while (this.tending) await this.tending;
+  }
+
+  /** The upkeep's wait for the step lock, which a drop of tables ends. */
+  private yielding?: AbortController;
+
+  /**
+   * Runs what closes and deletes tables with no upkeep at them: this store's has ended, and the
+   * upkeep lock keeps another program's out.
+   */
+  private async quiet<T>(work: () => Promise<T>): Promise<T> {
+    this.yielding?.abort();
+    await this.idle();
+    const turn = await lock(this.dir, "upkeep", { timeoutMs: this.lockTimeoutMs });
+    try {
+      return await work();
+    } finally {
+      turn.release();
+    }
   }
 
   /** Looks again when the oldest removal has waited long enough. Never keeps a process alive. */
@@ -2652,8 +2677,23 @@ export class LanceStore implements Store {
     const turn = tryLock(this.dir, "upkeep");
     // Another program's call does it.
     if (!turn) return;
-    // `lock` and not `tryLock`: beside steady saves a try never finds the lock free.
-    const alone = this.lostUpkeep ? await this.hold() : undefined;
+    // `lock` and not `tryLock`: beside steady saves a try never finds the lock free. It gives up
+    // when this store holds the step lock itself, or comes to need the tables to itself.
+    let alone: { release(): Promise<void> } | undefined;
+    if (this.lostUpkeep) {
+      this.yielding = new AbortController();
+      try {
+        if (this.slot) this.yielding.abort();
+        // The lock alone: finishing a reset is a step's work, and it waits for the upkeep.
+        const { signal } = this.yielding;
+        alone = this.took(await lock(this.dir, "step", { timeoutMs: this.lockTimeoutMs, signal }));
+      } catch {
+        turn.release();
+        return;
+      } finally {
+        this.yielding = undefined;
+      }
+    }
     this.upkeeping = true;
     try {
       if (behind) {
@@ -2721,11 +2761,15 @@ export class LanceStore implements Store {
     const ids = removals.map((r) => r.id);
     if (this.layout.documents) {
       const ledger = await this.ledger(true);
+      // The record names the removed documents. The names go first, and the record only once
+      // nothing of them is left beside the ledger's file: until then the erasure is not done.
+      ledger.write(() => {
+        for (const { ids: _, ...removal } of removals) ledger.erasure(removal.id, removal);
+      });
+      if (!ledger.checkpoint()) return this.tendLater();
       ledger.write(() => {
         for (const id of ids) ledger.erasure(id);
       });
-      // The record names the removed documents, and is in the ledger's file until this.
-      ledger.checkpoint();
       return;
     }
     if (ids.length) await this.deleteFrom(REMOVALS_TABLE, `id IN (${sqlList(ids)})`);
@@ -3081,19 +3125,22 @@ export class LanceStore implements Store {
         ids.filter((id) => !kept.has(id)),
       );
     }
+    // Early, and it may be refused: the one that counts follows the erasure's record.
     ledger.checkpoint();
   }
 
   /** Deletes the queue files from before `cutoff` that no waiting work names. */
   private async sweepQueue(cutoff: number): Promise<void> {
+    // A file is written before the ledger names it, so a new one is never a stray, whatever the
+    // caller's hurry. What a removed document was sent in went when its work was settled.
+    const before = Math.min(cutoff, Date.now() - KEEP_VERSIONS_MS);
     const named = new Set((await this.ledger())?.files() ?? []);
     const folder = join(this.dir, QUEUE_FOLDER);
     for (const name of await readdir(folder).catch(() => [])) {
       if (named.has(name)) continue;
       const found = await stat(join(folder, name)).catch(() => undefined);
-      if (found && found.mtimeMs < cutoff) await rm(join(folder, name), { force: true });
+      if (found && found.mtimeMs < before) await rm(join(folder, name), { force: true });
     }
-    (await this.ledger())?.checkpoint();
   }
 
   /** Every table but the format record, those of other declared fields and embedders included. */
@@ -3249,6 +3296,11 @@ export class LanceStore implements Store {
     for (const name of await this.documentTables())
       if (name !== this.layout.rowsName)
         await (await this.table(name, "modify"))?.delete(`key = ${sqlString(EMBEDDERS_KEY)}`);
+    if (this.layout.documents) return this.quiet(() => this.drop(names));
+    await this.drop(names);
+  }
+
+  private async drop(names: string[]): Promise<void> {
     // In the ledger first: a reset that is killed in a drop is finished by the next step.
     const ledger = this.layout.documents ? await this.ledger() : undefined;
     ledger?.write(() => {
@@ -3315,16 +3367,19 @@ export class LanceStore implements Store {
       for (const name of drop) ledger.fact(DROPPING + name);
     });
     if (drop.size === 0) return;
-    for (const name of drop) {
-      this.tables.get(name)?.close();
-      this.tables.delete(name);
-      await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
-    }
-    await syncFolders(this.dir, this.dir);
-    ledger?.write(() => {
-      for (const name of drop) ledger.fact(DROPPING + name, false);
-    });
-    this.db = undefined;
+    const remove = async () => {
+      for (const name of drop) {
+        this.tables.get(name)?.close();
+        this.tables.delete(name);
+        await rm(join(this.dir, `${name}.lance`), { recursive: true, force: true });
+      }
+      await syncFolders(this.dir, this.dir);
+      ledger?.write(() => {
+        for (const name of drop) ledger.fact(DROPPING + name, false);
+      });
+      this.db = undefined;
+    };
+    await (this.layout.documents ? this.quiet(remove) : remove());
   }
 
   /** Reads all of a table and its indexes. */

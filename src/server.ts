@@ -128,7 +128,7 @@ export interface GroveIndexServer {
 const rules = {
   warm: "metadata",
   find: "row",
-  rank: "row",
+  outliers: "row",
   get: "row",
   list: "row",
   media: "row",
@@ -686,8 +686,8 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
             vector: await index.exampleVector(example, space, { ...options, embedQuery, filter }),
           });
         }
-        case "rank":
-          return c.json(await index.rank(request));
+        case "outliers":
+          return c.json(await index.outliers(request));
       }
     });
   };

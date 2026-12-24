@@ -80,7 +80,9 @@ export async function localTextEmbedder({
   }
   const key = keyEnv === undefined ? undefined : process.env[keyEnv];
   if (keyEnv !== undefined && !key?.trim()) {
-    throw new GroveIndexError("credential_missing", `The text endpoint needs a key in ${keyEnv}.`);
+    throw new GroveIndexError("credential_missing", `The text endpoint needs a key in ${keyEnv}.`, {
+      details: { keyEnv },
+    });
   }
   const { createOpenAI } = await loadPeer<typeof import("@ai-sdk/openai")>("@ai-sdk/openai");
   const endpoint = createOpenAI({

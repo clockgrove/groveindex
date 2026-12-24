@@ -153,15 +153,22 @@ describe("a GroveIndex server over loopback HTTP", () => {
     const inner = await local("project");
     const calls: string[] = [];
     const spy = Object.fromEntries(
-      ["describe", "status", "sync", "pending", "heldViews", "find", "exampleVector", "rank"].map(
-        (m) => [
-          m,
-          (...args: unknown[]) => {
-            calls.push(m);
-            return (inner as unknown as Record<string, (...a: unknown[]) => unknown>)[m]?.(...args);
-          },
-        ],
-      ),
+      [
+        "describe",
+        "status",
+        "sync",
+        "pending",
+        "heldViews",
+        "find",
+        "exampleVector",
+        "outliers",
+      ].map((m) => [
+        m,
+        (...args: unknown[]) => {
+          calls.push(m);
+          return (inner as unknown as Record<string, (...a: unknown[]) => unknown>)[m]?.(...args);
+        },
+      ]),
     ) as unknown as Index;
     const { url } = await serve(spy);
     calls.length = 0;

@@ -77,8 +77,8 @@ interface Globals extends SurfaceOptions {
   frameEvery?: number;
   embedderKeyEnv?: string;
   embedderProfile?: string;
-  dimension?: string;
-  region?: string;
+  embedderDimension?: string;
+  embedderRegion?: string;
   textUrl?: string;
   textModel?: string;
   textKeyEnv?: string;
@@ -376,9 +376,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     process.once("SIGTERM", resolve);
   });
   io.stdout(
-    o.json
-      ? `${JSON.stringify({ url: server.url })}\n`
-      : `GroveIndex server at ${server.url}\nThe server is a preview: its API can change in any minor release.\n`,
+    o.json ? `${JSON.stringify({ url: server.url })}\n` : `GroveIndex server at ${server.url}\n`,
   );
   for (const line of early) io.stdout(`${line}\n`);
   early = undefined;
@@ -389,7 +387,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   await server.close();
 }
 
-/** One hit from a file or stdin: as `gidx public --json` prints it, or as find_public returns it (text under `shared`). */
+/** One hit from a file or stdin: as `gidx find-public --json` prints it, or as find_public returns it (text under `shared`). */
 async function hitFromFile(file: string): Promise<PublicHit> {
   let text: string;
   try {
@@ -406,7 +404,7 @@ async function hitFromFile(file: string): Promise<PublicHit> {
   } catch {
     throw invalid(
       `"${file}" is not JSON.`,
-      "Give one element of `hits` from `gidx public --json`.",
+      "Give one element of `hits` from `gidx find-public --json`.",
     );
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -444,7 +442,11 @@ export function build(io: Io): Command {
     .option("--index <dir>", "the local index's folder (default <folder>/.gidx)")
     .option("--collection <name>", 'the collection\'s name (default "default")')
     .option("--server <url>", "use the GroveIndex server at this URL")
-    .option("--key-env <name>", "environment variable holding the API key", DEFAULT_KEY_VARIABLE)
+    .option(
+      "--server-key-env <name>",
+      "environment variable holding the API key",
+      DEFAULT_KEY_VARIABLE,
+    )
     .option("--models <dir>", "where the model is kept")
     .addOption(
       new Option("--device <mode>", "local inference device (default auto)")
@@ -466,8 +468,8 @@ export function build(io: Io): Command {
     )
     .option("--embedder-key-env <name>", "environment variable holding the hosted embedder's key")
     .option("--embedder-profile <name>", "the AWS profile for a bedrock embedder")
-    .option("--dimension <n>", "the hosted embedder's vector dimension")
-    .option("--region <region>", "the hosted embedder's region")
+    .option("--embedder-dimension <n>", "the hosted embedder's vector dimension")
+    .option("--embedder-region <region>", "the hosted embedder's region")
     .option(
       "--space <name>",
       "a hosted text space beside the image-text one: <route>/<vendor>/<model>",
@@ -634,8 +636,8 @@ export function build(io: Io): Command {
         name,
         ["--embedder-key-env", g.embedderKeyEnv],
         ["--embedder-profile", g.embedderProfile],
-        ["--dimension", g.dimension],
-        g.region,
+        ["--embedder-dimension", g.embedderDimension],
+        g.embedderRegion,
         g.allowRetention,
       );
     }
@@ -691,7 +693,11 @@ export function build(io: Io): Command {
 
   newKey("keys", "manage API keys")
     .description("print a bearer key and its server entry as JSON")
-    .option("--scope <scope>", "read or write", "read")
+    .addOption(
+      new Option("--scope <scope>", "what the key may do")
+        .choices(["read", "write"])
+        .default("read"),
+    )
     .option("--label <text>", "configuration label", "")
     .action((o: Restrictions & { scope: "read" | "write"; label: string }) => {
       const generated = createKey({ scope: o.scope, label: o.label, ...restrictions(o) });
@@ -724,8 +730,8 @@ export function build(io: Io): Command {
   sub("token")
     .description("mint a signed read token offline as JSON")
     .requiredOption("--private-key <file>", "Ed25519 private key PEM")
-    .requiredOption("--kid <id>", "signing key id")
-    .requiredOption("--exp <seconds>", "token expiry in Unix seconds")
+    .requiredOption("--key-id <id>", "the keyId of the signing key's entry")
+    .requiredOption("--expires-at <seconds>", "token expiry in Unix seconds")
     .option("--collections <names>", "comma-separated collection names")
     .option("--filter <json>", "array of structured filter terms")
     .option("--sub <id>", "opaque user id")
@@ -733,8 +739,8 @@ export function build(io: Io): Command {
     .action(
       async (o: {
         privateKey: string;
-        kid: string;
-        exp: string;
+        keyId: string;
+        expiresAt: string;
         collections?: string;
         filter?: string;
         sub?: string;
@@ -745,8 +751,8 @@ export function build(io: Io): Command {
         });
         const token = await mintToken({
           privateKey: key,
-          keyId: o.kid,
-          expiresAt: parseCount("--exp", o.exp),
+          keyId: o.keyId,
+          expiresAt: parseCount("--expires-at", o.expiresAt),
           collections: o.collections?.split(","),
           filter: parseJsonOption("--filter", o.filter),
           sub: o.sub,
@@ -1245,7 +1251,7 @@ export function build(io: Io): Command {
       },
     );
 
-  sub("public")
+  sub("find-public")
     .description(
       "search public images, sounds and videos by words, ranked here; keyed and paid providers only when named with --provider",
     )
@@ -1321,13 +1327,13 @@ export function build(io: Io): Command {
       },
     );
 
-  sub("save")
+  sub("save-public")
     .description(
       "copy a public hit into the folder with its licence and attribution, then index it",
     )
     .argument(
       "<hit>",
-      "a JSON file holding one hit as `gidx public --json` prints it, or - for stdin",
+      "a JSON file holding one hit as `gidx find-public --json` prints it, or - for stdin",
     )
     .action(async (file: string, _o, cmd: Command) => {
       const g = globals(cmd);
@@ -1344,14 +1350,14 @@ export function build(io: Io): Command {
       );
     });
 
-  sub("rank")
+  sub("outliers")
     .description("rank documents by distance from the rest, most distant first")
     .argument("<ids...>", "document ids")
     .action(async (ids: string[], _o, cmd: Command) => {
       const g = globals(cmd);
       const index = await openSurfaceIndex(g, { readOnly: true });
       try {
-        const r = await index.rank({ ids });
+        const r = await index.outliers({ ids });
         print(g, r, r.ranking.map((x) => `${x.id}  ${x.distance.toFixed(4)}`).join("\n"));
       } finally {
         await closeIndex(index);
@@ -1483,7 +1489,7 @@ export function build(io: Io): Command {
       if (spec !== undefined) {
         collections = await listCollections(spec);
       } else if (g.server !== undefined) {
-        const client = new GroveIndexClient({ url: g.server, key: serverKey(g.keyEnv) });
+        const client = new GroveIndexClient({ url: g.server, key: serverKey(g.serverKeyEnv) });
         collections = await client.collections();
       } else {
         collections = await listCollections({ dir: g.index ?? join(g.folder, ".gidx") });
@@ -1503,11 +1509,7 @@ export function build(io: Io): Command {
     },
   );
 
-  withStore(
-    sub("serve").description(
-      "serve a folder or object store over HTTP (preview: its API can change in any minor release)",
-    ),
-  )
+  withStore(sub("serve").description("serve a folder or object store over HTTP"))
     .option("--config <file>", "server JSON with keys and optional signingKeys")
     .option("--config-json <json>", "the same JSON itself, to pass as a secret in the environment")
     .option(
@@ -1617,7 +1619,9 @@ export async function main(
       e instanceof GroveIndexError
         ? e
         : e instanceof CommanderError
-          ? new GroveIndexError("invalid_input", e.message.replace(/^error: /, ""))
+          ? e.code === "commander.help"
+            ? invalid("Give a command.", "Add --help to list them.")
+            : new GroveIndexError("invalid_input", e.message.replace(/^error: /, ""))
           : null;
     const code = err?.code ?? "internal";
     const message = err?.message ?? (e instanceof Error ? e.message : String(e));

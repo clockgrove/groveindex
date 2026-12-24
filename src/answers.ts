@@ -11,7 +11,7 @@ import type {
   PatchResult,
   PendingResult,
   PutResult,
-  RankResult,
+  OutliersResult,
   RemoveResult,
   StoredDocument,
   SyncResult,
@@ -281,10 +281,10 @@ export const ANSWERS = {
   "held-views": z.object({ views: z.array(z.string()) }) as z.ZodType<HeldViewsResult>,
   find,
   "example-vector": z.object({ vector: z.array(z.number()).nullable() }),
-  rank: z.object({
+  outliers: z.object({
     members: count,
     ranking: z.array(z.object({ id: z.string(), distance: z.number() })),
-  }) as z.ZodType<RankResult>,
+  }) as z.ZodType<OutliersResult>,
   get: stored
     .extend({
       text: z

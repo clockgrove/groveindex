@@ -9,7 +9,7 @@ import type {
   HeldViewsRequest,
   PutDocument,
   PutOptions,
-  RankRequest,
+  OutliersRequest,
   StatusOptions,
   SyncRequest,
 } from "./contract.ts";
@@ -158,7 +158,10 @@ const exampleVector = z.strictObject({
   embedQuery: z.boolean().optional(),
 });
 const read = findQuery.pick({ where: true, filter: true }).extend(budget);
-const rank = z.strictObject({ ids: z.array(z.string()), filter: z.array(filterTerm).optional() });
+const outliers = z.strictObject({
+  ids: z.array(z.string()),
+  filter: z.array(filterTerm).optional(),
+});
 
 /** A document put over the wire: the server reads no path, so it has no `file`. */
 export const putDocument = z
@@ -222,7 +225,7 @@ export interface RequestBodies {
     embedQuery?: boolean;
     filter?: FilterTerm[];
   };
-  rank: RankRequest;
+  outliers: OutliersRequest;
   get: GetRequest;
   list: ListRequest;
   media: Budget & { sha256: string; filter?: FilterTerm[] };
@@ -252,7 +255,7 @@ export const REQUEST_SCHEMAS: { [K in Operation]: z.ZodType<RequestBodies[K]> } 
   "held-views": heldViews.extend(budget),
   find: findQuery.extend(budget),
   "example-vector": exampleVector.extend(budget),
-  rank: rank.extend(budget),
+  outliers: outliers.extend(budget),
   get: read.extend({
     id: z.string(),
     text: z

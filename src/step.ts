@@ -1133,7 +1133,9 @@ export class FolderSaves {
           rewrittenAt: 0,
           vectors: [],
           media: [],
-          unused: false,
+          // The spans of a long one that were embedded while it waited are in the vector cache.
+          unused: true,
+          unusedIn: [tree],
           ids: { [tree]: waited.map((row) => row.id) },
         } satisfies Removal);
       }
