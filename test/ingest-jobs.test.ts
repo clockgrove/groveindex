@@ -326,6 +326,7 @@ it("indexes the last good version when a later one fails", async (t) => {
 
 /** Each write to a bucket takes seconds here. */
 const daily = !process.env.GROVEINDEX_TEST_PROOFS && "run daily; set GROVEINDEX_TEST_PROOFS=1";
+// "folder" is a bucket's tables and queue kept in a folder, where each write is quick.
 for (const place of ["folder", "bucket"] as const) {
   const o = { timeout: 120_000, skip: place === "bucket" && daily };
   it(`never writes a version in a ${place} that a later one replaces`, o, async (t) => {

@@ -30,7 +30,16 @@ async function setup(t: TestContext) {
     await cleanup(dir);
   });
   const open = async (o: Partial<LocalIndexOptions> = {}) => {
-    const index = await LocalIndex.open({ dir, embedder: new CountingEmbedder(), fields, ...o });
+    // A bucket's tables and queue, kept in a folder where each write is quick.
+    const embedder = o.embedder ?? new CountingEmbedder();
+    const store =
+      o.store ??
+      (await LanceStore.open(dir, {
+        embedders: [embedder as CountingEmbedder],
+        fields,
+        bucketTables: true,
+      }));
+    const index = await LocalIndex.open({ dir, fields, ...o, embedder, store });
     indexes.push(index);
     // A pause can leave a claim that has to run out first.
     const jobs = await index.jobs({ claimMs: 3_000 });

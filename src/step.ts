@@ -583,7 +583,9 @@ export class FolderSaves {
     );
     const queued = await this.queue(works, undefined, undefined, at);
     if (!queued) return;
-    const made = await this.settle(queued.job, queued.seqs);
+    // A change behind a paused job's write of its document stays in the ledger, and is made in
+    // its turn once that job goes on.
+    const made = await this.settle(queued.job, queued.seqs, false);
     return made.filter((result) => result !== "unchanged").length;
   }
 
@@ -639,9 +641,14 @@ export class FolderSaves {
   /**
    * Runs steps until these documents have left the queue, its own first. While another program
    * holds the lock it may do them. Past the lock's timeout this takes back what still waits and
-   * fails with `store_locked`; what was done meanwhile is a success.
+   * fails with `store_locked`; what was done meanwhile is a success. When nothing can be done
+   * for them now, a caller that is not `patient` leaves them waiting.
    */
-  private async settle(job: string, seqs: number[]): Promise<(Made | "unchanged" | undefined)[]> {
+  private async settle(
+    job: string,
+    seqs: number[],
+    patient = true,
+  ): Promise<(Made | "unchanged" | undefined)[]> {
     const ledger = await this.ledger();
     const waiting = () => {
       const states = ledger.states(seqs);
@@ -652,6 +659,7 @@ export class FolderSaves {
       for (let left = waiting(); left.length; left = waiting()) {
         const worked = (await this.step({ only: left })) || (await this.step());
         if (worked) idleSince = undefined;
+        else if (!patient) break;
         else {
           // What holds them up is not this program's to do: a paused job's earlier write.
           idleSince ??= performance.now();
@@ -679,7 +687,7 @@ export class FolderSaves {
       this.results.delete(seq);
       this.prepared.delete(seq);
       this.waited.delete(seq);
-      return result;
+      return states.get(seq) === "waiting" ? "unchanged" : result;
     });
     for (const [i, seq] of seqs.entries()) {
       const result = results[i];
