@@ -384,7 +384,10 @@ export class LocalIndex implements Index {
     const { signal } = this.closing;
     if (signal.aborted) throw wasClosed();
     const mark = {};
-    const running = within.run(mark, () => endedBy(signal, work));
+    // A refresh of a store that cannot take its record of the last one back is not cut short.
+    const running = within.run(mark, () =>
+      this.store.clearBuiltFrom ? endedBy(signal, work) : work(),
+    );
     this.calls.set(mark, running);
     try {
       return await running;
