@@ -171,6 +171,12 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 3.1194.0
         version: 3.1194.0
+      '@aws-sdk/lib-storage':
+        specifier: 3.1194.0
+        version: 3.1194.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: 3.1194.0
+        version: 3.1194.0
       '@clockgrove/groveconvert':
         specifier: ^1.8.1
         version: 1.8.1(@huggingface/transformers@4.3.2(@types/node@24.19.5))(@mistralai/mistralai@4.2.0(@aws-sdk/client-s3@3.1194.0)(@opentelemetry/api@1.10.0)(supports-color@7.2.0))(ai@7.1.1(zod@4.6.7))(sherpa-onnx-node@2.0.4)(supports-color@7.2.0)
@@ -262,12 +268,6 @@ importers:
       '@aws-sdk/credential-provider-ini':
         specifier: 3.974.2
         version: 3.974.2
-      '@aws-sdk/lib-storage':
-        specifier: 3.1194.0
-        version: 3.1194.0
-      '@aws-sdk/s3-request-presigner':
-        specifier: 3.1194.0
-        version: 3.1194.0
       '@biomejs/biome':
         specifier: 2.6.11
         version: 2.6.11
