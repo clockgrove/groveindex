@@ -106,7 +106,7 @@ test("answered splits the questions by document and counts the right document's 
 
 test("every question of the document bench quotes its answer", async () => {
   const { queries } = await corpus();
-  assert.equal(queries.length, 200);
+  assert.equal(queries.length, 335);
   for (const { query, answers } of queries)
     for (const { quotes } of answers) assert.ok(quotes?.length && quotes.every(Boolean), query);
 });

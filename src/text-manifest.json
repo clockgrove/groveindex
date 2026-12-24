@@ -1,30 +1,33 @@
 {
-  "id": "all-MiniLM-L6-v2",
-  "repo": "Xenova/all-MiniLM-L6-v2",
-  "revision": "751bff37182d3f1213fa05d7196b954e230abad9",
+  "id": "bekko-embedding-v1-a25m",
+  "repo": "hotchpotch/bekko-embedding-v1-a25m",
+  "revision": "44f0b8af0f487acd0ccf1a7cb7ae7a29a6dfc09c",
   "dimension": 384,
+  "dtype": {
+    "model": "fp32"
+  },
   "primaryBase": "https://huggingface.co",
-  "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-all-MiniLM-L6-v2",
+  "mirrorBase": "https://github.com/clockgrove/groveindex/releases/download/models-bekko-embedding-v1-a25m",
   "files": [
     {
       "path": "config.json",
-      "sha256": "7135149f7cffa1a573466c6e4d8423ed73b62fd2332c575bf738a0d033f70df7",
-      "bytes": 650
+      "sha256": "1719a7afae7032fd3b1320af2673740a17ac5fa7e6a12bb5b09e2611bfe8305a",
+      "bytes": 1749
     },
     {
       "path": "tokenizer.json",
-      "sha256": "da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0",
-      "bytes": 711661
+      "sha256": "8bd47075711f75a143d1b78e01a41cc65c1c591b00d3cfeffc23db07adce1392",
+      "bytes": 34363442
     },
     {
       "path": "tokenizer_config.json",
-      "sha256": "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3",
-      "bytes": 366
+      "sha256": "2ee40d1066ac855e1ea38ac422dbe1f3ddf84c9d415e79272adce569668f3de4",
+      "bytes": 46634
     },
     {
-      "path": "onnx/model_quantized.onnx",
-      "sha256": "afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1",
-      "bytes": 22972370
+      "path": "onnx/model.onnx",
+      "sha256": "d676a3d4f769e63de4bf6778068761eced1721f29b1b6909e94b3f9544e2edd3",
+      "bytes": 199300251
     }
   ]
 }

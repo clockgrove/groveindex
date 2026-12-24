@@ -171,7 +171,7 @@ it("takes no document too large for its memory", async (t) => {
   });
   for (const job of [false, true]) {
     const put = async (bytes: number) => {
-      const response = await fetch(`${server.url}/v1/indexes/default/put`, {
+      const response = await fetch(`${server.url}/v1/collections/default/put`, {
         method: "POST",
         headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
         body: JSON.stringify({ documents: [{ id: "a", markdown: "a ".repeat(bytes / 2) }], job }),

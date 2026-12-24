@@ -16,6 +16,7 @@ import {
   type IndexStatus,
   type IngestJobStatus,
   type PutDocument,
+  type ServerRun,
   type SourceSyncResult,
   waitForJob,
 } from "./contract.ts";
@@ -284,6 +285,23 @@ interface ServeFlags extends BlobFlags, StoreFlags {
   cacheLimit?: string;
   bodyBudget?: string;
   stopTimeout?: string;
+  restarts?: string;
+  wantedRegion?: string;
+}
+
+/** What this server knows of its own run. Cloudflare names its region and location to each Container. */
+function ownRun(o: ServeFlags, env: NodeJS.ProcessEnv = process.env): ServerRun | undefined {
+  const { CLOUDFLARE_REGION: region, CLOUDFLARE_LOCATION: location } = env;
+  const wanted = o.wantedRegion;
+  const run: ServerRun = {
+    ...(o.restarts !== undefined && { restarts: parseCount("--restarts", o.restarts) }),
+    ...(region && { region }),
+    ...(location && { location }),
+    ...(wanted &&
+      region &&
+      wanted.toLowerCase() !== region.toLowerCase() && { wantedRegion: wanted }),
+  };
+  return Object.keys(run).length ? run : undefined;
 }
 
 /** The entries of the server's configuration. */
@@ -360,6 +378,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
     bodyBudget: o.bodyBudget === undefined ? undefined : parseCount("--body-budget", o.bodyBudget),
     stopTimeoutMs:
       o.stopTimeout === undefined ? undefined : parseCount("--stop-timeout", o.stopTimeout),
+    run: ownRun(o),
     blobSource,
     mcpForIndex: (index, state) =>
       mcpHttpHandler(() => ({
@@ -492,7 +511,7 @@ export function build(io: Io): Command {
       "environment variable holding the hosted reranker's key (default AI_GATEWAY_API_KEY or OPENROUTER_API_KEY, by route)",
     )
     .option("--text-url <url>", "OpenAI-compatible local embeddings base URL, including /v1")
-    .option("--text-model <name>", "model served at --text-url instead of MiniLM")
+    .option("--text-model <name>", "model served at --text-url instead of Bekko")
     .option("--text-key-env <name>", "environment variable holding the text server's key")
     .option("--text-dimension <n>", "expected text vector length (default: probe the server)")
     .option("--allow-public-text", "allow sending text to a server outside the local network")
@@ -1409,6 +1428,7 @@ export function build(io: Io): Command {
             `embedder: ${s.embedder.id} ${s.embedder.revision}`,
             `documents: ${s.documents}`,
             ...(s.disk ? ["the disk is almost full: make room, or saves will fail"] : []),
+            ...Object.entries(s.server ?? {}).map(([name, value]) => `server ${name}: ${value}`),
             ...(s.removal?.since
               ? [`copies left of what was removed since ${s.removal.since}`]
               : []),
@@ -1531,6 +1551,11 @@ export function build(io: Io): Command {
       "most bytes of request bodies held at once (default an eighth of the memory the process may use)",
     )
     .option("--stop-timeout <ms>", "how long a stop waits for requests in progress (default 20000)")
+    .option("--restarts <n>", "how often this server was started again, for status to answer")
+    .option(
+      "--wanted-region <region>",
+      "where this server should run; status says when it does not",
+    )
     .option("--port <n>", "the port; 0 picks any free one", "7700")
     .option(
       "--blob-source <uri>",

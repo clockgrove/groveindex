@@ -64,7 +64,7 @@ async function fixture(t: TestContext, signingKeys: SigningKeyEntry[]) {
   t.after(() => server.close());
   async function request(token: string, op: string, body: unknown = {}) {
     const global = op.startsWith("/");
-    const r = await fetch(server.url + (global ? op : "/v1/indexes/one/" + op), {
+    const r = await fetch(server.url + (global ? op : "/v1/collections/one/" + op), {
       headers: { authorization: "Bearer " + token },
       ...((!global || op === "/v1/find") && { method: "POST", body: JSON.stringify(body) }),
     });
@@ -274,7 +274,7 @@ test("patch hides a document from a filtered token on the lease holder and the n
       await cleanup(dir);
     });
     return async (key: string, op: string, body: unknown) => {
-      const response = await fetch(server.url + "/v1/indexes/one/" + op, {
+      const response = await fetch(server.url + "/v1/collections/one/" + op, {
         method: "POST",
         headers: { authorization: "Bearer " + key },
         body: JSON.stringify(body),

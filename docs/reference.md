@@ -149,6 +149,8 @@ interface LocalIndexOptions {
   embedWords?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
+  /** The factor on the picture model's match odds in a words query's mix; the model's own when absent. A library of mostly pictures may raise it. */
+  pictureOdds?: number;
   /** Rescore the leading fused documents for local words-only queries. */
   reranker?: Reranker;
   /** Transcribes the audio of changed documents into transcript views. */
@@ -794,6 +796,8 @@ interface IndexStatus {
     pushed: number;
     pushedIds: string[];
   };
+  /** What a server knows of its own run, when what runs it says so. */
+  server?: ServerRun;
   /** The audio decoders, when the index takes audio. */
   decoders?: DecoderStatus[];
   /** This machine's local baseline, as `gidx setup` installs it; added by the folder surfaces. */
@@ -1107,6 +1111,20 @@ type RemoveSelector =
   | {
       all: true;
     };
+```
+
+### ServerRun
+
+```ts
+interface ServerRun {
+  /** How many times the server stopped by itself and was started again. */
+  restarts?: number;
+  /** Where it runs, by the names of Cloudflare, or of another host that gives them. */
+  region?: string;
+  location?: string;
+  /** The region it was asked to run in, only when it runs in another. */
+  wantedRegion?: string;
+}
 ```
 
 ### Signal
@@ -1966,6 +1984,12 @@ class ScriptedAudioEmbedder implements Embedder {
 class ScriptedEmbedder implements Embedder {
   readonly id = "scripted";
   readonly revision = "1";
+  /** Words and a picture of the same words score near 1, unrelated ones near 0. */
+  readonly match: {
+    logitScale: number;
+    logitBias: number;
+    odds: number;
+  };
   readonly inputs: readonly EmbedderInput[];
   readonly dimension: number;
   readonly paid?: boolean;
@@ -2070,6 +2094,8 @@ interface Embedder {
   /** The pinned revision of the weights (a commit), or a version for scripted embedders. */
   readonly revision: string;
   readonly dimension: number;
+  /** For a picture model: how its cosine similarity becomes the probability that words match a picture. Without it, pictures have no share of a words search beside text. */
+  readonly match?: MatchScale;
   /** True when each embedding call costs money (a hosted embedder); near matches then embed nothing about the request. */
   readonly paid?: boolean;
   /** True when a hosted space embeds a search's words with a local copy of its model: they go nowhere and cost nothing. */
@@ -2467,6 +2493,8 @@ interface ModelManifest {
   /** The release that mirrors the files; absent when one is over the 2 GiB a release file may have. */
   mirrorBase?: string;
   files: ModelFile[];
+  /** A picture model's match scale, as published with its weights, and the factor on its odds. */
+  match?: MatchScale;
   /** Transformers.js dtype per ONNX part, such as `{ encoder_model: "fp32" }`; absent for the loader's default. */
   dtype?: Record<string, string>;
 }
@@ -4196,7 +4224,7 @@ interface UnsplashOptions {
 }
 ```
 
-## Server and access (preview)
+## Server and access
 
 ### createKey
 
@@ -4317,6 +4345,8 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   bodyBudget?: number;
   /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
+  /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
+  run?: ServerRun;
 }
 ```
 
