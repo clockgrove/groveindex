@@ -453,6 +453,7 @@ it("prunes for each collection that was opened apart, and goes on after one that
   const looks = [first, second].map((index) => t.mock.method(index, "tend", async () => false));
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const tenant = await Tenant.open({ indexes: [first, second] });
+  tenant.begin();
   t.mock.timers.tick(30_000);
   t.mock.timers.reset();
   t.after(async () => {

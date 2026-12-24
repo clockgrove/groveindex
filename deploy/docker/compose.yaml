@@ -1,34 +1,61 @@
 # A GroveIndex server behind Caddy, which obtains and renews the TLS certificate.
-# Settings come from .env, a copy of .env.example.
+# Settings come from .env, a copy of .env.example. ./update.sh applies a new image or new settings
+# without a gap in search.
+x-server: &server
+  image: ${GROVEINDEX_IMAGE:?Set GROVEINDEX_IMAGE in .env}
+  env_file: .env
+  volumes:
+    - ${GROVEINDEX_DATA:-index}:/data
+  tmpfs:
+    - /tmp
+  init: true
+  # Healthy once the index can be read and the models are loaded.
+  healthcheck:
+    test:
+      [
+        CMD,
+        node,
+        -e,
+        "fetch('http://127.0.0.1:7700/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+      ]
+    start_period: ${GROVEINDEX_START_PERIOD:-10m}
+    start_interval: 1s
+  # Outlasts the server's 20 s wait for requests in progress.
+  stop_grace_period: 30s
+  cap_drop: [ALL]
+  # Files are parsed in a sandbox of the server's own, made of user namespaces, which Docker's
+  # default profiles forbid. The server itself runs without root and without capabilities.
+  security_opt:
+    - no-new-privileges:true
+    - seccomp=unconfined
+    - apparmor=${GROVEINDEX_APPARMOR:-unconfined}
+    - systempaths=unconfined
+
 services:
   groveindex:
-    image: ${GROVEINDEX_IMAGE:?Set GROVEINDEX_IMAGE in .env}
-    env_file: .env
-    volumes:
-      - index:/data
-    tmpfs:
-      - /tmp
-    init: true
+    <<: *server
     restart: unless-stopped
-    # Outlasts the server's 20 s wait for requests in progress.
-    stop_grace_period: 30s
-    cap_drop: [ALL]
-    # Files are parsed in a sandbox of the server's own, made of user namespaces, which Docker's
-    # default profiles forbid. The server itself runs without root and without capabilities.
-    security_opt:
-      - no-new-privileges:true
-      - seccomp=unconfined
-      - apparmor=${GROVEINDEX_APPARMOR:-unconfined}
-      - systempaths=unconfined
+
+  # Runs only during an update, on the same index. A new version that cannot start is given up, and
+  # after a restart of the machine `groveindex` alone answers.
+  groveindex-next:
+    <<: *server
+    profiles: [update]
+    restart: on-failure:3
 
   proxy:
-    image: caddy:2.11.9-alpine
-    command: caddy reverse-proxy --from ${GROVEINDEX_DOMAIN:?Set GROVEINDEX_DOMAIN in .env} --to groveindex:7700
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      GROVEINDEX_DOMAIN: ${GROVEINDEX_DOMAIN:?Set GROVEINDEX_DOMAIN in .env}
     ports:
       - "${GROVEINDEX_HTTP_PORT:-80}:80"
       - "${GROVEINDEX_HTTPS_PORT:-443}:443"
     volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - certificates:/data
+    # Where update.sh says that the second server answers. Empty again after a restart.
+    tmpfs:
+      - /run/groveindex
     depends_on:
       groveindex:
         condition: service_healthy

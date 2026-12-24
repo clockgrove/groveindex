@@ -385,6 +385,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         for (const index of tenant.indexes.values()) if (!(await index.ready?.())) return false;
         return true;
       });
+      if (ready) tenant.begin();
       return c.body(null, ready ? 200 : 503);
     } catch {
       return c.body(null, 503);
@@ -832,6 +833,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const warm = () =>
     operate(new Usage(), async () => {
       for (const index of tenant.indexes.values()) await index.warm();
+      tenant.begin();
     });
   let closing: Promise<void> | undefined;
   /** Requests over the socket whose response has not yet been written out. */

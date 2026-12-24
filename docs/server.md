@@ -135,9 +135,11 @@ Before sending traffic, call `POST /v1/indexes/{collection}/warm` with the API k
 Both probes return an empty body and require no API key.
 
 - `GET /healthz` returns 200 while the process is up.
-- `GET /readyz` returns 200 when the store root is reachable and all served collections' query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
+- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format) and all served collections' query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.
+
+A server goes on with the waiting [jobs](#ingest-jobs) and the index's upkeep once it is ready or gets its first request. So a server that starts beside another one on the same index, and never becomes ready, changes nothing.
 
 ## Query caps
 

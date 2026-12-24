@@ -416,7 +416,9 @@ export class LocalIndex implements Index {
       options,
       async () =>
         this.spaces.every((space) => space.ready?.() ?? true) &&
-        ((await this.store.ready?.()) ?? false),
+        ((await this.store.ready?.()) ?? false) &&
+        // An index of a format this version cannot read fails here, as every request would.
+        (await this.store.format?.(), true),
     );
   }
 
@@ -2009,9 +2011,8 @@ export class LocalIndex implements Index {
     return (await this.queue()).control(id, action);
   }
 
-  private queue(
-    options: Omit<JobOptions, "files" | "objects"> = {},
-  ): Promise<IngestJobs | FolderSaves> {
+  /** @internal As `jobs`, without continuing any. */
+  queue(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs | FolderSaves> {
     this.opened ??= this.openJobs(options);
     this.opened.catch(() => {
       this.opened = undefined;

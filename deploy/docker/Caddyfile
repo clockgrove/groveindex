@@ -1,0 +1,11 @@
+# The proxy obtains and renews the TLS certificate and passes every request to the server.
+{$GROVEINDEX_DOMAIN} {
+	# update.sh makes this file while the second server answers. Caddy looks for it at each request,
+	# so the switch needs no reload and closes no connection.
+	@next file {
+		root /run/groveindex
+		try_files next
+	}
+	reverse_proxy @next groveindex-next:7700
+	reverse_proxy groveindex:7700
+}

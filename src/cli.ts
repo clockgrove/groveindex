@@ -383,9 +383,7 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   for (const line of early) io.stdout(`${line}\n`);
   early = undefined;
   // Until then /readyz answers 503.
-  server
-    .warm()
-    .catch((error: Error) => io.stderr(`The query models did not load: ${error.message}\n`));
+  server.warm().catch((error: Error) => io.stderr(`The server is not ready: ${error.message}\n`));
   await stopped;
   // Takes no new request, finishes those in progress up to the stop timeout, then exits.
   await server.close();

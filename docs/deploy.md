@@ -65,7 +65,7 @@ docker compose up --detach --wait
 
 On a host that already uses port 80 or 443, set `GROVEINDEX_HTTP_PORT` and `GROVEINDEX_HTTPS_PORT` in `.env`. The public ports 80 and 443 must still reach them, or Caddy cannot obtain the certificate.
 
-The index is kept in the `index` volume. To keep it in object storage instead, set `GROVEINDEX_STORE` to an `s3://` root.
+The command returns once the server has loaded its models. The index is kept in the `index` volume. To keep it [on another disk](#make-the-disk-or-the-machine-bigger), set `GROVEINDEX_DATA` to a folder there. To keep it in object storage, set `GROVEINDEX_STORE` to an `s3://` root.
 
 The server runs without root and without capabilities. It parses files in a [sandbox of its own](server.md#ffmpeg-sandbox), built from user namespaces, which Docker's default profiles forbid. The recipe lifts those profiles for this one container. Without that, the server still answers searches and refuses to parse files.
 
@@ -76,7 +76,60 @@ sudo cp groveindex.apparmor /etc/apparmor.d/groveindex
 sudo apparmor_parser --replace /etc/apparmor.d/groveindex
 ```
 
-To update, set `GROVEINDEX_IMAGE` to the new version and digest, then run `docker compose up --detach --wait` again. The release's notes say when an index must be rebuilt.
+### Update without a gap
+
+Set `GROVEINDEX_IMAGE` in `.env` to the new version and digest, or change any other setting of the server there. Then:
+
+```sh
+./update.sh
+```
+
+Searches and saves go on during the update:
+
+1. A second server starts with the new settings beside the first, on the same index, and loads its models.
+2. Once it is ready, the proxy sends it every new request. The first server answers the requests it has, finishes its step and stops.
+3. The first server starts again with the new settings. Once it is ready it gets the requests back, and the second one stops the same way.
+
+A search never waits for a server to start. A save can wait while the other server finishes its step. A document that a stopping server does not finish within 30 seconds is indexed again by the other one. With the index in a bucket, a save can fail with `store_locked` until the other server has stopped; send it again.
+
+A new version that does not get ready gets no request. The script shows its last log lines, removes it and ends with an error, while the server before it goes on answering. That is the case when the server exits, when its models do not load, and when it cannot read the [index format](concepts.md#index-format). A server has 10 minutes to load its models; set `GROVEINDEX_START_PERIOD` for longer, such as `20m`.
+
+- **To go back**, name the old image in `.env` and run the script again. This works while both versions read the same index format. The release's notes say when an index must be rebuilt.
+- **After an interrupted update**, run the script again. It goes on from where it was.
+- **The machine needs memory for two servers** during an update.
+- **The proxy's settings**, the domain and the ports, need `docker compose up --detach --wait`. That command also applies a new image, but nothing answers until the new server is ready.
+
+### Make the disk or the machine bigger
+
+The index, the disk and the machine are separate: either can grow, and the index stays.
+
+**The disk.** Keep the index on a volume of its own, which most providers can enlarge while it is in use. Mount it, for example at `/mnt/index`, and give the server a folder on it before the first start:
+
+```sh
+sudo install --directory --owner 10001 /mnt/index/data
+echo "GROVEINDEX_DATA=/mnt/index/data" >> .env
+```
+
+To enlarge it later, enlarge the volume at the provider, then the file system on it. `lsblk --fs` shows the device and the file system:
+
+```sh
+sudo resize2fs /dev/sdb          # ext4
+sudo xfs_growfs /mnt/index       # XFS
+```
+
+If the volume has a partition table, enlarge the partition first, with `sudo growpart /dev/sdb 1`. The server sees the new space at once and needs no restart. Some providers want the volume unmounted first: run `docker compose stop groveindex` before, and `docker compose up --detach --wait` after. A volume cannot be made smaller.
+
+To move an index from the `index` volume to such a folder, stop the server and copy it. The volume's name starts with the name of the recipe's folder, here `docker`; `docker volume ls` shows it.
+
+```sh
+docker compose stop groveindex
+sudo mkdir -p /mnt/index/data
+sudo cp -a "$(docker volume inspect --format '{{.Mountpoint}}' docker_index)/." /mnt/index/data/
+echo "GROVEINDEX_DATA=/mnt/index/data" >> .env
+docker compose up --detach --wait
+```
+
+**The machine.** Run `docker compose stop`, change the machine's size at the provider, start it, and run `docker compose up --detach --wait`. The server reads the memory and the processors it has at each start, and [sizes its caches](operations.md#memory) to them. Nothing answers while the machine is off.
 
 ## On Cloudflare
 
