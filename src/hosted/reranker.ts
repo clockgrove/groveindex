@@ -39,12 +39,7 @@ export const HOSTED_RERANKERS = {
     zeroRetention: false,
     contextTokens: 32_000,
   },
-} as const satisfies Record<string, HostedRerankerInfo>;
-
-/** Rerankers the document bench can score and nothing else can name, by `<route>/<vendor>/<model>`. */
-export const UNOFFERED_RERANKERS = {
   "cloudflare/baai/bge-reranker-base": { kind: "reranking", zeroRetention: true },
-  "cloudflare/baai/bge-reranker-base-v2": { kind: "reranking", zeroRetention: true },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
 /** Short names for two of them. */
@@ -318,21 +313,7 @@ export function hostedReranker(
     });
   }
   const id = name === "jev" || name === "voyage" ? SHORT_NAMES[name] : name;
-  return rerankerOn(id, HOSTED_RERANKERS[id], options);
-}
-
-/** As `hostedReranker`, and takes the unoffered ones too. */
-export function benchReranker(name: string, options: HostedRerankerOptions = {}): Reranker {
-  return Object.hasOwn(UNOFFERED_RERANKERS, name)
-    ? rerankerOn(name, UNOFFERED_RERANKERS[name as keyof typeof UNOFFERED_RERANKERS], options)
-    : hostedReranker(name as HostedRerankerName, options);
-}
-
-function rerankerOn(
-  id: string,
-  info: HostedRerankerInfo,
-  options: HostedRerankerOptions,
-): Reranker {
+  const info: HostedRerankerInfo = HOSTED_RERANKERS[id];
   const route = id.slice(0, id.indexOf("/")) as RerankerRoute;
   const model = id.slice(route.length + 1);
   const retention = options.retention ?? "zero";
@@ -343,7 +324,7 @@ function rerankerOn(
     throw new GroveIndexError(
       "invalid_input",
       `${model} cannot be asked for zero retention on the ${route} route; give retention: "provider-terms"`,
-      { details: { option: "retention", reranker: id }, hint: 'retention: "provider-terms"' },
+      { details: { option: "retention", reranker: name }, hint: 'retention: "provider-terms"' },
     );
   }
   if (route === "cloudflare" && options.baseUrl !== undefined) {

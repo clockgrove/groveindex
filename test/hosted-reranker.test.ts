@@ -4,11 +4,9 @@ import { it, type TestContext } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import type { GroveIndexError } from "../src/errors.ts";
 import {
-  benchReranker,
   HOSTED_RERANKERS,
   type HostedRerankerName,
   hostedReranker,
-  UNOFFERED_RERANKERS,
 } from "../src/hosted/reranker.ts";
 import { LocalIndex } from "../src/local.ts";
 import type { Reranker } from "../src/rerank.ts";
@@ -214,7 +212,7 @@ it("splits the passages over requests that each fit Jev's context on Cloudflare"
   assert.deepEqual(usage[0], { ...usage[0], promptTokens: 426 });
 });
 
-it("lets only the bench ask a Workers AI reranking model, which keeps nothing", async () => {
+it("asks a Workers AI reranking model by its path, with zero retention", async () => {
   // The documented schemas: https://developers.cloudflare.com/workers-ai/models/bge-reranker-base/.
   const { sent, fetch } = service(() => ({
     result: {
@@ -228,10 +226,7 @@ it("lets only the bench ask a Workers AI reranking model, which keeps nothing", 
     messages: [],
   }));
   const name = "cloudflare/baai/bge-reranker-base";
-  assert.throws(() => hostedReranker(name as HostedRerankerName, cloudflare), {
-    code: "invalid_input",
-  });
-  const score = benchReranker(name, { env: cloudflare.env, fetch });
+  const score = hostedReranker(name, { env: cloudflare.env, fetch });
   assert.deepEqual(await score("q", ["a", ""]), [0.002, 0.7]);
   assert.equal(
     sent[0]?.url,
@@ -254,10 +249,7 @@ it("scores every hosted reranker in the workflow, allowing retention only where 
   assert.deepEqual(
     Object.fromEntries(Array.from(entries, ([, name, allow]) => [name, allow === undefined])),
     Object.fromEntries(
-      Object.entries({ ...HOSTED_RERANKERS, ...UNOFFERED_RERANKERS }).map(([name, info]) => [
-        name,
-        info.zeroRetention,
-      ]),
+      Object.entries(HOSTED_RERANKERS).map(([name, info]) => [name, info.zeroRetention]),
     ),
   );
 });

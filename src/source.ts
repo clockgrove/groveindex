@@ -3,7 +3,12 @@
  * so the indexer and its tests depend on no app.
  */
 import { createHash } from "node:crypto";
-import type { ConversionForecast, ConversionStatus, DecoderStatus } from "./contract.ts";
+import type {
+  CaptureForecast,
+  ConversionForecast,
+  ConversionStatus,
+  DecoderStatus,
+} from "./contract.ts";
 import { GroveIndexError } from "./errors.ts";
 import { documentInput, documentText, viewInput } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";
@@ -129,6 +134,8 @@ export interface Source {
     onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<SourceDocument[]>;
   load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument>;
+  /** For a source whose `list` captures pages with a service: what it lists without asking the service, and what is left to capture. */
+  forecastCaptures?(): Promise<{ docs: SourceDocument[]; capture: CaptureForecast }>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
   head?(): Promise<string>;
   /** Whether the source changed since `commit`. */

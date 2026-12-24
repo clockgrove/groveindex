@@ -43,7 +43,6 @@ jobs:
           - reranker: cloudflare/typesafe/jev-1.14.0
             retention: allow
           - reranker: cloudflare/baai/bge-reranker-base
-          - reranker: cloudflare/baai/bge-reranker-base-v2
     env:
       RERANKER: ${{ matrix.reranker }}
       RETENTION: ${{ matrix.retention }}

@@ -21,7 +21,8 @@ import type * as Arrow from "apache-arrow";
 import type * as Lance from "@lancedb/lancedb";
 import { GroveIndexError, isDamage } from "./errors.ts";
 import { defaultCacheLimit } from "./memory.ts";
-import { queryText } from "./portable.ts";
+import { tellingWords } from "./common-words.ts";
+import { plainWords, queryText } from "./portable.ts";
 import type { CommitLayout, CommitStep } from "./commit-intent.ts";
 import { ACTIVE, type IngestState, isOpen } from "./ingest-ledger.ts";
 import { LanceCommit } from "./lance-commit.ts";
@@ -189,15 +190,19 @@ const EMBEDDER_TABLE = "embedders";
 
 type Mode = "read" | "modify" | "write";
 
-/** How the text index splits and matches words. Written out in full so an upgrade of LanceDB keeps it. */
+/**
+ * How the text index splits and matches words. Written out in full so an upgrade of LanceDB keeps it;
+ * an index keeps what it was built with. `icu` finds words in text without spaces. It reads text
+ * without punctuation (`plainWords`). Common words stay in, so that "the who" finds something.
+ */
 const FULL_TEXT = {
   withPosition: true,
-  baseTokenizer: "simple",
+  baseTokenizer: "icu",
   language: "English",
   maxTokenLength: 40,
   lowercase: true,
   stem: true,
-  removeStopWords: true,
+  removeStopWords: false,
   asciiFolding: true,
   blockSize: 128,
 } satisfies Partial<Lance.FtsOptions>;
@@ -219,12 +224,13 @@ function tableLayout({ embedders, fields }: CommitLayout) {
 function fullText(text: string, lancedb: typeof Lance): Lance.FullTextQuery | undefined {
   const { phrases, words: rest } = queryText(text);
   const { BooleanQuery, MatchQuery, Occur, PhraseQuery } = lancedb;
-  const words = rest ? new MatchQuery(rest, "_searchText") : undefined;
+  const told = tellingWords(rest);
+  const words = told ? new MatchQuery(told, "_searchText") : undefined;
   if (phrases.length === 0) return words;
   return new BooleanQuery([
     ...phrases.map((p): [Lance.Occur, Lance.FullTextQuery] => [
       Occur.Must,
-      new PhraseQuery(p, "_searchText"),
+      new PhraseQuery(plainWords(p), "_searchText"),
     ]),
     ...(words ? ([[Occur.Should, words]] as [Lance.Occur, Lance.FullTextQuery][]) : []),
   ]);
@@ -1116,7 +1122,7 @@ export class LanceStore implements Store {
         viewKind: r.viewKind,
         viewAnchor: r.anchor ? JSON.stringify(r.anchor) : null,
         text: r.text ?? null,
-        _searchText: r.searchText ?? r.text ?? null,
+        _searchText: plainWords(r.searchText ?? r.text ?? "") || null,
         provenance: r.provenance ? JSON.stringify(r.provenance) : null,
         // Plain metadata is always an object. A tuple keeps sidecars distinct without a table migration.
         metadata: r.sidecar

@@ -10,7 +10,11 @@ import { localTextEmbedder, type LocalTextOptions } from "../../src/local-endpoi
 import { folderSource } from "../../src/folder.ts";
 import { defaultModelsDir } from "../../src/paths.ts";
 import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
-import { benchReranker, type HostedRerankerUsage } from "../../src/hosted/reranker.ts";
+import {
+  type HostedRerankerName,
+  type HostedRerankerUsage,
+  hostedReranker,
+} from "../../src/hosted/reranker.ts";
 import { loadReranker } from "../../src/text-model.ts";
 import { answered, type Hit, type Query, regressions, type Report, score } from "./metrics.ts";
 
@@ -280,7 +284,7 @@ if (import.meta.main) {
   const hosted =
     reranker === undefined
       ? undefined
-      : benchReranker(reranker, {
+      : hostedReranker(reranker as HostedRerankerName, {
           retention: allowRetention ? "provider-terms" : "zero",
           timeoutMs: 60_000,
           onUsage: (request) => usage.push(request),

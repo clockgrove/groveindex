@@ -335,6 +335,34 @@ interface BaselineReadiness {
 }
 ```
 
+### CaptureForecast
+
+```ts
+/** Pages a sync would have a service capture, counted without asking it. */
+interface CaptureForecast {
+  /** The service's id. */
+  service: string;
+  pages: number;
+  /** What the service charges for them. */
+  price: Price;
+  /** The ids of the documents that would be captured. */
+  ids: string[];
+}
+```
+
+### CaptureService
+
+```ts
+/** A service that captured web pages. */
+interface CaptureService {
+  id: string;
+  /** True when it was sent the pages' addresses. */
+  leavesMachine: boolean;
+  /** The terms under which it keeps what it is sent. */
+  retention?: Retention;
+}
+```
+
 ### ContextPiece
 
 ```ts
@@ -776,6 +804,8 @@ interface IndexStatus {
     id: string;
     retention: Retention;
   }[];
+  /** The services that captured web pages with this machine's state directory; added by the folder surfaces, absent when there are none. */
+  captureServices?: CaptureService[];
   /** One entry per hosted space, only when `checkDrift` was asked. */
   drift?: SpaceDrift[];
 }
@@ -926,6 +956,8 @@ interface PendingResult {
   fingerprint: string;
   /** Present when the source converts; counted before any conversion runs. */
   conversion?: ConversionForecast;
+  /** Present when a named service captures the source's pages. They are in `needed`; what embedding them takes is not counted, nor is this price part of `price`. */
+  capture?: CaptureForecast;
 }
 ```
 
@@ -1677,6 +1709,11 @@ interface Source {
     onSidecarOmit?: (item: SidecarOmission) => void,
   ): Promise<SourceDocument[]>;
   load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument>;
+  /** For a source whose `list` captures pages with a service: what it lists without asking the service, and what is left to capture. */
+  forecastCaptures?(): Promise<{
+    docs: SourceDocument[];
+    capture: CaptureForecast;
+  }>;
   /** The commit the source is on, recorded as `builtFrom.head`. */
   head?(): Promise<string>;
   /** Whether the source changed since `commit`. */
@@ -2514,6 +2551,10 @@ const HOSTED_RERANKERS: {
         readonly kind: "decision";
         readonly zeroRetention: false;
         readonly contextTokens: 32000;
+    };
+    readonly "cloudflare/baai/bge-reranker-base": {
+        readonly kind: "reranking";
+        readonly zeroRetention: true;
     };
 };
 ```
@@ -3457,7 +3498,7 @@ class ScriptedCapture implements Capture {
   constructor(options?: {
     fetch?: typeof fetch;
   });
-  capture(url: string, { viewport }: CaptureOptions): Promise<CapturedPage>;
+  capture(url: string, { viewport }: CaptureOptions): Promise<Required<CapturedPage>>;
 }
 ```
 
@@ -3560,10 +3601,10 @@ interface CapturedPage {
   /** The rendered DOM as HTML. */
   html: string;
   title: string;
-  /** PNG of the first viewport. */
-  viewport: Uint8Array;
-  /** PNG of the whole page. */
-  fullPage: Uint8Array;
+  /** PNG of the first viewport; cut from the top of `fullPage` when absent. */
+  viewport?: Uint8Array;
+  /** PNG of the whole page. With no picture at all, the page is indexed by its text. */
+  fullPage?: Uint8Array;
 }
 ```
 
@@ -3631,8 +3672,18 @@ interface WebSourceOptions {
   urls?: string[];
   urlFile?: string;
   sitemap?: string;
-  /** Renders changed pages; called at most once per listing, and only when a page needs capture. */
-  capture: () => Capture | Promise<Capture>;
+  /** Renders changed pages; called at most once per listing, and only when a page needs capture. Give this or `captureWith`. */
+  capture?: () => Capture | Promise<Capture>;
+  /**
+   * A service that captures changed pages in place of `capture`, such as GroveConvert's
+   * `contextDevCapture`. A page it is asked for has its address sent there and may cost money;
+   * `pendingSource` counts those pages first and asks it for none.
+   */
+  captureWith?: PageCapture;
+  /** "provider-terms" lets `captureWith` be sent addresses under its own retention terms; "zero" (the default) refuses such a service. */
+  retention?: Retention;
+  /** Whether the index holds a page. With it, a page the service was too slow for, never captured and not indexed, is left out; else that stops the run. */
+  isIndexed?: (url: string) => Promise<boolean>;
   /** GroveIndex's state directory; captures are kept under <stateDir>/web/pages. */
   stateDir: string;
   viewport?: Viewport;
@@ -3646,7 +3697,8 @@ interface WebSourceOptions {
   /**
    * Called for each URL left out or not captured this run, with why: "robots.txt" or "HTTP <status>"
    * when it is left out; "robots.txt unavailable" or "HTTP <5xx>" when the host failed, and then
-   * ", stored capture kept" when an earlier capture stays listed in its place.
+   * ", stored capture kept" when an earlier capture stays listed in its place. What `captureWith`
+   * says of a page is "<service>: <reason>".
    */
   onSkip?: (url: string, reason: string) => void;
 }

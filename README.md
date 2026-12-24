@@ -168,7 +168,7 @@ gidx find red lantern
 2. https://example.com/shop  0.0492  image tile2
 ```
 
-`--sitemap <url>` indexes the pages a sitemap lists. Pages robots.txt disallows are skipped unless you pass `--ignore-robots`.
+`--sitemap <url>` indexes the pages a sitemap lists. Pages robots.txt disallows are skipped unless you pass `--ignore-robots`. A site that blocks browsers can be captured by a [service you name](docs/cli.md#capture-pages-with-a-service).
 
 ### Public, openly licensed media
 
