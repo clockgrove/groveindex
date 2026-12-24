@@ -507,12 +507,12 @@ The machine was busy with other work, which slows every sync call. A disk that i
 
 A patch embeds nothing, and writes the rows of its documents again with their vectors. Measured on 2026-12-24 in a folder of 10,000 documents (30,000 rows, 768 numbers per vector) on a local disk, on a machine shared with other work, with 4 threads for each library. Each patch changed one field of 10 documents. `Visible` counts from the start of the patch to the end of the first search with a filter on the new value, which found all of them. Two runs of 60 patches:
 
-|          | Median         | 95th percentile |
+|          |         Median | 95th percentile |
 | -------- | -------------: | --------------: |
 | Answered | 299 and 385 ms |  418 and 606 ms |
 | Visible  | 335 and 429 ms |  466 and 678 ms |
 
-A patch wrote 201 KB of new files (median). In a run of 340 patches just before the earlier values were recorded for erasure, it was 230 KB each, and the upkeep that took their rows into the indexes wrote 262 MB, about 770 KB more for each patch.
+A patch wrote 201 KB of new files (median). In a run of 340 patches it was 230 KB each (mean), and the upkeep after them, which took their rows into the indexes, wrote 262 MB, about 770 KB more for each patch.
 
 Writing only the changed column is not cheaper in general. LanceDB 0.42.1 then writes that column again for every row of each fragment the patch touches. Measured with LanceDB alone, on tables without vectors and with the fragment size of a folder's upkeep, for a patch of 10 documents spread over the library (median of 11):
 
