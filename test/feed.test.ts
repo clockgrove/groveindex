@@ -136,9 +136,10 @@ describe("a podcast feed source", () => {
   });
 
   after(async () => {
-    for (const l of locals) l.close();
+    for (const l of locals) await l.close();
     server.close();
-    await cleanup(...dirs);
+    // A folder that was opened twice is in the list twice.
+    await cleanup(...new Set(dirs));
   });
 
   const feedAXml = () => `<?xml version="1.0"?>
@@ -334,7 +335,7 @@ describe("a podcast feed source", () => {
     const source = () =>
       feedSource({ feeds: [feedA, `${base}/r.xml`], cacheDir, env: { PATH: noPath } });
     await syncSource(await open(new Recording(), dir), source());
-    locals.pop()?.close();
+    await locals.pop()?.close();
 
     const other = Object.assign(new Recording(), { id: "another-transcriber" });
     const local = await open(other, dir);

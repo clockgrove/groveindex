@@ -38,7 +38,7 @@ async function serve(t: { after: (f: () => unknown) => void }) {
   const server = await startServer({ indexes: [index], keys: [key.entry, full.entry] });
   t.after(async () => {
     await server.close();
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   return async (path: string, body: unknown, as: "filtered" | "full" = "filtered") => {
