@@ -275,6 +275,8 @@ Disk and memory can also be sized apart. Give each part a number of its own in p
 
 Cloudflare allows [at most](https://developers.cloudflare.com/containers/platform/limits/) 8 processors, 24 GiB of memory and 40 GB of disk, and raises that on request. The image counts toward the disk.
 
+On a GitHub runner with 16 GB of memory, the full image was ready 4.7 seconds after its start, with an empty index. After a first save and search the container used 2.6 GiB of memory.
+
 A new size starts a new Container with a new disk. What was on the old disk is gone, as after every restart, and nothing of the index is lost: it is in the bucket.
 
 The deploy uses the slim image when `GROVEINDEX_EMBEDDER` names a hosted embedder, and the full image otherwise.
