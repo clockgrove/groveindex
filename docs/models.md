@@ -33,7 +33,6 @@ A hosted reranker replaces the local one when you name it, as `<route>/<vendor>/
 | `openrouter/mongodb/rerank-3-lite` (Voyage's) | The provider's own terms; must be allowed | [0.02](https://openrouter.ai/mongodb/rerank-3-lite)                          |
 | `openrouter/cohere/rerank-5-pro`              | Zero by default                           | [0.05](https://openrouter.ai/cohere/rerank-5-pro)                            |
 | `openrouter/cohere/rerank-5-fast`             | Zero by default                           | [0.02](https://openrouter.ai/cohere/rerank-5-fast)                           |
-| `cloudflare/typesafe/jev-1.14.0`              | The provider's own terms; must be allowed | [0.042](https://developers.cloudflare.com/ai/models/typesafe/jev-1.14.0/)    |
 
 ```sh
 export AI_GATEWAY_API_KEY=...
@@ -42,13 +41,9 @@ gidx find "when does the lease end" --reranker voyage --allow-retention
 
 export OPENROUTER_API_KEY=...
 gidx find "when does the lease end" --reranker openrouter/cohere/rerank-5-pro
-
-export CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_GATEWAY_ID=...
-gidx find "when does the lease end" --reranker cloudflare/typesafe/jev-1.14.0 --allow-retention
 ```
 
-- **`openrouter`** sends each request to the model's one provider, with no fallback. OpenRouter lists [no zero-retention endpoint](https://openrouter.ai/api/v1/endpoints/zdr) for Voyage's models.
-- **`cloudflare`** goes through your [AI Gateway](hosted.md#cloudflare-workers-ai) and reports no cost. Jev there needs [prepaid credits](https://developers.cloudflare.com/ai-gateway/features/unified-billing/). It has been tried only on an account without them, where Cloudflare answers HTTP 402, so no reply from it has been read and it is not scored. No request can ask for zero retention, because Cloudflare's [catalog models do not read that setting](https://developers.cloudflare.com/agents/models/ai-sdk/). It takes 32,000 tokens there, so a search is split over as many requests as its passages need.
+The `openrouter` route sends each request to the model's one provider, with no fallback. OpenRouter lists [no zero-retention endpoint](https://openrouter.ai/api/v1/endpoints/zdr) for Voyage's models.
 
 On the 200 questions of the [document bench](bench.md#document-bars), a library of 19 documents:
 
@@ -59,15 +54,16 @@ On the 200 questions of the [document bench](bench.md#document-bars), a library 
 | `gateway/typesafe-ai/jev-1.16.0`   | 0.9563 | 88.0%                          | 77.5%                       | 89.5%                                        | $0.23                  |
 | `gateway/voyage/rerank-3`          | 0.9611 | 89.0%                          | 78.5%                       | 91.0%                                        | $0.48                  |
 | `openrouter/typesafe/jev-1.16`     | 0.9473 | 84.5%                          | 76.0%                       | 89.5%                                        | $0.23                  |
+| `openrouter/mongodb/rerank-3`      | 0.9611 | 89.0%                          |                             |                                              | $0.48                  |
 | `openrouter/mongodb/rerank-3-lite` | 0.9492 | 87.5%                          | 77.0%                       | 89.0%                                        | $0.19                  |
 | `openrouter/cohere/rerank-5-pro`   | 0.9556 | 88.0%                          | 78.0%                       | 90.0%                                        | $0.46                  |
 
 - These scores were all taken with the text index as it was before it learned to divide [Chinese, Japanese and Thai](concepts.md) into words. With the index as it is now, the local reranker's MRR is 0.7967 and its right document and place first 63.0%; the hosted ones have not been scored on it.
 - Hosted rerankers read up to four passages of each of the first 20 documents, the local one a single passage of each of the first ten.
 - Cloudflare's `@cf/baai/bge-reranker-base` was scored and is not offered: with an MRR of 0.8155 and the right document and place first for 64.5%, it is too close to the local reranker to be worth a call over the network.
-- `openrouter/mongodb/rerank-3`, `openrouter/cohere/rerank-5-fast` and `cloudflare/typesafe/jev-1.14.0` have no scores.
+- `openrouter/mongodb/rerank-3` has been scored on the first two measures only, and `openrouter/cohere/rerank-5-fast` on none.
 
-Each words search sends the query and up to 80 passages to the route and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages, `openrouter` needs `@openrouter/sdk`, and `cloudflare` needs none.
+Each words search sends the query and up to 80 passages to the route and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`.
 
 A result names the service in `reranked.by`. When it fails or takes more than five seconds, `reranked.error` says so and the hits keep the order they had without it.
 

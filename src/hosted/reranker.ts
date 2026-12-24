@@ -4,8 +4,7 @@ import { GroveIndexError } from "../errors.ts";
 import type { Reranker } from "../rerank.ts";
 import { ROUTES } from "./catalog.ts";
 import { loadPeer } from "./peer.ts";
-import { cloudflareGateway, type Retention, type RouteContext } from "./route.ts";
-import { runCloudflare } from "./routes/cloudflare.ts";
+import type { Retention } from "./route.ts";
 import { openrouterClient } from "./routes/openrouter.ts";
 import { realSleep, waitMs } from "./routes/retry.ts";
 
@@ -16,8 +15,6 @@ interface HostedRerankerInfo {
   zeroRetention: boolean;
   /** The OpenRouter provider slug a request is pinned to. */
   provider?: string;
-  /** The tokens the route takes in one request, where the passages of a search can exceed it. */
-  contextTokens?: number;
 }
 
 /** The hosted rerankers, by `<route>/<vendor>/<model>`. */
@@ -33,13 +30,6 @@ export const HOSTED_RERANKERS = {
   },
   "openrouter/cohere/rerank-5-pro": { kind: "reranking", zeroRetention: true, provider: "cohere" },
   "openrouter/cohere/rerank-5-fast": { kind: "reranking", zeroRetention: true, provider: "cohere" },
-  // Cloudflare lists Jev as keeping nothing, but no request can ask for it: catalog models do not
-  // read `cf-aig-zdr` (https://developers.cloudflare.com/agents/models/ai-sdk/).
-  "cloudflare/typesafe/jev-1.14.0": {
-    kind: "decision",
-    zeroRetention: false,
-    contextTokens: 32_000,
-  },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
 /** Short names for two of them. */
@@ -59,24 +49,20 @@ export const RERANKER_NAMES = [
 const KEY_ENV = {
   gateway: "AI_GATEWAY_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
-  cloudflare: "CLOUDFLARE_API_TOKEN",
 } as const;
 
 type RerankerRoute = keyof typeof KEY_ENV;
 
 export interface HostedRerankerOptions {
-  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` or `CLOUDFLARE_API_TOKEN`. */
+  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`. */
   keyEnv?: string;
-  /** Cloudflare identifier variable names, defaulting to CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID. */
-  accountIdEnv?: string;
-  gatewayIdEnv?: string;
   /** `"zero"` (default) asks for zero data retention. A model that cannot be asked for it on its route needs `"provider-terms"`. */
   retention?: Retention;
   /** How long to wait for the scores, in milliseconds; 5,000 when absent. */
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
-  /** Another address for the route; not on cloudflare. */
+  /** Another address for the route. */
   baseUrl?: string;
   /** Called after each request with what the route reported: the tokens read and the dollars charged. */
   onUsage?: (usage: HostedRerankerUsage) => void;
@@ -96,10 +82,8 @@ interface Call extends HostedRerankerInfo {
   model: string;
   apiKey: string;
   retention: Retention;
-  timeoutMs: number;
   fetch: typeof fetch;
   baseUrl?: string;
-  cloudflare?: RouteContext["cloudflare"];
   report: (count: number, usage: { promptTokens?: unknown; usd?: unknown }) => void;
 }
 
@@ -233,62 +217,7 @@ const openrouter: Score = async (call, query, texts) => {
   );
 };
 
-/**
- * Splits the passages into requests of at most `limit` UTF-8 bytes. No token is shorter than a
- * byte, so each fits a context of that many tokens; TypeSafe publishes no tokenizer to count with.
- */
-function withinContext(
-  model: string,
-  limit: number,
-  query: string,
-  texts: string[],
-): { body: string; count: number }[] {
-  const serialize = (passages: string[]) =>
-    JSON.stringify({ model, input: decision(query, passages) });
-  const fits = (passages: string[]) => Buffer.byteLength(serialize(passages)) <= limit;
-  if (!fits([""])) {
-    throw new GroveIndexError("invalid_input", `the query is too long for ${model}`);
-  }
-  const requests: string[][] = [];
-  for (let text of texts) {
-    if (!fits([text])) {
-      // The longest beginning that fits.
-      let [low, high] = [0, text.length];
-      while (low < high) {
-        const middle = Math.ceil((low + high) / 2);
-        if (fits([text.slice(0, middle)])) low = middle;
-        else high = middle - 1;
-      }
-      text = text.slice(0, low);
-    }
-    const last = requests.at(-1);
-    if (last && fits([...last, text])) last.push(text);
-    else requests.push([text]);
-  }
-  return requests.map((passages) => ({ body: serialize(passages), count: passages.length }));
-}
-
-const cloudflare: Score = async (call, query, texts) => {
-  const { cloudflare: account, contextTokens = Infinity } = call;
-  if (!account) throw new GroveIndexError("invalid_input", "missing Cloudflare gateway");
-  const context = {
-    key: call.apiKey,
-    retention: call.retention,
-    fetch: call.fetch,
-    baseUrl: ROUTES.cloudflare.baseUrl,
-  };
-  const scores = await Promise.all(
-    withinContext(call.model, contextTokens, query, texts).map(async ({ body, count }) => {
-      const result = await runCloudflare(context, account, "run", body);
-      const usage = result.usage as { input_tokens?: unknown } | undefined;
-      call.report(count, { promptTokens: usage?.input_tokens });
-      return probabilities(result.answers, count);
-    }),
-  );
-  return scores.flat();
-};
-
-const ROUTE_SCORES: Record<RerankerRoute, Score> = { gateway, openrouter, cloudflare };
+const ROUTE_SCORES: Record<RerankerRoute, Score> = { gateway, openrouter };
 
 /** A reranker on a hosted route: each words search sends it the query and the leading documents' passages. */
 export function hostedReranker(
@@ -315,9 +244,6 @@ export function hostedReranker(
       { details: { option: "retention", reranker: name }, hint: 'retention: "provider-terms"' },
     );
   }
-  if (route === "cloudflare" && options.baseUrl !== undefined) {
-    throw new GroveIndexError("invalid_input", "cloudflare requires its fixed API endpoint");
-  }
   const keyEnv = options.keyEnv ?? KEY_ENV[route];
   const apiKey = (options.env ?? process.env)[keyEnv];
   if (!apiKey) {
@@ -335,11 +261,9 @@ export function hostedReranker(
     model,
     apiKey,
     retention,
-    timeoutMs,
     // A cancelled search stops its request, which would be billed.
     fetch: readFetch(options.fetch),
     ...(options.baseUrl !== undefined && { baseUrl: options.baseUrl }),
-    ...(route === "cloudflare" && { cloudflare: cloudflareGateway(options) }),
     report: (count, { promptTokens, usd }) =>
       options.onUsage?.({
         model,

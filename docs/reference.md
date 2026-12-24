@@ -2547,11 +2547,6 @@ const HOSTED_RERANKERS: {
         readonly zeroRetention: true;
         readonly provider: "cohere";
     };
-    readonly "cloudflare/typesafe/jev-1.14.0": {
-        readonly kind: "decision";
-        readonly zeroRetention: false;
-        readonly contextTokens: 32000;
-    };
 };
 ```
 
@@ -2669,18 +2664,15 @@ type HostedRerankerName = keyof typeof HOSTED_RERANKERS | "jev" | "voyage";
 
 ```ts
 interface HostedRerankerOptions {
-  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY` or `CLOUDFLARE_API_TOKEN`. */
+  /** The environment variable holding the route's key; when absent `AI_GATEWAY_API_KEY` or `OPENROUTER_API_KEY`. */
   keyEnv?: string;
-  /** Cloudflare identifier variable names, defaulting to CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID. */
-  accountIdEnv?: string;
-  gatewayIdEnv?: string;
   /** `"zero"` (default) asks for zero data retention. A model that cannot be asked for it on its route needs `"provider-terms"`. */
   retention?: Retention;
   /** How long to wait for the scores, in milliseconds; 5,000 when absent. */
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
-  /** Another address for the route; not on cloudflare. */
+  /** Another address for the route. */
   baseUrl?: string;
   /** Called after each request with what the route reported: the tokens read and the dollars charged. */
   onUsage?: (usage: HostedRerankerUsage) => void;

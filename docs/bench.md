@@ -154,7 +154,7 @@ node bench/documents/run.ts --measure --reranker openrouter/cohere/rerank-5-pro
 
 Scores the same questions with a [hosted reranker](models.md#hosted-rerankers), whose key is in its route's own variable, and reports `rerankedQuality` with the requests, tokens and dollars the route reported. It sends the query and passages of every question to the service and is billed. Add `--allow-retention` where the reranker needs it, and `--context` for how often the returned text answers. A request that fails stops the run.
 
-`reranker-bench.yml`, started by hand, scores every hosted reranker this way, and the local one beside them. Each has a job of its own, so one that fails leaves the others' results. A job first sends two small searches, then runs `--measure` and `--context`, and writes one row to the run's summary and its two reports to an artifact. It reads the secrets `AI_GATEWAY_API_KEY`, `OPENROUTER_API_KEY`, `BENCH_CLOUDFLARE_API_TOKEN`, `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID`; a route without its secrets is skipped, and its row says so. Jev on Cloudflare needs credits on the gateway's account. The `reranker` input runs one of them alone.
+`reranker-bench.yml`, started by hand, scores every hosted reranker this way, and the local one beside them. Each has a job of its own, so one that fails leaves the others' results. A job first sends two small searches, then runs `--measure` and `--context`, and writes one row to the run's summary and its two reports to an artifact. It reads the secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`; a route without its secret is skipped, and its row says so. The `reranker` input runs one of them alone.
 
 ### Text returned with a hit
 

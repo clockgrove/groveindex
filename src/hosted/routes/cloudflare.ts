@@ -6,7 +6,6 @@ import {
   type HostedInput,
   HttpStatusError,
   RejectedKeyError,
-  type RouteContext,
   type RouteFactory,
 } from "../route.ts";
 import { isBge } from "../catalog.ts";
@@ -32,14 +31,10 @@ function mediaPart(kind: HostedInput, bytes: Uint8Array) {
   return { type: "image_url", image_url: { url: dataUri(imageMime(bytes), bytes) } };
 }
 
-/** Runs one model through the caller's gateway and returns the reply's `result`. */
-export async function runCloudflare(
-  ctx: Pick<RouteContext, "key" | "retention" | "fetch" | "baseUrl">,
-  { accountId, gatewayId }: NonNullable<RouteContext["cloudflare"]>,
-  path: string,
-  body: string,
-): Promise<Record<string, unknown>> {
-  const url = `${ctx.baseUrl}/accounts/${accountId}/ai/${path}`;
+export const cloudflare: RouteFactory = (ctx) => {
+  if (!ctx.cloudflare) throw new GroveIndexError("invalid_input", "missing Cloudflare gateway");
+  const { accountId, gatewayId } = ctx.cloudflare;
+  const url = `${ctx.baseUrl}/accounts/${accountId}/ai/run/@cf/${ctx.vendor}/${ctx.model}`;
   const headers = new Headers({
     Authorization: `Bearer ${ctx.key}`,
     "Content-Type": "application/json",
@@ -49,55 +44,7 @@ export async function runCloudflare(
     headers.set("cf-aig-collect-log", "false");
     headers.set("cf-aig-skip-cache", "true");
   }
-  const send = () => ctx.fetch(url, { method: "POST", headers, redirect: "error", body });
-  let res = await send();
-  for (let tries = 0; tries < MAX_RETRIES; tries++) {
-    const limited = res.status === 429;
-    if (!limited && res.status < 500) break;
-    const wait = limited ? waitMs(res.headers) : waitMs(res.headers, FAILURE_WAIT_MS);
-    // A caller that would have given up by then gets the service's answer now.
-    if (wait >= (readOptions().deadlineMs ?? Infinity)) break;
-    await res.body?.cancel();
-    await realSleep(wait);
-    res = await send();
-    const op = operation();
-    if (op) op.retries++;
-  }
-  const bodyJson: unknown = await res.json().catch(() => null);
-  const reply = record(bodyJson) ? bodyJson : {};
-  if (!res.ok || reply.success === false) {
-    const error = Array.isArray(reply.errors) && record(reply.errors[0]) ? reply.errors[0] : {};
-    const code = typeof error.code === "number" ? error.code : undefined;
-    if (code === 10000 || code === 6003 || code === 9109) {
-      throw new RejectedKeyError(res.status, res.headers);
-    }
-    if (code === 8007) {
-      throw new GroveIndexError("invalid_input", "Cloudflare input too long", {
-        details: { status: res.status, code },
-      });
-    }
-    if (
-      code === 3030 ||
-      code === 7000 ||
-      code === 5007 ||
-      code === 3042 ||
-      /too long|exceeds.*(token|length)|no such model|model .*not found/i.test(
-        typeof error.message === "string" ? error.message : "",
-      )
-    ) {
-      throw new GroveIndexError("invalid_input", "Cloudflare rejected the model or input", {
-        details: { status: res.status, code },
-      });
-    }
-    throw new HttpStatusError(res.status, res.headers);
-  }
-  return record(reply.result) ? reply.result : {};
-}
 
-export const cloudflare: RouteFactory = (ctx) => {
-  const gateway = ctx.cloudflare;
-  if (!gateway) throw new GroveIndexError("invalid_input", "missing Cloudflare gateway");
-  const path = `run/@cf/${ctx.vendor}/${ctx.model}`;
   return {
     async embed(kind, items) {
       const gemma = ctx.model === "embeddinggemma-2";
@@ -111,7 +58,50 @@ export const cloudflare: RouteFactory = (ctx) => {
               dimensions: ctx.dimension,
             };
       const serialized = JSON.stringify(body);
-      const result = await runCloudflare(ctx, gateway, path, serialized);
+      const send = () =>
+        ctx.fetch(url, { method: "POST", headers, redirect: "error", body: serialized });
+      let res = await send();
+      for (let tries = 0; tries < MAX_RETRIES; tries++) {
+        const limited = res.status === 429;
+        if (!limited && res.status < 500) break;
+        const wait = limited ? waitMs(res.headers) : waitMs(res.headers, FAILURE_WAIT_MS);
+        // A caller that would have given up by then gets the service's answer now.
+        if (wait >= (readOptions().deadlineMs ?? Infinity)) break;
+        await res.body?.cancel();
+        await realSleep(wait);
+        res = await send();
+        const op = operation();
+        if (op) op.retries++;
+      }
+      const bodyJson: unknown = await res.json().catch(() => null);
+      const reply = record(bodyJson) ? bodyJson : {};
+      if (!res.ok || reply.success === false) {
+        const error = Array.isArray(reply.errors) && record(reply.errors[0]) ? reply.errors[0] : {};
+        const code = typeof error.code === "number" ? error.code : undefined;
+        if (code === 10000 || code === 6003 || code === 9109) {
+          throw new RejectedKeyError(res.status, res.headers);
+        }
+        if (code === 8007) {
+          throw new GroveIndexError("invalid_input", "Cloudflare input too long", {
+            details: { status: res.status, code },
+          });
+        }
+        if (
+          code === 3030 ||
+          code === 7000 ||
+          code === 5007 ||
+          code === 3042 ||
+          /too long|exceeds.*(token|length)|no such model|model .*not found/i.test(
+            typeof error.message === "string" ? error.message : "",
+          )
+        ) {
+          throw new GroveIndexError("invalid_input", "Cloudflare rejected the model or input", {
+            details: { status: res.status, code },
+          });
+        }
+        throw new HttpStatusError(res.status, res.headers);
+      }
+      const result = record(reply.result) ? reply.result : {};
       const rows = result.data;
       const vectors: unknown[] = (Array.isArray(rows) ? rows : []).map((row: unknown) =>
         gemma ? (record(row) ? row.embedding : undefined) : row,
