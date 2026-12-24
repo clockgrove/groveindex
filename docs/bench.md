@@ -566,6 +566,43 @@ Four more runs of the workflow check a deployed server in place of its speed, on
 
 The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). The gateway needs credits only when `images` names the slim one. It keeps the collections in a bucket it creates, `groveindex-bench-west`, and uses the token as the bucket's S3 credentials. Each run names what it deploys `groveindex-<name>-<run id>`, and removes both Workers, the server's container and images, and an index of its own when it ends, also after a failure or a cancel. If its last step "Remove the server and its index" did not pass, run the workflow with `remove_only` and that whole name: a container left behind keeps billing.
 
+### Measured on Cloudflare
+
+Measured on 2026-12-24 with the full image, with the server and its bucket asked for in western North America and the caller's Worker in Seattle. Each size and collection is one run on its own server.
+
+**Searches**, 200 of each kind, 4 at a time, and the median of searches sent one at a time. Milliseconds from the call to the answer:
+
+| Documents | Size         | Words, median | Words, 95% within | Words, one at a time | Image, median | Image, 95% within | Image, one at a time |
+| --------: | ------------ | ------------: | ----------------: | -------------------: | ------------: | ----------------: | -------------------: |
+|     1,000 | `standard-2` |           387 |               480 |                  162 |         1,580 |             2,231 |                  469 |
+|     1,000 | `standard-4` |           334 |               421 |                  148 |           837 |             1,111 |                  275 |
+|    10,000 | `standard-2` |           687 |             1,035 |                  213 |         1,917 |             2,745 |                  530 |
+|    10,000 | `standard-4` |           268 |               334 |                  141 |           656 |               902 |                  261 |
+|   100,000 | `standard-2` |         1,481 |             1,808 |                  424 |         2,329 |             8,717 |                  675 |
+|   100,000 | `standard-4` |           382 |               462 |                  163 |           833 |             1,136 |                  276 |
+
+**After a kill.** The server's process was killed once in each run, with nothing else going on. Seconds from the kill to the first search by words that was answered, and to the first save. The new server downloads the index in that time:
+
+| Documents | Index in the bucket | Size         | First search | First save |
+| --------: | ------------------: | ------------ | -----------: | ---------: |
+|     1,000 |               28 MB | `standard-2` |         19.6 |       22.8 |
+|     1,000 |               28 MB | `standard-4` |         18.0 |       21.8 |
+|    10,000 |              283 MB | `standard-2` |         52.7 |       56.3 |
+|    10,000 |              283 MB | `standard-4` |         17.2 |       20.1 |
+|   100,000 |            2,850 MB | `standard-2` |         94.3 |       98.5 |
+|   100,000 |            2,850 MB | `standard-4` |         44.0 |       47.8 |
+
+A restart does not write the index again: in the five minutes after it, 0.1 MB of new table files came to the bucket in each run.
+
+**Loading.** 10,000 notes of one sentence, in jobs of 200 one after the other, took 7.2 minutes on `standard-2`, 43 ms for each note.
+
+**Kills, removal and filters**, the `proof` run on `standard-2`:
+
+- 11 kills: five in a write, two in a merge of files, and one each in an index build, a patch, an ingest job and a removal. No answered write was lost. The next write was answered 40 to 81 seconds after the kill, which includes checking that nothing was missing.
+- The removal of a document was answered after 0.8 seconds and complete after 226 seconds. No object in the bucket then held its text or its vector.
+- 4,450 searches with a filter ran while documents moved in and out of it 542 times. None returned a document that had left before the search began, or missed one that stayed.
+- 8 requests without a valid key all got 401.
+
 ## Hand-run workflows
 
 `bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Five hand-run workflows are installed under `.github/workflows/`: `reranker-bench.yml` scores the [hosted rerankers](#hosted-rerankers), `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), `container-bench.yml` measures the Cloudflare template (see above), `language-bench.yml` runs the [language bench](#language-bench), and `media-bench.yml` runs the media bench once per CLAP dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
