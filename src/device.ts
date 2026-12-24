@@ -41,9 +41,16 @@ const NVIDIA = ["/proc/driver/nvidia", "/dev/nvidiactl", "/usr/lib/wsl/lib/libnv
 
 let cuda: { lacks?: string } | undefined;
 
+let asked = false;
+
+/** Notes that `auto` was set by hand, so a machine that then runs on the CPU is told, driver or not. */
+export function askedForAccelerator(): void {
+  asked = true;
+}
+
 /**
  * The library CUDA lacks on this machine, found once by loading what ONNX Runtime would load, so
- * that no session is made only to fail. A machine with an NVIDIA driver is told, once.
+ * that no session is made only to fail. A machine with an NVIDIA driver, or one where `auto` was set by hand, is told, once.
  */
 function cudaLacks(): string | undefined {
   if (cuda) return cuda.lacks;
@@ -64,8 +71,9 @@ function cudaLacks(): string | undefined {
     const lacks = /^(\S+): cannot open shared object file/.exec((error as Error).message)?.[1];
     if (lacks === undefined) return undefined;
     cuda.lacks = basename(lacks);
-    if (NVIDIA.some((path) => existsSync(path)))
-      console.warn(`no CUDA libraries (${cuda.lacks} not found), using the CPU`);
+    const told =
+      asked || process.env.GROVEINDEX_DEVICE === "auto" || NVIDIA.some((path) => existsSync(path));
+    if (told) console.warn(`no CUDA libraries (${cuda.lacks} not found), using the CPU`);
   }
   return cuda.lacks;
 }

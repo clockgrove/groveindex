@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { mistralOcrConverter } from "@clockgrove/groveconvert";
 import { Command, CommanderError, Option } from "commander";
 import type { UnreadDocument } from "./source.ts";
-import { currentDevice, type Device, withDevice } from "./device.ts";
+import { askedForAccelerator, currentDevice, type Device, withDevice } from "./device.ts";
 import type { BaselinePiece } from "./contract/baseline.ts";
 import type { CaptureForecast } from "./contract/conversion.ts";
 import type { PutDocument } from "./contract/documents.ts";
@@ -481,6 +481,7 @@ class DeviceCommand extends Command {
   override action(fn: Parameters<Command["action"]>[0]): this {
     return super.action((...args) => {
       const { device } = this.optsWithGlobals<{ device?: Device }>();
+      if (device === "auto") askedForAccelerator();
       return withDevice(device ?? currentDevice(), () => fn.apply(this, args));
     });
   }
