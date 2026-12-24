@@ -12,8 +12,8 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { GroveIndexError } from "./errors.ts";
 
-/** One for a step, one for upkeep, one for publishing. */
-const NAMES = ["step", "upkeep", "publish"] as const;
+/** One for a step, one for upkeep, one for publishing, one for deleting from the copy. */
+const NAMES = ["step", "upkeep", "publish", "delete"] as const;
 export type LockName = (typeof NAMES)[number];
 
 export interface Held {
