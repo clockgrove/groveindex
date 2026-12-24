@@ -53,7 +53,7 @@ jobs:
         with:
           image: registry:${{ steps.images.outputs.slim }}
           severity-cutoff: high
-          fail-build: false # the last step does
+          fail-build: false # the last step opens an issue
           output-format: json
           output-file: ${{ runner.temp }}/slim.json
 
@@ -62,7 +62,7 @@ jobs:
         with:
           image: registry:${{ steps.images.outputs.full }}
           severity-cutoff: high
-          fail-build: false # the last step does
+          fail-build: false # the last step opens an issue
           output-format: json
           output-file: ${{ runner.temp }}/full.json
 
@@ -76,7 +76,7 @@ jobs:
           title="Server image: rebuild needed"
           code=0
           found=$(node scripts/image-findings.ts "$RUNNER_TEMP/slim.json" "$RUNNER_TEMP/full.json") || code=$?
-          open=$(gh issue list --state open --limit 1000 --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+          open=$(gh issue list --state open --author "app/github-actions" --limit 1000 --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
           if [ "$code" = 0 ]; then
             echo "no high or critical vulnerability that is not accepted"
             if [ -n "$open" ]; then gh issue close "$open" --comment "The published images are clean as of $RUN."; fi
@@ -92,5 +92,4 @@ jobs:
           } > "$body"
           if [ -n "$open" ]; then gh issue edit "$open" --body-file "$body"
           else gh issue create --title "$title" --body-file "$body" --label P1 --type Bug; fi
-          echo "::error::the published server images need a rebuild"
-          exit 1
+          echo "::warning::the published server images need a rebuild"

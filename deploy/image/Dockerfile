@@ -46,7 +46,8 @@ RUN tar -xJf /tmp/ffmpeg.tar.xz --strip-components=1 \
     --enable-filter=aresample,atrim,crop,hflip,rotate,scale,select,showinfo,transpose,vflip \
   && make -j"$(nproc)" \
   && make DESTDIR=/out install-progs install-libs \
-  && install -m 644 -t /out/opt/ffmpeg COPYING.LGPLv2.1
+  && install -m 644 -t /out/opt/ffmpeg COPYING.LGPLv2.1 \
+  && install -m 644 /tmp/ffmpeg.tar.xz "/out/opt/ffmpeg/ffmpeg-${FFMPEG_VERSION}.tar.xz"
 
 FROM base AS build
 ARG NODE_VERSION=26.15.1

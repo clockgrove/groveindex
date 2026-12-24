@@ -140,7 +140,10 @@ jobs:
 
       # The scan sees what the list sees. These two come from no package manager.
       - name: Check that the list has Node.js and FFmpeg
-        run: jq -e '[.packages[].name] | contains(["node", "ffmpeg"])' "$RUNNER_TEMP/full.spdx.json"
+        run: |
+          jq -e '[.packages[].name] | contains(["node", "ffmpeg"])' "$RUNNER_TEMP/full.spdx.json"
+          # An attestation takes at most 16 MB.
+          size=$(stat -c %s "$RUNNER_TEMP/full.spdx.json"); echo "$size bytes"; [ "$size" -lt 16000000 ]
 
       - name: Scan for vulnerabilities
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3

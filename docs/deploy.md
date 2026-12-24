@@ -194,7 +194,7 @@ Each command fails unless this repository's release workflow signed that digest.
 
 The list has the system and npm packages, Node.js and FFmpeg. It does not have the models or the headless browser.
 
-The image's FFmpeg is built from the [FFmpeg release](https://ffmpeg.org/releases/) that `deploy/image/Dockerfile` names, under the LGPL 2.1 or later. It has the containers and codecs GroveIndex reads, and no network access.
+The image's FFmpeg is built from the [FFmpeg release](https://ffmpeg.org/releases/) that `deploy/image/Dockerfile` names, under the LGPL 2.1 or later. It has the containers and codecs GroveIndex reads, and no network access. Its source and licence are in the image, in `/opt/ffmpeg`.
 
 ## Update
 
