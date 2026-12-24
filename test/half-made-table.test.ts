@@ -113,6 +113,7 @@ test("a folder's table without its first version is none, and with rows it is da
   assert.deepEqual(await found(next), ["a", "b"]);
 
   const rows = (await readdir(dir)).find((name) => name.startsWith("documents_"))!;
-  await rm(join(dir, rows, "_versions"), { recursive: true });
+  for (const file of await readdir(join(dir, rows, "_versions")))
+    await rm(join(dir, rows, "_versions", file));
   await assert.rejects(found(await open()), { code: "store_corrupt" });
 });

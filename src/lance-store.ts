@@ -772,13 +772,14 @@ export class LanceStore implements Store {
     if (this.remote) return this.remoteTable(name, mode);
     await this.guard(mode);
     const folder = join(this.dir, `${name}.lance`);
-    const files = (part: string) => readdir(join(folder, part)).catch(() => []);
+    const files = (part: string) => readdir(join(folder, part)).catch(() => undefined);
     // LanceDB makes the folder of a new table's versions before the first of them. Until that is
     // there, for a moment or for good after a kill, there is no table. Rows come after it, so rows
-    // without a version are damage, which opening the table reports.
+    // beside an empty folder of versions are damage, which opening the table reports.
+    const versions = await files("_versions");
     const present =
-      (await files("_versions")).some((file) => /^\w+\.manifest$/.test(file)) ||
-      (await files("data")).length > 0;
+      versions !== undefined &&
+      (versions.some((file) => /^\w+\.manifest$/.test(file)) || !!(await files("data"))?.length);
     checkDeadline();
     if (present) {
       const open = this.tables.get(name);
