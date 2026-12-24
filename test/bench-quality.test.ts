@@ -7,7 +7,6 @@ import { GroveIndexClient, mintToken } from "../src/client.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { type Embedder, normalize } from "../src/embedder.ts";
 import { createSigningKeyPair } from "../src/keys.ts";
-import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
@@ -41,14 +40,8 @@ it("finds the nearest through a server, with tokens limited by a filter or to a 
   await build({ store: { dir }, spaces: [words], documents: 8_000 });
   const lines = await sentences();
   const fields = { ...SURFACE_FIELDS, ...BENCH_FIELDS };
-  // The build keeps a bucket's tables, as the deployed server reads them from one.
-  const store = await LanceStore.open(dir, {
-    embedders: [words],
-    fields,
-    bucketTables: true,
-  });
   const open = (name: string) =>
-    LocalIndex.open({ dir, collection: name, embedder: words, fields, store });
+    LocalIndex.open({ dir, collection: name, embedder: words, fields });
   // A small collection whose texts are all about topics, so that its vectors lie together.
   const small = await open("small");
   t.after(() => small.close());
@@ -108,11 +101,6 @@ it("finds the nearest texts and pictures of a server with a space for each", {
     embedder: pictures,
     spaces: [words],
     fields: { ...SURFACE_FIELDS, ...BENCH_FIELDS },
-    store: await LanceStore.open(dir, {
-      embedders: spaces,
-      fields: { ...SURFACE_FIELDS, ...BENCH_FIELDS },
-      bucketTables: true,
-    }),
   });
   t.after(() => index.close());
   for (const [space, kind] of [

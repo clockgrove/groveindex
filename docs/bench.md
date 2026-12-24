@@ -501,29 +501,7 @@ A folder store forces every commit to the disk before it returns, as [what saved
 
 A `put` of one short document into an index of 300 makes about 12 commits and updates the indexes, with some 240 sync calls in all. Its median rose from 0.56 to 1.9 seconds, and that of a `put` of 60 documents from 0.9 to 2.3 seconds, so send documents together. Searches took the same time.
 
-The machine was busy with other work, which slows every sync call. A disk that is slower to sync costs more, and a faster one less. To measure yours, set `TMPDIR` to a folder on it and run `node --test-name-pattern folder scripts/measure-commit.ts` from the repository root.
-
-## Remote store round trip
-
-```sh
-node bench/remote.ts
-```
-
-This writes the labelled library's index to an object-store bucket under a prefix, by default a fresh one, `groveindex-bench/<UTC time>-<random>`. It rebuilds the index, then reads it back from a fresh read-only index. It fails if any search differs from a local index, including a search that throws on either side. Once it has compared, it drops every table it wrote under the prefix, whether it passed or failed; `--keep` leaves them for a look.
-
-Environment:
-
-- `BENCH_REMOTE_BUCKET`: a bucket name, or a `file://` folder.
-- `BENCH_REMOTE_ENDPOINT`: the endpoint.
-- `BENCH_REMOTE_REGION`: optional, default `auto`.
-- `BENCH_REMOTE_PREFIX`: optional, the prefix to write under: path segments of letters, digits, `.`, `_` and `-` joined by `/`.
-- `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`: the credentials.
-
-`--fixture` runs on the fixture with the scripted embedder.
-
-The round trip also lists the collections under its prefix with `listCollections` and fails if the run's collection is missing, has another document count than the local index, does not name the embedder, or is joined by another collection.
-
-The workflow `.github/workflows/search-remote.yml` runs this round trip by hand (`workflow_dispatch`) against a Cloudflare R2 bucket. It reads the secrets `R2_ACCOUNT_ID` (the endpoint is `https://<account id>.r2.cloudflarestorage.com`, region `auto`), `R2_BUCKET`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`; the key needs object read and write on the bucket. It writes under `groveindex-ci/<run id>-<run attempt>`. Its last step runs whether the round trip passed or failed: it deletes every object left under that prefix and fails if any remains.
+The machine was busy with other work, which slows every sync call. A disk that is slower to sync costs more, and a faster one less. To measure yours, set `TMPDIR` to a folder on it and run `node scripts/measure-commit.ts` from the repository root.
 
 ## Cloudflare container
 
@@ -534,9 +512,6 @@ The workflow `.github/workflows/search-remote.yml` runs this round trip by hand 
 - **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. The run takes one container size (`size`, `standard-2` by default) or every size, and each runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
 - **Finds the nearest.** Searches by vector alone, without a filter, with filters, and with a token whose own filter limits it, are compared with every vector in the published copy (`bench/container/quality.ts`). On the full image that is done for the texts in Bekko's space and for the pictures in SigLIP 2's. Each kind must find 95% of the ten nearest documents.
 - **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note.
-- **Commits.** `node scripts/measure-commit.ts` times each commit of one table of 100,000 rows with their vectors. The longest must stay under the writer lease's 60 seconds.
-
-With `storage_only` the workflow starts no container. It removes documents and collections from the bucket and looks for their text, ids and vectors in every object that is left (`test/erase-canary.test.ts`), fails if the bucket holds an unfinished upload, and times single writes and a load of 200 documents (`bench/write-time.ts`). It then deletes all it wrote.
 
 Four more runs of the workflow check a deployed server in place of its speed, on an index of their own that they remove. `proof` and `soak_minutes` use the first image that `images` names, `awake_minutes` the full one and `host` the slim one:
 

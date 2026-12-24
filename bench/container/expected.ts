@@ -125,7 +125,7 @@ export class Expected {
   }
 }
 
-/** Sends a write until it is answered. A new server waits for the lease of the one before it. */
+/** Sends a write until it is answered. A new server waits its turn after the one before it. */
 export async function untilUnlocked<T>(run: () => Promise<T>, stopped = () => false): Promise<T> {
   for (;;) {
     try {

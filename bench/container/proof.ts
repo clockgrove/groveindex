@@ -189,7 +189,7 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
 
   /**
    * Kills the server in a write, once `when` resolves. False when the write was answered before:
-   * then nothing is killed, as each kill makes the next write wait for the lease of the server before.
+   * then nothing is killed, as each kill makes the next write wait for the next server.
    */
   const once = async (
     what: string,

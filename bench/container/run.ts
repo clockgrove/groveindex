@@ -88,8 +88,6 @@ export function perSearch(before: string, after: string) {
   const request = "groveindex_request_duration_seconds";
   const searches = grew(`${request}_count{operation="find"}`);
   const mean = (sum: number) => (sum * 1000) / searches;
-  const alone = "groveindex_find_store_requests";
-  const kinds = [...to.keys()].filter((name) => name.startsWith(`${alone}_sum`));
   return {
     server: mean(grew(`${request}_sum{operation="find"}`)),
     stages: Object.fromEntries(
@@ -98,30 +96,7 @@ export function perSearch(before: string, after: string) {
         mean(grew(`groveindex_find_stage_duration_seconds_sum{stage="${stage}"}`)),
       ]),
     ) as Record<(typeof STAGES)[number], number>,
-    requests: kinds.reduce((n, name) => n + grew(name), 0) / searches,
   };
-}
-
-/** The median time of a table read since the server started, estimated within its histogram's step. */
-export function bucketRead(metrics: string): number | undefined {
-  const steps = new Map<number, number>();
-  const line =
-    /^groveindex_store_request_duration_seconds_bucket\{(?=.*operation="get")(?=.*client="tables").*le="([^"]+)".*\} (\d+)$/gm;
-  for (const [, le, n] of metrics.matchAll(line)) {
-    const step = le === "+Inf" ? Number.POSITIVE_INFINITY : Number(le);
-    steps.set(step, (steps.get(step) ?? 0) + Number(n));
-  }
-  const sorted = [...steps].sort(([a], [b]) => a - b);
-  const half = (sorted.at(-1)?.[1] ?? 0) / 2;
-  if (!half) return;
-  let [below, before] = [0, 0];
-  for (const [step, n] of sorted) {
-    if (n >= half)
-      return Number.isFinite(step)
-        ? Math.round((below + ((step - below) * (half - before)) / (n - before)) * 1000)
-        : Math.round(below * 1000);
-    [below, before] = [step, n];
-  }
 }
 
 export interface Row {
@@ -517,7 +492,7 @@ async function main() {
 
   /**
    * Where a search's time goes, with several at once and alone. What only several at once spend was
-   * mostly waiting for a processor. Only searches that run alone have their bucket requests counted.
+   * mostly waiting for a processor.
    */
   async function explain(kind: "words" | "like", size: string) {
     for (const concurrency of [CONCURRENCY, 1]) {
@@ -534,7 +509,7 @@ async function main() {
       const spent = perSearch(before, await call<string>("/metrics"));
       const cells = [...STAGES.map((s) => spent.stages[s]), spent.server];
       explained(
-        `| \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} | ${concurrency === 1 ? spent.requests.toFixed(1) : ""} |`,
+        `| \`${size}\` | ${kind} | ${concurrency} | ${percentile(ms, 50)} | ${cells.map((n) => (n === undefined ? "" : Math.round(n))).join(" | ")} |`,
       );
     }
   }
@@ -584,8 +559,8 @@ async function main() {
     "",
     "Times compare only between servers that are about as far from their bucket.",
     "",
-    "| Size | Container | Bucket | Median bucket read |",
-    "| --- | --- | --- | --- |",
+    "| Size | Container | Bucket |",
+    "| --- | --- | --- |",
   ];
   const rows: Row[] = [];
   const puts: string[] = [];
@@ -593,8 +568,8 @@ async function main() {
     "",
     "Mean milliseconds per search. Stages can overlap.",
     "",
-    `| Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server | Bucket requests |`,
-    `|${" --- |".repeat(STAGES.length + 6)}`,
+    `| Size | Search | At once | Caller p50 | ${STAGES.join(" | ")} | Server |`,
+    `|${" --- |".repeat(STAGES.length + 5)}`,
   ];
   /** Printed at once too: a later size that fails must not take it along. */
   const explained = (line: string) => {
@@ -628,8 +603,7 @@ async function main() {
     const id = all.find((c) => c.name.startsWith(SERVER))?.id;
     const instances = id ? wrangler(["containers", "instances", id, "--json"]) : "";
     const at = [...instances.matchAll(/"location":\s*"([^"]+)"/g)].map((m) => m[1]);
-    const read = bucketRead(await call<string>("/metrics"));
-    const line = `| \`${size}\` | ${at.join(", ") || "unknown"} | ${await bucketPlace()} | ${read === undefined ? "" : `${read} ms`} |`;
+    const line = `| \`${size}\` | ${at.join(", ") || "unknown"} | ${await bucketPlace()} |`;
     placed.push(line);
     console.log(line);
   }

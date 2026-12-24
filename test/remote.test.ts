@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { pathToFileURL } from "node:url";
 import { tryLock } from "../src/ledger-lock.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import type { SearchIndex } from "../src/find.ts";
@@ -14,12 +13,11 @@ import { FIELDS, type SourceState } from "./helpers/source.ts";
 const SHARED = (source: string) => source === "pick" || source === "reference";
 const LOCAL = (source: string) => !SHARED(source);
 
-describe("a shared remote store (a local folder URI)", () => {
+describe("a shared store in a folder", () => {
   let root: string;
   let localDir: string;
   let lockDir: string;
   let remoteDir: string;
-  let uri: string;
   const open: SearchIndex[] = [];
   const embedder = new ScriptedEmbedder();
   const head1: SourceState = { head: "head-1", clean: true };
@@ -29,7 +27,6 @@ describe("a shared remote store (a local folder URI)", () => {
     localDir = await tempDir("local");
     lockDir = await tempDir("remote-lock");
     remoteDir = join(await tempDir("remote"), "remote");
-    uri = pathToFileURL(remoteDir).href;
   });
   after(async () => {
     for (const ix of open) ix.close();
@@ -45,7 +42,7 @@ describe("a shared remote store (a local folder URI)", () => {
     state: SourceState = head1,
     o: { tree?: string; readOnly?: boolean } = {},
   ) => {
-    const store = await openStore({ uri }, { embedder, fields: FIELDS });
+    const store = await openStore({ dir: remoteDir }, { embedder, fields: FIELDS });
     const ix = await openProject({
       root,
       dir: lockDir,
@@ -159,17 +156,17 @@ describe("a shared remote store (a local folder URI)", () => {
     assert.deepEqual(await snapshot(remoteDir), before);
   });
 
-  it("names a missing credential variable, never a value", async () => {
-    await assert.rejects(
-      openStore(
-        {
-          uri: "s3://bucket/search",
-          options: { region: "r" },
-          credentialsEnv: { accessKeyId: "STORE_KEY", secretAccessKey: "STORE_SECRET" },
-          env: { STORE_SECRET: "super-secret-value" },
-        },
-        { embedder, fields: FIELDS },
-      ),
+  it("names a missing credential variable, never a value", () => {
+    assert.throws(
+      () =>
+        storageOptions(
+          {
+            uri: "s3://bucket/search",
+            options: { region: "r" },
+            credentialsEnv: { accessKeyId: "STORE_KEY", secretAccessKey: "STORE_SECRET" },
+          },
+          { STORE_SECRET: "super-secret-value" },
+        ),
       (e) =>
         e instanceof GroveIndexError &&
         e.code === "credential_missing" &&
@@ -179,7 +176,7 @@ describe("a shared remote store (a local folder URI)", () => {
     );
   });
 
-  it("hands the named s3 credentials to Lance under its keys, and only those", () => {
+  it("hands on the named s3 credentials under their keys, and only those", () => {
     const env = {
       K: "k",
       S: "s",
@@ -214,18 +211,6 @@ describe("a shared remote store (a local folder URI)", () => {
       () => storageOptions(store("ftp://b/p"), env),
       (e) => e instanceof GroveIndexError && e.code === "store_settings_invalid",
     );
-  });
-
-  it("refuses a gs:// or az:// store, naming the supported schemes", async () => {
-    for (const uri of ["gs://bucket/search", "az://container/search"]) {
-      await assert.rejects(
-        openStore({ uri, credentialsEnv: {} }, { embedder, fields: FIELDS }),
-        (e) =>
-          e instanceof GroveIndexError &&
-          e.code === "store_settings_invalid" &&
-          /s3:\/\//.test(e.message),
-      );
-    }
   });
 
   it("another tree in one shared store shares nothing", async () => {

@@ -1,5 +1,4 @@
-/** Opens a store from a plain description: in memory, a local folder, or an s3:// URI. */
-import { fileURLToPath } from "node:url";
+/** Opens a store from a plain description: in memory, or a local folder. */
 import type { Embedder } from "./embedder.ts";
 import { GroveIndexError } from "./errors.ts";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
@@ -82,8 +81,8 @@ export function credentialValues(
 }
 
 /**
- * The storage options LanceDB is given: the endpoint and region, and the credentials the settings
- * name (credentialValues), under the keys the URI's scheme reads.
+ * The storage options of a place in a bucket: the endpoint and region, and the credentials the
+ * settings name (credentialValues), under the keys the URI's scheme reads.
  */
 export function storageOptions(
   settings: ObjectStoreSettings,
@@ -116,16 +115,7 @@ export type StoreSpec =
         env?: Record<string, string | undefined>;
         savedInCopy?: boolean;
       };
-    }
-  | (ObjectStoreSettings & { env?: Record<string, string | undefined> });
-
-const serverHttp = Symbol("serverHttp");
-
-export function withServerHttp(spec: StoreSpec): StoreSpec {
-  if (!("uri" in spec) || !spec.options?.endpoint?.startsWith("http://")) return spec;
-  const server = { ...spec, [serverHttp]: true };
-  return server;
-}
+    };
 
 export interface OpenStoreOptions {
   /** The first vector space (image and text). */
@@ -143,30 +133,10 @@ export interface OpenStoreOptions {
   importLance?: LanceStoreOptions["importLance"];
 }
 
-/** Where a store spec lives; throws `store_settings_invalid` for one that cannot be opened. */
-export function storeLocation(spec: Exclude<StoreSpec, { memory: true }>): {
-  dir: string;
-  storageOptions?: Record<string, string>;
-  remote?: true;
-} {
-  if ("dir" in spec) return { dir: spec.dir };
-  if (spec.uri.startsWith("file://")) return { dir: fileURLToPath(spec.uri) };
-  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(spec.uri)?.[1]?.toLowerCase();
-  if (scheme !== "s3") {
-    throw settingsInvalid(
-      `A ${scheme ?? spec.uri}:// store cannot be opened; the supported stores are a folder path, file:// and s3://.`,
-      { scheme, supported: ["file", "s3"] },
-    );
-  }
-  const options = storageOptions(spec, spec.env ?? process.env);
-  if (serverHttp in spec) options.allow_http = "true";
-  return { dir: spec.uri, storageOptions: options, remote: true };
-}
-
 export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<Store> {
   if ("memory" in spec) return new MemoryStore();
-  const { dir, ...place } = storeLocation(spec);
-  const copied = "dir" in spec && !o.readOnly ? spec.copy : undefined;
+  const { dir } = spec;
+  const copied = o.readOnly ? undefined : spec.copy;
   if (copied?.savedInCopy) await (await import("./folder-copy.ts")).takeOver(dir, copied);
   const store = await LanceStore.open(dir, {
     embedders: [o.embedder, ...(o.spaces ?? [])],
@@ -174,7 +144,6 @@ export async function openStore(spec: StoreSpec, o: OpenStoreOptions): Promise<S
     platform: o.platform,
     importLance: o.importLance,
     ...(o.lockTimeoutMs !== undefined && { lockTimeoutMs: o.lockTimeoutMs }),
-    ...place,
   });
   if (copied) {
     try {

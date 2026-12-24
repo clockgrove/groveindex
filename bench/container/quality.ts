@@ -23,7 +23,7 @@ export async function vectorsOf(uri: string, collection = "default", only: Only 
   const db = await connect(uri);
   const all: Vectors[] = [];
   try {
-    const name = (await db.tableNames()).find((table) => /^(rows|documents)_/.test(table));
+    const name = (await db.tableNames()).find((table) => table.startsWith("documents_"));
     if (!name) throw new Error("The index has no rows.");
     const table = await db.openTable(name);
     // A space's column ends with a hash of the space's id.

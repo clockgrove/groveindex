@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { after, it, type TestContext } from "node:test";
+import { after, it } from "node:test";
 import { LanceStore } from "../src/lance-store.ts";
 import { folderSource } from "../src/folder.ts";
 import { syncSource } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedAudioEmbedder, ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import type { AudioInput } from "../src/transcriber.ts";
-import { openStore, type StoreSpec, withServerHttp } from "../src/open-store.ts";
-import { startConditionalS3 } from "./helpers/conditional-s3.ts";
+import { openStore, type StoreSpec } from "../src/open-store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
 
@@ -72,16 +71,6 @@ async function setUp(store?: StoreSpec) {
       .filter((p) => p.media === "transcript")
       .map((p) => p.text);
   return { open, words, source: () => folderSource(folder) };
-}
-
-async function bucketStore(t: TestContext): Promise<StoreSpec> {
-  const { bucket, endpoint, region, credentials } = await startConditionalS3(t);
-  return withServerHttp({
-    uri: `s3://${bucket}/index`,
-    options: { endpoint, region },
-    env: { KEY: credentials.accessKeyId, SECRET: credentials.secretAccessKey },
-    credentialsEnv: { accessKeyId: "KEY", secretAccessKey: "SECRET" },
-  });
 }
 
 it("another speech model hears the recordings again, and nothing else is read again", async () => {
@@ -167,36 +156,33 @@ it("names the pushed recordings another model heard, and putting one again repla
   third.close();
 });
 
-for (const place of ["a folder", "a bucket"]) {
-  it(`a search of ${place} says whether it is fresh without reading every record, and sees each write`, async (t) => {
-    const { open, source } = await setUp(place === "a bucket" ? await bucketStore(t) : undefined);
-    const [first, second] = [new Model("first"), new Model("second")];
-    // Each stays open while another writes, as servers over one bucket do.
-    const writer = await open(first);
-    const same = await open(first);
-    const other = await open(second);
-    const all = t.mock.method(LanceStore.prototype, "sources");
-    const search = async (index: LocalIndex) => {
-      const before = all.mock.callCount();
-      const { fresh, indexes } = await index.find({ words: "lantern" });
-      assert.equal(all.mock.callCount(), before, "a search read every record");
-      return [fresh, indexes[0]!.fromSource];
-    };
-    await writer.put({ id: "note", markdown: "A red lantern." });
-    for (const index of [same, other]) assert.deepEqual(await search(index), [false, undefined]);
-    await syncSource(writer, source());
-    for (let again = 0; again < 2; again++) {
-      assert.deepEqual(await search(same), [true, undefined]);
-      assert.deepEqual(await search(other), [false, undefined]);
-    }
-    await writer.leasedStore?.releaseLease();
-    writer.close();
-    await syncSource(other, source());
-    assert.deepEqual(await search(same), [false, undefined]);
-    assert.deepEqual(await search(other), [true, undefined]);
-    for (const index of [same, other]) index.close();
-  });
-}
+it("a search says whether it is fresh without reading every record, and sees each write", async (t) => {
+  const { open, source } = await setUp();
+  const [first, second] = [new Model("first"), new Model("second")];
+  // Each stays open while another writes, as programs on one folder do.
+  const writer = await open(first);
+  const same = await open(first);
+  const other = await open(second);
+  const all = t.mock.method(LanceStore.prototype, "sources");
+  const search = async (index: LocalIndex) => {
+    const before = all.mock.callCount();
+    const { fresh, indexes } = await index.find({ words: "lantern" });
+    assert.equal(all.mock.callCount(), before, "a search read every record");
+    return [fresh, indexes[0]!.fromSource];
+  };
+  await writer.put({ id: "note", markdown: "A red lantern." });
+  for (const index of [same, other]) assert.deepEqual(await search(index), [false, undefined]);
+  await syncSource(writer, source());
+  for (let again = 0; again < 2; again++) {
+    assert.deepEqual(await search(same), [true, undefined]);
+    assert.deepEqual(await search(other), [false, undefined]);
+  }
+  writer.close();
+  await syncSource(other, source());
+  assert.deepEqual(await search(same), [false, undefined]);
+  assert.deepEqual(await search(other), [true, undefined]);
+  for (const index of [same, other]) index.close();
+});
 
 it("a search of a build that never finished names its source without reading every record", async (t) => {
   const { open, source } = await setUp();

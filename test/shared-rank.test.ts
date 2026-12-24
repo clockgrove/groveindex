@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { pathToFileURL } from "node:url";
 import {
   firstRead,
   mergeByScore,
@@ -135,10 +134,7 @@ describe("find over a shared store", () => {
 
   it("find over a shared store puts the relevant remote documents first", async () => {
     const root = await library();
-    const store = await openStore(
-      { uri: pathToFileURL(remoteDir).href },
-      { embedder, fields: FIELDS },
-    );
+    const store = await openStore({ dir: remoteDir }, { embedder, fields: FIELDS });
     const lockDir = await tempDir("rank-lock");
     roots.push(lockDir);
     const shared = await opened(

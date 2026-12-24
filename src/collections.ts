@@ -3,7 +3,7 @@ import { stat } from "node:fs/promises";
 import { LanceStore, type LanceStoreOptions } from "./lance-store.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { MemoryStore } from "./memory-store.ts";
-import { storeLocation, type StoreSpec } from "./open-store.ts";
+import type { StoreSpec } from "./open-store.ts";
 import type { BuiltFrom, EmbedderRecord, Store } from "./store.ts";
 
 export interface CollectionInfo {
@@ -42,9 +42,8 @@ export async function listCollections(
   return withDeadline(o, async () => {
     if ("collections" in store) return describe(store);
     if ("memory" in store) return describe(new MemoryStore());
-    const { dir, ...place } = storeLocation(store);
+    const { dir } = store;
     if (
-      !place.remote &&
       !(await stat(dir).then(
         () => true,
         () => false,
@@ -52,7 +51,7 @@ export async function listCollections(
     )
       return [];
     checkDeadline();
-    const lance = await LanceStore.open(dir, { embedders: [], fields: {}, ...o, ...place });
+    const lance = await LanceStore.open(dir, { embedders: [], fields: {}, ...o });
     try {
       return await describe(lance);
     } finally {
