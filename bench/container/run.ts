@@ -2,8 +2,8 @@
  * Measures the Cloudflare template at each container size and prints the rows of docs/bench.md:
  * `node bench/container/run.ts [--documents 100000] [--queries 200] [--out file]`.
  * It deploys two Workers, the template's and the caller beside it, and removes both and the server's
- * container at the end. `--remove` only removes what the run of `BENCH_NAME` left, its own index
- * included. `--proof` checks removal, filters and kills on one size (`--size standard-1`) in place of
+ * container at the end. Each run measures a copy of the kept collection. `--remove` only removes what the run of `BENCH_NAME` left, its own index
+ * included. `--proof` checks removal, filters and kills on one size and image in place of
  * the times, and `--soak <minutes>` works that long. `--awake <minutes>` checks that the full image is
  * always on, and leaves it without requests that long. `--region ENAM` keeps the container in one of
  * Cloudflare's regions, and stops the run when the bucket is in another. `--awake` makes its own there.
@@ -17,8 +17,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { GroveIndexClient, mintToken } from "../../src/client.ts";
-import { BGE_MANIFEST } from "../../src/model-manifest.ts";
+import {
+  BGE_MANIFEST,
+  MODEL_MANIFEST,
+  type ModelManifest,
+  TEXT_MANIFEST,
+} from "../../src/model-manifest.ts";
 import { setupModel } from "../../src/setup.ts";
+import { loadSiglip2 } from "../../src/siglip2.ts";
 import { loadTextModel } from "../../src/text-model.ts";
 import { packageVersion } from "../../src/version.ts";
 import { prepare } from "./account.ts";
@@ -30,7 +36,7 @@ import { filtered, guarded, killed, loaded, removal } from "./proof.ts";
 import { restore } from "../../src/bucket-copy.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
-import { quality, vectorsOf } from "./quality.ts";
+import { type Quality, quality, vectorsOf } from "./quality.ts";
 import { THROUGH, type Timings } from "./src/index.ts";
 
 const root = join(import.meta.dirname, "../..");
@@ -42,6 +48,12 @@ export const SIZES: Record<Image, string[]> = {
 /** Cloudflare's sizes, as a deploy can also give them: each part on its own. */
 const SIZE_IN_NUMBERS: Record<string, object | undefined> = {
   "standard-2": { vcpu: 1, memoryMib: 6144, diskMb: 12_000 },
+};
+/** Where the caller's Worker runs for a region of the server: Cloudflare takes the place nearest to it. */
+const CALLER_BESIDE: Record<string, string | undefined> = {
+  WNAM: "aws:us-west-2",
+  ENAM: "aws:us-east-1",
+  WEUR: "aws:eu-west-1",
 };
 /** Warm searches: the slowest 95 of 100 end to end, at `CONCURRENCY` at a time. */
 export const CEILING_MS = 500;
@@ -249,7 +261,7 @@ async function main() {
     options: {
       documents: { type: "string", default: String(DOCUMENTS) },
       queries: { type: "string", default: "200" },
-      images: { type: "string", default: "full slim" },
+      images: { type: "string", default: "full" },
       out: { type: "string" },
       remove: { type: "boolean", default: false },
       proof: { type: "boolean", default: false },
@@ -338,6 +350,8 @@ async function main() {
   const benchKey = randomBytes(32).toString("hex");
 
   let driver = "";
+  /** The airport code of the place where the caller's Worker ran, when Cloudflare placed it. */
+  let caller: string | undefined;
   const call = async <T>(path: string, body?: unknown): Promise<T> => {
     const ask = async () => {
       const response = await fetch(`${driver}${path}`, {
@@ -345,6 +359,7 @@ async function main() {
         headers: { authorization: `Bearer ${benchKey}` },
         ...(body !== undefined && { body: JSON.stringify(body) }),
       });
+      caller = response.headers.get("cf-placement")?.split("-").at(-1);
       return { response, text: await response.text() };
     };
     const { response, text } = await reached(path, ask);
@@ -356,15 +371,14 @@ async function main() {
    * Deploys the server at a size, and the caller. The last size goes first: while Cloudflare swaps
    * one container for another, the old one answers and then fails.
    */
-  async function deploy(image: Image, size: string, prefix = prefixOf(image, documents)) {
-    if (driver) await removeAll();
+  async function deploy(image: Image, size: string) {
     const template = await readFile(join(root, "deploy/cloudflare/wrangler.jsonc"), "utf8");
     const config = serverConfig(template, {
       size,
       bucket,
       region: values.region,
       vars: {
-        GROVEINDEX_COPY: `s3://${bucket}/${prefix}`,
+        GROVEINDEX_COPY: `s3://${bucket}/${PREFIX}`,
         GROVEINDEX_COPY_ENDPOINT: required("BENCH_REMOTE_ENDPOINT"),
         ...(image === "slim" && {
           GROVEINDEX_EMBEDDER: `${HOSTED.route}/${HOSTED.vendor}/${HOSTED.model}`,
@@ -393,6 +407,9 @@ async function main() {
       main: join(import.meta.dirname, "src/index.ts"),
       compatibility_date: config.compatibility_date,
       workers_dev: true,
+      ...(CALLER_BESIDE[values.region ?? ""] && {
+        placement: { region: CALLER_BESIDE[values.region ?? ""] },
+      }),
       vars: { SERVER_LOCATION: (await bucketPlace()).toLowerCase() },
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
@@ -600,11 +617,11 @@ async function main() {
     return fetch(`${driver}${THROUGH}${url.pathname}${url.search}`, { ...init, headers });
   };
 
-  /** Every vector of the slim image's index, read from a download of its copy. */
-  async function copied() {
+  /** Reads a download of the published copy of the server's index. */
+  async function copied<T>(read: (folder: string) => Promise<T>): Promise<T> {
     const folder = join(dir, "copied");
     const from = copyBucket({
-      uri: `s3://${bucket}/${prefixOf("slim", documents)}`,
+      uri: `s3://${bucket}/${PREFIX}`,
       options: { endpoint: required("BENCH_REMOTE_ENDPOINT"), region: "auto" },
       credentialsEnv: {
         accessKeyId: "AWS_ACCESS_KEY_ID",
@@ -613,34 +630,53 @@ async function main() {
     });
     try {
       await restore(from, folder, { format: FOLDER_FORMAT_VERSION });
-      return await vectorsOf(folder);
+      return await read(folder);
     } finally {
       from.close();
       await rm(folder, { recursive: true, force: true });
     }
   }
 
-  /** Compares searches of the slim image with every vector in its copy. */
-  async function compare() {
+  /**
+   * Compares searches with every vector in the copy: of the slim image's one space, and of the full
+   * image's texts and its pictures, each in the space that ranks them.
+   */
+  async function compare(image: Image) {
     const models = join(dir, "models");
-    await setupModel({ modelsDir: models, manifest: BGE_MANIFEST });
-    const model = await loadTextModel(models, BGE_MANIFEST);
-    const found = await quality({
-      find: async (query, filter) => {
-        const key = await mintToken({
-          privateKey: signing.secret,
-          keyId: signing.entry.keyId,
-          expiresAt: Math.floor(Date.now() / 1000) + 240,
-          ...(filter.length && { filter }),
-        });
-        return (await new GroveIndexClient({ url: driver, key, fetch: through }).find(query)).hits;
-      },
-      embed: async (text) => (await (model.embedQueries ?? model.embedTexts)([text]))[0]!,
-      vectors: await copied(),
-      lines,
-      log: say,
-    });
-    say(found);
+    const install = (manifest: ModelManifest) => setupModel({ modelsDir: models, manifest });
+    const asked: Pick<Quality, "embed" | "vectors" | "space" | "pictures">[] = [];
+    const text = image === "slim" ? BGE_MANIFEST : TEXT_MANIFEST;
+    await install(text);
+    const model = await loadTextModel(models, text);
+    const embed = async (words: string) => (await model.embedQueries([words]))[0]!;
+    if (image === "slim") asked.push({ embed, vectors: await copied((dir) => vectorsOf(dir)) });
+    else {
+      await install(MODEL_MANIFEST);
+      const pictures = await loadSiglip2(models);
+      const only = await copied(async (dir) => ({
+        texts: await vectorsOf(dir, "default", { space: model.id, kind: "text" }),
+        pictures: await vectorsOf(dir, "default", { space: pictures.id, kind: "image" }),
+      }));
+      asked.push(
+        { embed, vectors: only.texts, space: model.id },
+        {
+          embed: async (words) => (await pictures.embedTexts([words]))[0]!,
+          vectors: only.pictures,
+          space: pictures.id,
+          pictures: true,
+        },
+      );
+    }
+    const find: Quality["find"] = async (query, filter) => {
+      const key = await mintToken({
+        privateKey: signing.secret,
+        keyId: signing.entry.keyId,
+        expiresAt: Math.floor(Date.now() / 1000) + 240,
+        ...(filter.length && { filter }),
+      });
+      return new GroveIndexClient({ url: driver, key, fetch: through }).find(query);
+    };
+    for (const one of asked) say(await quality({ ...one, find, lines, log: say }));
   }
 
   /** Checks and a long run against the deployed server, on an index of their own that is removed after. */
@@ -648,7 +684,7 @@ async function main() {
     const objects = bucketAt(PREFIX);
     // The always-on check's bucket is made by its deploy.
     if (!Number(values.awake)) await objects.empty();
-    await deploy(image, size, PREFIX);
+    await deploy(image, size);
     try {
       if (Number(values.awake)) await started(() => call<State>("/state"), say);
       await ready();
@@ -688,6 +724,8 @@ async function main() {
           },
           names: async () => (await objects.list()).map(({ path }) => path),
           read: objects.read,
+          vectors: async (id: string) =>
+            (await copied((dir) => vectorsOf(dir, "default", { id }))).map((v) => v.vector),
           metrics: () => call<string>("/metrics"),
           knock: async (path: string, key?: string) => {
             const answer = await fetch(`${driver}${THROUGH}${path}`, {
@@ -730,6 +768,7 @@ async function main() {
     }
   }
 
+  let own: ReturnType<typeof bucketAt> | undefined;
   try {
     if (!Number(values.awake)) await bucketPlace();
     const image = `ghcr.io/clockgrove/groveindex:${packageVersion}`;
@@ -738,11 +777,17 @@ async function main() {
       `FROM ${image} AS full\nFROM ${image}-slim AS slim\nFROM full\n`,
     );
     if (Number(values.awake)) return await prove(values.size, "full");
-    if (values.proof || Number(values.soak)) return await prove(values.size, "slim");
+    if (values.proof || Number(values.soak)) return await prove(values.size, images[0]!);
+    own = bucketAt(PREFIX);
     say("| Image | Size | Words p50 | Words p95 | `like` p50 | `like` p95 | Caller |");
     say("| --- | --- | --- | --- | --- | --- | --- |");
     for (const kind of images) {
       for (const size of sizesOf(kind)) {
+        // The copy is taken once the size before is gone, as its server wrote to it.
+        if (driver) await removeAll();
+        await own.empty();
+        if (!(await own.fill(prefixOf(kind, documents))))
+          throw new Error(`The ${kind} image's collection is not in the bucket: run build.ts.`);
         await deploy(kind, size);
         await ready();
         if (size === sizesOf(kind)[0]) {
@@ -758,12 +803,12 @@ async function main() {
         const [l50, l95] = [50, 95].map((p) => like && percentile(like.ms, p));
         rows.push({ image: kind, size, words: w95, ...(l95 !== undefined && { like: l95 }) });
         say(
-          `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${words.colo ?? ""} |`,
+          `| ${kind} | \`${size}\` | ${w50} ms | ${w95} ms | ${like ? `${l50} ms` : "none"} | ${like ? `${l95} ms` : "none"} | ${caller ?? words.colo ?? ""} |`,
         );
         await explain("words", size);
         if (like) await explain("like", size);
         // Before notes are added: what the bucket holds is compared with what the server finds.
-        if (kind === "slim" && size === sizesOf("slim")[0]) await compare();
+        if (size === sizesOf(kind)[0]) await compare(kind);
         await whileAdding(size);
         await place(size);
         // A request sent again makes its search slow, so the times above are read with this count.
@@ -777,6 +822,7 @@ async function main() {
     for (const line of [...puts, ...placed, ...details, ...adds]) say(line);
   } finally {
     await removeAll();
+    await own?.empty();
     await removeBucket();
     await rm(dir, { recursive: true, force: true });
   }

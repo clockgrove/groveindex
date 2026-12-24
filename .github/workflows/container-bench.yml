@@ -1,6 +1,6 @@
 name: Container bench
 
-# Builds a 100,000-document collection in R2 (or keeps the one there), deploys the Cloudflare template
+# Builds a 100,000-document collection in R2 (or keeps the one there), copies it for the run, deploys the Cloudflare template
 # at each container size, times searches from a Worker beside it, and removes all it deployed. See
 # docs/bench.md. It costs money on the bench account.
 on:
@@ -14,7 +14,7 @@ on:
         default: "10000"
       images:
         type: string
-        default: slim
+        default: full
       proof:
         type: boolean
         default: false
@@ -56,21 +56,21 @@ on:
         description: Documents in the collection
         default: "100000"
       images:
-        description: The images to measure. The slim one embeds through AI Gateway, which needs credits
+        description: The images to measure, or the one to check. The slim one embeds through AI Gateway, which needs credits
         type: choice
-        options: [full slim, full, slim]
-        default: full slim
+        options: [full, slim, full slim]
+        default: full
       remove_only:
         description: Only remove what an earlier run left, by its name
         type: boolean
         default: false
 
       proof:
-        description: In place of times, check removal, filters and kills on a deployed slim server
+        description: In place of times, check removal, filters and kills on a deployed server
         type: boolean
         default: false
       soak_minutes:
-        description: In place of times, minutes of mixed work on a deployed slim server
+        description: In place of times, minutes of mixed work on a deployed server
         default: "0"
       awake_minutes:
         description: In place of times, check that a deployed full server is always on, with this many minutes without requests
@@ -212,7 +212,7 @@ jobs:
 
       - name: Build the server's images
         if: ${{ !inputs.remove_only }}
-        run: node scripts/image.ts ${{ inputs.awake_minutes != '0' && 'full' || inputs.host && 'slim' || '' }}
+        run: node scripts/image.ts ${{ inputs.awake_minutes != '0' && 'full' || inputs.host && 'slim' || inputs.images != 'full slim' && inputs.images || '' }}
 
       - name: Measure each container size
         if: ${{ !inputs.remove_only && !inputs.proof && !inputs.host && inputs.soak_minutes == '0' && inputs.awake_minutes == '0' }}

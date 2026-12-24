@@ -35,9 +35,12 @@ export const HOSTED = {
 /** What the server must declare besides its own fields. */
 export const BENCH_FIELDS = { topic: "string", part: "string" } as const;
 
-/** The prefix the collection for an image lives under, kept from one run to the next of an index format. */
+/**
+ * The prefix the collection for an image lives under, kept from one run to the next of an index
+ * format. No server is deployed on it: each run measures a copy of its own.
+ */
 export const prefixOf = (image: Image, documents: number) =>
-  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-topics-copy-format-${FOLDER_FORMAT_VERSION}`;
+  `groveindex-bench/${image}${image === "slim" ? `-${HOSTED.model}` : ""}-${documents}-topics-copy-format-${FOLDER_FORMAT_VERSION}-kept`;
 
 /** The spaces the image's server loads. */
 export async function spacesOf(image: Image, models: string): Promise<Embedder[]> {
