@@ -1290,7 +1290,7 @@ export class LanceStore implements Store {
           ([tree, paths]) => ledger.overtake(tree, paths && [...paths], seq).files,
         );
       });
-      for (const file of files) await rm(join(this.dir, QUEUE_FOLDER, file), { force: true });
+      for (const file of files) await rm(join(this.dir, file), { force: true });
     }
     recorded();
     if (removals.length) this.tendLater();

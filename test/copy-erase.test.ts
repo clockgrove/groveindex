@@ -240,9 +240,11 @@ test("the earlier version of a document saved again waits for a removal's rewrit
   timeout,
 }, async (t) => {
   const { dir, open, objects } = await place(t);
-  const { index } = await open();
+  const { index, published } = await open();
   t.after(() => index.close());
   const holding = async (text: string) => {
+    // No publish runs while the files are read.
+    assert.ok(await published());
     const all = [...(await filesOf(dir)), ...(await objects())];
     return all.filter(({ bytes }) => bytes.includes(text)).map(({ name }) => name);
   };
