@@ -299,6 +299,46 @@ test("a deploy starts the server without a request, and costs one Container", as
   assert.equal(cf.object("router").alarm, null);
 });
 
+test("an update to another place for the index starts a server of its own, which follows nothing", async (t) => {
+  const cf = await cloudflare(t);
+  await cf.pass(3 * MINUTE);
+  const at = (copy: string) => ({
+    GROVEINDEX_COPY: copy,
+    GROVEINDEX_SETTINGS: JSON.stringify({
+      GROVEINDEX_A: "1",
+      GROVEINDEX_SECRET: "",
+      GROVEINDEX_COPY: copy,
+    }),
+  });
+  cf.deploy({ env: at("s3://bucket/first") });
+  await cf.pass(3 * MINUTE);
+  assert.deepEqual(
+    cf.running().map(({ env }) => env.GROVEINDEX_COPY),
+    ["s3://bucket/first"],
+  );
+
+  // Another place: the new server never follows, and the old one writes its own until it stops.
+  cf.deploy({ env: at("s3://bucket/second") });
+  await cf.pass(3 * MINUTE, async () => {
+    assert.equal((await cf.ask()).status, 200);
+    for (const on of cf.running()) assert.equal(on.env.GROVEINDEX_FOLLOW, undefined);
+  });
+  assert.deepEqual(
+    cf.running().map(({ env }) => env.GROVEINDEX_COPY),
+    ["s3://bucket/second"],
+  );
+
+  // The same place and another image: the new server follows until it takes the index over.
+  cf.deploy({ image: "two" });
+  let followed = false;
+  await cf.pass(3 * MINUTE, async () => {
+    followed ||= cf.running().some((on) => on.env.GROVEINDEX_FOLLOW === "true");
+    assert.ok(cf.running().filter(writes).length <= 1, "one server writes the index");
+  });
+  assert.ok(followed);
+  assert.deepEqual(cf.running().map(writes), [true]);
+});
+
 test("an update moves the requests once the new server is ready, wherever the router is lost", async (t) => {
   let steps = Number.POSITIVE_INFINITY;
   for (let lostAt = -1; lostAt < steps; lostAt++) {

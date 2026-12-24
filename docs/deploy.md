@@ -200,6 +200,8 @@ The Durable Object keeps the image, the size and the `vars` its server was start
 
 **A new major version** (before 1.0, a new minor version) only works with a client of the same one: the others get `version_unsupported`. Your [own Worker](#in-your-own-worker) takes both in one deploy, so its client is the new one at once, while the old server still answers. Its searches fail until the new server takes over. If that update fails, they go on failing until you deploy the app's previous version. An update to any other version has no such gap.
 
+**A new place for the index.** When a deploy changes `GROVEINDEX_COPY` or its endpoint, the new server does not follow the old one: it starts on the new place by itself, with the index it finds there or an empty one. The old server answers and takes saves until the new one is ready, into the old place: a save made there in that time is not in the new index, so send it again after the switch.
+
 **To change the embedder,** change `GROVEINDEX_COPY` in the same deploy, to a new path in the bucket such as `s3://<bucket>/index-2`, and then send all documents again. An index [only works with the embedders it was built with](#change-the-embedder): on the old path the new server never gets ready, and the update fails after 10 minutes. On a new path it is ready at once, with an empty index, so searches find nothing until the documents are there. The old index stays in the bucket until you delete it.
 
 An update costs a second Container, from its start until the old one has stopped: a few minutes, or 10 for one that fails. For `standard-2` that is 1 to 2 cents. The rest of the time there is only one.
@@ -443,7 +445,7 @@ The server on Cloudflare always runs, so copy the bucket while nothing is writte
 
 3. **Run the same command again.** If it prints nothing, the backup is whole. If it copies or deletes something, the server was still writing: repeat it.
 
-To restore, name the backup's path in `GROVEINDEX_COPY` and deploy. The server moves to it [without a gap](#updates), and from then on writes there, so copy it first if you want to keep the backup as it is.
+To restore, name the backup's path in `GROVEINDEX_COPY` and deploy. The server moves to it as to any [new place](#updates), and from then on writes there, so copy it first if you want to keep the backup as it is.
 
 ## Update
 

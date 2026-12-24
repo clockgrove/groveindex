@@ -208,7 +208,9 @@ async function main() {
     const search = async () => {
       const answer = await fetch(`${url}/search?words=quillon`);
       if (!answer.ok) throw new Error(`the app answered ${answer.status}`);
-      return ((await answer.json()) as { hits: { id: string }[] }).hits.map(({ id }) => id);
+      return ((await answer.json()) as { hits: { id: string }[] }).hits
+        .map(({ id }) => id)
+        .filter((id) => id === "note"); // A search by meaning can find the other one too.
     };
     const until = async (what: string, done: () => Promise<boolean>, minutes: number) => {
       const start = Date.now();
@@ -281,55 +283,71 @@ async function main() {
     };
     await say(`Killed. ${await killed()}`);
 
-    // An update to another image, on the backup.
-    const before = (await bench("state")).route!;
-    await appendFile(dockerfile, "LABEL bench=2\n");
-    let on = true;
-    const seen = { searches: 0, slow: [] as { at: number; ms: number }[], failed: [] as string[] };
-    const searching = (async () => {
-      while (on) {
-        const start = Date.now();
-        try {
-          assert.deepEqual(await search(), ["note"]);
-          seen.searches++;
-        } catch (error) {
-          seen.failed.push(String(error));
+    /** Deploys while searches go on, and waits until the new server is the only one. */
+    const updated = async (what: string, path: string) => {
+      const before = (await bench("state")).route!;
+      let on = true;
+      const seen = {
+        searches: 0,
+        slow: [] as { at: number; ms: number }[],
+        failed: [] as string[],
+      };
+      const searching = (async () => {
+        while (on) {
+          const start = Date.now();
+          try {
+            assert.deepEqual(await search(), ["note"]);
+            seen.searches++;
+          } catch (error) {
+            seen.failed.push(String(error));
+          }
+          seen.slow.push({ at: start, ms: Date.now() - start });
+          await sleep(200);
         }
-        seen.slow.push({ at: start, ms: Date.now() - start });
-        await sleep(200);
+      })();
+      let deployed = 0;
+      try {
+        await deploy(path);
+        deployed = Date.now();
+        const took = await until(
+          "the update",
+          async () => {
+            const { route } = await bench("state");
+            return route!.version !== before.version && !route!.update && !route!.stop;
+          },
+          10,
+        );
+        await sleep(10_000);
+        await say(`${what}, ${took} after the deploy.`);
+      } finally {
+        on = false;
+        await searching;
       }
-    })();
-    let deployed = 0;
-    try {
-      await deploy("backup");
-      deployed = Date.now();
-      const took = await until(
-        "the update",
-        async () => {
-          const { route } = await bench("state");
-          return route!.version !== before.version && !route!.update && !route!.stop;
-        },
-        10,
+      const slowest = seen.slow
+        .sort((a, b) => b.ms - a.ms)
+        .slice(0, 5)
+        .map(({ at, ms }) => `${ms} ms (sent at ${((at - deployed) / 1000).toFixed(1)} s)`);
+      await say(
+        `Meanwhile: ${seen.searches} searches through the app, ${seen.failed.length} failed. The slowest, from the end of the deploy: ${slowest.join(", ")}.`,
       );
-      await sleep(10_000);
-      await say(`Updated to another image, on the backup, ${took} after the deploy.`);
-    } finally {
-      on = false;
-      await searching;
-    }
-    const slowest = seen.slow
-      .sort((a, b) => b.ms - a.ms)
-      .slice(0, 5)
-      .map(({ at, ms }) => `${ms} ms (sent at ${((at - deployed) / 1000).toFixed(1)} s)`);
-    await say(
-      `Meanwhile: ${seen.searches} searches through the app, ${seen.failed.length} failed. The slowest, from the end of the deploy: ${slowest.join(", ")}.`,
-    );
-    assert.deepEqual(seen.failed, []);
-    assert.notEqual((await bench("state")).route!.serving, before.serving);
+      assert.deepEqual(seen.failed, []);
+      assert.notEqual((await bench("state")).route!.serving, before.serving);
+    };
 
+    // On the same index, the new server follows the old one and takes over from it.
+    await appendFile(dockerfile, "LABEL bench=2\n");
+    await updated("Updated to another image", "index");
     await client.put({ id: "later", markdown: "# Pier\n\nThe marrow lantern is lit." });
-    assert.equal((await client.find({ words: "marrow" })).hits[0]?.id, "later");
-    await say("The new server took the backup over: it answered a save, and found it.");
+    const later = async () =>
+      (await client.find({ words: "marrow", mode: "keyword" })).hits.map(({ id }) => id);
+    assert.deepEqual(await later(), ["later"]);
+    await say("The new server took the index over: it answered a save, and found it.");
+
+    await updated("Moved to the backup", "backup");
+    assert.deepEqual(await later(), []);
+    await client.put({ id: "later", markdown: "# Pier\n\nThe marrow lantern is lit." });
+    assert.deepEqual(await later(), ["later"]);
+    await say("It has what was saved before the copy and nothing after, and takes saves.");
 
     const pushed = images(wrangler, SERVER);
     assert.equal(pushed.length, 2, "not one image for each of the two");

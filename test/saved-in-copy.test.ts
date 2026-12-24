@@ -28,8 +28,8 @@ async function place(t: TestContext) {
     AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
     AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
   };
-  const copy = ["--copy", `s3://${s3.bucket}/copy`, "--copy-endpoint", s3.endpoint];
-  const serve = async (flags: string[] = [], on?: string) => {
+  const serve = async (flags: string[] = [], on?: string, place = "copy") => {
+    const copy = ["--copy", `s3://${s3.bucket}/${place}`, "--copy-endpoint", s3.endpoint];
     const dir = on ?? (await tempDir("saved-in-copy"));
     t.after(() => cleanup(dir));
     const server = await serveProcess(
@@ -328,6 +328,36 @@ test("a server starts again on its folder, also one that a killed start left hal
   await third.client.put(note("d"));
   assert.deepEqual(await ids(third.client), ["a", "b", "c", "d"]);
   await third.stop();
+});
+
+test("a server on another place for the index is one of its own beside the first, and goes back to an older index", {
+  timeout,
+}, async (t) => {
+  const { serve } = await place(t);
+  const old = await serve();
+  await old.client.put(note("a"));
+
+  // An update that moves the index: the new server follows nothing, and writes from its start.
+  const moved = await serve([], undefined, "copy-2");
+  assert.equal((await fetch(`${moved.url}/writez`)).status, 200);
+  moved.child.kill("SIGUSR2");
+  await moved.client.put(note("new"));
+  assert.deepEqual(await ids(moved.client), ["new"]);
+  // The old one answers and takes saves until it is stopped, into its own place.
+  await old.client.put(note("b"));
+  assert.deepEqual(await ids(old.client), ["a", "b"]);
+  await old.stop();
+  await moved.client.put(note("newer"));
+  await moved.lose();
+
+  // Going back: a server on the first place holds the index as the old one left it.
+  const back = await serve();
+  assert.deepEqual(await ids(back.client), ["a", "b"]);
+  await back.client.put(note("c"));
+  await back.stop();
+  const again = await serve([], undefined, "copy-2");
+  assert.deepEqual(await ids(again.client), ["new", "newer"]);
+  await again.stop();
 });
 
 test("saves made together share a change of `current`", {

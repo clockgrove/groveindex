@@ -393,15 +393,16 @@ export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<voi
   // The address is the first line printed, before a resumed job's.
   let early: string[] | undefined = [];
   // A follower whose saves wait for the copy takes it over when told, and goes on searching. It
-  // listens from the start: the signal would end a program that does not.
+  // listens from the start: the signal would end a program that does not. A server that follows
+  // nothing listens too, and goes on as it is.
   const started = Promise.withResolvers<{ takeOver(): Promise<void> }>();
   started.promise.catch(() => {});
   const told = () =>
     void started.promise
       .then((server) => server.takeOver())
-      .then(() => io.stdout("This server now writes the index's copy.\n"))
+      .then(() => o.follow && io.stdout("This server now writes the index's copy.\n"))
       .catch((error: Error) => io.stderr(`The copy was not taken over: ${error.message}\n`));
-  if (o.follow && o.savedInCopy && process.platform !== "win32") process.on("SIGUSR2", told);
+  if (o.savedInCopy && process.platform !== "win32") process.on("SIGUSR2", told);
   const server = await startServer({
     log: (line) => (early ? early.push(line) : io.stdout(`${line}\n`)),
     store:
