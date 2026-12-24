@@ -395,6 +395,24 @@ export class FolderCopy {
     }
   }
 
+  /**
+   * Where a save waits for the copy: answers when the copy holds these parts, which a job is about
+   * to name. They go beside publishes, so no other save waits for them.
+   */
+  async ahead(parts: { key: string; from: string }[]): Promise<void> {
+    if (!this.savedInCopy || !parts.length) return;
+    this.admit();
+    const copy = await this.connect();
+    this.admit();
+    await copy.ahead.send(parts);
+  }
+
+  /** Lets the copy go of parts sent ahead whose job never came. Not once the copy was lost. */
+  forgetAhead() {
+    if (this.replaced || !this.copy) return;
+    if (this.copy.ahead.orphans()) this.soon();
+  }
+
   /** Publishes after the answer. */
   soon() {
     void this.reach();

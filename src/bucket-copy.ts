@@ -44,6 +44,7 @@ import { manifestFiles } from "./lance-files.ts";
 import { COPIED, Ledger, LOCAL, WAITING_FILES } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
+import { PartsAhead } from "./parts-copy.ts";
 import { slots } from "./several.ts";
 
 /** A bucket, or a place below a prefix in one. */
@@ -608,10 +609,22 @@ export class BucketCopy {
   private readonly options: BucketCopyOptions;
   /** The ledger file this program has open. */
   private readonly home: string;
+  /** Parts that go to the bucket ahead of the job that names them, beside publishes. */
+  readonly ahead: PartsAhead;
 
   private constructor(options: BucketCopyOptions) {
     this.options = options;
     this.home = ledgerFile(options.dir);
+    const { dir, ledger, bucket } = options;
+    this.ahead = new PartsAhead({
+      dir,
+      ledger,
+      closed: this.closed.signal,
+      create: (upload, check) => {
+        this.atHome();
+        return create(bucket, upload, { slot: this.uploads, closed: this.closed.signal, check });
+      },
+    });
   }
 
   /**
@@ -798,7 +811,11 @@ export class BucketCopy {
     ledger.write(() => {
       ledger.mark("landed", record.mark);
       ledger.mark("sending", undefined);
-      if (by.queue) ledger.mark("queue", JSON.stringify(by.queue));
+      if (by.queue) {
+        ledger.mark("queue", JSON.stringify(by.queue));
+        // A part sent ahead that the record names is kept as any other file from here on.
+        ledger.dropAhead(by.queue);
+      }
       // An erase since the base was cut keeps its request.
       if (by.base && ledger.marks().base === by.base) ledger.mark("base", undefined);
       if (by.dropped?.length) this.undropped(by.dropped);
@@ -879,8 +896,11 @@ export class BucketCopy {
       }
       return { key: name, size: statSync(from).size, from };
     };
+    // A part sent ahead of its job is in the bucket already.
+    const ahead = ledger.ahead();
     const queued = (files: string[]) => {
-      for (const file of files) if (!last?.names.has(file)) uploads.push(stage(file));
+      for (const file of files)
+        if (!last?.names.has(file) && !ahead.get(file)) uploads.push(stage(file));
     };
 
     // The ledger first, the tables after: a table may then be newer than the ledger, never older.
@@ -1158,7 +1178,7 @@ export class BucketCopy {
       if (now?.record.mark !== marks.landed) return false;
       // With no swap in doubt, the ledger's list of the copy's queue files is exact.
       const queue: string[] = JSON.parse(marks.queue ?? "[]");
-      const named = new Set([CURRENT, ...queue]);
+      const named = new Set([CURRENT, ...queue, ...this.ahead.names()]);
       for (const name of await namesOf(bucket, now.record, this.uploads)) named.add(name);
       // Only what a copy writes is deleted: an object of any other name is somebody else's.
       const unnamed = listed.filter((key) => !named.has(key) && OWN.test(key));

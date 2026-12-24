@@ -34,6 +34,8 @@ export const LOCAL = {
   marks: "name TEXT PRIMARY KEY, mark TEXT NOT NULL",
   /** Files of the copy that nothing names any more. */
   deletes: "name TEXT PRIMARY KEY",
+  /** Parts sent to the copy ahead of the job that names them, and whether each is there. */
+  ahead: "name TEXT PRIMARY KEY, done INTEGER NOT NULL",
   /** Work that is done here and not yet in the copy, with the outbox number that carries each. */
   unpublished: "seq INTEGER PRIMARY KEY, n INTEGER NOT NULL, removal INTEGER NOT NULL",
 } as const;
@@ -714,11 +716,62 @@ export class Ledger {
   }
 
   /** Sets a mark, or clears it. */
-  mark(name: "landed" | "sending" | "base" | "queue" | "dropped", mark: string | undefined) {
+  mark(
+    name: "landed" | "sending" | "base" | "queue" | "dropped" | "home",
+    mark: string | undefined,
+  ) {
     this.write(() => {
       this.all("DELETE FROM marks WHERE name = ?", name);
       if (mark !== undefined) this.all("INSERT INTO marks VALUES (?, ?)", name, mark);
     });
+  }
+
+  /** This folder's own mark, which no copy carries: a folder restored from one has another. */
+  home(): string {
+    return this.write(() => {
+      const held = this.get("SELECT mark FROM marks WHERE name = 'home'")?.mark;
+      if (held != null) return String(held);
+      const made = crypto.randomUUID();
+      this.all("INSERT INTO marks VALUES ('home', ?)", made);
+      return made;
+    });
+  }
+
+  /** The parts sent ahead, and whether each is in the copy. */
+  ahead(): Map<string, boolean> {
+    return new Map(
+      this.all("SELECT name, done FROM ahead").map(({ name, done }) => [String(name), !!done]),
+    );
+  }
+
+  /**
+   * Lists parts as being sent ahead, so that nothing deletes them from the copy meanwhile. Answers
+   * those that are not known to be there, and of those the ones listed just now and the ones that
+   * wait to be deleted.
+   */
+  sendAhead(names: string[]): { left: string[]; fresh: string[]; deleting: string[] } {
+    return this.write(() => {
+      const fresh = names.filter(
+        (name) =>
+          this.all("INSERT OR IGNORE INTO ahead VALUES (?, 0) RETURNING name", name).length > 0,
+      );
+      const held = this.ahead();
+      const deleting = new Set(this.deletes());
+      const left = names.filter((name) => !held.get(name));
+      return { left, fresh, deleting: left.filter((name) => deleting.has(name)) };
+    });
+  }
+
+  /** Records that parts sent ahead are in the copy. */
+  sentAhead(names: string[]) {
+    this.write(() =>
+      this.all(`UPDATE ahead SET done = 1 WHERE name IN ${IN}`, JSON.stringify(names)),
+    );
+  }
+
+  /** Forgets parts sent ahead: a landed record names them, or they are to be deleted. */
+  dropAhead(names: string[]) {
+    this.write(() => this.all(`DELETE FROM ahead WHERE name IN ${IN}`, JSON.stringify(names)));
   }
 
   /** Whether the folder has a copy in a bucket: it has published, or adopted one. */
@@ -816,10 +869,17 @@ export class Ledger {
     return this.all("SELECT name FROM deletes ORDER BY name").map(({ name }) => String(name));
   }
 
-  /** Lists files of the copy for deletion, so a crash does not forget them. */
+  /**
+   * Lists files of the copy for deletion, so a crash does not forget them. A part that is being
+   * sent ahead of its job is left: its job will name it.
+   */
   toDelete(names: string[]) {
     this.write(() => {
-      for (const name of names) this.all("INSERT OR IGNORE INTO deletes VALUES (?)", name);
+      for (const name of names)
+        this.all(
+          "INSERT OR IGNORE INTO deletes SELECT ? WHERE NOT EXISTS (SELECT 1 FROM ahead WHERE name = ?1)",
+          name,
+        );
     });
   }
 

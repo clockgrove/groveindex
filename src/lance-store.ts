@@ -3371,6 +3371,7 @@ export class LanceStore implements Store {
     const before = Math.min(cutoff, Date.now() - KEEP_VERSIONS_MS);
     // Media that was sent and that no job came to name.
     await (await import("./parts.ts")).sweepParts(this.dir);
+    this.copy?.forgetAhead();
     const named = new Set((await this.ledger())?.files() ?? []);
     const folder = join(this.dir, QUEUE_FOLDER);
     let left = false;

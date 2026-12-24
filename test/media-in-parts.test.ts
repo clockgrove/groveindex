@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type TestContext, test } from "node:test";
@@ -6,43 +7,15 @@ import { GroveIndexClient } from "../src/client.ts";
 import type { SyncView } from "../src/contract/sync.ts";
 import { createKey, startServer } from "../src/index.ts";
 import { queuedDocument } from "../src/parts.ts";
-import type { LoadedDocument, Source, SourceDocument } from "../src/source.ts";
 import { sha256Hex } from "../src/source.ts";
 import { syncSource } from "../src/sync-source.ts";
 import { partPath } from "../src/wire.ts";
 import { bearer, keys } from "./helpers/access.ts";
+import { picture, pictures } from "./helpers/pictures.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const MiB = 2 ** 20;
 const reader = createKey({ scope: "read", label: "reader" });
-
-/** A picture the scripted embedder reads as its words, padded to `bytes`. */
-const picture = (words: string, bytes = words.length) =>
-  new Uint8Array(Buffer.concat([Buffer.from(words), Buffer.alloc(bytes - words.length, 32)]));
-
-/** A source whose documents are pictures that are read only when asked for. */
-function pictures(docs: Record<string, Uint8Array[]>): Source & { reads: number } {
-  const source = {
-    reads: 0,
-    list: async (): Promise<SourceDocument[]> =>
-      Object.keys(docs).map((id) => ({ id, uri: `urn:${id}`, path: id, version: "1" })),
-    load: async (doc: SourceDocument): Promise<LoadedDocument> => ({
-      bytes: new Uint8Array(),
-      sha256: sha256Hex(doc.id),
-      views: docs[doc.id]!.map((bytes, i) => ({
-        view: `f${i}`,
-        kind: "image" as const,
-        sha256: sha256Hex(bytes),
-        size: bytes.length,
-        read: async () => {
-          source.reads++;
-          return bytes;
-        },
-      })),
-    }),
-  };
-  return source;
-}
 
 /** A server on a folder with a 2 MiB limit for one part, and a client that counts its requests. */
 async function serve(t: TestContext) {
@@ -188,8 +161,9 @@ test("a queued view is measured from its bytes, whatever was said of it", async 
   assert.equal(put.status, 200);
   const { link, mkdir } = await import("node:fs/promises");
   await mkdir(join(dir, "queue"), { recursive: true });
-  await link(join(dir, "parts", sha256Hex("default"), name), join(dir, "queue", name));
-  const view = { view: "f0", kind: "image" as const, sha256: name, part: name, at: 0, bytes: 33 };
+  const kept = `${name}.${randomUUID()}`;
+  await link(join(dir, "parts", sha256Hex("default"), name), join(dir, "queue", kept));
+  const view = { view: "f0", kind: "image" as const, sha256: name, part: kept, at: 0, bytes: 33 };
   const doc = await queuedDocument(dir, {
     id: "a",
     uri: "a",

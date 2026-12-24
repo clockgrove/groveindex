@@ -6,6 +6,8 @@
  * A part arrives in its collection's folder under `parts/`, where nothing names it: it goes when
  * it has rested a day, or sooner when its room is needed. Once a job's document names it, it is a
  * hard link beside the job's queue file as well, and the ledger keeps it as it keeps that file.
+ * There its name ends in the folder's own mark, so that no two folders give a file of a copy in a
+ * bucket the same name.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { link, mkdir, open, readdir, rename, rm, stat, utimes } from "node:fs/promises";
@@ -36,6 +38,8 @@ export const PART_BYTES = 8 * 1024 * 1024;
 const HEAD_BYTES = 64 * 1024;
 
 const NAME = /^[0-9a-f]{64}$/;
+/** A part as a job keeps it: its name and the mark of the folder that took it. */
+const KEPT = /^[0-9a-f]{64}\.[0-9a-f-]{36}$/;
 
 /** A part as the ledger and a copy name it: a file beside the queue files. */
 export const partFile = (name: string): string => `${QUEUE_FOLDER}/${name}`;
@@ -56,8 +60,8 @@ export type PartView = SyncView & { part: string; at: number; bytes: number };
 export const inPart = (v: SyncView): v is PartView => v.part !== undefined;
 
 /** Refuses a view whose place in its part is not one. */
-function checkRange(id: string, v: PartView): void {
-  checkPartName(v.part);
+function checkRange(id: string, v: PartView, kept = false): void {
+  if (kept ? !KEPT.test(v.part) : !NAME.test(v.part)) checkPartName("");
   const whole = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n);
   if (!whole(v.at) || !whole(v.bytes) || v.at < 0 || v.bytes < 1)
     throw invalid(`View "${v.view}" of "${id}" names no bytes of its part.`, { id, view: v.view });
@@ -96,7 +100,16 @@ export class Parts {
   /** Asks for room on the disk before bytes are written. */
   private readonly room: (bytes: number) => Promise<void>;
 
-  constructor(dir: string, collection: string, room: (bytes: number) => Promise<void>) {
+  /** The folder's own mark. */
+  private readonly home: () => Promise<string>;
+
+  constructor(
+    dir: string,
+    collection: string,
+    room: (bytes: number) => Promise<void>,
+    home: () => Promise<string>,
+  ) {
+    this.home = home;
     this.dir = dir;
     this.folder = join(dir, PARTS_FOLDER, sha256Hex(collection));
     this.room = room;
@@ -246,7 +259,7 @@ export class Parts {
     for (const name of partNames(files)) {
       const to = join(queue, name);
       try {
-        await link(this.path(name), to);
+        await link(this.path(name.slice(0, 64)), to);
       } catch (error) {
         if (missing(error))
           throw new GroveIndexError("unavailable", "A part went while its document was taken.", {
@@ -258,6 +271,11 @@ export class Parts {
       await utimes(to, now, now);
     }
     await syncFolders(queue, made ? this.dir : queue);
+  }
+
+  /** Where the bytes of parts are before a job names them, by the name the job gives each. */
+  sources(files: string[]): { key: string; from: string }[] {
+    return files.map((key) => ({ key, from: this.path(partNames([key])[0]!.slice(0, 64)) }));
   }
 
   /**
@@ -334,13 +352,19 @@ export class Parts {
     }
     await flush();
     const problem = failed && problemOf(failed);
+    const home = await this.home();
+    const kept = (name: string) => `${name}.${home}`;
     return {
       doc: {
         ...doc,
         version: keptVersion(doc.version, problem),
-        content: { ...content, sha256: contentHash(content.sha256, failed), views },
+        content: {
+          ...content,
+          sha256: contentHash(content.sha256, failed),
+          views: views.map((v) => (inPart(v) ? { ...v, part: kept(v.part) } : v)),
+        },
       },
-      files: [...names].map(partFile),
+      files: [...names].map((name) => partFile(kept(name))),
       ...(problem && { problem }),
     };
   }
@@ -375,7 +399,7 @@ export async function queuedDocument(dir: string, doc: SyncDocument): Promise<Sy
       views.push(v);
       continue;
     }
-    checkRange(doc.id, v);
+    checkRange(doc.id, v, true);
     const path = join(dir, partFile(v.part));
     const read = reader(path, v);
     const measure = modalityOf(v.kind) === "image" ? imagePixels : mediaSeconds;

@@ -209,7 +209,12 @@ export class FolderSaves {
   constructor(host: JobHost, o: StepOptions = {}) {
     this.host = host;
     this.o = o;
-    this.parts = new Parts(host.store.dir, host.collection, (bytes) => host.store.room(bytes));
+    this.parts = new Parts(
+      host.store.dir,
+      host.collection,
+      (bytes) => host.store.room(bytes),
+      async () => (await this.ledger()).home(),
+    );
   }
 
   private ledger(): Promise<Ledger> {
@@ -548,6 +553,8 @@ export class FolderSaves {
       }
       // A save is refused before it is confirmed. A removal always goes through.
       if (named) await this.host.store.room(2 * bytes.byteLength);
+      // Where a save waits for the folder's copy, its parts are there before the job is recorded.
+      await this.host.store.copy?.ahead(this.parts.sources(parts));
       const name = named ? await this.keep(bytes) : undefined;
       await this.parts.name(parts);
       const queued = ledger.queue({
