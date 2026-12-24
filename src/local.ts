@@ -1845,13 +1845,9 @@ export class LocalIndex implements Index {
             const held = indexed.has(id);
             if (!waiting && !held) continue;
             if (waiting) queued++;
-            if (remove) chosen.push(waiting ? { id } : { id, over, part: "held" });
-            else
-              chosen.push({
-                id,
-                over,
-                ...(!(waiting && held) && { part: held ? "held" : "waiting" }),
-              });
+            // Only the one that was chosen is changed: the indexed document, or the save.
+            const part = waiting && held ? undefined : held ? "held" : "waiting";
+            chosen.push(remove && !part ? { id } : { id, over, ...(part && { part }) });
             continue;
           }
           const held = await this.readGet({ id });
