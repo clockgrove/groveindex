@@ -7,6 +7,9 @@
  * `saver <dir> job <at>` queues a job of the documents `first` and `second` and is killed in its
  * step: after the `take`, in the `prepare` of the second document, or `before` or `after` the
  * commit.
+ * `saver <dir> group <at>` saves the document `kept`, then the documents `g0`, `g1` and `g2` at
+ * once, so that one commit carries the three, and is killed `before` that commit's write of the
+ * table, `between` that write and the ledger's record, or `after` both and before any answer.
  */
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -77,6 +80,42 @@ if (action === "job") {
     })),
   });
   await jobs.wait(job);
+}
+if (action === "group") {
+  const at = prefix;
+  const die = () => process.kill(process.pid, "SIGKILL");
+  await index.put({ id: "kept", markdown: "kept is a note about a lantern" });
+  say("saved kept");
+  const saves = (await index.jobs()) as unknown as {
+    waited: Set<number>;
+    kept: Map<number, unknown>;
+    commit(...args: unknown[]): Promise<void>;
+  };
+  // The three wait for the step lock, and none is committed before all are made.
+  const lock = await store.hold();
+  const hold = store.hold.bind(store);
+  const puts = [0, 1, 2].map((i) =>
+    index.put({ id: `g${i}`, markdown: `g${i} is a note about a lantern` }),
+  );
+  while (saves.waited.size < 3) await new Promise((made) => setTimeout(made, 5));
+  store.hold = async (...args) => {
+    while (saves.kept.size < 3) await new Promise((made) => setTimeout(made, 5));
+    return hold(...args);
+  };
+  const write = store.stamped.bind(store);
+  store.stamped = async (seqs, work) => {
+    if (at === "before") die();
+    const written = await write(seqs, work);
+    if (at === "between") die();
+    return written;
+  };
+  const commit = saves.commit.bind(saves);
+  saves.commit = async (...args) => {
+    await commit(...args);
+    die();
+  };
+  await lock.release();
+  await Promise.all(puts);
 }
 if (action === "reset") {
   await index.put({ id: "old", markdown: "an old note about a lantern" });
