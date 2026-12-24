@@ -24,6 +24,7 @@ import { closeIndex, openSurfaceIndex } from "../../src/surface.ts";
 import { inBatches, loadReranker, loadTextModel } from "../../src/text-model.ts";
 import { mean, percentile, reciprocalRank } from "../metrics.ts";
 import { holds, letters, matches, type Query } from "./metrics.ts";
+import textModels from "./candidates.json" with { type: "json" };
 import candidates from "./rerankers.json" with { type: "json" };
 import { corpus, prepare } from "./run.ts";
 
@@ -195,7 +196,10 @@ const { values } = parseArgs({
   },
 });
 const root = await mkdtemp(join(tmpdir(), "groveindex-rerankers-"));
-const bge = values.text === BGE_MANIFEST.id;
+const encoder = [TEXT_MANIFEST, BGE_MANIFEST, ...textModels.encoders].find(
+  ({ id }) => id === values.text,
+);
+if (!encoder) throw new Error(`There is no text model ${values.text}.`);
 const settings = values.read.split(",").map((read) => read.split("x").map(Number));
 let score: Reranker = async (_, texts) => texts.map((_, i) => -i);
 let reads = RERANK_LIMIT;
@@ -222,16 +226,14 @@ try {
   }
   const half = halves(questions);
   // Articles have no images or sound, so the text model alone ranks them as the default setup does.
-  const alone = bge || values.wikipedia !== undefined;
-  const needed = bge
-    ? [BGE_MANIFEST]
-    : [TEXT_MANIFEST, ...(alone ? [] : [MODEL_MANIFEST, CLAP_MANIFEST])];
+  const alone = encoder !== TEXT_MANIFEST || values.wikipedia !== undefined;
+  const needed = [encoder, ...(alone ? [] : [MODEL_MANIFEST, CLAP_MANIFEST])];
   for (const manifest of needed) await setupModel({ modelsDir: values.models, manifest });
   const index = await openSurfaceIndex({
     folder,
     index: join(values.index ?? root, "index"),
     models: alone ? join(root, "none") : values.models,
-    ...(alone && { embedder: await loadTextModel(values.models, bge ? BGE_MANIFEST : undefined) }),
+    ...(alone && { embedder: await loadTextModel(values.models, encoder) }),
     rerankWith: reranker,
   });
   try {
