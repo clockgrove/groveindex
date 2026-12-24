@@ -158,8 +158,12 @@ export async function measure(
         models: join(root, "no-models"),
         embedder: o.embedder,
         ...(reranker && {
-          rerankWith: async (query: string, texts: string[]) =>
-            reranking ? reranker(query, texts) : texts.map((_, i) => -i),
+          // What the reranker says of itself, such as its language, decides what it is given.
+          rerankWith: Object.assign(
+            async (query: string, texts: string[]) =>
+              reranking ? reranker(query, texts) : texts.map((_, i) => -i),
+            reranker,
+          ),
         }),
       });
       try {
