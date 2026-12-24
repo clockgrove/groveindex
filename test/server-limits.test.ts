@@ -186,3 +186,50 @@ it("takes no document too large for its memory", async (t) => {
     assert.deepEqual(await put(1000), [job ? 202 : 200, undefined]);
   }
 });
+
+it("reads media by reference only up to the document size limit", async (t) => {
+  t.mock.method(process, "constrainedMemory", () => 128 * 2 ** 20);
+  const dir = await tempDir("server-reference");
+  const chunk = new Uint8Array(2 ** 20);
+  let sent = 0;
+  // A source that has 64 MiB for any hash, and counts what is taken of it.
+  const source: typeof fetch = async () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent >= 64 * 2 ** 20) return controller.close();
+          sent += chunk.length;
+          controller.enqueue(chunk);
+        },
+      }),
+    );
+  const server = await startServer({
+    store: { dir },
+    embedder: "scripted",
+    keys,
+    blobSource: { uri: "https://blobs.example/media", fetch: source },
+  });
+  t.after(async () => {
+    await server.close();
+    await cleanup(dir);
+  });
+  const sha256 = "a".repeat(64);
+  const view = { view: "", sha256, mediaType: "image/png" };
+  const bodies = {
+    put: { documents: [{ id: "a", ...view }] },
+    sync: {
+      documents: [{ id: "a", uri: "a", version: "1", content: { sha256: "c", views: [view] } }],
+    },
+  };
+  for (const [op, body] of Object.entries(bodies)) {
+    sent = 0;
+    const response = await fetch(`${server.url}/v1/collections/default/${op}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 413, op);
+    // The limit is 2 MiB; a stream hands over a little ahead of what is read.
+    assert.ok(sent <= 8 * 2 ** 20, `${op} took ${sent} bytes`);
+  }
+});
