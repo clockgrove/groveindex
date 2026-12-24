@@ -27,3 +27,19 @@ export async function several<T, R>(
   if (failed) throw failed.error;
   return done;
 }
+
+/** Runs the work given to it at most `free` at once, in the order it came. */
+export function slots(free: number) {
+  const waiting: (() => void)[] = [];
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (free) free--;
+    else await new Promise<void>((turn) => waiting.push(turn));
+    try {
+      return await work();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else free++;
+    }
+  };
+}

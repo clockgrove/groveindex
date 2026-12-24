@@ -29,7 +29,9 @@ import type {
 import { GroveIndexError } from "./errors.ts";
 import { checkCanonical } from "./canonical.ts";
 import type { Cut } from "./cut.ts";
+import { processMemory } from "./memory.ts";
 import type { Measure, ModelSpec, PassageModel } from "./passages.ts";
+import { slots } from "./several.ts";
 import {
   documentTimeout,
   inServer,
@@ -86,6 +88,10 @@ const WORKER = [
   "/app/src/parser-worker" + ext,
 ];
 
+// RLIMIT_AS counts what a process reserves, not what it uses. LiteParse starts a thread for each
+// processor, and glibc reserves 64 MiB for each thread. PDFium's allocator reserves 1 GiB at once.
+const ENV = { MALLOC_ARENA_MAX: "2", MIMALLOC_ARENA_RESERVE: "64MiB" };
+
 /** How long a sandbox for texts stays open with nothing to do. */
 const IDLE_MS = 60_000;
 
@@ -122,6 +128,7 @@ class TextSandboxes {
       }
     const opened = new OpenSandbox(process.execPath, [...WORKER, "texts"], {
       runtime: runtime(this.tokenizer),
+      env: ENV,
     });
     return this.put(opened, question, until);
   }
@@ -198,12 +205,19 @@ function textsWith(tokenizer?: string): TextSandboxes {
   return opened;
 }
 
+/**
+ * How many files are read at once. The limits let a PDF use about 1.7 GiB, and a server with every
+ * local model takes up to 4.2 GiB beside them, so in 6 GiB there is room for one.
+ */
+const files = slots(Math.max(1, Math.floor(processMemory() / (4 * 1024 ** 3))));
+
 async function askOnce(bytes: Uint8Array, request: Request, tokenizer?: string): Promise<string> {
   const { stdout, stderr, code } = await runSandbox(process.execPath, WORKER, {
     input: bytes,
     stdin: Buffer.from(JSON.stringify(request)),
     timeoutMs: documentTimeout(),
     runtime: runtime(tokenizer),
+    env: ENV,
   });
   if (code !== 0) throw new Error(stderr);
   return Buffer.from(stdout).toString();
@@ -216,7 +230,12 @@ async function parse<T>(bytes: Uint8Array, request: Request, tokenizer?: string)
     const reply = (
       text
         ? await textsWith(tokenizer).ask({ request, text: Buffer.from(bytes).toString("utf8") })
-        : JSON.parse(await askOnce(bytes, request, tokenizer))
+        : JSON.parse(
+            // The time of a hosted conversion already runs at these two steps, so they never wait.
+            await (request.op === "finish" || request.op === "child"
+              ? askOnce(bytes, request, tokenizer)
+              : files(() => askOnce(bytes, request, tokenizer))),
+          )
     ) as { value: T; error?: { kind: string; code: never; message: string; details: never } };
     if (reply.error) {
       const { kind, code, message, details } = reply.error;
