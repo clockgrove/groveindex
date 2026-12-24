@@ -56,7 +56,7 @@ All [catalogued Workers AI models](hosted.md#cloudflare-workers-ai) list zero da
 
 This section covers HTTP requests on every platform, and MCP over stdio on Linux. On macOS and Windows, which lack this sandbox, `gidx mcp` over stdio parses files as `gidx index` does: in processes with your own user's access. Index only folders and pages you would open yourself.
 
-When an HTTP request or an MCP tool needs FFmpeg, the server reads the media and keeps storage credentials and signing keys in the parent process. FFmpeg runs as a non-root user with nothing of the server's environment, private temporary files and no network access. The kernel limits each process to 2 GiB of address space, including when the server uses the static Linux build from setup. See [the server requirements](server.md#ffmpeg-sandbox).
+When an HTTP request or an MCP tool needs FFmpeg, the server reads the media and keeps storage credentials and signing keys in the parent process. FFmpeg runs as a non-root user with nothing of the server's environment, private temporary files and no network access. The kernel limits each process to 2 GiB of address space, including when the server uses the Linux build from setup. See [the server requirements](server.md#ffmpeg-sandbox).
 
 FFmpeg may open only files, and only as one of a fixed list of media containers, so a playlist cannot make it read others. The server sandbox also limits which files FFmpeg can see. Standalone local commands run FFmpeg with the same limits on what it opens and none of your environment, but as your own user.
 

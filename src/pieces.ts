@@ -22,8 +22,8 @@ export const BASELINE_TITLES: Record<BaselinePieceName, string> = {
   browser: "Chromium headless shell for web pages",
 };
 
-/** The ffmpeg-static release the FFmpeg piece is pinned to. */
-export const FFMPEG_RELEASE = "b6.1.1";
+/** The FFmpeg version the FFmpeg piece is pinned to. */
+export const FFMPEG_RELEASE = "9.1";
 
 /** Where `gidx setup` puts FFmpeg: `<modelsDir>/ffmpeg/<release>/ffmpeg[.exe]`. */
 export function ffmpegPathFor(
