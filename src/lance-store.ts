@@ -393,6 +393,8 @@ const present = (v: unknown) => v !== null && v !== undefined;
 const UNINDEXED_ROWS = 10_000;
 /** What SQLite's file beside the ledger grows to before it is folded in: 1,000 pages of 4 KiB. */
 const LEDGER_ROOM = 4 * 1024 * 1024;
+/** How often the deletion of replaced files is tried again when a save comes between. */
+const PRUNE_ROUNDS = 20;
 /** How often a save that lost a commit to the upkeep is committed again. LanceDB lets the save win. */
 const CONFLICT_TRIES = 5;
 
@@ -437,7 +439,7 @@ export class LanceStore implements Store {
   private readonly m: LanceModules;
   private readonly layout: ReturnType<typeof tableLayout>;
   private db: Lance.Connection | undefined;
-  private readonly tables = new Map<string, Lance.Table>();
+  private tables = new Map<string, Lance.Table>();
   /**
    * The collections known to live in this store's tables: they hold documents, or a rebuild has
    * begun to fill them. Every write asks.
@@ -475,8 +477,19 @@ export class LanceStore implements Store {
 
   /** Runs a search or another read of a caller, which sees what the folder's copy holds. */
   published<T>(work: () => Promise<T>): Promise<T> {
-    return this.pins ? this.showing.run(true, work) : work();
+    if (!this.pins) return work();
+    const read = this.showing.run(true, work);
+    const over = read.then(
+      () => {},
+      () => {},
+    );
+    this.reads.add(over);
+    void over.then(() => this.reads.delete(over));
+    return read;
   }
+
+  /** The reads of callers that are running, where they see what the folder's copy holds. */
+  private readonly reads = new Set<Promise<void>>();
 
   /** The table at the version the copy holds, or nothing when the copy does not hold it. */
   private async shownTable(name: string): Promise<Lance.Table | undefined> {
@@ -810,9 +823,10 @@ export class LanceStore implements Store {
    */
   reopen(): void {
     // Not closed: a read that is under way ends on the table it holds, and LanceDB refuses to
-    // close a table in use. A table is freed when the last read lets go of it.
-    this.tables.clear();
-    this.stored.clear();
+    // close a table in use. A table is freed when the last read lets go of it. The lists are new
+    // ones: a read that is opening a table puts it in the list it began with.
+    this.tables = new Map();
+    this.stored = new Set();
     this.db = undefined;
     this.usage = undefined;
     shared = undefined;
@@ -930,9 +944,13 @@ export class LanceStore implements Store {
   private async connection(): Promise<Lance.Connection> {
     checkDeadline();
     const { lancedb } = this.m;
-    this.db ??= await connectFolder(lancedb, this.dir, sharedSession(lancedb));
+    if (this.db) return this.db;
+    const { tables } = this;
+    const db = await connectFolder(lancedb, this.dir, sharedSession(lancedb));
+    // The tables can have been replaced meanwhile: the next call then connects afresh.
+    if (tables === this.tables) this.db = db;
     checkDeadline();
-    return this.db;
+    return db;
   }
 
   format(): Promise<IndexFormat | undefined> {
@@ -949,8 +967,10 @@ export class LanceStore implements Store {
     )
       .filter((entry) => entry.isDirectory() && entry.name.endsWith(".lance"))
       .map((entry) => entry.name.slice(0, -6));
-    if (names.includes(FORMAT_TABLE))
-      return checkFormat(await this.connection(), mode !== "read", this.tables);
+    if (names.includes(FORMAT_TABLE)) {
+      const { tables } = this;
+      return checkFormat(await this.connection(), mode !== "read", tables);
+    }
     this.tables.delete(FORMAT_TABLE);
     if (names.length) throw unsupportedFormat();
     if (mode !== "write") return undefined;
@@ -1028,6 +1048,7 @@ export class LanceStore implements Store {
   }
 
   private async openTable(name: string): Promise<Lance.Table> {
+    const { tables } = this;
     const t = await (await this.connection()).openTable(name);
     // A field declared with another type is refused before anything is written.
     if (name === this.layout.rowsName)
@@ -1036,9 +1057,9 @@ export class LanceStore implements Store {
         throw error;
       });
     // Another read can have opened it meanwhile.
-    const other = this.tables.get(name);
+    const other = tables.get(name);
     if (other) t.close();
-    else this.tables.set(name, t);
+    else tables.set(name, t);
     return other ?? t;
   }
 
@@ -1452,12 +1473,13 @@ export class LanceStore implements Store {
   }
 
   /** Declared fields the rows are known to have a column for, so that a search need not ask. */
-  private readonly stored = new Set<string>();
+  private stored = new Set<string>();
 
   /** The declared fields the rows have no column for yet: no document has set them. */
   private async missing(t: Lance.Table, layout = this.layout): Promise<string[]> {
     const declared = Object.keys(layout.fields);
-    if (declared.every((name) => this.stored.has(name))) return [];
+    const { stored } = this;
+    if (declared.every((name) => stored.has(name))) return [];
     const typesOf = (schema: Arrow.Schema) =>
       new Map(schema.fields.map((f) => [f.name, String(f.type)]));
     const held = typesOf(await t.schema());
@@ -1472,7 +1494,7 @@ export class LanceStore implements Store {
           }.`,
           { hint: "Declare it with that type, or give the new field another name." },
         );
-      if (layout === this.layout) this.stored.add(name);
+      if (layout === this.layout) stored.add(name);
       return false;
     });
   }
@@ -2294,7 +2316,11 @@ export class LanceStore implements Store {
     const cutoff = o.now ? Date.now() + 1_000 : Date.now() - KEEP_VERSIONS_MS;
     const done = held.filter((r) => r.rewrittenAt > 0 && r.rewrittenAt < cutoff);
     if (done.length === 0 && !o.now) return removalStatus(held);
-    if (!(await this.prune(cutoff))) return removalStatus(held);
+    const rewritten = Math.max(0, ...done.map((r) => r.rewrittenAt));
+    if (!(await this.prune(cutoff, rewritten))) {
+      this.tendLater();
+      return removalStatus(held);
+    }
     const strays = await this.sweepQueue(cutoff);
     // A copy in a bucket lets go of the files first: the record stays until it has.
     const swept = done.length === 0 || !this.copy || (await this.copy.reach(true));
@@ -2527,21 +2553,42 @@ export class LanceStore implements Store {
   }
 
   /**
-   * Deletes every table version replaced before `cutoff`, and the files only they used. Answers
-   * whether it is through.
+   * Deletes every table version replaced before `cutoff`, and the files only they used: at least
+   * those from before `rewritten`, or none. Answers whether it is through. Where searches read what
+   * the copy holds, they move to a version from after `rewritten` first.
    */
-  private async prune(cutoff: number): Promise<boolean> {
-    // Files no version names are deleted here, so no write may be in flight.
-    const alone = await this.alone();
-    if (alone === false) return false;
-    try {
-      const kept = await this.keptFrom(cutoff);
-      for (const name of await this.tablesHeld())
-        await pruneTable((await this.table(name, "read"))!, kept);
-    } finally {
-      await alone?.release();
+  private async prune(cutoff: number, rewritten: number): Promise<boolean> {
+    for (let round = 0; round < PRUNE_ROUNDS; round++) {
+      if (this.pins && !(await this.copy?.reach())) return false;
+      const shown = new Map(this.pins);
+      // Every later search reads these versions or newer ones. This waits without the step lock,
+      // which a search by example can need.
+      await Promise.all(this.reads);
+      // Files no version names are deleted here, so no write may be in flight.
+      const alone = await this.alone();
+      if (alone === false) return false;
+      try {
+        const cutoffs = new Map<string, number>();
+        for (const name of await this.tablesHeld())
+          cutoffs.set(name, await this.cutoffOf(name, shown.get(name), cutoff));
+        if ([...cutoffs.values()].some((at) => at < Math.min(cutoff, rewritten))) continue;
+        for (const [name, at] of cutoffs) await pruneTable((await this.table(name, "read"))!, at);
+        return true;
+      } finally {
+        await alone?.release();
+      }
     }
-    return true;
+    return false;
+  }
+
+  /** `cutoff`, or an earlier time that keeps the version of this table that searches read. */
+  private async cutoffOf(name: string, shown: number | undefined, cutoff: number): Promise<number> {
+    const t = (await this.table(name, "read"))!;
+    // LanceDB always keeps the newest version.
+    if (shown === undefined || (await t.version()) === shown) return cutoff;
+    const at = (await t.listVersions()).find(({ version }) => version === shown)?.timestamp;
+    // A second less: the time that LanceDB compares with is taken a little later.
+    return Math.min(cutoff, (at?.getTime() ?? 0) - 1000);
   }
 
   async reset(o: { keepVectors: boolean; tree?: string }): Promise<void> {

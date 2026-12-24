@@ -591,6 +591,40 @@ test("an index is reset while searches read its tables", { timeout }, async (t) 
   );
 });
 
+test("a table that a search was opening when the tables were replaced is not kept", {
+  timeout,
+}, async (t) => {
+  const dir = await tempDir("saved-in-copy");
+  t.after(() => cleanup(dir));
+  const embedder = new ScriptedEmbedder();
+  const open = async () =>
+    (await openIndex({ backend: "local", dir, embedder, fields: {} })) as LocalIndex;
+  const writer = await open();
+  await writer.put(note("a"));
+  await writer.close();
+  const index = await open();
+  t.after(() => index.close());
+  const store = (index as unknown as { store: LanceStore }).store as unknown as {
+    openTable(name: string): Promise<unknown>;
+    missing(table: unknown): Promise<string[]>;
+    layout: { rowsName: string };
+  };
+  const { missing } = store;
+  const opening = Promise.withResolvers<void>();
+  const go = Promise.withResolvers<void>();
+  store.missing = async function (table) {
+    opening.resolve();
+    await go.promise;
+    return missing.call(this, table);
+  };
+  const { rowsName } = store.layout;
+  const before = store.openTable(rowsName);
+  await opening.promise;
+  index.reopen();
+  go.resolve();
+  assert.notEqual(await store.openTable(rowsName), await before);
+});
+
 test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {
   const { s3, serve } = await place(t);
   const lease = `${s3.endpoint}/${s3.bucket}/copy/_groveindex/lease.json`;
