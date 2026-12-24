@@ -5,6 +5,7 @@
  * start. Outside a server everything parses in this process.
  */
 import { extname } from "node:path";
+import { processMemory } from "./memory.ts";
 import { sha256Hex } from "./source.ts";
 import {
   convert,
@@ -94,6 +95,9 @@ const ENV = { MALLOC_ARENA_MAX: "2", MIMALLOC_ARENA_RESERVE: "64MiB" };
 /** How long a sandbox that has read texts stays open with nothing to do. A new one then takes its place. */
 const IDLE_MS = 60_000;
 
+/** The memory with which a server keeps a process for texts waiting. One holds half a gigabyte. */
+const AHEAD_BYTES = 7e9;
+
 type TextRequest = Extract<Request, { op: "markdown" | "canonical" }>;
 /** Without a text, it only starts the process. */
 type Question = { request: TextRequest; text?: string };
@@ -133,7 +137,7 @@ class TextSandboxes {
 
   /** Starts one ahead for the next text, unless one is there. When it cannot start, that text says so. */
   async open({ model }: Omit<CutRequest, "id">) {
-    if (this.free || this.quick) return;
+    if (this.free || this.quick || processMemory() < AHEAD_BYTES) return;
     this.quick++;
     const request = { op: "markdown", name: "", cut: { id: "", ...(model && { model }) } } as const;
     await this.put(this.start(), { request }, Date.now() + 600_000).catch(() => {});
