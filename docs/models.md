@@ -18,11 +18,24 @@ Bekko converts words and passages to 384-dimensional unit vectors. Each [passage
 
 ## Reranking
 
-The default local reranker is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes). It scores the query and each candidate passage together, after the document, media and full-text rankings have been combined. [Reranking the first ten hits](concepts.md#how-a-search-ranks) raised mean reciprocal rank on the [document bench](bench.md#document-bars) from 0.7051 to 0.7925. It added an average of 218 ms per query on the test CPU. The reranker runs at query time and stores no vectors.
+A reranker reads the query beside each candidate passage, after the document, media and full-text rankings have been combined. A search uses none unless you name one: `--reranker bundled`, or a hosted one below.
+
+The local one is `Xenova/ms-marco-MiniLM-L-6-v2` (23,856,961 bytes), for English. It reads three passages of each of the first ten documents, picks each document's passage, and [counts as much as the search's own order](concepts.md#how-a-search-ranks). It stores no vectors.
+
+Use it for long documents in English, where it finds the place that answers. On [1,095 Wikipedia articles](bench.md#local-rerankers-on-a-larger-library) with the vectors of `all-MiniLM-L6-v2`, it put the right passage first for 37.9% of 311 questions, against 30.9% without it, and the right document first for 93.6% against 94.9%.
+
+On short files it gains nothing: for 159 questions about 35 files, with the default text model, it put the right document first for 78.6%, against 80.5% without it, and the right place for 71.1% against 71.7%.
+
+Leave it off when:
+
+- the documents or questions are not in English;
+- every search must be quick: on one processor it adds 0.4 to 1.2 seconds to a search, depending on the processor.
+
+It is refused beside a hosted embedder or space, where it does harm. With the vectors of OpenAI's `text-embedding-3-large`, on 159 questions about 35 files, it would put the right document first for 84.9%, against 91.2% without it.
 
 ### Hosted rerankers
 
-A hosted reranker replaces the local one when you name it, as `<route>/<vendor>/<model>`. `jev` is short for `gateway/typesafe-ai/jev-1.16.0`, and `voyage` for `gateway/voyage/rerank-3`.
+Name a hosted reranker as `<route>/<vendor>/<model>`.
 
 | Name                                          | Data retention                            | US dollars per million tokens                                                |
 | --------------------------------------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
@@ -36,8 +49,8 @@ A hosted reranker replaces the local one when you name it, as `<route>/<vendor>/
 
 ```sh
 export AI_GATEWAY_API_KEY=...
-gidx find "when does the lease end" --reranker jev
-gidx find "when does the lease end" --reranker voyage --allow-retention
+gidx find "when does the lease end" --reranker gateway/typesafe-ai/jev-1.16.0
+gidx find "when does the lease end" --reranker gateway/voyage/rerank-3 --allow-retention
 
 export OPENROUTER_API_KEY=...
 gidx find "when does the lease end" --reranker openrouter/cohere/rerank-5-pro
@@ -60,10 +73,11 @@ On the 200 questions of the [document bench](bench.md#document-bars), a library 
 | `openrouter/cohere/rerank-5-fast`  | 0.9477 | 85.0%                          | 74.0%                       | 89.5%                                        | $0.20                  |
 
 - These scores were all taken with the text index as it was before it learned to divide [Chinese, Japanese and Thai](concepts.md) into words. With the index as it is now, the local reranker's MRR is 0.7967 and its right document and place first 63.0%; the hosted ones have not been scored on it.
-- Hosted rerankers read up to four passages of each of the first 20 documents, the local one a single passage of each of the first ten.
+- The hosted ones were scored on each passage alone. They now read it as plain text after its title and headings. That took `openrouter/mongodb/rerank-3-lite` from an MRR of 0.9457 to 0.9626 and from 86.5% to 88.0% right document and place first, for no more tokens; three questions of 200 are too few to prove the gain.
+- Hosted rerankers read up to four passages of each of the first 20 documents. The local score is for a single passage of each of the first ten.
 - Cloudflare's `@cf/baai/bge-reranker-base` was scored and is not offered: with an MRR of 0.8155 and the right document and place first for 64.5%, it is too close to the local reranker to be worth a call over the network.
 
-Each words search sends the query and up to 80 passages to the route and is billed to your key. In the library, pass `hostedReranker("jev")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`.
+Each words search sends the query and up to 80 passages, with their titles and headings, to the route and is billed to your key. In the library, pass `hostedReranker("gateway/typesafe-ai/jev-1.16.0")` as `reranker`. The `gateway` route needs the `ai` and `@ai-sdk/gateway` packages and `openrouter` needs `@openrouter/sdk`.
 
 A result names the service in `reranked.by`. When it fails or takes more than five seconds, `reranked.error` says so and the hits keep the order they had without it.
 
@@ -71,17 +85,11 @@ A result names the service in `reranked.by`. When it fails or takes more than fi
 
 SigLIP 2 matches images to words and example images. CLAP matches sound to words. Parakeet, or Whisper when you choose it, transcribes speech into time-anchored passages for Bekko. A words query can search all these spaces in one request.
 
-In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Pass `await loadReranker(modelsDir)` as the `reranker` option. Hosted spaces remain optional.
+In the [library](library.md#embedders-and-transcribers), pass `loadSiglip2`'s result as `embedder` and add the results of `loadTextModel` and `loadClap` to `spaces`. Hosted spaces remain optional.
 
 ## Languages other than English
 
-The default text model finds texts in more than 100 languages, and questions in one language about documents in another. The default reranker reads English only and lowers the scores of every other language:
-
-| Texts in                        | Settings                                                                                                                                                              |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| English                         | The defaults                                                                                                                                                          |
-| Another language, or several    | The defaults with `--reranker none`, or `GROVEINDEX_RERANKER=none` on a server                                                                                        |
-| Any language, hosted text model | `GROVEINDEX_EMBEDDER=cloudflare/qwen/qwen3-embedding-0.6b` with its [key and gateway](deploy.md#choose-an-embedder). A hosted embedder turns the default reranker off |
+The default text model finds texts in more than 100 languages, and questions in one language about documents in another. The local reranker reads English only and lowers the scores of every other language, so leave it off for them. `openrouter/cohere/rerank-5-pro` and `openrouter/cohere/rerank-5-fast` read more than 100 languages, by their maker's account; they have no scores here in other languages than English.
 
 Changing the text model means a rebuild. The [language bench](bench.md#language-bench) has the scores.
 

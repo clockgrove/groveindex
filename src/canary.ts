@@ -1,5 +1,5 @@
 import { checkDeadline } from "./deadline.ts";
-import type { SpaceDrift } from "./contract.ts";
+import type { SpaceDrift } from "./contract/status.ts";
 import { cosine, type Embedder, embedderKey, hostedOf } from "./embedder.ts";
 import { sha256Hex } from "./source.ts";
 import type { Store } from "./store.ts";

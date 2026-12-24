@@ -11,7 +11,7 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { inServer } from "../sandbox.ts";
 import type { PageCapture } from "@clockgrove/groveconvert/capture";
-import type { CaptureForecast } from "../contract.ts";
+import type { CaptureForecast } from "../contract/conversion.ts";
 import type { Retention } from "../hosted/route.ts";
 import { articleConverter, ConvertError, markdownToText } from "@clockgrove/groveconvert";
 import { wrapMarkdown } from "../canonical.ts";

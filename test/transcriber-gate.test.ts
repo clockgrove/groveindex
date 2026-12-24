@@ -3,14 +3,10 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import {
-  type Index,
-  type IndexHit,
-  type PutDocument,
-  type PutWritten,
-  pendingSource,
-  syncSource,
-} from "../src/contract.ts";
+import type { PutDocument, PutWritten } from "../src/contract/documents.ts";
+import type { IndexHit } from "../src/contract/find.ts";
+import type { Index } from "../src/contract/index-interface.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";

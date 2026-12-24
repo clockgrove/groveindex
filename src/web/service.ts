@@ -6,7 +6,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ConvertError } from "@clockgrove/groveconvert";
 import { contextDevCapture, type PageCapture } from "@clockgrove/groveconvert/capture";
-import type { CaptureService } from "../contract.ts";
+import type { CaptureService } from "../contract/conversion.ts";
 import { readOptions } from "../deadline.ts";
 import { GroveIndexError } from "../errors.ts";
 import type { Retention } from "../hosted/route.ts";

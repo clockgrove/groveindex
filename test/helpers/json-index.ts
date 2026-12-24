@@ -1,4 +1,4 @@
-import type { Index } from "../../src/contract.ts";
+import type { Index } from "../../src/contract/index-interface.ts";
 import { GroveIndexError } from "../../src/errors.ts";
 
 const roundTrip = <T>(value: T): T =>

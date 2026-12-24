@@ -86,7 +86,7 @@ GroveIndex pins these local models and checks each download by hash.
 | SigLIP2 base (`siglip2-base`, 768 dimensions)                     | `loadSiglip2`   | `embedder`: images and word queries for images                                                            | `gidx setup`                                 |
 | Bekko (`bekko-embedding-v1-a25m`, 384 dimensions)                 | `loadTextModel` | an entry in `spaces` for text, transcripts and word queries                                               | `gidx setup`                                 |
 | BGE base (`bge-base-en-v1.5`, 768 dimensions, English)            | none            | [the words of a search](hosted.md#words-embedded-on-the-server) beside `cloudflare/baai/bge-base-en-v1.5` | the server images                            |
-| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten fused hits                                                                   | `gidx setup`                                 |
+| MiniLM cross-encoder (`ms-marco-MiniLM-L-6-v2`)                   | `loadReranker`  | `reranker` for the first ten documents                                                                    | `gidx setup`                                 |
 | CLAP htsat-unfused (`clap-htsat-unfused`, 512 dimensions)         | `loadClap`      | an entry in `spaces`: audio and text, so words find a sound                                               | `gidx setup`                                 |
 | Parakeet TDT 0.6B v3 (`parakeet-tdt-0.6b-v3`, European languages) | `loadSpeech`    | `transcriber`: speech to `transcript` views, one per sentence                                             | `gidx setup`                                 |
 | Whisper large-v3-turbo (`whisper-large-v3-turbo`)                 | `loadSpeech`    | `transcriber`: speech to `transcript` views                                                               | `gidx setup --speech whisper-large-v3-turbo` |
@@ -128,7 +128,7 @@ These scores are anchored in one index, so a search merged across several indexe
 
 An example's signals fuse by Reciprocal Rank Fusion (k = 60) into one list per input. When a query has more than one input, the lists of its inputs fuse by Reciprocal Rank Fusion (k = 60) with equal weight, so each input counts the same however many signals it brings. An input with no matches still has an empty list and contributes nothing to any score. With one input, fusion ends there.
 
-For a words-only search on a single default local index, the MiniLM cross-encoder reads the query alongside the original text of each of the first ten distinct hits. It reorders those hits before applying the requested limit. Ties keep their fused order. A [hosted reranker](models.md#hosted-rerankers) reads the first 20 documents, up to four passages of each, and the best passage becomes the hit; it also runs beside hosted spaces. Queries with examples, hosted spaces (for the local model), merged searches across indexes and searches with no text or transcript in the first ten hits bypass reranking. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
+A search keeps this order unless the index has a [reranker](models.md#reranking). The local one, a MiniLM cross-encoder, reads the query beside up to three passages of each of the first ten documents, as plain text after their title and headings. Each document's best passage becomes the hit. The documents are then ordered by Reciprocal Rank Fusion (k = 60) of the reranker's order and the search's, before the limit is applied. A [hosted reranker](models.md#hosted-rerankers) reads the first 20 documents, up to four passages of each in the same form, and its own order replaces the search's; it also runs beside hosted spaces. The local one is refused beside a hosted embedder or space. Either reads text and transcripts only: a picture or sound keeps the place the search gave it, and the documents with passages share the other places. Queries with examples and merged searches across indexes bypass reranking. The final `rank` reflects the returned order. The original `score` and `signals` still explain fusion, so sorting again by score can undo reranking.
 
 When a local `find` runs just one ranking, each hit keeps that ranking's raw `score`. With words alone and several rankings, the score is the mix's, from 0 to 1. With one example and several rankings, it is Σ 1/(60 + rank) over the signals that placed the hit. With several inputs, it is Σ 1/(60 + rank) over the per-input lists that placed the hit, using its rank in each list. A hit's `signals` list every ranking that placed it: the signal, its space, the example's position, the rank and the score.
 
@@ -245,16 +245,6 @@ A `put`, `patch`, `remove` or `sync` is answered once its change is kept. A job 
 
 A write that got no answer may be kept or not. Send it again: the same content is written once. In a folder, every program that has the index open finds a saved document at its next search, without opening the index again. [Commits to a folder](bench.md#commits-to-a-folder) says what forcing data to the disk costs.
 
-### What saved means
-
-A `put`, `patch`, `remove` or `sync` is answered once its change is kept. A job is answered once its record and the documents sent with it are, and is `committed` once their rows are.
-
-- **In a folder**, kept means forced to the disk, so a power cut right after the answer loses nothing. This was checked on Linux, by tracing the sync calls. It relies on the disk: one that reports data as written before it is can still lose it. The folder is the only copy, so [back it up](operations.md#back-up-and-restore).
-- **In a bucket**, kept means that the object storage has confirmed the objects.
-- **In memory**, nothing outlives the process.
-
-A write that got no answer may be kept or not. Send it again: the same content is written once. In a folder, every program that has the index open finds a saved document at its next search, without opening the index again. [Commits to a folder](bench.md#commits-to-a-folder) says what forcing data to the disk costs.
-
 ### The ingest ledger
 
 In a folder, the ledger is the file `ledger.db`. It holds one row for each save, removal and document of an [ingest job](library.md#ingest-jobs), with its state and its number in the order of writes. Every write is recorded there, and forced to the disk, before the index changes. The documents that were sent wait in files under `queue/` until they are committed. One step takes up to 64 waiting documents in that order, converts and embeds them, and commits them to the index together. Each document's rows carry the number of their write, so a step that runs twice changes nothing the second time, and an older write never replaces a newer one. A program that is killed leaves its rows waiting, and the next program that saves or runs jobs commits them. A job's rows are dropped 30 days after it was sent, once it has ended.
@@ -271,11 +261,11 @@ The first write to an empty LanceDB store creates a one-row `index_format` table
 
 | Field               | Meaning                                                                           |
 | ------------------- | --------------------------------------------------------------------------------- |
-| `formatVersion`     | The index format. GroveIndex reads format 3 in a folder and format 2 in a bucket. |
+| `formatVersion`     | The index format. GroveIndex reads format 4 in a folder and format 2 in a bucket. |
 | `groveIndexVersion` | The last writer's GroveIndex version.                                             |
 | `lanceVersion`      | The last writer's `@lancedb/lancedb` version.                                     |
 
-An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, is refused by a version that reads format 3.
+An empty store has no record until its first write. An existing index with a missing, invalid or unsupported record refuses reads and writes with [`index_format_unsupported`](errors.md) (HTTP 409). When the record holds another format, the error names both: a folder index of format 2, which kept a document in several tables, or of format 3, which kept waiting work and removals in tables, is refused by a version that reads format 4.
 
 ## Versions
 

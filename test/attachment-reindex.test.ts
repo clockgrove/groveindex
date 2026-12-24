@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";

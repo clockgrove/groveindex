@@ -1,14 +1,11 @@
 import { bearer, keys } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import {
-  findAcross,
-  type Index,
-  type IndexHit,
-  pendingSource,
-  syncSource,
-  toBase64,
-} from "../src/contract.ts";
+import type { IndexHit } from "../src/contract/find.ts";
+import type { Index } from "../src/contract/index-interface.ts";
+import { findAcross } from "../src/find-across.ts";
+import { toBase64 } from "../src/portable.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
 import { MemoryStore } from "../src/memory-store.ts";

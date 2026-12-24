@@ -3,13 +3,9 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import {
-  type IngestJobStatus,
-  type PutResult,
-  type PutWritten,
-  type Queued,
-  waitForJob,
-} from "../src/contract.ts";
+import type { PutResult, PutWritten } from "../src/contract/documents.ts";
+import type { IngestJobStatus, Queued } from "../src/contract/jobs.ts";
+import { waitForJob } from "../src/portable.ts";
 import { createKey } from "../src/keys.ts";
 import { openClient } from "./helpers/client.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";

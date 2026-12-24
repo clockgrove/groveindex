@@ -1,0 +1,254 @@
+[
+  {
+    "id": "ms-marco-MiniLM-L-12-v2",
+    "repo": "Xenova/ms-marco-MiniLM-L-12-v2",
+    "revision": "42a4a787e30451cf9dbd09080c2a5b8dde332c1e",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "681b15ee0e4ec2cc2320b4e32e01266ebcbc8a84d55c9f0fac04cfefb7eece30",
+        "bytes": 826
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+        "bytes": 711396
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+        "bytes": 1242
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "c5551b3e446396364913c5ad79e9c8411a76d26523b7d87232052ae6c0d0c7fd",
+        "bytes": 34201341
+      }
+    ]
+  },
+  {
+    "id": "ms-marco-MiniLM-L-4-v2",
+    "repo": "Xenova/ms-marco-MiniLM-L-4-v2",
+    "revision": "e8fdba61d478d042b338f7bcf7ba4e48ed7d46d7",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "fdda01aab3b1610fe167a10ec28f480177145a3c5e0c6a6847e68832d5891bb0",
+        "bytes": 824
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+        "bytes": 711396
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+        "bytes": 1242
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "ff4b58e869a5c4ec0c6691caf045bc0e294b3cc34b9f015d8a5fc8d6aeb3b2d3",
+        "bytes": 19458042
+      }
+    ]
+  },
+  {
+    "id": "ms-marco-MiniLM-L-2-v2",
+    "repo": "Xenova/ms-marco-MiniLM-L-2-v2",
+    "revision": "b84c4fa7efd7b4801931e75773c940f002a494f5",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "55845f7b2617ecca7aecf6c2202cd37d918467c36c3d83d882739263af42e6b7",
+        "bytes": 824
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+        "bytes": 711396
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+        "bytes": 1242
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "3263a5312f162a4b8f5578d47a57de6461cd3ad24dbc1bdee8884d3ac6b871e8",
+        "bytes": 15772586
+      }
+    ]
+  },
+  {
+    "id": "ms-marco-TinyBERT-L-2-v2",
+    "repo": "Xenova/ms-marco-TinyBERT-L-2-v2",
+    "revision": "b76bb5e1fefd66aa36cd108622d768e86c015ff1",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "463d8bce12140e74c56e008b1212b056487a76acdca8f31f9627d202f6e5a7bd",
+        "bytes": 824
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66",
+        "bytes": 711396
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "0b29c7bfc889e53b36d9dd3e686dd4300f6525110eaa98c76a5dafceb2029f53",
+        "bytes": 1242
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "026c2ec3257cd351696e45bbd6040bb83cf818ba89059b4344bd6350138b62ce",
+        "bytes": 4496298
+      }
+    ]
+  },
+  {
+    "id": "mxbai-rerank-xsmall-v1",
+    "repo": "mixedbread-ai/mxbai-rerank-xsmall-v1",
+    "revision": "b5c6e9da73abc3711f593f705371cdbe9e0fe422",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "470a53befc79da411cc04e466770d9f219f3c14adb276bfa0a58df28774ceade",
+        "bytes": 968
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "305674b4d785287feecfb5f73f24aa75e9b57c87c579cfe24fbd207987d4b4c4",
+        "bytes": 8649139
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "aafc9f36a056307bf0cbfcbd42fe00d9df89083d23db6114466c8bfaedb09ce5",
+        "bytes": 1447
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "15ef19a6de90be7d52b627f2c784107bd806e64826450f41fb75fa4f0179ab30",
+        "bytes": 87245802
+      }
+    ]
+  },
+  {
+    "id": "jina-reranker-v1-tiny-en",
+    "repo": "jinaai/jina-reranker-v1-tiny-en",
+    "revision": "aca45de6945b5dc6399abcd2a9c55ded5dc9111f",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "dc70646aa6c9e75e3c513cc9c037f35ad54308001c3961d45c0f69749bcfb022",
+        "bytes": 1206
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "0046da43cc8c424b317f56b092b0512aaaa65c4f925d2f16af9d9eeb4d0ef902",
+        "bytes": 2030772
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "d291c6652d96d56ffdbcf1ea19d9bae5ed79003f7648c627e725a619227ce8fa",
+        "bytes": 1215
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "5fa8508528828b4ad9bc97c97b6e020984e3b745fbcb53f0a907e68704f8a18a",
+        "bytes": 33424854
+      }
+    ]
+  },
+  {
+    "id": "gte-reranker-modernbert-base",
+    "repo": "Alibaba-NLP/gte-reranker-modernbert-base",
+    "revision": "f7481e6055501a30fb19d090657df9ec1f79ab2c",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "c9316ff715158502dad782f35454eee18de984160618dc30afe7508feb46b7ce",
+        "bytes": 1333
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "2aea6ff4701d063e7e029b6be695a1659f2caaa2ae4fb0e8b18285818271becd",
+        "bytes": 3583499
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "626c86908d7c711f93b0feffd8657b782cc2727b391f9be190240e8cafb626d5",
+        "bytes": 21031
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "ecc6a0ae67cee3d898167802383112d9185ca9250e07bd5d1fa65019b050179d",
+        "bytes": 150871837
+      }
+    ]
+  },
+  {
+    "id": "mxbai-rerank-base-v1",
+    "repo": "mixedbread-ai/mxbai-rerank-base-v1",
+    "revision": "800f24c113213a187e65bde9db00c15a2bb12738",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "96a72415c957a7300f3e322a368d88c82780a39f60f2b63152eec9c4d37c7aa2",
+        "bytes": 967
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "305674b4d785287feecfb5f73f24aa75e9b57c87c579cfe24fbd207987d4b4c4",
+        "bytes": 8649139
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "aafc9f36a056307bf0cbfcbd42fe00d9df89083d23db6114466c8bfaedb09ce5",
+        "bytes": 1447
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "4c2b8acf7c8053c4a1cc0f5625c45939affbd912eedf19998ff8e5c56770858e",
+        "bytes": 244290378
+      }
+    ]
+  },
+  {
+    "id": "bge-reranker-v2-m3",
+    "repo": "onnx-community/bge-reranker-v2-m3-ONNX",
+    "revision": "6f5ff65298512715a1e669753bc754d2bc8f367b",
+    "primaryBase": "https://huggingface.co",
+    "files": [
+      {
+        "path": "config.json",
+        "sha256": "122e922dcfed6503c8721e6fe1daf090340c3d95ca7f3aa3a72730b321a51cfd",
+        "bytes": 848
+      },
+      {
+        "path": "tokenizer.json",
+        "sha256": "8bf8afbfd11306bd872018c53bfdf2e160a56f8edbcf49933324404791c148d3",
+        "bytes": 17082900
+      },
+      {
+        "path": "tokenizer_config.json",
+        "sha256": "b87c8703482b0300d3da30e201519aa641f6a450f5eb5bf1e624afbf70c74d80",
+        "bytes": 1203
+      },
+      {
+        "path": "onnx/model_quantized.onnx",
+        "sha256": "912fc1215c2dbff6499700534bd8d31253af01573861abbfc43afd1fab6cce5d",
+        "bytes": 570727094
+      }
+    ]
+  }
+]

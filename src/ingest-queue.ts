@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { sortedJson } from "./conversion.ts";
 import { sha256Hex, type UnreadDocument } from "./source.ts";
-import type { IngestJobStatus, Price } from "./contract.ts";
+import type { IngestJobStatus } from "./contract/jobs.ts";
+import type { Price } from "./contract/sync.ts";
 import { GroveIndexError } from "./errors.ts";
 import {
   ACTIVE,

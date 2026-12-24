@@ -12,6 +12,7 @@ import {
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { serve } from "@hono/node-server";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -22,16 +23,12 @@ import { LocalIndex } from "./local.ts";
 import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
 import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
-import {
-  type Index,
-  type IngestJobAction,
-  type PutDocument,
-  type ServerRun,
-  type SourceReference,
-  type SyncRequest,
-  type SyncView,
-  toBase64,
-} from "./contract.ts";
+import type { PutDocument } from "./contract/documents.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, SourceReference } from "./contract/jobs.ts";
+import type { ServerRun } from "./contract/status.ts";
+import type { SyncRequest, SyncView } from "./contract/sync.ts";
+import { toBase64 } from "./portable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { OPENMETRICS } from "./metrics.ts";
 import { serverScope } from "./sandbox.ts";
@@ -123,11 +120,33 @@ export interface GroveIndexServer {
   url: string;
   /** Answers one request in this process, as a request to `url` is answered. */
   fetch(request: Request): Promise<Response>;
-  /** Opens the stores and loads the query models, after which `/readyz` answers 200. */
+  /**
+   * Opens the stores and loads the query models, after which `/readyz` answers 200 and the waiting
+   * jobs go on. Fails with what keeps the server from being ready; call it again to retry.
+   */
   warm(): Promise<void>;
   /** Makes a follower whose saves wait for the copy the writer of that copy. `/writez` then answers 200. */
   takeOver(): Promise<void>;
   close(): Promise<void>;
+}
+
+/** Warms the server until that succeeds, with a growing pause, and says why when it does not. */
+export async function keepWarming(
+  server: Pick<GroveIndexServer, "warm">,
+  say: (reason: string) => void,
+  signal: AbortSignal,
+): Promise<void> {
+  let said = "";
+  for (let pause = 1000; !signal.aborted; pause = Math.min(60_000, 2 * pause)) {
+    try {
+      return await server.warm();
+    } catch (error) {
+      const { message } = error as Error;
+      if (message !== said) say(message);
+      said = message;
+    }
+    await sleep(pause, undefined, { signal, ref: false }).catch(() => {});
+  }
 }
 
 const rules = {
@@ -393,6 +412,7 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
         for (const index of tenant.indexes.values()) if (!(await index.ready?.())) return false;
         return true;
       });
+      if (ready) tenant.begin();
       return c.body(null, ready ? 200 : 503);
     } catch {
       return c.body(null, 503);
@@ -853,7 +873,11 @@ export async function startServer(o: ServerOptions): Promise<GroveIndexServer> {
   const answer = async (request: Request) => app.fetch(request);
   const warm = () =>
     operate(new Usage(), async () => {
-      for (const index of tenant.indexes.values()) await index.warm();
+      for (const index of tenant.indexes.values()) {
+        await index.warm();
+        await index.ready?.();
+      }
+      tenant.begin();
     });
   let closing: Promise<void> | undefined;
   /** Requests over the socket whose response has not yet been written out. */

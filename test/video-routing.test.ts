@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, describe, it } from "node:test";
-import { pendingSource, syncSource } from "../src/contract.ts";
+import { pendingSource, syncSource } from "../src/sync-source.ts";
 import type { Embedder } from "../src/embedder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";

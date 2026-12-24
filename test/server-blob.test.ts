@@ -4,14 +4,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { type StoreAdapter, StoreError } from "@clockgrove/grovestore";
-import {
-  type FindResult,
-  type IngestJobStatus,
-  type SyncRequest,
-  type SyncQueued,
-  type SyncResult,
-  type SyncWritten,
-} from "../src/contract.ts";
+import type { FindResult } from "../src/contract/find.ts";
+import type { IngestJobStatus } from "../src/contract/jobs.ts";
+import type { SyncQueued, SyncRequest, SyncResult, SyncWritten } from "../src/contract/sync.ts";
 import { settled } from "../src/portable.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";

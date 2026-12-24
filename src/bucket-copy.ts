@@ -44,6 +44,7 @@ import { manifestFiles } from "./lance-files.ts";
 import { COPIED, Ledger, LOCAL } from "./ledger.ts";
 import { type Held, lock, tryLock } from "./ledger-lock.ts";
 import { dropS3Object, listS3Objects, readS3Object, repeatable } from "./s3-request.ts";
+import { slots } from "./several.ts";
 
 /** A bucket, or a place below a prefix in one. */
 export interface Bucket {
@@ -97,6 +98,8 @@ class Gone extends Error {}
 class Moved extends Error {}
 
 const CURRENT = "current";
+/** The names a copy gives its objects: table files, the ledger's files, queue files and probes. */
+const OWN = /^(?:[^/]+\.lance|ledger|queue|probe)\//;
 /** The folder inside the index folder that holds a running publish's links. */
 const STAGING = "publishing";
 const LAYOUT = createHash("sha256").update(JSON.stringify(COPIED)).digest("hex").slice(0, 16);
@@ -122,22 +125,6 @@ const status = (error: unknown) =>
 const refused = (error: unknown) => [409, 412].includes(status(error) ?? 0);
 const code = (error: unknown) => (error as { code?: unknown } | undefined)?.code;
 
-/** Runs the requests given to it at most `PARALLEL` at once, in the order they came. */
-function slots() {
-  let free = PARALLEL;
-  const waiting: (() => void)[] = [];
-  return async <T>(request: () => Promise<T>): Promise<T> => {
-    if (free) free--;
-    else await new Promise<void>((turn) => waiting.push(turn));
-    try {
-      return await request();
-    } finally {
-      const next = waiting.shift();
-      if (next) next();
-      else free++;
-    }
-  };
-}
 type Slot = ReturnType<typeof slots>;
 
 /**
@@ -300,6 +287,12 @@ export async function readCurrent(
     return { record: JSON.parse(bytes.toString()), etag: ETag };
   } catch (error) {
     if (status(error) === 404) return undefined;
+    if (error instanceof SyntaxError)
+      throw new GroveIndexError(
+        "store_settings_invalid",
+        "The bucket holds a `current` object at this place that is no record of an index's copy.",
+        { hint: "Give a prefix that holds nothing else." },
+      );
     throw error;
   }
 }
@@ -542,14 +535,16 @@ export async function holdsOlderIndex(bucket: Bucket): Promise<boolean> {
 }
 
 /**
- * The newest manifest file of a table folder. A folder that cannot be listed, or holds no manifest,
- * is an error.
+ * The newest manifest file of a table folder. A folder without its first version is no table: it
+ * is being made, or was left by a program that was killed while it made one.
  */
-async function newest(tableDir: string): Promise<string> {
-  const names = await readdir(join(tableDir, "_versions"));
+async function newest(tableDir: string): Promise<string | undefined> {
+  const names = await readdir(join(tableDir, "_versions")).catch((error) => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  });
   const found = names.filter((name) => /^\d+\.manifest$/.test(name));
-  if (!found.length) throw new Error(`The table folder ${tableDir} holds no manifest.`);
-  return found.sort((a, b) => (versionOf(a) < versionOf(b) ? -1 : 1)).at(-1) as string;
+  return found.sort((a, b) => (versionOf(a) < versionOf(b) ? -1 : 1)).at(-1);
 }
 
 const noLinks = (cause: unknown) =>
@@ -607,8 +602,8 @@ export class BucketCopy {
   private publishFailure?: unknown;
   private deleteFailure?: unknown;
   private readonly closed = new AbortController();
-  private readonly uploads = slots();
-  private readonly deletes = slots();
+  private readonly uploads = slots(PARALLEL);
+  private readonly deletes = slots(PARALLEL);
 
   private readonly options: BucketCopyOptions;
   /** The ledger file this program has open. */
@@ -956,6 +951,7 @@ export class BucketCopy {
       const table = folder.slice(0, -".lance".length);
       for (let missed: string | undefined; ; ) {
         const manifest = await newest(join(dir, folder));
+        if (!manifest) break;
         const published = last?.record.tables[table];
         if (published?.startsWith(`${folder}/_versions/${manifest}.`)) {
           tables[table] = published;
@@ -1145,7 +1141,8 @@ export class BucketCopy {
           { abortSignal: signal },
         );
         for (const { Key, UploadId } of page.Uploads ?? [])
-          if (Key && UploadId) uploads.push({ Key, UploadId });
+          if (Key && UploadId && OWN.test(Key.slice(Prefix.length)))
+            uploads.push({ Key, UploadId });
         at = page.IsTruncated
           ? { KeyMarker: page.NextKeyMarker, UploadIdMarker: page.NextUploadIdMarker }
           : undefined;
@@ -1156,7 +1153,8 @@ export class BucketCopy {
       const queue: string[] = JSON.parse(marks.queue ?? "[]");
       const named = new Set([CURRENT, ...queue]);
       for (const name of await namesOf(bucket, now.record, this.uploads)) named.add(name);
-      const unnamed = listed.filter((key) => !named.has(key));
+      // Only what a copy writes is deleted: an object of any other name is somebody else's.
+      const unnamed = listed.filter((key) => !named.has(key) && OWN.test(key));
       await each(unnamed, (key) => this.deletes(() => dropS3Object(bucket, key)), signal);
       // Uploads and tidy share the publish lock, so no upload of this folder is running.
       await each(
@@ -1338,7 +1336,7 @@ async function fill(
   mark: string | undefined,
   keep?: boolean,
 ) {
-  const slot = slots();
+  const slot = slots(PARALLEL);
   const tables = await tablesOf(bucket, record, slot);
   const { wanted } = tables;
 
@@ -1421,7 +1419,7 @@ export async function follow(
       `The folder ${dir} holds an index of its own, so it cannot follow a copy.`,
       { hint: "Give a follower an empty folder." },
     );
-  const slot = slots();
+  const slot = slots(PARALLEL);
   for (let before: string | undefined; ; ) {
     const now = readable(await readCurrent(bucket, closed), format);
     if (now.etag === from?.etag) return undefined;

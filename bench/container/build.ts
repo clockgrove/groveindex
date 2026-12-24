@@ -16,7 +16,7 @@ import {
   type S3Client,
 } from "@aws-sdk/client-s3";
 import { loadClap } from "../../src/clap.ts";
-import { syncSource } from "../../src/contract.ts";
+import { syncSource } from "../../src/sync-source.ts";
 import { copyBucket } from "../../src/folder-copy.ts";
 import { FOLDER_FORMAT_VERSION } from "../../src/index-format.ts";
 import type { Embedder } from "../../src/embedder.ts";

@@ -71,7 +71,7 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
             instance: plan.size as ContainerStartupOptions["instance"],
             env: {
               ...plannedValues(plan, env),
-              ...(ctx.storage.kv.get("follows") && { GROVEINDEX_FOLLOW: "true" }),
+              ...(ctx.storage.kv.get("follows") ? { GROVEINDEX_FOLLOW: "true" } : {}),
               GROVEINDEX_RESTARTS: String(restarts),
               GROVEINDEX_WANTED_REGION: env.SERVER_LOCATION ?? "",
             },

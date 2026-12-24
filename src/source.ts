@@ -7,8 +7,8 @@ import type {
   CaptureForecast,
   ConversionForecast,
   ConversionStatus,
-  DecoderStatus,
-} from "./contract.ts";
+} from "./contract/conversion.ts";
+import type { DecoderStatus } from "./contract/status.ts";
 import { GroveIndexError } from "./errors.ts";
 import { documentInput, documentText, viewInput } from "./portable.ts";
 import type { PassageModel } from "./passages.ts";

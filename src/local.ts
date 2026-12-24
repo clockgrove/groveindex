@@ -3,6 +3,7 @@
  * write lock taken inside `sync`, so no caller coordinates writers. Rows of a collection are keyed
  * by document id: the engine's `path` for a document is its id.
  */
+import { markdownToText } from "@clockgrove/groveconvert";
 import type { RemovalStatus } from "./removal.ts";
 import { checkDeadline, type ReadOptions, withDeadline } from "./deadline.ts";
 import { resolve } from "node:path";
@@ -16,55 +17,50 @@ import {
   wholeText,
 } from "./search-page.ts";
 import type {
-  DocumentSelector,
-  PatchResult,
   EmbedderIdentity,
-  Example,
-  FindQuery,
-  FindResult,
-  SpaceLeftOut,
-  HeldViewsRequest,
-  HeldViewsResult,
-  Index,
   IndexDescription,
-  IngestJobAction,
-  IngestJobStatus,
-  IngestRequest,
+  SpaceDescription,
+} from "./contract/description.ts";
+import type {
+  DocumentSelector,
+  GetRequest,
+  ListRequest,
+  ListResult,
+  PatchResult,
   PutDocument,
   PutOptions,
   PutWritten,
-  RemoveResult,
-  RemoveSelector,
-  SpaceDescription,
-  StatusOptions,
-} from "./contract.ts";
-import { sourceDocument } from "./portable.ts";
+  StoredDocument,
+} from "./contract/documents.ts";
 import type {
+  Example,
+  FindQuery,
+  FindResult,
   IndexHit,
-  Passage,
-  DecoderStatus,
-  IndexStatus,
-  PendingResult,
-  Price,
   OutliersRequest,
   OutliersResult,
+  Passage,
   Signal,
-  SignalName,
+  SpaceLeftOut,
+} from "./contract/find.ts";
+import type { Index } from "./contract/index-interface.ts";
+import type { IngestJobAction, IngestJobStatus, IngestRequest } from "./contract/jobs.ts";
+import type { RemoveResult, RemoveSelector } from "./contract/removal.ts";
+import type { DecoderStatus, IndexStatus, StatusOptions } from "./contract/status.ts";
+import type {
+  HeldViewsRequest,
+  HeldViewsResult,
+  PendingResult,
+  Price,
   SyncContent,
   SyncDocument,
   SyncRequest,
   SyncWritten,
-} from "./contract.ts";
+} from "./contract/sync.ts";
+import { sourceDocument, fromBase64 } from "./portable.ts";
 import { rerank, RERANK_LIMIT, type Reranker } from "./rerank.ts";
 import { checkDrift } from "./canary.ts";
 import { type CollectionInfo, listCollections } from "./collections.ts";
-import {
-  type GetRequest,
-  type ListRequest,
-  type ListResult,
-  type StoredDocument,
-  fromBase64,
-} from "./contract.ts";
 import {
   cacheKey,
   type Embedder,
@@ -105,6 +101,7 @@ import {
   type SearchIndexOptions,
   startOver,
   storedVector,
+  type SignalName,
 } from "./find.ts";
 import {
   sourceBatches,
@@ -440,8 +437,18 @@ export class LocalIndex implements Index {
       options,
       async () =>
         this.spaces.every((space) => space.ready?.() ?? true) &&
-        ((await this.store.ready?.()) ?? false),
+        ((await this.store.ready?.()) ?? false) &&
+        (await this.usable()),
     );
+  }
+
+  /** Fails as every search would on an index of another format, or built by other embedders. */
+  private async usable(): Promise<true> {
+    await this.store.format?.();
+    // Another collection of the store may have been rebuilt with other embedders.
+    await this.engine.assertSameEmbedder({ sameTablesOnly: true });
+    await this.engine.assertNotElsewhere();
+    return true;
   }
 
   collections(options?: ReadOptions): Promise<CollectionInfo[]> {
@@ -1368,8 +1375,9 @@ export class LocalIndex implements Index {
             asked,
             ranked.map((hit) => hit.row),
             fields,
+            { searchText: classify.headings },
           ),
-          readRows(asked, others.flat(), fields),
+          readRows(asked, others.flat(), fields, { searchText: classify.headings }),
         ]);
         const byKey = new Map(passages.flatMap((row) => (row ? [[row.key, row]] : [])));
         const read = ranked.flatMap((hit, i) => {
@@ -1380,19 +1388,31 @@ export class LocalIndex implements Index {
         // A document that is gone since it was ranked gives its place to the next.
         documents.splice(0, ranked.length, ...read.map(({ hit }) => hit));
         return read.map(({ hit, row, more }) => {
-          const texts = more.filter((r) => r.text !== undefined).slice(0, perDocument - 1);
-          return [row, ...texts].map((row, i) => {
-            const own = i === 0 ? hit : { ...hit, row };
-            resolved.set(own, row);
-            return { hit: own, media: row.viewKind, text: row.text };
-          });
+          resolved.set(hit, row);
+          // A picture or sound has only its file name as text, which says nothing of what it holds.
+          return [row, ...more]
+            .filter((r) => r.viewKind === "text" || r.viewKind === "transcript")
+            .slice(0, perDocument)
+            .map((passage) => {
+              const own = passage === row ? hit : { ...hit, row: passage };
+              resolved.set(own, passage);
+              const text = classify.headings
+                ? markdownToText(passage.searchText ?? passage.text ?? "")
+                : passage.text;
+              return { hit: own, text };
+            });
         });
       });
       checkDeadline();
-      if (groups.flat().some((h) => h.media === "text" || h.media === "transcript")) {
+      // Documents without a passage to read keep their places; the others fill the rest.
+      const places = groups.flatMap((group, i) => (group.length > 0 ? [i] : []));
+      if (places.length > 0) {
         try {
-          const reordered = await staged("rerank", () => rerank(words, groups, classify));
-          documents.splice(0, reordered.length, ...reordered.map(({ hit }) => hit));
+          const read = places.map((i) => groups[i]!);
+          const reordered = await staged("rerank", () => rerank(words, read, classify));
+          reordered.forEach(({ hit }, i) => {
+            documents[places[i]!] = hit;
+          });
           if (classify.hosted) reranked = { by: classify.hosted.id };
         } catch (err) {
           // A service that is down must not take search with it: the fused order stands.
@@ -2063,9 +2083,8 @@ export class LocalIndex implements Index {
     return (await this.queue()).control(id, action);
   }
 
-  private queue(
-    options: Omit<JobOptions, "files" | "objects"> = {},
-  ): Promise<IngestJobs | FolderSaves> {
+  /** @internal As `jobs`, without continuing any. */
+  queue(options: Omit<JobOptions, "files" | "objects"> = {}): Promise<IngestJobs | FolderSaves> {
     this.opened ??= this.openJobs(options);
     this.opened.catch(() => {
       this.opened = undefined;

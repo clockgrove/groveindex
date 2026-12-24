@@ -4,7 +4,7 @@ How to check that a GroveIndex [HTTP server](server.md) is healthy, read its log
 
 ## Health
 
-`GET /healthz`, `GET /readyz` and `GET /writez` need no credential and return an empty body. `/writez` returns 503 from a [follower](#a-copy-in-a-bucket), and 200 otherwise. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
+`GET /healthz`, `GET /readyz` and `GET /writez` need no credential and return an empty body. `/writez` returns 503 from a [follower](#a-copy-in-a-bucket), and 200 otherwise. `/healthz` returns 200 while the process is up. `/readyz` returns 200 once the store is reachable, the index can be read, was built by the same embedders, and every query model is loaded, or 503 until then. See [Warm-up and health](server.md#warm-up-and-health).
 
 ## Memory
 
@@ -21,6 +21,19 @@ The local models need room beside that. In a 6 GiB container with a small index,
 
 Both settings take a positive integer of bytes. Anything else stops the start with `invalid_input`.
 
+Files, recordings and web pages are read in processes beside the server. The limits leave each up to about 1.8 GiB:
+
+| What is read                 | Memory it takes |
+| ---------------------------- | --------------: |
+| PDF of a few pages           |         0.3 GiB |
+| PDF of 50 pages with figures |         1.1 GiB |
+| Sound, 90 minutes            |          12 MiB |
+| HD video                     |         0.2 GiB |
+| 4K video                     |  0.5 to 0.9 GiB |
+| Web page                     |  0.2 to 0.7 GiB |
+
+One of them is read at a time for each 4 GiB the server may use, and at least one, so a server with 6 GiB reads them one after the other. A long video holds up those behind it. The decoded sound of a recording takes about 6 MB a minute on top, once in `/tmp`, which may be in memory, and once in the server. Their time limits start when their turn comes. Sound that a search compares with and the steps of a hosted conversion don't wait. One that needs more than its limits fails alone with `decode_failed`, as an 8K video may. When the container still runs out of memory, the kernel ends one of these processes before the server.
+
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
 
 A server loads the text and vector indexes into the index cache when it starts, and for a bucket again each time a write changes them. A search then does not wait for them. An index that does not fit is not loaded, and searches read it from the store. Compare `groveindex_index_bytes` with `groveindex_cache_limit_bytes{cache="index"}`. A text index takes several times its files' size in memory, so leave room.
@@ -35,7 +48,7 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does 
 | --------------------- | ------------------------- | ------- | ------------------------------------------------------------------------------------- |
 | `--stop-timeout <ms>` | `GROVEINDEX_STOP_TIMEOUT` | 20000   | How long requests in progress may finish, from 0 to 600000. In code: `stopTimeoutMs`. |
 
-`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`.
+`server.close()` from the library drains the same way. Give the container a stop grace period longer than the timeout. The [Docker recipe](deploy.md) sets `stop_grace_period: 30s`, and its [update script](deploy.md#update-without-a-gap) stops a server only after another one has its traffic.
 
 ## Disk space
 
@@ -45,9 +58,9 @@ The index folder must be on a disk attached to the machine, not a network drive:
 
 ## Back up and restore
 
-An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
+An index is the folder or the bucket prefix its store names, and nothing outside it. For a server in the [Docker recipe](deploy.md) that is its volume, or the folder `GROVEINDEX_DATA` names. A copy holds every document, vector and unfinished ingest job, so keep it as private as the index.
 
-1. **Stop the server** and wait until it has exited. A copy made while it writes can hold files from different moments, and may not open.
+1. **Stop the server** and wait until it has exited. In the Docker recipe, finish an interrupted [update](deploy.md#update-without-a-gap) first, or a second server can still write. A copy made while it writes can hold files from different moments, and may not open.
 2. **Copy everything** under the folder or the prefix to a new place, for example `aws s3 sync s3://my-index/index s3://my-backups/index-2026-01-05`. Include `_groveindex/`, `ingest/`, `queue/`, the `ledger.db` files and folders that start with a dot.
 3. **Start the server.**
 
@@ -74,11 +87,11 @@ gidx serve --config server.json --index /data --copy s3://bucket/index --copy-en
 - **Status.** `copy` in the index's status holds `writer`, whether this server writes the copy, `lacking`, the number of saves the copy does not have yet, and `error` while publishing fails.
 - **Removed documents** leave the copy with the folder's own files: [`removal`](privacy.md#removed-documents) is complete only once no object or unfinished upload in the bucket holds them.
 
-One folder writes a copy. A server that starts with an empty folder and finds a copy in the bucket refuses to start, with `store_settings_invalid`, and changes nothing in the bucket: an empty or missing folder never replaces or deletes the copy. A table that is missing from the folder stops publishing until it is back or [rebuilt](errors.md).
+One folder writes a copy. A server that starts with an empty folder and finds a copy in the bucket refuses to start, with `store_settings_invalid`, and changes nothing in the bucket: an empty or missing folder never replaces or deletes the copy. A server also refuses a prefix that holds anything else, so give the copy a prefix of its own. A table that is missing from the folder stops publishing until it is back or [rebuilt](errors.md).
 
-**After a lost disk**, run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder, then start the server on it. The folder then holds what the copy held: every save the old disk made after its last publish is lost, which is what `lacking` counted.
+**After a lost disk**, run [`gidx adopt`](cli.md#gidx-adopt) with a new, empty folder, then start the server on it. If the command ends early, run it again on the same folder: a server does not start on a folder that was not taken over completely. The folder then holds what the copy held: every save the old disk made after its last publish is lost, which is what `lacking` counted.
 
-**A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy does not have. It still answers searches. Stop it, and send the writes to the new server.
+**A replaced server**, one whose copy another folder adopted while it ran, notices at its next publish, or within a second while it is idle. It then refuses every write with `store_locked`. `details.lacking` is the number of its saves that the copy does not have. It still answers searches. Stop it, and send the writes to the new server. Files it was uploading at that moment can stay in the bucket until the new server next completes a removal.
 
 **A follower** is a server started with `--follow` on an empty folder. It downloads the copy, looks for a new one every second, and answers searches from it. It takes no writes, and it never changes the bucket. Each start needs an empty folder. A follower ends, with exit code 1, when the copy it follows was replaced by an older one.
 

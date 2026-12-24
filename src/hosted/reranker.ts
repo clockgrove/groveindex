@@ -32,19 +32,10 @@ export const HOSTED_RERANKERS = {
   "openrouter/cohere/rerank-5-fast": { kind: "reranking", zeroRetention: true, provider: "cohere" },
 } as const satisfies Record<string, HostedRerankerInfo>;
 
-/** Short names for two of them. */
-const SHORT_NAMES = {
-  jev: "gateway/typesafe-ai/jev-1.16.0",
-  voyage: "gateway/voyage/rerank-3",
-} as const satisfies Record<string, keyof typeof HOSTED_RERANKERS>;
+export type HostedRerankerName = keyof typeof HOSTED_RERANKERS;
 
-export type HostedRerankerName = keyof typeof HOSTED_RERANKERS | "jev" | "voyage";
-
-/** Every name `hostedReranker` takes, the short ones first. */
-export const RERANKER_NAMES = [
-  ...Object.keys(SHORT_NAMES),
-  ...Object.keys(HOSTED_RERANKERS),
-] as HostedRerankerName[];
+/** Every name `hostedReranker` takes. */
+export const RERANKER_NAMES = Object.keys(HOSTED_RERANKERS) as HostedRerankerName[];
 
 const KEY_ENV = {
   gateway: "AI_GATEWAY_API_KEY",
@@ -236,10 +227,9 @@ export function hostedReranker(
       details: { known: RERANKER_NAMES },
     });
   }
-  const id = name === "jev" || name === "voyage" ? SHORT_NAMES[name] : name;
-  const info: HostedRerankerInfo = HOSTED_RERANKERS[id];
-  const route = id.slice(0, id.indexOf("/")) as RerankerRoute;
-  const model = id.slice(route.length + 1);
+  const info: HostedRerankerInfo = HOSTED_RERANKERS[name];
+  const route = name.slice(0, name.indexOf("/")) as RerankerRoute;
+  const model = name.slice(route.length + 1);
   const retention = options.retention ?? "zero";
   if (retention !== "zero" && retention !== "provider-terms") {
     throw new GroveIndexError("invalid_input", 'retention must be "zero" or "provider-terms"');
@@ -288,5 +278,5 @@ export function hostedReranker(
         texts.map((text) => text || " "),
       ),
     );
-  return Object.assign(score, { documents: 20, passages: 4, hosted: { id } });
+  return Object.assign(score, { documents: 20, passages: 4, headings: true, hosted: { id: name } });
 }

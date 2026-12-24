@@ -163,3 +163,21 @@ test("reranking keeps ties in order and each document's best passage", async () 
   });
   assert.deepEqual(result, [hits[9], ...hits.slice(1, 9), ...hits.slice(10)]);
 });
+
+test("a blending reranker's order counts as much as the search's", async () => {
+  const texts = ["first", "second", "third", "fourth"];
+  const blending = Object.assign(async (_: string, texts: string[]) => texts.map((t) => liked(t)), {
+    blend: true,
+  });
+  // Its own order is second, fourth, third, first.
+  const liked = (text: string) => ({ first: 0, second: 3, third: 1, fourth: 2 })[text] ?? 0;
+  const order = await rerank(
+    "q",
+    texts.map((text) => [{ text }]),
+    blending,
+  );
+  assert.deepEqual(
+    order.map(({ text }) => text),
+    ["second", "first", "fourth", "third"],
+  );
+});

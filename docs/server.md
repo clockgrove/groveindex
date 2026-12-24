@@ -135,10 +135,14 @@ Before sending traffic, call `POST /v1/collections/{collection}/warm` with the A
 Both probes return an empty body and require no API key.
 
 - `GET /healthz` returns 200 while the process is up.
+- `GET /readyz` returns 200 when the store root is reachable, this version can read the [index format](concepts.md#index-format), the served collections were built by the same embedders, and their query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
 - `GET /writez` returns 200 from a server that takes saves, and 503 from one that [follows a copy](operations.md#a-copy-in-a-bucket).
-- `GET /readyz` returns 200 when the store root is reachable and all served collections' query models are loaded, or 503 otherwise. A store without a `ready` probe counts as unreachable. Probing leaves unloaded models cold. Whisper loads lazily and plays no part in readiness.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.
+
+A server goes on with the waiting [jobs](#ingest-jobs) and the index's upkeep once it is ready or gets a request with a valid key, whichever comes first. So a server that starts beside another one on the same index, and never becomes ready, changes nothing. `gidx serve` loads the models itself, tries again until that succeeds, and prints what keeps it from being ready. From code, call `await server.warm()`, and call it again when it fails.
+
+A server started with other embedders, to rebuild the index with them, is not ready until then and still takes requests: send a [`sync`](#sync-modes) with `rebuild: true`.
 
 ## Query caps
 
@@ -195,7 +199,7 @@ The first write creates the [format record](concepts.md#index-format) in the sto
 
 ## Ingest jobs
 
-A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and the job continues by itself after a crash, a restart or a [power cut](concepts.md#what-saved-means). These requests make a job:
+A server whose store is a folder or a bucket indexes in durable jobs. The request returns as soon as every document is recorded, and after a crash, a restart or a [power cut](concepts.md#what-saved-means) the job continues once the server is [ready](#warm-up-and-health). These requests make a job:
 
 - `sync`, whenever it carries content to index or documents to remove.
 - `put` with 64 documents or more, with a document given by `url`, with `job: true`, or with a `runId`.
@@ -272,7 +276,7 @@ If the sandbox cannot start, the FFmpeg invocation fails with `decode_failed`. T
 
 The parent reads the input and collects the results. Each FFmpeg process gets an environment with nothing of the server's, a private temporary directory, read-only access to its input, its executable and runtime libraries, a private output directory with a size limit, and no network access. Keep secrets outside runtime library directories. The default timeout is ten minutes per invocation.
 
-The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. The parent returns `decode_failed` if the process is killed or if it recognizes an allocation error such as `ENOMEM` on standard error, even when the process exits with status zero. The kernel limit alone cannot tell the parent that a parser handled a refused allocation silently and returned success.
+The kernel enforces a hard 2 GiB address space limit (`RLIMIT_AS`) per process. When allocations together exhaust that space, the kernel can refuse an allocation with `ENOMEM`. The seccomp filter kills the process if a single `mmap` or `mremap` request exceeds 2 GiB. How many run at once depends on the [server's memory](operations.md#memory). The parent returns `decode_failed` if the process is killed or if it recognizes an allocation error such as `ENOMEM` on standard error, even when the process exits with status zero. The kernel limit alone cannot tell the parent that a parser handled a refused allocation silently and returned success.
 
 FFmpeg may open only files, and only as one of a fixed list of media containers, so a playlist cannot make it read others. The isolated filesystem also keeps the server's store and configuration files out of reach. See [media parsing](privacy.md#media-parsing) for the limits of this protection.
 
@@ -282,7 +286,7 @@ HTTP, and MCP over stdio on Linux, require the same [Linux sandbox prerequisites
 
 Everything done with a pushed document's content up to its passages runs in this sandbox, under the same limits. A file has a process of its own. Texts, sent as `markdown` or as a canonical `document`, are read one after the other by a process that stays open between them, so that a short note does not wait for a process to start, which takes about a second. Texts sent at the same time wait their turn. When one takes longer than a process takes to start, the next gets a new process. An open one ends after a minute without a text. When a text runs past its limits, its process is stopped, and the next text gets a new one. A text that took over the open process could read or change the texts that come after it, until the process ends. Give people who do not trust each other a server each. A file's bytes are converted by GroveConvert and the result cut into passages there. Text sent as `markdown` is read by GroveConvert's Markdown converter and cut there, and a canonical document sent as `document` is checked against the schema and cut there. The sandbox cuts with the index's passage model as the measure: for a local text model it binds the model's folder read-only and loads its tokenizer, hosted embedders count characters and a local endpoint counts bytes, so the passages are the same as those cut in the server's process. An application's own embedder whose passage model does not say what it counts is cut in the server's process. Markdown already extracted from a web page is not converted again. Folder, feed and web sources are still cut in the server's process.
 
-Each job has a ten-minute deadline, for reading and cutting together (`documentTimeoutMs` changes it). A document over the limit fails the put with `decode_failed`, as a file does, and the server keeps answering other requests. The kernel limits the Node process to 4 GiB of address space to accommodate V8 reservations. The same seccomp rule kills the process for a single mapping request over 2 GiB. A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
+Each job has a ten-minute deadline, for reading and cutting together (`documentTimeoutMs` changes it). A document over the limit fails the put with `decode_failed`, as a file does, and the server keeps answering other requests. The kernel limits the Node process to 4 GiB of address space, which counts what Node and the parsers reserve without using it. That leaves a PDF up to about 1.7 GiB of memory. One that needs more fails alone with `decode_failed`. The same seccomp rule kills the process for a single mapping request over 2 GiB. How many files are read at once depends on the [server's memory](operations.md#memory). A synthetic `/etc/passwd` entry points the worker's home directory at its private `/tmp`, so the OCR cache stays inside the job.
 
 The parent reads the source, manages cached results and records conversion errors. If the sandbox cannot start, the job fails with `decode_failed`, except that on a host where it cannot start at all (macOS, Windows, a server running as root, a host that refuses user namespaces) Markdown and canonical documents are still read and cut in the server's process, without that limit, so such a server can still take notes. Files stay refused. A sandbox that started and then hit a limit is never retried outside it. A sandbox failure while estimating pages stops the forecast with `decode_failed`, even if media detection succeeded.
 

@@ -4,7 +4,7 @@ import { BENCH_FIELDS, build } from "../bench/container/build.ts";
 import { collection, sentences } from "../bench/container/collection.ts";
 import { quality, vectorsOf } from "../bench/container/quality.ts";
 import { GroveIndexClient, mintToken } from "../src/client.ts";
-import { syncSource } from "../src/contract.ts";
+import { syncSource } from "../src/sync-source.ts";
 import { type Embedder, normalize } from "../src/embedder.ts";
 import { createSigningKeyPair } from "../src/keys.ts";
 import { LanceStore } from "../src/lance-store.ts";
