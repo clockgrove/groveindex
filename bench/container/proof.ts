@@ -271,7 +271,7 @@ export async function killed(o: Deployed, kills = 5): Promise<string> {
     const until = Date.now() + randomInt(0, 1_500);
     while (!over() && Date.now() < until) await sleep(20);
   };
-  // The first write builds the indexes. Later ones do it only once more than 10,000 rows wait.
+  // The first write builds the indexes. Later ones do it only once more than 500 rows wait.
   await until(async (attempt) => {
     const cut = await upkeepCut();
     const seen = await appears("/_indices/");
