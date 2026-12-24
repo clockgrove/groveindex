@@ -468,6 +468,9 @@ async function main() {
 
   /** The searches one call makes: a slow server must answer them within the call's five minutes. */
   const BATCH = 20;
+  /** Enough for a 95% that is not the slowest one. */
+  const PUTS = 40;
+  type Added = { put: number; found: number };
 
   async function timed(kind: "words" | "like", skip = 0): Promise<Timings & { colo?: string }> {
     const all = queries(kind, skip + count + BATCH, lines).slice(skip);
@@ -518,29 +521,35 @@ async function main() {
   async function whileAdding(size: string) {
     let searching = true;
     const ids: string[] = [];
-    const added: { put: number; found: number }[] = [];
+    const added: Added[] = [];
     const adding = (async () => {
       while (searching) {
         const id = `bench-added-${ids.length}`;
         ids.push(id);
-        added.push(await call<{ put: number; found: number }>("/add", { id }));
+        added.push(await call<Added>("/add", { id }));
       }
     })();
     try {
       // The puts end early only when one fails.
-      const { ms } = await Promise.race([
-        timed("words", count + 4 * BATCH),
-        adding.then((): never => {
-          throw new Error("The puts ended before the searches.");
-        }),
-      ]);
+      const ms: number[] = [];
+      while (added.length <= PUTS) {
+        const found = await Promise.race([
+          timed("words", count + 4 * BATCH),
+          adding.then((): never => {
+            throw new Error("The puts ended before the searches.");
+          }),
+        ]);
+        ms.push(...found.ms);
+      }
       searching = false;
       await adding;
-      const cells = [ms, added.map((a) => a.put), added.map((a) => a.found)].flatMap((times) => [
+      // The first comes after a pause, as most saves do.
+      const [first, ...rest] = added as [Added, ...Added[]];
+      const cells = [ms, rest.map((a) => a.put), rest.map((a) => a.found)].flatMap((times) => [
         `${percentile(times, 50)} ms`,
         `${percentile(times, 95)} ms`,
       ]);
-      adds.push(`| \`${size}\` | ${cells.join(" | ")} | ${added.length} |`);
+      adds.push(`| \`${size}\` | ${cells.join(" | ")} | ${rest.length} | ${first.put} ms |`);
       console.log(adds.at(-1));
     } finally {
       searching = false;
@@ -570,10 +579,10 @@ async function main() {
   ];
   const adds = [
     "",
-    "Searches by words while notes are put one after the other. `Found` counts from the put to the first search that finds the note.",
+    "Searches by words while notes are put one after the other. `Found` counts from the put to the first search that finds the note. `First put` comes after a pause and is not in the others.",
     "",
-    "| Size | Words p50 | Words p95 | Put p50 | Put p95 | Found p50 | Found p95 | Puts |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Size | Words p50 | Words p95 | Put p50 | Put p95 | Found p50 | Found p95 | Puts | First put |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
   ];
   const placed = [
     "",
