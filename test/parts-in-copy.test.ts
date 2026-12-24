@@ -12,8 +12,8 @@ import { syncSource } from "../src/sync-source.ts";
 import { bearer } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
-import { picture, pictures } from "./helpers/pictures.ts";
 import { gidx } from "./helpers/gidx.ts";
+import { picture, pictures } from "./helpers/pictures.ts";
 import { serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
@@ -143,6 +143,17 @@ test("a request that ended while its parts went to the bucket goes on when it is
   );
 });
 
+const words = "a note about a lantern";
+const listed = {
+  id: "note",
+  uri: "urn:note",
+  version: "1",
+  content: {
+    sha256: sha256Hex(words),
+    views: [{ view: "body", kind: "text" as const, text: words, sha256: sha256Hex(words) }],
+  },
+};
+
 test("a sync that the copy does not confirm in time goes on by itself, and is made once", {
   timeout,
   concurrency: true,
@@ -176,23 +187,23 @@ test("a sync that the copy does not confirm in time goes on by itself, and is ma
     }),
     t.test("with rebuild, which empties the index once", async (t) => {
       const { client, syncs, busy, jobs } = await place(t);
-      const markdown = "a note about a lantern";
-      const view = { view: "body", kind: "text" as const, text: markdown };
-      const document = {
-        id: "note",
-        uri: "urn:note",
-        version: "1",
-        content: {
-          sha256: sha256Hex(markdown),
-          views: [{ ...view, sha256: sha256Hex(markdown) }],
-        },
-      };
       await busy();
-      const queued = await client(undefined, 3).sync({ documents: [document], rebuild: true });
+      const queued = await client(undefined, 3).sync({ documents: [listed], rebuild: true });
       assert.ok("job" in queued);
       assert.equal((await waitForJob(client(), queued.job)).outcome, "committed");
       assert.equal(syncs.length, 2);
       assert.equal(jobs(), 1);
+      assert.equal((await client().list()).documents.length, 1);
+    }),
+    t.test("but not for a later run, which finds what was removed since", async (t) => {
+      const { client, busy } = await place(t);
+      await busy();
+      await assert.rejects(client().sync({ documents: [listed] }), { code: "unavailable" });
+      await until(async () => (await client().list()).documents.length === 1);
+      await client().remove({ all: true });
+      const again = await client().sync({ documents: [listed] });
+      assert.ok("job" in again);
+      assert.equal((await waitForJob(client(), again.job)).outcome, "committed");
       assert.equal((await client().list()).documents.length, 1);
     }),
     t.test("from gidx index --server", async (t) => {

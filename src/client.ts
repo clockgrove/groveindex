@@ -49,6 +49,7 @@ import { GroveIndexError } from "./errors.ts";
 import {
   documentInput,
   fromBase64,
+  toBase64,
   inputsOf,
   modalityOf,
   sourceDocument,
@@ -624,13 +625,14 @@ export class GroveIndexClient implements Index {
 
   /**
    * Sends one `sync`, again while the server has made it and the index's copy in the bucket has not
-   * confirmed it. The server knows it again, and only waits for the copy.
+   * confirmed it. The server knows the call by its id, and then only waits for the copy.
    */
   private async synced(request: SyncRequest): Promise<SyncResult> {
     const until = Date.now() + RESEND_MS;
+    const callId = toBase64(crypto.getRandomValues(new Uint8Array(16)));
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.call("sync", request);
+        return await this.call("sync", { ...request, callId });
       } catch (error) {
         if (!(error instanceof GroveIndexError) || error.details.unconfirmed !== true) throw error;
         if (!this.retries || Date.now() > until) throw error;
