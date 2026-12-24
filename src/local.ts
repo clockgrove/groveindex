@@ -128,7 +128,9 @@ export class LocalIndex implements Index {
 
   /** A search or another read of a caller: where a save waits for the folder's copy, it sees what the copy holds. */
   private shown<T>(work: () => Promise<T>): Promise<T> {
-    return this.state.folderStore?.published(work) ?? work();
+    const folder = this.state.folderStore;
+    // On a folder this program writes, a read that meets a reset is made again after it.
+    return folder ? folder.steady(() => folder.published(work)) : work();
   }
 
   /**

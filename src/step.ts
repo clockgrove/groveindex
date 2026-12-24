@@ -247,6 +247,13 @@ export class FolderSaves {
   private readonly holder = randomUUID();
   private alive?: Held;
   private readonly callers = slots(1);
+  /**
+   * The callers' waiting writes that a take of this program has read the index for, by number,
+   * each with what that take found. Its caller makes it; the next commit of a caller writes it.
+   */
+  private readonly took = new Map<number, { row: Waiting; taken: Taken }>();
+  /** One caller of this program at a time asks for the step lock: the others learn from it. */
+  private readonly asking = slots(1);
   private blocked?: IngestJobStatus["blocked"];
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
@@ -732,25 +739,9 @@ export class FolderSaves {
     return { changed, ...(!fields && (await this.behind(queued.job)) && { job: queued.job }) };
   }
 
-  /**
-   * A read of the index that a save, a patch or a removal makes before it is queued, without the
-   * step lock. A reset or a rebuild drops tables under that lock, and a read can fail on them: it
-   * is made once more when the lock is free, and again for each reset that began since. A read
-   * that fails with no reset in between fails.
-   */
-  async steady<T>(read: () => Promise<T>): Promise<T> {
-    for (let resets: number | undefined; ; ) {
-      try {
-        return await read();
-      } catch (error) {
-        // A folder that is refused is left as it is: no ledger is made in it.
-        if (error instanceof GroveIndexError) throw error;
-        const ledger = await this.ledger();
-        if (resets === ledger.resets()) throw error;
-        await (await this.host.store.hold()).release();
-        resets = ledger.resets();
-      }
-    }
+  /** As `steady`, for a read that a save, a patch or a removal makes before it is queued. */
+  steady<T>(read: () => Promise<T>): Promise<T> {
+    return this.host.store.steady(read);
   }
 
   /**
@@ -856,17 +847,30 @@ export class FolderSaves {
       const taken = ledger.cancel(waiting());
       await this.drop(taken.files);
       // Done meanwhile, by this program or another: the save stands.
-      if (taken.seqs.length || !(error instanceof GroveIndexError && error.code === "store_locked"))
+      if (
+        taken.seqs.length ||
+        !(error instanceof GroveIndexError && error.code === "store_locked")
+      ) {
+        // Nothing of them stays for another caller's commit.
+        for (const seq of seqs) {
+          for (const kept of [this.results, this.prepared, this.took, this.kept]) kept.delete(seq);
+          this.waited.delete(seq);
+        }
         throw error;
+      }
     }
     // What a killed program left waiting is finished by the next one that saves.
     this.drive();
     const states = ledger.states(seqs);
+    // What another program's commit made of them is in the ledger.
+    const missed = ledger.missedOf(seqs.filter((seq) => !this.results.has(seq)));
     const results = seqs.map((seq) => {
-      const result = this.results.get(seq);
+      const result = this.results.get(seq) ?? (missed.has(seq) ? "unchanged" : undefined);
       this.results.delete(seq);
       this.prepared.delete(seq);
       this.waited.delete(seq);
+      this.took.delete(seq);
+      this.kept.delete(seq);
       return states.get(seq) === "waiting" ? "unchanged" : result;
     });
     for (const [i, seq] of seqs.entries()) {
@@ -947,8 +951,9 @@ export class FolderSaves {
       collection: this.collection,
       holder: this.holder,
     };
+    if (o.only) return this.own(o.only, asked);
     let preparing: Held | undefined;
-    if (!o.only) {
+    {
       const ledger = await this.ledger();
       // The saves of a program that was killed are everybody's again.
       for (const holder of ledger.claimers())
@@ -957,16 +962,15 @@ export class FolderSaves {
       preparing = tryLock(store.dir, "prepare");
       if (!preparing) return "busy";
     }
-    // A caller's own save is counted in its request. What the loop does is a job's.
-    const own = o.only ? operation() : undefined;
-    const op = own ?? new Operation();
+    // What the loop does is a job's, and is counted as its own operation.
+    const op = new Operation();
     const jobs = new Set<string>();
     let held: { release(): Promise<void> } | undefined;
     try {
       return await operate(op, async () => {
         const ledger = await this.ledger();
         held = await store.hold({ signal: this.stopping.signal });
-        const taken = await this.take(ledger, asked, o.only);
+        const taken = await this.take(ledger, asked);
         if (!taken) return false;
         const { rows } = taken;
         for (const { job } of rows) jobs.add(job);
@@ -984,7 +988,7 @@ export class FolderSaves {
               // Paused, cancelled or replaced since it was taken: nothing is spent on it.
               if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
               try {
-                made.set(row.seq, await this.make(row, files, taken.known, !o.only));
+                made.set(row.seq, await this.make(row, files, taken.known, true));
               } catch (error) {
                 // A reset dropped the tables it read: it is made again, and no try is counted.
                 if (ledger.resets() !== taken.resets) continue;
@@ -993,40 +997,151 @@ export class FolderSaves {
             }
             op.computeMs += performance.now() - began;
           };
-          // The callers' saves are made one after another, beside the one step of the jobs: the
-          // models hold the work of two steps at most.
-          await (o.only ? this.callers(prepare) : prepare());
+          await prepare();
           held = await store.hold();
         } else for (const row of rows) made.set(row.seq, { counts: {}, unread: [] });
-        const ready = await this.ready(ledger, taken, made);
-        try {
-          await this.commit(ledger, ready, made);
-        } catch (error) {
-          if (!(error instanceof GroveIndexError && error.code === "disk_full")) throw error;
-          // A removal goes through on a full disk: it writes nothing new.
-          const removals = ledger
-            .waiting(this.collection)
-            .filter(({ kind }) => kind === "remove")
-            .map(({ seq }) => seq);
-          const free = ledger.take(STEP_DOCUMENTS, { collection: this.collection, only: removals });
-          await this.commit(ledger, free, new Map());
-          throw error;
-        }
+        await this.committed(ledger, taken, made);
         this.blocked = undefined;
         return true;
       });
     } catch (error) {
-      if (!own) {
-        op.outcome = error instanceof GroveIndexError ? error.code : "unavailable";
-        if (!(error instanceof GroveIndexError)) op.failure = failureOf(error);
-      }
+      op.outcome = error instanceof GroveIndexError ? error.code : "unavailable";
+      if (!(error instanceof GroveIndexError)) op.failure = failureOf(error);
       throw error;
     } finally {
       await held?.release();
       preparing?.release();
-      if (!own) for (const job of jobs) this.o.onStep?.(job, op);
+      for (const job of jobs) this.o.onStep?.(job, op);
       // Beside the saves, and only when some is due.
       await store.tendWhenDue().catch(() => {});
+    }
+  }
+
+  /**
+   * A caller's step for its own writes `only`. The index is read for them, and for every other
+   * caller's write of this program that waits then, in one hold of the step lock. The caller
+   * makes its own saves without the lock, one caller after another, so no save waits for another
+   * caller's document. Then one commit writes its rows with every save the other callers have
+   * made by then, and their patches and removals. A caller whose rows another one's commit wrote
+   * takes its result and asks for no lock.
+   */
+  private async own(
+    only: number[],
+    asked: { skip: number[]; collection: string; holder: string },
+  ): Promise<boolean> {
+    const { store } = this.host;
+    const ledger = await this.ledger();
+    const op = operation() ?? new Operation();
+    return operate(op, async () => {
+      const mine = () => only.flatMap((seq) => this.took.get(seq) ?? []);
+      if (mine().length < only.length)
+        await this.asking(async () => {
+          if (mine().length === only.length) return;
+          const held = await store.hold({ signal: this.stopping.signal });
+          try {
+            // Oldest first, as many as a step takes, until this caller's are among them.
+            while (!mine().length) {
+              const waiting = [...this.waited].filter((seq) => !this.took.has(seq));
+              const taken = await this.take(ledger, asked, [...new Set([...only, ...waiting])]);
+              if (!taken?.rows.some(({ seq }) => !this.took.has(seq))) break;
+              for (const row of taken.rows) this.took.set(row.seq, { row, taken });
+            }
+          } finally {
+            await held.release();
+          }
+        });
+      const own = mine();
+      // An earlier write of the same documents still waits.
+      if (!own.length) return false;
+      const made = new Map<number, Made | "unchanged">();
+      const puts = own.filter(({ row }) => row.kind === "put" && !this.kept.has(row.seq));
+      if (puts.length)
+        // The callers' saves are made one after another, beside the one step of the jobs: the
+        // models hold the work of two steps at most.
+        await this.callers(async () => {
+          const began = performance.now();
+          const files = new Map<string, QueueFile>();
+          for (const { row, taken } of puts) {
+            if (this.stopping.signal.aborted) break;
+            // Replaced or taken back since it was taken: nothing is spent on it.
+            if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
+            try {
+              made.set(row.seq, await this.make(row, files, taken.known, false));
+            } catch (error) {
+              // A reset dropped the tables it read: it is taken and made again.
+              if (ledger.resets() !== taken.resets) this.took.delete(row.seq);
+              else await this.failed(ledger, row, error);
+            }
+          }
+          op.computeMs += performance.now() - began;
+        });
+      // What is made is there for the next commit of a caller: this one's, or one before it.
+      for (const [seq, result] of made)
+        if (result !== "unchanged" && result.output) this.kept.set(seq, result);
+      const left = () => {
+        const states = ledger.states(only);
+        return only.some((seq) => states.get(seq) === "waiting" && this.took.has(seq));
+      };
+      await this.asking(async () => {
+        if (!left()) return;
+        const held = await store.hold();
+        try {
+          const own = new Set(only);
+          const mine = only.flatMap((seq) => this.took.get(seq) ?? []);
+          const others = [...this.took.entries()].flatMap(([seq, entry]) =>
+            !own.has(seq) && (entry.row.kind !== "put" || this.kept.has(seq)) ? [entry] : [],
+          );
+          const commit = async (group: { row: Waiting; taken: Taken }[]) => {
+            if (!group.length) return;
+            const rows = this.once(group.map(({ row }) => row).sort((a, b) => a.seq - b.seq));
+            const results = new Map<number, Made | "unchanged">();
+            for (const { seq, kind } of rows) {
+              const result = kind === "put" ? (made.get(seq) ?? this.kept.get(seq)) : undefined;
+              if (kind !== "put") results.set(seq, { counts: {}, unread: [] });
+              else if (result) results.set(seq, result);
+            }
+            const judged = new Map(group.flatMap(({ taken }) => [...taken.judged]));
+            const { known, resets } = group[0]!.taken;
+            try {
+              await this.committed(ledger, { rows, known, judged, resets }, results);
+            } finally {
+              // A row that still waits is read again by the next take.
+              for (const { seq } of rows) this.took.delete(seq);
+            }
+          };
+          try {
+            await commit([...mine, ...others].slice(0, STEP_DOCUMENTS));
+          } catch (error) {
+            if (!others.length) throw error;
+            // Each caller gets its own error: this one commits its own, and the others theirs.
+            await commit(mine);
+          }
+        } finally {
+          await held.release();
+        }
+      });
+      this.blocked = undefined;
+      // Beside the saves, and only when some is due.
+      await store.tendWhenDue().catch(() => {});
+      return true;
+    });
+  }
+
+  /** The commit of a step's rows, and what goes through on a full disk when it fails. */
+  private async committed(ledger: Ledger, taken: Taken, made: Map<number, Made | "unchanged">) {
+    const ready = await this.ready(ledger, taken, made);
+    try {
+      await this.commit(ledger, ready, made);
+    } catch (error) {
+      if (!(error instanceof GroveIndexError && error.code === "disk_full")) throw error;
+      // A removal goes through on a full disk: it writes nothing new.
+      const removals = ledger
+        .waiting(this.collection)
+        .filter(({ kind }) => kind === "remove")
+        .map(({ seq }) => seq);
+      const free = ledger.take(STEP_DOCUMENTS, { collection: this.collection, only: removals });
+      await this.commit(ledger, free, new Map());
+      throw error;
     }
   }
 
@@ -1461,6 +1576,11 @@ export class FolderSaves {
       for (const [seq, error] of failures)
         dropped.push(...ledger.fail(seq, failureFor(error)).files);
       dropped.push(...ledger.done(rows.map(({ seq }) => seq)).files);
+      ledger.missed(
+        rows.flatMap(({ seq, kind }) =>
+          kind !== "put" && !applied.has(seq) && !failures.has(seq) ? [seq] : [],
+        ),
+      );
       for (const [job, own] of Map.groupBy(live, (row) => row.job)) {
         const details = (ledger.job(job)?.details ?? {}) as Details;
         const counts: Counts = { ...details.counts };
@@ -1517,7 +1637,9 @@ export class FolderSaves {
       this.kept.delete(row.seq);
       if (!this.waited.has(row.seq)) continue;
       const error = failures.get(row.seq);
-      const result = applied.has(row.seq) ? made.get(row.seq) : undefined;
+      // A save whose rows a commit wrote before it failed is written, by this very row.
+      const written = row.kind === "put" && stored.get(row.id) === row.seq;
+      const result = applied.has(row.seq) || written ? made.get(row.seq) : undefined;
       this.results.set(row.seq, error ? { error } : (result ?? "unchanged"));
     }
   }

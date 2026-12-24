@@ -6,6 +6,7 @@ import { LocalIndex } from "../src/local.ts";
 import type { FieldValue } from "../src/store.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder } from "./helpers/source.ts";
+import { until } from "./helpers/until.ts";
 
 const timeout = 120_000;
 const fields = { shelf: "string", size: "number" } as const;
@@ -184,4 +185,43 @@ it("a document prepared across a pause, a cancel or a reset is not written befor
   assert.equal((await held("r"))?.text, "across words");
   assert.equal((await held("during"))?.text, "words during the reset");
   assert.equal(await held("p"), undefined);
+});
+
+it("a patch and a removal that another program's commit makes count what the index held", {
+  timeout,
+}, async (t) => {
+  const { embedder, hold } = gated(t);
+  const { open } = await setup(t);
+  const first = await open(embedder);
+  const second = await open();
+  const saves = second.jobs as unknown as { step: (...args: unknown[]) => Promise<unknown> };
+  const { step } = saves;
+  const waiting = async (kind: string) =>
+    (await first.store.ledger())!.waiting().some((row) => row.kind === kind);
+  for (const change of ["patch", "remove"] as const) {
+    // The second program's own step is held, so the first one's commit makes its change.
+    const free = Promise.withResolvers<void>();
+    t.after(() => free.resolve());
+    saves.step = async (...args) => {
+      await free.promise;
+      return step.apply(saves, args);
+    };
+    const slow = hold(`slow ${change}`);
+    const text = `slow ${change} words`;
+    const { job } = await first.jobs.submit({ documents: note(`new-${change}`, text) });
+    await slow.began;
+    const answer =
+      change === "patch"
+        ? second.index.patch(`new-${change}`, { size: 1 })
+        : second.index.remove(`new-${change}`);
+    await until(() => waiting(change));
+    slow.go();
+    await first.jobs.wait(job);
+    await until(async () => !(await waiting(change)));
+    saves.step = step;
+    free.resolve();
+    // The index held no such document when the change was made: it was only queued.
+    const { patched, removed, queued } = (await answer) as unknown as Record<string, number>;
+    assert.deepEqual([patched ?? removed, queued], [0, 1]);
+  }
 });
