@@ -10,7 +10,15 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { S3Client } from "@aws-sdk/client-s3";
-import { type Applied, adopt, type Bucket, BucketCopy, follow, Replaced } from "./bucket-copy.ts";
+import {
+  type Applied,
+  adopt,
+  type Bucket,
+  BucketCopy,
+  follow,
+  OWN,
+  Replaced,
+} from "./bucket-copy.ts";
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { FOLDER_FORMAT_VERSION } from "./index-format.ts";
@@ -146,8 +154,10 @@ export class FolderCopy {
     }
     if (!landed()) {
       try {
+        // A folder that began its first publish and was killed finds its own files there.
+        const began = ledger.copied();
         for await (const { key } of listS3Objects(own.bucket, "")) {
-          if (key.startsWith("probe/")) continue;
+          if (began ? OWN.test(key) : key.startsWith("probe/")) continue;
           throw new GroveIndexError(
             "store_settings_invalid",
             `The place for the copy holds objects that are not this index's, such as ${key}.`,

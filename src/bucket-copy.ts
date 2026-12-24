@@ -99,7 +99,7 @@ class Moved extends Error {}
 
 const CURRENT = "current";
 /** The names a copy gives its objects: table files, the ledger's files, queue files and probes. */
-const OWN = /^(?:[^/]+\.lance|ledger|queue|probe)\//;
+export const OWN = /^(?:[^/]+\.lance|ledger|queue|probe)\//;
 /** The folder inside the index folder that holds a running publish's links. */
 const STAGING = "publishing";
 const LAYOUT = createHash("sha256").update(JSON.stringify(COPIED)).digest("hex").slice(0, 16);

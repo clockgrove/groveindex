@@ -176,6 +176,32 @@ test("with the bucket down a save is answered, and a removal is accepted and don
   assert.deepEqual(await ledgerOf(await restored()), await ledgerOf(dir));
 });
 
+test("a server killed in its first publish starts again and completes it", {
+  timeout,
+}, async (t) => {
+  const { folder, serve, s3 } = await place(t);
+  const dir = await folder();
+  // Some of its files are up, and `current` is not.
+  const held = Promise.withResolvers<void>();
+  const arrived = Promise.withResolvers<void>();
+  let puts = 0;
+  s3.onPut(async (path) => {
+    if (path.includes("/probe/") || ++puts < 3) return;
+    arrived.resolve();
+    await held.promise;
+  });
+  const server = await serve(dir);
+  await server.client.put(["a", "b"].map(note));
+  await arrived.promise;
+  await server.kill();
+  s3.onPut(undefined);
+  held.resolve();
+
+  const again = await serve(dir);
+  await again.published();
+  assert.deepEqual(await ids(again.client), ["a", "b"]);
+});
+
 test("a server killed between a save and its publish publishes it at its next start", {
   timeout,
 }, async (t) => {
