@@ -157,6 +157,87 @@ test("a program killed while it prepares a job loses none of it, and its finishe
   );
 });
 
+/** The vectors that go to the folder's vector cache, by write, without the canary. */
+function cacheWrites(store: LanceStore) {
+  const writes: string[][] = [];
+  const cacheVectors = store.cacheVectors.bind(store);
+  store.cacheVectors = async (embedder, vectors) => {
+    const keys = vectors.filter(({ view }) => view !== "#canary").map(({ sha256 }) => sha256);
+    if (keys.length) writes.push(keys);
+    return cacheVectors(embedder, vectors);
+  };
+  return writes;
+}
+
+for (const hosted of [false, true])
+  test(`a job writes the vectors of short documents to the vector cache ${hosted ? "one by one when a hosted model made them" : "in groups"}`, {
+    timeout,
+  }, async (t) => {
+    const { index, store } = await program(t, await folder(t));
+    const writes = cacheWrites(store);
+    let commits = 0;
+    const stamped = store.stamped.bind(store);
+    store.stamped = async (seqs, work) => {
+      commits++;
+      return stamped(seqs, work);
+    };
+    const jobs = await index.jobs();
+    const saves = jobs as unknown as {
+      now(): number;
+      host: { hosted: boolean };
+      priced(): Promise<void>;
+    };
+    // No document takes any time to make, however slow the machine is.
+    saves.now = () => 0;
+    if (hosted) {
+      saves.host.hosted = true;
+      saves.priced = async () => {};
+    }
+    const count = hosted ? 5 : 200;
+    const documents = Array.from({ length: count }, (_, i) => note(`n${i}`));
+    const { job } = await jobs.submit({ documents });
+    assert.equal((await jobs.wait(job)).committed, count);
+    // Beside each commit's own write: one for every document that a hosted model made, else one
+    // for every 8 documents and one for what is left of a step.
+    if (hosted) assert.equal(writes.length, count + commits);
+    else assert.ok(writes.length <= count / 8 + 2 * commits, `${writes.length}, ${commits}`);
+  });
+
+test("vectors of a job's document that is removed before they are written do not reach the vector cache", {
+  timeout,
+}, async (t) => {
+  /** A job of `gone` and `stays`, with `gone` removed while `stays` is embedded. */
+  const run = async (remove: boolean) => {
+    const embedder = new ScriptedEmbedder();
+    const { index, store } = await program(t, await folder(t), { embedder });
+    const writes = cacheWrites(store);
+    const embedTexts = embedder.embedTexts.bind(embedder);
+    let removed: Promise<unknown> | undefined;
+    embedder.embedTexts = async (texts) => {
+      if (remove && texts.some((text) => text.includes("stays")))
+        await (removed ??= index.remove("gone"));
+      return embedTexts(texts);
+    };
+    const jobs = await index.jobs();
+    const { job } = await jobs.submit({ documents: [note("gone"), note("stays")] });
+    await jobs.wait(job);
+    assert.deepEqual(await ids(index), remove ? ["stays"] : ["gone", "stays"]);
+    return new Set(writes.flat());
+  };
+  const both = await run(false);
+  const one = await run(true);
+  // Only what `stays` alone is made of was written: nothing of `gone`.
+  assert.ok(one.size > 0 && one.size < both.size);
+  const alone = async () => {
+    const { index, store } = await program(t, await folder(t));
+    const writes = cacheWrites(store);
+    const jobs = await index.jobs();
+    await jobs.wait((await jobs.submit({ documents: [note("stays")] })).job);
+    return new Set(writes.flat());
+  };
+  assert.deepEqual(one, await alone());
+});
+
 test("the next step finishes a reset that was killed while it dropped a table", {
   timeout,
 }, async (t) => {

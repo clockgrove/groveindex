@@ -59,6 +59,13 @@ import { heardOtherwise, hearing, markOf } from "./transcriber.ts";
 
 /** The documents one step takes. A save waits for at most one step of another's work. */
 const STEP_DOCUMENTS = 64;
+/**
+ * A job's finished vectors go to the vector cache in groups: once this many documents wait for it,
+ * or once those that wait took this long to make together, which is the most a killed program
+ * leaves to be made again.
+ */
+const CACHE_DOCUMENTS = 8;
+const CACHE_WORK_MS = 2000;
 /** How often a document of a job is tried before it has failed. */
 const TRIES = 3;
 const RETRY_MS = 60_000;
@@ -245,6 +252,11 @@ export class FolderSaves {
   /** The numbers of the documents a caller of this program waits for. They are tried once. */
   private readonly waited = new Set<number>();
   private readonly canaries: StagedWrites["vectors"] = new Map();
+  /** The vectors of the jobs' documents that are made and not yet in the vector cache. */
+  private uncached: { seq: number; resets: number; vectors: StagedWrites["vectors"] }[] = [];
+  /** How long the documents of `uncached` took to make together, by this clock. */
+  private uncachedMs = 0;
+  private now = () => performance.now();
   /** What this program made of its callers' saves whose commit has to wait, by number. */
   private readonly kept = new Map<number, Made>();
   /** This program's name in the ledger's claims, and the lock that says it lives. */
@@ -1117,6 +1129,9 @@ export class FolderSaves {
                 await this.failed(ledger, row, error);
               }
             }
+            // What is left goes to the cache before the commit, which may leave a save waiting.
+            // The commit writes the vectors of its rows itself, and says what a full disk refuses.
+            await this.cacheMade().catch(() => {});
             op.computeMs += performance.now() - began;
           };
           await prepare();
@@ -1557,11 +1572,18 @@ export class FolderSaves {
       { ...loaded, bytes: Buffer.from(loaded.sha256 ?? sha256Hex(loaded.bytes)) },
       versions,
     );
+    let began = this.now();
+    /** Hands what was made since the last call to the vector cache's next write. */
+    const done = async (vectors: StagedWrites["vectors"]) => {
+      const ms = this.now() - began;
+      if (job) await this.cache(row.seq, vectors, ms);
+      began = this.now();
+    };
     if (spans.length > 1)
       for (const { views } of spans) {
         const span = stagedStore(store, (write) => write());
         await refresh(span.store, { ...loaded, views }, false);
-        await this.cache(row.seq, span.staged.vectors);
+        await done(span.staged.vectors);
         for (const [embedder, vectors] of span.staged.vectors)
           await store.cacheVectors(embedder, [...vectors.values()]);
       }
@@ -1570,9 +1592,9 @@ export class FolderSaves {
     for (const [embedder, cached] of staged.vectors)
       for (const [key, vector] of cached)
         if (vector.view === CANARY_VIEW) this.canaries.set(embedder, new Map([[key, vector]]));
-    // A job's finished vectors are kept as each document is done: a program that is killed
-    // before the commit leaves them to the one that makes the document again.
-    if (job) await this.cache(row.seq, staged.vectors);
+    // A job's finished vectors are kept before the commit: a program that is killed leaves them
+    // to the one that makes the document again.
+    await done(staged.vectors);
     return {
       output: { source: staged.source!, rows: staged.rows, vectors: staged.vectors },
       counts,
@@ -1582,17 +1604,47 @@ export class FolderSaves {
   }
 
   /**
-   * Writes the vectors of the waiting save `seq` to the folder's vector cache, in a short hold of
-   * the step lock. Not once the save no longer waits: a removal that took it away has then said
-   * what is to be erased, and vectors written after that would stay.
+   * Keeps the vectors that `ms` of work made of the waiting save `seq` for the folder's vector
+   * cache, and writes those that wait once there are enough of them: a long recording at once,
+   * as every document that a hosted model embeds, and short documents in groups.
    */
-  private async cache(seq: number, vectors: StagedWrites["vectors"]) {
+  private async cache(seq: number, vectors: StagedWrites["vectors"], ms: number) {
     if (![...vectors.values()].some((cached) => cached.size)) return;
+    this.uncached.push({ seq, resets: (await this.ledger()).resets(), vectors });
+    this.uncachedMs += ms;
+    const documents = new Set(this.uncached.map((made) => made.seq)).size;
+    // What a hosted model made was paid for, however short the work.
+    if (this.host.hosted || documents >= CACHE_DOCUMENTS || this.uncachedMs > CACHE_WORK_MS)
+      await this.cacheMade();
+  }
+
+  /**
+   * Writes the vectors that wait to the folder's vector cache in one write, in a short hold of
+   * the step lock. Not those of a save that no longer waits: a removal that took it away has then
+   * said what is to be erased, and vectors written after that would stay. Nor what was made
+   * before a reset.
+   */
+  private async cacheMade() {
+    if (!this.uncached.length) return;
     const held = await this.host.store.hold();
     try {
-      if ((await this.ledger()).states([seq]).get(seq) !== "waiting") return;
-      for (const [embedder, cached] of vectors)
-        if (cached.size) await this.host.store.cacheVectors(embedder, [...cached.values()]);
+      const made = this.uncached;
+      this.uncached = [];
+      this.uncachedMs = 0;
+      const ledger = await this.ledger();
+      const states = ledger.states(made.map(({ seq }) => seq));
+      const resets = ledger.resets();
+      const all = new Map<string, Map<string, CachedVector>>();
+      for (const { seq, resets: then, vectors } of made) {
+        if (states.get(seq) !== "waiting" || then !== resets) continue;
+        for (const [embedder, cached] of vectors) {
+          const together = all.get(embedder) ?? new Map<string, CachedVector>();
+          all.set(embedder, together);
+          for (const [key, vector] of cached) together.set(key, vector);
+        }
+      }
+      for (const [embedder, together] of all)
+        if (together.size) await this.host.store.cacheVectors(embedder, [...together.values()]);
     } finally {
       await held.release();
     }
