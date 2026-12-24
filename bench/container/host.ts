@@ -5,13 +5,13 @@
  * has wrangler build it. The slim image must be built (`node scripts/image.ts slim`).
  */
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
+import { type ChildProcess, execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { GroveIndexClient } from "../../src/client.ts";
 import { packageVersion } from "../../src/version.ts";
 import { type Route, type State, started } from "./awake.ts";
@@ -179,8 +179,13 @@ async function main() {
       GROVEINDEX_STORE: `s3://${bucket}/${PREFIX}/${path}`,
       GROVEINDEX_STORE_ENDPOINT: endpoint,
     });
-    const said = wrangler(["deploy", "--secrets-file", "secrets.json"]);
-    return /https:\/\/\S+\.workers\.dev/.exec(said)?.[0] ?? "";
+    // Without blocking, as searches go on meanwhile.
+    const args = ["node_modules/wrangler/bin/wrangler.js", "deploy", "--secrets-file"];
+    const { stdout } = await promisify(execFile)(process.execPath, [...args, "secrets.json"], {
+      cwd: dir,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    return /https:\/\/\S+\.workers\.dev/.exec(stdout)?.[0] ?? "";
   };
 
   let tail: ChildProcess | undefined;
