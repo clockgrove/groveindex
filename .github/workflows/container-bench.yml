@@ -74,6 +74,10 @@ on:
         type: choice
         options: [standard-2, basic, standard-1, every]
         default: standard-2
+      copy:
+        description: Only prove and time the copy of a folder index, in a bucket made for the run
+        type: boolean
+        default: false
       region:
         description: Keep the container in this region of Cloudflare
         type: choice
@@ -82,7 +86,7 @@ on:
 
 concurrency:
   # The storage check deploys nothing, and the others deploy under names of their own.
-  group: container-${{ inputs.name || (inputs.storage_only && 'storage' || inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
+  group: container-${{ inputs.name || (inputs.copy && format('folder-copy-{0}', github.run_id) || inputs.storage_only && 'storage' || inputs.soak_minutes != '0' && 'soak' || inputs.proof && 'proof' || 'bench') }}
   cancel-in-progress: false
 
 permissions:
@@ -92,7 +96,48 @@ env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
 
 jobs:
+  # A folder index published to R2, restored and taken over: the tests of the copy against a real
+  # bucket, then bench/container/bucket-copy.ts. The bucket is made for the run and deleted at its end.
+  copy:
+    name: the copy of a folder index
+    if: ${{ inputs.copy }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Install the locked dependencies
+        run: corepack pnpm install --frozen-lockfile
+
+      - name: Make a bucket for the run
+        run: node bench/container/bucket-copy.ts prepare
+
+      - name: Run the tests of the copy against the bucket
+        run: node --test test/bucket-copy.test.ts
+
+      - name: Check what only a real bucket shows, kill a publish, and time it
+        if: ${{ !cancelled() && env.GROVEINDEX_TEST_BUCKET != '' }}
+        run: node bench/container/bucket-copy.ts run
+
+      - name: Abort unfinished uploads, delete every object and the bucket
+        if: ${{ always() && env.GROVEINDEX_TEST_BUCKET != '' }}
+        run: node bench/container/bucket-copy.ts remove
+
   bench:
+    if: ${{ !inputs.copy }}
     runs-on: ubuntu-26.04
     timeout-minutes: 350
     env:
