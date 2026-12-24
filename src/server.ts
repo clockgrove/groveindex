@@ -1,5 +1,5 @@
 /** A GroveIndex server: indexes of the contract behind HTTP, with public health probes. */
-import { checkDeadline, type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
+import { checkDeadline, endedBy, type ReadOptions, readOptions, withDeadline } from "./deadline.ts";
 import {
   credentials,
   checkAccessFields,
@@ -21,7 +21,7 @@ import { setCacheLimit } from "./lance-store.ts";
 import { defaultBodyBudget, defaultDocumentLimit } from "./memory.ts";
 import { LocalIndex } from "./local.ts";
 import { LARGE_PUT, queuedPut, Tenant, type TenantOptions } from "./tenant.ts";
-import { type BlobSource, checkSize, readBlob } from "./blob-source.ts";
+import { type BlobSource, readBlob } from "./blob-source.ts";
 import type { CollectionInfo } from "./collections.ts";
 import type { PutDocument } from "./contract/documents.ts";
 import type { Index } from "./contract/index-interface.ts";
@@ -37,6 +37,7 @@ import { failureOf, operate, Operation as Usage, operation, serverTiming } from 
 import { modalityOf } from "./indexer.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openApi } from "./openapi.ts";
+import { partRoutes, partsOf } from "./parts-routes.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "./version.ts";
 import { checkTerms, parseWhere } from "./where.ts";
 import type { ViewKind } from "./source.ts";
@@ -109,7 +110,7 @@ export interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   cacheLimit?: number;
   /** The most bytes of request bodies held at once; an eighth of the memory the process may use when absent. */
   bodyBudget?: number;
-  /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
+  /** How long `close()` waits for the requests and the jobs' documents in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;
@@ -226,7 +227,10 @@ async function resolvePut(
   return resolved;
 }
 
-/** The request with each byte-less view's bytes read from the source and checked against its hash. */
+/**
+ * The request with a way to read each byte-less view from the source, which checks it against its
+ * hash. A view is read when its document's turn comes, so a request holds one at a time.
+ */
 async function resolveViews(
   request: SyncRequest,
   index: Index,
@@ -248,47 +252,41 @@ async function resolveViews(
     for (const h of (await index.heldViews({ views: hashes, kind })).views)
       held.add(`${kind}\0${h}`);
   }
-  const blobs = new Map<string, string>();
-  // A document's views together take no more than a document may.
-  const left = new Map<string, number>();
-  const sizes = new Map<string, number>();
-  for (const p of pending) {
-    const mine = `${blobKindOf(p.kind)}\0${p.sha256}`;
-    if (held.has(mine)) continue;
-    const room = left.get(p.id) ?? limit;
-    if (!blobs.has(p.sha256)) {
-      const bytes = await readView(source, p, room);
-      sizes.set(p.sha256, bytes.length);
-      blobs.set(p.sha256, toBase64(bytes));
-    }
-    const size = sizes.get(p.sha256)!;
-    checkSize(size, room);
-    left.set(p.id, room - size);
-  }
   return {
     ...request,
-    documents: request.documents.map((d) =>
-      d.content === undefined
-        ? d
-        : {
-            ...d,
-            content: {
-              ...d.content,
-              views: d.content.views.map((v) => {
-                const bytes = blobs.get(v.sha256);
-                if (!byteless(v) || bytes === undefined) return v;
-                return blobKindOf(v.kind) === "audio"
-                  ? { ...v, audio: bytes }
-                  : { ...v, image: bytes };
-              }),
-            },
-          },
-    ),
+    documents: request.documents.map((d) => {
+      if (d.content === undefined) return d;
+      // A document's views together take no more than a document may.
+      let left = limit;
+      return {
+        ...d,
+        content: {
+          ...d.content,
+          views: d.content.views.map((v) => {
+            if (!byteless(v) || held.has(`${blobKindOf(v.kind)}\0${v.sha256}`)) return v;
+            const { mediaType: _mediaType, ...view } = v;
+            return {
+              ...view,
+              kind: v.kind ?? blobKindOf(v.kind),
+              read: async () => {
+                const bytes = await readView(
+                  source,
+                  { id: d.id, view: v.view, sha256: v.sha256 },
+                  left,
+                );
+                left -= bytes.length;
+                return bytes;
+              },
+            };
+          }),
+        },
+      };
+    }),
   };
 }
 
 /** What a request asks for, as logged: a path outside the API is never repeated. */
-function asked(path: string) {
+function asked(path: string, method = "POST") {
   if (path === CAPABILITIES_PATH) return { operation: "capabilities" };
   if (path === COLLECTIONS_PATH) return { operation: "collections" };
   if (path === "/mcp") return { operation: "mcp" };
@@ -304,6 +302,8 @@ function asked(path: string) {
         : "job",
       collection,
     };
+  if (name !== undefined && op === "parts")
+    return { operation: method === "PUT" ? "put-part" : "part", collection };
   return { operation: name !== undefined && isOperation(op) ? op : "unknown", collection };
 }
 
@@ -312,6 +312,38 @@ function decoded(name: string) {
     return decodeURIComponent(name);
   } catch {
     return;
+  }
+}
+
+const REASONS = {
+  starting: "The server has not opened its index yet.",
+  models: "The models are not loaded yet.",
+  store: "The index cannot be read where it is kept.",
+};
+
+/** What keeps a server from being ready: one of the reasons above, or the error a search would get. */
+async function notReady(
+  tenant: Tenant,
+): Promise<{ reason?: keyof typeof REASONS; error: GroveIndexError } | undefined> {
+  const waiting = (reason: keyof typeof REASONS) => ({
+    reason,
+    error: new GroveIndexError("unavailable", REASONS[reason]),
+  });
+  if (tenant.indexes.size === 0) return waiting("starting");
+  try {
+    for (const index of tenant.indexes.values()) {
+      const reason =
+        index instanceof LocalIndex
+          ? await index.unready()
+          : (await index.ready?.())
+            ? undefined
+            : "store";
+      if (reason) return waiting(reason);
+    }
+    return undefined;
+  } catch (error) {
+    if (error instanceof GroveIndexError) return { error };
+    return { error: new GroveIndexError("internal", "The index could not be read.") };
   }
 }
 
@@ -425,24 +457,30 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   });
   // Whether this server takes saves: one that follows a copy, or lost its copy to another, does not.
   app.get("/writez", (c) => c.body(null, tenant.writes ? 200 : 503));
+  // What kept the server from being ready at the last probe, so that the log has one line for it.
+  let unready: string | undefined;
   app.get("/readyz", async (c) => {
-    if (tenant.indexes.size === 0) return c.body(null, 503);
-    try {
-      const ready = await operate(new Usage(), async () => {
-        for (const index of tenant.indexes.values()) if (!(await index.ready?.())) return false;
-        return true;
-      });
-      if (ready) tenant.begin();
-      return c.body(null, ready ? 200 : 503);
-    } catch {
-      return c.body(null, 503);
+    const why = await operate(new Usage(), () => notReady(tenant));
+    const reason = why && (why.reason ?? why.error.code);
+    if (reason && reason !== unready) log({ event: "unready", reason, message: why.error.message });
+    unready = reason;
+    if (!why) {
+      tenant.begin();
+      return c.body(null, 200);
     }
+    // The probe needs no key, so it answers a fixed sentence: the error's own words go to the log.
+    const sentence = why.reason ? REASONS[why.reason] : "The index cannot be searched as it is.";
+    const message = `${sentence} The log says more.`;
+    return c.json(
+      { error: { code: why.error.code, message, details: {} } } satisfies ErrorBody,
+      503,
+    );
   });
   app.use("*", async (c, next) => {
     const op = new Usage();
     const requestId = randomUUID();
     await operate(op, next);
-    const { operation: name, collection } = asked(c.req.path);
+    const { operation: name, collection } = asked(c.req.path, c.req.method);
     const key = c.var.key as Access | undefined;
     metrics.request(name, op);
     c.res.headers.set("X-Request-Id", requestId);
@@ -490,7 +528,9 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     }
     c.set("key", key);
     c.set("tenant", tenant);
-    await serverScope(next, { timeoutMs: o.documentTimeoutMs });
+    await endedBy(tenant.ending.signal, () =>
+      serverScope(next, { timeoutMs: o.documentTimeoutMs }),
+    );
   });
   app.use("/v1/collections/:collection/:op", async (c, next) => {
     if (!permits(c.var.key, c.req.param("op"), c.req.param("collection"))) return forbidden();
@@ -680,8 +720,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
       switch (op) {
         case "warm":
           return c.json(await index.warm(options));
-        case "describe":
-          return c.json(await index.describe(options));
+        case "describe": {
+          const held = await partsOf(raw, Math.min(limit, budget));
+          return c.json({
+            ...(await index.describe(options)),
+            ...(held && { partLimit: held.partLimit }),
+          });
+        }
         case "status":
           return c.json({
             ...(await index.status(request)),
@@ -758,6 +803,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
     fail("invalid_input", invalidBodyMessage(issues), 400, { issues });
   const unknownCollection = (collection: string) =>
     fail("not_found", `No collection "${collection}" is served here.`, 404, { collection });
+  partRoutes(
+    app,
+    (c, collection) => permits(c.var.key, "sync", collection),
+    forbidden,
+    (c, error) => c.json(errorBody(error), 400),
+    Math.min(limit, budget),
+  );
   app.get(OPENAPI_PATH, (c) => c.json(openApi()));
   app.post(FIND_PATH, async (c) => {
     const read = await parsed(c);
@@ -874,7 +926,16 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   });
   app.all("/mcp", (c) => c.var.tenant.mcp?.(c.req.raw) ?? c.notFound());
   app.notFound(() => fail("not_found", "No such route.", 404));
-  app.onError((e, c) => {
+  app.onError((thrown, c) => {
+    const cut =
+      tenant.ending.signal.aborted &&
+      !(thrown instanceof GroveIndexError && thrown.code !== "deadline_exceeded");
+    const e = cut
+      ? new GroveIndexError("unavailable", "The server stopped before the request was done.", {
+          hint: "Send it again.",
+          cause: thrown,
+        })
+      : thrown;
     if (e instanceof GroveIndexError) {
       const wait = (e.details as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
       return c.json(
@@ -905,12 +966,13 @@ export async function startServer(o: ServerOptions): Promise<RunningServer> {
   let sending = 0;
   const drain = async () => {
     stopping = true;
-    if (inProgress === 0 && sending === 0) return;
+    const answered = new Promise<void>((resolve) => {
+      idle = resolve;
+      if (inProgress === 0 && sending === 0) resolve();
+    });
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
-      new Promise<void>((resolve) => {
-        idle = resolve;
-      }),
+      Promise.all([answered, tenant.rest()]),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, stopTimeoutMs);
       }),

@@ -11,7 +11,7 @@ import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 // CI's `check` job installs strace and sets this, so there it must run.
 const required = process.env.GROVEINDEX_TEST_STRACE === "1";
-const traces = spawnSync("strace", ["-f", "true"]).status === 0;
+const traces = spawnSync("strace", ["-f", "--seccomp-bpf", "true"]).status === 0;
 const skip = traces || required ? false : "strace does not run here";
 
 const PROGRAM = `
@@ -191,7 +191,10 @@ test("a folder's connection sees another program's newest rows without reopening
 test("a folder's name can hold spaces, signs and any letters", async (t) => {
   const root = await tempDir("durable-names");
   t.after(() => cleanup(root));
-  const names = ["my photos", "a#b", "100%", "a%20b", "a?b", "日本語 é"].sort();
+  const names = ["my photos", "a#b", "100%", "a%20b", "日本語 é"];
+  // Windows allows no such name.
+  if (process.platform !== "win32") names.push("a?b");
+  names.sort();
   for (const name of names) {
     const open = () =>
       openIndex({

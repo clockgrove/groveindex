@@ -9,7 +9,7 @@ import { DEFAULT_BODY_LIMIT } from "../src/push.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { Tenant } from "../src/tenant.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 it("isolates tenant table handles, cached vectors and pending writes across two roots", async (t) => {
   const dirs = await Promise.all([tempDir("tenant-a"), tempDir("tenant-b")]);
@@ -125,7 +125,7 @@ async function tool(tenant: Tenant, name: string, args: object) {
 it("isolates MCP conversion ledgers for the same folder across two store roots", async (t) => {
   const folder = await tempDir("tenant-folder");
   const dirs = await Promise.all([tempDir("tenant-one"), tempDir("tenant-two")]);
-  t.after(() => cleanup(folder, ...dirs));
+  cleanupLast(t, folder, ...dirs);
   await writeFile(join(folder, "page.html"), "<html><body>Green lantern</body></html>");
   const states: string[] = [];
   for (const dir of dirs) {

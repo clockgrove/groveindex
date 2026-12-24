@@ -8,7 +8,7 @@ import { GroveIndexClient, mintToken } from "../src/client.ts";
 import { createSigningKeyPair } from "../src/keys.ts";
 import { FULL_IMAGE } from "../src/serve-settings.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { startS3 } from "./helpers/s3.ts";
 import { serveEnv } from "./helpers/serve.ts";
@@ -18,7 +18,7 @@ const hosted = "gateway/openai/text-embedding-3-small";
 
 async function folder(t: TestContext) {
   const dir = await tempDir("serve-settings");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   return dir;
 }
 
@@ -230,4 +230,20 @@ test("serve refuses a configuration with a wrong field or an unknown entry", asy
     assert.equal(error.code, "invalid_input");
     assert.match(error.message, message);
   }
+});
+
+test("serve makes its index folder and is ready before anything is saved", async (t) => {
+  const dir = join(await folder(t), "new", "index");
+  const { url } = await serveEnv(t, {
+    GROVEINDEX_CONFIG_JSON: config,
+    GROVEINDEX_INDEX: dir,
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_PORT: "0",
+  });
+  let status = 0;
+  for (let i = 0; i < 100 && status !== 200; i++) {
+    status = (await fetch(`${url}/readyz`)).status;
+    if (status !== 200) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(status, 200);
 });

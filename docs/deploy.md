@@ -61,6 +61,8 @@ Recordings are taken to be in English by default. The default speech model also 
 The recipe in [`deploy/docker`](https://github.com/clockgrove/groveindex/tree/main/deploy/docker) runs the image behind Caddy, which obtains and renews the TLS certificate. It needs Docker Engine 25 or later with the Compose plugin. Point a DNS name at the host, open ports 80 and 443, then:
 
 ```sh
+git clone https://github.com/clockgrove/groveindex
+cd groveindex/deploy/docker
 cp .env.example .env   # then set the domain, the keys and any embedder
 docker compose up --detach --wait
 ```

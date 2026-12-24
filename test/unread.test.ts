@@ -13,7 +13,7 @@ import { folderSource } from "../src/folder.ts";
 import { syncSource } from "../src/index.ts";
 import { LocalIndex } from "../src/local.ts";
 import { createMcpServer, sandboxesStdio } from "../src/mcp.ts";
-import { openSurfaceIndex } from "../src/surface.ts";
+import { closeIndex, openSurfaceIndex } from "../src/surface.ts";
 import { serverScope } from "../src/sandbox.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { spokenWav } from "./helpers/wav.ts";
@@ -252,10 +252,8 @@ it("MCP without a sandbox reads documents, and one that cannot start names what 
       const folder = await dir("unread-mcp");
       const state = await dir("unread-mcp-state");
       await writeFile(join(folder, "notes.md"), "# Notes\n\nA granite bridge.\n");
-      const server = createMcpServer(
-        { folder, state, index: () => openSurfaceIndex({ folder, embedder: "scripted" }) },
-        { sandbox },
-      );
+      const index = await openSurfaceIndex({ folder, embedder: "scripted" });
+      const server = createMcpServer({ folder, state, index: async () => index }, { sandbox });
       const [a, b] = InMemoryTransport.createLinkedPair();
       const client = new Client({ name: "test", version: "0" });
       await Promise.all([server.connect(a), client.connect(b)]);
@@ -271,6 +269,7 @@ it("MCP without a sandbox reads documents, and one that cannot start names what 
       } finally {
         await client.close();
         await server.close();
+        await closeIndex(index);
       }
     }
   } finally {

@@ -165,6 +165,25 @@ export function openApi(): Json {
         post: operation(`${action}Job${suffix}`, `${title(action)} a job`, status),
       };
   }
+  const held = json({
+    type: "object",
+    properties: { part: { type: "string" }, bytes: { type: "integer" } },
+  });
+  paths["/v1/collections/{collection}/parts/{part}"] = {
+    parameters: [inPath("collection"), inPath("part")],
+    get: operation("part", "Whether the server holds a part, and its length", held),
+    put: operation(
+      "putPart",
+      "Send a part: raw bytes of media named by their sha256, ahead of the sync that names them",
+      held,
+      {
+        requestBody: {
+          required: true,
+          content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } },
+        },
+      },
+    ),
+  };
   return {
     openapi: "3.1.0",
     info: {

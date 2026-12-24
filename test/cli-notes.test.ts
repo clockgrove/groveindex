@@ -1,6 +1,7 @@
 import { bearer, configFile } from "./helpers/access.ts";
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -147,6 +148,7 @@ describe("stale note through a server", () => {
   });
   after(async () => {
     server?.kill("SIGTERM");
+    if (server) await once(server, "close");
     await cleanup(folder);
   });
 
@@ -200,6 +202,7 @@ describe("filtered key through a server", () => {
   });
   after(async () => {
     server?.kill("SIGTERM");
+    if (server) await once(server, "close");
     delete process.env[WRITE_VAR];
     await cleanup(folder);
   });

@@ -30,7 +30,6 @@ class GroveIndexClient implements Index {
   find(query: FindQuery): Promise<FindResult>;
   /** One query over several of the server's collections, ranked together. */
   findCollections(collections: string[], query: FindQuery): Promise<FindResult>;
-  findTogether(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
   exampleVector(
     example: Example,
     space?: string,
@@ -619,10 +618,6 @@ interface HeldViewsResult {
 interface Index {
   /** Check a persistent root before serving even configuration-only requests. Wrappers forward this check. */
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
-  /** Local source preparation only. Never sent to a server. */
-  readonly passageModel?: PassageModel | undefined;
-  /** Whether `sync` takes a view's `read` in place of its base64, as an index in the same process can. */
-  readonly readsViews?: boolean;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   /** Probe live store and model state without starting a load. */
@@ -643,8 +638,6 @@ interface Index {
     },
   ): Promise<boolean>;
   find(query: FindQuery): Promise<FindResult>;
-  /** Runs a query over several indexes at once, when one request can reach them all. */
-  findTogether?(indexes: Index[], query: FindQuery): Promise<FindResult> | undefined;
   /** The vector an example ranks by in one space (the first when absent), or null when this index has none (no such document, or under a paid embedder no such media). With `embedQuery`, a hosted (paid) space embeds an image or audio example, sending it to that service; otherwise it answers only from stored vectors. */
   exampleVector(
     example: Example,
@@ -698,6 +691,8 @@ interface IndexDescription {
   fields: Fields;
   /** Converter ids the collection's settings name; a hosted converter runs only when named here or in the call. */
   convertWith?: string[];
+  /** From a server that takes media in parts: the most bytes one part may have. */
+  partLimit?: number;
 }
 ```
 
@@ -1193,6 +1188,9 @@ type SourceReference = Omit<
 /** `syncSource` with `wait: false` against an index that queues: the jobs still to finish. */
 interface SourceSyncQueued {
   jobs: string[];
+  /** How many documents could not be sent; `errors` lists them. */
+  failed?: number;
+  errors?: SyncWritten["errors"];
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   unread?: UnreadDocument[];
@@ -1322,8 +1320,6 @@ interface SyncDocument {
   sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
-  /** Set when it could not be read: what the index holds of it stays as it is. */
-  keep?: boolean;
   content?: SyncContent;
 }
 ```
@@ -1335,6 +1331,10 @@ interface SyncDocument {
 interface SyncQueued {
   job: string;
   needed?: string[];
+  /** Parts that documents in `needed` name and the server does not hold: send them again. */
+  missing?: string[];
+  /** Documents that could not be sent or were refused. The index keeps what it has of them. */
+  errors?: IngestJobStatus["errors"];
   /** Documents with a view that could not be read, which the job indexes without it. */
   unread?: UnreadDocument[];
 }
@@ -1399,12 +1399,12 @@ interface SyncView {
   audio?: string;
   video?: string;
   /**
-   * Reads the view's image, audio or video, as often as it is called: in place of base64, for an
-   * index that `readsViews`. JSON has no place for it.
+   * Where a server finds the view's image, audio or video: in the part of this name, sent before
+   * with `PUT …/parts/{sha256}`, from byte `at` on, `bytes` bytes long.
    */
-  read?: () => Promise<Uint8Array>;
-  /** How many bytes `read` gives. */
-  size?: number;
+  part?: string;
+  at?: number;
+  bytes?: number;
   text?: string;
   /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
   plain?: string;
@@ -1417,14 +1417,16 @@ interface SyncView {
 ```ts
 /** What a sync wrote. `needed` lists the ids whose content the backend still wants. */
 interface SyncWritten {
+  /** Parts that documents in `needed` name and the server does not hold: send them again. */
+  missing?: string[];
   /** Files, sidecars and individual fields omitted during sync. */
   leftOut?: ListingOmission[];
   needed: string[];
   /** Documents whose content, or part of it, could not be read. Their names, fields and what was read are indexed. */
   unread?: UnreadDocument[];
-  /** How many documents a job could not index; `errors` lists them. */
+  /** How many documents could not be sent or indexed; `errors` lists them. */
   failed?: number;
-  /** The documents a job could not index. */
+  /** The documents that could not be sent, were refused, or that a job could not index. */
   errors?: IngestJobStatus["errors"];
   written: number;
   removed: number;
@@ -4405,7 +4407,7 @@ interface ServerOptions extends Omit<TenantOptions, "onStep"> {
   cacheLimit?: number;
   /** The most bytes of request bodies held at once; an eighth of the memory the process may use when absent. */
   bodyBudget?: number;
-  /** How long `close()` waits for requests in progress, in milliseconds; 20000 when absent. */
+  /** How long `close()` waits for the requests and the jobs' documents in progress, in milliseconds; 20000 when absent. */
   stopTimeoutMs?: number;
   /** What is known of this server's own run. `status` answers it, and a region that was not wanted is logged. */
   run?: ServerRun;

@@ -22,7 +22,7 @@ import { sha256Hex } from "../src/source.ts";
 import { mintToken } from "../src/token.ts";
 import { compatible, packageVersion, VERSION_HEADER } from "../src/version.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const fields = { state: "string" } as const;
 const shown = [{ field: "state", op: "=" as const, value: "shown" }];
@@ -56,10 +56,8 @@ async function open(t: TestContext) {
     tokenLifetimeCeilingS: 120,
     blobSource: { uri: blobs },
   });
-  t.after(async () => {
-    await server.close();
-    await cleanup(dir);
-  });
+  t.after(() => server.close());
+  cleanupLast(t, dir);
   const token = (collections: string[]) =>
     mintToken({
       privateKey: signer.secret,

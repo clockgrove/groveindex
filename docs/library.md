@@ -68,7 +68,7 @@ A client holds no vendor key. The server embeds audio and its hosted spaces from
 
 ## The GroveIndex client
 
-`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It has the same methods, results and errors as a local index. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
+`GroveIndexClient` calls a GroveIndex server from any JavaScript runtime with `fetch`: Node, Cloudflare Workers, browsers, Deno and Bun. It has the same methods, results and errors as a local index. Its `sync` sends media to a server that keeps its index in a folder [in parts](server.md#media-in-parts), one part at a time. Its entry, `@clockgrove/groveindex/client`, loads no Node module, model or native code. In Node:
 
 ```ts
 import { GroveIndexClient } from "@clockgrove/groveindex/client";
@@ -169,7 +169,7 @@ const result = await index.find({
 | `like`        | One example or a list. See the table below.                                                                                                                                                                                               |
 | `where`       | A `where` expression or a list of them, as in [`gidx find`](cli.md#gidx-find).                                                                                                                                                            |
 | `filter`      | Structured terms: `{ field, op, value }`, with `op` one of `=`, `!=`, `<`, `>`, `<=`, `>=`, `has` (on `strings`), `in` (with a list).                                                                                                     |
-| `mode`        | `"hybrid"` (default) combines BM25 and vector rankings by reciprocal rank fusion. `"keyword"` uses only BM25. `"vector"` uses only vectors. There are no per-signal weights.                                                              |
+| `mode`        | `"hybrid"` (default) [mixes full text and vectors by score](concepts.md#how-a-search-ranks). `"keyword"` uses only full text. `"vector"` uses only vectors. There are no per-signal weights.                                              |
 | `minScore`    | Keep scores at or above this number. Scores depend on which rankings participate.                                                                                                                                                         |
 | `passages`    | List up to this many matching passages of each hit, 1 to 20, in its `passages`.                                                                                                                                                           |
 | `context`     | The most characters of text around its matches each hit returns, up to 200,000, in its `context`. Absent or 0, none. See [context](concepts.md#context).                                                                                  |
@@ -212,7 +212,7 @@ Each hit (`IndexHit`) has:
 
 Keyword mode requires words and rejects `like`. Vector mode requires words, examples or both.
 
-Each ranking supplies up to `max(100, 4 * limit)` candidate rows. Keep the query, including `limit`, and the data unchanged when paging. Ranks continue across pages of the same candidate set. Stop when `nextCursor` is absent. A cursor is opaque: pass it back as given and do not read or build one. For example, with a local index or the [remote client](#remote-options):
+Each ranking supplies up to `max(100, 4 * limit)` candidate rows. Keep the query, including `limit`, and the data unchanged when paging. Ranks continue across pages of the same candidate set. Stop when `nextCursor` is absent. A cursor is opaque: pass it back as given and do not read or build one. For example, with a local index or the [client](#the-groveindex-client):
 
 ```ts
 const query = { words: "red lantern", mode: "keyword", limit: 5 } as const;

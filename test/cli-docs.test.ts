@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import type { Command } from "commander";
 import { build, main } from "../src/cli.ts";
+import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const root = join(import.meta.dirname, "..");
 /** Each command that does something, with its options. */
@@ -78,4 +79,22 @@ it("names the variable of a server's key that is not set", async () => {
     "UNSET",
   );
   assert.deepEqual([code, details], ["credential_missing", { keyEnv: "UNSET" }]);
+});
+
+it("docs/cli.md prints the error of an unknown filter field as the command does", async (t) => {
+  const folder = await tempDir("cli-docs");
+  t.after(() => cleanup(folder));
+  const text = await readFile(join(root, "docs/cli.md"), "utf8");
+  const shown = text.split("the error goes to stderr as JSON:\n\n```json\n")[1]!.split("\n```")[0]!;
+  const error = await failure(
+    "find",
+    "lamp",
+    "--where",
+    "bogus=1",
+    "--folder",
+    folder,
+    "--embedder",
+    "scripted",
+  );
+  assert.deepEqual({ error }, JSON.parse(shown));
 });

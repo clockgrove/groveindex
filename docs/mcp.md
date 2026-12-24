@@ -175,19 +175,22 @@ A `find` hit looks like this:
 ```json
 {
   "rank": 1,
-  "score": 0.7312,
+  "score": 0.75,
   "view": "",
   "media": "image",
-  "signals": [{ "signal": "words-image", "rank": 1, "score": 0.5774, "space": "siglip2-base" }],
+  "signals": [
+    { "signal": "words-image", "rank": 1, "score": 0.0778, "space": "siglip2-base" },
+    { "signal": "words-text", "rank": 1, "score": 0.6321, "space": "bekko-embedding-v1-a25m" },
+    { "signal": "words-fulltext", "rank": 1, "score": 0.9687 }
+  ],
   "shared": {
     "id": "lamps/lantern.png",
     "uri": "file:///path/to/media/lamps/lantern.png",
-    "text": "lamps\nlantern.png\npng\nimage",
     "fields": {
       "folder": "lamps",
       "name": "lantern.png",
       "ext": "png",
-      "size": 17,
+      "size": 528,
       "media": "image"
     },
     "provenance": { "origin": "folder" }

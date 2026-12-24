@@ -8,7 +8,7 @@ import { startServer } from "../src/server.ts";
 import { type Failure } from "../src/telemetry.ts";
 import { LocalIndex } from "../src/local.ts";
 import { mintToken } from "../src/token.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { bearer, keys } from "./helpers/access.ts";
 
 type Line = Record<string, unknown> & {
@@ -91,7 +91,7 @@ async function served(t: TestContext, store: StoreSpec) {
 
 it("logs one line for each request, naming the caller and its use but none of the content", async (t) => {
   const dir = await tempDir("telemetry");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const { call, lines, logged, reader, signer, token, metrics } = await served(t, { dir });
   const last = () => logged().at(-1)!;
 
@@ -173,7 +173,7 @@ it("logs one line for each request, naming the caller and its use but none of th
 
 it("opens /metrics to a metrics credential alone", async (t) => {
   const dir = await tempDir("telemetry");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const { call, reader, token, metrics } = await served(t, { dir });
   for (const key of ["", bearer, reader.secret, token, `${metrics.secret}0`])
     assert.equal((await call("/metrics", undefined, key)).status, 401);
@@ -209,7 +209,7 @@ it("opens /metrics to a metrics credential alone", async (t) => {
 
 it("reports the memory and the caches, and the stages of a find", async (t) => {
   const dir = await tempDir("telemetry");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const { close, call, logged, metrics } = await served(t, { dir });
   await call("/v1/collections/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
   const scrape = async () =>
@@ -235,7 +235,7 @@ it("reports the memory and the caches, and the stages of a find", async (t) => {
 
 it("logs where an unexpected error was thrown, without its message", async (t) => {
   const dir = await tempDir("telemetry-failure");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   t.mock.method(LocalIndex.prototype, "outliers", async () => {
     throw new TypeError("lantern\n    at lantern (/lantern.ts:1:1)", {
       cause: new Error("lance error: LanceError(IO): lantern"),

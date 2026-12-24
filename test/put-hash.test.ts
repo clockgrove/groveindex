@@ -49,6 +49,9 @@ it("HTTP put verifies a folder view by hash and indexes the same document as inl
     "hash_mismatch",
   );
   await writeFile(file, bytes);
+  // A put is written whole or not at all.
+  const other = { ...media, id: "other", view: "", sha256: sha256Hex("none") };
+  assert.equal((await put([view, other])).status, 422);
   const success = await put([view]);
   assert.equal(success.status, 200);
   assert.deepEqual(((await success.json()) as PutWritten).writtenIds, ["lantern"]);

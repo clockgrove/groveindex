@@ -13,14 +13,17 @@ import { LocalIndex } from "../src/local.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import { sha256Hex } from "../src/source.ts";
 import type { Row } from "../src/store.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { until } from "./helpers/until.ts";
 
 const timeout = 600_000;
 
+/** How a killed program ends. Windows reports an exit code in place of the signal. */
+const KILLED = process.platform === "win32" ? [1, null] : [null, "SIGKILL"];
+
 async function folder(t: TestContext) {
   const dir = await tempDir("step");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   return dir;
 }
 
@@ -46,10 +49,13 @@ function saver(t: TestContext, dir: string, ...args: string[]) {
       stdio: ["ignore", "pipe", "inherit"],
     },
   );
-  t.after(() => child.kill("SIGKILL"));
   const lines: string[] = [];
   createInterface(child.stdout).on("line", (line) => lines.push(line));
   const ended = once(child, "exit") as Promise<[number | null, NodeJS.Signals | null]>;
+  t.after(async () => {
+    child.kill("SIGKILL");
+    await ended;
+  });
   return {
     child,
     ended,
@@ -82,7 +88,7 @@ for (const at of ["before", "after"])
     const dir = await folder(t);
     const killed = saver(t, dir, "put", "s", "3", `${at}:1`);
     await killed.said("saved s0");
-    assert.deepEqual(await killed.ended, [null, "SIGKILL"]);
+    assert.deepEqual(await killed.ended, KILLED);
 
     const { index, ledger } = await program(t, dir);
     // The save that got its answer is there, and the next program finishes the one that got none.
@@ -131,7 +137,7 @@ test("a program killed while it prepares a job loses none of it, and its finishe
   timeout,
 }, async (t) => {
   const dir = await folder(t);
-  assert.deepEqual(await saver(t, dir, "job", "prepare").ended, [null, "SIGKILL"]);
+  assert.deepEqual(await saver(t, dir, "job", "prepare").ended, KILLED);
 
   const embedder = new ScriptedEmbedder();
   const asked: string[] = [];
@@ -155,7 +161,7 @@ test("the next step finishes a reset that was killed while it dropped a table", 
   timeout,
 }, async (t) => {
   const dir = await folder(t);
-  assert.deepEqual(await saver(t, dir, "reset").ended, [null, "SIGKILL"]);
+  assert.deepEqual(await saver(t, dir, "reset").ended, KILLED);
   const tables = async () => (await readdir(dir)).filter((name) => name.endsWith(".lance"));
   const left = await tables();
   assert.ok(left.some((name) => name.startsWith("documents_")));
