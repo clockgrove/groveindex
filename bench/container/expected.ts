@@ -7,12 +7,12 @@ import { GroveIndexError } from "../../src/errors.ts";
 
 /** One word per version, so that a search shows which one is there. */
 export const word = (id: string, version: number) => `${id.replace("-", "")}version${version}`;
-/** A document of some passages. */
+/** A document of some passages. Those past the third are the same in every document. */
 export const note = (id: string, version: number, parts = 3) => ({
   id,
   metadata: { version },
   markdown: Array.from({ length: parts }, (_, i) => i + 1)
-    .map((n) => `# Part ${n}\n\n${word(id, version)} lantern ${n}.`)
+    .map((n) => `# Part ${n}\n\n${n > 3 ? "A" : word(id, version)} lantern ${n}.`)
     .join("\n\n"),
 });
 
