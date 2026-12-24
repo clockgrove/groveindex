@@ -328,6 +328,27 @@ test("a refresh that began before a save or a removal does not undo it", { timeo
   assert.ok(written > first.ledger.lastRemoval());
 });
 
+test("an older save that waits does not bring back what a refresh removed", {
+  timeout,
+}, async (t) => {
+  const dir = await folder(t);
+  const first = await program(t, dir);
+  const [a, b] = listing("old").documents;
+  await first.index.sync({ documents: [a!, b!] });
+  // A job that no program works on yet has a new text for both.
+  const jobs = await first.index.jobs();
+  await jobs.stop();
+  const [newA, newB] = listing("new").documents;
+  const queued = (await jobs.sync({ documents: [newA!, newB!] })) as { job: string };
+  // A refresh in which the second document is gone, made by another program.
+  const second = await program(t, dir);
+  assert.equal((await second.index.sync({ documents: [a!] })).removed, 1);
+  assert.deepEqual(await ids(second.index), ["d0"]);
+  const done = await (await second.index.jobs()).wait(queued.job);
+  assert.deepEqual([done.committed, done.superseded], [1, 1]);
+  assert.deepEqual(await ids(second.index), ["d0"]);
+});
+
 test("a full disk refuses saves, and searches and removals go on", { timeout }, async (t) => {
   const dir = await folder(t);
   let free = 1 << 30;

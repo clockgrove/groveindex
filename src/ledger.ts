@@ -422,6 +422,27 @@ export class Ledger {
     return this.write(() => this.settle("cancelled", seqs));
   }
 
+  /**
+   * Settles as replaced the waiting work, numbered below `seq`, of documents that a write outside
+   * the queue removed under that number: `ids`, or every document of the collection.
+   */
+  overtake(collection: string, ids: string[] | undefined, seq: number): Change {
+    return this.write(() => {
+      const rows = this.all(
+        `SELECT seq FROM documents WHERE state = 'waiting' AND collection = ? AND seq < ?
+         AND (? IS NULL OR id IN ${IN})`,
+        collection,
+        seq,
+        ids ? 1 : null,
+        JSON.stringify(ids ?? []),
+      );
+      return this.settle(
+        "replaced",
+        rows.map((row) => Number(row.seq)),
+      );
+    });
+  }
+
   /** Counts a try that failed. The work stays waiting when it is to be tried `again`. */
   fail(seq: number, error: Failure, again = false): Change {
     return this.write(() => {

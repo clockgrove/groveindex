@@ -1243,11 +1243,21 @@ export class LanceStore implements Store {
     if (numbers?.strict) await this.yieldToNewer(changes, numbers.seq, ledger);
     const seq = numbers?.seq ?? ledger.next();
     // Before the rows go: a kill after the commit must not leave their copies unrecorded.
-    if (removals.length || changes.removesDocuments)
-      ledger.write(() => {
+    if (removals.length || changes.removesDocuments) {
+      const files = ledger.write(() => {
         for (const removal of removals) ledger.erasure(removal.id, removal);
-        if (changes.removesDocuments) ledger.removal(seq);
+        if (!changes.removesDocuments) return [];
+        ledger.removal(seq);
+        // A step's removal has replaced the older waiting work already, when it was queued. One
+        // made outside the queue does it here, or an older save that waits would bring back
+        // what it removed.
+        if (numbers && !numbers.strict) return [];
+        return [...changes.removed()].flatMap(
+          ([tree, paths]) => ledger.overtake(tree, paths && [...paths], seq).files,
+        );
       });
+      for (const file of files) await rm(join(this.dir, QUEUE_FOLDER, file), { force: true });
+    }
     if (removals.length) this.tendLater();
     if (changes.empty) return;
     const records = [...changes.rows.values()];

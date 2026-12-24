@@ -120,6 +120,24 @@ export class Changes {
     this.gone.push(gone);
   }
 
+  /** The documents this save takes out, by collection: `undefined` for a whole collection. */
+  removed(): Map<string, Set<string> | undefined> {
+    const found = new Map<string, Set<string> | undefined>();
+    for (const gone of this.gone) {
+      if (!("keys" in gone)) {
+        if (!("paths" in gone)) found.set(gone.tree, undefined);
+        continue;
+      }
+      for (const key of gone.keys) {
+        if (!key.startsWith("#document ") || this.rows.has(key)) continue;
+        const [tree, path] = JSON.parse(key.slice("#document ".length)) as [string, string];
+        if (!found.has(tree)) found.set(tree, new Set());
+        found.get(tree)?.add(path);
+      }
+    }
+    return found;
+  }
+
   /** The documents this save writes or takes parts of, by collection. */
   documents(): Map<string, Set<string>> {
     const found = new Map<string, Set<string>>();
