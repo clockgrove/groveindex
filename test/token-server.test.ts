@@ -11,7 +11,7 @@ import { LocalIndex } from "../src/local.ts";
 import { startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { mintToken } from "../src/token.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { CountingEmbedder, FIELDS } from "./helpers/source.ts";
 
 test("startup names the signing key with a missing or excessive lifetime", async () => {
@@ -38,7 +38,7 @@ async function fixture(t: TestContext, signingKeys: SigningKeyEntry[]) {
   await mkdir(join(root, "sha256"), { recursive: true });
   const indexes: LocalIndex[] = [];
   t.after(async () => {
-    for (const index of indexes) index.close();
+    for (const index of indexes) await index.close();
     await cleanup(dir);
   });
   for (const collection of ["one", "two"]) {
@@ -243,7 +243,7 @@ test("patch hides a document from a filtered token on the server that wrote it a
     await Promise.all(close.map((stop) => stop()));
   });
   const shared = await tempDir("patch-token-store");
-  t.after(() => cleanup(shared));
+  cleanupLast(t, shared);
   const store = { dir: shared };
   const signer = createSigningKeyPair({ maxTokenLifetimeS: 120 });
   async function open() {

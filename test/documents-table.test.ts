@@ -20,8 +20,8 @@ test("a save in a folder is one commit on its documents table", async (t) => {
   const index = await LocalIndex.open({ dir, embedder, fields: {}, store });
   const db = await connect(dir);
   t.after(async () => {
-    db.close();
-    index.close();
+    await db.close();
+    await index.close();
     await cleanup(dir);
   });
   await index.put({ id: "one", markdown: LONG });
@@ -69,7 +69,7 @@ test("a save that fails part way changes nothing, and what a store records is re
   const dir = await tempDir("all-or-nothing");
   const store = await LanceStore.open(dir, { embedders: [embedder], fields: {} });
   t.after(async () => {
-    store.close();
+    await store.close();
     await cleanup(dir);
   });
   const part = (path: string, view: string): Row => ({
@@ -151,7 +151,7 @@ test("the first sync of a folder writes its embedders in the commit of its first
   };
   const index = await LocalIndex.open({ dir, embedder, fields: {}, store, source });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   let saving = false;

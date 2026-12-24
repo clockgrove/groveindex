@@ -7,7 +7,7 @@ import { growing, type Sample, soak, watched } from "../bench/container/soak.ts"
 import { GroveIndexClient } from "../src/client.ts";
 import { createKey, createMetricsKey } from "../src/keys.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { serveEnv } from "./helpers/serve.ts";
 
 /** A server whose saves are in its copy in a bucket, and that starts again on an empty disk when it is killed, as a container does. */
@@ -16,10 +16,10 @@ async function deployed(t: TestContext): Promise<Deployed> {
   const key = createKey({ scope: "write", label: "" });
   const metricsKey = createMetricsKey();
   const disks: string[] = [];
-  t.after(() => Promise.all(disks.map((disk) => cleanup(disk))));
   const start = async () => {
     // Each start has a new, empty disk.
     disks.push(await tempDir("bench-proof"));
+    cleanupLast(t, disks.at(-1)!);
     return serveEnv(t, {
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_PORT: "0",

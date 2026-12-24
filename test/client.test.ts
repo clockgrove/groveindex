@@ -14,7 +14,7 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { type ServerOptions, startServer } from "../src/server.ts";
 import { sha256Hex } from "../src/source.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanup, cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { gidx } from "./helpers/gidx.ts";
 import { serveEnv } from "./helpers/serve.ts";
 
@@ -157,7 +157,7 @@ it("works inside workerd: find, put, remove, a synced job, collections, warm and
 
 it("replaces a document from inside workerd in a gidx serve process", async (t) => {
   const dir = await tempDir("client-serve");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const server = await serveEnv(t, {
     GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys, fields: { state: "string" } }),
     GROVEINDEX_STORE: join(dir, "store"),

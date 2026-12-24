@@ -10,7 +10,7 @@ import {
   defaultDocumentLimit,
   processMemory,
 } from "../src/memory.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 const options = { embedders: [{ id: "text", revision: "1", dimension: 2 }], fields: {} };
 
@@ -53,7 +53,7 @@ test("every store shares one session sized from the limit", async (t) => {
   } as unknown as typeof lancedb;
   const importLance = async () => ({ lancedb: spied, arrow });
   const dir = await tempDir("cache-limit");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const embedder = { id: "text", revision: "1", dimension: 2, retention: "zero" as const };
 
   setCacheLimit(4_000_000);

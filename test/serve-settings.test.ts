@@ -8,7 +8,7 @@ import { GroveIndexClient, mintToken } from "../src/client.ts";
 import { createSigningKeyPair } from "../src/keys.ts";
 import { FULL_IMAGE } from "../src/serve-settings.ts";
 import { bearer, keys } from "./helpers/access.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { startS3 } from "./helpers/s3.ts";
 import { serveEnv } from "./helpers/serve.ts";
@@ -18,7 +18,7 @@ const hosted = "gateway/openai/text-embedding-3-small";
 
 async function folder(t: TestContext) {
   const dir = await tempDir("serve-settings");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   return dir;
 }
 

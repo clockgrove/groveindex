@@ -6,7 +6,7 @@ import * as lancedb from "@lancedb/lancedb";
 import { Field, FixedSizeList, Float32, Schema, Utf8 } from "apache-arrow";
 import { COPIED, Ledger } from "../../src/ledger.ts";
 import { sha256Hex } from "../../src/source.ts";
-import { cleanup, tempDir } from "./fixture.ts";
+import { cleanupLast, tempDir } from "./fixture.ts";
 
 const WIDTH = 16;
 const vector = (i: number) => Array.from({ length: WIDTH }, (_, j) => Math.sin(i * (j + 1)));
@@ -111,10 +111,8 @@ export async function copiedFolder(t: TestContext) {
     if (open) ledger.close();
     open = false;
   };
-  t.after(async () => {
-    close();
-    await cleanup(dir);
-  });
+  t.after(close);
+  cleanupLast(t, dir);
   await mkdir(join(dir, "queue"));
   let round = 0;
   let before: { seqs: number[]; file: string } | undefined;

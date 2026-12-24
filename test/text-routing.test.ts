@@ -38,7 +38,7 @@ it("sync budgets and caches contextual text and transcript vectors separately fr
     spaces: [text],
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   let context = "Compass › North";

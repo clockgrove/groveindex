@@ -31,7 +31,7 @@ async function open(t: TestContext, fields = {}) {
     transcriber: new ScriptedTranscriber(),
   });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   return { dir, index, inputs };
