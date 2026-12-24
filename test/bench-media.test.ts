@@ -106,7 +106,7 @@ describe("the media bench on the fixture", () => {
       "media-speech-mrr": [1, 3],
       "media-speech-moment": [2 / 3, 3],
       "media-video-recall10": [1, 4],
-      "media-video-mrr": [0.65625, 4],
+      "media-video-mrr": [19 / 24, 4],
       "media-video-moment": [1, 4],
     };
     for (const [id, [value, count]] of Object.entries(expected)) {

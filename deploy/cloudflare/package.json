@@ -3,11 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "deploy": "wrangler deploy",
+    "deploy": "node deploy.ts",
     "image": "node select-image.ts"
-  },
-  "dependencies": {
-    "@cloudflare/containers": "0.3.7"
   },
   "devDependencies": {
     "wrangler": "4.176.2"

@@ -10,7 +10,11 @@ on:
       model:
         description: The model that embeds the texts
         type: choice
-        options: [cloudflare/qwen/qwen3-embedding-0.6b, all-MiniLM-L6-v2, multilingual-e5-small]
+        options:
+          - cloudflare/qwen/qwen3-embedding-0.6b
+          - bekko-embedding-v1-a25m
+          - all-MiniLM-L6-v2
+          - multilingual-e5-small
         default: cloudflare/qwen/qwen3-embedding-0.6b
 
 concurrency:

@@ -17,8 +17,11 @@ export const FORMAT_TABLE = "index_format";
  * is all that stops an older one from serving and writing tables a newer one has left behind.
  */
 export const FORMAT_VERSION = 2;
-/** The number of an index in a folder, which keeps a document in one table. */
-export const FOLDER_FORMAT_VERSION = 3;
+/**
+ * The number of an index in a folder, which keeps a document in one table, and its waiting work
+ * and removals in the ledger.
+ */
+export const FOLDER_FORMAT_VERSION = 4;
 
 // LanceDB exports its dist entry point but not its package.json.
 const writer = {

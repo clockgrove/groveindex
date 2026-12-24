@@ -109,7 +109,7 @@ node src/cli.ts setup
 node bench/documents/run.ts
 ```
 
-The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading the MiniLM text encoder and cross-encoder, SigLIP2 and CLAP from the models folder (overridable with `GROVEINDEX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
+The fixture runs offline with two temporary Markdown files and the scripted embedder. It exercises the conversion, indexing and search path in the tests. For the full run, install the default local models once with the setup command above. The runner opens the same local index configuration as the CLI, loading the Bekko text encoder, the MiniLM cross-encoder, SigLIP2 and CLAP from the models folder (overridable with `GROVEINDEX_MODELS`). It downloads 19 files from pinned URLs, checks each SHA-256 before writing it, then syncs the folder through GroveConvert into a fresh local index. The files and index live in a temporary directory removed after the run. Only labels, credits and measurements live in the repository.
 
 Each query runs in `hybrid`, `keyword` and `vector` mode. `byMode` reports quality and the observed signals for each. The offline test checks the answering sections and signal families in all three modes. The full run compares hybrid quality (`quality`) with the document bars.
 
@@ -123,28 +123,39 @@ The attribution files under `bench/documents/` double as download manifests. Eac
 
 Each matching `*-queries.json` pairs written questions with the file and location containing the answer. Labels come from reading the sources and checking converted locations, using the transcription for the scan. Literal questions use words from the source. Paraphrases ask for the same sort of information in different language, often with little vocabulary in common. Where the paper and slides overlap, the question can specify which one to consult.
 
+[keyword-queries.json](../bench/documents/keyword-queries.json) holds 135 short searches for words that stand in the documents: names, ids, codes, rare words, phrases and single words. In `name-many` and `code-many`, the word stands in several places. In `name-plus`, a name comes with other words.
+
 ### Document bars
 
 Every question searches the entire index. Recall@10 averages the fraction of relevant documents in the first ten distinct documents. MRR averages the reciprocal rank of the first relevant document across the full ranking, with zero for a miss. Anchor accuracy counts questions whose first hit has both the right document and the answering page, section path or slide, or an overlapping cell range on the right sheet. A missing anchor misses. Format groups use the answer's format and keep the global ranking.
 
-The baseline below used the default local setup on Linux with Node 26.15.0 and GroveConvert 1.7.1. MiniLM embeds each passage with its title and heading path. The cross-encoder reranks the first ten fused results when they include a text or transcript hit. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
+The baseline below used the default local setup on Linux with Node 26.15.0 and GroveConvert 1.7.1. Bekko embeds each passage with its title and heading path. The cross-encoder reranks the first ten fused results when they include a text or transcript hit. Values are rounded here. The full run exits unsuccessfully if a group is missing, a count changes or any quality measure falls below its exact [bar](../bench/documents/bars.json). Use `node bench/documents/run.ts --measure` to collect a candidate baseline without comparing it. Review the report's `quality` object before updating the bars.
 
 | Group      | Questions | Recall@10 |    MRR | Anchor accuracy |
 | ---------- | --------: | --------: | -----: | --------------: |
-| Overall    |       200 |    0.9750 | 0.7967 |          0.6300 |
-| literal    |       101 |    1.0000 | 0.9583 |          0.8911 |
-| paraphrase |        99 |    0.9495 | 0.6318 |          0.3636 |
-| docx       |        24 |    1.0000 | 0.7079 |          0.5000 |
-| pptx       |        15 |    1.0000 | 0.6322 |          0.4000 |
-| xlsx       |        31 |    0.8387 | 0.7746 |          0.6774 |
-| scan       |        14 |    1.0000 | 0.9286 |          0.8571 |
-| pdf        |        36 |    1.0000 | 0.8813 |          0.6111 |
-| md         |        60 |    1.0000 | 0.7863 |          0.6333 |
-| html       |        20 |    1.0000 | 0.8479 |          0.7500 |
+| Overall    |       335 |    0.9970 | 0.8865 |          0.7701 |
+| literal    |       101 |    1.0000 | 0.9736 |          0.9208 |
+| paraphrase |        99 |    0.9899 | 0.6750 |          0.4646 |
+| name       |        13 |    1.0000 | 1.0000 |          1.0000 |
+| id         |        17 |    1.0000 | 0.9608 |          0.9412 |
+| code       |        18 |    1.0000 | 1.0000 |          0.8889 |
+| rare       |        25 |    1.0000 | 0.9600 |          0.9200 |
+| phrase     |        22 |    1.0000 | 1.0000 |          1.0000 |
+| name-many  |        11 |    1.0000 | 1.0000 |          0.5455 |
+| code-many  |         5 |    1.0000 | 1.0000 |          1.0000 |
+| one-word   |        11 |    1.0000 | 0.8636 |          0.5455 |
+| name-plus  |        13 |    1.0000 | 1.0000 |          0.9231 |
+| docx       |        35 |    0.9714 | 0.8077 |          0.6571 |
+| pptx       |        23 |    1.0000 | 0.7678 |          0.6957 |
+| xlsx       |        40 |    1.0000 | 0.9135 |          0.8500 |
+| scan       |        25 |    1.0000 | 0.9213 |          0.8800 |
+| pdf        |        72 |    1.0000 | 0.9316 |          0.7778 |
+| md         |       105 |    1.0000 | 0.8786 |          0.7619 |
+| html       |        35 |    1.0000 | 0.9190 |          0.7714 |
 
 The scan group covers a single document, so its scores give limited evidence about OCR across other scans.
 
-Another run measured 11,633 ms per MB of input during sync, including conversion and indexing, and 4,306 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
+The same run took 9,909 ms per MB of input during sync, including conversion and indexing, and 4,628 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
 ### Hosted rerankers
 
@@ -194,13 +205,15 @@ Hosted models, whose tokenizer is not at hand, get up to 1,000 characters with t
 
 After setup, run `node bench/documents/compare.ts`. It uses the installed SigLIP2 and CLAP models and downloads any missing [pinned candidates and cross-encoder](../bench/documents/candidates.json). Each candidate gets a fresh index of the same files. The comparison reports the quality of a search without reranking and with `ms-marco-MiniLM-L-6-v2`.
 
-| Text encoder            |       Bytes | Sync ms/MB | Recall@10 |    MRR | Anchor accuracy | Reranked MRR | Reranked anchor accuracy |
-| ----------------------- | ----------: | ---------: | --------: | -----: | --------------: | -----------: | -----------------------: |
-| `bge-small-en-v1.5`     |  34,726,871 |     14,560 |    0.9650 | 0.6556 |          0.4100 |       0.7820 |                   0.6300 |
-| `multilingual-e5-small` | 135,392,016 |     14,920 |    0.9600 | 0.6262 |          0.3900 |       0.7965 |                   0.6500 |
-| `all-MiniLM-L6-v2`      |  23,685,047 |     10,190 |    0.9700 | 0.7065 |          0.4600 |       0.8046 |                   0.6300 |
+The scores below are mean reciprocal ranks without a reranker and without the picture ranking. The time is for indexing one passage on one processor of a GitHub runner, storing included.
 
-Reranking changes the order within the first ten hits, so recall@10 stays fixed. MiniLM had the highest paraphrase recall@10 (0.9394) and MRR (0.5832 before reranking, 0.6389 after). All three encoders reached 1.0000 recall@10 on literal questions. The default uses MiniLM with reranking for the strongest overall MRR and the fastest sync. After reranking, anchor accuracy differs by at most four questions of 200. The sync times are from a run with GroveConvert 1.5.0.
+| Text encoder              |       Bytes | ms a passage | English documents, 200 questions | English passages | Japanese passages |
+| ------------------------- | ----------: | -----------: | -------------------------------: | ---------------: | ----------------: |
+| `bekko-embedding-v1-a25m` | 233,712,076 |          481 |                            0.879 |            0.949 |             0.930 |
+| `multilingual-e5-small`   | 135,392,016 |          420 |                            0.770 |            0.951 |             0.907 |
+| `all-MiniLM-L6-v2`        |  23,685,047 |          378 |                            0.890 |            0.937 |             0.167 |
+
+The passages are those of the [language bench](#language-bench). Bekko is the default: it scores within the margin of error of MiniLM on the English documents (-0.011 ± 0.025), and finds the other languages that MiniLM misses. For a smaller model for English alone, serve one from a [local model server](hosted.md#local-model-servers).
 
 ### Score a hosted embedder
 
@@ -212,24 +225,23 @@ Reranking changes the order within the first ten hits, so recall@10 stays fixed.
 | `openrouter/openai/text-embedding-3-small`, 1536 |             0.9372 |                          77.0% |                        0.8556 |                          65.5% | 58,449 | $0.0012 |
 | `openrouter/openai/text-embedding-3-large`, 3072 |             0.9548 |                          83.0% |                        0.8523 |                          67.5% | 58,449 | $0.0076 |
 
-Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranks these questions better than the default search, which combines them with full text. With its local reranker, the default search reaches 0.8147 and 64.0% with MiniLM.
+Run at `4b5d85c` on December 23, 2026, with zero data retention. The tokens and cost cover the 19 documents and each question three times, as OpenRouter reported them. For all three encoders, a search by vectors alone (`mode: "vector"`) ranks these questions better than the default search, which combines them with full text. With the local reranker, MiniLM reaches 0.8147 and 64.0%.
 
 ### Compare a local text endpoint on the fixture
 
-After setup, start an [OpenAI-compatible local embedding server](hosted.md) and use its base URL and model name. The comparison builds two fresh indexes of the same two Markdown files, first with the installed default MiniLM and then with the endpoint. Both runs use only the selected text encoder and omit reranking. Each prints one JSON report with scores under `byMode`.
+After setup, start an [OpenAI-compatible local embedding server](hosted.md) and use its base URL and model name. The comparison builds two fresh indexes of the same two Markdown files, first with the installed default model and then with the endpoint. Both runs use only the selected text encoder and omit reranking. Each prints one JSON report with scores under `byMode`.
 
 ```sh
 node bench/documents/compare.ts --fixture --text-url http://127.0.0.1:11434/v1 --text-model multilingual-e5-small
 ```
 
-At `1308266` on Linux with Node 26.15.0, both encoders ran on CPU and returned 384-dimensional vectors. A temporary Node HTTP server served the [pinned multilingual E5 model](../bench/documents/candidates.json) on loopback. To match its configuration, load that candidate with [`loadTextModel`](../src/text-model.ts) and pass the input strings from each `POST /v1/embeddings` to `embedTexts` unchanged, without query or passage prefixes.
+At `1308266` on Linux with Node 26.15.0, the endpoint ran on CPU and returned 384-dimensional vectors. A temporary Node HTTP server served the [pinned multilingual E5 model](../bench/documents/candidates.json) on loopback. To match its configuration, load that candidate with [`loadTextModel`](../src/text-model.ts) and pass the input strings from each `POST /v1/embeddings` to `embedTexts` unchanged, without query or passage prefixes.
 
 | Text encoder            | Route    | Quantized ONNX bytes | Vector recall@10 | Vector MRR | Vector anchor accuracy |
 | ----------------------- | -------- | -------------------: | ---------------: | ---------: | ---------------------: |
-| `all-MiniLM-L6-v2`      | Default  |           22,972,370 |             1.00 |       1.00 |                   1.00 |
 | `multilingual-e5-small` | Endpoint |          118,308,185 |             1.00 |       1.00 |                   1.00 |
 
-Hybrid and keyword search also returned the answering section first for both literal queries. With only two documents, both fit inside the top ten. The fixture checks that the endpoint works end to end, but cannot establish a quality advantage for the larger model.
+Hybrid and keyword search also returned the answering section first for both literal queries. With only two documents, both fit inside the top ten. The fixture checks that the endpoint works end to end, but cannot show which model is better.
 
 ## Language bench
 
@@ -237,7 +249,7 @@ Measures searches in English, Spanish, German, Japanese, Chinese, Arabic and Hin
 
 ```sh
 node bench/languages/run.ts --fixture
-node bench/languages/run.ts --model all-MiniLM-L6-v2
+node bench/languages/run.ts
 node bench/languages/run.ts --model multilingual-e5-small
 ```
 
@@ -258,74 +270,25 @@ Each language has the same 488 passages and the same 900 questions, and each que
 
 Scores are the mean reciprocal rank (MRR) of the right passage in the first ten hits, with the 95% confidence interval. Questions about one passage tend to succeed or fail together, so the interval is taken between passages.
 
-### Questions and documents in one language
+### Scores of the default model
 
-With the default local model, `all-MiniLM-L6-v2`. "Both, reranked" is what a local search does by default.
+With `bekko-embedding-v1-a25m` and no reranker. The last row asks English questions about German documents.
 
-| Language |       Keyword |        Vector |          Both | Both, reranked | Keyword, reranked |
-| -------- | ------------: | ------------: | ------------: | -------------: | ----------------: |
-| English  | 0.912 ± 0.018 | 0.897 ± 0.019 | 0.940 ± 0.014 |  0.965 ± 0.012 |     0.951 ± 0.015 |
-| Spanish  | 0.828 ± 0.025 | 0.449 ± 0.035 | 0.665 ± 0.032 |  0.726 ± 0.030 |     0.764 ± 0.027 |
-| German   | 0.811 ± 0.026 | 0.530 ± 0.035 | 0.716 ± 0.029 |  0.742 ± 0.028 |     0.742 ± 0.028 |
-| Japanese | 0.781 ± 0.027 | 0.075 ± 0.017 | 0.263 ± 0.030 |  0.231 ± 0.026 |     0.392 ± 0.026 |
-| Chinese  | 0.880 ± 0.022 | 0.145 ± 0.023 | 0.425 ± 0.034 |  0.325 ± 0.030 |     0.445 ± 0.027 |
-| Arabic   | 0.691 ± 0.030 | 0.022 ± 0.009 | 0.186 ± 0.024 |  0.161 ± 0.020 |     0.267 ± 0.021 |
-| Hindi    | 0.673 ± 0.031 | 0.026 ± 0.009 | 0.171 ± 0.024 |  0.198 ± 0.025 |     0.359 ± 0.025 |
+| Questions and documents |       Keyword |        Vector |          Both |
+| ----------------------- | ------------: | ------------: | ------------: |
+| English                 | 0.912 ± 0.018 | 0.931 ± 0.016 | 0.949 ± 0.014 |
+| Spanish                 | 0.832 ± 0.025 | 0.908 ± 0.018 | 0.929 ± 0.016 |
+| German                  | 0.817 ± 0.026 | 0.912 ± 0.018 | 0.932 ± 0.016 |
+| Japanese                | 0.791 ± 0.026 | 0.921 ± 0.017 | 0.930 ± 0.015 |
+| Chinese                 | 0.880 ± 0.022 | 0.906 ± 0.018 | 0.924 ± 0.016 |
+| Arabic                  | 0.721 ± 0.030 | 0.865 ± 0.022 | 0.881 ± 0.021 |
+| Hindi                   | 0.691 ± 0.031 | 0.823 ± 0.025 | 0.842 ± 0.024 |
+| English → German        | 0.386 ± 0.037 | 0.894 ± 0.019 | 0.898 ± 0.019 |
 
-With `multilingual-e5-small`:
-
-| Language |       Keyword |        Vector |          Both | Both, reranked | Keyword, reranked |
-| -------- | ------------: | ------------: | ------------: | -------------: | ----------------: |
-| English  | 0.912 ± 0.018 | 0.929 ± 0.016 | 0.953 ± 0.013 |  0.967 ± 0.012 |     0.951 ± 0.015 |
-| Spanish  | 0.832 ± 0.025 | 0.906 ± 0.019 | 0.907 ± 0.019 |  0.796 ± 0.024 |     0.764 ± 0.027 |
-| German   | 0.817 ± 0.026 | 0.903 ± 0.019 | 0.891 ± 0.020 |  0.764 ± 0.026 |     0.738 ± 0.028 |
-| Japanese | 0.791 ± 0.026 | 0.889 ± 0.020 | 0.899 ± 0.019 |  0.390 ± 0.025 |     0.388 ± 0.026 |
-| Chinese  | 0.880 ± 0.022 | 0.906 ± 0.019 | 0.925 ± 0.017 |  0.439 ± 0.027 |     0.450 ± 0.028 |
-| Arabic   | 0.721 ± 0.030 | 0.851 ± 0.023 | 0.831 ± 0.025 |  0.285 ± 0.021 |     0.262 ± 0.021 |
-| Hindi    | 0.692 ± 0.031 | 0.818 ± 0.025 | 0.812 ± 0.027 |  0.342 ± 0.024 |     0.341 ± 0.026 |
-
-- MiniLM knows English. In Japanese, Chinese, Arabic and Hindi it finds little, and adding it to keyword search loses most of what keywords find.
-- The default reranker knows English too. After the multilingual model it lowers the score in all six other languages. After MiniLM it raises Spanish, German and Hindi a little, but they stay below keyword search alone.
-- Even with the multilingual model, Arabic and Hindi score 0.12 and 0.14 below English, by both together. The other four are 0.03 to 0.06 below.
-- MiniLM reads 256 tokens at a time, so it cuts more passages in two, most of all in Arabic and Hindi. That is why keyword scores differ a little between the models.
-
-### Questions in one language, documents in another
-
-With the default local model:
-
-| Questions → documents |       Keyword |        Vector |          Both | Both, reranked |
-| --------------------- | ------------: | ------------: | ------------: | -------------: |
-| Spanish → English     | 0.341 ± 0.037 | 0.315 ± 0.035 | 0.423 ± 0.037 |  0.415 ± 0.037 |
-| German → English      | 0.367 ± 0.038 | 0.365 ± 0.035 | 0.454 ± 0.037 |  0.440 ± 0.036 |
-| Japanese → English    | 0.064 ± 0.019 | 0.055 ± 0.016 | 0.098 ± 0.022 |  0.065 ± 0.017 |
-| Chinese → English     | 0.065 ± 0.020 | 0.064 ± 0.018 | 0.086 ± 0.022 |  0.078 ± 0.021 |
-| Arabic → English      | 0.040 ± 0.016 | 0.020 ± 0.010 | 0.038 ± 0.014 |  0.029 ± 0.011 |
-| Hindi → English       | 0.031 ± 0.013 | 0.012 ± 0.008 | 0.033 ± 0.014 |  0.034 ± 0.014 |
-| English → Spanish     | 0.355 ± 0.037 | 0.494 ± 0.037 | 0.522 ± 0.036 |  0.572 ± 0.036 |
-| English → German      | 0.381 ± 0.037 | 0.472 ± 0.037 | 0.500 ± 0.036 |  0.545 ± 0.036 |
-| English → Japanese    | 0.064 ± 0.020 | 0.118 ± 0.022 | 0.146 ± 0.025 |  0.118 ± 0.021 |
-| English → Chinese     | 0.149 ± 0.028 | 0.180 ± 0.027 | 0.227 ± 0.031 |  0.222 ± 0.031 |
-| English → Arabic      | 0.045 ± 0.017 | 0.042 ± 0.014 | 0.060 ± 0.018 |  0.058 ± 0.018 |
-| English → Hindi       | 0.048 ± 0.017 | 0.032 ± 0.013 | 0.057 ± 0.018 |  0.058 ± 0.018 |
-
-With `multilingual-e5-small`:
-
-| Questions → documents |       Keyword |        Vector |          Both | Both, reranked |
-| --------------------- | ------------: | ------------: | ------------: | -------------: |
-| Spanish → English     | 0.341 ± 0.037 | 0.829 ± 0.024 | 0.773 ± 0.026 |  0.558 ± 0.032 |
-| German → English      | 0.367 ± 0.038 | 0.837 ± 0.023 | 0.799 ± 0.025 |  0.567 ± 0.032 |
-| Japanese → English    | 0.064 ± 0.019 | 0.741 ± 0.029 | 0.733 ± 0.029 |  0.268 ± 0.022 |
-| Chinese → English     | 0.065 ± 0.020 | 0.663 ± 0.033 | 0.666 ± 0.033 |  0.252 ± 0.023 |
-| Arabic → English      | 0.040 ± 0.016 | 0.652 ± 0.032 | 0.655 ± 0.032 |  0.218 ± 0.019 |
-| Hindi → English       | 0.031 ± 0.013 | 0.739 ± 0.029 | 0.740 ± 0.029 |  0.250 ± 0.021 |
-| English → Spanish     | 0.358 ± 0.037 | 0.870 ± 0.022 | 0.748 ± 0.028 |  0.662 ± 0.030 |
-| English → German      | 0.386 ± 0.037 | 0.839 ± 0.024 | 0.702 ± 0.029 |  0.652 ± 0.030 |
-| English → Japanese    | 0.066 ± 0.020 | 0.770 ± 0.028 | 0.719 ± 0.028 |  0.331 ± 0.025 |
-| English → Chinese     | 0.149 ± 0.028 | 0.750 ± 0.028 | 0.702 ± 0.029 |  0.377 ± 0.028 |
-| English → Arabic      | 0.045 ± 0.017 | 0.731 ± 0.029 | 0.687 ± 0.028 |  0.274 ± 0.021 |
-| English → Hindi       | 0.049 ± 0.017 | 0.831 ± 0.024 | 0.785 ± 0.025 |  0.279 ± 0.021 |
-
-Keywords find only what two languages write alike, such as names and numbers. With the multilingual model, vector search alone is as good as both together or better.
+- Both together score highest in every row.
+- Arabic and Hindi score 0.07 and 0.11 below English. The other four are at most 0.03 below.
+- Keywords find only what two languages write alike, such as names and numbers. The vectors find the rest.
+- The default reranker reads English only. After `multilingual-e5-small` it raised English from 0.95 to 0.97 and lowered the other six, Japanese from 0.90 to 0.39.
 
 These are from GitHub's hosted runners, on CPU with Node 26.15.0.
 
@@ -357,7 +320,7 @@ The mean reciprocal rank, without a reranker, at commit `27bd021`:
 | English → Arabic        | 0.045 ± 0.017 | 0.851 ± 0.023 | 0.800 ± 0.024 |
 | English → Hindi         | 0.049 ± 0.017 | 0.864 ± 0.021 | 0.822 ± 0.022 |
 
-Within one language it scores about the same as `multilingual-e5-small`. Across languages it scores higher, and vector search alone is again as good as both together or better.
+Within one language its vectors score about the same as the default local model's.
 
 ## Media bench
 
@@ -483,9 +446,43 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. A search of the index compares every vector in it.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. The index is LanceDB's `IVF_FLAT` with cosine distance and LanceDB's own settings: whole vectors, in groups of about 4,096.
 
-It was checked against comparing every vector on 2026-12-23, with 100,000 short texts, mostly image captions. 400 questions without a filter found the same 10 and the same 100. So did 150 questions, for their 10, with each of these filters: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one.
+A search reads the groups nearest the question (`searchEffort` 0.9, no limit on the groups read when those do not fill the answer). When its filter and the kinds it searches keep less than half of the rows, or fewer rows than it asks for, it reads every group, which compares every vector they keep. What they keep is counted first, and the count is kept until the next write. A table too small for a vector index is not counted.
+
+These settings were measured on 2026-12-23 against comparing every vector. The collection is 100,000 texts that people wrote about photos, from the COCO 2017 captions and Localized Narratives, embedded with `all-MiniLM-L6-v2` (384 numbers each). The 400 questions are other people's captions of the same photos. The index had 24 groups. It ran in a folder on a local disk, on a machine shared with other work, with 4 threads for each library.
+
+Without a filter, by how much of the index a search reads:
+
+| `searchEffort` | Groups read | Same 10 | Same 100 | Median | 95th percentile | Processor time |
+| -------------- | ----------: | ------: | -------: | -----: | --------------: | -------------: |
+| 0.25           |   5.6 of 24 |  97.25% |   96.47% | 4.1 ms |          6.9 ms |         9.1 ms |
+| 0.5            |   9.2 of 24 |  99.25% |   98.94% | 5.8 ms |          9.0 ms |        12.7 ms |
+| 0.75           |  14.8 of 24 |  99.88% |   99.77% | 6.7 ms |          8.5 ms |        16.2 ms |
+| 0.9            |  20.3 of 24 |  99.92% |   99.95% | 8.3 ms |         10.1 ms |        20.4 ms |
+| 1              |    24 of 24 |    100% |     100% | 8.5 ms |         10.0 ms |        21.3 ms |
+| No index       |           – |    100% |        – |  56 ms |           62 ms |         196 ms |
+
+The share of the same 10 falls as groups are added, as a larger collection has more of them. With the same texts in 97 and in 390 groups, 0.5 found 97.2% and 93.4%, 0.75 found 99.65% and 99.35%, and 0.9 found 99.92% and 99.95%, reading 64% and 49% of the vectors.
+
+With a filter, the same 10 at `searchEffort` 0.75, which reads less than the setting in use. Reading every group found 100% for each.
+
+| Filter                 | Rows kept | Same 10 at 0.75 | A search reads |
+| ---------------------- | --------: | --------------: | -------------- |
+| All but one topic      |    95,595 |          99.80% | Nearest groups |
+| One kind of text       |    80,000 |          99.80% | Nearest groups |
+| Random half            |    50,000 |          99.78% | Nearest groups |
+| The other kind of text |    20,000 |          99.60% | Every group    |
+| Random tenth           |    10,000 |          99.75% | Every group    |
+| Three topics           |    10,180 |          97.22% | Every group    |
+| One topic              |     2,285 |          71.80% | Every group    |
+| Random thousandth      |       100 |          94.13% | Every group    |
+
+A topic is the texts with one word in them, so its matches lie together. A filter that matches fewer rows than a search asks for came back with rows that had no distance when only some groups were read (200 asked, 100 kept). Every row had one when every group was read.
+
+Skipping the index (`bypassVectorIndex`) is not the fast way to compare the rows of a filter: it took 54 to 56 ms whatever the filter kept, because it reads the column. It is used only for a filter on named ids or hashes, where 100 rows took 10 ms.
+
+Counting what a filter keeps took 2 to 5 ms. The index is 147 MB on disk, was built in 1.9 s, and the measuring process held 390 to 450 MB.
 
 ### Commits to a folder
 
@@ -519,23 +516,24 @@ The workflow `.github/workflows/search-remote.yml` runs this round trip by hand 
 
 ## Cloudflare container
 
-`.github/workflows/container-bench.yml` measures the [Cloudflare template](deploy.md#on-cloudflare) on Cloudflare, by hand. It has not been run yet, so there are no numbers here.
+`.github/workflows/container-bench.yml` measures the [Cloudflare template](deploy.md#on-cloudflare) on Cloudflare, with the server and the bucket in western North America. It stops when the bucket is not in the region it asks for the server in. The caller's Worker runs near the GitHub runner, and the rows name where. `.github/workflows/candidate.yml` starts every run of it that a release needs, side by side.
 
-- **Collection.** 100,000 documents in R2: 60,000 texts of three passages and 40,000 images, so 180,000 text and 40,000 image vectors. Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. An image's vector lies between those of two of 64 drawn pictures. The rankings mean nothing; the sizes and the work are those of a real collection. `node bench/container/build.ts` builds it once and keeps it for later runs.
-- **Spaces.** The full image loads SigLIP 2, MiniLM and CLAP, and embeds the queries itself. The slim image runs as `cloudflare/baai/bge-base-en-v1.5`: Cloudflare embeds the documents, and [the image's copy of the model](hosted.md#words-embedded-on-the-server) the words of a search. The run first compares the vectors of both copies for the same texts, and stops when they differ (`node bench/container/same-model.ts`).
-- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. Each container size runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
+- **Collection.** 100,000 documents in R2: 60,000 texts of three passages and 40,000 images, so 180,000 text and 40,000 image vectors. Each passage is six sentences of these docs. Its vector is the mean of those sentences' own embeddings with a little noise. One document of ten is about a single topic: its sentences are neighbours in the docs, so its vectors lie near others. An image's vector lies between those of two of 64 drawn pictures. The rankings mean nothing; the sizes and the work are those of a real collection. `node bench/container/build.ts` builds it once and keeps it for later runs.
+- **Spaces.** The full image loads SigLIP 2, Bekko and CLAP, and embeds the queries itself. The slim image runs as `cloudflare/baai/bge-base-en-v1.5`: Cloudflare embeds the documents, and [the image's copy of the model](hosted.md#words-embedded-on-the-server) the words of a search. The run first compares the vectors of both copies for the same texts, and stops when they differ (`node bench/container/same-model.ts`).
+- **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. The run takes one container size (`size`, `standard-2` by default) or every size, and each runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
+- **Finds the nearest.** Searches by vector alone, without a filter, with filters, and with a token whose own filter limits it, are compared with every vector in the bucket (`bench/container/quality.ts`). Each kind must find 95% of the ten nearest documents.
 - **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note.
-- **Cold starts.** The container sleeps after a minute without requests. Five times it is woken by a search, and five times by `warm`, which is followed by a search once `/readyz` answers.
 - **Commits.** `node scripts/measure-commit.ts` times each commit of one table of 100,000 rows with their vectors. The longest must stay under the writer lease's 60 seconds.
 
 With `storage_only` the workflow starts no container. It removes documents and collections from the bucket and looks for their text, ids and vectors in every object that is left (`test/erase-canary.test.ts`), fails if the bucket holds an unfinished upload, and times single writes and a load of 200 documents (`bench/write-time.ts`). It then deletes all it wrote.
 
-Two more runs of the workflow check a deployed slim server in place of its speed, on an index of their own that they remove:
+Three more runs of the workflow check a deployed server in place of its speed, on an index of their own that they remove. The first two use the slim image:
 
-- **`proof`.** A document is removed, and once the server says that is complete, every object in the bucket is read for its text. Then searches with a filter run while documents move in and out of it. Then the container is killed in writes, in a patch, in an index build and in a removal, and every write it answered must be there when it is back. Last, requests without a valid key must not wake the container or keep it awake.
+- **`proof`.** A document is removed, and once the server says that is complete, every object in the bucket is read for its text. Then searches with a filter run while documents move in and out of it. Then the container is killed in writes, in a patch, in an index build and in a removal, and every write it answered must be there when it is back. Last, requests without a valid key must all get 401.
 - **`soak_minutes`.** Searches, puts, replacements and removals run together that long, with the number of documents staying the same. The run records the server's memory and what it is made of, the bucket's objects and bytes, the table versions and the times each minute, and fails if one of them keeps growing. That takes three hours to tell. `node bench/container/soak.ts` does the same against a server on this machine.
+- **`awake_minutes`.** The full image is deployed beside a bucket made for the run, and must start without a request. It then gets none for that many minutes, and its process must be the same one after it. Its process is killed, once with no request after it and three times under requests, and must come back by itself. A deploy that changes nothing must leave the process alone, and one with a changed setting must replace it. A server that cannot start must be started again more and more slowly, and a repaired one at once.
 
-The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). The gateway needs credits, unless the run measures the `full` image alone (`images`). It keeps the collections in a bucket it creates, `groveindex-bench`, and uses the token as the bucket's S3 credentials. The run removes both Workers and the server's container when it starts and when it ends. If a run is cut off, run the workflow with `remove_only`: a container left behind keeps billing.
+The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, and reads three secrets: `BENCH_CLOUDFLARE_API_TOKEN` (an API token with Workers Scripts, Containers and Workers R2 Storage edit, and AI Gateway run), `BENCH_CLOUDFLARE_ACCOUNT_ID` and `BENCH_CLOUDFLARE_GATEWAY_ID` (the name of an AI Gateway in the account). The gateway needs credits, unless the run measures the `full` image alone (`images`). It keeps the collections in a bucket it creates, `groveindex-bench-west`, and uses the token as the bucket's S3 credentials. Each run names what it deploys `groveindex-<name>-<run id>`, and removes both Workers, the server's container and an index of its own when it ends, also after a failure or a cancel. If its last step "Remove the server and its index" did not pass, run the workflow with `remove_only` and that whole name: a container left behind keeps billing.
 
 ## Hand-run workflows
 

@@ -103,7 +103,22 @@ test("credited corpus covers seven formats with distinct questions and typed ans
   }
   assert.ok(queries.length >= 200);
   assert.equal(new Set(queries.map((q) => q.query.trim().toLowerCase())).size, queries.length);
-  assert.deepEqual(new Set(queries.map((q) => q.kind)), new Set(["literal", "paraphrase"]));
+  assert.deepEqual(
+    new Set(queries.map((q) => q.kind)),
+    new Set([
+      "literal",
+      "paraphrase",
+      "name",
+      "id",
+      "code",
+      "rare",
+      "phrase",
+      "name-many",
+      "code-many",
+      "one-word",
+      "name-plus",
+    ]),
+  );
   const labelled = new Set<string>();
   for (const { query, answers } of queries) {
     assert.ok(query.trim() && answers.length);

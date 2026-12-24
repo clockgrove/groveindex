@@ -110,7 +110,7 @@ describe("put and remove over loopback HTTP", () => {
     });
     assert.equal((await remote.get({ id: "a" }))?.fields.name, "changed");
     for (const op of ["patch", "remove"]) {
-      const response = await fetch(server.url + "/v1/indexes/default/" + op, {
+      const response = await fetch(server.url + "/v1/collections/default/" + op, {
         method: "POST",
         headers: { authorization: "Bearer " + KEY },
         body: JSON.stringify({
@@ -140,7 +140,7 @@ describe("put and remove over loopback HTTP", () => {
 
   it("refuses a request that names a file", async () => {
     const { server } = await open();
-    const response = await fetch(`${server.url}/v1/indexes/default/put`, {
+    const response = await fetch(`${server.url}/v1/collections/default/put`, {
       method: "POST",
       headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
       body: JSON.stringify({ documents: [{ id: "f", file: "/etc/hostname" }] }),

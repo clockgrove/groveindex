@@ -167,7 +167,7 @@ test("a folder index that keeps a document in several tables is refused, and say
       act,
       {
         code: "index_format_unsupported",
-        message: "The index is of format 2, and this version of GroveIndex reads format 3.",
+        message: "The index is of format 2, and this version of GroveIndex reads format 4.",
       },
       act.toString(),
     );
@@ -180,6 +180,6 @@ test("the tables' names change only with the format version", () => {
   assert.equal(FORMAT_VERSION, 2);
   assert.equal(rowsTableName([new ScriptedEmbedder()]), "rows_scripted_1_1ad2943aa3eb");
   // The same for an index in a folder.
-  assert.equal(FOLDER_FORMAT_VERSION, 3);
+  assert.equal(FOLDER_FORMAT_VERSION, 4);
   assert.equal(documentsTableName([new ScriptedEmbedder()]), "documents_scripted_1_0e822c894310");
 });

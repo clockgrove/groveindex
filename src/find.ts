@@ -5,7 +5,11 @@
  */
 import { checkDeadline } from "./deadline.ts";
 import { cacheKey, type Embedder, indexedInputs, paidWords } from "./embedder.ts";
+import { tellingWords } from "./common-words.ts";
 import { GroveIndexError } from "./errors.ts";
+import { mixByScores } from "./mix.ts";
+import { MODEL_MANIFEST } from "./model-manifest.ts";
+import { queryText } from "./portable.ts";
 import {
   embedderKey,
   embedderRecord,
@@ -350,19 +354,121 @@ export function fuseGroups<T>(
   return inputs.length === 1 ? (inputs[0] as T[]) : outer(inputs);
 }
 
+/** What the mix of a words query's rankings needs beyond the rankings. */
+export interface WordsMix {
+  /** Each telling word's and quoted phrase's best keyword score alone, 0 when no passage holds it. */
+  tops: number[];
+  /** The index's spaces: a picture space's own match scale is read from here. */
+  spaces?: Embedder[];
+  /** The factor on the picture model's match odds; the model's own when absent. */
+  pictureOdds?: number;
+  /** Leave out the documents that only a ranking without a share found, but for its first. */
+  shared?: boolean;
+}
+
+const MIX_KIND = {
+  "words-fulltext": "keywords",
+  "words-text": "text",
+  "words-image": "pictures",
+  "words-audio": "sound",
+} as const;
+
+/** A words query's rankings mixed by their scores (`mixByScores`), each document at its best passage. */
+export function mixWords(lists: Hit[][], rankings: Ranking[], words: WordsMix): Hit[] {
+  const rows = new Map<string, StoredRow>();
+  const matchOf = (space?: string) => {
+    const own =
+      words.spaces?.find((e) => e.id === space)?.match ??
+      (space === MODEL_MANIFEST.id ? MODEL_MANIFEST.match : undefined);
+    return own && { ...own, odds: words.pictureOdds ?? own.odds };
+  };
+  const mixed = mixByScores(
+    lists.map((list, i) => {
+      const { signal, space } = rankings[i] as Ranking;
+      return {
+        kind: MIX_KIND[signal as keyof typeof MIX_KIND],
+        match: signal === "words-image" ? matchOf(space) : undefined,
+        passages: list.map((hit) => {
+          rows.set(hit.row.key, hit.row);
+          return {
+            key: hit.row.key,
+            document: documentOf(hit),
+            score: hit.score,
+            whole: isDocumentTextRow(hit.row),
+            text: hit.row.viewKind === "text" || hit.row.viewKind === "transcript",
+          };
+        }),
+      };
+    }),
+    words.tops,
+    words.shared,
+  );
+  return mixed.map(({ key, score }) => ({ row: rows.get(key) as StoredRow, score }));
+}
+
+/** The words and quoted phrases a keyword search scores, each once. */
+export function scoredWords(words: string): string[] {
+  const { phrases, words: rest } = queryText(words);
+  const single = [
+    ...new Intl.Segmenter(undefined, { granularity: "word" }).segment(tellingWords(rest)),
+  ]
+    .filter((part) => part.isWordLike)
+    .map((part) => part.segment.toLowerCase());
+  return [...new Set([...phrases.map((phrase) => `"${phrase}"`), ...single])];
+}
+
+/**
+ * The rankings' first read together with one limit-1 read for each scored word, which gives
+ * `tops`: each word's best keyword score in any passage the query may match, 0 when none holds
+ * it. `from` starts `deepRankedLists`.
+ */
+export async function firstRead(
+  asked: Searched[],
+  rankings: Ranking[],
+  words: string,
+  fields: Fields,
+  pool: number,
+): Promise<{ from: { lists: Hit[][]; depths: number[]; fetched: number[] }; tops: number[] }> {
+  const mixes = rankings.length > 1 && rankings.some((r) => r.signal === "words-fulltext");
+  const scored = mixes ? scoredWords(words) : [];
+  const lists = await rankedLists(
+    asked,
+    [
+      ...rankings,
+      ...scored.map((text): Ranking => ({ query: { text, limit: 1 }, signal: "words-fulltext" })),
+    ],
+    fields,
+  );
+  return {
+    from: {
+      lists: lists.slice(0, rankings.length),
+      depths: rankings.map(() => pool),
+      fetched: rankings.map((r) => r.query.limit),
+    },
+    tops: lists.slice(rankings.length).map((list) => list[0]?.score ?? 0),
+  };
+}
+
 /**
  * Two-level fusion: each input's own rankings fuse into one list (the words' rankings; each
  * example's), then those lists fuse with equal weight, so an input counts the same however many
  * signals it brings. A lone ranking keeps its raw scores.
  */
-export function fuseInputs(lists: Hit[][], rankings: Ranking[], k = RRF_K): Hit[] {
+export function fuseInputs(
+  lists: Hit[][],
+  rankings: Ranking[],
+  k = RRF_K,
+  words?: WordsMix,
+): Hit[] {
   return fuseGroups(
     rankings,
     (at) => {
       const picked = at.map((i) => lists[i] as Hit[]);
-      return picked.length === 1
-        ? bestViewPerDocument(picked[0] as Hit[])
-        : rrf(picked, k, fullTextAt(at.map((i) => rankings[i] as Ranking)));
+      const group = at.map((i) => rankings[i] as Ranking);
+      if (picked.length === 1) return bestViewPerDocument(picked[0] as Hit[]);
+      return words && group.every((r) => r.signal !== "example")
+        ? mixWords(picked, group, words)
+        : rrf(picked, k, fullTextAt(group));
     },
     (inputs) => fuseRows(lists, k, fullTextAt(rankings), inputs),
   );
@@ -661,7 +767,7 @@ export async function deepRankedLists(
  */
 export async function rankAcross(
   asked: Searched[],
-  q: { words?: string; limit: number; documentIds?: Set<string> },
+  q: { words?: string; limit: number; documentIds?: Set<string>; pictureOdds?: number },
   vectors: QueryVectors,
   fields: Fields,
   spaces: Embedder[],
@@ -671,12 +777,25 @@ export async function rankAcross(
   if (rankings.length === 0) return filtered(asked, fields, q.limit, q.documentIds);
   // The first pool's order stands; documents only a deeper read finds follow it.
   const pool = poolFor(q.limit);
-  const first = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 });
-  const fused = fuseInputs(first.leading, rankings);
+  const read = await firstRead(asked, rankings, q.words?.trim() ?? "", fields, pool);
+  const mix: WordsMix = { tops: read.tops, spaces, pictureOdds: q.pictureOdds };
+  const first = await deepRankedLists(asked, rankings, fields, { pool, documents: 0 }, read.from);
+
+  // Documents that only a ranking without a share found follow all that the others find.
+  const shared = { ...mix, shared: true };
+  const fused = fuseInputs(first.leading, rankings, RRF_K, shared);
   const seen = new Set(bestViewPerDocument(fused).map(documentOf));
-  if (first.done || seen.size >= q.limit) return fused;
-  const deep = await deepRankedLists(asked, rankings, fields, { pool, documents: q.limit }, first);
-  return [...fused, ...fuseInputs(deep.leading, rankings).filter((h) => !seen.has(documentOf(h)))];
+  if (seen.size >= q.limit) return fused;
+  const deep = first.done
+    ? first
+    : await deepRankedLists(asked, rankings, fields, { pool, documents: q.limit }, first);
+  for (const words of [shared, mix])
+    for (const hit of fuseInputs(deep.leading, rankings, RRF_K, words)) {
+      if (seen.has(documentOf(hit))) continue;
+      seen.add(documentOf(hit));
+      fused.push(hit);
+    }
+  return fused;
 }
 
 /**

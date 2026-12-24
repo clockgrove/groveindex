@@ -17,6 +17,8 @@ The server works within the memory the process may use: the container's memory l
 
 One document may take up to a 64th of that memory: 16 MiB in a 1 GB container. In a job it may never take more than 64 MiB. A larger one is refused with `payload_too_large`, whose `details.limit` names the limit in bytes, because reading a large text takes about ten times its size.
 
+The local models need room beside that. In a 6 GiB container with a small index, a server with all the default local models peaked at 3.4 GiB while it took files, four at once, and answered searches. That includes the separate process that parses the files, about 0.6 GiB. After it had transcribed recordings too, it peaked at 4.2 GiB. Give such a server 6 GiB, and more for a large index.
+
 Both settings take a positive integer of bytes. Anything else stops the start with `invalid_input`.
 
 Of the cache limit, three quarters go to the index cache and one quarter to the metadata cache. LanceDB's own defaults (6 GB and 1 GB) are not used. In a 6 GB container the caches get 1.5 GB and the bodies 768 MiB.
@@ -84,7 +86,7 @@ The copy is in the same form as the folder, and only GroveIndex reads it: downlo
 
 ## Logs
 
-The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
+The server writes one JSON object per line to stdout: one for each request, just before its response is sent, and one for each step of an ingest job. One more, `elsewhere`, comes at the start of a server that Cloudflare runs in [another region than asked](deploy.md#choose-a-region). Health probes and `/metrics` scrapes are not logged. `gidx serve` prints its address first. From the library, pass `log` to `startServer` to take the lines yourself.
 
 A line never holds query text, a document's id or content, a file name, or a credential. A collection the server does not have is left out, because its name is the caller's text.
 
@@ -107,7 +109,7 @@ A line never holds query text, a document's id or content, a file name, or a cre
 
 | Field               | On      | What it is                                                                                                                                                                               |
 | ------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `event`             | both    | `request` or `step`.                                                                                                                                                                     |
+| `event`             | both    | `request`, `step` or `elsewhere`.                                                                                                                                                        |
 | `requestId`         | request | A new id, also returned in the `X-Request-Id` response header.                                                                                                                           |
 | `tenant`            | both    | Always `default`.                                                                                                                                                                        |
 | `keyId`             | request | The API key's id.                                                                                                                                                                        |

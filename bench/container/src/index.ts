@@ -12,10 +12,19 @@ import {
 export interface DriverEnv {
   /** The server's Worker. */
   API: { fetch: typeof fetch };
-  /** The Durable Object that runs its container, to see whether it sleeps. */
+  /** The Durable Object that runs its container, with what server.js adds to it. */
   SERVER: {
-    getByName(name: string): { getState(): Promise<{ status: string }>; destroy(): Promise<void> };
+    getByName(
+      name: string,
+      options: { locationHint: string },
+    ): {
+      state(): Promise<object>;
+      machine(): Promise<string>;
+      kill(): Promise<void>;
+    };
   };
+  /** The area the server is asked for in. */
+  SERVER_LOCATION: string;
   /** What the runner must send to use this Worker. */
   BENCH_KEY: string;
   SIGNING_KEY_ID: string;
@@ -150,10 +159,14 @@ async function add(env: DriverEnv, id: string) {
   }
 }
 
+/** The first to name the server's object places it, so this asks as the template does. */
+const serverOf = (env: DriverEnv) =>
+  env.SERVER.getByName("server", { locationHint: env.SERVER_LOCATION });
+
 /** The container's state and what it, or Cloudflare for it, answers to a plain request. */
 async function condition(env: DriverEnv): Promise<string> {
-  const state = await env.SERVER.getByName("server")
-    .getState()
+  const state = await serverOf(env)
+    .state()
     .then(JSON.stringify, () => "unknown");
   const answer = await probe(env, "/readyz").then(
     async (r) => `${r.status} ${(await r.text()).slice(0, 500)}`,
@@ -182,11 +195,12 @@ export default {
     try {
       switch (pathname) {
         case "/kill":
-          // Cloudflare ends the container's process at once, as when its machine fails.
-          await env.SERVER.getByName("server").destroy();
+          await serverOf(env).kill();
           return Response.json({});
         case "/state":
-          return Response.json(await env.SERVER.getByName("server").getState());
+          return Response.json(await serverOf(env).state());
+        case "/machine":
+          return Response.json(await serverOf(env).machine());
         case "/warm":
           try {
             return Response.json(await warm(env));

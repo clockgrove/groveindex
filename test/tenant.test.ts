@@ -79,7 +79,7 @@ it("startServer builds one default tenant and enforces its request byte limit af
     await cleanup(dir);
   });
   const post = (body: string, key = bearer) =>
-    fetch(`${server.url}/v1/indexes/photos/describe`, {
+    fetch(`${server.url}/v1/collections/photos/describe`, {
       method: "POST",
       headers: { authorization: `Bearer ${key}` },
       body,

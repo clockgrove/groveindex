@@ -43,6 +43,35 @@ test("find returns a matched passage and includes the document only on request",
   ]);
 });
 
+test("the hits are the same at any limit and page by page, past each ranking's first 100 passages", async (t) => {
+  const index = await open(t, "pages");
+  const topics = ["lantern", "acorn", "harbour", "glacier", "orchard"];
+  await index.put(
+    Array.from({ length: 260 }, (_, i) => ({
+      id: `d${String(i).padStart(3, "0")}`,
+      // Every document its own length, so no two score the same.
+      markdown: `${topics[i % 5]} ${"lantern ".repeat(i % 7)}notes, part ${i}. ${"filler ".repeat(i)}`,
+    })),
+  );
+  const words = "lantern notes";
+  const ids = async (q: object) => (await index.find({ words, ...q })).hits.map((h) => h.id);
+  const all = await ids({ limit: 200 });
+  assert.equal(all.length, 200);
+  assert.equal(new Set(all).size, 200);
+  assert.deepEqual(await ids({ limit: 10 }), all.slice(0, 10));
+  assert.deepEqual(await ids({ limit: 20 }), all.slice(0, 20));
+  // Page by page through each ranking's first 100 passages and past them.
+  const paged: string[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const found = await index.find({ words, limit: 25, cursor });
+    paged.push(...found.hits.map((h) => h.id));
+    cursor = found.nextCursor;
+  }
+  assert.equal(new Set(paged).size, 125);
+  assert.deepEqual(paged.slice(0, 100), all.slice(0, 100));
+});
+
 test("find restricts signals by mode and applies an inclusive score floor", async (t) => {
   const index = await open(t, "books");
   await index.put([

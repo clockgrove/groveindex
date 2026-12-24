@@ -1,5 +1,6 @@
 import bgeJson from "./bge-manifest.json" with { type: "json" };
 import clapJson from "./clap-manifest.json" with { type: "json" };
+import type { MatchScale } from "./mix.ts";
 import manifestJson from "./model-manifest.json" with { type: "json" };
 import rerankerJson from "./reranker-manifest.json" with { type: "json" };
 import textJson from "./text-manifest.json" with { type: "json" };
@@ -27,6 +28,8 @@ export interface ModelManifest {
   /** The release that mirrors the files; absent when one is over the 2 GiB a release file may have. */
   mirrorBase?: string;
   files: ModelFile[];
+  /** A picture model's match scale, as published with its weights, and the factor on its odds. */
+  match?: MatchScale;
   /** Transformers.js dtype per ONNX part, such as `{ encoder_model: "fp32" }`; absent for the loader's default. */
   dtype?: Record<string, string>;
 }
