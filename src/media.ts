@@ -34,7 +34,7 @@ import { readOptions } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { ffmpegPathFor, missingPiece } from "./pieces.ts";
-import { inServer, neverStarted, runSandbox } from "./sandbox.ts";
+import { inServer, neverStarted, runSandbox, turn } from "./sandbox.ts";
 import { type LoadedDocument, type LoadedView, sha256Hex } from "./source.ts";
 
 export { mediaKind };
@@ -108,7 +108,7 @@ export function audioDecoders(o: FfmpegLookup = {}): DecoderStatus[] {
   ];
 }
 
-/** Runs FFmpeg in the parser sandbox, which sees only the input and the output folder. */
+/** Runs FFmpeg in the parser sandbox, which sees only the input and the output folder. It starts at once: `mediaDocument` waits for its turn. */
 export const sandboxRunner =
   (ffmpeg: string): FfmpegRunner =>
   async (job) => {
@@ -120,8 +120,10 @@ export const sandboxRunner =
       maxOutputBytes,
       timeoutMs,
       ...(signal && { signal }),
+      now: true,
       // The static build setup installs crashes on a transport stream if it loads the host's gconv modules.
-      env: { GCONV_PATH: "/nonexistent" },
+      // FFmpeg starts several threads for each processor, and glibc reserves 64 MiB for each thread.
+      env: { GCONV_PATH: "/nonexistent", MALLOC_ARENA_MAX: "2" },
     });
     return { code, stderr };
   };
@@ -212,7 +214,10 @@ export const viewSamples = (wav: Uint8Array): Promise<AudioSamples> =>
     });
   });
 
-/** The sound of an audio or video file, or of its first `maxS` seconds, as an audio view holds it. */
+/**
+ * The sound of an audio or video file, or of its first `maxS` seconds, as an audio view holds it. It
+ * takes no turn in a server: a search waits for it, and FFmpeg needs about 12 MiB for sound alone.
+ */
 export const soundOf = (
   bytes: Uint8Array,
   lookup: FfmpegLookup = {},
@@ -293,9 +298,12 @@ export async function mediaDocument(
   const read = mediaOptions(ffmpeg);
   const hash = (how: string) => sha256Hex(`${how}:${sha256Hex(bytes)}`);
   try {
-    const views = await reading(() =>
-      kind === "video" ? videoViews(source, read, options) : audioViews(source, read),
-    );
+    const decode = () =>
+      reading(() =>
+        kind === "video" ? videoViews(source, read, options) : audioViews(source, read),
+      );
+    // What FFmpeg wrote may be in memory too, so the turn lasts until it is read and deleted.
+    const views = await (inServer() ? turn(decode) : decode());
     return { bytes, sha256: hash(`${kind}${mediaVersion(kind, options, "")}`), views };
   } catch (error) {
     if (!(error instanceof GroveIndexError) || error.code !== "decode_failed") throw error;
