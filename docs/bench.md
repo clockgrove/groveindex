@@ -355,17 +355,43 @@ The bench indexes into GroveIndex's LanceDB store (`LanceStore`). It is LanceDB 
 
 ### Vector index
 
-From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. A search of the index compares every vector in it.
+From 10,000 vectors a space is searched through a [vector index](concepts.md#lancedb-indexes), which a store keeps in memory while it fits the cache, unlike the column. The index is LanceDB's `IVF_FLAT` with cosine distance and LanceDB's own settings: whole vectors, in groups of about 4,096.
 
-It was checked against comparing every vector on 2026-12-23, with 100,000 short texts, mostly image captions. 400 questions without a filter found the same 10 and the same 100. So did 150 questions, for their 10, with each of these filters: random ones that keep 50% to 0.1% of the texts, a topic, two topics, and a topic with a random one.
+A search reads the groups nearest the question (`searchEffort` 0.75, no limit on the groups read when those do not fill the answer). Under a filter that keeps less than half of the rows of the kinds searched, it reads every group, which compares every vector the filter keeps. What a filter keeps is counted first, and the count is kept until the next write.
 
-### Commits to a folder
+These settings were measured on 2026-12-23 against comparing every vector. The collection is 100,000 texts that people wrote about photos, from the COCO 2017 captions and Localized Narratives, embedded with `all-MiniLM-L6-v2` (384 numbers each). The 400 questions are other people's captions of the same photos. The index had 24 groups. It ran in a folder on a local disk, on a machine shared with other work, with 4 threads for each library.
 
-A folder store forces every commit to the disk before it returns, as [what saved means](concepts.md#what-saved-means) describes. In four runs on 2026-12-23, each with 100 commits of one row of 768 numbers, the median was 21 to 57 ms. It was 8 to 13 ms when LanceDB left the writing to the system, as it does by default.
+Without a filter, by how much of the index a search reads:
 
-A `put` of one short document into an index of 300 makes about 12 commits and updates the indexes, with some 240 sync calls in all. Its median rose from 0.56 to 1.9 seconds, and that of a `put` of 60 documents from 0.9 to 2.3 seconds, so send documents together. Searches took the same time.
+| `searchEffort` | Groups read | Same 10 | Same 100 | Median | 95th percentile | Processor time |
+| -------------- | ----------: | ------: | -------: | -----: | --------------: | -------------: |
+| 0.25           |   5.6 of 24 |  97.25% |   96.47% | 4.1 ms |          6.9 ms |         9.1 ms |
+| 0.5            |   9.2 of 24 |  99.25% |   98.94% | 5.8 ms |          9.0 ms |        12.7 ms |
+| 0.75           |  14.8 of 24 |  99.88% |   99.77% | 6.7 ms |          8.5 ms |        16.2 ms |
+| 0.9            |  20.3 of 24 |  99.92% |   99.95% | 8.3 ms |         10.1 ms |        20.4 ms |
+| 1              |    24 of 24 |    100% |     100% | 8.5 ms |         10.0 ms |        21.3 ms |
+| No index       |           – |    100% |        – |  56 ms |           62 ms |         196 ms |
 
-The machine was busy with other work, which slows every sync call. A disk that is slower to sync costs more, and a faster one less. To measure yours, set `TMPDIR` to a folder on it and run `node --test-name-pattern folder scripts/measure-commit.ts` from the repository root.
+0.5 is enough with 24 groups, but not with more of them, as a larger collection has. With the same texts in 97 groups it found 97.2% of the same 10 and in 390 groups 93.4%. 0.75 found 99.65% and 99.35% there, reading 32% and 18% of the vectors.
+
+With a filter, the same 10 at `searchEffort` 0.75. Reading every group found 100% for each.
+
+| Filter                 | Rows kept | Same 10 at 0.75 | A search reads |
+| ---------------------- | --------: | --------------: | -------------- |
+| All but one topic      |    95,595 |          99.80% | Nearest groups |
+| One kind of text       |    80,000 |          99.80% | Nearest groups |
+| Random half            |    50,000 |          99.78% | Nearest groups |
+| The other kind of text |    20,000 |          99.60% | Every group    |
+| Random tenth           |    10,000 |          99.75% | Every group    |
+| Three topics           |    10,180 |          97.22% | Every group    |
+| One topic              |     2,285 |          71.80% | Every group    |
+| Random thousandth      |       100 |          94.13% | Every group    |
+
+A topic is the texts with one word in them, so its matches lie together. A filter that matches fewer rows than a search asks for came back with rows that had no distance when only some groups were read (200 asked, 100 kept). Every row had one when every group was read.
+
+Skipping the index (`bypassVectorIndex`) is not the fast way to compare the rows of a filter: it took 54 to 56 ms whatever the filter kept, because it reads the column. It is used only for a filter on named ids or hashes, where 100 rows took 10 ms.
+
+Counting what a filter keeps took 2 to 5 ms. The index is 147 MB on disk, was built in 1.9 s, and the measuring process held 390 to 450 MB.
 
 ## Remote store round trip
 

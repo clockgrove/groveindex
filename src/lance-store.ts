@@ -282,6 +282,8 @@ const SEARCH_EFFORT = 0.75;
  * fewer a search reads every group, as the nearest rows left may lie in any of them.
  */
 const BROAD_FILTER = 0.5;
+/** The filters whose counts are kept between two writes. */
+const COUNTED_FILTERS = 1024;
 
 /** A smaller table of a bucket is read whole faster than through an index of ids. */
 const SCALAR_INDEX_ROWS = 1000;
@@ -1340,13 +1342,27 @@ export class LanceStore implements Store {
     return t.countRows(this.parts(where));
   }
 
+  /** What filters keep in the rows table as it is now, so one that is used again is counted once. */
+  private counted?: { version: number; rows: Map<string, Promise<number>> };
+
   /**
    * How much of a vector index a search reads: all of it under a filter that keeps few of the rows
    * of the kinds searched, which compares every vector the filter keeps.
    */
   private async searchEffort(t: Lance.Table, kinds: string | undefined, where: string) {
     if (where === (kinds ?? "")) return SEARCH_EFFORT;
-    const [kept, of] = await Promise.all([this.countParts(t, where), this.countParts(t, kinds)]);
+    const version = await t.version();
+    if (this.counted?.version !== version || this.counted.rows.size >= COUNTED_FILTERS)
+      this.counted = { version, rows: new Map() };
+    const { rows } = this.counted;
+    const count = (filter = "") => {
+      const found = rows.get(filter) ?? this.countParts(t, filter);
+      rows.set(filter, found);
+      // A count that failed is made again.
+      found.catch(() => rows.delete(filter));
+      return found;
+    };
+    const [kept, of] = await Promise.all([count(where), count(kinds)]);
     return kept < of * BROAD_FILTER ? 1 : SEARCH_EFFORT;
   }
 
