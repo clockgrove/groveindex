@@ -1,6 +1,6 @@
 # HTTP server
 
-> **Preview.** The server, its HTTP API, tokens and indexes in object storage can change in any minor release. See [versions](concepts.md#versions).
+[Versions](concepts.md#versions) says what a release can change.
 
 The API key selects the server's single tenant, `default`, for authenticated requests. The tenant owns the store root, blob source, caches, table handles and write queue. The URL names a collection. Neither the URL nor the body selects a tenant. The [GroveIndex client](library.md#the-groveindex-client) and `gidx --server` talk to it, and any HTTP client can.
 
@@ -114,7 +114,7 @@ The results are ranked together, as [`findAcross`](library.md#search-across-inde
 
 ## Read deadlines
 
-For `find`, `rank`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
+For `find`, `outliers`, `get`, `list`, `media`, `status`, `describe`, `pending`, `held-views`, `example-vector` and `warm`, put the optional `deadlineMs` in the POST body. For `GET /v1/collections` and `GET /v1/capabilities`, use the query string, for example `GET /v1/collections?deadlineMs=500`.
 
 The budget is a nonnegative integer in milliseconds. Zero expires immediately. If time runs out, the server returns HTTP 504 with code `deadline_exceeded` and no partial result.
 
@@ -151,7 +151,7 @@ Pass positive integers in `startServer`'s `queryCaps`, for example `queryCaps: {
 | `maxCollections`     |       8 | Collections per `find`                                                  |
 | `maxFilterTerms`     |      64 | Terms in `where` and `filter` together                                  |
 | `maxFilterValues`    |   10000 | Values in the `in` lists of a filter                                    |
-| `maxRankIds`         |    1000 | Ids in one `rank`                                                       |
+| `maxOutlierIds`      |    1000 | Ids in one `outliers`                                                   |
 | `maxConcurrentReads` |      16 | Reads in progress across the tenant's collections                       |
 
 The filter caps hold for every read that takes a filter. A query over any size or count cap returns HTTP 400 (`invalid_input`). A read arriving at the concurrency cap returns HTTP 429 (`quota_exceeded`) with `error.details.retryAfterMs` in milliseconds.
@@ -169,7 +169,7 @@ Each operation is `POST /v1/indexes/{collection}/{operation}` with a JSON body. 
 | `get`            | `{ id, where?, filter?, text? }`                     | Stored document or `null`                                                                    |
 | `list`           | `{ limit?, offset?, where?, filter? }`               | `{ documents, nextOffset? }`                                                                 |
 | `media`          | `{ sha256, filter? }`                                | Raw bytes from the blob source                                                               |
-| `rank`           | `{ ids, filter? }`                                   | `RankResult`                                                                                 |
+| `outliers`       | `{ ids, filter? }`                                   | `OutliersResult`                                                                             |
 | `status`         | `{ checkDrift? }`                                    | `IndexStatus`                                                                                |
 | `warm`           | `{ deadlineMs? }`                                    | `{}`                                                                                         |
 | `describe`       | `{}`                                                 | `IndexDescription`                                                                           |

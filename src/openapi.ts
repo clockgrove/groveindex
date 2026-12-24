@@ -29,7 +29,7 @@ const SUMMARIES: Record<Operation, string> = {
   "held-views": "Which view hashes the collection already holds",
   find: "Find documents by words, by examples or by filters",
   "example-vector": "The vector of an example in one space",
-  rank: "Order documents by distance from the rest",
+  outliers: "Order documents by distance from the rest",
   get: "Read one stored document",
   list: "Page through stored documents",
   media: "Read a document's media by its hash",

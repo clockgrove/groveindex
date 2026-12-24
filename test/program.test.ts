@@ -177,7 +177,7 @@ describe("a program that imports only groveindex", () => {
 
   it("ranks a set by distance, the odd one out first", async () => {
     const members = ["lantern", "garden", "rose", "bridge"];
-    const { ranking } = await index.rank({ ids: members });
+    const { ranking } = await index.outliers({ ids: members });
     assert.equal(ranking[0]?.id, "bridge");
     const embedder = new ScriptedEmbedder();
     const vectors = await embedder.embedImages(

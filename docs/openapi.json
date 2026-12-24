@@ -553,7 +553,7 @@
         }
       }
     },
-    "/v1/indexes/{collection}/rank": {
+    "/v1/indexes/{collection}/outliers": {
       "parameters": [
         {
           "name": "collection",
@@ -565,14 +565,14 @@
         }
       ],
       "post": {
-        "operationId": "rank",
+        "operationId": "outliers",
         "summary": "Order documents by distance from the rest",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RankRequest"
+                "$ref": "#/components/schemas/OutliersRequest"
               }
             }
           }
@@ -583,7 +583,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RankAnswer"
+                  "$ref": "#/components/schemas/OutliersAnswer"
                 }
               }
             }
@@ -4100,7 +4100,7 @@
         "required": ["example"],
         "additionalProperties": false
       },
-      "RankAnswer": {
+      "OutliersAnswer": {
         "type": "object",
         "properties": {
           "members": {
@@ -4126,7 +4126,7 @@
         },
         "required": ["members", "ranking"]
       },
-      "RankRequest": {
+      "OutliersRequest": {
         "type": "object",
         "properties": {
           "ids": {

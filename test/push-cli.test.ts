@@ -317,7 +317,7 @@ suite("gidx put and remove against a remote index", async (dir) => {
     host: "127.0.0.1",
   });
   return {
-    args: ["--server", server.url, "--key-env", KEY_VAR],
+    args: ["--server", server.url, "--server-key-env", KEY_VAR],
     stop: async () => {
       await server.close();
       local.close();

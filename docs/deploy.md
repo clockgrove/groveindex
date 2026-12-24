@@ -28,7 +28,7 @@ Every flag of [`gidx serve`](cli.md#gidx-serve) is also read from a variable: `G
 | `GROVEINDEX_CONFIG_JSON`                               | yes    | The [keys and signing keys](access.md), and your own [fields](server.md#declare-fields)  |
 | `GROVEINDEX_EMBEDDER`                                  | no     | A hosted embedder in place of the local models, `<route>/<vendor>/<model>`               |
 | `GROVEINDEX_EMBEDDER_KEY`                              | yes    | Its key                                                                                  |
-| `GROVEINDEX_DIMENSION`                                 | no     | Its vector length, for a model GroveIndex does not know                                  |
+| `GROVEINDEX_EMBEDDER_DIMENSION`                        | no     | Its vector length, for a model GroveIndex does not know                                  |
 | `GROVEINDEX_SPACE`, `GROVEINDEX_SPACE_KEY`             | key    | A second, text space from a hosted embedder, and its key                                 |
 | `GROVEINDEX_RERANKER`, `GROVEINDEX_RERANKER_KEY`       | key    | `bundled`, `none`, or a [hosted reranker](models.md#hosted-rerankers), and its key       |
 | `GROVEINDEX_EMBED_WORDS`                               | no     | `false` stops a search from sending its words to a hosted embedder                       |
@@ -88,7 +88,7 @@ Every setting above is a variable in `wrangler.jsonc`, and every secret is liste
 
 ```sh
 npm install
-npx wrangler r2 bucket create groveindex --location enam   # see "Choose a region"
+npx wrangler r2 bucket create groveindex --location wnam   # see "Choose a region"
 cp .dev.vars.example secrets.env   # then fill it in
 npx wrangler deploy --secrets-file secrets.env
 ```
@@ -99,19 +99,19 @@ The Worker checks the key or token of every request before it passes it on, so o
 
 ### Choose a region
 
-Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names eastern North America. For another region, change both before the first deploy:
+Each search and each write makes many requests to the bucket, so run the Container in the bucket's region. The template names western North America. Run what calls the server there too, since each search also travels between the two. For another region, change both before the first deploy:
 
 | Region                | Bucket's `--location` | Container's `regions` |
 | --------------------- | --------------------- | --------------------- |
-| Eastern North America | `enam`                | `["ENAM"]`            |
 | Western North America | `wnam`                | `["WNAM"]`            |
+| Eastern North America | `enam`                | `["ENAM"]`            |
 | Western Europe        | `weur`                | `["WEUR"]`            |
 | Eastern Europe        | `eeur`                | `["EEUR"]`            |
 | Asia-Pacific          | `apac`                | `["APAC"]`            |
 
 `regions` is under `constraints` in `wrangler.jsonc`. A bucket keeps the region it was created in, and Cloudflare takes `--location` as a wish. To see where it is, run `npx wrangler r2 bucket info groveindex`.
 
-Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size.
+Cloudflare chooses the place inside the region. In eastern North America, the median time of one read from the bucket was about 40 to 95 ms, depending on the city the Container ran in and on its size. A Container that slept may start in another city. To see where it runs, take its id from `npx wrangler containers list` and run `npx wrangler containers instances <id>`. The time of its reads is `groveindex_store_request_duration_seconds` in its [metrics](operations.md#metrics), and a search waits for two in a row or more.
 
 ### With the button
 
