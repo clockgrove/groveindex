@@ -52,7 +52,13 @@ const area = await bucketArea(bucket, wanted, ask, located).catch((error: Error)
 console.log(`The bucket "${bucket}" is in ${area}, so the server is asked for there.`);
 if (wanted && wanted !== area) console.log(`SERVER_LOCATION names ${wanted}. It is not followed.`);
 const { status } = wrangler(
-  ["deploy", "--var", `SERVER_LOCATION:${area}`, ...process.argv.slice(2)],
+  [
+    "deploy",
+    ...["--var", `SERVER_LOCATION:${area}`],
+    // The settings a Durable Object may keep. It counts every other value as a secret.
+    ...["--var", `OPEN_SETTINGS:${Object.keys(vars)}`],
+    ...process.argv.slice(2),
+  ],
   false,
 );
 process.exitCode = status ?? 1;

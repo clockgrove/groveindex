@@ -12,7 +12,7 @@ import {
 export interface DriverEnv {
   /** The server's Worker. */
   API: { fetch: typeof fetch };
-  /** The Durable Object that runs its container, with what server.js adds to it. */
+  /** The two Durable Objects that run its container, with what server.js adds to them. */
   SERVER: {
     getByName(
       name: string,
@@ -22,6 +22,13 @@ export interface DriverEnv {
       machine(): Promise<string>;
       kill(): Promise<void>;
     };
+  };
+  /** The one that decides which of them serves. */
+  ROUTER: {
+    getByName(
+      name: string,
+      options: { locationHint: string },
+    ): { serving(): Promise<string>; route(): Promise<object | undefined>; lose(): Promise<void> };
   };
   /** The area the server is asked for in. */
   SERVER_LOCATION: string;
@@ -159,14 +166,17 @@ async function add(env: DriverEnv, id: string) {
   }
 }
 
-/** The first to name the server's object places it, so this asks as the template does. */
-const serverOf = (env: DriverEnv) =>
-  env.SERVER.getByName("server", { locationHint: env.SERVER_LOCATION });
+/** The first to name an object places it, so this asks as the template does. */
+const near = (env: DriverEnv) => ({ locationHint: env.SERVER_LOCATION });
+const routerOf = (env: DriverEnv) => env.ROUTER.getByName("router", near(env));
+const slotOf = (env: DriverEnv, slot: string) => env.SERVER.getByName(slot, near(env));
+/** The one that serves. */
+const serverOf = async (env: DriverEnv) => slotOf(env, await routerOf(env).serving());
 
 /** The container's state and what it, or Cloudflare for it, answers to a plain request. */
 async function condition(env: DriverEnv): Promise<string> {
   const state = await serverOf(env)
-    .state()
+    .then((server) => server.state())
     .then(JSON.stringify, () => "unknown");
   const answer = await probe(env, "/readyz").then(
     async (r) => `${r.status} ${(await r.text()).slice(0, 500)}`,
@@ -195,12 +205,23 @@ export default {
     try {
       switch (pathname) {
         case "/kill":
-          await serverOf(env).kill();
+          await (await serverOf(env)).kill();
           return Response.json({});
+        case "/route":
+          return Response.json((await routerOf(env).route()) ?? null);
+        case "/lose":
+          await routerOf(env)
+            .lose()
+            .catch(() => {});
+          return Response.json({});
+        case "/slot":
+          return Response.json(
+            await slotOf(env, ((await request.json()) as { slot: string }).slot).state(),
+          );
         case "/state":
-          return Response.json(await serverOf(env).state());
+          return Response.json(await (await serverOf(env)).state());
         case "/machine":
-          return Response.json(await serverOf(env).machine());
+          return Response.json(await (await serverOf(env)).machine());
         case "/warm":
           try {
             return Response.json(await warm(env));

@@ -1,5 +1,5 @@
 {
-  // A GroveIndex server: this Worker, one Durable Object, and one Container behind it.
+  // A GroveIndex server: this Worker, and a Container behind it that a Durable Object runs.
   // Settings are here; secrets are in .dev.vars.example.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "groveindex",
@@ -8,7 +8,8 @@
   "observability": { "enabled": true },
   // Picks the image: slim when GROVEINDEX_EMBEDDER names a hosted embedder, else full.
   "build": { "command": "node select-image.ts" },
-  // Starts the server after a deploy, and has it looked after should its Durable Object's alarm be lost.
+  // Starts the server after a deploy, begins an update, and has the server looked after should its
+  // Durable Object's alarm be lost.
   "triggers": { "crons": ["* * * * *"] },
   "containers": [
     {
@@ -20,11 +21,18 @@
     }
   ],
   "durable_objects": {
-    "bindings": [{ "name": "SERVER", "class_name": "GroveIndexServer" }],
-    // The Durable Object never rests, so by default it would run the old code for 5 minutes more.
+    "bindings": [
+      // Two objects, each with a Container of its own: the one that serves, and during an update the next.
+      { "name": "SERVER", "class_name": "GroveIndexServer" },
+      // Decides which of the two serves.
+      { "name": "ROUTER", "class_name": "Router" }
+    ],
+    // The object that serves never rests, so by default it would run the old code for 5 minutes more.
     "code_update_strategy": { "mode": "immediate" }
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroveIndexServer"] }],
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GroveIndexServer", "Router"] }],
+  // Tells one deploy from the next, so that an update that failed can be tried again.
+  "version_metadata": { "binding": "DEPLOY" },
   // `npm run deploy` makes it near SERVER_LOCATION if it is missing, and asks for the server in the
   // area it is in. The Container reaches it by its S3 address, below.
   "r2_buckets": [{ "binding": "INDEX", "bucket_name": "groveindex" }],

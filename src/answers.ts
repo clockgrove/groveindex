@@ -254,6 +254,12 @@ export const ANSWERS = {
           .string()
           .optional()
           .describe("The region it was asked to run in, only when it runs in another."),
+        failedUpdate: z
+          .string()
+          .optional()
+          .describe(
+            "When an update failed: its server was not ready in time, and this older one goes on.",
+          ),
       })
       .optional(),
     decoders: z.array(metadata).optional(),

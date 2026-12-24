@@ -656,6 +656,8 @@ export interface ServerRun {
   location?: string;
   /** The region it was asked to run in, only when it runs in another. */
   wantedRegion?: string;
+  /** When an update failed that the server goes on without, on Cloudflare. */
+  failedUpdate?: string;
 }
 
 export interface IndexStatus {

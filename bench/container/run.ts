@@ -8,16 +8,16 @@
  * requests that long. `--region WNAM` is where `--awake` makes its bucket. The server runs where its bucket is.
  * The images must be built (`node scripts/image.ts`) and the collections there (build.ts).
  */
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, execFile, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { GroveIndexClient } from "../../src/client.ts";
 import { packageVersion } from "../../src/version.ts";
 import { prepare } from "./account.ts";
-import { awake, type State, started } from "./awake.ts";
+import { awake, type Route, type State, started } from "./awake.ts";
 import { bucketAt, counted, soak, verdict, watched } from "./soak.ts";
 import { tableVector } from "./table-vector.ts";
 import { DOCUMENTS, HOSTED, type Image, prefixOf } from "./build.ts";
@@ -130,12 +130,13 @@ export function serverConfig(
   return config;
 }
 
+/** Without the addresses of the account's Workers, which name it. */
+const unnamed = (said: string) => said.replaceAll(/[\w.-]+\.workers\.dev/g, "a Worker");
+
 function run(cwd: string, command: string, args: string[], input?: string): string {
   const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: "utf8", input });
   if (status !== 0) {
-    // An address of the account's names it.
-    const said = `${stdout}\n${stderr}`.replaceAll(/[\w.-]+\.workers\.dev/g, "a Worker");
-    throw new Error(`${command} ${args[0]} failed:\n${said}`);
+    throw new Error(unnamed(`${command} ${args[0]} failed:\n${stdout}\n${stderr}`));
   }
   return stdout;
 }
@@ -353,7 +354,10 @@ async function main() {
       vars: { SERVER_LOCATION: (await bucketPlace()).toLowerCase() },
       services: [{ binding: "API", service: SERVER }],
       durable_objects: {
-        bindings: [{ name: "SERVER", class_name: "GroveIndexServer", script_name: SERVER }],
+        bindings: [
+          { name: "SERVER", class_name: "GroveIndexServer", script_name: SERVER },
+          { name: "ROUTER", class_name: "Router", script_name: SERVER },
+        ],
       },
     };
     const keys = {
@@ -375,12 +379,19 @@ async function main() {
     follow();
   }
 
-  /** Deploys the server as it is with these variables over the ones before. */
-  async function update(vars: Record<string, unknown>) {
+  /** Deploys the server as it is with these variables over the ones before, while others go on. */
+  async function update(vars: Record<string, unknown>, image?: string) {
     const config = JSON.parse(await readFile(join(dir, "wrangler.jsonc"), "utf8"));
     Object.assign(config.vars, vars);
     await writeFile(join(dir, "wrangler.jsonc"), JSON.stringify(config));
-    deployServer();
+    if (image) await appendFile(join(dir, "Dockerfile"), `LABEL bench=${image}\n`);
+    await new Promise<void>((resolve, reject) => {
+      const args = ["deploy.ts", "--secrets-file", "secrets.json"];
+      execFile(process.execPath, args, { cwd: dir }, (error, stdout, stderr) => {
+        if (!error) return resolve();
+        reject(new Error(unnamed(`The deploy failed:\n${stdout}\n${stderr}`)));
+      });
+    });
   }
 
   /** The caller answers a little after its first deploy, and a new size replaces the old container. */
@@ -561,6 +572,9 @@ async function main() {
             client,
             kill: () => call("/kill"),
             state: () => call<State>("/state"),
+            slot: (slot) => call<State>("/slot", { slot }),
+            route: () => call<Route>("/route"),
+            lose: () => call("/lose"),
             machine: () => call<string>("/machine"),
             ready,
             update,

@@ -83,13 +83,17 @@ function machine(t: TestContext) {
           setAlarm: async (at) => {
             m.alarm = at;
           },
+          deleteAlarm: async () => {
+            m.alarm = null;
+          },
           kv: {
             get: <T>(key: string) => kept.get(key) as T | undefined,
             put: (key, value) => void kept.set(key, value),
+            delete: (key) => void kept.delete(key),
           },
         },
       },
-      async () => ({
+      () => ({
         version: m.version,
         stopMs: 20_000,
         options: (restarts) => ({ restarts }),
@@ -146,13 +150,12 @@ test("a server that fails at once is not started in a fast loop, whatever is ask
   const gaps = m.starts.slice(1).map(({ at }, i) => (at - m.starts[i]!.at) / 1000);
   assert.deepEqual(gaps.slice(0, 7), [2, 4, 8, 16, 32, 60, 60]);
   assert.ok(gaps.slice(5).every((gap) => gap === 60));
-  // A deploy that repairs it does not wait, and is no restart.
-  const { restarts } = m.starts.at(-1)!;
+  // A version that repairs it does not wait, and its restarts are counted from nothing.
   Object.assign(m, { broken: false, version: "b" });
   await m.keeper.wake();
   await m.pass(1_000);
   const { length } = m.starts;
-  assert.equal(m.starts.at(-1)?.restarts, restarts);
+  assert.equal(m.starts.at(-1)?.restarts, 0);
   await m.pass(20 * MINUTE);
   assert.equal(m.starts.length, length, "it stays up once it can");
   // It has been up for long, so its next end is a first one again.
