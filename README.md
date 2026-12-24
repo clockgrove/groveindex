@@ -466,13 +466,13 @@ signals: words-image, words-audio, words-text, words-fulltext, example
 narrowed by filters (where)
         |
         v
-Reciprocal Rank Fusion (k = 60)
+words mixed by score, examples by rank
         |
         v
 hits, each with the moment that matched
 ```
 
-A document is cut into views, and each view is embedded once. A query ranks the views by each signal, and Reciprocal Rank Fusion merges each input's rankings into one list. A query with several inputs (its words and each example) fuses those lists again with equal weight. [Concepts](docs/concepts.md) explains how a search ranks.
+A document is cut into views, and each view is embedded once. A query ranks the views by each signal. The words' rankings mix by their scores: full text counts as much as its best passage holds of the query's rare words, and the vectors count for the rest. An example's rankings merge by Reciprocal Rank Fusion, and a query with several inputs (its words and each example) fuses their lists by rank with equal weight. [Concepts](docs/concepts.md) explains how a search ranks.
 
 ## Models and requirements
 

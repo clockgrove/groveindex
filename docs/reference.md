@@ -149,6 +149,8 @@ interface LocalIndexOptions {
   embedWords?: boolean;
   /** Further spaces, each its own embedder; ids are distinct. */
   spaces?: Embedder[];
+  /** The factor on the picture model's match odds in a words query's mix; the model's own when absent. A library of mostly pictures may raise it. */
+  pictureOdds?: number;
   /** Rescore the leading fused documents for local words-only queries. */
   reranker?: Reranker;
   /** Transcribes the audio of changed documents into transcript views. */
@@ -2465,6 +2467,8 @@ interface ModelManifest {
   /** The release that mirrors the files; absent when one is over the 2 GiB a release file may have. */
   mirrorBase?: string;
   files: ModelFile[];
+  /** A picture model's match scale, as published with its weights, and the factor on its odds. */
+  match?: MatchScale;
   /** Transformers.js dtype per ONNX part, such as `{ encoder_model: "fp32" }`; absent for the loader's default. */
   dtype?: Record<string, string>;
 }
