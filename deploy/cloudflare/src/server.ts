@@ -104,8 +104,14 @@ export class GroveIndexServer extends DurableObject<Env> implements Server {
     return this.ctx.storage.kv.get<Plan>("plan");
   }
 
-  override alarm(): Promise<void> {
-    return this.#keeper.alarm();
+  override async alarm(): Promise<void> {
+    // Begins the update that a deploy asked for. Cloudflare can take 15 minutes after a deploy to run
+    // the cron trigger, and this alarm goes on. Not awaited: the look comes back to this slot.
+    if (this.#plan)
+      router(this.env)
+        .look()
+        .catch(() => {});
+    await this.#keeper.alarm();
   }
 
   async place(): Promise<string | undefined> {
