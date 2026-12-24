@@ -57,6 +57,10 @@ jobs:
           GROVEINDEX_TEST_PROOFS: ${{ startsWith(matrix.os, 'ubuntu') && '1' || '' }}
         run: corepack pnpm test:part ${{ matrix.part }} "test/**/*.test.ts"
 
+      - name: Read video and audio with the pinned FFmpeg
+        if: matrix.part == '1/3'
+        run: node scripts/prove-pinned-ffmpeg.ts
+
   newest-sdks:
     name: newest hosted SDKs
     if: github.workflow == 'Release suite' # skipped when the release workflow calls this one

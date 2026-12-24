@@ -75,7 +75,7 @@ test("generated configuration authorizes by route and collection before parsing"
   }
   for (const op of [
     "find",
-    "rank",
+    "outliers",
     "get",
     "list",
     "media",
@@ -92,7 +92,7 @@ test("generated configuration authorizes by route and collection before parsing"
     "jobs/status",
   ]) {
     const path = "/v1/indexes/one/" + op;
-    const row = ["find", "rank", "get", "list", "media"].includes(op);
+    const row = ["find", "outliers", "get", "list", "media"].includes(op);
     const metadata = ["describe", "status", "warm", "example-vector"].includes(op);
     const valid = op.startsWith("jobs") ? 404 : 400;
     assert.equal(await request(filtered.secret, path, "{"), row ? 400 : 403, op);
@@ -244,7 +244,7 @@ test("ANDed filters hide ids, URIs and hashes exactly as before insertion", asyn
   const sha256 = sha256Hex("hidden");
   async function probes() {
     return Promise.all([
-      request("rank", { ids: ["visible", "hidden"] }),
+      request("outliers", { ids: ["visible", "hidden"] }),
       request("get", { id: "hidden" }),
       request("media", { sha256 }),
       ...[{ id: "hidden" }, { uri: "doc://hidden" }, { sha256 }].map((like) =>

@@ -1,15 +1,32 @@
-import { createHash } from "node:crypto";
+import { hash } from "node:crypto";
+import { setImmediate } from "node:timers/promises";
 import type { AudioInput, AudioSamples, Transcriber, Transcript } from "./transcriber.ts";
 import { viewSamples } from "./media.ts";
 import { normalize, type Embedder, type EmbedderInput } from "./embedder.ts";
 
-function hashedVector(seed: string, dimension: number, weight: number, into: Float32Array): void {
-  const h = createHash("sha256").update(seed).digest();
-  const i = h.readUInt32BE(0) % dimension;
-  const j = h.readUInt32BE(4) % dimension;
-  into[i] = (into[i] as number) + weight;
-  into[j] = (into[j] as number) - weight / 2;
+/** How many words are hashed before the process may answer others: a few milliseconds of work. */
+const WORDS_A_TURN = 1000;
+
+/** A unit vector for each text, as a bag of hashed words. */
+async function wordVectors(texts: string[], dimension: number): Promise<Float32Array[]> {
+  const vectors: Float32Array[] = [];
+  let words = 0;
+  for (const text of texts) {
+    const v = new Float32Array(dimension);
+    for (const [w] of text.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
+      if (++words % WORDS_A_TURN === 0) await setImmediate();
+      const h = hash("sha256", w, "buffer");
+      const i = h.readUInt32BE(0) % dimension;
+      const j = h.readUInt32BE(4) % dimension;
+      v[i] = (v[i] as number) + 1;
+      v[j] = (v[j] as number) - 1 / 2;
+    }
+    vectors.push(normalize(v));
+  }
+  return vectors;
 }
+
+const utf8 = (bytes: Uint8Array) => Buffer.from(bytes).toString("utf8");
 
 /**
  * A deterministic embedder for offline tests. Text becomes a bag of hashed words, so texts that
@@ -41,23 +58,15 @@ export class ScriptedEmbedder implements Embedder {
   }
 
   async embedImages(images: Uint8Array[]): Promise<Float32Array[]> {
-    return images.map((b) => this.embedText(Buffer.from(b).toString("utf8")));
+    return wordVectors(images.map(utf8), this.dimension);
   }
 
   async embedVideo(clips: Uint8Array[]): Promise<Float32Array[]> {
-    return clips.map((b) => this.embedText(Buffer.from(b).toString("utf8")));
-  }
-
-  private embedText(text: string): Float32Array {
-    const v = new Float32Array(this.dimension);
-    for (const w of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
-      hashedVector(w, this.dimension, 1, v);
-    }
-    return normalize(v);
+    return wordVectors(clips.map(utf8), this.dimension);
   }
 
   async embedTexts(texts: string[]): Promise<Float32Array[]> {
-    return texts.map((t) => this.embedText(t));
+    return wordVectors(texts, this.dimension);
   }
 }
 
@@ -76,20 +85,12 @@ export class ScriptedAudioEmbedder implements Embedder {
     if (options.paid !== undefined) this.paid = options.paid;
   }
 
-  private embedText(text: string): Float32Array {
-    const v = new Float32Array(this.dimension);
-    for (const w of text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) {
-      hashedVector(w, this.dimension, 1, v);
-    }
-    return normalize(v);
-  }
-
   async embedTexts(texts: string[]): Promise<Float32Array[]> {
-    return texts.map((t) => this.embedText(t));
+    return wordVectors(texts, this.dimension);
   }
 
   async embedAudio(clips: Uint8Array[]): Promise<Float32Array[]> {
-    return Promise.all(clips.map(async (b) => this.embedText(await heardText(b))));
+    return wordVectors(await Promise.all(clips.map(heardText)), this.dimension);
   }
 }
 

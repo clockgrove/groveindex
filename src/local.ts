@@ -46,8 +46,8 @@ import type {
   IndexStatus,
   PendingResult,
   Price,
-  RankRequest,
-  RankResult,
+  OutliersRequest,
+  OutliersResult,
   Signal,
   SignalName,
   SyncContent,
@@ -234,7 +234,7 @@ function reportsDamage(index: LocalIndex): LocalIndex {
     "put",
     "patch",
     "remove",
-    "rank",
+    "outliers",
     "status",
     "warm",
     "localPaths",
@@ -1795,7 +1795,7 @@ export class LocalIndex implements Index {
     }
   }
 
-  async rank(req: RankRequest): Promise<RankResult> {
+  async outliers(req: OutliersRequest): Promise<OutliersResult> {
     return withDeadline(req, async () => {
       const r = await outliers([this.engine], req.ids, await this.storeTerms(req));
       return {

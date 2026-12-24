@@ -212,7 +212,7 @@ it("describes each answer in full", async (t) => {
     "held-views": { views: [sha256] },
     find: { words: "red lantern" },
     "example-vector": { example: { id: "one-shown" } },
-    rank: { ids: ["one-shown", "one-hidden"] },
+    outliers: { ids: ["one-shown", "one-hidden"] },
     get: { id: "one-shown" },
     list: { limit: 1 },
     put: { documents: { id: "note", markdown: NOTE, fields: { state: "shown" } } },

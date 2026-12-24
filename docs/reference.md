@@ -39,7 +39,7 @@ class GroveIndexClient implements Index {
       filter?: FilterTerm[];
     },
   ): Promise<number[] | null>;
-  rank(request: RankRequest): Promise<RankResult>;
+  outliers(request: OutliersRequest): Promise<OutliersResult>;
   sync(request: SyncRequest): Promise<SyncResult>;
 }
 ```
@@ -310,7 +310,7 @@ function waitForJob(
 interface BaselinePiece {
   /** Present with its pinned size; not hashed. */
   installed: boolean;
-  /** The pinned version. */
+  /** The pinned version, or `not pinned` for an FFmpeg the caller names. */
   version: string;
   /** Pinned size on disk once installed. */
   bytes: number;
@@ -660,7 +660,7 @@ interface Index {
     },
   ): Promise<number[] | null>;
   /** Every listed document ranked by its stored vector, most distant first, uncut; an unindexed id is skipped. */
-  rank(request: RankRequest): Promise<RankResult>;
+  outliers(request: OutliersRequest): Promise<OutliersResult>;
   status(options?: StatusOptions): Promise<IndexStatus>;
   /** Indexes documents under their own ids, replacing any pushed under the same id; unchanged ones are not rewritten. */
   put(documents: PutDocument | PutDocument[], options?: PutOptions): Promise<PutResult>;
@@ -905,6 +905,27 @@ interface MissingConverter {
 }
 ```
 
+### OutliersRequest
+
+```ts
+interface OutliersRequest extends ReadOptions {
+  filter?: FilterTerm[];
+  ids: string[];
+}
+```
+
+### OutliersResult
+
+```ts
+interface OutliersResult {
+  members: number;
+  ranking: {
+    id: string;
+    distance: number;
+  }[];
+}
+```
+
 ### Passage
 
 ```ts
@@ -1045,27 +1066,6 @@ interface PutWritten {
 /** A write an ingest job does: the job to wait for. */
 interface Queued {
   job: string;
-}
-```
-
-### RankRequest
-
-```ts
-interface RankRequest extends ReadOptions {
-  filter?: FilterTerm[];
-  ids: string[];
-}
-```
-
-### RankResult
-
-```ts
-interface RankResult {
-  members: number;
-  ranking: {
-    id: string;
-    distance: number;
-  }[];
 }
 ```
 
@@ -1789,13 +1789,6 @@ type ViewKind = "image" | "audio" | "video" | "transcript" | "text";
 
 ## Folders and the state folder
 
-### defaultModelsDir
-
-```ts
-/** The models folder, where `gidx setup` installs the baseline: GROVEINDEX_MODELS, else `<state>/models`. */
-function defaultModelsDir(env?: NodeJS.ProcessEnv): string;
-```
-
 ### defaultStateDir
 
 ```ts
@@ -1891,7 +1884,7 @@ interface SurfaceOptions {
   /** A GroveIndex server's URL; the index is local when absent. */
   server?: string;
   /** The environment variable holding the server's API key. */
-  keyEnv?: string;
+  serverKeyEnv?: string;
   models?: string;
   /** GroveIndex's state directory: the feed cache, web captures and the browser choice; see `defaultStateDir`. */
   state?: string;
@@ -3514,13 +3507,6 @@ const WEB_FIELDS: Fields;
 const WEB_ORIGIN = "web";
 ```
 
-### pageTiles
-
-```ts
-/** The full-page PNG cut top to bottom into tiles of `height` pixels (the last may be shorter), at most `max`; each a PNG. */
-function pageTiles(fullPage: Uint8Array, height: number, max?: number): Uint8Array[];
-```
-
 ### playwrightCapture
 
 ```ts
@@ -3739,13 +3725,6 @@ const SITE_LICENCES: readonly ["unsplash", "pexels", "pixabay"];
 function commonsProvider(o?: CommonsOptions): PublicProvider;
 ```
 
-### credentialMissing
-
-```ts
-/** The error for a named provider whose API key is not set. */
-function credentialMissing(provider: string, variable: string): GroveIndexError;
-```
-
 ### fusePublic
 
 ```ts
@@ -3758,13 +3737,6 @@ function fusePublic(indexHits: IndexHit[], publicHits: PublicHit[], limit?: numb
 ```ts
 /** True for a known licence code, a site licence or "unknown". */
 const isLicence: (s: string) => s is PublicLicence;
-```
-
-### mediaOf
-
-```ts
-/** The kinds of media a provider searches. */
-const mediaOf: (p: PublicProvider) => readonly PublicMedia[];
 ```
 
 ### normaliseLicence
@@ -3814,13 +3786,6 @@ function providerFetch(
 ```ts
 /** Every provider GroveIndex knows. Keyed and paid ones are called only when named. */
 function publicProviders(o?: { env?: NodeJS.ProcessEnv }): PublicProvider[];
-```
-
-### requireCredential
-
-```ts
-/** Throws credentialMissing when the provider is keyed and its key is absent. */
-function requireCredential(p: PublicProvider): void;
 ```
 
 ### savePublic
@@ -4309,8 +4274,8 @@ interface QueryCaps {
   maxFilterTerms: number;
   /** Values in the `in` lists of one request's filter. */
   maxFilterValues: number;
-  /** Ids one `rank` compares. */
-  maxRankIds: number;
+  /** Ids one `outliers` compares. */
+  maxOutlierIds: number;
   maxConcurrentReads: number;
 }
 ```
