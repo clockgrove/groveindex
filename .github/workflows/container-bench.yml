@@ -36,10 +36,17 @@ on:
       remove_only:
         type: boolean
         default: false
+    secrets:
+      BENCH_CLOUDFLARE_API_TOKEN:
+        required: true
+      BENCH_CLOUDFLARE_ACCOUNT_ID:
+        required: true
+      BENCH_CLOUDFLARE_GATEWAY_ID:
+        required: true
   workflow_dispatch:
     inputs:
       name:
-        description: What its Workers are called, so that runs side by side leave each other alone
+        description: What its Workers are called. With remove_only the whole name, groveindex-<name>-<run id>
         default: ""
       short:
         description: Fewer searches and kills, to try the run itself
@@ -54,7 +61,7 @@ on:
         options: [full slim, full, slim]
         default: full slim
       remove_only:
-        description: Only remove what an earlier run left deployed
+        description: Only remove what an earlier run left, by its name
         type: boolean
         default: false
       storage_only:
@@ -79,7 +86,7 @@ on:
         type: boolean
         default: false
       region:
-        description: Keep the container in this region of Cloudflare
+        description: Keep the container in this region of Cloudflare. The run stops if its bucket is in another
         type: choice
         options: [WNAM, ENAM, WEUR, EEUR, APAC, any]
         default: WNAM
@@ -147,7 +154,7 @@ jobs:
       SHORT: ${{ inputs.short && '--short --queries 40 --wakes 1' || '' }}
       REGION: ${{ inputs.region != 'any' && inputs.region || '' }}
       # The full image needs no gateway.
-      IMAGES: ${{ inputs.storage_only && 'full' || inputs.images }}
+      IMAGES: ${{ (inputs.storage_only || inputs.remove_only) && 'full' || inputs.images }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
@@ -167,18 +174,23 @@ jobs:
       - name: Install the locked dependencies
         run: corepack pnpm install --frozen-lockfile
 
+      - name: Ask for the name to remove
+        if: ${{ inputs.remove_only && !inputs.name }}
+        run: |
+          echo "::error::Give the whole name of what is left, groveindex-<name>-<run id>."
+          exit 1
+
+      - name: Prepare the account and its bucket
+        run: node bench/container/account.ts
+
       - name: Remove what an earlier run left
         if: ${{ inputs.remove_only }}
         run: node bench/container/run.ts --remove
 
-      - name: Prepare the account and its bucket
-        if: ${{ !inputs.remove_only }}
-        run: node bench/container/account.ts
-
       - name: Look for removed documents in every object, and time writes
         if: ${{ inputs.storage_only }}
         env:
-          BENCH_REMOTE_PREFIX: storage-check/${{ github.run_id }}-${{ github.run_attempt }}
+          BENCH_REMOTE_PREFIX: groveindex-bench/proof-${{ env.BENCH_NAME }}
           AWS_DEFAULT_REGION: auto
         shell: bash
         run: |
@@ -226,21 +238,23 @@ jobs:
 
       - name: Measure each container size
         if: ${{ !inputs.remove_only && !inputs.storage_only && !inputs.proof && inputs.soak_minutes == '0' }}
+        timeout-minutes: 180
         env:
           SIZE: ${{ inputs.size }}
         run: node bench/container/run.ts $SHORT ${REGION:+--region "$REGION"} --images "$IMAGES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
       - name: Check a deployed server
         if: ${{ !inputs.remove_only && !inputs.storage_only && (inputs.proof || inputs.soak_minutes != '0') }}
+        timeout-minutes: ${{ inputs.soak_minutes == '0' && 120 || 350 }}
         env:
           PROOF: ${{ inputs.proof && '--proof' || '' }}
           SOAK_MINUTES: ${{ inputs.soak_minutes }}
           SIZE: ${{ inputs.size }}
         run: node bench/container/run.ts $SHORT $PROOF ${REGION:+--region "$REGION"} --soak "$SOAK_MINUTES" --size "$SIZE" --documents "$DOCUMENTS" --out "$RUNNER_TEMP/rows.md"
 
-      # A cancelled run stops before it removes its server.
-      - name: Remove the server
-        if: always() && !inputs.remove_only && !inputs.storage_only
+      # A cancelled run stops before it removes its server and its index.
+      - name: Remove the server and its index
+        if: always() && !inputs.remove_only
         run: node bench/container/run.ts --remove
 
       - name: Show the rows

@@ -32,14 +32,17 @@ jobs:
       matrix:
         include:
           - { name: kills, proof: true }
-          - { name: mixed-work, soak: "240", short_soak: "10", documents: "10000", short_documents: "500" }
+          - { name: mixed-work, soak: "240", short_soak: "10", documents: "1000", short_documents: "500" }
           - { name: docs-1000, documents: "1000" }
           - { name: docs-10000, documents: "10000", short_documents: "1200" }
           - { name: docs-100000, documents: "100000", short_documents: "1400" }
           - { name: full-image, documents: "10000", short_documents: "1200", images: full }
           - { name: storage, storage_only: true }
     uses: ./.github/workflows/container-bench.yml
-    secrets: inherit
+    secrets:
+      BENCH_CLOUDFLARE_API_TOKEN: ${{ secrets.BENCH_CLOUDFLARE_API_TOKEN }}
+      BENCH_CLOUDFLARE_ACCOUNT_ID: ${{ secrets.BENCH_CLOUDFLARE_ACCOUNT_ID }}
+      BENCH_CLOUDFLARE_GATEWAY_ID: ${{ secrets.BENCH_CLOUDFLARE_GATEWAY_ID }}
     with:
       name: ${{ matrix.name }}
       documents: ${{ ((inputs.short || github.ref_name == 'candidate-short') && matrix.short_documents || matrix.documents) || '1000' }}
