@@ -108,6 +108,7 @@ describe("published tarball", { timeout: 600_000 }, () => {
       "dist/index.js",
       "dist/index.d.ts",
       "dist/cli.js",
+      "dist/gidx.js",
       "dist/cloudflare/server.js",
     ]) {
       assert.ok(files.includes(required), `${required} missing`);
@@ -122,7 +123,7 @@ describe("published tarball", { timeout: 600_000 }, () => {
       types: "./dist/index.d.ts",
       default: "./dist/index.js",
     });
-    assert.equal(manifest.bin.gidx, "./dist/cli.js");
+    assert.equal(manifest.bin.gidx, "./dist/gidx.js");
     assert.deepEqual(manifest.files, ["dist", "LICENSE", "README.md"]);
   });
 
@@ -159,7 +160,7 @@ describe("published tarball", { timeout: 600_000 }, () => {
   });
 
   it("runs the CLI", async () => {
-    const cli = join(installed, "dist", "cli.js");
+    const cli = join(installed, "dist", "gidx.js");
     assert.ok(node([cli, "--help"], project).startsWith("Usage: gidx"));
     const manifest = JSON.parse(await readFile(join(installed, "package.json"), "utf8"));
     assert.equal(node([cli, "--version"], project).trim(), manifest.version);

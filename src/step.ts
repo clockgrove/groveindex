@@ -1243,6 +1243,26 @@ export class FolderSaves {
     }
   }
 
+  /**
+   * A document that failed for good may have vectors in the cache that no document uses. They go
+   * with the next rewrite, or once the record is `REPLACED_KEEP_MS` old, as the earlier version
+   * of a document that was saved again does.
+   */
+  private leftBehind(ledger: Ledger) {
+    const tree = this.collection;
+    const id = randomUUID();
+    ledger.erasure(id, {
+      id,
+      at: Date.now(),
+      rewrittenAt: 0,
+      vectors: [],
+      media: [],
+      unused: true,
+      unusedIn: [tree],
+      replaced: true,
+    } satisfies Removal);
+  }
+
   /** Counts a try that failed. A document of a waiting caller fails at once; a job's is tried again. */
   private async failed(ledger: Ledger, row: Waiting, error: unknown) {
     if (lacking(error) && !this.waited.has(row.seq)) {
@@ -1254,7 +1274,12 @@ export class FolderSaves {
     const busy = busyFor(error);
     const again = !direct && (busy !== undefined || row.tries + 1 < TRIES);
     if (direct) this.results.set(row.seq, { error });
-    await this.drop(ledger.fail(row.seq, failureFor(error), again).files);
+    await this.drop(
+      ledger.write(() => {
+        if (!again) this.leftBehind(ledger);
+        return ledger.fail(row.seq, failureFor(error), again).files;
+      }),
+    );
     if (again) this.pauses.set(row.seq, Date.now() + (busy ?? 1000 * 2 ** row.tries));
     const op = operation();
     if (op) {
@@ -1568,6 +1593,7 @@ export class FolderSaves {
     );
     ledger.write(() => {
       for (const amend of amended) ledger.amend(...amend);
+      if (failures.size) this.leftBehind(ledger);
       for (const [seq, error] of failures)
         dropped.push(...ledger.fail(seq, failureFor(error)).files);
       dropped.push(...ledger.done(rows.map(({ seq }) => seq)).files);

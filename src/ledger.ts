@@ -327,7 +327,16 @@ export class Ledger {
           id,
           JSON.stringify(record),
         );
+      this.all(
+        `INSERT INTO counter VALUES ('erasures', 1)
+         ON CONFLICT (name) DO UPDATE SET value = value + 1`,
+      );
     });
+  }
+
+  /** How often an erasure was recorded, changed or dropped: a publish sees by it whether one was since its cut. */
+  erasureWrites(): number {
+    return Number(this.get("SELECT value FROM counter WHERE name = 'erasures'")?.value ?? 0);
   }
 
   /** The state of each of these numbers that the ledger still holds. */
@@ -910,14 +919,24 @@ export class Ledger {
    * publisher's list of the queue files in the copy; `dropped` lists the tables a reset dropped
    * that the copy still holds.
    */
-  marks(): { landed?: string; sending?: string; base?: string; queue?: string; dropped?: string } {
+  marks(): {
+    landed?: string;
+    sending?: string;
+    base?: string;
+    queue?: string;
+    dropped?: string;
+    taken?: string;
+  } {
     return Object.fromEntries(
       this.all("SELECT * FROM marks").map(({ name, mark }) => [name, mark]),
     );
   }
 
   /** Sets a mark, or clears it. */
-  mark(name: "landed" | "sending" | "base" | "queue" | "dropped", mark: string | undefined) {
+  mark(
+    name: "landed" | "sending" | "base" | "queue" | "dropped" | "taken",
+    mark: string | undefined,
+  ) {
     this.write(() => {
       this.all("DELETE FROM marks WHERE name = ?", name);
       if (mark !== undefined) this.all("INSERT INTO marks VALUES (?, ?)", name, mark);
