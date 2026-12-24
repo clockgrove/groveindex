@@ -367,7 +367,7 @@ for (const backend of ["local", "json", "server"] as const) {
       const results: unknown[] = [
         await index.describe(),
         await index.status(),
-        await index.rank({ ids: ["pick/lantern", "pick/bridge", "reference/crystal"] }),
+        await index.outliers({ ids: ["pick/lantern", "pick/bridge", "reference/crystal"] }),
         await pendingSource(index, source),
         await syncSource(index, source),
         await index.find({ words: LANTERN, like: { id: "pick/bridge" } }),
@@ -388,7 +388,7 @@ for (const backend of ["local", "json", "server"] as const) {
     it("ranks the indexed ids by distance without embedding", async () => {
       const ids = ["pick/lantern", "pick/bridge", "reference/crystal", "candidate/lamp"];
       embedder.reset();
-      const r = await index.rank({ ids: [...ids, "no/such"] });
+      const r = await index.outliers({ ids: [...ids, "no/such"] });
       assert.equal(r.members, ids.length);
       assert.deepEqual(r.ranking.map((m) => m.id).sort(), [...ids].sort());
       assert.equal(embedder.images + embedder.texts, 0);

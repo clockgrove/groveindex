@@ -11,7 +11,9 @@ import { ScriptedEmbedder } from "../src/scripted.ts";
 import { ServerMetrics } from "../src/server-metrics.ts";
 import { startServer } from "../src/server.ts";
 import { type Failure, Operation } from "../src/telemetry.ts";
+import { LanceStore } from "../src/lance-store.ts";
 import { LocalIndex } from "../src/local.ts";
+import { SURFACE_FIELDS } from "../src/surface.ts";
 import { mintToken } from "../src/token.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
@@ -218,8 +220,17 @@ it("reports a bucket's lease and the requests a find and a job step made", async
   const s3 = await startConditionalS3(t);
   const dir = await tempDir("telemetry");
   t.after(() => cleanup(dir));
-  const local = await served(t, { dir });
-  await local.call("/v1/indexes/a/put", { documents: { id: "one", markdown: "a cobalt harbour" } });
+  // Built on disk in a bucket's tables, as a copy of a bucket is.
+  const embedder = new ScriptedEmbedder();
+  const options = { embedders: [embedder], fields: SURFACE_FIELDS, bucketTables: true };
+  const local = await LocalIndex.open({
+    dir,
+    collection: "a",
+    embedder,
+    fields: SURFACE_FIELDS,
+    store: await LanceStore.open(dir, options),
+  });
+  await local.put({ id: "one", markdown: "a cobalt harbour" });
   await local.close();
   const { accessKeyId, secretAccessKey } = s3.credentials;
   const client = new S3Client({
@@ -286,13 +297,13 @@ it("reports a bucket's lease and the requests a find and a job step made", async
 it("logs where an unexpected error was thrown, without its message", async (t) => {
   const dir = await tempDir("telemetry-failure");
   t.after(() => cleanup(dir));
-  t.mock.method(LocalIndex.prototype, "rank", async () => {
+  t.mock.method(LocalIndex.prototype, "outliers", async () => {
     throw new TypeError("lantern\n    at lantern (/lantern.ts:1:1)", {
       cause: new Error("lance error: LanceError(IO): lantern"),
     });
   });
   const { call, lines, logged } = await served(t, { dir });
-  const response = await call("/v1/indexes/a/rank", { ids: ["lantern"] });
+  const response = await call("/v1/indexes/a/outliers", { ids: ["lantern"] });
   assert.equal(response.status, 500);
   const { failure } = logged().at(-1)! as unknown as { failure: Failure };
   assert.equal(failure.error, "TypeError");

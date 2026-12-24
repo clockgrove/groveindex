@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { gzipSync } from "node:zlib";
+import { zipSync } from "fflate";
 import {
   BASELINE_PIECES,
   type BaselinePins,
@@ -393,8 +393,8 @@ describe("setup", () => {
 
   async function seams(calls: string[][]) {
     const base = await loopback();
-    const gz = gzipSync(ffmpegBinary);
-    baselineFiles["/ffmpeg-linux-x64.gz"] = gz;
+    const zip = zipSync({ ffmpeg: ffmpegBinary });
+    baselineFiles["/ffmpeg.zip"] = Buffer.from(zip);
     const pins: BaselinePins = {
       models: {
         siglip2: fakeModel("siglip2", base),
@@ -404,12 +404,12 @@ describe("setup", () => {
         speech: [fakeModel("whisper", base)],
       },
       ffmpeg: {
-        release: "b6.1.1",
-        base,
+        release: "9.1",
         builds: {
           "linux-x64": {
-            gzSha256: sha256(gz),
-            gzBytes: gz.length,
+            url: `${base}/ffmpeg.zip`,
+            archiveSha256: sha256(Buffer.from(zip)),
+            entry: "ffmpeg",
             sha256: sha256(ffmpegBinary),
             bytes: ffmpegBinary.length,
           },
