@@ -430,6 +430,39 @@ export async function filtered(o: Deployed, minutes = 3, documents = 60): Promis
   return `Filter: ${searches} searches during ${moves} moves. None returned a document that had left before it began, or missed one that stayed. ${during} hits moved out during their search.`;
 }
 
+/**
+ * Changes a field of 1% of these documents each minute, ten times a minute, and times each change
+ * from its start to its answer and to the first search with a filter that finds all of it.
+ */
+export async function changing(
+  { client }: Pick<Deployed, "client">,
+  ids: string[],
+  field: string,
+  minutes: number,
+): Promise<{ answered: number[]; visible: number[] }> {
+  const size = Math.ceil(ids.length / 1000);
+  const [answered, visible]: number[][] = [[], []];
+  const start = Date.now();
+  for (let n = 0; n < minutes * 10; n++) {
+    await sleep(Math.max(0, start + n * 6_000 - Date.now()));
+    // Spread over the library, as changes are.
+    const step = Math.floor(ids.length / size);
+    const chosen = Array.from({ length: size }, (_, i) => ids[(i * step + n) % ids.length]!);
+    const value = `changed-${n}`;
+    const from = Date.now();
+    await client.patch(chosen, { [field]: value });
+    answered!.push(Date.now() - from);
+    const filter = [{ field, op: "=" as const, value }];
+    for (;;) {
+      const { hits } = await client.find({ filter, limit: size });
+      if (hits.length === size) break;
+      assert.ok(Date.now() - from < 120_000, `${value} is not found after two minutes`);
+    }
+    visible!.push(Date.now() - from);
+  }
+  return { answered: answered!, visible: visible! };
+}
+
 /** Sends requests without a valid key: none is answered with anything else than that. */
 export async function guarded(o: Required<Pick<Deployed, "knock">>) {
   const wrong = `gidx_default_${randomUUID()}_${"0".repeat(64)}`;

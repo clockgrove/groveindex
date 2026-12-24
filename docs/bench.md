@@ -503,6 +503,25 @@ A `put` of one short document into an index of 300 makes about 12 commits and up
 
 The machine was busy with other work, which slows every sync call. A disk that is slower to sync costs more, and a faster one less. To measure yours, set `TMPDIR` to a folder on it and run `node scripts/measure-commit.ts` from the repository root.
 
+### Patches of declared fields
+
+A patch embeds nothing, and writes the rows of its documents again with their vectors. Measured on 2026-12-24 in a folder of 10,000 documents (30,000 rows, 768 numbers per vector) on a local disk, on a machine shared with other work, with 4 threads for each library. Each patch changed one field of 10 documents. `Visible` counts from the start of the patch to the end of the first search with a filter on the new value, which found all of them. Two runs of 60 patches:
+
+|          |         Median | 95th percentile |
+| -------- | -------------: | --------------: |
+| Answered | 299 and 385 ms |  418 and 606 ms |
+| Visible  | 335 and 429 ms |  466 and 678 ms |
+
+A patch wrote 201 KB of new files (median). In a run of 340 patches it was 230 KB each (mean), and the upkeep after them, which took their rows into the indexes, wrote 262 MB, about 770 KB more for each patch.
+
+Writing only the changed column is not cheaper in general. LanceDB 0.42.1 then writes that column again for every row of each fragment the patch touches. Measured with LanceDB alone, on tables without vectors and with the fragment size of a folder's upkeep, for a patch of 10 documents spread over the library (median of 11):
+
+| Documents | Few distinct values | A different text of 40 characters in each document |
+| --------: | ------------------: | -------------------------------------------------: |
+|    10,000 |               17 KB |                                             488 KB |
+|   100,000 |               50 KB |                                           1,420 KB |
+| 1,000,000 |               56 KB |                                           1,666 KB |
+
 ## Cloudflare container
 
 `.github/workflows/container-bench.yml` measures the [Cloudflare template](deploy.md#on-cloudflare) on Cloudflare, with the server and the bucket in western North America. It stops when the bucket is not in the region it asks for the server in. The caller's Worker is [placed](https://developers.cloudflare.com/workers/configuration/placement/) beside them, and the rows name where it ran. `.github/workflows/candidate.yml` starts every run of it that a release needs, side by side, each on its own server and its own copy of the index: a push to the branch `candidate` starts them, and one to `candidate-short` the same with fewer searches and kills and ten minutes of mixed work. Only its `slim-image` run needs AI Gateway. Without credits it fails and says so, and "Re-run failed jobs" runs it alone.
@@ -512,6 +531,7 @@ The machine was busy with other work, which slows every sync call. A disk that i
 - **Warm searches.** A Worker beside the server runs 200 searches, 4 at a time, through the [client](library.md), each with its own [signed token](access.md#signed-tokens), and times each from the call to the answer. The run takes one container size (`size`, `standard-2` by default) or every size, and each runs words, then one image `like`. The ceiling is a p95 of 500 ms, and the smallest size within it is the one to use.
 - **Finds the nearest.** Searches by vector alone, without a filter, with filters, and with a token whose own filter limits it, are compared with every vector in the published copy (`bench/container/quality.ts`). On the full image that is done for the texts in Bekko's space and for the pictures in SigLIP 2's. Each kind must find 95% of the ten nearest documents.
 - **While documents are added.** The same searches by words, with other words, while notes are put one after the other. Each put is timed to its answer, and to the first search that finds the note.
+- **While fields change.** A field of 1% of the documents is changed each minute, in ten patches a minute, for ten minutes. Each patch is timed to its answer, and to the first search with a filter that finds all of it.
 
 Four more runs of the workflow check a deployed server in place of its speed, on an index of their own that they remove. `proof` and `soak_minutes` use the first image that `images` names, `awake_minutes` the full one and `host` the slim one:
 

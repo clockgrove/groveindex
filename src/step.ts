@@ -595,7 +595,7 @@ export class FolderSaves {
       }
       // A save is refused before it is confirmed. A removal always goes through.
       if (named) await this.host.store.room(2 * bytes.byteLength);
-      const name = named ? await this.keep(bytes) : undefined;
+      const name = named ? await this.host.store.queueFile(bytes) : undefined;
       const queued = ledger.queue({
         job,
         collection,
@@ -623,31 +623,27 @@ export class FolderSaves {
     );
   }
 
-  /** Writes a queue file under a random name. It is on the disk when this returns. */
-  private async keep(bytes: Uint8Array): Promise<string> {
-    const folder = join(this.host.store.dir, QUEUE_FOLDER);
-    const made = await mkdir(folder, { recursive: true });
-    const name = randomUUID();
-    const part = join(folder, `${name}.part`);
-    await writeFile(part, bytes, { flush: true });
-    await rename(part, join(folder, name));
-    await syncFolders(folder, made ? this.host.store.dir : folder);
-    // As the ledger names it: its place in the folder, which is its name in a copy too.
-    return `${QUEUE_FOLDER}/${name}`;
-  }
-
   private async drop(files: string[]) {
     for (const name of files) await rm(join(this.host.store.dir, name), { force: true });
   }
 
-  private async load(name: string, cache: Map<string, QueueFile>): Promise<QueueFile> {
+  /** The queue file of a waiting document. */
+  private async load(row: Waiting, cache: Map<string, QueueFile>): Promise<QueueFile> {
+    let name = row.file!;
     let file = cache.get(name);
     if (!file) {
-      const bytes = await readFile(join(this.host.store.dir, name)).catch(() => {
-        throw new GroveIndexError("unavailable", "The submitted document is missing.");
-      });
+      let bytes: Buffer | undefined;
+      while (!bytes)
+        bytes = await readFile(join(this.host.store.dir, name)).catch(async () => {
+          // An erasure writes it again under a new name while this program prepares without the lock.
+          const now = (await this.ledger()).fileOf(row.seq);
+          if (!now || now === name)
+            throw new GroveIndexError("unavailable", "The submitted document is missing.");
+          name = now;
+          return undefined;
+        });
       file = JSON.parse(bytes.toString()) as QueueFile;
-      cache.set(name, file);
+      cache.set(row.file!, file);
     }
     return file;
   }
@@ -791,7 +787,7 @@ export class FolderSaves {
     const ledger = await this.ledger();
     const bytes = file && Buffer.from(JSON.stringify(file));
     if (bytes) await this.host.store.room(2 * bytes.byteLength);
-    const name = bytes && (await this.keep(bytes));
+    const name = bytes && (await this.host.store.queueFile(bytes));
     const job = randomUUID();
     // A save is this program's to prepare while it lives: no other program takes it.
     if (name && !this.stopping.signal.aborted)
@@ -1181,7 +1177,7 @@ export class FolderSaves {
     const { host } = this;
     const facts = factsOf(row);
     if (!row.file) throw new GroveIndexError("unavailable", "The submitted document is missing.");
-    const file = await this.load(row.file, files);
+    const file = await this.load(row, files);
     const sent = file.documents[row.id];
     if (!sent) throw new GroveIndexError("unavailable", "The submitted document is missing.");
     const canonical = async (doc: PutDocument): Promise<Prepared> => {
@@ -1241,7 +1237,7 @@ export class FolderSaves {
     const { doc: sent, loaded, seed, warnings = [] } = await this.read(row, files);
     const { patched, patchedBy } = facts as Patched;
     const doc = patched ? { ...sent, fields: { ...sent.fields, ...patched } } : sent;
-    const options = row.file ? (await this.load(row.file, files)).options : undefined;
+    const options = row.file ? (await this.load(row, files)).options : undefined;
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
     const held = known.held.get(doc.path);
     checkOwner(doc.id, held, facts.origin);
