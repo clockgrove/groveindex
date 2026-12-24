@@ -345,7 +345,7 @@ async function main() {
 
   const api = newKey("keys", "new");
   const writer = newKey("keys", "new", "--scope", "write");
-  const signing = newKey("signing-keys", "new", "--max-token-lifetime-seconds", "300");
+  const signing = newKey("signing-keys", "new", "--max-token-lifetime", "300");
   const metrics = newKey("metrics-keys", "new");
   const benchKey = randomBytes(32).toString("hex");
 

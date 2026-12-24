@@ -10,7 +10,7 @@ import type { SyncQueued, SyncRequest, SyncResult, SyncWritten } from "../src/co
 import { settled } from "../src/portable.ts";
 import { GroveIndexError } from "../src/errors.ts";
 import { LocalIndex } from "../src/local.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import { packageVersion } from "../src/version.ts";
 import { sha256Hex } from "../src/source.ts";
 import { CAPABILITIES_PATH, jobPath, operationPath } from "../src/wire.ts";
@@ -36,7 +36,7 @@ const doc = (view: Record<string, unknown>, withContent: boolean) => ({
 describe("a GroveIndex server with a blob source", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
-  const servers: GroveIndexServer[] = [];
+  const servers: RunningServer[] = [];
 
   after(async () => {
     for (const s of servers) await s.close();
@@ -75,7 +75,7 @@ describe("a GroveIndex server with a blob source", () => {
     return server;
   }
 
-  async function post(server: GroveIndexServer, op: "sync" | "find" | "status", body: unknown) {
+  async function post(server: RunningServer, op: "sync" | "find" | "status", body: unknown) {
     const response = await fetch(`${server.url}${operationPath("c", op)}`, {
       method: "POST",
       headers: { authorization: `Bearer ${KEY}` },
@@ -85,7 +85,7 @@ describe("a GroveIndex server with a blob source", () => {
   }
 
   /** Syncs like a caller: first without content, then with it for the ids asked for. */
-  async function syncView(server: GroveIndexServer, view: Record<string, unknown>) {
+  async function syncView(server: RunningServer, view: Record<string, unknown>) {
     const first = await post(server, "sync", { documents: [doc(view, false)] });
     assert.equal(first.status, 200);
     assert.deepEqual((first.json as SyncWritten).needed, ["porch"]);
@@ -104,7 +104,7 @@ describe("a GroveIndex server with a blob source", () => {
     return { ...sent, done };
   }
 
-  const words = async (server: GroveIndexServer) =>
+  const words = async (server: RunningServer) =>
     ((await post(server, "find", { words: CAPTION })).json as FindResult).hits.map((h) => h.id);
 
   /** A stub s3 adapter recording every backend call; HASH is present, REFUSED forbidden. */
@@ -263,7 +263,7 @@ describe("a GroveIndex server with a blob source", () => {
     const root = await folderRoot({});
     const withSource = await serve(await local(), { uri: root });
     const without = await serve(await local());
-    const ask = (s: GroveIndexServer, key?: string) =>
+    const ask = (s: RunningServer, key?: string) =>
       fetch(`${s.url}${CAPABILITIES_PATH}`, {
         ...(key !== undefined && { headers: { authorization: `Bearer ${key}` } }),
       });

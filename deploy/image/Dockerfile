@@ -87,9 +87,9 @@ ENV NODE_ENV=production \
   GROVEINDEX_DEVICE=cpu \
   GROVEINDEX_FFMPEG=/opt/ffmpeg/ffmpeg \
   GROVEINDEX_HOST=0.0.0.0 \
+  GROVEINDEX_INDEX=/data \
   GROVEINDEX_MODELS=/models \
-  GROVEINDEX_PORT=7700 \
-  GROVEINDEX_STORE=/data
+  GROVEINDEX_PORT=7700
 # The sandbox refuses to run a parser as root.
 USER groveindex
 WORKDIR /home/groveindex

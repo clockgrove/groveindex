@@ -10,7 +10,7 @@ import { FOLDER_FIELDS, folderSource } from "../src/folder.ts";
 import { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { type GroveIndexServer, startServer } from "../src/server.ts";
+import { type RunningServer, startServer } from "../src/server.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
 const KEY = bearer;
@@ -27,7 +27,7 @@ const code = (c: string, text?: string) => (e: unknown) => {
 describe("put and remove over loopback HTTP", () => {
   const dirs: string[] = [];
   const locals: LocalIndex[] = [];
-  const servers: GroveIndexServer[] = [];
+  const servers: RunningServer[] = [];
   after(async () => {
     for (const s of servers) await s.close();
     for (const l of locals) l.close();

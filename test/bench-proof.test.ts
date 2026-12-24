@@ -30,7 +30,7 @@ async function deployed(t: TestContext): Promise<Deployed> {
     return serveEnv(t, {
       GROVEINDEX_EMBEDDER: "scripted",
       GROVEINDEX_PORT: "0",
-      GROVEINDEX_STORE: join(disks.at(-1)!, "index"),
+      GROVEINDEX_INDEX: join(disks.at(-1)!, "index"),
       GROVEINDEX_COPY: `s3://${bucket}/index`,
       GROVEINDEX_COPY_ENDPOINT: endpoint,
       GROVEINDEX_COPY_REGION: region,
