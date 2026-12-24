@@ -48,6 +48,8 @@ const embedder = hostedEmbedder({
 await index.find({ words: "red lantern" });
 ```
 
+On the document bench, OpenAI's `text-embedding-3-small` and `-large` put the right document and place first more often than the local text encoder: [the scores and what they cost](bench.md#score-a-hosted-embedder).
+
 ## Cloudflare Workers AI
 
 Set the account id, gateway id and API token in your environment. The token needs the [AI Gateway Run permission](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) to run Workers AI through the authenticated gateway. The CLI reads `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_GATEWAY_ID` and takes the token variable's name from `--embedder-key-env`.
