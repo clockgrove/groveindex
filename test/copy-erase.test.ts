@@ -851,7 +851,8 @@ test("a follower goes on after the writer's reset, and answers from the new inde
 
   await store.reset({ keepVectors: false });
   await index.put(ordinary.slice(0, 2));
-  assert.ok(await published());
+  // A publish that began before the reset can fail on the dropped tables: the next one lands.
+  await until(published);
   // A search can fail while the tables change; the last failure is shown if it never ends.
   let last: unknown;
   const done = until(async () => (last = await found().catch((error) => error)) === 2, 20_000);
