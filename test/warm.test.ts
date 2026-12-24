@@ -10,6 +10,7 @@ import { defaultSpeechModel } from "@clockgrove/groveconvert/media";
 import { speechModel } from "../src/speech.ts";
 import { ScriptedEmbedder, ScriptedTranscriber } from "../src/scripted.ts";
 import { startServer } from "../src/server.ts";
+import { closeIndex, openSurfaceIndex } from "../src/surface.ts";
 import { bearer as key, keys } from "./helpers/access.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 
@@ -124,4 +125,21 @@ test("a server with no store is live but unready", async (t) => {
   t.after(() => server.close());
   assert.equal((await fetch(server.url + "/healthz")).status, 200);
   assert.equal((await fetch(server.url + "/readyz")).status, 503);
+});
+
+test("a server's models begin to load while its store opens, and a folder's only when asked", async (t) => {
+  const dir = await tempDir("warm-beside");
+  t.after(() => cleanup(dir));
+  const order: string[] = [];
+  const embedder = Object.assign(new ScriptedEmbedder(), {
+    warm: async () => void order.push("load"),
+  });
+  // No model is installed here, so only this one can load.
+  const o = { folder: dir, index: dir, models: dir, embedder };
+  const served = await openSurfaceIndex(o, { store: { dir } });
+  order.push("open");
+  await closeIndex(served);
+  assert.deepEqual(order, ["load", "open"]);
+  await closeIndex(await openSurfaceIndex(o));
+  assert.deepEqual(order, ["load", "open"]);
 });

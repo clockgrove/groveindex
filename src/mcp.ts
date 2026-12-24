@@ -18,6 +18,7 @@ import { serverScope } from "./sandbox.ts";
 import { fromFormat, PUT_FORMATS, type PutFormat } from "./formats.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { resolveInside } from "./folder.ts";
+import { readInside } from "./inside.ts";
 import type { PublicHit, PublicLicence } from "./public/provider.ts";
 import type { PublicQuery, PublicResult } from "./public/search.ts";
 import {
@@ -108,15 +109,18 @@ async function readResultFile(ctx: McpContext, path: string): Promise<unknown> {
   const real = await readablePath(ctx, path);
   let text: string;
   try {
-    const size = (await stat(real)).size;
-    if (size > DEFAULT_BODY_LIMIT) {
+    const check = (size: number) => {
+      if (size <= DEFAULT_BODY_LIMIT) return;
       throw new GroveIndexError(
         "payload_too_large",
         `"${path}" is ${size} bytes, over the limit of ${DEFAULT_BODY_LIMIT} bytes.`,
         { details: { size, limit: DEFAULT_BODY_LIMIT } },
       );
-    }
-    text = await readFile(real, "utf8");
+    };
+    if (ctx.readsFiles === true) {
+      check((await stat(real)).size);
+      text = await readFile(real, "utf8");
+    } else text = (await readInside(real, ctx.allowedRoots ?? [], check)).toString("utf8");
   } catch (e) {
     if (e instanceof GroveIndexError) throw e;
     throw unreadable(path);
@@ -165,6 +169,7 @@ const exampleInput = z.union([
 async function toExample(ctx: McpContext, e: z.infer<typeof exampleInput>): Promise<Example> {
   if ("file" in e) {
     return exampleFromFile(resolveInside(ctx.folder, e.file), {
+      within: ctx.folder,
       ...(ctx.ffmpeg !== undefined && { ffmpeg: ctx.ffmpeg }),
       ...(ctx.models !== undefined && { models: ctx.models }),
     });
@@ -186,7 +191,7 @@ const putDocument = wirePutDocument
       .optional()
       .describe("a path to a saved tool result, so a large result is not re-emitted"),
     uri: wire.uri.describe("where the document lives, if anywhere"),
-    fields: wire.fields.describe("values to filter by with `where`"),
+    fields: wire.fields.describe("values of the index's declared fields, to filter by"),
     metadata: wire.metadata.describe("anything else to keep"),
     document: wire.document.describe(
       "a canonical document (GroveConvert's format): markdown, metadata, anchors, segments, assets, warnings, producer",
@@ -325,7 +330,10 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
             ...(ctx.sceneThreshold !== undefined && { sceneThreshold: ctx.sceneThreshold }),
             ...(ctx.frameEveryS !== undefined && { frameEveryS: ctx.frameEveryS }),
             ...(feeds !== undefined && { feeds }),
-            ...(opml !== undefined && { opml: resolveInside(ctx.folder, opml) }),
+            ...(opml !== undefined && {
+              opml: resolveInside(ctx.folder, opml),
+              within: ctx.folder,
+            }),
             ...(ctx.state !== undefined && { state: ctx.state }),
             publicOnly: ctx.publicFetchOnly === true,
           })),
@@ -336,17 +344,27 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "find",
     {
-      description: `Find documents by words, by examples, or both. ${SHARED_NOTICE}`,
+      description: `Find documents by words, by examples, or both: the best hits first, each with its text around the matches. \`nextCursor\` is there when there are more. ${SHARED_NOTICE}`,
       inputSchema: z.strictObject({
-        words: z.string().optional(),
+        words: z.string().optional().describe("what to search for, in plain words"),
         like: z
           .array(exampleInput)
           .optional()
           .describe(
             "documents like these: an indexed document id, a URI, or a file in the server's folder",
           ),
-        where: z.array(z.string()).optional().describe('field filters, such as "ext=pdf"'),
-        filter: z.array(filterTerm).optional().describe("structured field filters"),
+        where: z
+          .array(z.string())
+          .optional()
+          .describe(
+            'field filters that must all hold, such as "ext=pdf" or "size<16000"; the error for an unknown field names the fields there are',
+          ),
+        filter: z
+          .array(filterTerm)
+          .optional()
+          .describe(
+            "the same filters as terms; op `in` takes a list of values, `has` looks in a list field",
+          ),
         limit: z
           .number()
           .int()
@@ -379,7 +397,12 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           .array(z.literal("documentText"))
           .optional()
           .describe("also return each document's whole text; prefer the get tool for long ones"),
-        deadlineMs: z.number().int().min(0).optional(),
+        deadlineMs: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe("give up after this many milliseconds, with the error deadline_exceeded"),
         embedQuery: z
           .boolean()
           .optional()
@@ -388,6 +411,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
           ),
       }),
       outputSchema: loose,
+      annotations: { readOnlyHint: true },
     },
     ({ words, like, embedQuery, ...rest }) =>
       run(async () => {
@@ -445,7 +469,7 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     {
       description: `Read a document's text by id: from the start, from an offset, or around the passage a hit's \`view\` names. \`nextOffset\` says where to go on. ${SHARED_NOTICE}`,
       inputSchema: z.strictObject({
-        id: z.string(),
+        id: z.string().describe("the document's id, as a hit gives it"),
         view: z.string().optional().describe("a hit's or passage's view, to read around it"),
         offset: z.number().int().min(0).optional().describe("where to start, in characters"),
         limit: z
@@ -481,8 +505,11 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       {
         description: `Search public images, sounds and videos by words over the network, ranked on this machine; an example only re-ranks. Keyed and paid providers are called only when named in \`providers\`; dryRun reports the planned calls and makes none. Hits come apart from the index's. ${SHARED_NOTICE}`,
         inputSchema: z.strictObject({
-          words: z.string(),
-          media: z.enum(["image", "audio", "video"]).optional(),
+          words: z.string().describe("what to search for, in plain words"),
+          media: z
+            .enum(["image", "audio", "video"])
+            .optional()
+            .describe("what to search for; image when absent"),
           like: z
             .array(z.strictObject({ file: z.string() }))
             .max(1)
@@ -490,10 +517,19 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
             .describe(
               "at most one image or audio file in the server's folder; it leaves the machine only with embedQuery and a hosted embedder",
             ),
-          providers: z.array(z.string()).optional(),
-          licences: z.array(z.string()).optional(),
-          limit: z.number().int().min(0).optional(),
-          dryRun: z.boolean().optional(),
+          providers: z
+            .array(z.string())
+            .optional()
+            .describe("which to ask; openverse and commons when absent, the ones that need no key"),
+          licences: z
+            .array(z.string())
+            .optional()
+            .describe("keep only hits with one of these licences, such as cc0 or by"),
+          limit: z.number().int().min(0).optional().describe("the most hits; 10 when absent"),
+          dryRun: z
+            .boolean()
+            .optional()
+            .describe("report the requests that would be made, and make none"),
           embedQuery: z
             .boolean()
             .optional()
@@ -569,7 +605,10 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
       "save_public",
       {
         description: `Save a hit that find_public returned into the server's folder with its licence and attribution, then index it. Providers whose rules keep nothing beyond the query refuse. ${SHARED_NOTICE}`,
-        inputSchema: z.strictObject({ provider: z.string(), id: z.string() }),
+        inputSchema: z.strictObject({
+          provider: z.string().describe("the hit's provider"),
+          id: z.string().describe("the hit's id, under shared"),
+        }),
         outputSchema: loose,
       },
       ({ provider, id }) =>
@@ -593,10 +632,15 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     "put",
     {
       description:
-        "Index documents you hand over, by id: markdown, file bytes, or the path of a saved file. A document put again under the same id is replaced; an unchanged one is not rewritten.",
+        "Index documents you hand over, by id: markdown, file bytes, or the path of a saved file. A document put again under the same id is replaced; an unchanged one is not rewritten. A server can answer with only a `job`: the documents are found once the `job` tool says it is committed.",
       inputSchema: z
         .object({
-          documents: z.array(putDocument).optional(),
+          documents: z
+            .array(putDocument)
+            .optional()
+            .describe(
+              "the documents, each with its id and one of markdown, bytes, file or document",
+            ),
           format: z
             .enum(PUT_FORMATS as [string, ...string[]])
             .optional()
@@ -650,14 +694,21 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
         const r = await (await index()).put(batch, {
           ...(client !== undefined && { client: { name: client.name, version: client.version } }),
           ...(transcriber !== undefined && { transcriber }),
+          ...(ctx.readsFiles !== true && { within: ctx.allowedRoots ?? [] }),
         });
         return { ...r };
       }),
   );
 
   const selection = z.strictObject({
-    ids: z.union([z.string(), z.array(z.string())]).optional(),
-    filter: z.array(filterTerm).optional(),
+    ids: z
+      .union([z.string(), z.array(z.string())])
+      .optional()
+      .describe("the documents' ids; an unknown one is skipped"),
+    filter: z
+      .array(filterTerm)
+      .optional()
+      .describe("instead of ids: every document whose declared fields match all these terms"),
   });
   function selector({ ids, filter }: z.infer<typeof selection>) {
     if (ids !== undefined && filter === undefined) return ids;
@@ -669,8 +720,11 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     "patch",
     {
       description:
-        "Set declared fields on documents of any origin, by ids or a filter on declared fields.",
-      inputSchema: z.strictObject({ ...selection.shape, fields: wire.fields.unwrap() }),
+        "Set declared fields on documents of any origin, by ids or a filter on declared fields. Their other fields stay. `patched` counts the documents changed, `queued` those a job has yet to index.",
+      inputSchema: z.strictObject({
+        ...selection.shape,
+        fields: wire.fields.unwrap().describe("the declared fields to set, with their new values"),
+      }),
       outputSchema: loose,
     },
     (args) => run(async () => ({ ...(await (await index()).patch(selector(args), args.fields)) })),
@@ -681,8 +735,14 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
     {
       description:
         "Remove documents you put, by ids or a filter on declared fields, or with `all` every document of the collection. `status` says when every copy is gone.",
-      inputSchema: selection.extend({ all: z.literal(true).optional() }),
+      inputSchema: selection.extend({
+        all: z
+          .literal(true)
+          .optional()
+          .describe("remove every document of the collection, indexed files included"),
+      }),
       outputSchema: loose,
+      annotations: { destructiveHint: true },
     },
     ({ all, ...args }) =>
       run(async () => {
@@ -695,9 +755,12 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "outliers",
     {
-      description: `Rank documents by distance from the rest, most distant first. ${SHARED_NOTICE}`,
-      inputSchema: z.strictObject({ ids: z.array(z.string()) }),
+      description: `Rank documents by distance from the rest, most distant first. Only documents with an image or audio view count, and it takes three of them. ${SHARED_NOTICE}`,
+      inputSchema: z.strictObject({
+        ids: z.array(z.string()).describe("the documents to compare"),
+      }),
       outputSchema: loose,
+      annotations: { readOnlyHint: true },
     },
     ({ ids }) =>
       run(async () => {
@@ -713,9 +776,11 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "status",
     {
-      description: "Show the index's state.",
+      description:
+        "Show the index's state: how many documents it holds, whether it is `fresh` for its folder (if not, call `index`), its embedder, what could not be converted, the decoders and local models installed, and whether removed documents are gone.",
       inputSchema: z.strictObject({}),
       outputSchema: loose,
+      annotations: { readOnlyHint: true },
     },
     () =>
       run(async () => ({
@@ -734,9 +799,13 @@ export function createMcpServer(ctx: McpContext, { sandbox = true } = {}): McpSe
   server.registerTool(
     "job",
     {
-      description: "Show how far an ingest job is, and an error for each document that failed.",
-      inputSchema: z.strictObject({ id: z.string().describe("the `job` that a put returned") }),
+      description:
+        "Show how far an ingest job is, and an error for each document that failed. It has ended when `outcome` is committed, failed or cancelled.",
+      inputSchema: z.strictObject({
+        id: z.string().describe("the `job` that a put or remove returned"),
+      }),
       outputSchema: loose,
+      annotations: { readOnlyHint: true },
     },
     ({ id }) =>
       run(async () => {

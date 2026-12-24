@@ -54,6 +54,8 @@ export interface SourceDocument {
   fields?: Record<string, FieldValue>;
   sidecar?: SidecarFields;
   provenance?: Omit<Provenance, "origin">;
+  /** Set when it could not be read: what the index holds of it stays as it is. */
+  keep?: boolean;
   metadata?: Record<string, unknown>;
 }
 
@@ -306,6 +308,7 @@ export async function withoutReads(
         ? {
             ...doc,
             version: keptVersion(doc.version, problem),
+            ...(problem?.again && { keep: true }),
             content: { ...doc.content, sha256: contentHash(doc.content.sha256, failed), views },
           }
         : doc,

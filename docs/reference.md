@@ -511,11 +511,6 @@ interface FindQuery extends ReadOptions {
    * that matched. Absent or 0, a hit has only its `text`.
    */
   context?: number;
-  /** findAcross requests extra results while retaining the caller's limit and example grouping. */
-  merge?: {
-    limit?: number;
-    examples: number[];
-  };
   words?: string;
   like?: Example | Example[];
   where?: string | string[];
@@ -535,11 +530,6 @@ interface FindQuery extends ReadOptions {
 
 ```ts
 interface FindResult {
-  /** Internal paging information for findAcross. Only unranked results have a total. */
-  merge?: {
-    limit: number;
-    total?: number;
-  };
   nextCursor?: string;
   hits: IndexHit[];
   /** Set when a hosted reranker was asked; with `error`, it failed and the hits keep the order they had without it. */
@@ -1332,6 +1322,8 @@ interface SyncDocument {
   sidecar?: SidecarFields;
   /** Where the document came from (a source path, its sha256, size, media type, converter), stored with its rows. */
   provenance?: Omit<Provenance, "origin">;
+  /** Set when it could not be read: what the index holds of it stays as it is. */
+  keep?: boolean;
   content?: SyncContent;
 }
 ```
@@ -1829,6 +1821,8 @@ interface SourceDocument {
   fields?: Record<string, FieldValue>;
   sidecar?: SidecarFields;
   provenance?: Omit<Provenance, "origin">;
+  /** Set when it could not be read: what the index holds of it stays as it is. */
+  keep?: boolean;
   metadata?: Record<string, unknown>;
 }
 ```
