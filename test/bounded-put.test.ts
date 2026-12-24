@@ -14,7 +14,7 @@ it("one put reads just its own source row in a large LanceDB collection", async 
   const store = await LanceStore.open(dir, { embedders: [embedder], fields: {} });
   const index = await LocalIndex.open({ dir, embedder, fields: {}, store });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
 
@@ -59,7 +59,7 @@ it("sync checks freshness and ownership before reading the next source batch", a
   const store = await LanceStore.open(dir, { embedders: [embedder], fields: {} });
   const index = await LocalIndex.open({ dir, embedder, fields: {}, store });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   const documents = Array.from({ length: 513 }, (_, i) => ({

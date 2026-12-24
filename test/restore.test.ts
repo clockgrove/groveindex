@@ -5,13 +5,13 @@ import { test } from "node:test";
 import { openIndex } from "../src/open-index.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
 import type { LocalIndex } from "../src/local.ts";
-import { cleanup, tempDir } from "./helpers/fixture.ts";
+import { cleanupLast, tempDir } from "./helpers/fixture.ts";
 
 test("a restored copy of a folder has the documents as they were copied", {
   timeout: 180_000,
 }, async (t) => {
   const dir = await tempDir("restore");
-  t.after(() => cleanup(dir));
+  cleanupLast(t, dir);
   const at = (name: string) => join(dir, name);
   const store = { dir: at("live") };
   /** The steps of docs/operations.md: copy the folder to a new place, or put a copy back. */

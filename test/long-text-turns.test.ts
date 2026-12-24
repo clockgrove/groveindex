@@ -23,7 +23,7 @@ it("a long document's passages are counted over many turns of the process", asyn
   });
   const index = await LocalIndex.open({ dir, embedder, fields: {} });
   t.after(async () => {
-    index.close();
+    await index.close();
     await cleanup(dir);
   });
   let ticking = true;
