@@ -1,8 +1,13 @@
 /**
  * The saves of an index kept in a folder. Every save, removal and job is written to the folder's
- * ledger first. One step then takes waiting documents, converts and embeds them in memory, and
- * writes them to the index in one commit, under the folder's step lock. Any program on the folder
- * can run a step, and a step can run twice with the same result.
+ * ledger first. One step then takes waiting documents under the folder's step lock, converts and
+ * embeds them in memory without it, and takes it again to write them to the index in one commit.
+ * So a save, a patch or a removal never waits while another document is prepared. The commit
+ * looks again at what changed meanwhile. Any program on the folder can run a step, and a step can
+ * run twice with the same result.
+ *
+ * One program at a time prepares the documents of jobs, under the folder's prepare lock. A save
+ * that a caller waits for is prepared by the caller's program, which claims it in the ledger.
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -30,6 +35,7 @@ import { resolveIngestSource } from "./ingest-source.ts";
 import { ingestSpans } from "./ingest-spans.ts";
 import { QUEUE_FOLDER } from "./lance-store.ts";
 import type { Failure, JobCounts, Ledger, Waiting, Work } from "./ledger.ts";
+import { type Held, holderEnded, holderLock, tryLock } from "./ledger-lock.ts";
 import { settled } from "./portable.ts";
 import { canonicalizePut, readPut } from "./push.ts";
 import type { Removal } from "./removal.ts";
@@ -46,7 +52,7 @@ import {
 import { type StagedWrites, stagedStore } from "./staged-store.ts";
 import type { CachedVector, FieldValue, Row, SourceRow, Store } from "./store.ts";
 import { failureOf, operate, Operation, operation } from "./telemetry.ts";
-import { heardOtherwise, hearing } from "./transcriber.ts";
+import { heardOtherwise, hearing, markOf } from "./transcriber.ts";
 
 /** The documents one step takes. A save waits for at most one step of another's work. */
 const STEP_DOCUMENTS = 64;
@@ -55,6 +61,8 @@ const TRIES = 3;
 const RETRY_MS = 60_000;
 /** How often a save looks whether a step it cannot run itself has done its work. */
 const ASK_MS = 15;
+/** How often a program asks for the prepare lock while another prepares the jobs. */
+const PREPARE_ASK_MS = 1000;
 /** The most bytes of one document sent to a job. */
 const DOCUMENT_LIMIT = 64 * 1024 * 1024;
 /** How long an ended job is kept. */
@@ -124,12 +132,24 @@ type Made = {
   output?: { source: SourceRow; rows: Row[]; vectors: StagedWrites["vectors"] };
   counts: Counts;
   unread: UnreadDocument[];
+  /** The number of the last patch the document was made with. */
+  patchedBy?: number;
 };
 
 /** What a step reads of the index once for all its documents. */
 interface Known {
   held: Map<string, SourceRow>;
   embedders?: ReturnType<JobHost["store"]["embedders"]>;
+}
+
+/** What a step took: its rows, and what the index held then. */
+interface Taken {
+  rows: Waiting[];
+  known: Known;
+  /** The stored number of each document that has one: what "unchanged" is judged against. */
+  judged: Map<string, number>;
+  /** The ledger's count of resets. */
+  resets: number;
 }
 
 /** How a save that waited for its documents ended. */
@@ -220,6 +240,11 @@ export class FolderSaves {
   /** The numbers of the documents a caller of this program waits for. They are tried once. */
   private readonly waited = new Set<number>();
   private readonly canaries: StagedWrites["vectors"] = new Map();
+  /** What this program made of saves whose commit has to wait, by number. */
+  private readonly kept = new Map<number, Made>();
+  /** This program's name in the ledger's claims, and the lock that says it lives. */
+  private readonly holder = randomUUID();
+  private alive?: Held;
   private blocked?: IngestJobStatus["blocked"];
   private wakeup = Promise.withResolvers<void>();
   private running?: Promise<void>;
@@ -247,6 +272,8 @@ export class FolderSaves {
     this.stopping.abort();
     this.wakeup.resolve();
     await this.running?.catch(() => {});
+    this.alive?.release();
+    this.alive = undefined;
   }
 
   async backlog() {
@@ -714,16 +741,20 @@ export class FolderSaves {
     if (bytes) await this.host.store.room(2 * bytes.byteLength);
     const name = bytes && (await this.keep(bytes));
     const job = randomUUID();
-    const added = ledger.write(() =>
-      at !== undefined && ledger.last() !== at
-        ? undefined
-        : ledger.queue({
-            job,
-            collection: this.collection,
-            documents: works,
-            ...(name && { file: name }),
-          }),
-    );
+    // A save is this program's to prepare while it lives: no other program takes it.
+    if (name && !this.stopping.signal.aborted)
+      this.alive ??= holderLock(this.host.store.dir, this.holder);
+    const added = ledger.write(() => {
+      if (at !== undefined && ledger.last() !== at) return;
+      const queued = ledger.queue({
+        job,
+        collection: this.collection,
+        documents: works,
+        ...(name && { file: name }),
+      });
+      if (this.alive) ledger.claim(queued.seqs, this.holder);
+      return queued;
+    });
     if (!added) {
       // No row names the file.
       if (name) await this.drop([name]);
@@ -755,7 +786,7 @@ export class FolderSaves {
     try {
       let idleSince: number | undefined;
       for (let left = waiting(); left.length; left = waiting()) {
-        const worked = (await this.step({ only: left })) || (await this.step());
+        const worked = (await this.step({ only: left })) === true || (await this.step()) === true;
         if (worked) idleSince = undefined;
         else if (!patient) break;
         else {
@@ -822,13 +853,16 @@ export class FolderSaves {
       this.woken = false;
       let wait: number | undefined;
       try {
-        if ((await this.step()) || this.woken) {
+        const worked = await this.step();
+        if (worked === true || this.woken) {
           failures = 0;
           continue;
         }
         const next = Math.min(...this.pauses.values());
-        if (!Number.isFinite(next)) return;
-        wait = Math.max(1, next - Date.now());
+        // Another program prepares the jobs. It may end before it has done these.
+        if (worked === "busy") wait = PREPARE_ASK_MS;
+        else if (!Number.isFinite(next)) return;
+        else wait = Math.max(1, next - Date.now());
       } catch (error) {
         if (this.stopping.signal.aborted) return;
         this.blocked = shown(
@@ -847,61 +881,64 @@ export class FolderSaves {
   }
 
   /**
-   * One step: takes the lock, takes waiting documents in the ledger's order, makes their rows in
-   * memory and commits them. Answers whether there was anything to take.
+   * One step: takes waiting documents in the ledger's order under the step lock, makes their rows
+   * in memory without it, and commits them under it. Answers whether there was anything to take,
+   * or `busy` when another program is preparing the jobs.
    */
-  private async step(o: { only?: number[] } = {}): Promise<boolean> {
+  private async step(o: { only?: number[] } = {}): Promise<boolean | "busy"> {
     const { store } = this.host;
     // A folder nothing was saved to has no ledger, and looking makes none.
     if (!o.only && !(await store.ledger())) return false;
-    const held = await store.hold({ signal: this.stopping.signal });
+    const now = Date.now();
+    for (const [seq, at] of this.pauses) if (at <= now) this.pauses.delete(seq);
+    const asked = {
+      skip: o.only ? [...this.pauses.keys()] : [...this.pauses.keys(), ...this.waited],
+      collection: this.collection,
+      holder: this.holder,
+    };
+    let preparing: Held | undefined;
+    if (!o.only) {
+      if (!(await this.ledger()).take(1, asked).length) return false;
+      preparing = tryLock(store.dir, "prepare");
+      if (!preparing) return "busy";
+    }
     // A caller's own save is counted in its request. What the loop does is a job's.
     const own = o.only ? operation() : undefined;
     const op = own ?? new Operation();
     const jobs = new Set<string>();
+    let held: { release(): Promise<void> } | undefined;
     try {
       return await operate(op, async () => {
         const ledger = await this.ledger();
-        const now = Date.now();
-        for (const [seq, at] of this.pauses) if (at <= now) this.pauses.delete(seq);
-        const taken = ledger.take(STEP_DOCUMENTS, {
-          skip: o.only ? [...this.pauses.keys()] : [...this.pauses.keys(), ...this.waited],
-          collection: this.collection,
-          ...(o.only && { only: o.only }),
-        });
-        if (!taken.length) return false;
-        // One write of a document in a step: a removal is not held up by one before it.
-        const first = new Map<string, number>();
-        for (const { id, kind, seq } of taken)
-          if (kind !== "put" && !first.has(id)) first.set(id, seq);
-        const rows = taken.filter(({ id, seq }) => (first.get(id) ?? seq) === seq);
+        held = await store.hold({ signal: this.stopping.signal });
+        const taken = await this.take(ledger, asked, o.only);
+        if (!taken) return false;
+        const { rows } = taken;
         for (const { job } of rows) jobs.add(job);
-        await this.host.assertSameEmbedder();
-        await this.priced(ledger, rows);
-        const began = performance.now();
-        const files = new Map<string, QueueFile>();
         const made = new Map<number, Made | "unchanged">();
-        const puts = rows.filter(({ kind }) => kind === "put").map(({ id }) => id);
-        const known: Known = {
-          held: new Map(
-            (puts.length ? await store.sourcesByPaths(this.collection, puts) : []).map((row) => [
-              row.path,
-              row,
-            ]),
-          ),
-        };
-        for (const row of rows) {
-          if (this.stopping.signal.aborted) break;
-          // Paused, cancelled or replaced since it was taken: nothing is spent on it.
-          if (!ledger.take(1, { only: [row.seq] }).length) continue;
-          try {
-            made.set(row.seq, await this.make(row, files, known));
-          } catch (error) {
-            await this.failed(ledger, row, error);
+        if (rows.some(({ kind }) => kind === "put")) {
+          // Nothing else waits while these are converted and embedded.
+          await held.release();
+          held = undefined;
+          await this.priced(ledger, rows);
+          const began = performance.now();
+          const files = new Map<string, QueueFile>();
+          for (const row of rows) {
+            if (this.stopping.signal.aborted) break;
+            // Paused, cancelled or replaced since it was taken: nothing is spent on it.
+            if (!ledger.take(1, { only: [row.seq], holder: this.holder }).length) continue;
+            try {
+              made.set(row.seq, await this.make(row, files, taken.known, !o.only));
+            } catch (error) {
+              // A reset dropped the tables it read: it is made again, and no try is counted.
+              if (ledger.resets() !== taken.resets) continue;
+              await this.failed(ledger, row, error);
+            }
           }
-        }
-        op.computeMs += performance.now() - began;
-        const ready = rows.filter(({ seq }) => made.has(seq));
+          op.computeMs += performance.now() - began;
+          held = await store.hold();
+        } else for (const row of rows) made.set(row.seq, { counts: {}, unread: [] });
+        const ready = await this.ready(ledger, taken, made);
         try {
           await this.commit(ledger, ready, made);
         } catch (error) {
@@ -925,11 +962,102 @@ export class FolderSaves {
       }
       throw error;
     } finally {
-      await held.release();
+      await held?.release();
+      preparing?.release();
       if (!own) for (const job of jobs) this.o.onStep?.(job, op);
       // Beside the saves, and only when some is due.
       await store.tendWhenDue().catch(() => {});
     }
+  }
+
+  /**
+   * Takes the step's documents, with the step lock held, and reads what the index holds of them.
+   * A caller's own step also takes the patches and removals that its saves wait for.
+   */
+  private async take(
+    ledger: Ledger,
+    asked: { skip: number[]; collection: string; holder: string },
+    only?: number[],
+  ): Promise<Taken | undefined> {
+    const { store } = this.host;
+    if (this.kept.size) {
+      const states = ledger.states([...this.kept.keys()]);
+      for (const seq of this.kept.keys()) if (states.get(seq) !== "waiting") this.kept.delete(seq);
+    }
+    // The saves of a program that was killed are everybody's again.
+    if (!only)
+      for (const holder of ledger.claimers())
+        if (holder !== this.holder && holderEnded(store.dir, holder)) ledger.unclaim(holder);
+    const taken = ledger.take(STEP_DOCUMENTS, {
+      ...asked,
+      ...(only && { only: [...only, ...ledger.beside(only, "before")] }),
+    });
+    if (!taken.length) return;
+    const rows = this.once(taken);
+    await this.host.assertSameEmbedder();
+    const puts = rows.filter(({ kind }) => kind === "put").map(({ id }) => id);
+    const judged = puts.length ? await store.storedSeqs(this.collection, puts) : new Map();
+    const held = puts.length ? await store.sourcesByPaths(this.collection, puts) : [];
+    return {
+      rows,
+      known: { held: new Map(held.map((row) => [row.path, row])) },
+      judged,
+      resets: ledger.resets(),
+    };
+  }
+
+  /** One write of a document in a step: a removal is not held up by one before it. */
+  private once(taken: Waiting[]): Waiting[] {
+    const first = new Map<string, number>();
+    for (const { id, kind, seq } of taken) if (kind !== "put" && !first.has(id)) first.set(id, seq);
+    return taken.filter(({ id, seq }) => (first.get(id) ?? seq) === seq);
+  }
+
+  /**
+   * What of a step's documents its commit writes, with the step lock held again. The patches and
+   * removals that were queued for its saves while they were made are committed first. Then each
+   * save is read again: it is left waiting when its job was paused, when a patch or removal of it
+   * still waits, or when it was found unchanged against a document that was written since. What
+   * was made of a save that waits is kept for its commit.
+   */
+  private async ready(
+    ledger: Ledger,
+    taken: Taken,
+    made: Map<number, Made | "unchanged">,
+  ): Promise<Waiting[]> {
+    const rows = taken.rows.filter(({ seq }) => made.has(seq));
+    const puts = rows.filter(({ kind }) => kind === "put");
+    if (!puts.length) return rows;
+    await this.host.assertSameEmbedder();
+    const seqs = puts.map(({ seq }) => seq);
+    for (;;) {
+      const later = ledger.beside(seqs, "after");
+      const first = later.length
+        ? this.once(ledger.take(STEP_DOCUMENTS, { collection: this.collection, only: later }))
+        : [];
+      if (!first.length) break;
+      await this.commit(ledger, first, new Map());
+    }
+    const states = ledger.states(seqs);
+    const now = new Map(
+      ledger
+        .take(seqs.length, { collection: this.collection, only: seqs, holder: this.holder })
+        .map((row) => [row.seq, row]),
+    );
+    const stored = await this.host.store.storedSeqs(
+      this.collection,
+      puts.map(({ id }) => id),
+    );
+    return rows.flatMap((row) => {
+      // Settled meanwhile: the commit changes nothing for it, and tells its caller.
+      if (row.kind !== "put" || states.get(row.seq) !== "waiting") return [row];
+      const result = made.get(row.seq)!;
+      const output = result !== "unchanged" && result.output;
+      const fresh = now.get(row.seq);
+      if (fresh && (output || stored.get(row.id) === taken.judged.get(row.id))) return [fresh];
+      if (output) this.kept.set(row.seq, result);
+      return [];
+    });
   }
 
   /** The hosted work of a job is priced before any of it is spent. */
@@ -1021,12 +1149,15 @@ export class FolderSaves {
     row: Waiting,
     files: Map<string, QueueFile>,
     known: Known,
+    job: boolean,
   ): Promise<Made | "unchanged"> {
     const none: Made = { counts: {}, unread: [] };
     if (row.kind !== "put") return none;
+    const kept = this.kept.get(row.seq);
+    if (kept) return kept;
     const { host } = this;
     const { fields } = host;
-    // What every document of the step asks of the index is read once: the step holds the lock.
+    // What every document of the step asks of the index is read once.
     const base = new Proxy(host.store, {
       get(target, key) {
         if (key === "embedders") return () => (known.embedders ??= target.embedders());
@@ -1037,7 +1168,7 @@ export class FolderSaves {
     const tree = this.collection;
     const facts = factsOf(row);
     const { doc: sent, loaded, seed, warnings = [] } = await this.read(row, files);
-    const { patched } = facts as Patched;
+    const { patched, patchedBy } = facts as Patched;
     const doc = patched ? { ...sent, fields: { ...sent.fields, ...patched } } : sent;
     const options = row.file ? (await this.load(row.file, files)).options : undefined;
     const unread: UnreadDocument[] = warnings.map((w) => ({ id: doc.id, ...w }));
@@ -1093,21 +1224,36 @@ export class FolderSaves {
       for (const { views } of spans) {
         const span = stagedStore(store, (write) => write());
         await refresh(span.store, { ...loaded, views }, false);
-        for (const [embedder, vectors] of span.staged.vectors) {
-          await base.cacheVectors(embedder, [...vectors.values()]);
+        await this.cache(span.staged.vectors);
+        for (const [embedder, vectors] of span.staged.vectors)
           await store.cacheVectors(embedder, [...vectors.values()]);
-        }
       }
     await refresh(store, loaded, true);
     // The canary is embedded once, not once for each document of a step.
     for (const [embedder, cached] of staged.vectors)
       for (const [key, vector] of cached)
         if (vector.view === CANARY_VIEW) this.canaries.set(embedder, new Map([[key, vector]]));
+    // A job's finished vectors are kept as each document is done: a program that is killed
+    // before the commit leaves them to the one that makes the document again.
+    if (job) await this.cache(staged.vectors);
     return {
       output: { source: staged.source!, rows: staged.rows, vectors: staged.vectors },
       counts,
       unread,
+      ...(patchedBy !== undefined && { patchedBy }),
     };
+  }
+
+  /** Writes vectors to the folder's vector cache, in a short hold of the step lock. */
+  private async cache(vectors: StagedWrites["vectors"]) {
+    if (![...vectors.values()].some((cached) => cached.size)) return;
+    const held = await this.host.store.hold();
+    try {
+      for (const [embedder, cached] of vectors)
+        if (cached.size) await this.host.store.cacheVectors(embedder, [...cached.values()]);
+    } finally {
+      await held.release();
+    }
   }
 
   /**
@@ -1177,7 +1323,19 @@ export class FolderSaves {
       }
       if (row.kind !== "put") continue;
       if (result && result !== "unchanged" && result.output) {
-        outputs.push(result.output);
+        // The fields that patches set while the document was made are laid over it. Its mark
+        // then says that a later save compares the fields again.
+        const { patched, patchedBy } = factsOf(row) as Patched;
+        const { source, rows: madeRows, vectors } = result.output;
+        outputs.push(
+          patched && patchedBy !== result.patchedBy
+            ? {
+                source: { ...source, meta: markOf(source.meta) },
+                rows: madeRows.map((made) => ({ ...made, fields: { ...made.fields, ...patched } })),
+                vectors,
+              }
+            : result.output,
+        );
         paths.push(row.id);
       }
     }
@@ -1289,6 +1447,7 @@ export class FolderSaves {
     }
     for (const row of rows) {
       this.pauses.delete(row.seq);
+      this.kept.delete(row.seq);
       if (!this.waited.has(row.seq)) continue;
       const error = failures.get(row.seq);
       const result = applied.has(row.seq) ? made.get(row.seq) : undefined;
