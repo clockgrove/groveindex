@@ -8,3 +8,4 @@
 *.ogg filter=lfs diff=lfs merge=lfs -text
 *.ktx2 filter=lfs diff=lfs merge=lfs -text
 *.s16le binary
+*.i8 filter=lfs diff=lfs merge=lfs -text

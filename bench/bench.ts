@@ -10,11 +10,12 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promise
 import { arch, availableParallelism, cpus, platform, tmpdir, totalmem } from "node:os";
 import { extname, join } from "node:path";
 import { performance } from "node:perf_hooks";
-import { type FindQuery, type Index, openIndex, syncSource, toBase64 } from "../src/index.ts";
+import { type FindQuery, type Index, syncSource, toBase64 } from "../src/index.ts";
 import { type Embedder, normalize } from "../src/embedder.ts";
 import { embedderRecord } from "../src/indexer.ts";
 import { SearchIndex } from "../src/find.ts";
 import { LanceStore } from "../src/lance-store.ts";
+import { LocalIndex } from "../src/local.ts";
 import type { Source, SourceDocument } from "../src/source.ts";
 import type { Fields, FieldValue, Row, Store } from "../src/store.ts";
 import { type Bar, passes } from "./bars.ts";
@@ -359,8 +360,7 @@ export async function benchTree(
     });
   }
   const source = folderSource(worktree, collection, items, o.folder);
-  const index = await openIndex({
-    backend: "local",
+  const index = await LocalIndex.open({
     dir: bench.dir,
     collection,
     embedder: bench.embedder,

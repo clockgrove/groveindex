@@ -46,7 +46,7 @@ import type { FolderSaves, StepOptions } from "./step.ts";
 import { DEFAULT_BODY_LIMIT } from "./push.ts";
 import { openStore } from "./open-store.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
-import type { LocalIndexOptions } from "./local/options.ts";
+import type { LocalOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
 import { readFormat, warm, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
@@ -115,7 +115,7 @@ export class LocalIndex implements Index {
     return this.state.passageModel;
   }
 
-  private constructor(o: LocalIndexOptions, store: Store) {
+  private constructor(o: LocalOptions, store: Store) {
     this.state = new IndexState(o, store);
     this.collection = this.state.collection;
   }
@@ -184,7 +184,7 @@ export class LocalIndex implements Index {
     return other instanceof LocalIndex && this.state.root === other.state.root;
   }
 
-  static async open(o: LocalIndexOptions): Promise<LocalIndex> {
+  static async open(o: LocalOptions): Promise<LocalIndex> {
     const encoders = [o.embedder, ...(o.spaces ?? [])].filter((space) => space.passageModel);
     if (new Set(encoders.map((space) => space.passageModel)).size > 1) {
       throw invalid("An index supports only one passage model.", {

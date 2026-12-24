@@ -54,7 +54,7 @@ On SIGTERM or SIGINT, `gidx serve` stops listening. On Windows only Ctrl+C does 
 
 An index folder checks the free space of its disk before each batch of saves. `status()` and `gidx status` say when the disk is almost full: fewer bytes are free than the documents table takes, which its upkeep can need for a time. With still fewer, a save is refused with [`disk_full`](errors.md) before anything of it is written, while searches go on. A removal always goes through, and room is kept for writing the files again without what was removed. Make room, then send the refused saves again.
 
-The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine.
+The index folder must be on a disk attached to the machine, not a network drive: its ledger and its locks rely on the file system of one machine. On Windows its full path can have 134 characters at most, as the files in it have long names.
 
 ## Back up and restore
 
@@ -99,7 +99,7 @@ One folder writes a copy. A server that starts with an empty folder and finds a 
 
 Where the disk goes with the server, as in a container, start it with `--saved-in-copy`. The copy is then what stays:
 
-- **A save, a patch, a removal and a job** are answered once the copy has them: the files are uploaded, and one small record in the bucket, `current`, is changed to name them. A small save changes it once. While the bucket cannot be reached, writes wait and searches go on.
+- **A save, a patch, a removal and a job** are answered once the copy has them: the files are uploaded, and one small record in the bucket, `current`, is changed to name them. A small save changes it once. While the bucket cannot be reached or does not answer, searches go on and a write waits up to 60 seconds for the copy. It then gets 503 `unavailable`: it may still be kept, and sending it again is safe.
 - **The media of a document sent [in parts](server.md#media-in-parts)** is in the bucket before the job that names it is answered, a file for each part. It is uploaded beside other saves, which do not wait for it. A request that ended meanwhile is sent again and goes on: what the bucket has is not uploaded twice, and one job results. The parts leave the bucket when their job is done, cancelled or replaced, and those of a request that never became a job once the server no longer keeps their bytes. The server's disk keeps a job's parts as long: they are deleted with the job.
 - **A search** shows a document only once the copy has it, so it never shows what a lost disk would take away again.
 - **A start** takes the copy over and then makes the folder what the copy holds. What the folder held beside that was never answered, and is discarded. A removal that was not finished goes on from what the copy records of it, so a start with none open writes no file of the index again. A folder with an index that never had a copy is refused, not replaced. With no copy in the bucket yet, the folder is published as it is.
