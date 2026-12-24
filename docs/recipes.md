@@ -118,6 +118,7 @@ const server = await startServer({
   port: 7700,
 });
 console.log(server.url);
+console.log(key.secret); // the clients' key: keep it private
 ```
 
 On another machine, with `key.secret` in `GROVEINDEX_API_KEY`:

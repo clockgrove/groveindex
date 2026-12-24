@@ -4,8 +4,9 @@
  * by document id: the engine's `path` for a document is its id.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { RemovalStatus } from "./removal.ts";
-import { endedBy, type ReadOptions, withDeadline } from "./deadline.ts";
+import { endedBy, type ReadOptions, uncut, withDeadline } from "./deadline.ts";
 import type { IndexDescription } from "./contract/description.ts";
 import type {
   DocumentSelector,
@@ -47,7 +48,7 @@ import { openStore } from "./open-store.ts";
 import type { FieldValue, FilterTerm, Store } from "./store.ts";
 import type { LocalIndexOptions } from "./local/options.ts";
 import { IndexState, invalid, isStore } from "./local/state.ts";
-import { readFormat, warm, ready } from "./local/ready.ts";
+import { readFormat, warm, ready, unready } from "./local/ready.ts";
 import { readDescribe } from "./local/describe.ts";
 import { syncNow } from "./local/sync.ts";
 import { readHeldViews } from "./local/held-views.ts";
@@ -242,6 +243,11 @@ export class LocalIndex implements Index {
     return ready(this.state, options);
   }
 
+  /** @internal What keeps it from being ready, when something does. */
+  unready(options?: ReadOptions): Promise<"models" | "store" | undefined> {
+    return unready(this.state, options);
+  }
+
   collections(options?: ReadOptions): Promise<CollectionInfo[]> {
     return this.shown(() => listCollections(this.store, options));
   }
@@ -386,7 +392,7 @@ export class LocalIndex implements Index {
     const mark = {};
     // A refresh of a store that cannot take its record of the last one back is not cut short.
     const running = within.run(mark, () =>
-      this.store.clearBuiltFrom ? endedBy(signal, work) : work(),
+      this.store.clearBuiltFrom ? endedBy(signal, work) : uncut(work),
     );
     this.calls.set(mark, running);
     try {
@@ -404,14 +410,15 @@ export class LocalIndex implements Index {
    * Ends the calls in progress and closes the store. A write that is being committed is finished;
    * any other call fails with `unavailable`, without waiting for a model or another program. The
    * jobs stop after the document in progress. No file of the folder is written after it, and a
-   * later call is refused.
+   * later call is refused. With `lastMs`, the upkeep in progress and the last publish to the
+   * folder's copy are waited for no longer than that.
    */
-  close(): void | Promise<void> {
-    this.closed ??= { end: this.end() };
+  close({ lastMs }: { lastMs?: number } = {}): void | Promise<void> {
+    this.closed ??= { end: this.end(lastMs) };
     return this.closed.end;
   }
 
-  private end(): void | Promise<void> {
+  private end(lastMs?: number): void | Promise<void> {
     const { folderStore } = this.state;
     this.closing.abort(wasClosed());
     if (!this.calls.size && !this.state.opened && !folderStore?.tending && !folderStore?.copy)
@@ -423,9 +430,19 @@ export class LocalIndex implements Index {
       this.stopJobs()
         // A call can hold a lock or have the ledger open until it has ended.
         .then(() => Promise.allSettled(others))
-        .then(() => folderStore?.rest())
-        // What this program saved goes to the folder's copy before it ends, if the bucket answers.
-        .then(async () => void (await folderStore?.copy?.reach()))
+        .then(async () => {
+          const last = (async () => {
+            await folderStore?.rest();
+            // What this program saved goes to the folder's copy before it ends, if the bucket answers.
+            await folderStore?.copy?.reach();
+          })();
+          if (lastMs === undefined) return last;
+          const over = new AbortController();
+          last.catch(() => {});
+          await Promise.race([last, sleep(lastMs, undefined, { signal: over.signal })]).finally(
+            () => over.abort(),
+          );
+        })
         .finally(() => folderStore?.copy?.close())
         .finally(() => this.state.engine.close())
     );

@@ -231,3 +231,19 @@ test("serve refuses a configuration with a wrong field or an unknown entry", asy
     assert.match(error.message, message);
   }
 });
+
+test("serve makes its index folder and is ready before anything is saved", async (t) => {
+  const dir = join(await folder(t), "new", "index");
+  const { url } = await serveEnv(t, {
+    GROVEINDEX_CONFIG_JSON: config,
+    GROVEINDEX_INDEX: dir,
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_PORT: "0",
+  });
+  let status = 0;
+  for (let i = 0; i < 100 && status !== 200; i++) {
+    status = (await fetch(`${url}/readyz`)).status;
+    if (status !== 200) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.equal(status, 200);
+});

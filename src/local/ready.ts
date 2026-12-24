@@ -25,14 +25,21 @@ export function warm(index: IndexState, options?: ReadOptions): Promise<Record<s
   });
 }
 
-export function ready(index: IndexState, options?: ReadOptions): Promise<boolean> {
-  return withDeadline(
-    options,
-    async () =>
-      index.spaces.every((space) => space.ready?.() ?? true) &&
-      ((await index.store.ready?.()) ?? false) &&
-      (await usable(index)),
-  );
+/** What keeps an index from being searched: its models, its store, or nothing. */
+export function unready(
+  index: IndexState,
+  options?: ReadOptions,
+): Promise<"models" | "store" | undefined> {
+  return withDeadline(options, async () => {
+    if (!index.spaces.every((space) => space.ready?.() ?? true)) return "models";
+    if (!((await index.store.ready?.()) ?? false)) return "store";
+    await usable(index);
+    return undefined;
+  });
+}
+
+export async function ready(index: IndexState, options?: ReadOptions): Promise<boolean> {
+  return (await unready(index, options)) === undefined;
 }
 
 /** Fails as every search would on an index of another format, or built by other embedders. */

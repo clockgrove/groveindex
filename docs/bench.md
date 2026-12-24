@@ -468,13 +468,13 @@ These settings were measured on 2026-12-24 against comparing every vector, on 85
 
 Without a filter, by the rows asked for. The share is of the rows that comparing every vector returns, and the time is the median. A default search asks the store for 100 rows.
 
-| Rows asked for | `IVF_RQ`     | `IVF_FLAT`, every group | `IVF_FLAT`, `searchEffort` 0.9 |
-| -------------: | ------------ | ----------------------- | ------------------------------ |
-|             10 | 100%, 11 ms  | 100%, 55 ms             | 99.90%, 37 ms                  |
-|            100 | 100%, 28 ms  | 100%, 54 ms             | 99.92%, 38 ms                  |
-|            500 | 100%, 82 ms  | 100%, 61 ms             | 99.94%, 50 ms                  |
-|          2,000 | 197 ms       | 62 ms                   | 58 ms                          |
-|         10,000 | 814 ms       | 76 ms                   | 70 ms                          |
+| Rows asked for | `IVF_RQ`    | `IVF_FLAT`, every group | `IVF_FLAT`, `searchEffort` 0.9 |
+| -------------: | ----------- | ----------------------- | ------------------------------ |
+|             10 | 100%, 11 ms | 100%, 55 ms             | 99.90%, 37 ms                  |
+|            100 | 100%, 28 ms | 100%, 54 ms             | 99.92%, 38 ms                  |
+|            500 | 100%, 82 ms | 100%, 61 ms             | 99.94%, 50 ms                  |
+|          2,000 | 197 ms      | 62 ms                   | 58 ms                          |
+|         10,000 | 814 ms      | 76 ms                   | 70 ms                          |
 
 The second look reads whole vectors from the table's files, which `IVF_FLAT` holds in memory, so a search that asks for more than about 300 rows is slower than it was. A search asks for that many when it pages far into its results, or when long documents fill the first rows with their own passages. Without the second look (factor 1) a search found 97.6% to 98.3% of the same rows, and its scores were the index's estimates.
 

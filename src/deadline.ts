@@ -7,7 +7,7 @@ export interface ReadOptions {
 }
 
 // Query models and hosted clients are shared. Keep cancellation scoped to the calling read.
-const reads = new AsyncLocalStorage<{ end: number; signal: AbortSignal }>();
+const reads = new AsyncLocalStorage<{ end: number; signal: AbortSignal; whole?: true }>();
 const expired = () => new GroveIndexError("deadline_exceeded", "The read deadline expired.");
 
 export function checkDeadline(): void {
@@ -62,9 +62,15 @@ export function endedBy<T>(signal: AbortSignal, call: () => Promise<T>): Promise
     {
       end: parent?.end ?? Number.POSITIVE_INFINITY,
       signal: parent ? AbortSignal.any([parent.signal, signal]) : signal,
+      ...((parent?.whole ?? !parent) && { whole: true }),
     },
     call,
   );
+}
+
+/** Runs a call that must not be cut short, unless a caller of it gave a deadline or a signal. */
+export function uncut<T>(call: () => Promise<T>): Promise<T> {
+  return reads.getStore()?.whole ? reads.exit(call) : call();
 }
 
 /** Work outside the index, such as a model's: the running call does not wait for it once it is ended. */

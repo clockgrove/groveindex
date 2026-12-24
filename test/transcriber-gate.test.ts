@@ -203,6 +203,36 @@ describe("a gated transcriber", () => {
     });
   }
 
+  it("is named across the wire when the audio goes in parts", async () => {
+    const t = new Marked({ paid: true });
+    const dir = await tempDir("gate-parts");
+    dirs.push(dir);
+    const local = await LocalIndex.open({
+      dir,
+      embedder: new ScriptedEmbedder(768),
+      spaces: [new ScriptedAudioEmbedder(512)],
+      transcriber: t,
+      fields: MEDIA_FIELDS,
+    });
+    locals.push(local);
+    const server = await startServer({ indexes: [local], keys, host: "127.0.0.1" });
+    servers.push(server);
+    const remote = await openClient({
+      url: server.url,
+      keyVariable: KEY_VARIABLE,
+      collection: "default",
+    });
+    assert.ok((await remote.describe()).partLimit);
+    await assert.rejects(
+      () => syncSource(remote, mediaSource().source),
+      (e: unknown) => (e as GroveIndexError).details?.reason === "transcriber_not_named",
+    );
+    assert.equal(t.calls, 0);
+    assert.equal((await local.status()).documents, 0);
+    await syncSource(remote, mediaSource().source, { transcriber: t.id });
+    assert.ok(t.calls > 0);
+  });
+
   it("runs unnamed when not gated, and describes no marks", async () => {
     const t = new Marked({});
     const { local } = await open(t);

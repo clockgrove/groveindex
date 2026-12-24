@@ -557,6 +557,36 @@ test("tidy leaves the probe of a server that is starting, and deletes one that w
   assert.ok(!(await bucket.keys()).includes("probe/left"));
 });
 
+test("tidy does not delete a part that is sent ahead again while it runs", async (t) => {
+  const { bucket, dir, ledger, copy: first } = await folderWithCopy(t);
+  await first.publish();
+  const name = createHash("sha256").update("a part").digest("hex");
+  const key = `queue/${name}.${"0".repeat(16)}.${ledger.home()}`;
+  const from = join(dir, "parts", "c", name);
+  mkdirSync(join(dir, "parts", "c"), { recursive: true });
+  let again: Promise<void> | undefined;
+  const gated = failing(bucket, async (command, at) => {
+    // The same part is sent again when tidy has worked out its deletes and is at this one.
+    if (command === "DeleteObjectCommand" && at.endsWith(key) && !again) {
+      writeFileSync(from, "a part");
+      again = copy.ahead.send([{ key, from }]);
+      await Promise.race([again, new Promise((resolve) => setTimeout(resolve, 300))]);
+    }
+    return false;
+  });
+  const copy = await BucketCopy.open({ dir, ledger, bucket: gated, format });
+  t.after(() => copy.close());
+  // A part whose job never came, and whose bytes are no longer kept here.
+  writeFileSync(from, "a part");
+  await copy.ahead.send([{ key, from }]);
+  rmSync(from);
+  assert.equal(copy.ahead.orphans(), true);
+  assert.equal(await copy.tidy(), true);
+  await again;
+  assert.equal(ledger.ahead().get(key), true);
+  assert.ok((await bucket.keys()).includes(key));
+});
+
 test("tidy deletes strays and unfinished uploads, and nothing when `current` is not its own", async (t) => {
   const { bucket, copy, restored, dir, ledger, work } = await folderWithCopy(t);
   // A file too large for one request goes up in parts.
