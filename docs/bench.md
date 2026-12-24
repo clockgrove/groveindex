@@ -146,6 +146,16 @@ The scan group covers a single document, so its scores give limited evidence abo
 
 Another run measured 11,633 ms per MB of input during sync, including conversion and indexing, and 4,306 MB peak resident memory across the process. Both use decimal MB. These measurements describe the machine and run and have no pass threshold.
 
+### Hosted rerankers
+
+```sh
+node bench/documents/run.ts --measure --reranker openrouter/cohere/rerank-5-pro
+```
+
+Scores the same questions with a [hosted reranker](models.md#hosted-rerankers), whose key is in its route's own variable, and reports `rerankedQuality` with the requests, tokens and dollars the route reported. It sends the query and passages of every question to the service and is billed. Add `--allow-retention` where the reranker needs it, and `--context` for how often the returned text answers. A request that fails stops the run.
+
+`reranker-bench.yml`, started by hand, scores every hosted reranker this way, and the local one beside them. Each has a job of its own, so one that fails leaves the others' results. A job first sends two small searches, then runs `--measure` and `--context`, and writes one row to the run's summary and its two reports to an artifact. It reads the secrets `AI_GATEWAY_API_KEY` and `OPENROUTER_API_KEY`; a route without its secret is skipped, and its row says so. The `reranker` input runs one of them alone.
+
 ### Text returned with a hit
 
 ```sh
@@ -385,4 +395,4 @@ The workflow runs in a Cloudflare account of its own, on the Workers Paid plan, 
 
 ## Hand-run workflows
 
-`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Three hand-run workflows are installed under `.github/workflows/`: `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), `container-bench.yml` measures the Cloudflare template (see above), and `media-bench.yml` runs the media bench once per CLAP dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
+`bench/workflows/search-bench.yml` runs the bench's three steps by hand (card texts, relevance, bench) and fails on a missed bar. It is a complete GitHub Actions workflow, run once it is placed under `.github/workflows/`, and reads the secret `AI_GATEWAY_API_KEY`. Four hand-run workflows are installed under `.github/workflows/`: `reranker-bench.yml` scores the [hosted rerankers](#hosted-rerankers), `search-remote.yml` runs the remote-store round trip on Cloudflare R2 (see above), `container-bench.yml` measures the Cloudflare template (see above), and `media-bench.yml` runs the media bench once per CLAP dtype and scene threshold in its matrix, with the speech model `whisper-large-v3-turbo`, and fails a run on a missed bar. `media-bench.yml` reads no secrets.
