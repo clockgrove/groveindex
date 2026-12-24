@@ -10,11 +10,12 @@ import { Follower } from "../src/folder-copy.ts";
 import type { LanceStore } from "../src/lance-store.ts";
 import type { LocalIndex } from "../src/local.ts";
 import { openIndex } from "../src/open-index.ts";
+import { serverScope } from "../src/sandbox.ts";
 import { ScriptedEmbedder } from "../src/scripted.ts";
-import { bearer } from "./helpers/access.ts";
+import { bearer, keys } from "./helpers/access.ts";
 import { startConditionalS3 } from "./helpers/conditional-s3.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
-import { serveProcess } from "./helpers/serve.ts";
+import { serveEnv, serveProcess } from "./helpers/serve.ts";
 import { until } from "./helpers/until.ts";
 
 const timeout = 600_000;
@@ -329,7 +330,52 @@ test("a server starts again on its folder, also one that a killed start left hal
   await third.stop();
 });
 
-test("a reset is in the copy with the save after it, also on a follower that took the copy over", {
+test("saves made together share a change of `current`", {
+  timeout,
+}, async (t) => {
+  const s3 = await startConditionalS3(t);
+  const dir = await tempDir("saved-in-copy");
+  t.after(() => cleanup(dir));
+  const { url } = await serveEnv(t, {
+    GROVEINDEX_EMBEDDER: "scripted",
+    GROVEINDEX_PORT: "0",
+    GROVEINDEX_STORE: dir,
+    GROVEINDEX_COPY: `s3://${s3.bucket}/copy`,
+    GROVEINDEX_COPY_ENDPOINT: s3.endpoint,
+    GROVEINDEX_SAVED_IN_COPY: "true",
+    GROVEINDEX_CONFIG_JSON: JSON.stringify({ keys }),
+    AWS_ACCESS_KEY_ID: s3.credentials.accessKeyId,
+    AWS_SECRET_ACCESS_KEY: s3.credentials.secretAccessKey,
+    AWS_SESSION_TOKEN: undefined,
+  });
+  const client = new GroveIndexClient({ url, key: bearer, retries: 0 });
+  await client.put(note("a"));
+
+  // Four saves while a change of `current` is under way: they wait in turn, and share the next.
+  const swaps = () =>
+    s3.puts.filter(({ key, status }) => key === "copy/current" && status === 200).length;
+  const before = swaps();
+  const arrived = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  let first = true;
+  s3.onPut(async (path) => {
+    if (!first || !path.endsWith("/current")) return;
+    first = false;
+    arrived.resolve();
+    await held.promise;
+  });
+  const one = client.put(note("b"));
+  await arrived.promise;
+  const more = ["c", "d", "e", "f"].map((id) => client.put(note(id)));
+  await until(async () => (await client.status()).copy?.lacking === 5);
+  held.resolve();
+  await Promise.all([one, ...more]);
+  s3.onPut(undefined);
+  assert.equal(swaps(), before + 2);
+  assert.deepEqual(await ids(client), ["a", "b", "c", "d", "e", "f"]);
+});
+
+test("a reset is in the copy with the save after it, also on a follower that took the copy over, and a save the copy does not confirm in time is refused", {
   timeout,
 }, async (t) => {
   const s3 = await startConditionalS3(t);
@@ -387,7 +433,12 @@ test("a reset is in the copy with the save after it, also on a follower that too
   t.after(() => next.close());
   await first.store.reset({ keepVectors: false });
   await first.index.put(note("d"));
-  await until(async () => (await found(next).catch(() => [])).join() === "d");
+  // A search can fail while the tables change; the last answer is shown if it never ends.
+  let seen: unknown;
+  await until(async () => {
+    seen = await found(next).catch((error) => error);
+    return String(seen) === "d";
+  }, 20_000).catch(() => assert.fail(`the follower holds ${seen}`));
   await first.index.close();
 
   await follower.takeOver();
@@ -403,6 +454,17 @@ test("a reset is in the copy with the save after it, also on a follower that too
   const last = await open((at) => ({ dir: at, copy }));
   t.after(() => last.index.close());
   assert.deepEqual(await found(last.index), ["f"]);
+
+  // The bucket is away for longer than a server gives a save: the save is refused, and sent again.
+  s3.down(true);
+  const late = await refused(serverScope(() => last.index.put(note("g")), { timeoutMs: 5_000 }));
+  assert.equal(late.code, "unavailable");
+  assert.match(late.message, /may still be kept/);
+  assert.deepEqual(await found(last.index), ["f"]);
+  s3.down(false);
+  await serverScope(() => last.index.put(note("g")), { timeoutMs: 5_000 });
+  await last.index.remove(["f"]);
+  assert.deepEqual(await found(last.index), ["g"]);
 });
 
 test("a bucket that holds an index of an older version is refused", { timeout }, async (t) => {

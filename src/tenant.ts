@@ -22,7 +22,7 @@ import type { RemoveSelector } from "./contract/removal.ts";
 import { findAcross } from "./find-across.ts";
 import type { IngestJobs } from "./ingest-jobs.ts";
 import type { FolderSaves } from "./step.ts";
-import type { Follower } from "./folder-copy.ts";
+import { confirmedLater, type Follower } from "./folder-copy.ts";
 import { GroveIndexError } from "./errors.ts";
 import type { LanceStore } from "./lance-store.ts";
 import { LocalIndex } from "./local.ts";
@@ -406,6 +406,16 @@ export class Tenant {
     this.begin();
   }
 
+  /**
+   * A save in its turn. Where saves wait for the index's copy in a bucket, the wait comes after
+   * the turn, so that saves made one after the other share one change of the copy.
+   */
+  private async saved<T>(work: () => Promise<T>, index: Index): Promise<T> {
+    const result = await this.queued(() => confirmedLater(work), index);
+    if (index instanceof LocalIndex) await index.confirmed();
+    return result;
+  }
+
   async queued<T>(work: () => Promise<T>, index?: Index): Promise<T> {
     this.admit();
     return this.enqueued(async () => {
@@ -574,14 +584,14 @@ export class Tenant {
         }),
       sync: async (request) => {
         const result = await (this.jobsOf(index)?.sync(request) ??
-          this.queued(() => index.sync(request), index));
+          this.saved(() => index.sync(request), index));
         if (!("job" in result)) used(result.written);
         return result;
       },
       put: async (documents, options) => {
         const jobs = this.jobsOf(index);
         if (!jobs || [documents].flat().length < LARGE_PUT) {
-          const result = await this.queued(() => index.put(documents, options), index);
+          const result = await this.saved(() => index.put(documents, options), index);
           if (!("job" in result)) used(result.writtenIds.length);
           return result;
         }
@@ -600,13 +610,13 @@ export class Tenant {
       controlJob: async (id, action) => known(await this.job(id, collection(), action)),
       patch: async (selector, fields) => {
         checkSelector(selector);
-        const result = await this.queued(() => index.patch(selector, fields), index);
+        const result = await this.saved(() => index.patch(selector, fields), index);
         used(result.patched);
         return result;
       },
       remove: async (selector) => {
         checkSelector(selector);
-        const result = await this.queued(() => index.remove(selector), index);
+        const result = await this.saved(() => index.remove(selector), index);
         used(result.removed);
         return result;
       },

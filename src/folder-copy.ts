@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { S3Client } from "@aws-sdk/client-s3";
@@ -25,6 +26,7 @@ import {
 import { syncFolders } from "./durable.ts";
 import { GroveIndexError } from "./errors.ts";
 import { ADOPTING, FOLDER_FORMAT_VERSION } from "./index-format.ts";
+import { documentTimeout } from "./sandbox.ts";
 import { Ledger } from "./ledger.ts";
 import { type ObjectStoreSettings, settingsInvalid, storageOptions } from "./open-store.ts";
 import { listS3Objects } from "./s3-request.ts";
@@ -42,6 +44,8 @@ export type CopySettings = ObjectStoreSettings & {
 
 /** How often a folder looks for what another program left unpublished, and a follower for a new record. */
 const LOOK_MS = 1_000;
+/** How long a save waits for the copy where no server sets a time for a document: as long as that. */
+const CONFIRM_MS = 600_000;
 /** How long a follower keeps a file the copy no longer names, for the searches still reading it. */
 const KEEP_MS = 2 * 60_000;
 
@@ -355,18 +359,39 @@ export class FolderCopy {
    * with `store_locked` when another server has taken the copy over: nothing is then confirmed.
    */
   async confirmed(): Promise<void> {
-    if (!this.savedInCopy) return;
+    if (!this.savedInCopy || later.getStore()) return;
     this.admit();
     this.reaching++;
+    const sent = (async () => {
+      try {
+        await this.publish(false);
+        this.failure = undefined;
+      } catch (error) {
+        this.failed(error);
+        this.admit();
+        throw error;
+      } finally {
+        this.reaching--;
+      }
+    })();
+    // The publish goes on after the caller's time is up: its save is then in the copy later.
+    const limit = AbortSignal.timeout(documentTimeout() ?? CONFIRM_MS);
+    const late = Promise.withResolvers<never>();
+    const stop = () =>
+      late.reject(
+        new GroveIndexError(
+          "unavailable",
+          "The index's copy in the bucket did not confirm the save in time. It may still be kept.",
+          { hint: "Send it again: that is safe, and it is answered once the copy has it." },
+        ),
+      );
+    limit.addEventListener("abort", stop, { once: true });
+    sent.catch(() => {});
+    late.promise.catch(() => {});
     try {
-      await this.publish(false);
-      this.failure = undefined;
-    } catch (error) {
-      this.failed(error);
-      this.admit();
-      throw error;
+      await Promise.race([sent, late.promise]);
     } finally {
-      this.reaching--;
+      limit.removeEventListener("abort", stop);
     }
   }
 
@@ -383,6 +408,15 @@ export class FolderCopy {
     this.bucket.close();
   }
 }
+
+const later = new AsyncLocalStorage<true>();
+
+/**
+ * Runs a write whose caller waits for the folder's copy itself, after it: with `FolderCopy.confirmed`,
+ * once the write has left a queue that others wait in. Writes that end together then share one
+ * change of the copy.
+ */
+export const confirmedLater = <T>(write: () => Promise<T>): Promise<T> => later.run(true, write);
 
 const noFolder = (dir: string, what: string) =>
   new GroveIndexError(

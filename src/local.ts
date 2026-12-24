@@ -333,6 +333,11 @@ export class LocalIndex implements Index {
    * Makes an index that only read a follower's folder the one that writes it and publishes its
    * copy, once the folder has taken the copy over.
    */
+  /** Waits until the folder's copy in a bucket has every save made here, where saves wait for it. */
+  async confirmed(): Promise<void> {
+    await this.folderStore?.copy?.confirmed();
+  }
+
   /** Whether another server has taken over the folder's copy in a bucket: this one takes no saves. */
   get replaced(): boolean {
     return this.folderStore?.copy?.isReplaced === true;
