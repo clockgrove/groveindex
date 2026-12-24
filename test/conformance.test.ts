@@ -29,8 +29,6 @@ describe("package root", () => {
       "fuseHits",
       "toBase64",
       "fromBase64",
-      "MemoryStore",
-      "openStore",
       "ScriptedEmbedder",
       "loadSiglip2",
       "loadClap",
