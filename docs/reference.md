@@ -631,6 +631,8 @@ interface Index {
   format?(options?: ReadOptions): Promise<IndexFormat | undefined>;
   /** Local source preparation only. Never sent to a server. */
   readonly passageModel?: PassageModel | undefined;
+  /** Whether `sync` takes a view's `read` in place of its base64, as an index in the same process can. */
+  readonly readsViews?: boolean;
   /** Open existing tables and load the collection's query models. */
   warm(options?: ReadOptions): Promise<Record<string, never>>;
   /** Probe live store and model state without starting a load. */
@@ -1402,6 +1404,13 @@ interface SyncView {
   image?: string;
   audio?: string;
   video?: string;
+  /**
+   * Reads the view's image, audio or video, as often as it is called: in place of base64, for an
+   * index that `readsViews`. JSON has no place for it.
+   */
+  read?: () => Promise<Uint8Array>;
+  /** How many bytes `read` gives. */
+  size?: number;
   text?: string;
   /** `text` without its Markdown marks, which is what is embedded; absent when it has none. */
   plain?: string;
@@ -1652,6 +1661,7 @@ type ListingOmission = SourceOmission | SidecarOmission;
 ```ts
 /** A document loaded on demand: the media's bytes and each view to embed. */
 interface LoadedDocument {
+  /** Empty when the caller took `sha256` and does not hold the file, as for a recording. */
   bytes: Uint8Array;
   /** The content hash when the caller already took it; otherwise taken of `bytes`. */
   sha256?: string;
@@ -1685,6 +1695,12 @@ interface LoadedView {
   seconds?: number;
   /** The hash of the view's image, audio or text when the caller already took it; otherwise taken of that. */
   sha256?: string;
+  /**
+   * Reads the view's image, audio or video again, for a view that holds none and names its `sha256`.
+   */
+  read?: () => Promise<Uint8Array>;
+  /** How many bytes `read` gives. */
+  size?: number;
 }
 ```
 

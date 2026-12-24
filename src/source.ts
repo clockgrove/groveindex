@@ -77,6 +77,12 @@ export interface LoadedView {
   seconds?: number;
   /** The hash of the view's image, audio or text when the caller already took it; otherwise taken of that. */
   sha256?: string;
+  /**
+   * Reads the view's image, audio or video again, for a view that holds none and names its `sha256`.
+   */
+  read?: () => Promise<Uint8Array>;
+  /** How many bytes `read` gives. */
+  size?: number;
 }
 
 /** Why a document's content, or part of it, could not be read. */
@@ -92,6 +98,7 @@ export interface UnreadDocument extends ReadProblem {
 
 /** A document loaded on demand: the media's bytes and each view to embed. */
 export interface LoadedDocument {
+  /** Empty when the caller took `sha256` and does not hold the file, as for a recording. */
   bytes: Uint8Array;
   /** The content hash when the caller already took it; otherwise taken of `bytes`. */
   sha256?: string;
@@ -166,6 +173,25 @@ export const viewKind = (v: LoadedView): ViewKind => v.kind ?? "image";
 /** The view's hash: its `sha256`, else that of its image, audio or text (of no bytes when it has none). */
 export const viewSha256 = (v: LoadedView): string =>
   v.sha256 ?? sha256Hex(v.image ?? v.audio ?? v.video ?? v.plain ?? v.text ?? new Uint8Array());
+
+/** The bytes a view holds: its image, audio or video. */
+export const heldBytes = (v: LoadedView): Uint8Array | undefined => v.image ?? v.audio ?? v.video;
+
+/** The refusal of a view that is not what it was when its hash was taken. */
+export const changed = (view: string): GroveIndexError =>
+  new GroveIndexError("decode_failed", "The file changed while it was read.", {
+    details: { reason: "changed", view },
+    hint: "Index it again.",
+  });
+
+/** A view's image, audio or video, read again when it holds none; then it must be what was hashed. */
+export async function viewBytes(v: LoadedView): Promise<Uint8Array | undefined> {
+  const held = heldBytes(v);
+  if (held !== undefined || !v.read) return held;
+  const bytes = await v.read();
+  if (sha256Hex(bytes) !== v.sha256) throw changed(v.view);
+  return bytes;
+}
 
 /** The sha256 of a document's id, uri, text and field values: what decides whether its rows need rewriting. */
 export function documentMeta(doc: SourceDocument, fields: Fields): string {

@@ -3,10 +3,12 @@
  * sandbox, and turns what GroveConvert reads into views.
  */
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   accessSync,
   closeSync,
   constants,
+  createReadStream,
   openSync,
   readSync,
   statSync,
@@ -30,12 +32,13 @@ import {
   videoFrames,
 } from "@clockgrove/groveconvert/media";
 import type { DecoderStatus } from "./contract/status.ts";
-import { readOptions } from "./deadline.ts";
+import { checkDeadline, readOptions } from "./deadline.ts";
 import { GroveIndexError } from "./errors.ts";
+import { imagePixels } from "./hosted/media.ts";
 import { defaultModelsDir } from "./paths.ts";
 import { ffmpegPathFor, missingPiece } from "./pieces.ts";
 import { inServer, neverStarted, runSandbox, turn } from "./sandbox.ts";
-import { type LoadedDocument, type LoadedView, sha256Hex } from "./source.ts";
+import { changed, type LoadedDocument, type LoadedView, sha256Hex } from "./source.ts";
 
 export { mediaKind };
 
@@ -240,33 +243,175 @@ export const soundOf = (
 export const captionsOf = async (text: string, type?: "vtt" | "srt") =>
   (await parseCaptions(text, type && { type })).segments;
 
-async function audioViews(source: MediaSource, options: MediaOptions): Promise<LoadedView[]> {
+const TOO_LARGE =
+  "The recording takes more room to decode than the limit of 512 MiB. If its channels or sample rate change midway, only about 90 minutes fit: convert it to one format first.";
+
+/** One window of sound or one kept frame, decoded. */
+interface Decoded {
+  startS: number;
+  endS: number;
+  bytes: Uint8Array;
+}
+
+/** How much of a recording is decoded at once, in seconds: FFmpeg's output stays within the sandbox's limit. */
+const PART_S = 1800;
+/** The most frames kept to be read again, in bytes. */
+const KEPT_FRAMES = 128 * 1024 * 1024;
+
+/**
+ * One stream of a recording, decoded a part at a time. Parts are held up to `keep` bytes and the
+ * latest whatever its size; one that was dropped is decoded again when it is asked for.
+ */
+class Parts {
+  /** With its size, 0 until it is decoded. */
+  private readonly held = new Map<number, { part: Promise<Decoded[]>; size: number }>();
+  private readonly decode: (part: number) => Promise<Decoded[]>;
+  private readonly keep: number;
+
+  constructor(decode: (part: number) => Promise<Decoded[]>, keep = 0) {
+    this.decode = decode;
+    this.keep = keep;
+  }
+
+  at(n: number): Promise<Decoded[]> {
+    const known = this.held.get(n);
+    if (known) return known.part;
+    let size = [...this.held.values()].reduce((sum, { size }) => sum + size, 0);
+    for (const [key, old] of this.held) {
+      if (size <= this.keep) break;
+      this.held.delete(key);
+      size -= old.size;
+    }
+    const entry = { part: this.decode(n), size: 0 };
+    this.held.set(n, entry);
+    // One that failed stays too, so that not each of its views tries again.
+    entry.part.then(
+      (part) => {
+        entry.size = part.reduce((sum, { bytes }) => sum + bytes.length, 0);
+      },
+      () => {},
+    );
+    return entry.part;
+  }
+}
+
+/** The views of one stream, each hashed as its part is decoded. */
+async function streamViews(
+  name: "f" | "w",
+  parts: Parts,
+  ended: () => boolean,
+): Promise<LoadedView[]> {
   const views: LoadedView[] = [];
-  const chunks = audioChunks(source, { ...options, sampleRate: AUDIO_RATE, chunkS: WINDOW_S });
-  for await (const { samples, sampleRate, startS = 0 } of chunks) {
-    views.push({
-      view: `w${views.length}`,
-      kind: "audio",
-      anchor: { startS, endS: startS + samples.length / sampleRate },
-      audio: encodeWav({ samples, sampleRate }),
-    });
+  for (let n = 0; !ended(); n++) {
+    checkDeadline();
+    for (const [i, { startS, endS, bytes }] of (await parts.at(n)).entries()) {
+      const pixels = name === "f" ? imagePixels(bytes) : undefined;
+      const view = `${name}${views.length}`;
+      views.push({
+        view,
+        kind: name === "f" ? "image" : "audio",
+        anchor: { startS, endS },
+        sha256: sha256Hex(bytes),
+        ...(pixels !== undefined && { pixels }),
+        size: bytes.length,
+        read: () =>
+          reading(async () => {
+            const again = (await parts.at(n))[i];
+            if (!again) throw changed(view);
+            return again.bytes;
+          }),
+      });
+    }
   }
   return views;
+}
+
+/** Runs one part's decoding. In a server it takes a turn, and lets others in before the next part. */
+type InTurn = (work: () => Promise<Decoded[]>) => Promise<Decoded[]>;
+
+/** The options of one part, whose FFmpeg runs share one time limit when GroveConvert needs more than one. */
+function forPart(options: MediaOptions): MediaOptions {
+  const { ffmpeg } = options;
+  if (typeof ffmpeg !== "function") return options;
+  const from = performance.now();
+  return {
+    ...options,
+    ffmpeg: (job) =>
+      ffmpeg({
+        ...job,
+        timeoutMs: Math.max(1, Math.ceil(job.timeoutMs - (performance.now() - from))),
+      }),
+  };
+}
+
+function soundViews(source: MediaSource, options: MediaOptions, inTurn: InTurn, partS: number) {
+  let ended = false;
+  const parts = new Parts((n) =>
+    inTurn(async () => {
+      const out: Decoded[] = [];
+      const chunks = audioChunks(source, {
+        ...forPart(options),
+        sampleRate: AUDIO_RATE,
+        chunkS: WINDOW_S,
+        startS: n * partS,
+        maxS: partS,
+        onEnd: () => {
+          ended = true;
+        },
+      });
+      for await (const { samples, sampleRate, startS = 0 } of chunks) {
+        const endS = startS + samples.length / sampleRate;
+        out.push({ startS, endS, bytes: encodeWav({ samples, sampleRate }) });
+      }
+      return out;
+    }),
+  );
+  return streamViews("w", parts, () => ended);
+}
+
+function frameViews(
+  source: MediaSource,
+  options: MediaOptions,
+  inTurn: InTurn,
+  partS: number,
+  { sceneThreshold, frameEveryS }: Required<VideoOptions>,
+) {
+  let ended = false;
+  const parts = new Parts(
+    (n) =>
+      inTurn(async () => {
+        const out: Decoded[] = [];
+        const frames = videoFrames(source, {
+          ...forPart(options),
+          sceneThreshold,
+          everyS: frameEveryS,
+          startS: n * partS,
+          maxS: partS,
+          onEnd: () => {
+            ended = true;
+          },
+        });
+        for await (const { startS, endS, image } of frames)
+          out.push({ startS, endS, bytes: image });
+        return out;
+      }),
+    KEPT_FRAMES,
+  );
+  return streamViews("f", parts, () => ended);
 }
 
 async function videoViews(
   source: MediaSource,
   options: MediaOptions,
-  { sceneThreshold, frameEveryS }: Required<VideoOptions>,
-): Promise<LoadedView[]> {
-  const views: LoadedView[] = [];
-  const frames = videoFrames(source, { ...options, sceneThreshold, everyS: frameEveryS });
-  for await (const { startS, endS, image } of frames)
-    views.push({ view: `f${views.length}`, anchor: { startS, endS }, image });
+  inTurn: InTurn,
+  partS: number,
+  video: Required<VideoOptions>,
+) {
+  const frames = await frameViews(source, options, inTurn, partS, video);
   try {
-    return [...views, ...(await audioViews(source, options))];
+    return [...frames, ...(await soundViews(source, options, inTurn, partS))];
   } catch (error) {
-    if (error instanceof ConvertError && error.details.reason === "no_audio") return views;
+    if (error instanceof ConvertError && error.details.reason === "no_audio") return frames;
     throw error;
   }
 }
@@ -284,26 +429,29 @@ export function mediaVersion(
 /**
  * An audio or video file as a loaded document. Audio is 10-second `audio` views `w0`, `w1`, ... A
  * video is its kept frames as image views `f0`, `f1`, ... and then its audio, all on the video's own
- * timeline. Media that cannot be decoded has no views and says why, as does media that needs
- * FFmpeg when there is none; a decoder that cannot start throws.
+ * timeline. It is decoded in parts of `partS` seconds, a whole number of windows, and its views read
+ * their part again in place of holding their bytes. Media that cannot be decoded has no views and says
+ * why, as does media that needs FFmpeg when there is none; a decoder that cannot start throws.
  */
 export async function mediaDocument(
   kind: "audio" | "video",
-  file: { bytes: Uint8Array; path?: string },
+  source: MediaSource,
   options: FfmpegLookup & Required<VideoOptions>,
+  partS = PART_S,
 ): Promise<LoadedDocument> {
-  const { bytes, path } = file;
-  const source = path === undefined ? { bytes } : { path };
   const ffmpeg = resolveFfmpeg(options);
   const read = mediaOptions(ffmpeg);
-  const hash = (how: string) => sha256Hex(`${how}:${sha256Hex(bytes)}`);
+  const file = "path" in source ? await fileSha256(source.path) : sha256Hex(source.bytes);
+  const hash = (how: string) => sha256Hex(`${how}:${file}`);
+  // What FFmpeg wrote may be in memory too, so the turn lasts until it is read and deleted.
+  const inTurn: InTurn = inServer() ? turn : (work) => work();
+  const bytes = new Uint8Array();
   try {
-    const decode = () =>
-      reading(() =>
-        kind === "video" ? videoViews(source, read, options) : audioViews(source, read),
-      );
-    // What FFmpeg wrote may be in memory too, so the turn lasts until it is read and deleted.
-    const views = await (inServer() ? turn(decode) : decode());
+    const views = await reading(() =>
+      kind === "video"
+        ? videoViews(source, read, inTurn, partS, options)
+        : soundViews(source, read, inTurn, partS),
+    );
     return { bytes, sha256: hash(`${kind}${mediaVersion(kind, options, "")}`), views };
   } catch (error) {
     if (!(error instanceof GroveIndexError) || error.code !== "decode_failed") throw error;
@@ -314,9 +462,20 @@ export async function mediaDocument(
       bytes,
       sha256: hash(`undecoded:${mediaRevision}`),
       views: [],
-      problem: { code: error.code, message: error.message },
+      problem: {
+        code: error.code,
+        message: error.details.reason === "output limit exceeded" ? TOO_LARGE : error.message,
+      },
     };
   }
+}
+
+/** A file's hash, taken as it is read. */
+async function fileSha256(path: string): Promise<string> {
+  const { signal } = readOptions();
+  const hash = createHash("sha256");
+  for await (const piece of createReadStream(path, signal && { signal })) hash.update(piece);
+  return hash.digest("hex");
 }
 
 /** The effective options; throws `invalid_input` unless 0 < sceneThreshold < 1 and frameEveryS is positive and finite. */

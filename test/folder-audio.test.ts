@@ -6,7 +6,7 @@ import { delimiter } from "node:path";
 import { after, describe, it } from "node:test";
 import { folderSource } from "../src/folder.ts";
 import { exampleFromFile } from "../src/surface.ts";
-import type { Source } from "../src/source.ts";
+import { sha256Hex, type Source, viewBytes } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { fakeFfmpeg } from "./helpers/ffmpeg.ts";
 import { spokenWav, wavSamples } from "./helpers/wav.ts";
@@ -38,7 +38,7 @@ async function knownViews(source: Source) {
   assert.equal(v?.view, "w0");
   assert.equal(v?.kind, "audio");
   assert.deepEqual(v?.anchor, { startS: 0, endS: 10 / 48000 });
-  const wav = wavSamples(v?.audio ?? new Uint8Array());
+  const wav = wavSamples((await viewBytes(v!))!);
   assert.equal(wav.sampleRate, 48000);
   assert.equal(wav.samples.length, 10);
 }
@@ -74,7 +74,7 @@ describe("audio files in a folder source", () => {
       ],
     );
     for (const v of loaded.views) {
-      const wav = wavSamples(v.audio ?? new Uint8Array());
+      const wav = wavSamples((await viewBytes(v))!);
       assert.equal(wav.sampleRate, 48000);
     }
     assert.equal(existsSync(log), false);
@@ -99,7 +99,7 @@ describe("audio files in a folder source", () => {
     await writeFile(join(root, "s.wav"), spokenWav("ab", { rate: 44100, channels: 2, leadS: 1 }));
     const { loaded } = await load(folderSource(root, { env: { PATH: "" } }), "s.wav");
     assert.equal(loaded.views.length, 1);
-    const wav = wavSamples(loaded.views[0]?.audio ?? new Uint8Array());
+    const wav = wavSamples((await viewBytes(loaded.views[0]!))!);
     assert.equal(wav.sampleRate, 48000);
     assert.ok(Math.abs(wav.samples.length - 48000) < 10);
   });
@@ -163,7 +163,7 @@ describe("audio files in a folder source", () => {
     const source = folderSource(root, { env: { PATH: empty } });
     const mp3 = await load(source, "a.mp3");
     assert.deepEqual(mp3.loaded.views, []);
-    assert.equal(Buffer.from(mp3.loaded.bytes).toString(), "x");
+    assert.equal(mp3.loaded.sha256, sha256Hex(`no-ffmpeg:${sha256Hex("x")}`));
     assert.equal((await load(source, "b.wav")).loaded.views.length, 1);
   });
 
@@ -221,7 +221,7 @@ describe("audio files in a folder source", () => {
     const { loaded } = await load(folderSource(root, { ffmpeg }), "song.mp3");
     assert.deepEqual(
       Buffer.from(example.audio, "base64"),
-      Buffer.from(loaded.views[0]?.audio ?? []),
+      Buffer.from((await viewBytes(loaded.views[0]!))!),
     );
   });
 });

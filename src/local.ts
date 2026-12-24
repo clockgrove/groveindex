@@ -264,6 +264,8 @@ export class LocalIndex implements Index {
   private readonly store: Store;
   private readonly root: string | Store;
   private readonly spaces: Embedder[];
+  readonly readsViews = true;
+
   get passageModel() {
     return passageModelOf(this.spaces);
   }
@@ -556,6 +558,9 @@ export class LocalIndex implements Index {
         if (kind === "text") {
           view.text = v.text ?? "";
           if (v.plain !== undefined) view.plain = v.plain;
+        } else if (v.read && v[kind] === undefined) {
+          view.read = v.read;
+          if (v.size !== undefined) view.size = v.size;
         } else {
           const bytes =
             withImages && v[kind] !== undefined ? fromBase64(v[kind]) : new Uint8Array();
@@ -682,7 +687,7 @@ export class LocalIndex implements Index {
       const views = contents.get(d.id)?.views ?? [];
       return (
         !views.some((v) => v.kind === "transcript") &&
-        views.some((v) => v.kind === "audio" && (v.audio ?? "").length > 0)
+        views.some((v) => v.kind === "audio" && (v.read || (v.audio ?? "").length > 0))
       );
     });
     if (audible) throw transcriberNotNamed(t);
@@ -813,7 +818,7 @@ export class LocalIndex implements Index {
       if (was?.sha256 === c.sha256) continue;
       for (const v of c.views) {
         const modality = modalityOf(v.kind);
-        if (modality === "text" || v[modality] !== undefined) continue;
+        if (modality === "text" || v[modality] !== undefined || v.read) continue;
         for (const space of this.spaces.filter((e) => inputsOf(e).includes(modality))) {
           const [hit] = await store.cachedVectors(cacheKey(this.collection, space), [
             { sha256: v.sha256, view: VECTOR_TAG[modality] },

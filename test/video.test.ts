@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { audioDecoders, resolveFfmpeg } from "../src/media.ts";
 import { folderSource } from "../src/folder.ts";
-import type { Source } from "../src/source.ts";
+import { type Source, viewBytes } from "../src/source.ts";
 import { cleanup, tempDir } from "./helpers/fixture.ts";
 import { type StandInVideo, videoStandIn } from "./helpers/video.ts";
 import { spokenWav, wavSamples } from "./helpers/wav.ts";
@@ -115,7 +115,9 @@ describe("video files in a folder source", () => {
     const { loaded } = await load(source, "clip.mp4");
     const frames = loaded.views.filter((v) => v.view.startsWith("f"));
     assert.deepEqual(
-      frames.map((v) => [v.view, v.kind ?? "image", text(v.image), v.anchor]),
+      await Promise.all(
+        frames.map(async (v) => [v.view, v.kind, text(await viewBytes(v)), v.anchor]),
+      ),
       [
         ["f0", "image", "red lantern on a porch", { startS: 0, endS: 4.5 }],
         ["f1", "image", "blue boat at a pier", { startS: 4.5, endS: 14.5 }],
@@ -159,7 +161,7 @@ describe("video files in a folder source", () => {
         ["w1", 10, (12 * 48000 + 5) / 48000],
       ],
     );
-    assert.equal(wavSamples(audio[0]?.audio ?? new Uint8Array()).sampleRate, 48000);
+    assert.equal(wavSamples((await viewBytes(audio[0]!))!).sampleRate, 48000);
     assert.deepEqual(
       loaded.views.map((v) => v.view),
       ["f0", "f1", "f2", "w0", "w1"],

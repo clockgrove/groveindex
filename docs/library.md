@@ -416,7 +416,7 @@ A `Source` has:
 | `clean()`              |          | `false` when it has uncommitted changes; a sync then fails with `source_unclean`                        |
 | `decoders()`           |          | The audio decoders `load` uses, for `status()`                                                          |
 
-A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, sha256? }`. `kind` defaults to `image`. The [recipes](recipes.md#index-your-own-catalog) show a full source.
+A loaded view (`LoadedView`) is `{ view, kind?, anchor?, image?, audio?, text?, sha256?, read?, size? }`. `kind` defaults to `image`. A view of a long recording can give `read` in place of its bytes, with `kind`, `sha256` and `size`: a function that reads the bytes, the same ones each time it is called. The index then holds only the views it is working on. The [recipes](recipes.md#index-your-own-catalog) show a full source.
 
 `SyncResult` is one of two shapes, told apart by `"job" in result`. A written step is `SyncWritten`: `{ needed, leftOut?, unread?, failed?, errors?, written, removed, embeddedImages, embeddedTexts, embeddedAudio, embeddedVideo, transcribedS }`. `failed` is a count and `errors` lists `{ id, error }` as in `IngestJobStatus`; they appear together when a job failed documents. A queued step is `SyncQueued`: `{ job, needed? }`, where `needed` is present only while the sync still wants content, so the last step is exactly `{ job }`. `unread`, when present, lists the documents whose content, or part of it, could not be read, each as `{ id, code, message }`. `PendingResult` adds per-space counts (`spaces`), `audioWindows`, `transcribeS` and a `fingerprint`.
 

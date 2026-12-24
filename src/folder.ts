@@ -369,15 +369,20 @@ export function folderSource(
     async load(doc: SourceDocument, model?: PassageModel): Promise<LoadedDocument> {
       const ext = extname(doc.path).slice(1).toLowerCase();
       const abs = resolveInside(root, doc.path);
-      const bytes = new Uint8Array(await readFile(abs));
+      const media = await mediaOf(abs);
+      const s = await stat(abs);
+      // A recording is never held whole.
+      const bytes =
+        media === undefined || pointerSize(s.size)
+          ? new Uint8Array(await readFile(abs))
+          : new Uint8Array();
       if (isLfsPointer(bytes)) {
         const omission: SourceOmission = { path: doc.path, reason: "lfs_pointer" };
         options.onLeftOut?.(omission);
         throw new SourceOmitted(omission);
       }
-      const media = await mediaOf(abs);
       if (!NATIVE_IMAGES.has(ext) && media === undefined) {
-        const loaded = await conversions.load(doc.path, abs, await stat(abs), bytes);
+        const loaded = await conversions.load(doc.path, abs, s, bytes);
         await conversions.persist();
         return {
           bytes,
@@ -396,9 +401,8 @@ export function folderSource(
         };
       }
       if (media !== undefined)
-        return mediaDocument(media, { bytes, path: abs }, { ...options, ...videoOptions });
+        return mediaDocument(media, { path: abs }, { ...options, ...videoOptions });
       const only = { bytes, views: [{ view: "", image: bytes }] };
-      const s = await stat(abs);
       // Only the local OCR converter reads a native image: a hosted one is never called for it.
       if ((await conversions.plan(doc.path, abs, s, bytes)).ocr !== true) return only;
       const loaded = await conversions.load(doc.path, abs, s, bytes);
