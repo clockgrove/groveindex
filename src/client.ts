@@ -81,7 +81,7 @@ export type { Embedder, EmbedderInput } from "./embedder.ts";
 export { GroveIndexError, type GroveIndexErrorCode } from "./errors.ts";
 export type * from "./find-across.ts";
 export type { SignalName } from "./find.ts";
-export { type fromBase64, toBase64, waitForJob } from "./portable.ts";
+export { fromBase64, toBase64, waitForJob } from "./portable.ts";
 export type { RemovalStatus } from "./removal.ts";
 export type { FieldValue, FilterOp, FilterTerm, Provenance, Scalar } from "./store.ts";
 export type * from "./sync-source.ts";

@@ -4,6 +4,9 @@
  * <count> [<at>:<n>]` saves that many documents one by one, and at the commit of document n it
  * kills itself `before` or `after` the commit, or `hang`s in it with the step lock held.
  * `saver <dir> reset` saves a document, then is killed while a reset drops a table.
+ * `saver <dir> job <at>` queues a job of the documents `first` and `second` and is killed in its
+ * step: after the `take`, in the `prepare` of the second document, or `before` or `after` the
+ * commit.
  */
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -38,6 +41,42 @@ if (action === "put") {
     await index.put({ id, markdown: `${id} is a note about a lantern` });
     say(`saved ${id}`);
   }
+}
+if (action === "job") {
+  const at = prefix;
+  const die = () => process.kill(process.pid, "SIGKILL");
+  const jobs = await index.jobs();
+  if (at === "take") {
+    // biome-ignore lint/suspicious/noExplicitAny: `take` is private.
+    const saves = jobs as any;
+    const take = saves.take.bind(saves);
+    saves.take = async (...args: unknown[]) => {
+      await take(...args);
+      die();
+    };
+  }
+  if (at === "prepare") {
+    const embedTexts = embedder.embedTexts.bind(embedder);
+    embedder.embedTexts = async (texts) => {
+      if (texts.some((text) => text.includes("second"))) die();
+      return embedTexts(texts);
+    };
+  }
+  const commit = store.stamped.bind(store);
+  if (at === "before" || at === "after")
+    store.stamped = async (seqs, work) => {
+      if (at === "before") die();
+      await commit(seqs, work);
+      die();
+      return undefined as never;
+    };
+  const { job } = await jobs.submit({
+    documents: ["first", "second"].map((id) => ({
+      id,
+      markdown: `the ${id} note about a lantern`,
+    })),
+  });
+  await jobs.wait(job);
 }
 if (action === "reset") {
   await index.put({ id: "old", markdown: "an old note about a lantern" });

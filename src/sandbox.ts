@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, fstatSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
@@ -187,7 +187,7 @@ export async function openRegular(path: string) {
   const { O_RDONLY, O_NONBLOCK = 0, O_NOFOLLOW = 0 } = fsConstants;
   const follow = path.startsWith(OPEN_FILES);
   const file = await open(path, O_RDONLY | O_NONBLOCK | (follow ? 0 : O_NOFOLLOW));
-  if ((await file.stat()).isFile()) return file;
+  if (fstatSync(file.fd).isFile()) return file;
   await file.close();
   throw new Error("It is not a regular file.");
 }

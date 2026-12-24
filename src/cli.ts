@@ -333,7 +333,7 @@ const SERVER_CONFIG = [
  */
 export async function serveCommand(o: Globals & ServeFlags, io: Io): Promise<void> {
   if (o.server !== undefined) {
-    throw invalid("serve opens a store directly.", "Drop --server.");
+    throw invalid("serve opens a folder on this machine.", "Drop --server.");
   }
   const blobSource = blobSourceOptions(o);
   const allowedRoots = (o.allowRoot ?? []).map((dir) => {
@@ -516,7 +516,7 @@ export function build(io: Io): Command {
       "environment variable holding the API key",
       DEFAULT_KEY_VARIABLE,
     )
-    .option("--models <dir>", "where the model is kept")
+    .option("--models <dir>", "where the models are kept")
     .addOption(
       new Option("--device <mode>", "local inference device (default auto)")
         .choices(["auto", "cpu"])
@@ -565,7 +565,7 @@ export function build(io: Io): Command {
     .option("--allow-public-text", "allow sending text to a server outside the local network")
     .option(
       "--ffmpeg <path>",
-      "the FFmpeg binary for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
+      "the FFmpeg binary for video and for audio other than WAV (default GROVEINDEX_FFMPEG, then PATH)",
     )
     .option(
       "--scene-threshold <x>",
@@ -592,6 +592,7 @@ export function build(io: Io): Command {
     .configureOutput({ writeOut: io.stdout, writeErr: () => {} });
 
   const hosted = (
+    flag: string,
     name: string,
     keyEnv: [flag: string, value: string | undefined],
     profile: [flag: string, value: string | undefined] | undefined,
@@ -603,8 +604,8 @@ export function build(io: Io): Command {
     const parts = name.split("/");
     if (parts.length !== 3 || parts.some((part) => part === "")) {
       throw invalid(
-        `Unknown embedder "${name}".`,
-        "Use siglip2, scripted, or <route>/<vendor>/<model>.",
+        `Unknown embedder "${name}" for ${flag}.`,
+        `Use ${flag === "--embedder" ? "siglip2, scripted, or " : ""}<route>/<vendor>/<model>.`,
       );
     }
     const [route, vendor, model] = parts as [string, string, string];
@@ -702,6 +703,7 @@ export function build(io: Io): Command {
     const name: unknown = g.embedder;
     if (typeof name === "string" && name !== "siglip2" && name !== "scripted") {
       g.embedder = hosted(
+        "--embedder",
         name,
         ["--embedder-key-env", g.embedderKeyEnv],
         ["--embedder-profile", g.embedderProfile],
@@ -715,6 +717,7 @@ export function build(io: Io): Command {
       if (g.server !== undefined) throw invalid("--space applies to a local index.");
       g.spaces = [
         hosted(
+          "--space",
           space,
           ["--space-key-env", g.spaceKeyEnv],
           undefined,
@@ -1313,6 +1316,7 @@ export function build(io: Io): Command {
           // Only an index a source writes to can be brought up to date by `gidx index`.
           if (r.indexes.some((i) => !i.fresh && (i.builtFrom !== null || i.fromSource === true)))
             lines.push("note: the index is stale; run `gidx index`.");
+          if (r.nextCursor !== undefined) lines.push("note: there are more hits; raise --limit.");
           for (const s of r.spacesLeftOut ?? [])
             lines.push(
               `note: ${s.space} left out of the ${s.input === "words" ? "words" : "example"} (${s.reason})`,
@@ -1355,7 +1359,7 @@ export function build(io: Io): Command {
       ) => {
         const g = globals(cmd);
         if (g.server !== undefined) {
-          throw invalid("public search runs on this machine.", "Drop --server.");
+          throw invalid("find-public runs on this machine.", "Drop --server.");
         }
         if (o.media !== "image" && o.media !== "audio" && o.media !== "video") {
           throw invalid(`--media is ${o.media}.`, "Use image, audio or video.");
@@ -1411,7 +1415,7 @@ export function build(io: Io): Command {
     .action(async (file: string, _o, cmd: Command) => {
       const g = globals(cmd);
       if (g.server !== undefined) {
-        throw invalid("save copies into this machine's folder.", "Drop --server.");
+        throw invalid("save-public copies into this machine's folder.", "Drop --server.");
       }
       const hit = await hitFromFile(file);
       const { saved, indexed } = await publicSurface(g).save(hit);
@@ -1539,14 +1543,14 @@ export function build(io: Io): Command {
     });
 
   const withStore = (command: Command) =>
-    command.option("--store <folder>", "the store root: a folder or a file:// URL");
+    command.option("--store <folder>", "the index's folder, or its file:// URL");
 
-  withStore(sub("collections").description("list the collections in a store")).action(
+  withStore(sub("collections").description("list an index's collections")).action(
     async (o: StoreFlags, cmd: Command) => {
       const g = globals(cmd);
       const spec = storeSpecOptions(o);
       if (spec !== undefined && g.server !== undefined) {
-        throw invalid("--store lists a store directly.", "Drop --server or --store.");
+        throw invalid("--store lists a folder on this machine.", "Drop --server or --store.");
       }
       let collections: CollectionInfo[];
       if (spec !== undefined) {
@@ -1606,7 +1610,10 @@ export function build(io: Io): Command {
 
   const serve = withStore(sub("serve").description("serve a folder over HTTP"));
   serve
-    .option("--config <file>", "server JSON with keys and optional signingKeys")
+    .option(
+      "--config <file>",
+      "the server's JSON configuration: keys, and optional signingKeys, metricsKeys and fields",
+    )
     .option("--config-json <json>", "the same JSON itself, to pass as a secret in the environment")
     .option(
       "--host [host]",
@@ -1669,7 +1676,7 @@ export function build(io: Io): Command {
     .description("run the MCP server over stdio")
     .option(
       "--public",
-      "also offer find_public, which queries public image libraries over the network",
+      "also offer find_public and save_public, which search public libraries over the network and save a hit",
     )
     .action(async (o: { public?: boolean }, cmd: Command) => {
       const g = globals(cmd);

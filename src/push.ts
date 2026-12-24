@@ -4,6 +4,7 @@
  */
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
+import { readInside } from "./inside.ts";
 import { basename } from "node:path";
 import type { CanonicalDocument } from "@clockgrove/groveconvert";
 import { ConvertError } from "@clockgrove/groveconvert";
@@ -129,14 +130,18 @@ function checkShape(doc: PutDocument): void {
 export async function readPut(
   doc: PutDocument,
   limit: number = DEFAULT_BODY_LIMIT,
+  within?: string[],
 ): Promise<{ doc: PutDocument; sourcePath?: string }> {
   checkShape(doc);
   const path = doc.file;
   if (path === undefined) return { doc };
   let bytes: Buffer;
   try {
-    checkSize(doc.id, (await stat(path)).size, limit);
-    bytes = await readFile(path);
+    if (within) bytes = await readInside(path, within, (size) => checkSize(doc.id, size, limit));
+    else {
+      checkSize(doc.id, (await stat(path)).size, limit);
+      bytes = await readFile(path);
+    }
   } catch (e) {
     if (e instanceof GroveIndexError) throw e;
     throw invalid(`Document "${doc.id}": cannot read the file ${path}.`, {

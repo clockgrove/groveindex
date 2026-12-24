@@ -199,11 +199,11 @@ export async function syncSource(
   /** How often in a row the index lacked media it had been sent, by document. */
   const lacked = new Map<string, number>();
   const wanted = () => (result.needed ?? []).filter((id) => !refused.has(id));
-  /** Lists a document as the index keeps it. */
+  /** Lists a document as the index keeps it: with what it held before, if it held any. */
   const keep = (id: string, problem?: UnreadDocument) => {
     if (problem?.again)
       documents = documents.map((d) =>
-        d.id === id ? { ...d, version: keptVersion(d.version, problem) } : d,
+        d.id === id ? { ...d, version: keptVersion(d.version, problem), keep: true } : d,
       );
   };
   const refuse = (item: NonNullable<SyncResult["errors"]>[number]) => {

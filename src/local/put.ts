@@ -18,7 +18,7 @@ import { folderSaves } from "./jobs.ts";
 export async function put(
   index: IndexState,
   documents: PutDocument | PutDocument[],
-  options: PutOptions = {},
+  { within, ...options }: PutOptions = {},
 ): Promise<PutWritten> {
   if (index.o.readOnly) throw invalid("This index is read-only and never writes.");
   const limit = index.o.bodyLimit ?? DEFAULT_BODY_LIMIT;
@@ -42,7 +42,7 @@ export async function put(
   const unread: UnreadDocument[] = [];
   const sent: Awaited<ReturnType<typeof readPut>>[] = [];
   for (const d of given) {
-    const read = await readPut(d, limit);
+    const read = await readPut(d, limit, within);
     sent.push(read);
     const { source, loaded, warnings } = await canonicalizePut(
       read.doc,
@@ -59,19 +59,21 @@ export async function put(
   const folder = index.folderStore && (await folderSaves(index));
   const lock = folder ? { release: async () => {} } : await index.engine.acquireWriter();
   try {
-    const changes = await readForWrite(index.store, async () => {
-      await index.engine.assertSameEmbedder();
-      return sourceChanges(
-        index.store,
-        index.collection,
-        docs,
-        PUSH_ORIGIN,
-        index.o.fields,
-        false,
-        undefined,
-        heardBy(index.listening()),
-      );
-    });
+    const read = () =>
+      readForWrite(index.store, async () => {
+        await index.engine.assertSameEmbedder();
+        return sourceChanges(
+          index.store,
+          index.collection,
+          docs,
+          PUSH_ORIGIN,
+          index.o.fields,
+          false,
+          undefined,
+          heardBy(index.listening()),
+        );
+      });
+    const changes = await (folder ? folder.steady(read) : read());
     const stale = new Set(changes.stale.map((d) => d.id));
     const t = index.o.transcriber;
     const named = t !== undefined && options.transcriber === t.id;

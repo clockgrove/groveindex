@@ -39,6 +39,7 @@ const syncDocument = z.strictObject({
   id: z.string(),
   uri: z.string(),
   version: z.string(),
+  keep: z.boolean().optional(),
   text: z.string().optional(),
   textInViews: z.boolean().optional(),
   passageTitle: z.string().optional(),

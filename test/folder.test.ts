@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, symlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { renameSync, rmSync, symlinkSync } from "node:fs";
+import { appendFile, chmod, mkdir, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
 import { syncSource } from "../src/sync-source.ts";
@@ -78,6 +79,147 @@ describe("a plain folder as a source", () => {
     assert.deepEqual(
       docs.map((d) => d.id),
       ["a.png"],
+    );
+  });
+
+  it("reports a file that is gone, or no longer that file, as changed", async () => {
+    const files = { "sub/note.md": "a red lantern", "boat.png": "a green boat" };
+    const other = await folder({ "note.md": "another note", "boat.png": "another boat" });
+    const move = (from: string) => rename(from, `${from}.kept`);
+    const cases: Record<string, (root: string) => Promise<unknown>> = {
+      gone: (root) => Promise.all(Object.keys(files).map((f) => rm(join(root, f)))),
+      link: async (root) => {
+        for (const f of Object.keys(files)) {
+          await move(join(root, f));
+          await symlink(join(other, basename(f)), join(root, f));
+        }
+      },
+      folder: async (root) => {
+        await move(join(root, "sub"));
+        await symlink(other, join(root, "sub"));
+        await rm(join(root, "boat.png"));
+      },
+    };
+    for (const [name, replace] of Object.entries(cases)) {
+      const root = await folder(files);
+      const source = folderSource(root);
+      const docs = await source.list();
+      await replace(root);
+      for (const doc of docs) {
+        const { views, problem } = await source.load(doc);
+        assert.deepEqual([views, problem?.code, problem?.again], [[], "decode_failed", true], name);
+      }
+    }
+  });
+
+  it("indexes a file with its text that is written to all the time, or saved by replacing it", async () => {
+    const root = await folder({ "log.md": "lantern\n", "note.md": "a green boat" });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    const source = folderSource(root);
+    const list = source.list;
+    source.list = async (...args) => {
+      const docs = await list(...args);
+      await writeFile(join(root, "saved"), "a blue harbour");
+      await rename(join(root, "saved"), join(root, "note.md"));
+      return docs;
+    };
+    let writing = true;
+    const writer = (async () => {
+      while (writing) {
+        await appendFile(join(root, "log.md"), "lantern\n");
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    })();
+    try {
+      const { unread } = await syncSource(index, source);
+      assert.equal(unread, undefined);
+      assert.equal((await index.find({ words: "lantern" })).hits[0]?.id, "log.md");
+      assert.equal((await index.find({ words: "blue harbour" })).hits[0]?.id, "note.md");
+    } finally {
+      writing = false;
+      await writer;
+      await index.close();
+    }
+  });
+
+  it("keeps the text of a document whose file cannot be read this time", async () => {
+    const root = await folder({ "note.md": "a red lantern", "other.md": "a green boat" });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      await syncSource(index, folderSource(root));
+      await writeFile(join(root, "note.md"), "a blue harbour");
+      await writeFile(join(root, "other.md"), "a green boat at sea");
+      const source = folderSource(root);
+      const load = source.load;
+      source.load = async (doc, model) => {
+        if (doc.id === "note.md") await rename(join(root, doc.id), join(root, ".away"));
+        return load(doc, model);
+      };
+      const { unread, written } = await syncSource(index, source);
+      assert.deepEqual([unread?.map((u) => u.id), written], [["note.md"], 1]);
+      assert.equal((await index.find({ words: "red lantern" })).hits[0]?.id, "note.md");
+
+      await rename(join(root, ".away"), join(root, "note.md"));
+      assert.equal((await syncSource(index, folderSource(root))).written, 1);
+      assert.equal((await index.find({ words: "blue harbour" })).hits[0]?.id, "note.md");
+    } finally {
+      await index.close();
+    }
+  });
+
+  it("lists on when a file can't be read, and keeps what the index has of it", async (t) => {
+    if (process.getuid?.() === 0 || process.platform === "win32")
+      return t.skip("needs a file it can't read");
+    const root = await folder({ "note.md": "a red lantern", "other.md": "a green boat" });
+    const index = await LocalIndex.open({
+      dir: join(root, ".gidx"),
+      embedder: new ScriptedEmbedder(),
+      fields: FOLDER_FIELDS,
+    });
+    try {
+      await syncSource(index, folderSource(root));
+      for (const name of ["note.md", "new.md"]) {
+        await writeFile(join(root, name), "a blue harbour");
+        await chmod(join(root, name), 0);
+      }
+      const { unread } = await syncSource(index, folderSource(root));
+      assert.deepEqual(unread?.map((u) => u.id).sort(), ["new.md", "note.md"]);
+      assert.equal((await index.find({ words: "red lantern" })).hits[0]?.id, "note.md");
+
+      for (const name of ["note.md", "new.md"]) await chmod(join(root, name), 0o600);
+      const next = await syncSource(index, folderSource(root));
+      assert.deepEqual([next.written, next.unread], [2, undefined]);
+    } finally {
+      await index.close();
+    }
+  });
+
+  it("passes over a subfolder that is gone or replaced while the folder is listed", async () => {
+    const other = await folder({ "else.md": "another note" });
+    const root = await folder({
+      "a.md": "a",
+      ".a.md.public.json": "{",
+      "gone/b.md": "b",
+      "sub/c.md": "c",
+      "z.md": "z",
+    });
+    // The first file's sidecar is reported once the top folder has been read.
+    const docs = await folderSource(root).list(undefined, () => {
+      rmSync(join(root, "gone"), { recursive: true });
+      renameSync(join(root, "sub"), join(root, ".sub"));
+      symlinkSync(other, join(root, "sub"));
+    });
+    assert.deepEqual(
+      docs.map((d) => d.id),
+      ["a.md", "z.md"],
     );
   });
 

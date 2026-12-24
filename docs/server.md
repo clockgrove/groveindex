@@ -139,7 +139,7 @@ Both probes return an empty body and require no API key.
 
 After starting the server, poll `/readyz` until it returns 200. Count all attempts and pauses against the caller's single `deadlineMs` budget. Limit each request to the remaining time. If the probe doesn't answer in time or still returns 503 when the budget expires, the caller returns `deadline_exceeded` immediately.
 
-A server goes on with the waiting [jobs](#ingest-jobs) and the index's upkeep once it is ready or gets a request with a valid key, whichever comes first. So a server that starts beside another one on the same index, and never becomes ready, changes nothing. `gidx serve` loads the models itself, tries again until that succeeds, and prints what keeps it from being ready. From code, call `await server.warm()`, and call it again when it fails.
+A server goes on with the waiting [jobs](#ingest-jobs) and the index's upkeep once it is ready or gets a request with a valid key, whichever comes first. So a server that starts beside another one on the same index, and never becomes ready, changes nothing. A server that opens its own store begins to load its models while the store opens, so an index that is downloaded from its copy does not hold them up. `gidx serve` loads the models itself, tries again until that succeeds, and prints what keeps it from being ready. From code, call `await server.warm()`, and call it again when it fails.
 
 A server started with other embedders, to rebuild the index with them, is not ready until then and still takes requests: send a [`sync`](#sync-modes) with `rebuild: true`.
 

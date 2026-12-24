@@ -118,6 +118,11 @@ const STALL_MS = 60_000;
 /** The first pause before a failed publish or delete is tried again, and the longest. Each pause doubles. */
 const RETRY_MS = 1_000;
 const RETRY_MAX_MS = 300_000;
+/**
+ * How long a probe is left alone: longer than any start takes, and than this machine's clock can be
+ * off from the bucket's, which refuses requests from a clock that is minutes off.
+ */
+const PROBE_MS = 3_600_000;
 
 const status = (error: unknown) =>
   error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
@@ -1149,7 +1154,8 @@ export class BucketCopy {
    * Deletes what nothing names: this folder's own garbage, the files a replaced server or a failed
    * publish left, and unfinished multipart uploads. The bucket is listed first and `current` read
    * after; only what was in the list is deleted, and only if `current` is this folder's last swap
-   * with no swap in doubt. Otherwise nothing is deleted, and the answer is false.
+   * with no swap in doubt. Otherwise nothing is deleted, and the answer is false. A young probe
+   * stays: another server may be starting, and would take its loss for a bucket it cannot use.
    */
   async tidy(): Promise<boolean> {
     const { dir, ledger, bucket } = this.options;
@@ -1159,7 +1165,8 @@ export class BucketCopy {
       const marks = ledger.marks();
       if (!marks.landed || marks.sending) return false;
       const listed: string[] = [];
-      for await (const { key } of listS3Objects(bucket, "")) listed.push(key);
+      for await (const { key, at } of listS3Objects(bucket, ""))
+        if (!key.startsWith("probe/") || at < Date.now() - PROBE_MS) listed.push(key);
       const { Bucket, Key: Prefix } = bucket.target("");
       const uploads: { Key: string; UploadId: string }[] = [];
       for (let at: { KeyMarker?: string; UploadIdMarker?: string } | undefined = {}; at; ) {

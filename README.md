@@ -441,7 +441,7 @@ With the local models installed, GroveIndex sends nothing. Each row below sends 
 | Public search                           | The query words to each provider named: Openverse and Commons by default; Unsplash, Pexels and Pixabay only when named. Thumbnail and preview requests go to the hosts they name. With a hosted embedder and `--embed-query`, the embedder also receives query inputs and thumbnails. |
 | Pushed documents                        | Follow the index's mode: nothing in local mode, your server with `--server`.                                                                                                                                                                                                          |
 | A paid transcriber or a hosted embedder | Only the inputs it processes when you name it. `cloudflare`, `gateway` and `openrouter` request zero retention by default. Direct vendor routes require `--allow-retention`. `gidx status` shows the terms used.                                                                      |
-| A GroveIndex server or an object store  | The index's content, to the server or store you name.                                                                                                                                                                                                                                 |
+| A GroveIndex server or a bucket         | The index's content, to the server or bucket you name.                                                                                                                                                                                                                                |
 
 [What leaves the machine](docs/privacy.md) lists every call.
 
@@ -511,7 +511,7 @@ Setup also installs FFmpeg (46 to 83 MB, by platform) and a headless browser (22
 | [Library reference](docs/library.md)       | Every export, the `Index` contract, queries, hits and filters           |
 | [Documents](docs/documents.md)             | The canonical document format, text media types, anchors and assets     |
 | [Agent push](docs/agents.md)               | Put scrape, crawl, retrieve and blob results, or a saved result by path |
-| [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, object stores, public images     |
+| [Recipes](docs/recipes.md)                 | Your own catalog, agent push, serving, a bucket copy, public images     |
 | [Run your own server](docs/deploy.md)      | The container image, on Docker or Cloudflare                            |
 | [HTTP server](docs/server.md)              | Routes, auth, sync modes and the content-addressed blob source          |
 | [MCP server](docs/mcp.md)                  | Tools, inputs and the `shared` envelope                                 |

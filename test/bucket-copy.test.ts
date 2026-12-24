@@ -28,6 +28,7 @@ import {
   GetObjectCommand,
   ListMultipartUploadsCommand,
   ListObjectsV2Command,
+  type ListObjectsV2CommandOutput,
   PutObjectCommand,
   S3Client,
   S3ServiceException,
@@ -519,6 +520,41 @@ test("a commit during a publish is not counted as published before the swap that
   assert.deepEqual(ledger.outbox(), []);
   await restore(bucket, to, { format });
   assert.deepEqual(await stateOf(to), source);
+});
+
+test("tidy leaves the probe of a server that is starting, and deletes one that was left", async (t) => {
+  const { bucket, copy, dir, ledger } = await folderWithCopy(t);
+  await copy.publish();
+  let probed = 0;
+  const starting = failing(bucket, async (command, key) => {
+    // The running server tidies between the probe's first write and its second.
+    if (command === "PutObjectCommand" && key.includes("/probe/") && ++probed === 2)
+      assert.equal(await copy.tidy(), true);
+    return false;
+  });
+  const second = await BucketCopy.open({ dir, ledger, bucket: starting, format });
+  t.after(() => second.close());
+  assert.equal(probed, 3);
+
+  // One that a killed server left two hours ago.
+  await bucket.client.send(new PutObjectCommand({ ...bucket.target("probe/left"), Body: "1" }));
+  const later = {
+    send: async (command: object, options?: object) => {
+      const sent = await bucket.client.send(command as never, options as never);
+      for (const object of (sent as ListObjectsV2CommandOutput).Contents ?? [])
+        object.LastModified = new Date(Date.now() - 2 * 3_600_000);
+      return sent;
+    },
+  } as unknown as S3Client;
+  const third = await BucketCopy.open({
+    dir,
+    ledger,
+    bucket: { ...bucket, client: later },
+    format,
+  });
+  t.after(() => third.close());
+  assert.equal(await third.tidy(), true);
+  assert.ok(!(await bucket.keys()).includes("probe/left"));
 });
 
 test("tidy deletes strays and unfinished uploads, and nothing when `current` is not its own", async (t) => {

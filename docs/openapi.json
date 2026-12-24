@@ -2921,6 +2921,9 @@
                 "version": {
                   "type": "string"
                 },
+                "keep": {
+                  "type": "boolean"
+                },
                 "text": {
                   "type": "string"
                 },
@@ -3494,6 +3497,9 @@
                 },
                 "version": {
                   "type": "string"
+                },
+                "keep": {
+                  "type": "boolean"
                 },
                 "text": {
                   "type": "string"
